@@ -97,7 +97,7 @@ public:
         std::error_code error;
         if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(target, error)))
             throw UpdateError(Errc::io, target.string() + " is not a regular file");
-        if (std::filesystem::exists(statePath(), error))
+        if (readState())
             throw UpdateError(Errc::pending, "an update of " + target.string() + " is pending: confirm(), rollback() or recover() first");
         const auto staged = stagedPath(), backup = backupPath();
         removeFile(staged);
@@ -368,12 +368,17 @@ private:
 #endif
     }
 
+    /// Empty only when there is no state file: one that cannot be read must not pass for none, which drops the backup.
     [[nodiscard]] std::optional<std::string> readState() const {
-        std::ifstream stream(statePath(), std::ios::binary);
-        if (!stream)
+        std::error_code error;
+        if (std::filesystem::symlink_status(statePath(), error).type() == std::filesystem::file_type::not_found)
             return std::nullopt;
-        std::string state;
-        std::getline(stream, state);
+        std::ifstream stream(statePath(), std::ios::binary);
+        std::string   state;
+        if (stream)
+            std::getline(stream, state);
+        if (!stream.is_open() || stream.bad())
+            throw UpdateError(Errc::io, "cannot read " + statePath().string());
         return state;
     }
 };
