@@ -19,6 +19,9 @@ const skipped = new Set(['script', 'style', 'template', 'noscript', 'head']);
 
 export const treeLimits = {nodes: 300, name: 160, bytes: 30000};
 
+// An editable region's root: what a person types into, reached as one control.
+const editingHost = element => element.isContentEditable && !element.parentElement?.isContentEditable;
+
 export function roleOf(element) {
     const explicit = element.getAttribute('role')?.trim().split(/\s+/)[0];
     if (explicit) return explicit;
@@ -91,7 +94,8 @@ function statesOf(element, role) {
     if (role === 'heading') states.push(`level=${element.getAttribute('aria-level') ?? (/^h[1-6]$/.test(element.localName) ? element.localName[1] : 2)}`);
     if (element.required || element.getAttribute('aria-required') === 'true') states.push('required');
     if (element.readOnly) states.push('readonly');
-    if (element.matches('a[href],button,input,select,textarea,summary,[tabindex]') && element.tabIndex >= 0 && !element.disabled) states.push('focusable');
+    if ((editingHost(element) && !element.hasAttribute('tabindex'))
+        || (element.matches('a[href],button,input,select,textarea,summary,[tabindex]') && element.tabIndex >= 0 && !element.disabled)) states.push('focusable');
     if (element.ownerDocument.activeElement === element && element !== element.ownerDocument.body) states.push('focused');
     const live = element.getAttribute('aria-live');
     if (live && live !== 'off') states.push(`live=${live}`);
@@ -116,6 +120,22 @@ export function accessibilityTree(page, {limits = treeLimits, clip = (text, leng
         nodes.push(node);
         return true;
     };
+    // Adds the node of an element when it has one; false when the list is full.
+    const describe = (element, depth) => {
+        let role = roleOf(element);
+        if (role === 'presentation' || role === 'none') role = '';
+        // An edit field without a role of its own is still a control.
+        if (!role && editingHost(element)) role = 'textbox';
+        const shown = !invisible(element, view) && (role || element.hasAttribute('aria-label') || element.hasAttribute('aria-labelledby')
+            || element.hasAttribute('aria-live') || element.matches('[tabindex]'));
+        const name = nameOf(element, role, view);
+        if (shown) {
+            const states = statesOf(element, role);
+            if (!add({depth, role: field(role || 'generic', 64), name: field(name, limits.name),
+                ...(element.id ? {id: field(element.id, 256)} : {}), ...(states.length ? {states} : {})})) return null;
+        }
+        return {role, shown: Boolean(shown)};
+    };
     const walk = (parent, depth, named) => {
         for (const child of parent.childNodes) {
             if (truncated && nodes.length >= limits.nodes) return;
@@ -126,22 +146,18 @@ export function accessibilityTree(page, {limits = treeLimits, clip = (text, leng
                 continue;
             }
             if (child.nodeType !== 1 || hidden(child, view)) continue;
-            // What a person typed is not exported.
+            const described = describe(child, depth);
+            if (!described) return;
+            const {role, shown} = described;
+            // What a person typed is not exported: an editable control is listed, its content is not.
             if (child.isContentEditable) continue;
-            let role = roleOf(child);
-            if (role === 'presentation' || role === 'none') role = '';
-            const name = nameOf(child, role, view);
-            const shown = !invisible(child, view) && (role || child.hasAttribute('aria-label') || child.hasAttribute('aria-labelledby')
-                || child.hasAttribute('aria-live') || child.matches('[tabindex]'));
-            if (shown) {
-                const states = statesOf(child, role);
-                if (!add({depth, role: field(role || 'generic', 64), name: field(name, limits.name),
-                    ...(child.id ? {id: field(child.id, 256)} : {}), ...(states.length ? {states} : {})})) return;
-            }
             if (child.localName === 'textarea' || leaves.has(role)) continue;  // a textarea's text is its value
-            walk(child, depth + (shown ? 1 : 0), named || Boolean(shown && nameFromContent.has(role)));
+            walk(child, depth + (shown ? 1 : 0), named || (shown && nameFromContent.has(role)));
         }
     };
-    if (page.body && !page.body.isContentEditable && !hidden(page.body, view)) walk(page.body, 0, false);
+    if (page.body && !hidden(page.body, view)) {
+        if (page.body.isContentEditable) describe(page.body, 0);
+        else walk(page.body, 0, false);
+    }
     return {nodes, truncated};
 }

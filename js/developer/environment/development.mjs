@@ -103,6 +103,7 @@ export function previewDiagnostics(frame, text) {
     const overlay = document.createElement('pre');
     overlay.id = 'webfront-build-diagnostics';
     overlay.setAttribute('role', 'alert');
+    overlay.tabIndex = 0;  // long diagnostics scroll
     overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;margin:0;padding:24px;overflow:auto;white-space:pre-wrap;background:#211821ed;color:#ffd8d8;font:14px/1.5 monospace';
     overlay.textContent = text;
     document.body.append(overlay);

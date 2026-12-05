@@ -19,7 +19,10 @@ async function main() {
     function Life({started}: {started: boolean}) {
         const [cells, generation, population] = useStore(store);
         const [cursor, setCursor] = useState(0);
-        const [said, setSaid] = useState('');
+        // The live region speaks once the keyboard is used: the chosen cell and its state, again when C++ changes it.
+        const [keyboard, setKeyboard] = useState(false);
+        const alive = (cells[cursor >> 3] & (1 << (cursor & 7))) !== 0;
+        const said = keyboard ? `Row ${(cursor >> 5) + 1}, column ${cursor % 32 + 1}: ${alive ? 'alive' : 'dead'}` : '';
         const canvas = useRef<HTMLCanvasElement>(null);
         useEffect(() => {
             const context = canvas.current!.getContext('2d')!;
@@ -37,15 +40,13 @@ async function main() {
                 aria-label="Game of Life board. Click a cell, or choose it with the arrow keys and toggle it with Space or Enter."
                 onKeyDown={event => {
                     const steps: Record<string, number[]> = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
-                    let next = cursor;
                     if (Object.hasOwn(steps, event.key)) {
                         const [dx, dy] = steps[event.key];
-                        next = ((cursor >> 5) + dy + 32) % 32 * 32 + (cursor % 32 + dx + 32) % 32;
-                        setCursor(next);
+                        setCursor(((cursor >> 5) + dy + 32) % 32 * 32 + (cursor % 32 + dx + 32) % 32);
                     } else if (started && (event.key === ' ' || event.key === 'Enter')) toggle(cursor);
                     else return;
                     event.preventDefault();
-                    setSaid(`Row ${(next >> 5) + 1}, column ${next % 32 + 1}`);
+                    setKeyboard(true);
                 }}
                 onClick={event => {
                     if (!started) return;

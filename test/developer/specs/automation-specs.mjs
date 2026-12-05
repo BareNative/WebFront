@@ -428,6 +428,14 @@ describe('Developer automation', () => {
             const edited = accessibilityTree(page).nodes;
             expect(JSON.stringify(edited)).not.toContain('secret');
             expect(edited.map(node => node.name)).toEqual(jasmine.arrayContaining(['Send', 'Draft', 'Note', 'Group', 'Label']));
+            // An editable control is still in the tree, with its role, name, id and focus: only its content is left out.
+            page.body.innerHTML = '<div id="editor" contenteditable="true" role="textbox" aria-label="Message">typed-secret<button>typed-secret</button></div>' +
+                '<div id="bare" contenteditable="true">typed-secret</div>';
+            page.getElementById('editor').focus();
+            const controls = accessibilityTree(page).nodes;
+            expect(controls).toEqual([
+                {depth: 0, role: 'textbox', name: 'Message', id: 'editor', states: ['focusable', 'focused']},
+                {depth: 0, role: 'textbox', name: '', id: 'bare', states: ['focusable']}]);
         } finally { host.remove(); }
     });
 
