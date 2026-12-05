@@ -54,7 +54,7 @@ describe('Optional wf React adapter', () => {
         try {
             expect(() => globalThis.webfrontReactStores.isolated(1)).not.toThrow();
             expect(later).toHaveBeenCalledTimes(1);
-            expect(diagnostic).toHaveBeenCalledWith('WebFront React store subscriber failed', failure);
+            expect(diagnostic).toHaveBeenCalledWith('WebFront store subscriber failed', failure);
             diagnostic.and.throwError('logging failed');
             expect(() => globalThis.webfrontReactStores.isolated(2)).not.toThrow();
             expect(later).toHaveBeenCalledTimes(2);

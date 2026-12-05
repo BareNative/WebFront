@@ -11,6 +11,7 @@ these entries stays in the GitHub releases and the Git history.
 ## Unreleased
 
 ### Breaking
+- `@webfront/react` 0.2.0 depends on the new `@webfront/store` 0.1.0: update the version in your project and run `wf install` (#767, ADR-010, `docs/STORE.md`).
 - A page in a frame no longer gets a bridge, and embedded HTML carries a `Content-Security-Policy` limited to the application's origin: list the frames in `contentPolicy.framedBridgePaths`, and replace or empty `contentPolicy.contentSecurityPolicy` if a page needs another origin (#761, ADR-008, `docs/CONTENT_POLICY.md`).
 - Call and return messages have a 12-byte header with a 32-bit call identifier: a page and a server of different versions no longer understand each other, so a cached `WebFront.js` must be reloaded (#759, ADR-003).
 - An argument or a result of a type the bridge does not carry (an enumeration, a class of yours, a container of `char`) no longer compiles in the C++ encoder, where it was silently left out of the message: convert it to a supported type, such as its number or a `std::string` (#757, `docs/BRIDGE_TYPES.md`).
@@ -19,6 +20,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 - Declare who may call a C++ function at registration (`webfront::callers::localView`, `localClient`, `space`, `when`): WebFront refuses the others with `webfront.denied` before the function runs (#761, ADR-008, `docs/CONTENT_POLICY.md`).
+- Use C++ state stores from any UI library: `webfront::store::Store` with `@webfront/store` (React, Solid and Preact are tested); `webfront::react::Store` stays as its former name (#767, ADR-010, `docs/STORE.md`).
 - Opt-in reconnection of the bridge (`webFront.reconnect`), with its states and `onDisconnect`/`onReconnect`, and the identity of the page for C++ (`ui.pageId()`); the Life React example restores its simulation (#760, ADR-004, `docs/ASYNC_EXECUTION.md`).
 - Stream typed values from C++ to the page: a callback returns a `webfront::Stream<T>`, read with `for await` over `webFront.cppStream(name)(...)`, with back-pressure, errors and cancellation (#758, ADR-004, `docs/ASYNC_EXECUTION.md`).
 - Declare the JavaScript functions your C++ calls with `app.expectJsFunction<R(Args...)>(name)`: `wf bindings` writes `interface JsFunctions`, and `wf check` refuses a page whose `satisfies JsFunctions` misses or mistypes one (#774, ADR-027, `docs/DEVELOPER_ENVIRONMENT.md`).
