@@ -250,7 +250,9 @@ describe('Optional wf React adapter', () => {
             // The C++ panel is rebuilt by the new session, which the restored simulation then drives.
             await until(() => {
                 const button = doc.querySelector('[data-testid="cpp-panel"] button');
-                return button && button !== former && doc.querySelector('[data-testid="cpp-panel"] p')?.textContent.includes('6 living cells');
+                // The panel and the React status travel in separate messages: wait for both.
+                return button && button !== former && doc.querySelector('[data-testid="cpp-panel"] p')?.textContent.includes('6 living cells')
+                    && status().includes('6 living cells');
             });
             expect(status()).toContain('6 living cells');
             expect(doc.querySelectorAll('[data-testid="cpp-panel"] button').length).toBe(1);

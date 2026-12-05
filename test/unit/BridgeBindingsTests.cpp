@@ -191,3 +191,10 @@ const Scenario expectedJsFunctions{"The JavaScript functions expected of the pag
                                                });
                                        });
                                    }};
+
+const Scenario requirementComments{"The declarations say what a function requires", [] {
+                                       inspect::FunctionRegistry registry;
+                                       const auto                save = add(registry, "app.save", "() => Promise<void>");
+                                       save->access                   = "localView";
+                                       require(registry.bindings().contains("    /** requires localView */\n    \"app.save\": "));
+                                   }};

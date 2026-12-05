@@ -259,6 +259,11 @@
             return `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${path}`;
         }
 
+        /// Whether this page is in a frame: the server refuses its bridge unless contentPolicy.framedBridgePaths lists it.
+        static isFramed(scope = global) {
+            return Boolean(scope.top) && scope.top !== scope.self;
+        }
+
         /// The largest message the C++ side accepts by default (http::defaultMaxMessageSize): a policy with another
         /// maxMessageSize needs the same value in `maxMessageBytes` of the bridge.
         static get defaultMaxMessageBytes() {
@@ -315,7 +320,8 @@
         }
 
         open() {
-            const socket = new WebSocket(this.url, "WebFront_0.1");
+            const address = WebFrontBridge.isFramed() ? `${this.url}${this.url.includes("?") ? "&" : "?"}wf-frame=1` : this.url;
+            const socket = new WebSocket(address, "WebFront_0.1");
             this.socket = socket;
             socket.binaryType = "arraybuffer";
             socket.onopen = () => this.handshake();
