@@ -2,6 +2,7 @@ import './react-specs.mjs';
 import './pty-specs.mjs';
 import './host-loop-specs.mjs';
 import './services-specs.mjs';
+import './store-specs.mjs';
 import './fallback-specs.mjs';
 import './dom-document-specs.mjs';
 import './forms-specs.mjs';

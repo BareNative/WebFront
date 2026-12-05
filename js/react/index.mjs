@@ -1,40 +1,11 @@
 import {createElement, useLayoutEffect, useRef, useSyncExternalStore} from 'react';
+import {createStore} from '@webfront/store';
+
+export {createStore};
 
 function reportFailure(message, error) {
     try { console.error(message, error); }
     catch { /* Diagnostics must not interrupt another consumer or escape effect cleanup. */ }
-}
-
-/** A cached snapshot, replaced once per C++ message. Treat bridge arrays as immutable values. */
-export function createStore(name, initialSnapshot, {target = globalThis} = {}) {
-    if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new TypeError('Invalid React store name');
-    const registry = target.webfrontReactStores ??= Object.create(null);
-    if (Object.hasOwn(registry, name)) throw new Error('React store name already installed');
-    let snapshot = initialSnapshot, disposed = false;
-    const listeners = new Set();
-    const receive = value => {
-        if (Object.is(snapshot, value)) return;
-        snapshot = value;
-        for (const listener of [...listeners]) {
-            try { listener(); }
-            catch (error) { reportFailure('WebFront React store subscriber failed', error); }
-        }
-    };
-    registry[name] = receive;
-    const store = {
-        getSnapshot: () => snapshot,
-        subscribe(listener) {
-            if (disposed) throw new Error('React store disposed');
-            listeners.add(listener);
-            return () => listeners.delete(listener);
-        },
-        dispose() {
-            disposed = true;
-            listeners.clear();
-            if (registry[name] === receive) delete registry[name];
-        },
-    };
-    return store;
 }
 
 export function useStore(store) {
