@@ -19,6 +19,7 @@ these entries stays in the GitHub releases and the Git history.
 - A type that converts to `std::string_view` without being a string is no longer written as text by `info()`, `fail()` and `checkEqual` (it appears as `{?}` without a `Printer`): specialize `webfront::bdd::isString` (or `Printer`) for it (#739, `docs/BDD.md`).
 
 ### Added
+- `wf dev` applies a change of the stylesheet alone without reloading the page, once an environment with it is published (#763, ADR-014).
 - Check your pages for accessibility in `wf test` with axe-core: a guide says how, and the forms generated from C++ and the fallback page are checked in CI (#768, `docs/ACCESSIBILITY.md`).
 - Declare who may call a C++ function at registration (`webfront::callers::localView`, `localClient`, `space`, `when`): WebFront refuses the others with `webfront.denied` before the function runs (#761, ADR-008, `docs/CONTENT_POLICY.md`).
 - Use C++ state stores from any UI library: `webfront::store::Store` with `@webfront/store` (React, Solid and Preact are tested); `webfront::react::Store` stays as its former name (#767, ADR-010, `docs/STORE.md`).
