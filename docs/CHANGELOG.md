@@ -24,6 +24,10 @@ these entries stays in the GitHub releases and the Git history.
 - Open an embedded window maximized, full screen, without a frame or with a minimum size (`WindowOptions`), on WebKitGTK and CEF (#764, `docs/FRONTENDS.md`).
 - `wf dev` applies a change of the stylesheet alone without reloading the page, once an environment with it is published (#763, ADR-014).
 - Check your pages for accessibility in `wf test` with axe-core: a guide says how, and the forms generated from C++ and the fallback page are checked in CI (#768, `docs/ACCESSIBILITY.md`).
+- Fail a spec on an accessibility violation with `await expectAsync(document).toBeAccessible()` once `axe-core` is locked; the `app` and `life` starters carry such a spec (environment 1.3.2, not yet published, #768, `docs/ACCESSIBILITY.md`).
+- Use the developer terminal and the inspectors with the keyboard alone: Shift+Tab leaves the terminal, Escape closes an inspector window and gives the focus back; the terminal supports screen readers (environment 1.3.2, #768).
+- Toggle the cells of the Game of Life with the keyboard, in the starter and the React example, with more legible text (#768).
+- Give an agent the roles, names and states of the page with the MCP operation `accessibility` (grant `inspect`), computed from the DOM (#768, `docs/AUTOMATION.md`).
 - Declare who may call a C++ function at registration (`webfront::callers::localView`, `localClient`, `space`, `when`): WebFront refuses the others with `webfront.denied` before the function runs (#761, ADR-008, `docs/CONTENT_POLICY.md`).
 - Use C++ state stores from any UI library: `webfront::store::Store` with `@webfront/store` (React, Solid and Preact are tested); `webfront::react::Store` stays as its former name (#767, ADR-010, `docs/STORE.md`).
 - Opt-in reconnection of the bridge (`webFront.reconnect`), with its states and `onDisconnect`/`onReconnect`, and the identity of the page for C++ (`ui.pageId()`); the Life React example restores its simulation (#760, ADR-004, `docs/ASYNC_EXECUTION.md`).

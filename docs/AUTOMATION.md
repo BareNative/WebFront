@@ -216,6 +216,7 @@ Operations and their arguments:
 | `build`, `preview` | `{entry?}` | Operation's own grant |
 | `test` | `{pattern?}` | `test` |
 | `inspect` | `{}` | `inspect` |
+| `accessibility` | `{}` (the preview's roles, accessible names and states; environment 1.3.2) | `inspect` |
 | `init` | `{name?}` | `init` |
 | `create` | `{starter, directory?}` | `create` |
 | `install` | `{package?}` (one `name[@range]`; none installs the locked graph) | `install` |
