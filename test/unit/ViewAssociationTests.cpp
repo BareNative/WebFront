@@ -1069,6 +1069,56 @@ const Scenario inspectorRegistryAccess{
       }
 };
 
+const Scenario callbackRequirements{"A function that requires the embedded view is refused to another browser without running", {"view-association"}, [] {
+                                        for (const bool proven : {false, true}) {
+                                            freshNetwork();
+                                            ViewSocket::peerIsLoopback = true;
+                                            ViewApp app{
+                                                WebFrontConfig{.port = "0", .trustLoopbackClients = true}
+                                            };
+                                            int runs = 0, trusted = 0, refusedByRule = 0;
+                                            app.cppFunction(
+                                                "view",
+                                                [&] {
+                                                    ++runs;
+                                                },
+                                                callers::localView);
+                                            app.cppFunction(
+                                                "local",
+                                                [&] {
+                                                    ++trusted;
+                                                },
+                                                callers::localClient);
+                                            app.cppFunction(
+                                                "never",
+                                                [&] {
+                                                    ++refusedByRule;
+                                                },
+                                                callers::localClient && callers::when("never", [](const callers::Caller&) -> bool {
+                                                    throw 42;  // not even a std::exception
+                                                }));
+                                            connect(app, proven ? testing::LaunchSecret<ViewApp>::of(app) : std::string{});
+                                            callWithoutArgument("view", 1);
+                                            callWithoutArgument("local", 2);
+                                            callWithoutArgument("never", 3);
+                                            requireEqual(runs, proven ? 1 : 0);
+                                            requireEqual(trusted, 1);
+                                            requireEqual(refusedByRule, 0);
+                                            require(ViewSocket::wrote("webfront.denied"));
+                                            require(ViewSocket::wrote(proven ? "C++ function 'never' requires localClient && never"
+                                                                             : "C++ function 'view' requires localView"));
+                                            const auto functions = app.registeredFunctions();
+                                            require(std::ranges::any_of(functions, [](const auto& function) {
+                                                return function.name == "view" && function.access == "localView";
+                                            }));
+                                        }
+                                        requireThrows<std::invalid_argument>([] {
+                                            (void)callers::when("*/ injected", [](const callers::Caller&) {
+                                                return true;
+                                            });
+                                        });
+                                    }};
+
 const Scenario pageIdentity{"A connection keeps the identity its page announced after the proof, if it is one", {"view-association"}, [] {
                                 const std::string id    = "0123456789abcdef0123456789abcdef";
                                 const auto        heard = [](const auto& payload) {

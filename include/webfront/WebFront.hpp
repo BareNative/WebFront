@@ -11,6 +11,7 @@
 
 #include "BridgeError.hpp"
 #include "Broadcast.hpp"
+#include "Callers.hpp"
 #include "DeferredCalls.hpp"
 #include "details/SpaceState.hpp"
 #include "dom/Document.hpp"
@@ -206,6 +207,11 @@ public:
     /// so it locates the page and proves nothing. Still known to the closed handlers; empty once the connection is released.
     [[nodiscard]] std::string path() const {
         return webFront->pathOf(webLinkId, generation);
+    }
+
+    /// The path of the space this browser belongs to ("/s/abc/"), empty outside a space or once the connection is released.
+    [[nodiscard]] std::string spacePath() const {
+        return webFront->spacePathOf(webLinkId, generation);
     }
 
     /// The identity the page of this connection announced: 32 hexadecimal characters it drew when it loaded, the same on
@@ -439,9 +445,9 @@ template <typename R, typename Tuple>
 struct ApplyArgs;
 template <typename R, typename... Args>
 struct ApplyArgs<R, std::tuple<Args...>> {
-    template <typename Self, typename Function>
-    static bool invoke(Self& self, std::string functionName, Function&& function, const std::source_location& location) {
-        return self.template cppFunction<R, Args...>(std::move(functionName), std::forward<Function>(function), location);
+    template <typename Self, typename Function, typename... Extra>
+    static bool invoke(Self& self, std::string functionName, Function&& function, Extra&&... extra) {
+        return self.template cppFunction<R, Args...>(std::move(functionName), std::forward<Function>(function), std::forward<Extra>(extra)...);
     }
 };
 
@@ -1251,6 +1257,12 @@ private:
         return nativeWindow().get();
     }
 
+    [[nodiscard]] std::string spacePathOf(WebLinkId id, WebLinkGeneration generation) const {
+        std::scoped_lock lock{linksMutex};
+        const auto       found = webLinks.find(id);
+        return found != webLinks.end() && found->second.generation == generation && found->second.space ? found->second.space->path : std::string{};
+    }
+
     [[nodiscard]] std::string pathOf(WebLinkId id, WebLinkGeneration generation) const {
         std::scoped_lock lock{linksMutex};
         const auto       found = webLinks.find(id);
@@ -1357,6 +1369,15 @@ public:
         return registerCppFunction<R, Args...>(std::move(functionName), std::forward<decltype(function)>(function), location);
     }
 
+    /// As cppFunction, for the callers `requirement` admits only (webfront::callers): WebFront refuses the others with
+    /// `webfront.denied`, without running the function.
+    template <typename R, typename... Args>
+    bool
+    cppFunction(std::string functionName, auto&& function, callers::Requirement requirement, std::source_location location = std::source_location::current()) {
+        refuseReservedName(functionName);
+        return registerCppFunction<R, Args...>(std::move(functionName), std::forward<decltype(function)>(function), location, std::move(requirement));
+    }
+
     /**
      * @brief Registers a function which will be callable from Javascript, deducing its return type
      * and parameter types from the callable itself.
@@ -1382,6 +1403,26 @@ public:
         using Traits = detail::callable_traits<Callable>;
         using Args   = typename detail::caller_aware_args<UI, typename Traits::RawArgs, typename Traits::DecayedArgs>::type;
         return detail::ApplyArgs<typename Traits::Return, Args>::invoke(*this, std::move(functionName), std::forward<Function>(function), location);
+    }
+
+    /// As above with the requirement the caller must meet, deducing the signature from the callable.
+    template <typename Function>
+    bool cppFunction(std::string          functionName,
+                     Function&&           function,
+                     callers::Requirement requirement,
+                     std::source_location location = std::source_location::current()) {
+        using Callable = std::remove_cvref_t<Function>;
+        static_assert(detail::has_callable_traits<Callable>,
+                      "webfront::BasicWF::cppFunction: could not deduce this callable's signature. Generic "
+                      "lambdas, overloaded operator(), and other advanced callables require explicit "
+                      "cppFunction<ReturnType, ArgTypes...>(name, callable, requirement).");
+        using Traits = detail::callable_traits<Callable>;
+        using Args   = typename detail::caller_aware_args<UI, typename Traits::RawArgs, typename Traits::DecayedArgs>::type;
+        return detail::ApplyArgs<typename Traits::Return, Args>::invoke(*this,
+                                                                        std::move(functionName),
+                                                                        std::forward<Function>(function),
+                                                                        std::move(requirement),
+                                                                        location);
     }
 
     /**
@@ -1593,16 +1634,46 @@ private:
     }
 
     template <typename R, typename... Args>
-    bool registerCppFunction(std::string functionName, auto&& function, const std::source_location& location) {
+    bool registerCppFunction(std::string functionName, auto&& function, const std::source_location& location, callers::Requirement requirement = {}) {
         if (cppFunctions.contains(functionName))
             return false;
         // The record is listed once the registration is accepted: nothing reads a function that is not registered.
         const auto record = recordFunction<R, Args...>(functionName, location);
-        const bool added =
-            cppFunctions.try_emplace(std::move(functionName), makeCppHandler<R, Args...>(std::forward<decltype(function)>(function), record)).second;
+        if (record)
+            record->access = requirement.label();
+        auto       handler = guarded(functionName, std::move(requirement), makeCppHandler<R, Args...>(std::forward<decltype(function)>(function), record));
+        const bool added   = cppFunctions.try_emplace(std::move(functionName), std::move(handler)).second;
         if (added)
             publishFunction(record);
         return added;
+    }
+
+    /// The handler behind the requirement of its registration: a caller it refuses gets `webfront.denied`, and the function
+    /// does not run. Without a requirement the handler is returned as it is; a distribution build then says so once.
+    CppHandler guarded(std::string_view functionName, callers::Requirement requirement, CppHandler handler) {
+        if (!requirement.declared()) {
+#if defined(WEBFRONT_DISTRIBUTION) && WEBFRONT_DISTRIBUTION
+            log::warn("The C++ function '{}' declares no access requirement: state webfront::callers::anyone if every browser may call it", functionName);
+#endif
+            return handler;
+        }
+        return [name        = std::string(functionName),
+                requirement = std::move(requirement),
+                handler     = std::move(handler)](std::span<const std::byte> data, WebLink<Net, Policy>& link, msg::CallId callId, UI caller) mutable {
+            bool admitted = false;
+            try {
+                const std::string path = caller.spacePath();
+                admitted               = requirement.admits({caller.isEmbeddedView(), caller.isLocalClient(), path, static_cast<std::size_t>(caller.id())});
+            } catch (const std::exception& error) {
+                log::warn("The access requirement of '{}' failed: {}", name, error.what());
+            } catch (...) {
+                log::warn("The access requirement of '{}' failed", name);
+            }
+            if (admitted)
+                return handler(data, link, callId, caller);
+            log::warn("Refused a call to '{}' from browser {}: it requires {}", name, caller.id(), requirement.label());
+            detail::rejectWithBridgeCode<Net, Policy>(link, callId, bridge_code::denied, "C++ function '" + name + "' requires " + requirement.label());
+        };
     }
 
     /// Lists the record of a function whose registration was accepted (null in a distribution build).
@@ -1999,6 +2070,9 @@ protected:
     /// For the developer application: its document root is the project that wf builds, which is the development path.
     void useDeveloperEnvironment() noexcept {
         developerEnvironment = true;
+        // Its preview and its test runner are frames that open their own bridge, and its pages need more than the default
+        // Content-Security-Policy admits.
+        httpServer.serveDeveloperEnvironment();
         // The environment's own dark theme under its pages: without a colour of the application's, an embedded view shows its
         // toolkit's white between the bootstrap page and the project's page (a flash on every navigation).
         if (windowOptions.background.empty())

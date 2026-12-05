@@ -1119,6 +1119,19 @@ describe('Reconnection of the bridge', () => {
         }
     }, 30000);
 
+    it('is refused to a frame of the same origin unless the policy lists its directory', async () => {
+        if (location.protocol === 'https:') return pending('the second server of this spec is not a TLS one');
+        const port = await webFront.cppFunction('restartableStartUnframed')(location.origin);
+        const bridge = new (Bridge())(`ws://127.0.0.1:${port}/`);
+        try {
+            expect(window.top).not.toBe(window.self);
+            await expectAsync(bridge.ready).toBeRejectedWithError('WebFront connection failed');
+        } finally {
+            bridge.socket.close();
+            await webFront.cppFunction('restartableStop')();
+        }
+    }, 30000);
+
     it('gives up after its last attempt, and stops trying when told to', async () => {
         if (location.protocol === 'https:') return pending('the second server of this spec is not a TLS one');
         const port = await webFront.cppFunction('restartableStart')('0', location.origin);
