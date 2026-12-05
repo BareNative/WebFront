@@ -62,10 +62,10 @@ The tests send these keys as DOM events: they check what the page does with them
 
 ## The page's tree for an agent
 
-The MCP operation `accessibility` (grant `inspect`, [automation](AUTOMATION.md)) returns the roles, accessible names and
-states of the running page, without what was typed in fields, bounded to 300 nodes and 30 000 bytes. It is **computed by
-WebFront from the DOM and ARIA attributes**, with a simplified version of the naming rules: it is not the tree of the
-engine, and not what a screen reader says.
+The MCP operation `accessibility` (grant `inspect`, [automation](AUTOMATION.md)) returns the roles, accessible names
+and states of the running page, without what was typed in fields (an editable control is listed without its
+content), bounded to 300 nodes and 30 000 bytes. It is **computed by WebFront from the DOM and ARIA attributes**,
+with a simplified version of the naming rules: it is not the tree of the engine, and not what a screen reader says.
 
 ## What stays with the application
 

@@ -66,13 +66,26 @@ if(EXISTS "${WORK}/stage/include")
     message(FATAL_ERROR "The package holds WebFront's headers")
 endif()
 
-# With the WebKitGTK engine (where its development files are), the package depends on it and carries the sandbox profile.
+# The desktop entry quotes the executable and escapes it as the Desktop Entry Specification asks.
+if(NOT CMAKE_HOST_WIN32 AND NOT CMAKE_HOST_APPLE)
+    configure("${WORK}/spaces" "" -DPACKAGE_VERSION_UNDER_TEST=1.0.0 [[-DOUTPUT_NAME_UNDER_TEST=Demo App $x 100%]])
+    file(STRINGS "${WORK}/spaces/webfront-package/demo-app.desktop" exec REGEX "^Exec=")
+    set(expected [[Exec="/usr/bin/Demo App \\$x 100%%"]])
+    if(NOT exec STREQUAL expected)
+        message(FATAL_ERROR "Expected ${expected}, got ${exec}")
+    endif()
+endif()
+
+# With the WebKitGTK engine, the package depends on it and carries the sandbox profile. Where its development files are
+# absent, a stand-in is enough: the application of this test includes nothing of it.
 if(NOT CMAKE_HOST_WIN32 AND NOT CMAKE_HOST_APPLE)
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
         pkg_check_modules(webkit QUIET webkitgtk-6.0)
-    endif()
-    if(webkit_FOUND)
+        if(NOT webkit_FOUND)
+            file(WRITE "${WORK}/pkgconfig/webkitgtk-6.0.pc" "Name: webkitgtk-6.0\nDescription: stand-in\nVersion: 2.0\n")
+            set(ENV{PKG_CONFIG_PATH} "${WORK}/pkgconfig")
+        endif()
         configure("${WORK}/gtk" "" -DPACKAGE_VERSION_UNDER_TEST=1.0.0 -DWEBFRONT_EMBED_WEBKITGTK=ON -DAPPARMOR=ON)
         file(READ "${WORK}/gtk/CPackConfig.cmake" cpack)
         expect_match("${cpack}" "libwebkitgtk-6.0-4")
@@ -80,5 +93,24 @@ if(NOT CMAKE_HOST_WIN32 AND NOT CMAKE_HOST_APPLE)
         file(GLOB profile "${WORK}/gtk/webfront-package/webfront-demo-app")
         file(READ "${profile}" profile)
         expect_match("${profile}" "\"/usr/bin/demo-app\"")
+
+        # The built package holds the profile: nothing is installed on this machine.
+        find_program(dpkg_deb dpkg-deb)
+        find_program(dpkg_shlibdeps dpkg-shlibdeps)
+        if(dpkg_deb AND dpkg_shlibdeps)
+            execute_process(COMMAND "${CMAKE_COMMAND}" --build "${WORK}/gtk" --target demo-app COMMAND_ERROR_IS_FATAL ANY
+                OUTPUT_QUIET)
+            execute_process(COMMAND "${CMAKE_CPACK_COMMAND}" WORKING_DIRECTORY "${WORK}/gtk" RESULT_VARIABLE result
+                OUTPUT_VARIABLE output ERROR_VARIABLE output)
+            if(NOT result EQUAL 0)
+                message(FATAL_ERROR "cpack failed:\n${output}")
+            endif()
+            file(GLOB package "${WORK}/gtk/*.deb")
+            execute_process(COMMAND "${dpkg_deb}" --contents "${package}" OUTPUT_VARIABLE contents COMMAND_ERROR_IS_FATAL ANY)
+            foreach(file "etc/apparmor\\.d/webfront-demo-app" "usr/bin/demo-app" "usr/share/applications/demo-app\\.desktop"
+                    "usr/share/doc/demo-app/demo-app\\.spdx\\.json")
+                expect_match("${contents}" " \\./${file}\n")
+            endforeach()
+        endif()
     endif()
 endif()

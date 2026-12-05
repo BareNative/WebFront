@@ -258,6 +258,26 @@ const Scenario interruptedRollback{"recover() ends a rollback interrupted after 
                                        }
                                    }};
 
+#if !defined(_WIN32)
+// A link to itself exists and cannot be opened, whatever the user's rights.
+const Scenario unreadableState{"An unreadable state file keeps the former executable", [] {
+                                   Installation installation;
+                                   installation.apply();
+                                   Updater updater{installation.app};
+                                   std::filesystem::remove(updater.statePath());
+                                   std::filesystem::create_symlink(updater.statePath().filename(), updater.statePath());
+                                   require(errorOf([&] {
+                                               static_cast<void>(updater.recover());
+                                           })
+                                           == Errc::io);
+                                   require(errorOf([&] {
+                                               installation.apply();
+                                           })
+                                           == Errc::io);
+                                   checkEqual(read(updater.backupPath()), std::string{oldContent});
+                               }};
+#endif
+
 const Scenario unwritable{"An update that cannot start reports an error and changes nothing", [] {
                               Installation installation;
                               require(

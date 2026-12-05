@@ -1035,6 +1035,17 @@ try {
                     content().querySelector('ul.packages [role=treeitem] .row').click();
                     await delay(100);
                 }
+                // Whether a region overflows depends on the fonts of the platform: here every scrollable one is made to, so
+                // that scrollable-region-focusable judges each of them everywhere.
+                for (const details of content().querySelectorAll('details')) details.open = true;
+                content().querySelector('ul.tree button.full')?.click();
+                await delay(200);
+                const cramped = content().head.appendChild(content().createElement('style'));
+                cramped.textContent = 'ul.tree.block,.scroll{max-width:40px!important}ul.tree pre.full,ul.files{max-height:8px!important}';
+                if (panel === 'cpp.watches') {
+                    const block = content().querySelector('ul.tree.block');
+                    assert(block && block.scrollWidth > block.clientWidth, 'The block of the watches must overflow for the audit');
+                }
                 await audit(frame().contentWindow, panel);
                 await audit(view, `window of ${panel}`, floating());
             }

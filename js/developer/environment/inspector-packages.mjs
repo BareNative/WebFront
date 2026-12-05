@@ -200,6 +200,7 @@ export async function showPackagesPanel({page, view, body, status, bridge, load 
         const files = element('details', 'package-files');
         files.append(element('summary', '', `${details.files.length} ${details.files.length === 1 ? 'file' : 'files'}`));
         const fileList = element('ul', 'files');
+        fileList.tabIndex = 0;  // a long list scrolls
         for (const path of details.files) fileList.append(element('li', '', path));
         files.append(fileList);
         const title = element('h2', '', details.label);

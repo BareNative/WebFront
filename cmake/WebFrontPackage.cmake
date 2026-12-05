@@ -32,6 +32,15 @@ function(_webfront_package_slug out name)
     set(${out} "${slug}" PARENT_SCOPE)
 endfunction()
 
+# One argument of a desktop entry's Exec key (Desktop Entry Specification): quoted, with `"`, backtick, `$` and `\`
+# escaped, those backslashes escaped again as in any string value, and `%` doubled so that it is not a field code.
+function(_webfront_desktop_exec out path)
+    string(REGEX REPLACE "([\"`$\\])" "\\\\\\1" quoted "${path}")
+    string(REPLACE "\\" "\\\\" quoted "${quoted}")
+    string(REPLACE "%" "%%" quoted "${quoted}")
+    set(${out} "\"${quoted}\"" PARENT_SCOPE)
+endfunction()
+
 # NSIS commands run at the end of the installation: find the Evergreen WebView2 runtime, as Microsoft documents it
 # (the `pv` value of its client key), and run the application's bootstrapper when it is absent.
 function(_webfront_package_webview2_nsis out bootstrapper)
@@ -119,11 +128,12 @@ function(webfront_package target)
         set(documents "share/doc/${slug}")
         set(extra "share/${slug}")
         set(signed "bin/${output_name}")
+        _webfront_desktop_exec(exec "/usr/bin/${output_name}")
         file(CONFIGURE OUTPUT "${staging}/${slug}.desktop" CONTENT "[Desktop Entry]
 Type=Application
 Name=@ARG_NAME@
 Comment=@ARG_DESCRIPTION@
-Exec=/usr/bin/@output_name@
+Exec=@exec@
 Terminal=false
 Categories=Utility;
 " @ONLY)
