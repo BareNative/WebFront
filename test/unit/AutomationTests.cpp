@@ -170,6 +170,18 @@ const Scenario automationAuthorization{
             require(result.string("state") == "failed");
             require(Object(result.raw("result")).raw("diagnostics").find("main.ts") != std::string::npos);
         });
+        given("the accessibility tree, under the inspection grant", [&] {
+            require(session.versionedOperations().empty());  // an inspect grant stays usable with an older environment
+            requireThrows([&] {
+                other.start(command(other, "accessibility"));
+            });
+            requireThrows([&] {
+                session.start(command(session, "accessibility", R"({"entry":"main"})"));
+            });
+            const auto id = Object(session.start(command(session, "accessibility"))).string("runId");
+            require(Object(session.poll()).string("operation") == "accessibility");
+            session.complete(id, R"({"exitCode":0,"output":"","report":null,"data":{"nodes":[]}})");
+        });
         given("operations and arguments outside the native grant", [&] {
             for (const auto operation : {"run", "exec", "install", "restore", "shell", "eval", "preview", "fill"})
                 requireThrows([&] {

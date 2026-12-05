@@ -157,7 +157,7 @@ environment. `life` is this example; `app` (environment 0.9.2) is a minimal Type
 application: `ui/main.ts` calls one C++ callback, `app.greet`, and each of its elements has an `id`. Every starter carries an
 `AGENTS.md` that states the model and how an agent runs `wf` (the text of `js/developer/starters/agent-guide.md`).
 
-The starter contains editable TSX/CSS and a recipe of exact versions; `wf init` does not copy it, so list the dependencies with `wf install` and declare `test.specs`, `entries` and `providers` in the manifest yourself.
+The starter contains editable TSX/CSS and a recipe of exact versions; `wf init` does not copy it, so list the dependencies with `wf install` and declare `entries` and `providers` in the manifest yourself. From environment 1.3.2, `wf init` declares the starter's accessibility spec in `test.specs` ([accessibility](ACCESSIBILITY.md)); with an earlier one, declare `test.specs` too.
 `wf create life another-directory` selects a different new destination; existing directories
 are never replaced. React DOM pulls scheduler transitively and checks its React peer.
 Edit the local files in your normal editor and use `wf dev` for automatic rebuilds, or run `wf preview` again. Escape (while no
@@ -169,8 +169,8 @@ view make the simulation interactive. Generation and population counters expose 
 Every step awaits `webFront.cppFunction('life.step')(cells)`; no Life rules run in JavaScript.
 Only one generation request can be outstanding. Replacing a pattern or clearing the field stops
 animation and discards stale replies. Errors stop playback and appear in the interface.
-Canvas rendering has an accessible description; patterns and simulation controls work with the
-keyboard. Individual canvas cells are pointer-editable, without keyboard cell navigation.
+The board, the patterns and the simulation controls work with the keyboard: with the board focused,
+the arrow keys choose a cell and Space or Enter toggles it, and its position and state are announced.
 No fonts, images, 3D library or additional UI framework are downloaded.
 
 ![The native Game of Life demo at generation 26](images/life-preview.jpg)
@@ -816,6 +816,9 @@ and integrity. Nothing else is needed, and no public network once the package is
   directory of the run's own, `.webfront/developer/test/<run id>/`, and served by the developer HTTP provider; two
   sessions on a project never run each other's specs. The files are removed when the run ends (an empty directory
   remains) and the frame is removed at the end, on a time limit and on an interruption.
+- With `axe-core` in the lock too, specs have the matcher `await expectAsync(document).toBeAccessible()`
+  ([accessibility](ACCESSIBILITY.md)). The starters carry a spec using it, which `wf init` declares in `test.specs`
+  (environment 1.3.2 and later).
 - `pattern` keeps the specs whose full name (suites and spec names) contains it; the others count as filtered out.
   The order is fixed: no random shuffling.
 - The terminal shows `.`, `F` and `*` (passed, failed, pending) as specs end, then a summary line (`PASSED: 3 specs,

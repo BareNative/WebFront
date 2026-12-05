@@ -183,8 +183,13 @@ engines show it only after a user gesture on the page); its wiring is implemente
 
 ## Assistive technologies
 
-Each engine exposes the page through its platform's accessibility interface; none has been measured with WebFront. See
-[accessibility](ACCESSIBILITY.md#engines-and-assistive-technologies).
+Each engine exposes the page through its platform's accessibility interface. What was measured is limited:
+
+- WebKitGTK (AT-SPI): the tree of a probe page was read once under Xvfb; roles, names, states and later changes of the
+  DOM were there. Not part of the tests.
+- WebView2 (UI Automation), WKWebView (NSAccessibility), CEF and the system browser: not measured.
+
+No screen reader was run on any of them. See [accessibility](ACCESSIBILITY.md#engines-and-assistive-technologies).
 
 ## Adding a frontend
 
