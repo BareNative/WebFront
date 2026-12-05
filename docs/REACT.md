@@ -89,7 +89,7 @@ cp -n examples/life/react/main.tsx examples/life/react/webfront.project.json lif
 ```
 
 In its terminal, run `wf install`, then `wf preview`. The configured registry must
-carry `@webfront/react@0.1.0`; this change prepares the archive but does not publish
+carry `@webfront/react@0.2.0` and its dependency `@webfront/store@0.1.0`; this change prepares the archive but does not publish
 to npm. The repository's test registry already carries the package. For a local
 evaluation, configure the driver with `--registry-dir <build>/test/web/self-build-project/build-registry`;
 the browser suite uses that registry for this adapter and React. To use the same
@@ -101,12 +101,14 @@ To prepare the archive, use the repository wf project after restoring its packag
 
 ```sh
 wf run react-package
+wf run store-package
 ```
 
-This writes `build-react-package/webfront-react-0.1.0.tgz` and `integrity.txt`.
+This writes `build-react-package/webfront-react-0.2.0.tgz`, `build-store-package/webfront-store-0.1.0.tgz` and the
+`integrity.txt` of each.
 Publishing that archive to a registry is a separate maintainer action.
 
-The test registry uses the same deterministic packager as `wf run react-package`.
+The test registry uses the same deterministic packagers.
 `ReactAdapterPackageContents` verifies byte-for-byte archive equality, the exact
 file list, every maintained source file and the SHA-512 in `integrity.txt`.
 The Life canvas ignores clicks until `life.react.start` acknowledges startup. If
