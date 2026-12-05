@@ -927,7 +927,15 @@ try {
         await specsOf(['ui/accessibility.spec.mjs']);
         const life = await tested();
         assert(life.report?.status === 'passed' && life.report.total === 2, `The Life starter must have no violation: ${life.error?.message}`);
-        assert(/Accessibility check: wf install/.test(await execute(['create', 'app', 'appui'], context)), 'wf create must say how to run the check');
+        // The project has a manifest already, so wf init will not declare the spec: wf create does, or says how.
+        const created = await execute(['create', 'app', 'appui'], context);
+        assert(/Accessibility check: wf install/.test(created) && /add "appui\/accessibility\.spec\.mjs" to "test\.specs"/.test(created),
+            `wf create must say how to run the check: ${created}`);
+        const {test: declared, ...untested} = await readManifest();
+        await writeFile('webfront.project.json', JSON.stringify(untested));
+        const adopted = await execute(['create', 'app', 'otherui'], context);
+        assert(JSON.stringify((await readManifest()).test) === '{"specs":["otherui/accessibility.spec.mjs"]}' && /wf test runs otherui/.test(adopted),
+            `wf create must declare the spec of a project without tests: ${adopted}`);
         await specsOf(['appui/accessibility.spec.mjs']);
         const application = await tested();
         assert(application.report?.status === 'passed' && application.report.total === 2, `The app starter must have no violation: ${application.error?.message}`);
@@ -996,6 +1004,15 @@ try {
             await until(() => floating().contains(page.activeElement), 'The inspector\'s window must take the focus');
             key(page.activeElement, {key: 'Escape'});
             assert(floating().hidden && page.activeElement && page.activeElement !== page.body, 'Escape must close the inspector and give the focus back');
+            // Escape pressed in the panel itself, whose events do not bubble to the window that holds its frame.
+            toggle().focus();
+            await view.webfrontInspectorHost.open('cpp.functions');
+            const inside = () => floating().querySelector('iframe').contentDocument;
+            await until(() => inside()?.querySelector('table.registry tbody tr'), 'The panel must show its content');
+            const within = inside().querySelector('button, input, select') ?? inside().body;
+            within.focus();
+            within.dispatchEvent(new (inside().defaultView.KeyboardEvent)('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+            assert(floating().hidden && page.activeElement === toggle(), 'Escape in the inspector panel must close it and give the focus back');
             await webFront.cppFunction('test.watchLife')();
             for (const panel of ['cpp.functions', 'cpp.browsers', 'cpp.watches', 'typescript.packages', 'typescript.bridge']) {
                 await view.webfrontInspectorHost.open(panel);

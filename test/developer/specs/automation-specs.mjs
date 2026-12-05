@@ -420,6 +420,14 @@ describe('Developer automation', () => {
             expect(nodes.find(node => node.id === 'go').states).toContain('focusable');
             expect(nodes.find(node => node.role === 'checkbox').states).toContain('checked');
             expect(accessibilityTree(page, {limits: {nodes: 2, name: 3}})).toEqual(jasmine.objectContaining({truncated: true}));
+            // Typed text in an editable region does not come back through a name: of its content, a reference or a caption.
+            const editor = '<span contenteditable="true">typed-secret</span>';
+            page.body.innerHTML = `<button>Send ${editor}</button><h2>Draft ${editor}</h2><div id="ref">Note ${editor}</div>` +
+                '<div id="whole" contenteditable="true">typed-secret</div><input aria-labelledby="ref whole">' +
+                `<fieldset><legend>Group ${editor}</legend></fieldset><label>Label ${editor}<input></label>`;
+            const edited = accessibilityTree(page).nodes;
+            expect(JSON.stringify(edited)).not.toContain('secret');
+            expect(edited.map(node => node.name)).toEqual(jasmine.arrayContaining(['Send', 'Draft', 'Note', 'Group', 'Label']));
         } finally { host.remove(); }
     });
 

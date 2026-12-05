@@ -39,10 +39,11 @@ const hidden = (element, view) => {
 const invisible = (element, view) => view?.getComputedStyle(element).visibility === 'hidden';
 const clean = text => String(text ?? '').replace(/\s+/g, ' ').trim();
 
-// The text of a subtree as a name gives it: hidden parts left out, images by their alt, controls' values never read.
+// The text of a subtree as a name gives it: hidden parts left out, images by their alt, controls' values and editable
+// regions, which hold what a person typed, never read.
 function contentText(node, view, depth = 0) {
     if (node.nodeType === 3) return node.textContent;
-    if (node.nodeType !== 1 || depth > 20 || hidden(node, view)) return '';
+    if (node.nodeType !== 1 || depth > 20 || node.isContentEditable || hidden(node, view)) return '';
     const label = node.getAttribute('aria-label');
     if (depth && label) return ` ${label} `;
     if (node.localName === 'img') return ` ${node.getAttribute('alt') ?? ''} `;
@@ -67,7 +68,7 @@ export function nameOf(element, role = roleOf(element), view = element.ownerDocu
     if (labels) return labels;
     const caption = {fieldset: 'legend', table: 'caption', figure: 'figcaption', svg: 'title'}[tag];
     const captioned = caption && [...element.children].find(child => child.localName === caption);
-    if (captioned) return clean(captioned.textContent);
+    if (captioned) return clean(contentText(captioned, null));
     if (tag === 'iframe') return clean(element.getAttribute('title'));
     if (nameFromContent.has(role)) {
         const text = clean(contentText(element, view));
@@ -141,6 +142,6 @@ export function accessibilityTree(page, {limits = treeLimits, clip = (text, leng
             walk(child, depth + (shown ? 1 : 0), named || Boolean(shown && nameFromContent.has(role)));
         }
     };
-    if (page.body && !hidden(page.body, view)) walk(page.body, 0, false);
+    if (page.body && !page.body.isContentEditable && !hidden(page.body, view)) walk(page.body, 0, false);
     return {nodes, truncated};
 }

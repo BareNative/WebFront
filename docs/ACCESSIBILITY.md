@@ -32,7 +32,9 @@ Without axe-core in the lock the matcher fails and says what to install. It need
 sources (1.3.2); the published 1.3.1 does not have it.
 
 The `app` and `life` starters carry this spec (`accessibility.spec.mjs`), and `wf init` declares it in `test.specs`.
-After `wf create`, the command prints what to install and, for another destination than `ui`, what to declare.
+`wf create` prints what to install. In a project that already has a manifest, where `wf init` will not run again, it
+declares the spec when there is no `test` entry, and otherwise says what to add to `test.specs`; before `wf init`, for
+another destination than `ui`, it says what to declare.
 
 A passing run is **not** a WCAG conformance statement: such checks find only a part of the problems, and say nothing of
 the order of focus, the sense of a label or a keyboard trap. Rules axe cannot decide (`incomplete`, such as contrast
@@ -54,7 +56,7 @@ over a gradient or a canvas) do not fail the matcher.
 - The terminal tab is a button. Shift+F10 on it opens the menu, whose entries take the arrow keys, Enter and Escape.
 - In the terminal, Tab completes and belongs to the terminal; **Shift+Tab leaves it**, so the keyboard is never trapped.
   The terminal runs in xterm's screen reader mode and its input is labelled.
-- An inspector window takes the focus when it opens; Escape closes it and gives the focus back to what opened it.
+- An inspector window takes the focus when it opens; Escape, in its bar or in its panel, closes it and gives the focus back to what opened it.
 
 The tests send these keys as DOM events: they check what the page does with them, not how each engine moves the focus.
 

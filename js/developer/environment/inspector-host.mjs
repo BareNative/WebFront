@@ -358,6 +358,8 @@ export async function createInspectorHost({bridge, page, inspectorUrl, access, e
             next.className = 'webfront-inspector-frame';
             next.title = `Inspector: ${panelTitle(id)}`;
             next.setAttribute('src', url);
+            // Keys pressed in the panel stay in its document, of the same origin: each one it loads is listened to.
+            next.addEventListener?.('load', () => next.contentDocument?.addEventListener('keydown', closeOnEscape));
             frame.replaceWith(next);
             frame = next;
         }
@@ -366,8 +368,14 @@ export async function createInspectorHost({bridge, page, inspectorUrl, access, e
         render();
     }
     // The keyboard follows the window the user opened: its bar takes the focus, and closing it gives the focus back to what
-    // held it (the tab of the menu when that is gone). Escape on the window's own controls closes it.
+    // held it (the tab of the menu when that is gone). Escape closes it, in its controls or in its panel, unless a control
+    // used the key (an edition in place cancels).
     let opener = null;
+    function closeOnEscape(event) {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        closeFloating();
+    }
     function takeFocus() {
         const held = page.activeElement;
         if (!panel.contains?.(held)) opener = held && held !== page.body ? held : null;
@@ -558,11 +566,7 @@ export async function createInspectorHost({bridge, page, inspectorUrl, access, e
         if (shownPanel && !reason()) host.detach(shownPanel);
     });
     closeButton.addEventListener('click', closeFloating);
-    panel.addEventListener('keydown', event => {
-        if (event.key !== 'Escape' || event.defaultPrevented) return;
-        event.preventDefault();
-        closeFloating();
-    });
+    panel.addEventListener('keydown', closeOnEscape);
     retry.addEventListener('click', () => { if (retryPanel) host.detach(retryPanel); });
 
     // A detached inspector asks to come back: the page that detached it shows the panel, closes the detached container when

@@ -112,9 +112,24 @@ async function create([starter, directory, ...extra], {bridge, config, signal}) 
     const destination = directory ?? 'ui';
     const help = await createStarter(bridge, config, [starter, destination], {signal});
     // A starter that carries its accessibility spec says how to run it.
-    if (!await exists(bridge, `${destination}/${accessibilitySpec}`)) return help;
-    return `${help}\nAccessibility check: wf install ${accessibilityPackages}, then wf test` +
-        (destination === 'ui' ? '' : ` (add "test": {"specs": ["${destination}/${accessibilitySpec}"]} to ${manifestPath})`);
+    const spec = `${destination}/${accessibilitySpec}`;
+    if (!await exists(bridge, spec)) return help;
+    const check = `${help}\nAccessibility check: wf install ${accessibilityPackages}, then wf test`;
+    // Without a manifest, wf init declares the spec of ui/; with one it will not run again, so this command does.
+    if (!await exists(bridge, manifestPath))
+        return check + (destination === 'ui' ? '' : ` (after wf init, add "test": {"specs": ["${spec}"]} to ${manifestPath})`);
+    const project = await loadProject(bridge);
+    if (!project.source.test) {
+        await declareSpec(bridge, project, spec, signal);
+        return `${check}. wf test runs ${spec}.`;
+    }
+    return project.source.test.specs?.includes(spec) ? check : `${check} (add "${spec}" to "test.specs" in ${manifestPath})`;
+}
+
+async function declareSpec(bridge, project, spec, signal) {
+    const manifest = {...project.source, test: {specs: [spec]}};
+    validateManifest(manifest);
+    await publishTogether(bridge, new Map([[manifestPath, textBytes(serializeManifest(manifest))]]), project, {signal});
 }
 
 const accessibilitySpec = 'accessibility.spec.mjs';
@@ -126,10 +141,7 @@ async function init(args, {bridge, signal}) {
     const result = await initProject(bridge, args, {signal});
     const spec = `ui/${accessibilitySpec}`;
     if (!await exists(bridge, spec)) return result;
-    const project = await loadProject(bridge);
-    const manifest = {...project.source, test: {specs: [spec]}};
-    validateManifest(manifest);
-    await publishTogether(bridge, new Map([[manifestPath, textBytes(serializeManifest(manifest))]]), project, {signal});
+    await declareSpec(bridge, await loadProject(bridge), spec, signal);
     return `${result} wf test runs ${spec}.`;
 }
 
