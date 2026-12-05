@@ -159,6 +159,8 @@ endif()
 # What an agent configuring a project must learn at once: the development model, and how it runs wf itself.
 include(WebFrontAgentGuide)
 webfront_announce_agent_support()
+# webfront_write_sbom(): an application's SPDX bill of materials (docs/DISTRIBUTION.md).
+include(WebFrontSbom)
 
 if(WEBFRONT_ENABLE_TESTING OR WEBFRONT_ENABLE_FUZZING)
   include(TestHardening)
