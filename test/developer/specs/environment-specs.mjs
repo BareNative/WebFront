@@ -132,6 +132,25 @@ describe('The environment', () => {
         await rejects(resolve({path: '#constants', importer: 'main.ts', namespace: 'project', kind: 'import-statement'}), /Unsupported browser import/);
     });
 
+    it('resolves a "#" import that names another package among the dependencies of the importer', async () => {
+        const manifest = {name: 'lib', imports: {'#parser': 'parser-lib', '#tools/*': '@scope/tools/*', '#absent': 'not-installed',
+            '#url': 'https://example.test/x.js', '#node': 'node:fs'}};
+        const lock = {roots: {lib: {id: 'lib@1.0.0'}, 'parser-lib': {id: 'parser-lib@2.0.0'}}, packages: {
+            'lib@1.0.0': {name: 'lib', manifest, dependencies: {'parser-lib': 'parser-lib@1.0.0', '@scope/tools': '@scope+tools@1.0.0'}},
+            'parser-lib@1.0.0': {name: 'parser-lib', manifest: {main: 'main.js'}, dependencies: {}},
+            'parser-lib@2.0.0': {name: 'parser-lib', manifest: {main: 'main.js'}, dependencies: {}},
+            '@scope+tools@1.0.0': {name: '@scope/tools', manifest: {exports: {'./*': './src/*.js'}}, dependencies: {}}}};
+        const files = {'parser-lib@1.0.0': new Map([['main.js', encode('')]]), '@scope+tools@1.0.0': new Map([['src/a.js', encode('')]])};
+        let resolve;
+        virtualPlugin(lock, files, async () => undefined).setup({onResolve: (_, cb) => { resolve = cb; }, onLoad() {}});
+        const from = path => resolve({path, importer: 'lib@1.0.0/index.js', namespace: 'npm', kind: 'import-statement'});
+        expect((await from('#parser')).path).toBe('parser-lib@1.0.0/main.js');
+        expect((await from('#tools/a')).path).toBe('@scope+tools@1.0.0/src/a.js');
+        await rejects(from('#absent'), /Uninstalled browser dependency: not-installed/);
+        await rejects(from('#url'), /Unsupported package export/);
+        await rejects(from('#node'), /Unsupported package export/);
+    });
+
     it('generated gzip words decode to the exact resources and generation is reproducible', async () => {
         const files = new Map([['index.html', encode('<div>PI</div>')], ['app.js', encode('console.log("π")')]]);
         const header = generateProvider(files, 'AppUI', 'MIT */ preserved');

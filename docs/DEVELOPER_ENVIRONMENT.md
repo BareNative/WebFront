@@ -157,7 +157,7 @@ environment. `life` is this example; `app` (environment 0.9.2) is a minimal Type
 application: `ui/main.ts` calls one C++ callback, `app.greet`, and each of its elements has an `id`. Every starter carries an
 `AGENTS.md` that states the model and how an agent runs `wf` (the text of `js/developer/starters/agent-guide.md`).
 
-An import of a locked package that starts with `#` is resolved through the `imports` map of its own `package.json`
+An import of a locked package that starts with `#` is resolved through the `imports` map of its own `package.json`, to a file of that package or to one of its dependencies
 (sources of environment 1.3.2); the project's own `#` specifiers are not resolved.
 
 `store` (sources of environment 1.3.2, not yet published) renders a C++ [state store](STORE.md) without a UI library and

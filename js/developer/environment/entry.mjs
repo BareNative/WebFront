@@ -37,11 +37,12 @@ const matches = (pattern, key) => {
 const matchingPattern = (exports, key) => Object.keys(exports).filter(candidate => candidate.includes('*'))
     .sort((a, b) => b.length - a.length).find(candidate => matches(candidate, key));
 
-function patternEntry(exports, key, conditions) {
+// The target a subpath map gives for a key, as written: the caller says which targets it accepts.
+function patternTarget(exports, key, conditions) {
     const pattern = matchingPattern(exports, key);
     if (!pattern) throw new Error(`Package does not export ${key}`);
     const [before, after] = pattern.split('*');
-    return exportedPath(conditional(exports[pattern], key.slice(before.length, key.length - after.length), conditions), key);
+    return conditional(exports[pattern], key.slice(before.length, key.length - after.length), conditions);
 }
 
 function legacyMain(manifest) {
@@ -49,17 +50,27 @@ function legacyMain(manifest) {
     return manifest.module || manifest.main || 'index.js';
 }
 
-function mapEntry(exports, key, conditions) {
-    if (!Object.hasOwn(exports, key)) return patternEntry(exports, key, conditions);
-    return exportedPath(conditional(exports[key], undefined, conditions), key);
+function mapTarget(exports, key, conditions) {
+    if (!Object.hasOwn(exports, key)) return patternTarget(exports, key, conditions);
+    return conditional(exports[key], undefined, conditions);
 }
+
+const mapEntry = (exports, key, conditions) => exportedPath(mapTarget(exports, key, conditions), key);
+
+// A package name with an optional subpath: not a path, a URL ("node:", "https:") or another "#" name.
+const bareSpecifier = /^(?![./#])[^:]+$/;
 
 const conditionsFor = kind => new Set(['browser', kind, 'default', 'production']);
 
-/** A "#name" a package imports from itself: the file its "imports" map gives, under the conditions of its exports. */
+/**
+ * What the "imports" map of a package gives for its "#name", under the conditions of its exports: {file}, a file of the
+ * package, or {specifier}, another package to resolve among the importer's dependencies.
+ */
 export function packageImport(manifest, specifier, kind = 'import') {
     if (!isSubpathImports(manifest.imports)) throw new Error(`Unsupported browser import: ${specifier}`);
-    return mapEntry(manifest.imports, specifier, conditionsFor(kind));
+    const target = mapTarget(manifest.imports, specifier, conditionsFor(kind));
+    if (target && bareSpecifier.test(target)) return {specifier: target};
+    return {file: exportedPath(target, specifier)};
 }
 
 const isSubpathImports = value => isPlainObject(value) && Object.keys(value).every(key => key.startsWith('#'));

@@ -37,6 +37,16 @@ function resolveBare(args, specifier, importerNode, {lock, find}) {
     return find('npm', `${id}/${packageEntry(lock.packages[id].manifest, parts.join('/'), kindOf(args))}`);
 }
 
+// A "#name" gives a file of the package or another package, which the browser field applies to like a written import.
+function resolveSubpathImport(args, specifier, importerNode, context) {
+    const target = packageImport(importerNode.manifest, specifier, kindOf(args));
+    if (target.file !== undefined) return context.find('npm', `${packageId(args.importer)}/${target.file}`);
+    const browser = applyBrowserField(importerNode, {...args, path: target.specifier});
+    if (browser.empty) return {path: browser.specifier, namespace: 'empty'};
+    if (browser.local) return context.find('npm', browser.local);
+    return resolveBare(args, browser.specifier, importerNode, context);
+}
+
 export async function resolveImport(args, lock, find) {
     if (args.kind === 'entry-point') return find('project', normalize(args.path));
     const importerNode = args.namespace === 'npm' ? lock.packages[packageId(args.importer)] : null;
@@ -46,7 +56,7 @@ export async function resolveImport(args, lock, find) {
     if (browser.specifier.startsWith('.')) return resolveRelative(args, browser.specifier, find);
     // Only a locked package has "imports" of its own; the project's "#" specifiers stay unsupported.
     if (importerNode && browser.specifier.startsWith('#'))
-        return find('npm', `${packageId(args.importer)}/${packageImport(importerNode.manifest, browser.specifier, kindOf(args))}`);
+        return resolveSubpathImport(args, browser.specifier, importerNode, {lock, find});
     if (/^(?:[a-z]+:|\/|#)/i.test(browser.specifier)) throw new Error(`Unsupported browser import: ${browser.specifier}`);
     return resolveBare(args, browser.specifier, importerNode, {lock, find});
 }
