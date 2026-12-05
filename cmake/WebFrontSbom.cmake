@@ -25,7 +25,8 @@ macro(_webfront_sbom_package name version location comment)
     _webfront_sbom_string(_location "${location}")
     _webfront_sbom_string(_comment "${comment}")
     string(APPEND _packages ",\n    {\"SPDXID\": \"SPDXRef-Package-${_count}\", \"name\": ${_name}, \"versionInfo\": ${_version},"
-        " \"downloadLocation\": ${_location}, \"filesAnalyzed\": false, \"comment\": ${_comment}}")
+        " \"downloadLocation\": ${_location}, \"filesAnalyzed\": false, \"comment\": ${_comment},"
+        " \"licenseConcluded\": \"NOASSERTION\", \"licenseDeclared\": \"NOASSERTION\", \"copyrightText\": \"NOASSERTION\"}")
     string(APPEND _relations ",\n    {\"spdxElementId\": \"SPDXRef-Application\", \"relationshipType\": \"DEPENDS_ON\","
         " \"relatedSpdxElement\": \"SPDXRef-Package-${_count}\"}")
 endmacro()
@@ -46,13 +47,21 @@ function(webfront_write_sbom)
 
     _webfront_sbom_package(stdnet "${_webfront_stdnet_commit}"
         "git+https://github.com/ambroise-leclerc/stdnet.git@${_webfront_stdnet_commit}" "C++ header-only dependency of WebFront")
-    if(STDNET_STDEXEC_TAG)
+    # stdnet sets the tag even when it does not fetch stdexec (standard senders, or a target of the parent's own).
+    include(FetchContent)
+    set(stdexec_source "")
+    FetchContent_GetProperties(stdexec SOURCE_DIR stdexec_source)
+    if(stdexec_source AND STDNET_STDEXEC_TAG)
         _webfront_sbom_package(stdexec "${STDNET_STDEXEC_TAG}"
             "git+https://github.com/NVIDIA/stdexec.git@${STDNET_STDEXEC_TAG}" "C++ header-only dependency of stdnet")
     endif()
 
     if(ARG_LOCK)
-        file(READ "${ARG_LOCK}" lock)
+        get_filename_component(lock_file "${ARG_LOCK}" ABSOLUTE)
+        if(NOT CMAKE_SCRIPT_MODE_FILE)  # `wf install` changes the lock: configure again at the next build
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${lock_file}")
+        endif()
+        file(READ "${lock_file}" lock)
         string(JSON length LENGTH "${lock}" packages)
         if(length GREATER 0)
             math(EXPR last "${length} - 1")
@@ -79,7 +88,7 @@ function(webfront_write_sbom)
     _webfront_sbom_string(application "${ARG_NAME}")
     _webfront_sbom_string(application_version "${ARG_VERSION}")
     string(TIMESTAMP created "%Y-%m-%dT%H:%M:%SZ" UTC)
-    string(SHA256 digest "${ARG_NAME} ${ARG_VERSION} ${_packages}")
+    string(SHA256 digest "${ARG_NAME} ${ARG_VERSION} ${created} ${_packages}")
     file(WRITE "${ARG_OUTPUT}" "{
   \"spdxVersion\": \"SPDX-2.3\",
   \"dataLicense\": \"CC0-1.0\",
@@ -88,7 +97,7 @@ function(webfront_write_sbom)
   \"documentNamespace\": \"urn:webfront:sbom:${digest}\",
   \"creationInfo\": {\"created\": \"${created}\", \"creators\": [\"Tool: webfront_write_sbom\"]},
   \"packages\": [
-    {\"SPDXID\": \"SPDXRef-Application\", \"name\": ${application}, \"versionInfo\": ${application_version}, \"downloadLocation\": \"NOASSERTION\", \"filesAnalyzed\": false}${_packages}
+    {\"SPDXID\": \"SPDXRef-Application\", \"name\": ${application}, \"versionInfo\": ${application_version}, \"downloadLocation\": \"NOASSERTION\", \"filesAnalyzed\": false, \"licenseConcluded\": \"NOASSERTION\", \"licenseDeclared\": \"NOASSERTION\", \"copyrightText\": \"NOASSERTION\"}${_packages}
   ],
   \"relationships\": [
     {\"spdxElementId\": \"SPDXRef-DOCUMENT\", \"relationshipType\": \"DESCRIBES\", \"relatedSpdxElement\": \"SPDXRef-Application\"}${_relations}
