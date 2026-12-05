@@ -520,6 +520,14 @@ void windowTitle() {
         throw std::runtime_error("The default window title must be the executable's name");
     if (defaultTitle != "webkitgtk_lifecycle")
         throw std::runtime_error("Unexpected default window title: " + defaultTitle);
+
+    // Decoration and minimum size are properties GTK reports back; the state of an unshown window is not.
+    gtk::Session session(webfront::detail::BoundContentPolicy{}, {.frameless = true, .minimumWidth = 640, .minimumHeight = -3});
+    session.create();
+    int width = 0, height = 0;
+    session.a.widgetGetSizeRequest(session.window, &width, &height);
+    if (session.a.windowGetDecorated(session.window) != 0 || width != 640 || height != -1)
+        throw std::runtime_error("The frameless and minimum size options were not applied");
 }
 
 /// The environment of a process of ours, or empty when it cannot be read.

@@ -66,6 +66,11 @@ on a command line or in a URL.
 
 ## Window title and size
 
+`maximized`, `fullscreen`, `frameless`, `minimumWidth` and `minimumHeight` set the initial state, decoration and
+smallest size of the window. **Only WebKitGTK and CEF apply them**; WebView2 and WKWebView ignore them, and a window
+manager or compositor may not honour them. A frameless window has no close button: the page offers one. Persisted
+geometry, menus and tray icons are not provided; use the [native window](#native-window).
+
 `WebFrontConfig::window` (`webfront::WindowOptions`: `title`, `width`, `height`) sets the initial window of the
 embedded frontends (WebKitGTK, CEF, WebView2, WKWebView); the system browser ignores it. An empty title selects the
 executable's name ("WebFront" if it cannot be determined), and a non-positive size selects 1200 x 800. `BasicWF` passes the

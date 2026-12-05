@@ -94,6 +94,12 @@ public:
     const char* (*windowGetTitle)(Object)                                         = symbol<decltype(windowGetTitle)>("gtk_window_get_title");
     void (*windowSize)(Object, int, int)                                          = symbol<decltype(windowSize)>("gtk_window_set_default_size");
     void (*windowChild)(Object, Object)                                           = symbol<decltype(windowChild)>("gtk_window_set_child");
+    void (*windowMaximize)(Object)                                                = symbol<decltype(windowMaximize)>("gtk_window_maximize");
+    void (*windowFullscreen)(Object)                                              = symbol<decltype(windowFullscreen)>("gtk_window_fullscreen");
+    void (*windowDecorated)(Object, int)                                          = symbol<decltype(windowDecorated)>("gtk_window_set_decorated");
+    int (*windowGetDecorated)(Object)                                             = symbol<decltype(windowGetDecorated)>("gtk_window_get_decorated");
+    void (*widgetSizeRequest)(Object, int, int)                                   = symbol<decltype(widgetSizeRequest)>("gtk_widget_set_size_request");
+    void (*widgetGetSizeRequest)(Object, int*, int*)                              = symbol<decltype(widgetGetSizeRequest)>("gtk_widget_get_size_request");
     void (*widgetOpacity)(Object, double)                                         = symbol<decltype(widgetOpacity)>("gtk_widget_set_opacity");
     void (*windowPresent)(Object)                                                 = symbol<decltype(windowPresent)>("gtk_window_present");
     void (*widgetVisible)(Object, int)                                            = symbol<decltype(widgetVisible)>("gtk_widget_set_visible");
@@ -555,6 +561,16 @@ struct Session : FailureState {
         a.windowTitle(window, windowOptions.title.c_str());
         a.windowSize(window, windowOptions.width, windowOptions.height);
         a.windowChild(window, view);
+        if (windowOptions.minimumWidth > 0 || windowOptions.minimumHeight > 0)  // -1: no minimum on that side
+            a.widgetSizeRequest(window,
+                                windowOptions.minimumWidth > 0 ? windowOptions.minimumWidth : -1,
+                                windowOptions.minimumHeight > 0 ? windowOptions.minimumHeight : -1);
+        if (windowOptions.frameless)
+            a.windowDecorated(window, 0);
+        if (windowOptions.fullscreen)
+            a.windowFullscreen(window);
+        else if (windowOptions.maximized)
+            a.windowMaximize(window);
         configureSettings();
         applyBackground();
         installViewAssociation();
