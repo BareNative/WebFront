@@ -157,6 +157,13 @@ environment. `life` is this example; `app` (environment 0.9.2) is a minimal Type
 application: `ui/main.ts` calls one C++ callback, `app.greet`, and each of its elements has an `id`. Every starter carries an
 `AGENTS.md` that states the model and how an agent runs `wf` (the text of `js/developer/starters/agent-guide.md`).
 
+An import of a locked package that starts with `#` is resolved through the `imports` map of its own `package.json`
+(sources of environment 1.3.2); the project's own `#` specifiers are not resolved.
+
+`store` (sources of environment 1.3.2, not yet published) renders a C++ [state store](STORE.md) without a UI library and
+without dependency: `ui/main.ts` carries in a comment the C++ that feeds it, and `webfront-store.mjs` with
+`webfront-store.d.mts` are copies of `@webfront/store`, written into the starter by the environment build.
+
 The starter contains editable TSX/CSS and a recipe of exact versions; `wf init` does not copy it, so list the dependencies with `wf install` and declare `test.specs`, `entries` and `providers` in the manifest yourself.
 `wf create life another-directory` selects a different new destination; existing directories
 are never replaced. React DOM pulls scheduler transitively and checks its React peer.
@@ -1043,14 +1050,14 @@ wf run build build-developer-environment --refresh-bootstrap
 ```
 
 `js/developer/scripts/build.mjs` bundles the environment and compiler with the locked esbuild-wasm (run in the script's
-Worker), includes esbuild.wasm, xterm styles and licenses, and writes deterministic `environment.tgz`, `app-starter.tgz`, `life-starter.tgz`,
+Worker), includes esbuild.wasm, xterm styles and licenses, and writes deterministic `environment.tgz`, `app-starter.tgz`, `life-starter.tgz`, `store-starter.tgz`,
 `provision.json` and `DeveloperReleaseData.hpp`. The version and public base URL are in
 `js/developer/tools/distribution.json`. `--refresh-bootstrap` additionally refreshes the two checked-in JS bundles, their
 input checksums (`bundles.json`, over `js/developer/tools/bundle-inputs.json`) and the pinned header; the core headers that embed
 the bundles come from `cmake --build <dir> --target webfront-embedded-assets`. Without
 that flag, it writes only to the output directory. `site.mjs` stages a build into the GitHub Pages site and `pin.mjs`
 checks the pinned header against the published archive. The headers of the core's embedded assets are rendered by `js/core/EmbedAsset.cmake`, in pure CMake (see below). The archives have the package identifiers
-`@webfront/developer-environment`, `@webfront/app-starter` and `@webfront/life-starter`. They are distributed as static
+`@webfront/developer-environment`, `@webfront/app-starter`, `@webfront/life-starter` and `@webfront/store-starter`. They are distributed as static
 GitHub Pages downloads; no npm publication or scope ownership is required.
 
 The version in `distribution.json` is the version built from the current sources (currently 1.0.3, not yet published).
