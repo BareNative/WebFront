@@ -7,7 +7,7 @@ to the standard tier.
 | --- | --- | --- | --- |
 | Fast | `fast` | C++ unit tests (`include/webfront/testing/Bdd.hpp`) and the Python tool tests; no browser, no nested build | Locally on demand, and as the first test step of every Linux/Windows/macOS desktop job |
 | Standard | none, or `web-integration` | Everything but the portability tests: unit tests, real-browser integration, `wf` commands, embedded builds | Every pull request and every push to `develop` or `master` |
-| Portability | `portability` | The library consumed from another project: `AddSubdirectoryConsumer`, `BddConsumer` | Weekly, and on every pull request into `master` |
+| Portability | `portability` | The library consumed from another project: `AddSubdirectoryConsumer`, `BddConsumer`, `InstalledPackageConsumer` | Weekly, and on every pull request into `master` |
 
 ```sh
 ctest --test-dir build -L fast --parallel 4                # about one second
@@ -123,6 +123,9 @@ of the headers can break it. Locally, `ctest -LE configuration` leaves them out.
 The coverage capture (`lcov`) runs on a push to `develop` or `master` and in the full tier. A pull request still builds and
 runs the instrumented Linux tests, but nothing reads a pull request's capture.
 
+Every desktop job, after its tests, also packages the embedded Life example (`examples/life/package/`) from the provider the
+developer journey generated, installs the installer, runs `--check` and removes it (#762).
+
 ## Advanced checks
 
 These run on the weekly schedule (Monday 04:23 UTC), on every pull request whose base is `master`, and on a manual
@@ -133,6 +136,9 @@ dispatch with `repeat_desktop_tests`:
 - the `portability` job: the consumer project configured with Ninja (GCC on Linux, MSVC on Windows, Apple clang on macOS),
   with Unix Makefiles (Clang 23) and, reported but never blocking until it has run on a hosted runner, the Visual Studio
   2026 generator. There is no compiler cache: a new user compiles everything;
+- the `packages` job (#762): the vcpkg overlay port and the Conan recipe on Linux, then a consumer building Hello World with
+  `find_package(WebFront)` and the public network cut; the `InstalledPackageConsumer` portability case does the same from
+  `cmake --install` on every portability platform;
 - the `gcc13-arm64` job (#548): GCC 13 on a hosted Linux aarch64 runner (`ubuntu-24.04-arm`), compiling the library, the examples and
   the tests with warnings that are not errors (libstdc++ 13 reports false `-Wnull-dereference` positives, #526), then running
   the fast tier, then rebuilding the tests under GCC 13 ASan/UBSan and repeating the fast tier (#525, S2 support).
