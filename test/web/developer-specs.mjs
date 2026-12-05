@@ -1444,10 +1444,13 @@ try {
                 clock.fire(750);
             };
             const shows = text => () => pagePreview.contentDocument?.getElementById('root')?.textContent === text;
+            // The frame may still show the former preview: the document of this loop is the one its first build loads.
+            const navigated = new Promise(resolve => pagePreview.addEventListener('load', resolve, {once: true}));
             const devResult = execute(['dev', 'layout/main.ts'], {...context, preview: pagePreview, signal: devStop.signal,
                 write: text => { devOutput += text; }}).then(() => null, error => error);
             try {
                 await until(() => /Preview ready/.test(devOutput) && shows('layout-one')(), 'wf dev did not start');
+                await navigated;
                 // A change of the stylesheet alone keeps the document, with its state and its bridge.
                 const color = () => pagePreview.contentWindow.getComputedStyle(pagePreview.contentDocument.getElementById('root')).color;
                 await until(() => color() === 'rgb(1, 2, 3)', 'The preview must carry the stylesheet');
