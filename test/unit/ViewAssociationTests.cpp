@@ -1082,19 +1082,19 @@ const Scenario callbackRequirements{"A function that requires the embedded view 
                                                 [&] {
                                                     ++runs;
                                                 },
-                                                access::localView);
+                                                callers::localView);
                                             app.cppFunction(
                                                 "local",
                                                 [&] {
                                                     ++trusted;
                                                 },
-                                                access::localClient);
+                                                callers::localClient);
                                             app.cppFunction(
                                                 "never",
                                                 [&] {
                                                     ++refusedByRule;
                                                 },
-                                                access::localClient && access::when("never", [](const access::Caller&) -> bool {
+                                                callers::localClient && callers::when("never", [](const callers::Caller&) -> bool {
                                                     throw 42;  // not even a std::exception
                                                 }));
                                             connect(app, proven ? testing::LaunchSecret<ViewApp>::of(app) : std::string{});
@@ -1113,7 +1113,7 @@ const Scenario callbackRequirements{"A function that requires the embedded view 
                                             }));
                                         }
                                         requireThrows<std::invalid_argument>([] {
-                                            (void)access::when("*/ injected", [](const access::Caller&) {
+                                            (void)callers::when("*/ injected", [](const callers::Caller&) {
                                                 return true;
                                             });
                                         });

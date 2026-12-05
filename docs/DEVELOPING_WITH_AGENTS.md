@@ -39,7 +39,7 @@ cross the bridge.
 ### A callback that acts checks its caller
 
 WebFront guards its own functions, not the application's: it does not know what a `cppFunction` does. State what it asks
-of its caller when you register it, as in `app.cppFunction("app.saveScript", saveScript, webfront::access::localClient)`
+of its caller when you register it, as in `app.cppFunction("app.saveScript", saveScript, webfront::callers::localClient)`
 ([requirements](CONTENT_POLICY.md#callback-requirements)), or check inside. **A callback that
 writes the project or what the server serves, starts a process, or exposes a state the application would not show to any
 client takes the calling `UI` as its first parameter and checks `ui.isLocalClient()` before acting** (ADR-027, section 2).

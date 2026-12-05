@@ -18,7 +18,7 @@ these entries stays in the GitHub releases and the Git history.
 - A type that converts to `std::string_view` without being a string is no longer written as text by `info()`, `fail()` and `checkEqual` (it appears as `{?}` without a `Printer`): specialize `webfront::bdd::isString` (or `Printer`) for it (#739, `docs/BDD.md`).
 
 ### Added
-- Declare who may call a C++ function at registration (`webfront::access::localView`, `localClient`, `space`, `when`): WebFront refuses the others with `webfront.denied` before the function runs (#761, ADR-008, `docs/CONTENT_POLICY.md`).
+- Declare who may call a C++ function at registration (`webfront::callers::localView`, `localClient`, `space`, `when`): WebFront refuses the others with `webfront.denied` before the function runs (#761, ADR-008, `docs/CONTENT_POLICY.md`).
 - Opt-in reconnection of the bridge (`webFront.reconnect`), with its states and `onDisconnect`/`onReconnect`, and the identity of the page for C++ (`ui.pageId()`); the Life React example restores its simulation (#760, ADR-004, `docs/ASYNC_EXECUTION.md`).
 - Stream typed values from C++ to the page: a callback returns a `webfront::Stream<T>`, read with `for await` over `webFront.cppStream(name)(...)`, with back-pressure, errors and cancellation (#758, ADR-004, `docs/ASYNC_EXECUTION.md`).
 - Declare the JavaScript functions your C++ calls with `app.expectJsFunction<R(Args...)>(name)`: `wf bindings` writes `interface JsFunctions`, and `wf check` refuses a page whose `satisfies JsFunctions` misses or mistypes one (#774, ADR-027, `docs/DEVELOPER_ENVIRONMENT.md`).

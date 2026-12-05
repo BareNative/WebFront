@@ -16,7 +16,7 @@
 #include <string_view>
 #include <utility>
 
-namespace webfront::access {
+namespace webfront::callers {
 
 /// What a requirement may decide on: facts WebFront established about the calling connection, never what the page claims.
 struct Caller {
@@ -28,7 +28,7 @@ struct Caller {
 
 /**
  * @brief What a C++ function asks of its caller, declared when it is registered:
- * `app.cppFunction("save", save, webfront::access::localView)`. WebFront checks it before the function runs and rejects the
+ * `app.cppFunction("save", save, webfront::callers::localView)`. WebFront checks it before the function runs and rejects the
  * Promise with `webfront.denied` otherwise. The label is what the registry and the generated declarations show.
  */
 class Requirement {
@@ -99,4 +99,4 @@ inline const Requirement localClient{"localClient", [](const Caller& caller) {
     return {std::move(label), std::move(check)};
 }
 
-}  // namespace webfront::access
+}  // namespace webfront::callers

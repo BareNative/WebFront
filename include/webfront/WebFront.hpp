@@ -9,9 +9,9 @@
 
 #pragma once
 
-#include "Access.hpp"
 #include "BridgeError.hpp"
 #include "Broadcast.hpp"
+#include "Callers.hpp"
 #include "DeferredCalls.hpp"
 #include "details/SpaceState.hpp"
 #include "dom/Document.hpp"
@@ -1369,11 +1369,11 @@ public:
         return registerCppFunction<R, Args...>(std::move(functionName), std::forward<decltype(function)>(function), location);
     }
 
-    /// As cppFunction, for the callers `requirement` admits only (webfront::access): WebFront refuses the others with
+    /// As cppFunction, for the callers `requirement` admits only (webfront::callers): WebFront refuses the others with
     /// `webfront.denied`, without running the function.
     template <typename R, typename... Args>
     bool
-    cppFunction(std::string functionName, auto&& function, access::Requirement requirement, std::source_location location = std::source_location::current()) {
+    cppFunction(std::string functionName, auto&& function, callers::Requirement requirement, std::source_location location = std::source_location::current()) {
         refuseReservedName(functionName);
         return registerCppFunction<R, Args...>(std::move(functionName), std::forward<decltype(function)>(function), location, std::move(requirement));
     }
@@ -1409,7 +1409,7 @@ public:
     template <typename Function>
     bool cppFunction(std::string          functionName,
                      Function&&           function,
-                     access::Requirement  requirement,
+                     callers::Requirement requirement,
                      std::source_location location = std::source_location::current()) {
         using Callable = std::remove_cvref_t<Function>;
         static_assert(detail::has_callable_traits<Callable>,
@@ -1634,7 +1634,7 @@ private:
     }
 
     template <typename R, typename... Args>
-    bool registerCppFunction(std::string functionName, auto&& function, const std::source_location& location, access::Requirement requirement = {}) {
+    bool registerCppFunction(std::string functionName, auto&& function, const std::source_location& location, callers::Requirement requirement = {}) {
         if (cppFunctions.contains(functionName))
             return false;
         // The record is listed once the registration is accepted: nothing reads a function that is not registered.
@@ -1650,10 +1650,10 @@ private:
 
     /// The handler behind the requirement of its registration: a caller it refuses gets `webfront.denied`, and the function
     /// does not run. Without a requirement the handler is returned as it is; a distribution build then says so once.
-    CppHandler guarded(std::string_view functionName, access::Requirement requirement, CppHandler handler) {
+    CppHandler guarded(std::string_view functionName, callers::Requirement requirement, CppHandler handler) {
         if (!requirement.declared()) {
 #if defined(WEBFRONT_DISTRIBUTION) && WEBFRONT_DISTRIBUTION
-            log::warn("The C++ function '{}' declares no access requirement: state webfront::access::anyone if every browser may call it", functionName);
+            log::warn("The C++ function '{}' declares no access requirement: state webfront::callers::anyone if every browser may call it", functionName);
 #endif
             return handler;
         }

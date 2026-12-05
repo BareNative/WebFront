@@ -91,16 +91,16 @@ script or an image from another site, or calls another server, now needs its own
 The origin check admits a page to the bridge; a registration can ask more of the caller:
 
 ```cpp
-app.cppFunction("app.saveScript", saveScript, webfront::access::localView);
+app.cppFunction("app.saveScript", saveScript, webfront::callers::localView);
 ```
 
 | Requirement | Admits |
 | --- | --- |
-| `access::anyone` | every admitted browser, declared on purpose |
-| `access::localView` | the proven view of an embedded frontend |
-| `access::localClient` | what `UI::isLocalClient()` admits |
-| `access::space(prefix)` | pages of a space whose path starts with `prefix` |
-| `access::when(label, predicate)` | what the predicate accepts; a throw refuses |
+| `callers::anyone` | every admitted browser, declared on purpose |
+| `callers::localView` | the proven view of an embedded frontend |
+| `callers::localClient` | what `UI::isLocalClient()` admits |
+| `callers::space(prefix)` | pages of a space whose path starts with `prefix` |
+| `callers::when(label, predicate)` | what the predicate accepts; a throw refuses |
 
 Requirements combine with `&&`. WebFront checks them before the function runs; a refused Promise rejects with the code
 `webfront.denied` and the refusal is logged. The label appears in `registeredFunctions()` and as a comment in the generated

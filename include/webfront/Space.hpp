@@ -99,13 +99,13 @@ public:
     /// the inspectors from its pages nor pose as one (ADR-027, section 1)
     template <typename R, typename... Args>
     bool cppFunction(std::string functionName, auto&& function, std::source_location location = std::source_location::current()) {
-        return cppFunction<R, Args...>(std::move(functionName), std::forward<decltype(function)>(function), access::Requirement{}, location);
+        return cppFunction<R, Args...>(std::move(functionName), std::forward<decltype(function)>(function), callers::Requirement{}, location);
     }
 
     /// As BasicWF::cppFunction with an access requirement.
     template <typename R, typename... Args>
     bool
-    cppFunction(std::string functionName, auto&& function, access::Requirement requirement, std::source_location location = std::source_location::current()) {
+    cppFunction(std::string functionName, auto&& function, callers::Requirement requirement, std::source_location location = std::source_location::current()) {
         if (inspect::isReservedName(functionName))
             throw std::invalid_argument("webfront::BasicSpace::cppFunction(): names starting with 'webfront.inspector.' are reserved to WebFront");
         // The inspectors list it with the path of this space, until the space releases it (ADR-027, section 7).
@@ -141,7 +141,7 @@ public:
     template <typename Function>
     bool cppFunction(std::string          functionName,
                      Function&&           function,
-                     access::Requirement  requirement,
+                     callers::Requirement requirement,
                      std::source_location location = std::source_location::current()) {
         using Callable = std::remove_cvref_t<Function>;
         static_assert(detail::has_callable_traits<Callable>, "Give cppFunction<ReturnType, ArgTypes...> for this callable");
