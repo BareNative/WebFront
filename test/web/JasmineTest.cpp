@@ -584,6 +584,9 @@ private:
         webFront->cppFunction("restartableStart", [this](const string& port, const string& origin) {
             return restartable.start(port, origin);
         });
+        webFront->cppFunction("restartableStartUnframed", [this](const string& origin) {
+            return restartable.start("0", origin, false);
+        });
         webFront->cppFunction("restartableStop", [this] {
             restartable.stop();
         });

@@ -11,6 +11,7 @@
 #include <webfront/ContentPolicy.hpp>
 #include <webfront/http/HTTPServer.hpp>
 #include <webfront/networking/NetworkingMock.hpp>
+#include <webfront/system/IndexFS.hpp>
 #include <webfront/testing/Bdd.hpp>
 #include <webfront/tooling/Logger.hpp>
 
@@ -264,3 +265,62 @@ const Scenario webSocketUpgrades{"WebSocket upgrades authorize Origin before ret
                                          require(capture.messages.back().contains("wildcard binds authorize loopback only"));
                                      });
                                  }};
+
+const Scenario framedBridges{"A framed page gets no bridge unless the policy lists its directory", [] {
+                                 using namespace webfront::http;
+                                 using Net          = networking::NetworkingMock;
+                                 const auto upgrade = [](const std::string& target, ContentPolicy policy = {}, bool developer = false) {
+                                     const std::string input = "GET " + target
+                                                               + " HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                                                 "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+                                     Request           request;
+                                     require(request.parseSomeData(input.begin(), input.end()));
+                                     RequestHandler<Net, MockFileSystem<>> handler{
+                                         ".",
+                                         detail::BoundContentPolicy{"http://127.0.0.1:9002/", std::move(policy)}
+                                     };
+                                     if (developer)
+                                         handler.serveDeveloperEnvironment();
+                                     return handler.handleRequest(request).statusCode;
+                                 };
+                                 require(upgrade("/") == Response::switchingProtocols);
+                                 require(upgrade("/?wf-frame=1") == Response::forbidden);
+                                 require(upgrade("/?a=b&wf-frame=1") == Response::forbidden);
+                                 require(upgrade("/widgets/?wf-frame=1", {.framedBridgePaths = {"/widgets/"}}) == Response::switchingProtocols);
+                                 require(upgrade("/other/?wf-frame=1", {.framedBridgePaths = {"/widgets/"}}) == Response::forbidden);
+                                 require(upgrade("/?wf-frame=1", {}, true) == Response::switchingProtocols);
+                                 requireThrows<std::invalid_argument>([] {
+                                     (void)detail::BoundContentPolicy{"http://127.0.0.1:9002/", {.framedBridgePaths = {"widgets"}}};
+                                 });
+                             }};
+
+const Scenario embeddedSecurityPolicy{"Embedded HTML carries a Content-Security-Policy, which the application can replace or remove", [] {
+                                          const auto policy = [](ContentPolicy options, const char* url = "http://127.0.0.1:9002/") {
+                                              return std::string{
+                                                  detail::BoundContentPolicy{url, std::move(options)}
+                                                  .contentSecurityPolicy()
+                                              };
+                                          };
+                                          const auto built = policy({});
+                                          require(built.starts_with("default-src 'self'; connect-src 'self' ws://127.0.0.1:9002;"));
+                                          require(policy({}, "https://127.0.0.1:9002/").contains("connect-src 'self' wss://127.0.0.1:9002;"));
+                                          requireEqual(policy({.contentSecurityPolicy = "default-src *"}), std::string{"default-src *"});
+                                          require(policy({.contentSecurityPolicy = ""}).empty());
+                                          requireThrows<std::invalid_argument>([&] {
+                                              (void)policy({.contentSecurityPolicy = "x\r\nY: 1"});
+                                          });
+                                          then("only the HTML of embedded assets receives it", [&] {
+                                              using namespace webfront::http;
+                                              using Net = networking::NetworkingMock;
+                                              RequestHandler<Net, fs::IndexFS> handler{"."};
+                                              const auto                       headerOf = [&](const char* target) {
+                                                  const std::string input = "GET " + std::string(target)
+                                                                            + " HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n\r\n";
+                                                  Request           request;
+                                                  require(request.parseSomeData(input.begin(), input.end()));
+                                                  return handler.handleRequest(request).getHeaderValue("Content-Security-Policy");
+                                              };
+                                              require(headerOf("/index.html").has_value());
+                                              require(!headerOf("/WebFront.js").has_value());
+                                          });
+                                      }};

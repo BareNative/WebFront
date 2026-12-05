@@ -39,6 +39,15 @@ struct ContentPolicy {
     bool noSniff{false};
     /// `Cache-Control` of the HTML files the HTTP server serves (not the routes, which set their own); empty: no header.
     std::string htmlCacheControl{};
+    /// The pages that may open the bridge from a frame: prefixes of the directory of the page ("/widgets/"), "/" for all.
+    /// Empty (the default): a page in an `<iframe>` or `<frame>` gets no bridge. The page itself says it is framed, which
+    /// stops embedding a page of the application, not a script of the same origin that means to reach the bridge.
+    std::vector<std::string> framedBridgePaths{};
+    /// `Content-Security-Policy` of the HTML files served from embedded assets. Unset: defaultContentSecurityPolicy(), which
+    /// loads from the application's own origin only. It admits inline scripts, which UI::addScript() needs, so it does not
+    /// stop injected markup from running. Empty: no header. A reply that sets the header
+    /// itself (a route) and the files of a document root or of the developer environment are left as they are.
+    std::optional<std::string> contentSecurityPolicy{};
 };
 
 namespace detail {
@@ -171,6 +180,26 @@ public:
         normalize(policy.navigationAllowedOrigins);
         requireReferrerPolicy(policy.referrerPolicy);
         requireFieldValue("htmlCacheControl", policy.htmlCacheControl);
+        requireContentOptions(policy);
+        // 'self' covers the WebSocket of the same origin in current engines; older WebKit needs it named.
+        std::string socket{applicationOrigin.starts_with("https:") ? "wss:" : "ws:"};
+        socket.append(applicationOrigin, applicationOrigin.find(':') + 1);
+        defaultSecurityPolicy.append("default-src 'self'; connect-src 'self' ")
+            .append(socket)
+            .append("; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' "
+                    "blob:; object-src 'none'; base-uri 'self'");
+    }
+
+    /// The `Content-Security-Policy` of an embedded HTML file; empty: none.
+    [[nodiscard]] std::string_view contentSecurityPolicy() const noexcept {
+        return policy.contentSecurityPolicy ? std::string_view{*policy.contentSecurityPolicy} : std::string_view{defaultSecurityPolicy};
+    }
+
+    /// Whether a framed page of the directory `path` may open the bridge.
+    [[nodiscard]] bool allowsFramedBridge(std::string_view path) const {
+        return std::ranges::any_of(policy.framedBridgePaths, [path](const std::string& prefix) {
+            return path.starts_with(prefix);
+        });
     }
 
     /// Throws std::invalid_argument for what the constructor would refuse in `options`, without an application URL: the server
@@ -181,6 +210,7 @@ public:
                 (void)requireOrigin(origin);
         requireReferrerPolicy(options.referrerPolicy);
         requireFieldValue("htmlCacheControl", options.htmlCacheControl);
+        requireContentOptions(options);
     }
 
     bool allowsBridge(std::optional<std::string_view> origin) const {
@@ -228,6 +258,15 @@ public:
 private:
     ContentPolicy policy;
     std::string   applicationOrigin;
+    std::string   defaultSecurityPolicy;
+
+    static void requireContentOptions(const ContentPolicy& options) {
+        if (options.contentSecurityPolicy)
+            requireFieldValue("contentSecurityPolicy", *options.contentSecurityPolicy);
+        for (const auto& prefix : options.framedBridgePaths)
+            if (!prefix.starts_with('/') || !prefix.ends_with('/'))
+                throw std::invalid_argument("WebFront: a framed bridge path starts and ends with '/': " + prefix);
+    }
 
     static std::string requireOrigin(std::string_view value, bool originOnly = true) {
         if (auto origin = contentOrigin(value, originOnly))

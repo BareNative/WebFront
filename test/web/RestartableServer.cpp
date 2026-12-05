@@ -38,11 +38,13 @@ struct RestartableServer::Instance {
 RestartableServer::RestartableServer()  = default;
 RestartableServer::~RestartableServer() = default;
 
-std::string RestartableServer::start(const std::string& port, const std::string& origin) {
+std::string RestartableServer::start(const std::string& port, const std::string& origin, bool framed) {
     instance.reset();
     WebFrontConfig config{.port = port};
     config.contentPolicy.bridgeAllowedOrigins = {origin};
-    instance                                  = std::make_unique<Instance>(std::move(config));
+    if (framed)
+        config.contentPolicy.framedBridgePaths = {"/"};
+    instance = std::make_unique<Instance>(std::move(config));
     return std::string{instance->app.port()};
 }
 

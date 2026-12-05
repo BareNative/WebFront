@@ -21,7 +21,8 @@ public:
     RestartableServer& operator=(const RestartableServer&) = delete;
 
     /// Stops the application if it runs, then starts one on `port` ("0": any) that accepts `origin`; returns its port.
-    std::string start(const std::string& port, const std::string& origin);
+    /// `framed` lists every directory in framedBridgePaths, for specs that run in the frame of wf test.
+    std::string start(const std::string& port, const std::string& origin, bool framed = true);
     void        stop();
 
 private:

@@ -99,12 +99,22 @@ public:
     /// the inspectors from its pages nor pose as one (ADR-027, section 1)
     template <typename R, typename... Args>
     bool cppFunction(std::string functionName, auto&& function, std::source_location location = std::source_location::current()) {
+        return cppFunction<R, Args...>(std::move(functionName), std::forward<decltype(function)>(function), access::Requirement{}, location);
+    }
+
+    /// As BasicWF::cppFunction with an access requirement.
+    template <typename R, typename... Args>
+    bool
+    cppFunction(std::string functionName, auto&& function, access::Requirement requirement, std::source_location location = std::source_location::current()) {
         if (inspect::isReservedName(functionName))
             throw std::invalid_argument("webfront::BasicSpace::cppFunction(): names starting with 'webfront.inspector.' are reserved to WebFront");
         // The inspectors list it with the path of this space, until the space releases it (ADR-027, section 7).
         const auto record = app.template recordFunction<R, Args...>(functionName, location, state->path);
-        auto handler = std::make_shared<typename App::CppHandler>(app.template makeCppHandler<R, Args...>(std::forward<decltype(function)>(function), record));
-        bool added   = false;
+        if (record)
+            record->access = requirement.label();
+        auto handler = std::make_shared<typename App::CppHandler>(
+            app.guarded(functionName, std::move(requirement), app.template makeCppHandler<R, Args...>(std::forward<decltype(function)>(function), record)));
+        bool added = false;
         {
             std::scoped_lock lock{state->mutex};
             added = state->functions.try_emplace(std::move(functionName), std::move(handler)).second;
@@ -125,6 +135,23 @@ public:
         using Traits = detail::callable_traits<Callable>;
         using Args   = typename detail::caller_aware_args<UI, typename Traits::RawArgs, typename Traits::DecayedArgs>::type;
         return detail::ApplyArgs<typename Traits::Return, Args>::invoke(*this, std::move(functionName), std::forward<Function>(function), location);
+    }
+
+    /// As above with the requirement the caller must meet.
+    template <typename Function>
+    bool cppFunction(std::string          functionName,
+                     Function&&           function,
+                     access::Requirement  requirement,
+                     std::source_location location = std::source_location::current()) {
+        using Callable = std::remove_cvref_t<Function>;
+        static_assert(detail::has_callable_traits<Callable>, "Give cppFunction<ReturnType, ArgTypes...> for this callable");
+        using Traits = detail::callable_traits<Callable>;
+        using Args   = typename detail::caller_aware_args<UI, typename Traits::RawArgs, typename Traits::DecayedArgs>::type;
+        return detail::ApplyArgs<typename Traits::Return, Args>::invoke(*this,
+                                                                        std::move(functionName),
+                                                                        std::forward<Function>(function),
+                                                                        std::move(requirement),
+                                                                        location);
     }
 
     /// Whether the pages of this space reach a C++ function of that name: the space's own or the application's.

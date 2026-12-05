@@ -1014,6 +1014,13 @@ public:
         secrets = std::move(prefixes);
     }
 
+    /// For the developer environment: its preview and test runner are frames, and it runs blob: modules and WebAssembly. Every
+    /// framed page may then open the bridge, and the default Content-Security-Policy is not sent (a policy the application
+    /// sets still is). Call on the context's thread, or before it runs.
+    void serveDeveloperEnvironment() noexcept {
+        developing = true;
+    }
+
     /// The content policy the handler checks upgrades with; the server also takes its deployment headers from it.
     [[nodiscard]] const detail::BoundContentPolicy& policy() const noexcept {
         return contentPolicy;
@@ -1029,6 +1036,7 @@ public:
         bool     needsDecode      = false;
         bool     head             = false;
         bool     identityFallback = false;
+        bool     embedded         = false;  ///< The file is an asset compiled into the program.
         /// An unencoded file of known size, left unread to be streamed (asynchronous requests only).
         std::unique_ptr<fs::File> file{};
         /// The part of `file` a `Range` request selected: its first byte, and how many bytes follow (206).
@@ -1087,6 +1095,9 @@ private:
         response.headers.emplace_back("Content-Type", type.toString());
         if (type.type == MimeType::html && !contentPolicy.options().htmlCacheControl.empty())
             response.headers.emplace_back("Cache-Control", contentPolicy.options().htmlCacheControl);
+        if (type.type == MimeType::html && result.embedded && (!developing || contentPolicy.options().contentSecurityPolicy)
+            && !contentPolicy.contentSecurityPolicy().empty())
+            response.headers.emplace_back("Content-Security-Policy", std::string(contentPolicy.contentSecurityPolicy()));
         if (!result.needsDecode) {
             if (!response.getHeaderValue("Content-Length"))
                 response.headers.emplace_back("Content-Length", std::to_string(response.content.size()));
@@ -1133,6 +1144,10 @@ private:
         const auto origins = request.getHeadersValues("Origin");
         if (origins.size() > 1 || !contentPolicy.allowsBridge(origins.empty() ? std::nullopt : std::optional<std::string_view>{origins.front()}))
             return rejectWebSocketOrigin();
+        // WebFront.js marks the upgrade of a framed page (ContentPolicy::framedBridgePaths).
+        if (const auto target = routing::splitTarget(request.uri);
+            target && !developing && isFramed(target->second) && !contentPolicy.allowsFramedBridge(target->first))
+            return rejectFramedBridge();
         auto key = request.getHeaderValue("Sec-WebSocket-Key");
         if (!key)
             return {};
@@ -1142,6 +1157,24 @@ private:
         response.headers.emplace_back("Connection", "Upgrade");
         response.headers.emplace_back("Sec-WebSocket-Accept", websocket::getHashedSecKey(key.value()));
         response.headers.emplace_back("Sec-WebSocket-Protocol", "WebFront_0.1");
+        return response;
+    }
+
+    static bool isFramed(std::string_view query) {
+        for (const auto part : query | std::views::split('&'))
+            if (std::string_view(part.begin(), part.end()) == "wf-frame=1")
+                return true;
+        return false;
+    }
+
+    static Response rejectFramedBridge() {
+        constexpr std::string_view reason = "WebFront: a framed page may not open the bridge. List its directory in contentPolicy.framedBridgePaths.";
+        log::warn("{}", reason);
+        Response response;
+        response.statusCode = Response::forbidden;
+        response.content    = std::string(reason) + "\n";
+        response.headers.emplace_back("Content-Length", std::to_string(response.content.size()));
+        response.headers.emplace_back("Content-Type", "text/plain; charset=utf-8");
         return response;
     }
 
@@ -1162,7 +1195,8 @@ private:
         auto file = fs.open(requestPath);
         if (!file)
             return Response::getStatusResponse(Response::notFound);
-        auto&      response       = prepared.response;
+        auto& response            = prepared.response;
+        prepared.embedded         = file->isEmbedded();
         const bool fallback       = file->isEncoded() && encoding::isGzip(file->getEncoding()) && !request.acceptsEncoding(file->getEncoding())
                                     && request.acceptsEncoding("identity");
         prepared.identityFallback = fallback;
@@ -1244,6 +1278,7 @@ private:
     detail::BoundContentPolicy                     contentPolicy;
     gzip::ValidatedCache                           fallbackCache{maxDecodedAssetCacheSize<Policy>()};
     std::size_t                                    maxEncodedAssetSize{gzip::decodeLimits<Policy>().encoded};
+    bool                                           developing = false;
     std::shared_ptr<const routing::SecretPrefixes> secrets;
 };
 
@@ -1272,6 +1307,11 @@ public:
     Server(Server&&)                 = delete;
     Server& operator=(const Server&) = delete;
     Server& operator=(Server&&)      = delete;
+
+    /// See RequestHandler::serveDeveloperEnvironment.
+    void serveDeveloperEnvironment() noexcept {
+        requestHandler.serveDeveloperEnvironment();
+    }
 
     /// The bounds of persistent connections; they apply to the requests answered from now on. A provider without
     /// `ResumeAfter` cannot bound an idle wait: its connections close after every response. Call on the context's

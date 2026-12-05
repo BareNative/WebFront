@@ -376,6 +376,7 @@ struct FunctionRecord {
     std::string                 scope;                // the path of the space that owns it, empty for the application's
     bool                        takesCaller = false;  // its first parameter is the calling UI
     bool                        deferred    = false;  // it returns a sender (a ResultTask): the answer comes when it completes
+    std::string                 access;               // the label of its access requirement, empty without one
     std::shared_ptr<TimingGate> gate;
     // For the declarations written for the page (wf bindings): set before the record is published, read only afterwards.
     std::string                       wholeSignature;
@@ -513,6 +514,7 @@ struct FunctionInfo {
     std::uint64_t            timedCalls = 0;
     std::chrono::nanoseconds totalDuration{0};
     std::chrono::nanoseconds maxDuration{0};
+    std::string              access;  ///< The label of its access requirement (webfront::access), empty without one.
 };
 
 /// The bits of a function's flags, in a row of webfront.inspector.functions.
@@ -520,6 +522,7 @@ namespace function_flag {
 inline constexpr unsigned takesCaller = 1;  // receives the calling UI: it can check ui.isLocalClient() (ADR-027, section 2)
 inline constexpr unsigned deferred    = 2;  // answers when the sender it returned completes
 inline constexpr unsigned timed       = 4;  // at least one of its calls was timed: the durations mean something
+inline constexpr unsigned guarded     = 8;  // declares an access requirement, which WebFront checks
 }  // namespace function_flag
 
 /// A function as webfront.inspector.functions describes it: (identifier, name, signature, "file:line", space, flags,
@@ -661,10 +664,13 @@ public:
         // The functions of the application, and those of each family of spaces under the prefix its spaces share.
         std::map<std::string, std::set<std::string>>                        functions;
         std::map<std::string, std::map<std::string, std::set<std::string>>> spaces;
+        std::map<std::string, std::set<std::string>>                        requirements;  // by "family\nname"
         std::vector<StructureDeclaration>                                   structures;
         for (const auto& record : alive(0)) {
             if (record->name.starts_with("webfront."))
                 continue;
+            if (!record->access.empty())
+                requirements[(record->scope.empty() ? std::string{} : familyOf(record->scope)) + "\n" + record->name].insert(record->access);
             (record->scope.empty() ? functions : spaces[familyOf(record->scope)])[record->name].insert(record->wholeSignature);
             for (const auto& structure : record->structures)
                 if (std::ranges::none_of(structures, [&](const auto& known) {
@@ -693,8 +699,11 @@ public:
         std::string text = "// Written by `wf bindings` from the C++ functions the application registers. Do not edit.\n";
         for (const auto& structure : structures)
             text += "\n" + structure.text;
-        const auto writeEntries = [&text](const auto& entries, std::string_view indent) {
+        const auto writeEntries = [&text, &requirements](const auto& entries, std::string_view indent, const std::string& family) {
             for (const auto& [function, signatures] : entries) {
+                if (const auto required = requirements.find(family + "\n" + function); required != requirements.end())
+                    for (const auto& label : required->second)
+                        text.append(indent).append("/** requires ").append(label).append(" */\n");
                 // Spaces may register one name with several signatures: an intersection of functions is callable as each.
                 std::string type;
                 for (const auto& signature : signatures)
@@ -703,13 +712,13 @@ public:
             }
         };
         text += "\ninterface CppFunctions {\n";
-        writeEntries(functions, "    ");
+        writeEntries(functions, "    ", {});
         text += "}\n";
         if (!spaces.empty()) {
             text += "\ninterface SpaceFunctions {\n";
             for (const auto& [family, entries] : spaces) {
                 text += "    " + detail::quoted(family) + ": {\n";
-                writeEntries(entries, "        ");
+                writeEntries(entries, "        ", family);
                 text += "    };\n";
             }
             text += "}\n";
@@ -852,7 +861,7 @@ public:
             return std::chrono::duration<double, std::milli>(duration).count();
         };
         const unsigned flags = (info.takesCaller ? function_flag::takesCaller : 0u) | (info.deferred ? function_flag::deferred : 0u)
-                               | (info.timedCalls != 0 ? function_flag::timed : 0u);
+                               | (info.access.empty() ? 0u : function_flag::guarded) | (info.timedCalls != 0 ? function_flag::timed : 0u);
         const double   mean  = info.timedCalls != 0 ? milliseconds(info.totalDuration) / static_cast<double>(info.timedCalls) : 0.0;
         return {static_cast<double>(info.id),
                 info.label,
@@ -893,6 +902,7 @@ private:
         info.location        = record.location;
         info.scope           = record.scope;
         info.takesCaller     = record.takesCaller;
+        info.access          = record.access;
         info.deferred        = record.deferred;
         info.calls           = record.calls.load(std::memory_order_relaxed);
         info.failures        = record.failures.load(std::memory_order_relaxed);
