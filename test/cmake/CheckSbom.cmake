@@ -36,11 +36,11 @@ file(READ "${ROOT}/js/developer/webfront-packages.lock.json" lock)
 string(JSON locked LENGTH "${lock}" packages)
 string(JSON listed LENGTH "${sbom}" packages)
 string(JSON related LENGTH "${sbom}" relationships)
-math(EXPR expected "${locked} + 4")  # the application, stdnet, stdexec and WebView2
+math(EXPR expected "${locked} + 5")  # the application, WebFront, stdnet, stdexec and WebView2
 if(NOT listed EQUAL expected OR NOT related EQUAL expected)
     message(FATAL_ERROR "Expected ${expected} packages and relationships, got ${listed} and ${related}")
 endif()
-foreach(name stdnet stdexec esbuild-wasm WebView2)
+foreach(name WebFront stdnet stdexec esbuild-wasm WebView2)
     if(NOT sbom MATCHES "\"name\": \"${name}\"")
         message(FATAL_ERROR "${name} is missing from the SBOM")
     endif()

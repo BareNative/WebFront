@@ -4,7 +4,7 @@
 #                       [LOCK <webfront-packages.lock.json>]
 #                       [PACKAGE <name> <version> <download location>]...)
 #
-# It lists WebFront's C++ dependencies (stdnet, stdexec), the packages of a wf lock (every one the lock holds, whether or
+# It lists WebFront, its C++ dependencies (stdnet, stdexec), the packages of a wf lock (every one the lock holds, whether or
 # not its code ended up in the bundle) and the packages the application adds. The engine of an embedded frontend and the
 # system libraries are not listed: add those you ship with PACKAGE. SOURCE_DATE_EPOCH fixes the creation date.
 include_guard(GLOBAL)
@@ -25,6 +25,10 @@ function(_webfront_sbom_string out value)
 endfunction()
 
 # The source directories the build uses: empty when it has none.
+set(_webfront_sbom_root "${CMAKE_CURRENT_LIST_DIR}/.." CACHE INTERNAL "The WebFront sources")
+function(_webfront_sbom_webfront_source out)
+    set(${out} "${_webfront_sbom_root}" PARENT_SCOPE)
+endfunction()
 function(_webfront_sbom_stdnet_source out)
     set(${out} "${stdnet_SOURCE_DIR}" PARENT_SCOPE)
 endfunction()
@@ -82,6 +86,9 @@ function(webfront_write_sbom)
     set(_packages "")
     set(_relations "")
 
+    _webfront_sbom_webfront_source(source)
+    _webfront_sbom_revision(revision "${source}")
+    _webfront_sbom_package(WebFront "${revision}" "NOASSERTION" "C++ header-only library, https://github.com/BareNative/WebFront")
     _webfront_sbom_stdnet_source(source)
     _webfront_sbom_revision(revision "${source}")
     _webfront_sbom_package(stdnet "${revision}" "NOASSERTION" "C++ header-only dependency of WebFront, https://github.com/ambroise-leclerc/stdnet")
