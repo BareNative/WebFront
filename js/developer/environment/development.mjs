@@ -140,6 +140,8 @@ export function replaceStylesheet(frame) {
     next.setAttribute('href', `./app.css?build=${Date.now()}-${++revision}`);
     // The former one stays until the new one applies, so the page is never unstyled.
     next.addEventListener('load', () => links.forEach(link => link.remove()), {once: true});
+    // A stylesheet that cannot be read would leave the former one in place: reload the page instead.
+    next.addEventListener('error', () => showPreview(frame), {once: true});
     former.after(next);
     return true;
 }
