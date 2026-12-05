@@ -14,7 +14,7 @@ The README introduces WebFront through the Game of Life walkthrough, demonstrati
 
 ## Repository map
 
-- `include/webfront/`: public header-only library, included as `<webfront/...>`. `WebFront.hpp` is the main orchestration API; `Commands.hpp` adds an application's C++ commands to the developer environment's terminal.
+- `include/webfront/`: public header-only library, included as `<webfront/...>`. `WebFront.hpp` is the main orchestration API; `Bridge.hpp` is the light header of the units that only use the bridge (ADR-029: never include the server, the networking or stdexec from it; `BridgeHost.hpp` stays equivalent to `JsFunction` and to `cppFunction`'s registration); `Commands.hpp` adds an application's C++ commands to the developer environment's terminal.
 - `include/webfront/components/react/`: optional C++ snapshot stores coalesced per browser; the React adapter is installed separately with `wf` and documented in `docs/REACT.md`.
 - `include/webfront/components/forms/`: optional type descriptors (C++23), forms, inspectors and TypeScript declarations generated from them, and an optional C++26 reflection layer (`Reflection.hpp`, GCC 16 only) documented in `docs/FORMS.md`.
 - `include/webfront/http/`: HTTP and WebSocket protocol implementation.
