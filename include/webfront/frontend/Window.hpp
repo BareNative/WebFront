@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -46,6 +47,14 @@ struct WindowOptions {
     /// nothing is initialized. A page that does touch media in that case terminates its web process (WebKitGTK cannot create
     /// its media elements), so the default stays true. Frontends other than WebKitGTK ignore it.
     bool media{true};
+    /// Initial state and decoration of the window. WebKitGTK and CEF apply them; WebView2 and WKWebView ignore them. The
+    /// window manager or compositor has the last word (it may refuse to maximize, or draw its own decoration).
+    bool maximized{false};
+    bool fullscreen{false};  ///< Takes precedence over maximized.
+    bool frameless{false};   ///< No title bar nor borders: the page then offers its own way to close.
+    /// The smallest size the user may give the window; 0 leaves it to the toolkit. WebKitGTK and CEF only.
+    int minimumWidth{0};
+    int minimumHeight{0};
 };
 
 namespace frontend::detail {
@@ -121,6 +130,8 @@ inline WindowOptions resolveWindow(WindowOptions window) {
         window.width = defaults.width;
     if (window.height <= 0)
         window.height = defaults.height;
+    window.minimumWidth  = std::max(window.minimumWidth, 0);
+    window.minimumHeight = std::max(window.minimumHeight, 0);
     return window;
 }
 

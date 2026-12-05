@@ -408,6 +408,20 @@ public:
         return CefSize(windowOptions.width, windowOptions.height);
     }
 
+    CefSize GetMinimumSize(CefRefPtr<CefView> /*view*/) override {
+        return CefSize(windowOptions.minimumWidth, windowOptions.minimumHeight);
+    }
+
+    bool IsFrameless(CefRefPtr<CefWindow> /*window*/) override {
+        return windowOptions.frameless;
+    }
+
+    cef_show_state_t GetInitialShowState(CefRefPtr<CefWindow> /*window*/) override {
+        if (windowOptions.fullscreen)
+            return CEF_SHOW_STATE_FULLSCREEN;
+        return windowOptions.maximized ? CEF_SHOW_STATE_MAXIMIZED : CEF_SHOW_STATE_NORMAL;
+    }
+
     void SetBrowserView(CefRefPtr<CefBrowserView> view) {
         browserView = view;
     }
