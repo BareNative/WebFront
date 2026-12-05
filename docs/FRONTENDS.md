@@ -176,6 +176,11 @@ alert; `WKWebViewLifecycle-script-dialogs|close-with-script-dialog|sandboxed-scr
 on their engines (the WebView2 case has no close-under-dialog scenario). No scenario triggers a real `beforeunload` (the
 engines show it only after a user gesture on the page); its wiring is implemented but not exercised end to end.
 
+## Assistive technologies
+
+Each engine exposes the page through its platform's accessibility interface; none has been measured with WebFront. See
+[accessibility](ACCESSIBILITY.md#engines-and-assistive-technologies).
+
 ## Adding a frontend
 
 1. Implement the type in `include/webfront/frontend/` following the contract above and include it from `Frontend.hpp`. Keep platform headers behind the option's macro.

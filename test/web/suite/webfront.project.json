@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "dependencies": {
     "jasmine-core": "7.0.2",
+    "axe-core": "4.10.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "@webfront/pty": "0.1.0",
