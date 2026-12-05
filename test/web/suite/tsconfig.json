@@ -15,6 +15,7 @@
   },
   "files": [
     "types/react.tsx",
+    "types/store.ts",
     "types/services.ts",
     "types/pty.ts",
     "pages/life-react.tsx"

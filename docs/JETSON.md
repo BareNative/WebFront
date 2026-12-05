@@ -252,7 +252,7 @@ mkdir life-react-project
 cp -n examples/life/react/main.tsx examples/life/react/webfront.project.json life-react-project/
 ```
 
-The configured registry must provide `@webfront/react@0.1.0`, which is not yet
+The configured registry must provide `@webfront/react@0.2.0` and `@webfront/store@0.1.0`, which are not yet
 published to npm. For evaluation from this checkout, prepare the contributor
 configuration below and its local mirror **before launching Life**. Building
 the driver is sufficient to prepare this mirror; the complete unit-test build
