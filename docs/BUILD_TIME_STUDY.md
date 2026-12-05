@@ -43,6 +43,48 @@ Where one compile goes (the floor of a heavy unit): `HelloWorld.cpp` costs 11 s 
 23 % instantiation, 49 % optimisation and code generation), 22 s with Clang, 61 s with MSVC, where `WebFront.hpp` alone takes 8 s
 to parse and the front end runs a second time for `/analyze`.
 
+## What one application unit pays (#766)
+
+Measured on one Linux x86_64 machine, GCC 16.1, `-O3 -DNDEBUG`, no compiler cache, single runs unless said. Compare the
+figures with each other, not with the runner figures above.
+
+| What is compiled | Time | Peak memory |
+| --- | --- | --- |
+| `HelloWorld.cpp` | 33 s | 1.4 GB |
+| `HelloWorld.cpp`, `-fsyntax-only` (front end) | 10.5 s | 1.0 GB |
+| `HelloWorld.cpp`, `-O0` | 19.8 s | |
+| `HelloWorld.cpp`, `WEBFRONT_DISTRIBUTION=1` (no inspectors) | 33 s | 1.4 GB |
+| A second unit that only calls `ui.jsFunction` on a `WebFront::UI` | 15.7 s (`-O0`: 11.7 s) | 1.1 GB |
+
+GCC's `-ftime-report` for `HelloWorld.cpp`: 14 % parsing, 17 % deferred processing, 69 % optimisation and code generation.
+
+Front end alone (`-fsyntax-only`) of one include:
+
+| Header | Time |
+| --- | --- |
+| `webfront/WebFront.hpp` | 7.1 s |
+| `webfront/weblink/WebLink.hpp`, `webfront/JsFunction.hpp` | 5.1 s |
+| `webfront/Introspection.hpp` | 4.9 s |
+| `webfront/http/HTTPServer.hpp`, `webfront/frontend/Frontend.hpp` | 4.3 s |
+| `webfront/dom/Document.hpp` | 3.6 s |
+| `exec/task.hpp` (stdexec) | 2.5 s |
+| `stdexec/execution.hpp` | 2.1 s |
+| `<iostream>`, `<regex>`, `<future>` | under 0.9 s each |
+
+The rows overlap: they cannot be added.
+
+- **`<regex>`** was included by `HTTPServer.hpp` and used nowhere. The include is removed; the effect on `HelloWorld.cpp`
+  is within the noise (32.9 s and 33.5 s).
+- **The development components** (inspectors, introspection) do not change the cost measurably in a minimal application.
+- **A lighter header** is not delivered. A second unit under 5 s would have to avoid `WebLink.hpp` (5.1 s for the front end
+  alone), which `UI`, `cppFunction` and `jsFunction` are templates over: it needs a type-erased boundary between an
+  application unit and the units that use it, a change of the public design rather than of the includes.
+- **`import webfront;`** (a module whose global module fragment includes `WebFront.hpp`) is not adopted: GCC 16.1 stops
+  with an internal compiler error (segmentation fault, `stdexec/__detail/__query.hpp`). Clang and MSVC were not tried; a
+  module is not worth offering until the three compilers of the CI build it.
+
+No MSVC figure was taken for this study: the target of 30 % less on `HelloWorld.cpp` with MSVC remains open.
+
 ## Run time
 
 The suite took 256 s (Linux) and 271 s (Windows). Its chain of dependent cases is `SelfBuildSession` -> `DeveloperFixtures`
