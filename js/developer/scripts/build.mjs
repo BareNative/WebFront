@@ -31,10 +31,15 @@ export function lockedFile(lock, name, file) {
 const agentGuide = 'js/developer/starters/agent-guide.md';
 
 // The starters of the environment: `app` is the neutral one, without dependency, for a new application; `life` is the
-// interface of the Game of Life example. Each lists its sources and the provider `wf embed` generates.
+// interface of the Game of Life example; `store` renders a C++ state store without a UI library. Each lists its sources and
+// the provider `wf embed` generates. `copies` are files of the repository written into the starter under another name:
+// `store` carries those of @webfront/store, which no registry that a user's project installs from provides.
 const starterSources = {
-    app: {directory: 'js/developer/starters/app', files: ['main.ts', 'style.css'], entry: 'main.ts', provider: 'AppUI', dependencies: []},
-    life: {directory: 'examples/life/ui', files: ['main.tsx', 'style.css'], entry: 'main.tsx', provider: 'LifeUI', dependencies: ['react', 'react-dom']},
+    app: {directory: 'js/developer/starters/app', files: ['main.ts', 'style.css', 'accessibility.spec.mjs'], entry: 'main.ts', provider: 'AppUI', dependencies: []},
+    life: {directory: 'examples/life/ui', files: ['main.tsx', 'style.css', 'accessibility.spec.mjs'], entry: 'main.tsx', provider: 'LifeUI', dependencies: ['react', 'react-dom']},
+    store: {directory: 'js/developer/starters/store', files: ['main.ts', 'style.css'], entry: 'main.ts', provider: 'AppUI', dependencies: [],
+        copies: {'accessibility.spec.mjs': 'js/developer/starters/app/accessibility.spec.mjs',
+            'webfront-store.mjs': 'js/store/index.mjs', 'webfront-store.d.mts': 'js/store/index.d.ts'}},
 };
 
 export default async function (context) {
@@ -97,6 +102,8 @@ export default async function (context) {
         starterFiles.set('package/AGENTS.md', starterAgents);
         for (const file of source.files)
             starterFiles.set(`package/${file}`, await project.read(`${source.directory}/${file}`));
+        for (const [file, path] of Object.entries(source.copies ?? {}))
+            starterFiles.set(`package/${file}`, await project.read(path));
         const recipe = {format: 1, name: `${name}-starter`, version,
             dependencies: Object.fromEntries(source.dependencies.map(dependency => [dependency, dependencies[dependency]])),
             entries: {main: source.entry}, providers: {[source.provider]: {entry: 'main', output: `generated/${source.provider}.hpp`}}};

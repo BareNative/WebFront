@@ -543,6 +543,9 @@ def session(args):
                 assert snapshot_run["state"] == "succeeded", snapshot_run
                 snapshot = snapshot_run["result"]["data"]
                 assert any(item["id"] == "increment" for item in snapshot["elements"]), snapshot
+                tree = client.run("accessibility")["data"]
+                assert tree["pageId"] == snapshot["pageId"], tree
+                assert any(node.get("id") == "increment" and node["role"] == "button" and node["name"] for node in tree["nodes"]), tree
                 client.run("click", {"pageId": snapshot["pageId"], "elementId": "increment"})
                 updated = client.run("inspect")["data"]
                 assert any(item["id"] == "value" and item["text"] == "1" for item in updated["elements"]), updated

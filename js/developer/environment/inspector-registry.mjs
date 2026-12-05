@@ -418,6 +418,7 @@ export function createToolbar(page, view, {onSearch, searchLabel}) {
 const scrolling = (page, table) => {
     const box = page.createElement('div');
     box.className = 'scroll';
+    box.tabIndex = 0;  // it scrolls sideways when the table is wider than the panel
     box.append(table.element);
     return box;
 };

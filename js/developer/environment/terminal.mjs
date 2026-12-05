@@ -224,12 +224,15 @@ const shortcutCodes = {KeyC: 'copy', KeyV: 'paste', KeyX: 'cut', KeyA: 'selectAl
  *   copy, paste, cut, selectAll: Ctrl or ⌘ (Meta) with C, V, X or A, Shift allowed (Ctrl+Shift+C as in other terminals)
  *     but not Alt, which AltGr sets with Ctrl on Windows. The letter is the one the layout gives (Ctrl+A on AZERTY is
  *     the key labelled A), or the key's place for a layout without Latin letters, as the system does;
+ *   leave: Shift+Tab, which the browser keeps: the focus goes to the control before the terminal, so that a person who
+ *     uses the keyboard alone is not caught in it (Tab completes);
  *   clearSelection: Escape alone while text of the terminal is selected; without a selection, Escape goes to the editor
  *     (interruptKey).
  */
 export function shortcutOf(event, hasSelection) {
     const bare = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
     if (event.key === 'Escape') return bare && hasSelection ? 'clearSelection' : null;
+    if (event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) return 'leave';
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return null;
     const key = String(event.key ?? '').toLowerCase();
     return /^[a-z]$/.test(key) ? shortcutLetters[key] ?? null : shortcutCodes[event.code] ?? null;
@@ -261,6 +264,7 @@ export function attachShortcuts(terminal) {
         if (event.type !== 'keydown') return action === null;
         unstage();
         if (action === null) return true;
+        if (action === 'leave') return false;  // left to the browser, which moves the focus
         if (action === 'selectAll' || action === 'clearSelection') {
             event.preventDefault();  // the page's own selection stays as it is
             if (action === 'selectAll') terminal.selectAll(); else terminal.clearSelection();

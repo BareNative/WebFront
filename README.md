@@ -478,6 +478,8 @@ void registerFunctions(webfront::BridgeFunctions& functions) {
 
 Its callbacks answer at once: register senders, coroutines and streams on the application.
 
+An installed WebFront (`cmake --install`, the vcpkg overlay port or the Conan recipe) is used with `find_package(WebFront CONFIG REQUIRED)`. [Distributing an application](docs/DISTRIBUTION.md) covers it, installers (`webfront_package()`), the bill of materials and verified updates.
+
 <details>
 <summary>GCC 16 and C++ module scanning</summary>
 

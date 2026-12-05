@@ -36,7 +36,7 @@ file(READ "${ROOT}/js/developer/webfront-packages.lock.json" lock)
 string(JSON locked LENGTH "${lock}" packages)
 string(JSON listed LENGTH "${sbom}" packages)
 string(JSON related LENGTH "${sbom}" relationships)
-math(EXPR expected "${locked} + 5")  # the application, WebFront, stdnet, stdexec and WebView2
+math(EXPR expected "${locked} + 5")  # the application, WebFront, stdnet, stdexec and WebView2 (no compiler in a script)
 if(NOT listed EQUAL expected OR NOT related EQUAL expected)
     message(FATAL_ERROR "Expected ${expected} packages and relationships, got ${listed} and ${related}")
 endif()
@@ -76,3 +76,34 @@ string(JSON earlier_namespace GET "${earlier}" documentNamespace)
 if(later_namespace STREQUAL earlier_namespace OR later MATCHES "\"name\": \"stdexec\"")
     message(FATAL_ERROR "The namespace ignores the date, or an unused stdexec is listed")
 endif()
+
+# Licenses: declared by the sources, by the application, never concluded. Engines and system libraries are listed.
+webfront_write_sbom(OUTPUT "${WORK}/full.json" NAME demo VERSION 1 LICENSE MIT
+    LOCK "${ROOT}/js/developer/webfront-packages.lock.json"
+    PACKAGE extra 2 https://example.org/extra
+    SYSTEM OpenSSL 3.5.0
+    ENGINES WebView2 WKWebView
+    LICENSES extra BSD-3-Clause OpenSSL Apache-2.0 "WebView2 Runtime" "not an expression!")
+file(READ "${WORK}/full.json" full)
+string(JSON count LENGTH "${full}" packages)
+math(EXPR last "${count} - 1")
+foreach(index RANGE ${last})
+    string(JSON name GET "${full}" packages ${index} name)
+    string(JSON license GET "${full}" packages ${index} licenseDeclared)
+    string(JSON concluded GET "${full}" packages ${index} licenseConcluded)
+    if(NOT concluded STREQUAL "NOASSERTION")
+        message(FATAL_ERROR "A license was concluded for ${name}")
+    endif()
+    string(MAKE_C_IDENTIFIER "${name}" key)
+    set(license_${key} "${license}")
+endforeach()
+foreach(expected "demo=MIT" "WebFront=Apache-2.0 OR CECILL-B" "stdnet=Apache-2.0 WITH LLVM-exception" "react=MIT"
+        "extra=BSD-3-Clause" "OpenSSL=Apache-2.0" "WebView2 Runtime=NOASSERTION" "WebKit.framework=NOASSERTION"
+        "Microsoft.Web.WebView2=NOASSERTION")
+    string(REGEX REPLACE "=.*" "" name "${expected}")
+    string(REGEX REPLACE "^[^=]*=" "" license "${expected}")
+    string(MAKE_C_IDENTIFIER "${name}" key)
+    if(NOT "${license_${key}}" STREQUAL license)
+        message(FATAL_ERROR "License of ${name}: '${license_${key}}', expected '${license}'")
+    endif()
+endforeach()

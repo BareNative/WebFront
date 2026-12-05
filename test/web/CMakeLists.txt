@@ -542,6 +542,38 @@ if(_browser_tests_available)
         webfront_add_journey_step(JourneyRestore 0 "restore" OUTPUT "Restored 8 of 8 packages" REQUIRES JourneyCacheChecked PROVIDES JourneyRestored)
         webfront_add_journey_step(JourneyOfflineVerified 0 "restore|--offline" OUTPUT "Cache verified offline: 8 packages" REQUIRES JourneyRestored)
 
+        # The store starter (#767), without a UI library or any dependency of its own: created, type-checked, tested and
+        # embedded as `wf create store` wrote it.
+        set(_store_starter "${CMAKE_BINARY_DIR}/jps")
+        webfront_add_driver_test(StoreStarterCreate 0 "create|store" OUTPUT "Created ui\\." FRESH_PROJECT "${_store_starter}"
+            PROVIDES StoreStarterCreated)
+        webfront_add_driver_test(StoreStarterInit 0 "init" OUTPUT "Created webfront.project.json" PROJECT_DIR "${_store_starter}"
+            REQUIRES StoreStarterCreated PROVIDES StoreStarterInitialized)
+        webfront_add_driver_test(StoreStarterInstall 0 "install|typescript@5.9.3|jasmine-core@7.0.2|axe-core@4.10.3" OUTPUT "Installed 3 packages"
+            PROJECT_DIR "${_store_starter}" REQUIRES StoreStarterInitialized PROVIDES StoreStarterInstalled)
+        webfront_add_web_step(StoreStarterFiles REQUIRES StoreStarterInstalled PROVIDES StoreStarterConfigured LOCK "${_store_starter}"
+            COMMAND ${CMAKE_COMMAND} -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/journey-store -DPROJECT=${_store_starter}
+                -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareStoreStarter.cmake)
+        webfront_add_driver_test(StoreStarterCheck 0 "check" OUTPUT "No type errors" PROJECT_DIR "${_store_starter}"
+            REQUIRES StoreStarterConfigured PROVIDES StoreStarterChecked)
+        webfront_add_driver_test(StoreStarterTest 0 "test" OUTPUT "PASSED: 3 specs" PROJECT_DIR "${_store_starter}"
+            REQUIRES StoreStarterChecked PROVIDES StoreStarterTested)
+        webfront_add_driver_test(StoreStarterEmbed 0 "embed|AppUI" OUTPUT "Generated generated/AppUI.hpp" PROJECT_DIR "${_store_starter}"
+            REQUIRES StoreStarterTested)
+
+        # Svelte's svelte/store with @webfront/store, in the environment built from the sources: Svelte 5 needs the "#"
+        # imports that the pinned environment of the browser suite does not resolve yet.
+        set(_svelte_store "${CMAKE_BINARY_DIR}/jpv")
+        webfront_add_driver_test(SvelteStoreInit 0 "init" OUTPUT "Created webfront.project.json" FRESH_PROJECT "${_svelte_store}"
+            PROVIDES SvelteStoreInitialized)
+        webfront_add_driver_test(SvelteStoreInstall 0 "install|@webfront/store@0.1.0|svelte@5.60.2|acorn@8.19.0|jasmine-core@7.0.2"
+            OUTPUT "Installed [0-9]+ packages" PROJECT_DIR "${_svelte_store}" REQUIRES SvelteStoreInitialized PROVIDES SvelteStoreInstalled)
+        webfront_add_web_step(SvelteStoreFiles REQUIRES SvelteStoreInstalled PROVIDES SvelteStoreConfigured LOCK "${_svelte_store}"
+            COMMAND ${CMAKE_COMMAND} -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/journey-svelte -DPROJECT=${_svelte_store}
+                -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareSvelteStore.cmake)
+        webfront_add_driver_test(SvelteStoreTest 0 "test" OUTPUT "PASSED: 1 spec" PROJECT_DIR "${_svelte_store}"
+            REQUIRES SvelteStoreConfigured)
+
         # The application of the journey, from the header its wf embed generated.
         # The maintained Life application compiled with that header, then run from an empty directory, without a project root,
         # a bootstrap or a network. The build serializes nested builds and the browser programs of the shared build tree,
@@ -640,7 +672,8 @@ if(_browser_tests_available)
         if(WEBFRONT_TEST_REPRODUCIBILITY)
             # Reproducible: two builds give the very same bytes.
             set(_self_outputs environment.tgz environment.json provision.json DeveloperReleaseData.hpp runtime.mjs compiler.mjs
-                script-worker.mjs typecheck-worker.mjs esbuild.wasm xterm.css LICENSES.txt package.json app-starter.tgz life-starter.tgz)
+                script-worker.mjs typecheck-worker.mjs esbuild.wasm xterm.css LICENSES.txt package.json app-starter.tgz life-starter.tgz
+                store-starter.tgz)
             # A list argument passed through a function would split into separate arguments, and CMake would read only the first
             # file: $<SEMICOLON> keeps it whole until the test runs.
             string(REPLACE ";" "$<SEMICOLON>" _self_outputs "${_self_outputs}")

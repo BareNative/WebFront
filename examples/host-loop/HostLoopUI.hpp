@@ -67,6 +67,8 @@ inline constexpr std::string_view page = R"js(
         #host-loop [name=cuda]:disabled { cursor: not-allowed; opacity: .6; }
     `});
     const canvas = add(root, "canvas", {width: 960, height: 720});
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "Image computed by the host: a ray-traced ball");
     const stats = add(root, "pre", {className: "stats panel"});
     // The engine is one switch, large enough to be read on a capture: lit, CUDA computes; dark, the CPU does.
     const cuda = add(root, "button", {name: "cuda", className: "panel", disabled: true});

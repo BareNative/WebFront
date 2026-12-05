@@ -601,7 +601,9 @@ export function createTreeView({tree, list, view = globalThis, name = null}) {
         if (full.has(path)) {
             const {text, total, capped} = full.get(path);
             const shown = text.length > shownValueCharacters ? `${text.slice(0, shownValueCharacters)}…` : text;
-            item.append(element('pre', 'full', shown),
+            const region = element('pre', 'full', shown);
+            region.tabIndex = 0;  // it may scroll: the keyboard reaches it (here and for the block and the other scroll regions)
+            item.append(region,
                 element('span', 'note', `${total} bytes${capped ? ', cut at the inspector\'s limit' : ''}`));
         }
     }
@@ -667,6 +669,7 @@ export function createTreeView({tree, list, view = globalThis, name = null}) {
             const group = element('ul', block ? 'tree block' : 'tree');
             group.setAttribute('role', 'group');
             if (block) {
+                group.tabIndex = 0;  // it scrolls sideways when its lines are long
                 group.setAttribute('aria-label', `${node.label}, ${width} characters per line`);
             } else if (leaves) {
                 group.classList.add('leaves');
@@ -726,7 +729,8 @@ export function createTreeView({tree, list, view = globalThis, name = null}) {
         const focused = page.activeElement;
         const within = focused && list.contains(focused);
         const where = within
-            ? {path: focused.closest('li')?.dataset.path, jump: focused.closest('li')?.dataset.jump, name: focused.className.split(' ')[0]} : null;
+            ? {path: focused.closest('li')?.dataset.path, jump: focused.closest('li')?.dataset.jump, name: focused.className.split(' ')[0],
+                region: ['UL', 'PRE'].includes(focused.tagName) ? focused.tagName.toLowerCase() : null} : null;
         for (const path of [...positions.keys()]) if (!tree.nodes.has(path)) positions.delete(path);
         for (const path of [...notes.keys()]) if (!tree.nodes.has(path)) notes.delete(path);
         for (const path of [...full.keys()]) if (!tree.nodes.has(path)) full.delete(path);
@@ -737,7 +741,8 @@ export function createTreeView({tree, list, view = globalThis, name = null}) {
             [...list.querySelectorAll('li')].find(candidate => candidate.dataset.jump === where.jump)?.querySelector('input')?.focus();
         else if (where?.path !== undefined) {
             const item = [...list.querySelectorAll('li')].find(candidate => candidate.dataset.path === where.path);
-            const again = item?.querySelector(`:scope > .row .${where.name || 'toggle'}`);
+            // A scrollable region is a child of the node, a control is in its row.
+            const again = item?.querySelector(where.region ? `:scope > ${where.region}` : `:scope > .row .${where.name || 'toggle'}`);
             again?.focus();
             if (again?.tagName === 'INPUT' && editing) again.setSelectionRange(again.value.length, again.value.length);
         }

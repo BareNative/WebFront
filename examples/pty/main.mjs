@@ -3,6 +3,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { mount } from './terminal.mjs';
 
+document.documentElement.lang = 'en';
 document.body.style.margin = '0';
 const element = document.createElement('main');
 element.style.height = 'calc(100dvh - 2rem)';
@@ -20,7 +21,9 @@ async function start(restart = false) {
     status.textContent = '';
     terminal?.dispose();
     try {
-        terminal = new Terminal({ cursorBlink: true });
+        terminal = new Terminal({ cursorBlink: true, screenReaderMode: true });
+        // Tab is the program's; Shift+Tab is left to the browser, so that the keyboard can leave the terminal.
+        terminal.attachCustomKeyEventHandler(event => !(event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.altKey));
         const session = await mount(element, {
             terminal, fit: new FitAddon(), restart,
             onError: error => { status.textContent = error.message; },
@@ -38,6 +41,7 @@ async function start(restart = false) {
             try { await session.hangUp(); }
             catch (error) { status.textContent = error.message; }
         };
+        terminal.textarea?.setAttribute('aria-label', 'Terminal input. Shift+Tab leaves the terminal.');
         terminal.focus();
     } catch (error) {
         status.textContent = error.message;
