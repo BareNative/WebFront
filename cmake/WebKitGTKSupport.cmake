@@ -1,5 +1,8 @@
 include_guard(GLOBAL)
 
+if(NOT DEFINED WEBFRONT_USAGE_TARGET)
+    set(WEBFRONT_USAGE_TARGET WebFront)
+endif()
 find_package(PkgConfig QUIET)
 if(NOT PkgConfig_FOUND)
     message(FATAL_ERROR "WEBFRONT_EMBED_WEBKITGTK=ON requires pkg-config and the WebKitGTK 6.0 development packages")
@@ -11,13 +14,14 @@ endif()
 # The imported target verifies the installed SDK and is available to explicit native consumers.
 # The adapter uses dlopen rather than linking GTK into all executables (including CEF subprocesses).
 # Do not propagate its SDK include paths or GTK/GLib headers through WebFront.
-target_compile_definitions(WebFront INTERFACE WEBFRONT_EMBED_WEBKITGTK)
+target_compile_definitions(${WEBFRONT_USAGE_TARGET} INTERFACE WEBFRONT_EMBED_WEBKITGTK)
 find_program(WEBFRONT_WEBKITGTK_BWRAP_EXECUTABLE NAMES bwrap DOC "Bubblewrap path compiled into the target WebKitGTK engine")
 if(WEBFRONT_WEBKITGTK_BWRAP_EXECUTABLE)
-    target_compile_definitions(WebFront INTERFACE WEBFRONT_WEBKITGTK_BWRAP_EXECUTABLE="${WEBFRONT_WEBKITGTK_BWRAP_EXECUTABLE}")
+    target_compile_definitions(${WEBFRONT_USAGE_TARGET} INTERFACE WEBFRONT_WEBKITGTK_BWRAP_EXECUTABLE="${WEBFRONT_WEBKITGTK_BWRAP_EXECUTABLE}")
 endif()
 
-include("${CMAKE_CURRENT_LIST_DIR}/../test/cmake/WebKitGTKTestEnvironment.cmake")
+# Only a WebFront checkout has the test helpers: the installed package does not.
+include("${CMAKE_CURRENT_LIST_DIR}/../test/cmake/WebKitGTKTestEnvironment.cmake" OPTIONAL)
 
 function(webfront_add_webkitgtk_tests)
     foreach(name IN LISTS ARGN)

@@ -1,0 +1,27 @@
+# webfront_use_updater(<target>...): the optional verified updater, <webfront/components/update/Updater.hpp>, outside the
+# core (ADR-010, docs/DISTRIBUTION.md). It links the signature verification of the operating system: CNG on Windows,
+# Security.framework on macOS, OpenSSL's libcrypto elsewhere (3.0 or later).
+include_guard(GLOBAL)
+
+function(webfront_use_updater)
+    if(NOT ARGC)
+        message(FATAL_ERROR "webfront_use_updater requires at least one target")
+    endif()
+    if(NOT WIN32 AND NOT APPLE)
+        find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
+        set_property(GLOBAL PROPERTY WEBFRONT_UPDATER_OPENSSL_VERSION "${OPENSSL_VERSION}")
+    endif()
+    foreach(target IN LISTS ARGN)
+        if(NOT TARGET "${target}")
+            message(FATAL_ERROR "webfront_use_updater: unknown target '${target}'")
+        endif()
+        target_link_libraries("${target}" PRIVATE WebFront::WebFront)
+        if(WIN32)
+            target_link_libraries("${target}" PRIVATE bcrypt)
+        elseif(APPLE)
+            target_link_libraries("${target}" PRIVATE "-framework Security" "-framework CoreFoundation")
+        else()
+            target_link_libraries("${target}" PRIVATE OpenSSL::Crypto)
+        endif()
+    endforeach()
+endfunction()

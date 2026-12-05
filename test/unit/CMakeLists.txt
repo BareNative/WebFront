@@ -162,6 +162,32 @@ endif()
 add_executable(forms_declaration FormsDeclaration.cpp)
 target_link_libraries(forms_declaration PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
 
+# The optional verified updater (docs/DISTRIBUTION.md), in its own executable: it links the cryptography of the system,
+# OpenSSL's libcrypto on Linux, which the other tests must not need. CI requires it so that it cannot be skipped there.
+option(WEBFRONT_REQUIRE_UPDATER_TESTS "Fail the configuration when the updater tests cannot be built" OFF)
+set(_updater_tests ON)
+if(NOT WIN32 AND NOT APPLE)
+  find_package(OpenSSL 3.0 QUIET COMPONENTS Crypto)
+  if(NOT OPENSSL_FOUND)
+    set(_updater_tests OFF)
+  endif()
+endif()
+if(_updater_tests)
+  add_executable(updater_probe UpdaterProbe.cpp)
+  target_link_libraries(updater_probe PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options)
+  target_compile_features(updater_probe PRIVATE cxx_std_23)
+  add_executable(updater_tests Main.cpp UpdaterTests.cpp)
+  target_link_libraries(updater_tests PRIVATE WebFront::Bdd WebFront_test_hardening WebFront_warnings WebFront_options)
+  webfront_use_updater(updater_tests)
+  add_dependencies(updater_tests updater_probe)
+  target_compile_definitions(updater_tests PRIVATE UPDATER_PROBE="$<TARGET_FILE:updater_probe>")
+  webfront_bdd_discover_tests(updater_tests TEST_PREFIX "Updater." PROPERTIES TIMEOUT ${_unit_timeout} LABELS fast ${_unit_test_environment})
+elseif(WEBFRONT_REQUIRE_UPDATER_TESTS)
+  message(FATAL_ERROR "The updater tests need OpenSSL 3.0 or later (libssl-dev)")
+else()
+  message(STATUS "Updater tests skipped: OpenSSL 3.0 or later was not found")
+endif()
+
 # The optional C++26 layer of the forms (ADR-018, #383): reflection needs GCC 16 with -std=c++26 -freflection. The library
 # stays C++23; only this test executable is compiled as C++26. CI requires it on Linux so that it cannot be skipped there.
 option(WEBFRONT_REQUIRE_REFLECTION_TESTS "Fail the configuration when the C++26 reflection tests cannot be compiled" OFF)
@@ -428,6 +454,24 @@ add_test(NAME AddSubdirectoryConsumer
             -DENABLE_CACHE=OFF "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
             -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
 set_tests_properties(AddSubdirectoryConsumer PROPERTIES TIMEOUT 600 LABELS portability)
+# find_package(WebFront) from an installed copy of this build: a consumer builds Hello World with no network (#762).
+add_test(NAME InstalledPackageConsumer
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DBUILD=${CMAKE_BINARY_DIR} -DCONFIG=$<CONFIG>
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/installed-package
+        "-DTEST_GENERATOR=${CMAKE_GENERATOR}" "-DTEST_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+        -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckInstalledPackage.cmake)
+set_tests_properties(InstalledPackageConsumer PROPERTIES TIMEOUT 900 LABELS portability)
+# The vcpkg port and the Conan recipe pin the dependencies of the build.
+add_test(NAME PackagePins
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckPackagePins.cmake)
+set_tests_properties(PackagePins PROPERTIES TIMEOUT 30 LABELS fast)
+# webfront_package(): the installer's configuration of this platform, without building an application.
+add_test(NAME ApplicationPackageConfiguration
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/application-package
+        "-DTEST_GENERATOR=${CMAKE_GENERATOR}" "-DTEST_CXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DDEPENDENCY_ARGS=${_consumer_dependency_args}"
+        -DCPM_MODULE=${CPM_DOWNLOAD_LOCATION}
+        -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckApplicationPackage.cmake)
+set_tests_properties(ApplicationPackageConfiguration PROPERTIES TIMEOUT 300 LABELS configuration)
 # webfront_embed_directory() from a parent project (#675): the embedded directory is served like the disk, and the build
 # follows changed, added and removed files.
 add_test(NAME EmbedDirectoryConsumer
