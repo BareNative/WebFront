@@ -119,6 +119,31 @@ export const previewHook = "<script>try{frameElement?.dispatchEvent(new CustomEv
 export const previewPage = files => applicationPage(files, previewHook);
 
 let revision = 0;
+/** Whether two builds of a preview differ by their stylesheet and nothing else. */
+export function onlyStylesheetChanged(before, after) {
+    if (!before || before.size !== after.size || !before.has('app.css') || !after.has('app.css')) return false;
+    const same = (a, b) => a !== undefined && a.length === b.length && a.every((byte, index) => byte === b[index]);
+    return !same(before.get('app.css'), after.get('app.css'))
+        && [...after].every(([path, bytes]) => path === 'app.css' || same(before.get(path), bytes));
+}
+
+/**
+ * Loads the published stylesheet into the preview's document without navigating, so that the page keeps its state and its
+ * bridge. False when the frame does not show a preview with that stylesheet: reload it instead.
+ */
+export function replaceStylesheet(frame) {
+    const document = frame?.contentDocument;
+    const links = [...(document?.querySelectorAll('link[rel="stylesheet"]') ?? [])]
+        .filter(link => /^\.\/app\.css(\?|$)/.test(link.getAttribute('href')));
+    if (!links.length || !frame.contentWindow.location.pathname.startsWith('/webfront/developer/preview/')) return false;
+    const former = links.at(-1), next = former.cloneNode();
+    next.setAttribute('href', `./app.css?build=${Date.now()}-${++revision}`);
+    // The former one stays until the new one applies, so the page is never unstyled.
+    next.addEventListener('load', () => links.forEach(link => link.remove()), {once: true});
+    former.after(next);
+    return true;
+}
+
 export function showPreview(frame, directory = 'preview') {
     if (!frame) throw new Error('No preview frame is available');
     frame.hidden = false;
@@ -203,6 +228,7 @@ export async function dev(args, {bridge, signal, preview: frame, write = () => {
     const active = controller.signal;
     let session, observed = new Map();
     let diagnostic = '';
+    let shown;  // the files of the build the preview shows
     const loaded = () => previewDiagnostics(frame, diagnostic);
     frame?.addEventListener('load', loaded);
     // The page shows where the loop is (workspace.mjs): building, ready, failed, then stopped.
@@ -232,7 +258,8 @@ export async function dev(args, {bridge, signal, preview: frame, write = () => {
                     // Once commit succeeds, display its publication even if an interruption arrived while awaiting it.
                     diagnostic = '';
                     previewDiagnostics(frame, '');
-                    showPreview(frame);
+                    if (!(onlyStylesheetChanged(shown, files) && replaceStylesheet(frame))) showPreview(frame);
+                    shown = files;
                     // A successful build can drop dependencies that are no longer imported.
                     observed = new Map(session.observed);
                     report('ready');

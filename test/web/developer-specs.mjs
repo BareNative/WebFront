@@ -972,7 +972,8 @@ try {
                 'The terminal must take the width of the window, under the status');
         }
         // The application listens to the keys the way one that uses F9 would: first on its window, while its module runs.
-        await writeFile('layout/main.ts', "import {value} from './value'; const seen: string[] = []; Object.assign(window, {seen});"
+        await writeFile('layout/style.css', '#root { color: rgb(1, 2, 3); }\n');
+        await writeFile('layout/main.ts', "import './style.css'; import {value} from './value'; const seen: string[] = []; Object.assign(window, {seen});"
             + " window.addEventListener('keydown', event => { seen.push((event.ctrlKey ? 'Ctrl+' : '') + event.key); }, true);"
             + " document.getElementById('root').textContent = value;\n");
         if (part === 'workspace') {
@@ -1447,6 +1448,14 @@ try {
                 write: text => { devOutput += text; }}).then(() => null, error => error);
             try {
                 await until(() => /Preview ready/.test(devOutput) && shows('layout-one')(), 'wf dev did not start');
+                // A change of the stylesheet alone keeps the document, with its state and its bridge.
+                const color = () => pagePreview.contentWindow.getComputedStyle(pagePreview.contentDocument.getElementById('root')).color;
+                await until(() => color() === 'rgb(1, 2, 3)', 'The preview must carry the stylesheet');
+                const shownDocument = pagePreview.contentDocument;
+                await writeFile('layout/style.css', '#root { color: rgb(4, 5, 6); }\n');
+                await poll();
+                await until(() => color() === 'rgb(4, 5, 6)', 'wf dev must replace the stylesheet');
+                assert(pagePreview.contentDocument === shownDocument && shows('layout-one')(), 'A stylesheet change must not reload the interface');
                 await writeFile('layout/value.ts', "export const value: string = 'layout-two';\n");
                 await poll();
                 try {
