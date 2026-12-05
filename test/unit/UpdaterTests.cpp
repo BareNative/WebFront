@@ -241,6 +241,23 @@ const Scenario missing{"recover() restores an executable lost between two rename
                            checkEqual(installation.files(), std::size_t{2});
                        }};
 
+// The former executable is back (the rename of rollback() was done) but the state file survived the interruption.
+const Scenario interruptedRollback{"recover() ends a rollback interrupted after the former executable is back", [] {
+                                       for (const std::string_view state : {"pending 0", "pending 3", "swapping"}) {
+                                           Installation installation;
+                                           installation.apply();
+                                           Updater updater{installation.app};
+                                           std::filesystem::rename(updater.backupPath(), installation.app);
+                                           write(updater.statePath(), state);
+                                           require(updater.recover() == Recovery::rolledBack);
+                                           require(updater.recover() == Recovery::none);
+                                           checkEqual(read(installation.app), std::string{oldContent});
+                                           checkEqual(installation.files(), std::size_t{2});
+                                           installation.apply();
+                                           checkEqual(read(installation.app), std::string{newContent});
+                                       }
+                                   }};
+
 const Scenario unwritable{"An update that cannot start reports an error and changes nothing", [] {
                               Installation installation;
                               require(

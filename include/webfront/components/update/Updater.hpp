@@ -188,6 +188,13 @@ public:
             removeFile(failedPath());
             return Recovery::none;
         }
+        // A state without a former executable, and no swap left to abandon: rollback() put it back and was interrupted.
+        if (!kept && std::filesystem::exists(target, error) && !(*state == "swapping" && std::filesystem::exists(stagedPath(), error))) {
+            removeFile(stagedPath());
+            removeFile(failedPath());
+            removeFile(statePath());
+            return Recovery::rolledBack;
+        }
         unsigned starts = 0;
         if (state->starts_with("pending ")) {
             for (const char c : state->substr(8))
