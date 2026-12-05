@@ -46,5 +46,6 @@ shared memory, back-pressure under load, CPU load, WebView2, WKWebView and a Jet
 ## Running it again
 
 `test/web/suite/bench/image-streams.mjs` is not part of the suite. Add `import '../bench/image-streams.mjs';` at the end
-of `test/web/suite/specs/webfront-specs.mjs` (or replace the `specs` entry of the suite's manifest to run it alone), run
-the browser integration test with `ctest -V` and read the `IMAGE-STREAMS` line.
+of `test/web/suite/specs/webfront-specs.mjs`, run the browser integration test with `ctest -V` and read the
+`IMAGE-STREAMS` line. Keep the rest of the suite: the test program also requires what the regular specs report. The
+suite then runs longer; raise its `--timeout` if it stops before the report.

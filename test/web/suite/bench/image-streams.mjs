@@ -1,5 +1,5 @@
 // A measurement, not a test: not part of the suite. To run it, add `import '../bench/image-streams.mjs';` at the end of
-// specs/webfront-specs.mjs, run the WebFront browser integration test and read the "IMAGE-STREAMS" line of its output.
+// specs/webfront-specs.mjs (keep the other specs, which the test program requires), run the WebFront browser integration test and read the "IMAGE-STREAMS" line of its output.
 // See docs/IMAGE_STREAMS.md.
 const sizes = [[960, 720], [1920, 1080]];
 const iterations = 30;
