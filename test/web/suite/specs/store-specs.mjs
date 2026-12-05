@@ -4,6 +4,8 @@ import {createStore} from '@webfront/store';
 import {createEffect, createRoot, from} from 'solid-js';
 import {createElement, render} from 'preact';
 import {useSyncExternalStore} from 'preact/compat';
+import {createApp, h, onScopeDispose, shallowRef} from '@vue/runtime-dom';
+import {LitElement, html} from 'lit';
 
 const until = async predicate => {
     const deadline = performance.now() + 5000;
@@ -21,6 +23,19 @@ async function page() {
     return frame;
 }
 const burst = frame => frame.contentWindow.webFront.cppFunction('reactBurst')();
+
+// The store of a case, with the number of listeners an adapter holds on it.
+function counted(frame) {
+    const store = createStore('counter', [0, 'initial'], {target: frame.contentWindow});
+    const counter = {listeners: 0, messages: 0};
+    const subscribe = listener => {
+        const off = store.subscribe(listener);
+        ++counter.listeners;
+        return () => { --counter.listeners; off(); };
+    };
+    const watch = store.subscribe(() => ++counter.messages);
+    return {counter, store: {...store, subscribe}, dispose() { watch(); store.dispose(); }};
+}
 
 describe('Optional @webfront/store package', () => {
     it('gives a readable the value at once and after each change', () => {
@@ -76,5 +91,57 @@ describe('Optional @webfront/store package', () => {
         } finally {
             render(null, container); container.remove(); store.dispose(); frame.remove();
         }
+    });
+
+    it('drives a Vue component and is released when it unmounts', async () => {
+        const frame = await page();
+        const {counter, store, dispose} = counted(frame);
+        const container = document.body.appendChild(document.createElement('div'));
+        const app = createApp({setup() {
+            const value = shallowRef(store.get());
+            onScopeDispose(store.subscribe(() => value.value = store.get()));
+            return () => h('output', value.value.join(' '));
+        }});
+        try {
+            app.mount(container);
+            expect(container.textContent).toBe('0 initial');
+            await burst(frame);
+            await until(() => container.textContent === '999 été 🌍');
+            app.unmount();
+            expect(counter.messages).toBe(1);
+            expect(counter.listeners).toBe(0);
+        } finally { container.remove(); dispose(); frame.remove(); }
+    });
+
+    it('drives a Lit element through a reactive controller', async () => {
+        class StoreController {
+            constructor(host, store) { this.host = host; this.store = store; host.addController(this); }
+            hostConnected() {
+                this.off = this.store.subscribe(() => this.host.requestUpdate());
+                this.host.requestUpdate();  // the value may have changed while the element was disconnected
+            }
+            hostDisconnected() { this.off(); }
+            get value() { return this.store.get(); }
+        }
+        const frame = await page();
+        const {counter, store, dispose} = counted(frame);
+        if (!customElements.get('webfront-store-view'))
+            customElements.define('webfront-store-view', class extends LitElement {
+                set source(source) { this.state = new StoreController(this, source); }
+                render() { return html`<output>${this.state?.value.join(' ')}</output>`; }
+            });
+        const view = document.createElement('webfront-store-view');
+        const text = () => view.shadowRoot?.querySelector('output')?.textContent;
+        try {
+            view.source = store;
+            document.body.appendChild(view);
+            await view.updateComplete;
+            expect(text()).toBe('0 initial');
+            await burst(frame);
+            await until(() => text() === '999 été 🌍');
+            expect(counter.messages).toBe(1);
+            view.remove();
+            expect(counter.listeners).toBe(0);
+        } finally { view.remove(); dispose(); frame.remove(); }
     });
 });
