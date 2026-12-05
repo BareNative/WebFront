@@ -33,10 +33,14 @@ using ConsumerApp = webfront::WebFrontWithFrontend<webfront::frontend::NativeWeb
 using ConsumerApp = webfront::WebFront;
 #endif
 
+void registerConsumerPage(webfront::BridgeFunctions& functions);
+
 int main(int argc, char**) {
     if (argc > 1) {  // never taken by the smoke test: it only proves that the library compiles and links
         ConsumerApp                    app;
         webfront::testing::JasmineTest tests{app};
+        auto                           functions = webfront::bridgeFunctions(app);
+        registerConsumerPage(functions);
         app.show();
     }
     return 0;

@@ -13,7 +13,7 @@ if(CPM_MODULE)
 endif()
 add_subdirectory("${WEBFRONT_SOURCE_DIR}" webfront)
 
-add_executable(consumer main.cpp)
+add_executable(consumer main.cpp page.cpp)
 target_link_libraries(consumer PRIVATE WebFront::WebFront)
 webfront_use_native_window(consumer)
 if(EXPECT_NATIVE)

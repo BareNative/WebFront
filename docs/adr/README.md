@@ -71,6 +71,7 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-026](ADR-026-configuration-mcp-persistante.md) | Stable MCP client configuration with explicit development security modes | Accepted | 2026-11-22 | 1.2 — 2026-11-22 |
 | [ADR-027](ADR-027-inspecteurs-de-l-etat-de-l-application.md) | Application state inspectors in the developer environment only: reserved `webfront.inspector.*` functions refused to unproven views unless the application trusts loopback clients, tree nodes on existing bridge types with paged reads and paged differences, observer operations run whole under the application's lock or on its executor, writes only when the application provides them, one `inspector.html` page, shown in a floating window of the page and, for a detached panel only, in the first container that grants access (a native secondary window, else a system-browser tab); an introspectable registry of the registered C++ functions, of the JavaScript functions C++ calls and of the connected browsers, counted with relaxed atomics and timed only while an inspector reads | Accepted through 1.6; 1.7 proposed | 2026-11-25 | 1.7 — 2026-12-04 |
 | [ADR-028](ADR-028-distribution.md) | Distributing an application without imposing a tool, a key or a server | Proposed | 2026-12-05 | 1.0 — 2026-12-05 |
+| [ADR-029](ADR-029-en-tete-leger-du-bridge.md) | A light header for the units that only use the bridge: a type-erased boundary to the unit that instantiates the application | Proposed | 2026-12-05 | 1.0 — 2026-12-05 |
 
 Numbering follows the reading topics; milestones and individual file histories provide
 the chronology, which does not follow the numerical order.
@@ -88,7 +89,7 @@ the chronology, which does not follow the numerical order.
 
 | Planned work | ADRs to read in addition to the 001/002/012 baseline |
 | --- | --- |
-| Bridge, codecs or new data types | 003, 004, 006, 009 |
+| Bridge, codecs or new data types | 003, 004, 006, 009, 029 |
 | Networking, concurrency, lifetimes or shutdown | 005, 006 |
 | Files, resources and modules | 009, 010 |
 | A new engine or changes to window lifecycle | 006, 007, 008 |
@@ -117,7 +118,7 @@ Do not replace historical dates with the date of an editorial change to the docu
 Keep previous rows and update the current version in the index.
 
 - Use one `ADR-NNN-description.md` file per decision and one row in this index. The next number
-  is **ADR-028**. Retain historical numbers and files.
+  is **ADR-030**. Retain historical numbers and files.
 - For a new decision that has not been integrated, use **Proposée** (Proposed), its actual
   proposal date and validation criteria; do not assign an artificial historical commit date.
 - After integration, record the date and supporting commits, the accepted negative
