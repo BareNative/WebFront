@@ -151,6 +151,30 @@ describe('The environment', () => {
         await rejects(from('#node'), /Unsupported package export/);
     });
 
+    it('applies the "browser" field and the conditions to what a "#" import gives', async () => {
+        const manifest = {name: 'lib', imports: {'#file': './node.js', '#hidden': './secret.js', '#to-package': './shim.js', '#named': './node.js',
+            '#package': 'fs-like', '#kind': {require: './cjs.js', import: './esm.js'}, '#none': {node: './node.js'},
+            '#list': [{node: './node.js'}, './esm.js'], '#private/*': './private/*.js', '#private/closed/*': null},
+        browser: {'./node.js': './browser.js', './secret.js': false, './shim.js': 'dep', 'fs-like': false, '#named': './esm.js'}};
+        const lock = {roots: {}, packages: {'lib@1.0.0': {name: 'lib', manifest, dependencies: {dep: 'dep@1.0.0'}},
+            'dep@1.0.0': {name: 'dep', manifest: {main: 'main.js'}, dependencies: {}}}};
+        const files = {'lib@1.0.0': new Map(['node.js', 'browser.js', 'secret.js', 'shim.js', 'cjs.js', 'esm.js'].map(path => [path, encode('')])),
+            'dep@1.0.0': new Map([['main.js', encode('')]])};
+        let resolve;
+        virtualPlugin(lock, files, async () => undefined).setup({onResolve: (_, cb) => { resolve = cb; }, onLoad() {}});
+        const from = (path, kind = 'import-statement') => resolve({path, importer: 'lib@1.0.0/index.js', namespace: 'npm', kind});
+        expect((await from('#file')).path).toBe('lib@1.0.0/browser.js');
+        expect((await from('#hidden')).namespace).toBe('empty');
+        expect((await from('#to-package')).path).toBe('dep@1.0.0/main.js');
+        expect((await from('#named')).path).toBe('lib@1.0.0/esm.js');
+        expect((await from('#package')).namespace).toBe('empty');
+        expect((await from('#kind')).path).toBe('lib@1.0.0/esm.js');
+        expect((await from('#kind', 'require-call')).path).toBe('lib@1.0.0/cjs.js');
+        expect((await from('#list')).path).toBe('lib@1.0.0/esm.js');
+        await rejects(from('#none'), /Unsupported package export/);
+        await rejects(from('#private/closed/a'), /Unsupported package export/);
+    });
+
     it('generated gzip words decode to the exact resources and generation is reproducible', async () => {
         const files = new Map([['index.html', encode('<div>PI</div>')], ['app.js', encode('console.log("π")')]]);
         const header = generateProvider(files, 'AppUI', 'MIT */ preserved');

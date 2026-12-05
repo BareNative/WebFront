@@ -5,16 +5,21 @@ const dirname = path => path.split('/').slice(0, -1).join('/');
 const packageId = importer => importer.split('/')[0];
 const packagePath = importer => importer.slice(importer.indexOf('/') + 1);
 
-// The package.json "browser" object may redirect, hide or replace a specifier of the importing package.
-function applyBrowserField(importerNode, args) {
+// What the package.json "browser" object does with a key, a specifier or a "./file" of the package; null when nothing.
+function browserReplacement(importerNode, args, key) {
     const browser = importerNode?.manifest.browser;
-    if (!isPlainObject(browser)) return {specifier: args.path};
-    const relative = args.path.startsWith('.') ? './' + normalize(dirname(packagePath(args.importer)) + '/' + args.path) : args.path;
-    const mapped = browser[relative];
+    if (!isPlainObject(browser)) return null;
+    const mapped = browser[key];
     if (mapped === false) return {empty: true, specifier: args.path};
-    if (typeof mapped !== 'string') return {specifier: args.path};
+    if (typeof mapped !== 'string') return null;
     if (mapped.startsWith('.')) return {local: `${packageId(args.importer)}/${normalize(mapped)}`, specifier: args.path};
     return {specifier: mapped};
+}
+
+// The "browser" object may redirect, hide or replace a specifier of the importing package.
+function applyBrowserField(importerNode, args) {
+    const key = importerNode && args.path.startsWith('.') ? './' + normalize(dirname(packagePath(args.importer)) + '/' + args.path) : args.path;
+    return browserReplacement(importerNode, args, key) ?? {specifier: args.path};
 }
 
 function resolveRelative(args, specifier, find) {
@@ -37,14 +42,17 @@ function resolveBare(args, specifier, importerNode, {lock, find}) {
     return find('npm', `${id}/${packageEntry(lock.packages[id].manifest, parts.join('/'), kindOf(args))}`);
 }
 
-// A "#name" gives a file of the package or another package, which the browser field applies to like a written import.
+// A "#name" gives a file of the package or another package. The "browser" object applies to either as to a written
+// import (to the "#name" itself too, before this): it may hide or replace the file the "imports" map gave.
 function resolveSubpathImport(args, specifier, importerNode, context) {
     const target = packageImport(importerNode.manifest, specifier, kindOf(args));
-    if (target.file !== undefined) return context.find('npm', `${packageId(args.importer)}/${target.file}`);
-    const browser = applyBrowserField(importerNode, {...args, path: target.specifier});
-    if (browser.empty) return {path: browser.specifier, namespace: 'empty'};
-    if (browser.local) return context.find('npm', browser.local);
-    return resolveBare(args, browser.specifier, importerNode, context);
+    const replaced = target.file === undefined
+        ? applyBrowserField(importerNode, {...args, path: target.specifier})
+        : browserReplacement(importerNode, args, `./${target.file}`);
+    if (!replaced) return context.find('npm', `${packageId(args.importer)}/${target.file}`);
+    if (replaced.empty) return {path: replaced.specifier, namespace: 'empty'};
+    if (replaced.local) return context.find('npm', replaced.local);
+    return resolveBare(args, replaced.specifier, importerNode, context);
 }
 
 export async function resolveImport(args, lock, find) {

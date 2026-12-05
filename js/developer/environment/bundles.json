@@ -48,7 +48,7 @@
   "js/developer/environment/lock.mjs": "d69a3a877b92da52b21dcc78877345015ac31b7dec1c484ee1ff1f97f154d51f",
   "js/developer/environment/pins.mjs": "df07f6f01edaf86a1052d0e76f6c6745cb6e7a3309bbd256ac720ee8adc85297",
   "js/developer/environment/peers.mjs": "e1d999892138682fc0134ef1f4d4b19b9a9ad8d7fb16e37fc9c6c684bd853896",
-  "js/developer/environment/resolve.mjs": "25707d01b79faa6f244c7cc8c8a45063163ecf8685d427e8e4fb95d87f471a02",
+  "js/developer/environment/resolve.mjs": "3dd89a89217db7ddf1f9aac2b03c36d92e51472ef65260d122dfdb333fa66d49",
   "js/developer/environment/embed.mjs": "3d3b5036c34c23a1fa0512c1eea42f26d5f30e054545b61fe83a5c378b74e09e",
   "examples/life/ui/main.tsx": "91a89a756c2a15a92f911b796732efad480e7258c0d5fae8a9a964eee6ea67fd",
   "examples/life/ui/style.css": "19eb36202a3aabd47e9f70900f72c384c694d4a290e9762b96146d70637dbc9f",
