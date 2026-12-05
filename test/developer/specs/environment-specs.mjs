@@ -119,6 +119,19 @@ describe('The environment', () => {
         await rejects(resolve({path: 'node:fs', importer: 'entry.tsx', namespace: 'project', kind: 'import-statement'}), /Unsupported browser import/);
     });
 
+    it('resolves the "#" imports of a locked package to its own files, and no others', async () => {
+        const manifest = {name: 'lib', imports: {'#constants': {browser: './src/browser.js', default: './src/node.js'}, '#utils/*': './src/utils/*.js'}};
+        const lock = {roots: {lib: {id: 'lib@1.0.0'}}, packages: {'lib@1.0.0': {name: 'lib', manifest, dependencies: {}}}};
+        const files = {'lib@1.0.0': new Map(['index.js', 'src/browser.js', 'src/utils/a.js'].map(path => [path, encode('')]))};
+        let resolve;
+        virtualPlugin(lock, files, async () => undefined).setup({onResolve: (_, cb) => { resolve = cb; }, onLoad() {}});
+        const from = path => resolve({path, importer: 'lib@1.0.0/index.js', namespace: 'npm', kind: 'import-statement'});
+        expect((await from('#constants')).path).toBe('lib@1.0.0/src/browser.js');
+        expect((await from('#utils/a')).path).toBe('lib@1.0.0/src/utils/a.js');
+        await rejects(from('#absent'), /does not export/);
+        await rejects(resolve({path: '#constants', importer: 'main.ts', namespace: 'project', kind: 'import-statement'}), /Unsupported browser import/);
+    });
+
     it('generated gzip words decode to the exact resources and generation is reproducible', async () => {
         const files = new Map([['index.html', encode('<div>PI</div>')], ['app.js', encode('console.log("π")')]]);
         const header = generateProvider(files, 'AppUI', 'MIT */ preserved');

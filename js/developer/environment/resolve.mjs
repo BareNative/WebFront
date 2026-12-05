@@ -1,5 +1,5 @@
 // Import resolution for the virtual project/npm filesystem: relative, bare and "browser" field specifiers.
-import {isPlainObject, normalize, packageEntry} from './entry.mjs';
+import {isPlainObject, normalize, packageEntry, packageImport} from './entry.mjs';
 
 const dirname = path => path.split('/').slice(0, -1).join('/');
 const packageId = importer => importer.split('/')[0];
@@ -22,6 +22,8 @@ function resolveRelative(args, specifier, find) {
     return find('npm', `${packageId(args.importer)}/${normalize(dirname(packagePath(args.importer)) + '/' + specifier)}`);
 }
 
+const kindOf = args => args.kind.startsWith('require') ? 'require' : 'import';
+
 function dependencyId(args, name, importerNode, lock) {
     if (!importerNode) return lock.roots[name]?.id;
     return importerNode.name === name ? packageId(args.importer) : importerNode.dependencies[name];
@@ -32,8 +34,7 @@ function resolveBare(args, specifier, importerNode, {lock, find}) {
     const name = parts.splice(0, specifier.startsWith('@') ? 2 : 1).join('/');
     const id = dependencyId(args, name, importerNode, lock);
     if (!id) throw new Error(`Uninstalled browser dependency: ${specifier}`);
-    const kind = args.kind.startsWith('require') ? 'require' : 'import';
-    return find('npm', `${id}/${packageEntry(lock.packages[id].manifest, parts.join('/'), kind)}`);
+    return find('npm', `${id}/${packageEntry(lock.packages[id].manifest, parts.join('/'), kindOf(args))}`);
 }
 
 export async function resolveImport(args, lock, find) {
@@ -43,6 +44,9 @@ export async function resolveImport(args, lock, find) {
     if (browser.empty) return {path: browser.specifier, namespace: 'empty'};
     if (browser.local) return find('npm', browser.local);
     if (browser.specifier.startsWith('.')) return resolveRelative(args, browser.specifier, find);
+    // Only a locked package has "imports" of its own; the project's "#" specifiers stay unsupported.
+    if (importerNode && browser.specifier.startsWith('#'))
+        return find('npm', `${packageId(args.importer)}/${packageImport(importerNode.manifest, browser.specifier, kindOf(args))}`);
     if (/^(?:[a-z]+:|\/|#)/i.test(browser.specifier)) throw new Error(`Unsupported browser import: ${browser.specifier}`);
     return resolveBare(args, browser.specifier, importerNode, {lock, find});
 }

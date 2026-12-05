@@ -54,8 +54,18 @@ function mapEntry(exports, key, conditions) {
     return exportedPath(conditional(exports[key], undefined, conditions), key);
 }
 
+const conditionsFor = kind => new Set(['browser', kind, 'default', 'production']);
+
+/** A "#name" a package imports from itself: the file its "imports" map gives, under the conditions of its exports. */
+export function packageImport(manifest, specifier, kind = 'import') {
+    if (!isSubpathImports(manifest.imports)) throw new Error(`Unsupported browser import: ${specifier}`);
+    return mapEntry(manifest.imports, specifier, conditionsFor(kind));
+}
+
+const isSubpathImports = value => isPlainObject(value) && Object.keys(value).every(key => key.startsWith('#'));
+
 export function packageEntry(manifest, subpath = '', kind = 'import') {
-    const conditions = new Set(['browser', kind, 'default', 'production']);
+    const conditions = conditionsFor(kind);
     const exports = manifest.exports;
     if (exports === undefined) return normalize(subpath || legacyMain(manifest));
     const key = subpath ? `./${subpath}` : '.';
