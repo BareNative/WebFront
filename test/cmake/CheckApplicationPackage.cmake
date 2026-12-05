@@ -97,7 +97,8 @@ if(NOT CMAKE_HOST_WIN32 AND NOT CMAKE_HOST_APPLE)
         # The built package holds the profile: nothing is installed on this machine.
         find_program(dpkg_deb dpkg-deb)
         find_program(dpkg_shlibdeps dpkg-shlibdeps)
-        if(dpkg_deb AND dpkg_shlibdeps)
+        find_program(file_utility file)  # CPackDeb needs it for SHLIBDEPS: the CI container lacks it
+        if(dpkg_deb AND dpkg_shlibdeps AND file_utility)
             execute_process(COMMAND "${CMAKE_COMMAND}" --build "${WORK}/gtk" --target demo-app COMMAND_ERROR_IS_FATAL ANY
                 OUTPUT_QUIET)
             execute_process(COMMAND "${CMAKE_CPACK_COMMAND}" WORKING_DIRECTORY "${WORK}/gtk" RESULT_VARIABLE result
@@ -111,6 +112,8 @@ if(NOT CMAKE_HOST_WIN32 AND NOT CMAKE_HOST_APPLE)
                     "usr/share/doc/demo-app/demo-app\\.spdx\\.json")
                 expect_match("${contents}" " \\./${file}\n")
             endforeach()
+        else()
+            message(STATUS "The Debian package is not built: dpkg-deb, dpkg-shlibdeps or file is missing")
         endif()
     endif()
 endif()
