@@ -1666,6 +1666,8 @@ private:
                 admitted               = requirement.admits({caller.isEmbeddedView(), caller.isLocalClient(), path, static_cast<std::size_t>(caller.id())});
             } catch (const std::exception& error) {
                 log::warn("The access requirement of '{}' failed: {}", name, error.what());
+            } catch (...) {
+                log::warn("The access requirement of '{}' failed", name);
             }
             if (admitted)
                 return handler(data, link, callId, caller);

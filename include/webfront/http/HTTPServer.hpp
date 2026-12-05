@@ -127,6 +127,7 @@ struct Request : Headers {
     enum class Method { Connect, Delete, Get, Head, Options, Patch, Post, Put, Trace, Undefined };
     Method      method;
     std::string uri;
+    std::string mountedFrom{};  ///< The target as it came, when a mount made `uri` relative; empty otherwise.
     int         httpVersionMajor;
     int         httpVersionMinor;
 
@@ -1145,7 +1146,8 @@ private:
         if (origins.size() > 1 || !contentPolicy.allowsBridge(origins.empty() ? std::nullopt : std::optional<std::string_view>{origins.front()}))
             return rejectWebSocketOrigin();
         // WebFront.js marks the upgrade of a framed page (ContentPolicy::framedBridgePaths).
-        if (const auto target = routing::splitTarget(request.uri);
+        // Under a mount, framedBridgePaths names the directory as the browser sees it, not the one within the space.
+        if (const auto target = routing::splitTarget(request.mountedFrom.empty() ? request.uri : request.mountedFrom);
             target && !developing && isFramed(target->second) && !contentPolicy.allowsFramedBridge(target->first))
             return rejectFramedBridge();
         auto key = request.getHeaderValue("Sec-WebSocket-Key");
@@ -2112,10 +2114,11 @@ private:
                     co_await sendReply(socket, request.method == Request::Method::Head, std::move(*mounted->reply), persistent, exchange);
                     co_return;
                 }
-                space       = UpgradeSpace{std::move(mounted->space), std::move(mounted->target), {}};
-                mountPrefix = std::move(mounted->prefix);
-                spaceRoutes = std::move(mounted->routes);
-                original    = std::exchange(request.uri, std::move(mounted->uri));
+                space               = UpgradeSpace{std::move(mounted->space), std::move(mounted->target), {}};
+                mountPrefix         = std::move(mounted->prefix);
+                spaceRoutes         = std::move(mounted->routes);
+                original            = std::exchange(request.uri, std::move(mounted->uri));
+                request.mountedFrom = original;
             }
             if (request.isUpgradeRequest("websocket")) {
                 // The upgrade is accepted where a file would be served, and refused as a file request is otherwise.

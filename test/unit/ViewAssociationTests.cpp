@@ -1095,7 +1095,7 @@ const Scenario callbackRequirements{"A function that requires the embedded view 
                                                     ++refusedByRule;
                                                 },
                                                 access::localClient && access::when("never", [](const access::Caller&) -> bool {
-                                                    throw std::runtime_error("a rule that fails refuses");
+                                                    throw 42;  // not even a std::exception
                                                 }));
                                             connect(app, proven ? testing::LaunchSecret<ViewApp>::of(app) : std::string{});
                                             callWithoutArgument("view", 1);

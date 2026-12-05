@@ -289,6 +289,26 @@ const Scenario framedBridges{"A framed page gets no bridge unless the policy lis
                                  require(upgrade("/widgets/?wf-frame=1", {.framedBridgePaths = {"/widgets/"}}) == Response::switchingProtocols);
                                  require(upgrade("/other/?wf-frame=1", {.framedBridgePaths = {"/widgets/"}}) == Response::forbidden);
                                  require(upgrade("/?wf-frame=1", {}, true) == Response::switchingProtocols);
+                                 // Under a mount, the prefix is that of the address, not of the target made relative to it.
+                                 const auto mounted = [](ContentPolicy policy) {
+                                     Request request;
+                                     request.method           = Request::Method::Get;
+                                     request.uri              = "/?wf-frame=1";
+                                     request.mountedFrom      = "/s/abc/?wf-frame=1";
+                                     request.httpVersionMajor = request.httpVersionMinor = 1;
+                                     request.headers                                     = {
+                                         {          "Upgrade",                "websocket"},
+                                         {       "Connection",                  "Upgrade"},
+                                         {"Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ=="}
+                                     };
+                                     RequestHandler<Net, MockFileSystem<>> handler{
+                                         ".",
+                                         detail::BoundContentPolicy{"http://127.0.0.1:9002/", std::move(policy)}
+                                     };
+                                     return handler.handleRequest(request).statusCode;
+                                 };
+                                 require(mounted({.framedBridgePaths = {"/s/"}}) == Response::switchingProtocols);
+                                 require(mounted({.framedBridgePaths = {"/widgets/"}}) == Response::forbidden);
                                  requireThrows<std::invalid_argument>([] {
                                      (void)detail::BoundContentPolicy{"http://127.0.0.1:9002/", {.framedBridgePaths = {"widgets"}}};
                                  });
