@@ -365,6 +365,19 @@ export async function createInspectorHost({bridge, page, inspectorUrl, access, e
         panel.hidden = false;
         render();
     }
+    // The keyboard follows the window the user opened: its bar takes the focus, and closing it gives the focus back to what
+    // held it (the tab of the menu when that is gone). Escape on the window's own controls closes it.
+    let opener = null;
+    function takeFocus() {
+        const held = page.activeElement;
+        if (!panel.contains?.(held)) opener = held && held !== page.body ? held : null;
+        bar.focus?.();
+    }
+    function giveFocusBack() {
+        const target = opener?.isConnected ? opener : page.querySelector?.('.webfront-terminal-toggle');
+        opener = null;
+        target?.focus?.();
+    }
     function hideFloating() {
         ++action;
         panel.hidden = true;
@@ -444,7 +457,9 @@ export async function createInspectorHost({bridge, page, inspectorUrl, access, e
     /** Closes the floating window at the user's request, with the native windows still opening for its panel. */
     function closeFloating() {
         for (const attempt of (shownPanel && opening.get(shownPanel)?.pending) || []) attempt.cancelled = true;
+        const held = panel.contains?.(page.activeElement);
         hideFloating();
+        if (held) giveFocusBack();
     }
     /**
      * Closes the detached container of `id`; resolves with 'host' when this page closed it, 'self' when the window must close
@@ -503,6 +518,7 @@ export async function createInspectorHost({bridge, page, inspectorUrl, access, e
             if (container === 'floating') {
                 retryPanel = null;
                 showFloating(id);
+                takeFocus();
                 return 'floating';
             }
             const started = action;
@@ -531,6 +547,7 @@ export async function createInspectorHost({bridge, page, inspectorUrl, access, e
             store.detached(id, false);
             retryPanel = null;
             showFloating(id);
+            takeFocus();
         },
         close: closeFloating,
         saved: () => store.saved(),
@@ -541,6 +558,11 @@ export async function createInspectorHost({bridge, page, inspectorUrl, access, e
         if (shownPanel && !reason()) host.detach(shownPanel);
     });
     closeButton.addEventListener('click', closeFloating);
+    panel.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        closeFloating();
+    });
     retry.addEventListener('click', () => { if (retryPanel) host.detach(retryPanel); });
 
     // A detached inspector asks to come back: the page that detached it shows the panel, closes the detached container when

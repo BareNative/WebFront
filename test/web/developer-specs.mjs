@@ -376,6 +376,20 @@ try {
         button('clear').click();
         await delay(400);
         assert(button('generation').textContent === '0000' && button('population').textContent === '0', 'Clear must discard stale replies');
+        // The same cells with the keyboard alone: arrows choose, Space and Enter toggle, and the choice is said.
+        const board = life.querySelector('canvas');
+        assert(board.tabIndex === 0, 'The board must be reachable with Tab');
+        const press = key => board.dispatchEvent(new frame.contentWindow.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
+        press(' ');
+        await waitFor(() => button('population').textContent === '1', 'Plant a cell with Space');
+        press('ArrowRight');
+        await waitFor(() => life.querySelector('.spoken').textContent === 'Row 15, column 16: dead', 'The chosen cell must be announced');
+        press('Enter');
+        await waitFor(() => button('population').textContent === '2', 'Plant a second cell with Enter');
+        press('Enter');
+        await waitFor(() => button('population').textContent === '1', 'Remove it with Enter');
+        button('clear').click();
+        await waitFor(() => button('population').textContent === '0', 'Clear after the keyboard');
         // Paint across an octet boundary, then let C++ eliminate the two isolated cells.
         button('view').click();
         await waitFor(() => button('view').getAttribute('aria-pressed') === 'true', 'Plan view');
@@ -687,6 +701,9 @@ try {
         };
         const readManifest = async () => JSON.parse(new TextDecoder().decode(await readFile('webfront.project.json')));
         const specsOf = async specs => writeFile('webfront.project.json', JSON.stringify({...await readManifest(), test: {specs}}, null, 2));
+        // wf init declared the accessibility spec that the starter carries in ui/ (#768).
+        assert(JSON.stringify((await readManifest()).test) === '{"specs":["ui/accessibility.spec.mjs"]}', `wf init must declare the starter's spec: ${JSON.stringify(await readManifest())}`);
+        await writeFile('webfront.project.json', JSON.stringify({...await readManifest(), test: undefined}, null, 2));
         assert(/No specs: declare "test"/.test((await tested()).error?.message), 'wf test must ask for declared specs');
         await writeFile('tests/pass.spec.js', "describe('passing', () => {\n    it('adds', () => expect(1 + 1).toBe(2));\n    it('is pending', () => pending('not yet'));\n" +
             "    it('awaits', async () => { await Promise.resolve(); expect(true).toBeTrue(); });\n});\n");
@@ -895,6 +912,113 @@ try {
         assert(exits[2] === 1, 'A command that fails and a result that cannot be sent must both end non-zero');
         await nonInteractive(['list'], {...runContext(), reporter: () => { throw new Error('bridge down'); }, onExit: code => exits.push(code)});
         assert(exits[3] === 1, 'A result that cannot be sent must not end the session with 0');
+        await progress('accessibility');
+        // toBeAccessible (#768) fails without axe-core, rather than passing unchecked; with it, a button without a name fails.
+        await writeFile('tests/button.spec.js', "describe('a button', () => {\n    it('has a name', async () => {\n" +
+            "        await expectAsync(document.body.appendChild(document.createElement('button'))).toBeAccessible();\n    });\n});\n");
+        await specsOf(['tests/button.spec.js']);
+        const unaudited = await tested();
+        assert(unaudited.error?.exitCode === 1 && /wf install axe-core/.test(unaudited.error.message), `toBeAccessible must ask for axe-core: ${unaudited.error}`);
+        await execute(['install', 'axe-core@4.10.3'], context);
+        const unnamed = await tested();
+        assert(unnamed.error?.exitCode === 1 && /button-name/.test(unnamed.error.message), `A button without a name must fail: ${unnamed.error?.message ?? unnamed.text}`);
+        // The starters' own specs pass: no violation in the interface of either.
+        await execute(['install', 'react@19.3.1', 'react-dom@19.3.1'], context);
+        await specsOf(['ui/accessibility.spec.mjs']);
+        const life = await tested();
+        assert(life.report?.status === 'passed' && life.report.total === 2, `The Life starter must have no violation: ${life.error?.message}`);
+        assert(/Accessibility check: wf install/.test(await execute(['create', 'app', 'appui'], context)), 'wf create must say how to run the check');
+        await specsOf(['appui/accessibility.spec.mjs']);
+        const application = await tested();
+        assert(application.report?.status === 'passed' && application.report.total === 2, `The app starter must have no violation: ${application.error?.message}`);
+
+        // The environment's own pages: the terminal, the tab's menu and every inspector panel, with the same rules.
+        const auditLock = await runtime.readLock(webFront);
+        const axeSource = new TextDecoder().decode(await readFile(
+            `.webfront/developer/packages/${auditLock.packages[auditLock.roots['axe-core'].id].key}/axe.min.js`));
+        const violations = [];
+        const audit = async (view, what, target = view.document) => {
+            if (!view.axe) view.eval(axeSource);
+            const report = await view.axe.run(target, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']}, iframes: false});
+            // A check that looked at nothing proves nothing.
+            assert(report.passes.length > 0, `The audit of ${what} checked no rule`);
+            for (const rule of report.violations)
+                violations.push(`${what}: ${rule.id}: ${rule.nodes.slice(0, 4).map(node => `${node.target.join(' ')} {${node.failureSummary.replace(/\s+/g, ' ')}}`).join(', ')}`);
+        };
+        const until = (predicate, message) => eventually(predicate, message, {attempts: 600});
+        await execute(['preview', 'appui/main.ts'], context);
+        const audited = document.createElement('iframe');
+        audited.style.cssText = 'position:fixed;left:0;top:0;width:900px;height:600px;border:0;z-index:2147483647;background:#141821';
+        audited.src = location.pathname;
+        document.body.append(audited);
+        try {
+            await until(() => audited.contentDocument?.querySelector('.webfront-terminal-toggle')
+                && audited.contentDocument.getElementById('preview')?.contentDocument?.getElementById('greet'), 'The audited page did not open its interface');
+            const view = audited.contentWindow, page = audited.contentDocument;
+            await audit(page.getElementById('preview').contentWindow, 'application preview');
+            await audit(view, 'page with the terminal collapsed');
+            const toggle = page.querySelector('.webfront-terminal-toggle');
+            toggle.click();
+            await until(() => page.activeElement?.classList.contains('xterm-helper-textarea'), 'The tab must give the keys to the terminal');
+            assert(page.activeElement.getAttribute('aria-label') === runtime.terminalLabel, 'The terminal must say how to leave it');
+            // No keyboard trap: Tab completes and is the terminal's; Shift+Tab is left to the browser, which moves the focus.
+            const tab = new view.KeyboardEvent('keydown', {bubbles: true, cancelable: true, key: 'Tab', shiftKey: true});
+            Object.defineProperty(tab, 'keyCode', {get: () => 9});
+            page.activeElement.dispatchEvent(tab);
+            assert(!tab.defaultPrevented, 'Shift+Tab must not be taken by the terminal');
+            await audit(view, 'floating terminal');
+            const key = (target, init) => target.dispatchEvent(new view.KeyboardEvent('keydown', {bubbles: true, cancelable: true, ...init}));
+            toggle.focus();
+            key(toggle, {key: 'F10', shiftKey: true});
+            await until(() => page.querySelector('.webfront-menu'), 'Shift+F10 must open the menu');
+            await audit(view, 'tab menu');
+        } finally { audited.remove(); }
+        // The inspectors answer only the main frame of the view: they are driven in this page, with the keyboard.
+        await execute(['preview', 'appui/main.ts'], context);
+        {
+            const view = window, page = document;
+            const toggle = () => page.querySelector('.webfront-terminal-toggle');
+            const key = (target, init) => target.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, cancelable: true, ...init}));
+            const entry = (level, index) => page.querySelectorAll('.webfront-menu')[level]?.querySelectorAll('[role=menuitem]')[index];
+            await until(() => toggle() && getComputedStyle(toggle()).display !== 'none', 'The tab of the interface must be shown');
+            toggle().focus();
+            key(toggle(), {key: 'F10', shiftKey: true});
+            await until(() => entry(0, 1), 'Shift+F10 must open the menu');
+            await until(() => {
+                if (page.querySelectorAll('.webfront-menu').length > 1) key(entry(1, 0), {key: 'ArrowLeft'});
+                key(entry(0, 1), {key: 'ArrowRight'});
+                return entry(1, 0) && !entry(1, 0).getAttribute('aria-disabled');
+            }, 'The inspectors must be available');
+            // Keyboard alone: Enter on the entry opens the panel with the focus in its window, Escape closes it and returns it.
+            key(entry(1, 2), {key: 'Enter'});
+            const floating = () => page.querySelector('.webfront-inspector-window');
+            await until(() => floating() && !floating().hidden, 'The Watches entry must open the inspector');
+            await until(() => floating().contains(page.activeElement), 'The inspector\'s window must take the focus');
+            key(page.activeElement, {key: 'Escape'});
+            assert(floating().hidden && page.activeElement && page.activeElement !== page.body, 'Escape must close the inspector and give the focus back');
+            await webFront.cppFunction('test.watchLife')();
+            for (const panel of ['cpp.functions', 'cpp.browsers', 'cpp.watches', 'typescript.packages', 'typescript.bridge']) {
+                await view.webfrontInspectorHost.open(panel);
+                const frame = () => floating().querySelector('iframe');
+                const content = () => frame().contentDocument;
+                const ready = {'cpp.functions': 'table.registry tbody tr', 'cpp.browsers': 'table.registry tbody tr', 'cpp.watches': 'ul.watches li button.toggle',
+                    'typescript.packages': 'ul.packages [role=treeitem]', 'typescript.bridge': 'dl.bridge dd'}[panel];
+                await until(() => frame().src.includes(panel) && content()?.querySelector(ready), `The panel ${panel} did not show its content`);
+                if (panel === 'cpp.watches') {
+                    for (const button of content().querySelectorAll('ul.watches button.toggle')) button.click();
+                    await until(() => content().querySelectorAll('ul.tree li').length > 2, 'The watches must unfold');
+                    await delay(500);
+                }
+                if (panel === 'typescript.packages') {
+                    content().querySelector('ul.packages [role=treeitem] .row').click();
+                    await delay(100);
+                }
+                await audit(frame().contentWindow, panel);
+                await audit(view, `window of ${panel}`, floating());
+            }
+        }
+        for (const violation of violations) await webFront.cppFunction('test.progress')(`violation ${violation}`);
+        assert(!violations.length, `The environment's pages must have no violation:\n${violations.join('\n')}`);
         if (part === 'jasmine') throw new Done('wf test passed');
     }
     if (wants('workspace')) {

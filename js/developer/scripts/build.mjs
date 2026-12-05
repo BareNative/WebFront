@@ -33,8 +33,8 @@ const agentGuide = 'js/developer/starters/agent-guide.md';
 // The starters of the environment: `app` is the neutral one, without dependency, for a new application; `life` is the
 // interface of the Game of Life example. Each lists its sources and the provider `wf embed` generates.
 const starterSources = {
-    app: {directory: 'js/developer/starters/app', files: ['main.ts', 'style.css'], entry: 'main.ts', provider: 'AppUI', dependencies: []},
-    life: {directory: 'examples/life/ui', files: ['main.tsx', 'style.css'], entry: 'main.tsx', provider: 'LifeUI', dependencies: ['react', 'react-dom']},
+    app: {directory: 'js/developer/starters/app', files: ['main.ts', 'style.css', 'accessibility.spec.mjs'], entry: 'main.ts', provider: 'AppUI', dependencies: []},
+    life: {directory: 'examples/life/ui', files: ['main.tsx', 'style.css', 'accessibility.spec.mjs'], entry: 'main.tsx', provider: 'LifeUI', dependencies: ['react', 'react-dom']},
 };
 
 export default async function (context) {
