@@ -181,18 +181,23 @@ public:
         requireReferrerPolicy(policy.referrerPolicy);
         requireFieldValue("htmlCacheControl", policy.htmlCacheControl);
         requireContentOptions(policy);
-        // 'self' covers the WebSocket of the same origin in current engines; older WebKit needs it named.
-        std::string socket{applicationOrigin.starts_with("https:") ? "wss:" : "ws:"};
-        socket.append(applicationOrigin, applicationOrigin.find(':') + 1);
-        defaultSecurityPolicy.append("default-src 'self'; connect-src 'self' ")
-            .append(socket)
-            .append("; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' "
-                    "blob:; object-src 'none'; base-uri 'self'");
     }
 
-    /// The `Content-Security-Policy` of an embedded HTML file; empty: none.
-    [[nodiscard]] std::string_view contentSecurityPolicy() const noexcept {
-        return policy.contentSecurityPolicy ? std::string_view{*policy.contentSecurityPolicy} : std::string_view{defaultSecurityPolicy};
+    /// The `Content-Security-Policy` of an embedded HTML file asked from `host` (the request's `Host`); empty: none.
+    /// 'self' covers the WebSocket of the same origin in current engines; older WebKit needs it named, which the host the
+    /// browser itself asked allows: the bind address would name another machine to a remote page.
+    [[nodiscard]] std::string contentSecurityPolicy(std::string_view host) const {
+        if (policy.contentSecurityPolicy)
+            return *policy.contentSecurityPolicy;
+        std::string value{"default-src 'self'; connect-src 'self'"};
+        const bool  plain = !host.empty() && std::ranges::all_of(host, [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) || std::string_view{".-:[]_"}.find(c) != std::string_view::npos;
+        });
+        if (plain)
+            value.append(applicationOrigin.starts_with("https:") ? " wss://" : " ws://").append(host);
+        value.append("; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                     "media-src 'self' blob:; object-src 'none'; base-uri 'self'");
+        return value;
     }
 
     /// Whether a framed page of the directory `path` may open the bridge.
@@ -258,7 +263,6 @@ public:
 private:
     ContentPolicy policy;
     std::string   applicationOrigin;
-    std::string   defaultSecurityPolicy;
 
     static void requireContentOptions(const ContentPolicy& options) {
         if (options.contentSecurityPolicy)

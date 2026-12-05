@@ -316,14 +316,16 @@ const Scenario framedBridges{"A framed page gets no bridge unless the policy lis
 
 const Scenario embeddedSecurityPolicy{"Embedded HTML carries a Content-Security-Policy, which the application can replace or remove", [] {
                                           const auto policy = [](ContentPolicy options, const char* url = "http://127.0.0.1:9002/") {
-                                              return std::string{
-                                                  detail::BoundContentPolicy{url, std::move(options)}
-                                                  .contentSecurityPolicy()
-                                              };
+                                              return detail::BoundContentPolicy{url, std::move(options)}.contentSecurityPolicy("127.0.0.1:9002");
                                           };
                                           const auto built = policy({});
                                           require(built.starts_with("default-src 'self'; connect-src 'self' ws://127.0.0.1:9002;"));
                                           require(policy({}, "https://127.0.0.1:9002/").contains("connect-src 'self' wss://127.0.0.1:9002;"));
+                                          // The WebSocket named is the one of the host the browser asked, never the bind address; a strange Host names none.
+                                          const detail::BoundContentPolicy bound{"http://127.0.0.1:9002/", {}};
+                                          require(bound.contentSecurityPolicy("box.example:9002").contains("connect-src 'self' ws://box.example:9002;"));
+                                          require(bound.contentSecurityPolicy("a; script-src *").contains("connect-src 'self';"));
+                                          require(bound.contentSecurityPolicy("").contains("connect-src 'self';"));
                                           requireEqual(policy({.contentSecurityPolicy = "default-src *"}), std::string{"default-src *"});
                                           require(policy({.contentSecurityPolicy = ""}).empty());
                                           requireThrows<std::invalid_argument>([&] {

@@ -1096,9 +1096,11 @@ private:
         response.headers.emplace_back("Content-Type", type.toString());
         if (type.type == MimeType::html && !contentPolicy.options().htmlCacheControl.empty())
             response.headers.emplace_back("Cache-Control", contentPolicy.options().htmlCacheControl);
-        if (type.type == MimeType::html && result.embedded && (!developing || contentPolicy.options().contentSecurityPolicy)
-            && !contentPolicy.contentSecurityPolicy().empty())
-            response.headers.emplace_back("Content-Security-Policy", std::string(contentPolicy.contentSecurityPolicy()));
+        if (type.type == MimeType::html && result.embedded && (!developing || contentPolicy.options().contentSecurityPolicy)) {
+            auto value = contentPolicy.contentSecurityPolicy(request.getHeaderValue("Host").value_or(""));
+            if (!value.empty())
+                response.headers.emplace_back("Content-Security-Policy", std::move(value));
+        }
         if (!result.needsDecode) {
             if (!response.getHeaderValue("Content-Length"))
                 response.headers.emplace_back("Content-Length", std::to_string(response.content.size()));

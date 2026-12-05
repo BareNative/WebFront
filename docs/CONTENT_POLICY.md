@@ -76,7 +76,7 @@ frame, because its preview and its test runner are frames.
 HTML files served from assets compiled into the program carry:
 
 ```
-default-src 'self'; connect-src 'self' <ws or wss of the application>; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';
+default-src 'self'; connect-src 'self' <ws or wss of the host the browser asked>; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';
 style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'
 ```
 
