@@ -66,6 +66,16 @@ if(EXISTS "${WORK}/stage/include")
     message(FATAL_ERROR "The package holds WebFront's headers")
 endif()
 
+# The desktop entry quotes the executable and escapes it as the Desktop Entry Specification asks.
+if(NOT CMAKE_HOST_WIN32 AND NOT CMAKE_HOST_APPLE)
+    configure("${WORK}/spaces" "" -DPACKAGE_VERSION_UNDER_TEST=1.0.0 [[-DOUTPUT_NAME_UNDER_TEST=Demo App $x 100%]])
+    file(STRINGS "${WORK}/spaces/webfront-package/demo-app.desktop" exec REGEX "^Exec=")
+    set(expected [[Exec="/usr/bin/Demo App \\$x 100%%"]])
+    if(NOT exec STREQUAL expected)
+        message(FATAL_ERROR "Expected ${expected}, got ${exec}")
+    endif()
+endif()
+
 # With the WebKitGTK engine (where its development files are), the package depends on it and carries the sandbox profile.
 if(NOT CMAKE_HOST_WIN32 AND NOT CMAKE_HOST_APPLE)
     find_package(PkgConfig QUIET)
