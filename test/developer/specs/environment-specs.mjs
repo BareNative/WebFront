@@ -2,6 +2,7 @@
 import {rejects, throws, integrity} from '../support.mjs';
 import {resolvePackages, downloadPackage, validateLock} from '../../../js/developer/environment/packages.bundle.mjs';
 import {packageEntry, normalize, virtualPlugin} from '../../../js/developer/environment/bundler.mjs';
+import {packageImport} from '../../../js/developer/environment/entry.mjs';
 import {generateProvider, compress} from '../../../js/developer/environment/embed.mjs';
 import {environmentFiles, bootstrap} from '../../../js/developer/environment/bootstrap.mjs';
 import {publish, responseBytes} from '../../../js/developer/environment/io.mjs';
@@ -173,6 +174,20 @@ describe('The environment', () => {
         expect((await from('#list')).path).toBe('lib@1.0.0/esm.js');
         await rejects(from('#none'), /Unsupported package export/);
         await rejects(from('#private/closed/a'), /Unsupported package export/);
+    });
+
+    it('orders overlapping "*" patterns of exports and imports as Node does', () => {
+        // The longer prefix wins over the longer key, in either order of declaration; then the longer key.
+        const patterns = {'./*/very/long/suffix.js': './suffix/*.js', './feature/*': './prefix/*', './feature/*.js': './both/*.js'};
+        for (const exports of [patterns, Object.fromEntries(Object.entries(patterns).reverse())]) {
+            expect(packageEntry({exports}, 'feature/very/long/suffix.js')).toBe('both/very/long/suffix.js');
+            expect(packageEntry({exports}, 'feature/a')).toBe('prefix/a');
+            expect(packageEntry({exports}, 'other/very/long/suffix.js')).toBe('suffix/other.js');
+        }
+        const imports = {'#*/internal/index': './suffix/*.js', '#lib/*': './prefix/*.js'};
+        expect(packageImport({imports}, '#lib/internal/index')).toEqual({file: 'prefix/internal/index.js'});
+        // "*" is never empty.
+        throws(() => packageEntry({exports: {'./a*a': './*.js'}}, 'a'), /does not export/);
     });
 
     it('generated gzip words decode to the exact resources and generation is reproducible', async () => {

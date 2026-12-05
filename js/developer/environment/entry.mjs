@@ -28,14 +28,18 @@ function isSubpathMap(value) {
     return Object.keys(value).some(key => key.startsWith('.'));
 }
 
+// A "*" stands for at least one character, so the prefix and the suffix of a pattern never overlap in the key.
 const matches = (pattern, key) => {
     const [before, after] = pattern.split('*');
-    return key.startsWith(before) && key.endsWith(after);
+    return key.length >= pattern.length && key.startsWith(before) && key.endsWith(after);
 };
 
-// The longest "./prefix/*"-style subpath pattern that matches the requested subpath.
+// Node's PATTERN_KEY_COMPARE: the longer prefix before "*" first, then the longer key.
+const patternOrder = (a, b) => b.indexOf('*') - a.indexOf('*') || b.length - a.length;
+
+// The most specific "./prefix/*"-style subpath pattern that matches the requested subpath.
 const matchingPattern = (exports, key) => Object.keys(exports).filter(candidate => candidate.includes('*'))
-    .sort((a, b) => b.length - a.length).find(candidate => matches(candidate, key));
+    .sort(patternOrder).find(candidate => matches(candidate, key));
 
 // The target a subpath map gives for a key, as written: the caller says which targets it accepts.
 function patternTarget(exports, key, conditions) {
