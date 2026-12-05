@@ -775,6 +775,10 @@ input, read in 256 KiB chunks; each compilation has a 120 s deadline. Polling ne
 another poll. Large projects can hit these explicit limits. An edit made during a build is detected by
 the next poll; polling can miss a change that is reverted completely between reads.
 
+When a build differs from the one shown by its stylesheet only (`app.css`), the preview does not reload: the new
+stylesheet is loaded into the document, which keeps its state, its bridge and its `UI`. JavaScript modules have no hot
+replacement: any other change reloads the page.
+
 Only a successful build and publication reload the preview, replacing its session history entry. A build
 error leaves its last successful files and running document intact. Diagnostics (`file:line:column`, with
 one-based line and column numbers) stream to the terminal and appear as a text overlay in the preview.
