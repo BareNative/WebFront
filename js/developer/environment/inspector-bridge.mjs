@@ -493,6 +493,7 @@ export async function showBridgePanel({page, view, header, body, status, source}
     const box = table => {
         const scroll = page.createElement('div');
         scroll.className = 'scroll';
+        scroll.tabIndex = 0;  // it scrolls sideways when the table is wider than the panel
         scroll.append(table.element);
         return scroll;
     };
