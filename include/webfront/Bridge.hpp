@@ -19,7 +19,6 @@
 
 #include <chrono>
 #include <cstddef>
-#include <cstring>
 #include <exception>
 #include <functional>
 #include <future>
@@ -66,19 +65,21 @@ public:
     [[nodiscard]] virtual std::string               spacePath() const                                     = 0;
 };
 
-/// The bytes of a bridge message being encoded: what the encoder appends, copied behind the room left for the header.
-template <typename Header>
+/// A bridge message being encoded. As with a websocket frame, the encoder lends its buffers, some before it has written
+/// them: finish() copies them, while the encoding object and the encoded values still live.
 struct MessageBytes {
-    std::vector<std::byte> bytes = std::vector<std::byte>(sizeof(Header));
+    std::vector<std::span<const std::byte>> buffers;
 
     void addBuffer(std::span<const std::byte> buffer) {
-        bytes.insert(bytes.end(), buffer.begin(), buffer.end());
+        buffers.push_back(buffer);
     }
-    /// Writes the header, complete once everything is encoded, and gives the message.
+    /// The whole message, header first.
     template <typename Message>
-    [[nodiscard]] std::vector<std::byte> finish(const Message& message) && {
-        std::memcpy(bytes.data(), message.header().data(), sizeof(Header));
-        return std::move(bytes);
+    [[nodiscard]] std::vector<std::byte> finish(const Message& message) const {
+        std::vector<std::byte> bytes(message.header().begin(), message.header().end());
+        for (const auto buffer : buffers)
+            bytes.insert(bytes.end(), buffer.begin(), buffer.end());
+        return bytes;
     }
 };
 
@@ -188,12 +189,12 @@ public:
     }
 
     auto operator()(auto&&... arguments) const {
-        msg::FunctionCall<Policy>                                                 command;
-        detail::MessageBytes<msg::FunctionCallHeader<msg::Command::callFunction>> frame;
+        msg::FunctionCall<Policy> command;
+        detail::MessageBytes      frame;
         command.encodeParameter(name, frame);
         (command.encodeParameter(std::forward<decltype(arguments)>(arguments), frame), ...);
         command.setParametersCount(static_cast<std::uint8_t>(1 + sizeof...(arguments)));
-        auto message = std::move(frame).finish(command);
+        auto message = frame.finish(command);
 
         if constexpr (ignored)
             target->send(name, message);
@@ -324,26 +325,26 @@ private:
     static void bind(detail::BridgeRegistration& registration, Function&& function, std::bool_constant<Caller>) {
         auto decoded        = detail::makeCppFunctionHandler<Policy, R, std::decay_t<Parameters>...>(std::forward<Function>(function));
         registration.invoke = [decoded = std::move(decoded)](std::span<const std::byte> data, std::shared_ptr<const detail::BridgeTarget> caller) mutable {
-            using Header = msg::FunctionCallHeader<msg::Command::functionReturn>;
             // A failure may come from the callback or from encoding its value, which can leave a message partly encoded:
             // a failure is sent in a fresh one.
             try {
-                msg::FunctionReturn<Policy>  result;
-                detail::MessageBytes<Header> frame;
-                const auto                   call = [&]() -> R {
+                msg::FunctionReturn<Policy> result;
+                detail::MessageBytes        frame;
+                const auto                  call = [&]() -> R {
                     if constexpr (Caller) {
                         UI browser{std::move(caller)};
                         return decoded(data, browser);
                     } else
                         return decoded(data);
                 };
-                if constexpr (std::is_void_v<R>)
+                if constexpr (std::is_void_v<R>) {
                     call();
-                else {
-                    auto value = call();
+                    return detail::BridgeAnswer{frame.finish(result), std::nullopt};
+                } else {
+                    auto value = call();  // lives until finish(): the frame borrows from it
                     result.encodeParameter(value, frame);
+                    return detail::BridgeAnswer{frame.finish(result), std::nullopt};
                 }
-                return detail::BridgeAnswer{std::move(frame).finish(result), std::nullopt};
             } catch (const std::exception& error) {
                 return failureOf(error);
             } catch (...) {
@@ -353,10 +354,10 @@ private:
     }
 
     static detail::BridgeAnswer failureOf(const std::exception& error) {
-        msg::FunctionReturn<Policy>                                                 result;
-        detail::MessageBytes<msg::FunctionCallHeader<msg::Command::functionReturn>> frame;
+        msg::FunctionReturn<Policy> result;
+        detail::MessageBytes        frame;
         result.encodeParameter(error, frame);
-        return {std::move(frame).finish(result), std::string(error.what())};
+        return {frame.finish(result), std::string(error.what())};
     }
 };
 

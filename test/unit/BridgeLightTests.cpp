@@ -100,6 +100,20 @@ const Scenario lightAnswers{"A function of the light unit answers with its value
                                 auto         functions = bridgeFunctions(browser.app);
                                 require(registerLightPage(functions));
                                 browser.connect();
+                                // The whole payload, number included: the encoder lends some buffers before it writes them.
+                                const auto encoded = [](const auto& value) {
+                                    msg::FunctionReturn<>      message;
+                                    websocket::Frame<LightNet> frame{
+                                        std::span(reinterpret_cast<const std::byte*>(message.header().data()), message.header().size())};
+                                    message.encodeParameter(value, frame);
+                                    frame.freeze();
+                                    const auto payload = webfront::testing::messagePayload(frame);
+                                    return std::string(reinterpret_cast<const char*>(payload.data()) + 12, payload.size() - 12);
+                                };
+                                LightBrowser::call("light.add", 2, 2.0, 40.0);
+                                require(LightSocket::wrote(encoded(42)));
+                                LightBrowser::call("light.doubles", 9, std::vector<double>{1.5, -2.0});
+                                require(LightSocket::wrote(encoded(std::vector<double>{3.0, -4.0})));
                                 LightBrowser::call("light.echo", 3, std::string("hello"));
                                 require(LightSocket::wrote("echo:hello"));
                                 LightBrowser::call("light.fail", 4, true);
