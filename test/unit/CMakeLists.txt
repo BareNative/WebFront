@@ -461,7 +461,7 @@ add_test(NAME InstalledPackageConsumer
         "-DTEST_GENERATOR=${CMAKE_GENERATOR}" "-DTEST_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckInstalledPackage.cmake)
 set_tests_properties(InstalledPackageConsumer PROPERTIES TIMEOUT 900 LABELS portability)
-# A non-default include directory. Configure and install only.
+# A non-default include directory, and a frontend requested by a second find_package. Configure and install only.
 add_test(NAME InstalledPackageLayout
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/installed-layout
         -DSTDNET_SOURCE=${stdnet_SOURCE_DIR} -DSTDEXEC_SOURCE=${stdexec_SOURCE_DIR}

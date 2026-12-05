@@ -1,4 +1,5 @@
-# find_package(WebFront) on an installation with a non-default CMAKE_INSTALL_INCLUDEDIR. Header-only: WebFront is configured and installed, nothing is compiled.
+# find_package(WebFront) on an installation with a non-default CMAKE_INSTALL_INCLUDEDIR, and a second find_package that adds
+# a frontend component after a first one without it. Header-only: WebFront is configured and installed, nothing is compiled.
 #   cmake -DROOT=<checkout> -DWORK=<scratch> -DSTDNET_SOURCE=<stdnet> -DSTDEXEC_SOURCE=<stdexec or empty>
 #         -DTEST_GENERATOR=<g> -DTEST_CXX_COMPILER=<c> -P CheckInstalledLayout.cmake
 cmake_minimum_required(VERSION 3.31)
@@ -22,11 +23,54 @@ if(NOT EXISTS "${prefix}/headers/wf/webfront/WebFront.hpp")
     message(FATAL_ERROR "The headers were not installed in CMAKE_INSTALL_INCLUDEDIR")
 endif()
 
+# The engine of this platform, with stand-ins for its development files where only paths and definitions are at stake.
+set(component "")
+set(engine_args "")
+if(CMAKE_HOST_WIN32)
+    set(component WebView2)
+    set(engine_args "-DSDK=${WORK}/sdk")
+    file(MAKE_DIRECTORY "${WORK}/sdk/build/native/include")
+elseif(CMAKE_HOST_APPLE)
+    set(component WKWebView)
+else()
+    find_program(pkg_config pkg-config)
+    if(pkg_config)
+        set(component WebKitGTK)
+        file(WRITE "${WORK}/pkgconfig/webkitgtk-6.0.pc" "Name: webkitgtk-6.0\nDescription: stand-in\nVersion: 2.0\n")
+        set(ENV{PKG_CONFIG_LIBDIR} "${WORK}/pkgconfig")
+    endif()
+endif()
 file(CONFIGURE OUTPUT "${WORK}/consumer/CMakeLists.txt" CONTENT [=[
 cmake_minimum_required(VERSION 3.31)
 project(Layout LANGUAGES CXX)
 find_package(WebFront CONFIG REQUIRED)
+if(COMPONENT)
+    if(SDK)
+        # Without the SDK of WebView2, a later request must fail rather than report the component found.
+        find_package(WebFront CONFIG QUIET COMPONENTS ${COMPONENT})
+        if(WebFront_FOUND)
+            message(FATAL_ERROR "WebView2 was reported found without its SDK")
+        endif()
+        set(WEBFRONT_WEBVIEW2_SDK_DIR "${SDK}")
+    endif()
+    find_package(WebFront CONFIG REQUIRED COMPONENTS ${COMPONENT})
+    string(TOUPPER "${COMPONENT}" upper)
+    get_target_property(definitions WebFront::WebFront INTERFACE_COMPILE_DEFINITIONS)
+    if(NOT "WEBFRONT_EMBED_${upper}" IN_LIST definitions OR NOT WEBFRONT_EMBED_${upper})
+        message(FATAL_ERROR "The second find_package did not set up ${COMPONENT}: ${definitions}")
+    endif()
+    # A third one does not add it twice.
+    find_package(WebFront CONFIG REQUIRED COMPONENTS ${COMPONENT})
+    get_target_property(definitions WebFront::WebFront INTERFACE_COMPILE_DEFINITIONS)
+    list(FILTER definitions INCLUDE REGEX "^WEBFRONT_EMBED_${upper}$")
+    list(LENGTH definitions count)
+    if(NOT count EQUAL 1)
+        message(FATAL_ERROR "${COMPONENT} was set up ${count} times")
+    endif()
+endif()
+add_executable(app "${CMAKE_CURRENT_BINARY_DIR}/main.cpp")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/main.cpp" "int main() {}\n")
 target_link_libraries(app PRIVATE WebFront::WebFront WebFront::Bdd)
 ]=] @ONLY)
-run("${CMAKE_COMMAND}" -S "${WORK}/consumer" -B "${WORK}/consumer-build" ${common} "-DCMAKE_PREFIX_PATH=${prefix}")
+run("${CMAKE_COMMAND}" -S "${WORK}/consumer" -B "${WORK}/consumer-build" ${common} "-DCMAKE_PREFIX_PATH=${prefix}"
+    "-DCOMPONENT=${component}" ${engine_args})
