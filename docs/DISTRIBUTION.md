@@ -15,7 +15,7 @@ webfront_write_sbom(
 ```
 
 The function is defined once WebFront is part of the build (`add_subdirectory` or CPM). It writes SPDX 2.3 JSON at
-configure time (and again when the lock changes), listing:
+configure time (and again at the next build when the lock or a Git revision of those sources changes), listing:
 
 - WebFront, stdnet and, when stdnet takes it from FetchContent, stdexec, at the commit checked out in the sources the build
   uses (`NOASSERTION` for a copy without Git history). A `STDEXEC::stdexec` of your own is not listed: add it with
