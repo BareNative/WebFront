@@ -151,7 +151,7 @@ try {
     const environment = await (await fetch('/webfront/developer/environment/environment.json')).json();
     const currentDistribution = !config.environment.startsWith('https:');
     assert(!currentDistribution || runtime.interruptKey === '\x1b', 'The environment must interrupt a command on Escape');
-    if (currentDistribution) assert(JSON.stringify(Object.keys(environment.starters)) === JSON.stringify(['app', 'life']), 'Only the application and Life starters must be shipped');
+    if (currentDistribution) assert(JSON.stringify(Object.keys(environment.starters)) === JSON.stringify(['app', 'life', 'store']), 'Only the application, Life and store starters must be shipped');
     config.starters = Object.fromEntries(Object.entries(environment.starters).map(([name, value]) => [name, {url: new URL(value.archive, new URL(config.environment, location.href)).href, integrity: value.integrity}]));
     const createFrame = () => {
         const frame = document.createElement('iframe');

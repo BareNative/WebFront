@@ -1,0 +1,7 @@
+:root { color-scheme: light dark; font: 16px/1.5 sans-serif; }
+body { margin: 0; }
+#root { max-width: 32rem; margin: 3rem auto; padding: 0 1rem; display: grid; gap: .75rem; }
+h1 { margin: 0; font-size: 1.5rem; }
+button { font: inherit; padding: .5rem .75rem; border-radius: .5rem; border: 1px solid #2456c4; background: #2456c4; color: #fff; cursor: pointer; }
+#value { min-height: 1.5em; }
+#failure { margin: 0; }
