@@ -1,0 +1,23 @@
+# The vcpkg port and the Conan recipe build the same dependencies as the build: the revisions of
+# cmake/WebFrontDependencies.cmake, and the version of WebFront.
+#   cmake -DROOT=<checkout> -P CheckPackagePins.cmake
+cmake_minimum_required(VERSION 3.31)
+include("${ROOT}/cmake/WebFrontDependencies.cmake")
+file(STRINGS "${ROOT}/include/webfront/WebFront.hpp" version REGEX "inline constexpr std::string_view version = ")
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" version "${version}")
+set(port "${ROOT}/cmake/packaging/vcpkg/webfront")
+file(READ "${port}/portfile.cmake" portfile)
+file(READ "${port}/vcpkg.json" manifest)
+file(READ "${ROOT}/cmake/packaging/conan/conanfile.py" recipe)
+foreach(revision ${WEBFRONT_STDNET_REVISION} ${WEBFRONT_STDEXEC_REVISION})
+    foreach(content portfile recipe)
+        string(FIND "${${content}}" "${revision}" position)
+        if(position EQUAL -1)
+            message(FATAL_ERROR "The ${content} does not pin ${revision} (cmake/WebFrontDependencies.cmake)")
+        endif()
+    endforeach()
+endforeach()
+string(JSON port_version GET "${manifest}" version)
+if(NOT port_version STREQUAL version OR NOT recipe MATCHES "version = \"${version}\"")
+    message(FATAL_ERROR "The version of the packages (${port_version}) differs from WebFront ${version}")
+endif()

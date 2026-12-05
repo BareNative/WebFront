@@ -1,5 +1,5 @@
 // Specs of wf test's host side, which supplement the real-browser regression in test/web/developer-specs.mjs.
-import {parseTestOptions, specFiles, jasmineCore, buildReport, formatReport, reportResult, runnerFiles, fitResult, abortable, frameStage, describeStage, stoppedRun} from '../../../js/developer/environment/testing.mjs';
+import {parseTestOptions, specFiles, jasmineCore, axeCore, buildReport, formatReport, reportResult, runnerFiles, fitResult, abortable, frameStage, describeStage, stoppedRun} from '../../../js/developer/environment/testing.mjs';
 import {execute} from '../../../js/developer/environment/runtime.mjs';
 import {bundleTests} from '../../../js/developer/environment/bundler.mjs';
 import {rejects, throws, esbuild, reportSpecStarted, reportSpecDone} from '../support.mjs';
@@ -304,6 +304,18 @@ describe('wf test', () => {
         const page = decode(files.get('index.html'));
         expect(page.indexOf('./jasmine.js') > page.indexOf('/WebFront.js') && page.indexOf('./jasmine.js') < page.indexOf('./runner.js')).toBeTruthy();
         expect(decode(files.get('runner.js'))).toMatch(/specFilter: spec => spec\.getFullName\(\)\.includes\(pattern\)/);
+    });
+
+    it('a locked axe-core is loaded before the specs, for toBeAccessible', () => {
+        const files = runnerFiles(new Map([['specs.js', encode('s')]]), encode('jasmine'), encode('axe'));
+        expect(decode(files.get('axe.js'))).toBe('axe');
+        const page = decode(files.get('index.html'));
+        expect(page.indexOf('./axe.js') > page.indexOf('./jasmine.js') && page.indexOf('./axe.js') < page.indexOf('./runner.js')).toBeTrue();
+        expect(decode(files.get('runner.js'))).toContain('toBeAccessible');
+        expect(axeCore({format: 1, roots: {}, packages: {}})).toBeNull();
+        const node = (files) => ({name: 'axe-core', version: '4.10.3', files});
+        expect(axeCore({format: 1, roots: {'axe-core': {id: 'axe-core@4.10.3'}}, packages: {'axe-core@4.10.3': node(['axe.min.js'])}}).path).toBe('axe.min.js');
+        throws(() => axeCore({format: 1, roots: {'axe-core': {id: 'axe-core@4.10.3'}}, packages: {'axe-core@4.10.3': node(['axe.js'])}}), /no axe\.min\.js/);
     });
 
     it('specs bundle in the manifest order with their imports, TypeScript and locked packages', async () => {

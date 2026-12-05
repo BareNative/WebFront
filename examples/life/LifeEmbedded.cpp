@@ -14,10 +14,21 @@
 #include "LifeFrontend.hpp"
 
 #include <iostream>
+#include <string_view>
 
 int main(int argc, char** argv) {
+    // The check of an installed copy (docs/DISTRIBUTION.md): the embedded interface is there, without a window or a server.
+    if (argc == 2 && std::string_view{argv[1]} == "--check") {
+        for (const auto* asset : {"index.html", "app.js", "app.css"})
+            if (!webfront::fs::LifeUI::open(asset)) {
+                std::cerr << "The embedded interface lacks " << asset << '\n';
+                return 1;
+            }
+        std::cout << "WebFront Life " << webfront::version << ": embedded interface present\n";
+        return 0;
+    }
     if (!webfront::demo::applyPortOption(argc, argv) || argc != 1) {
-        std::cerr << "Usage: WebFrontLifeEmbedded [--port <n>] (WEBFRONT_PORT=0 asks for a free port)\n";
+        std::cerr << "Usage: WebFrontLifeEmbedded [--port <n>] (WEBFRONT_PORT=0 asks for a free port) | --check\n";
         return 2;
     }
     try {

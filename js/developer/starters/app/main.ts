@@ -13,9 +13,12 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, id: string, text
 
 const name = element('input', 'name');
 name.value = 'WebFront';
+const nameLabel = element('label', 'name-label', 'Your name');
+nameLabel.htmlFor = 'name';
 const greet = element('button', 'greet', 'Call C++');
 const answer = element('p', 'answer', 'Edit ui/main.ts: wf dev rebuilds this page when you save.');
-document.getElementById('root')!.append(element('h1', 'title', 'Your application'), name, greet, answer);
+answer.setAttribute('role', 'status');  // screen readers announce the answer when it changes
+document.getElementById('root')!.append(element('h1', 'title', 'Your application'), nameLabel, name, greet, answer);
 
 greet.addEventListener('click', async () => {
     try {

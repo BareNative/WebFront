@@ -42,7 +42,8 @@ wf init                  # writes webfront.project.json, the manifest every othe
 wf install <package>     # only when the interface imports npm packages (wf create lists the starter's)
 wf dev ui/main.ts        # builds, shows the interface in the window and rebuilds on every save
 wf check                 # type check (needs tsconfig.json and `wf install typescript`)
-wf test                  # Jasmine specs listed in "test": {"specs": [...]} (needs `wf install jasmine-core`)
+wf test                  # Jasmine specs listed in "test": {"specs": [...]} (needs `wf install jasmine-core`);
+                         # with axe-core too, expectAsync(element).toBeAccessible() checks WCAG 2.1 A and AA rules
 wf embed ui/main.ts --output generated/AppUI.hpp   # the interface as a C++ header, for the distributed build
 ```
 
@@ -93,6 +94,7 @@ them over MCP at a URL of its own: it is the MCP server, no other program is nee
 | `wf build` | `operation: "build"` |
 | `wf embed ui/main.ts --output generated/AppUI.hpp` | `operation: "embed", arguments: {entry, output}` |
 | look at the page, click, type | `operation: "inspect"`, then `"click"` / `"fill"` with the returned ids |
+| check what a screen reader is told | `operation: "accessibility"` (grant `inspect`; environment 1.3.2) |
 | `wf list --tree`, `wf why react`, `wf info react` | `operation: "list"`, or `"why"` / `"info"` with `arguments: {package: "react"}` (grant `packages`) |
 
 With the `state` grant (which needs `app.bootstrap("developer")` before `enableAutomation`, or the session is refused

@@ -5,3 +5,4 @@ h1 { margin: 0; font-size: 1.5rem; }
 button { font: inherit; padding: .5rem .75rem; border-radius: .5rem; border: 1px solid #2456c4; background: #2456c4; color: #fff; cursor: pointer; }
 #value { min-height: 1.5em; }
 #failure { margin: 0; }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

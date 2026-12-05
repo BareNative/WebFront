@@ -131,7 +131,7 @@ jobs:
             build_type: Debug
             test_env: {WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'}
             # GCC 16 compiles the optional C++26 reflection layer of the forms (#383): its tests must not be skipped here.
-            options: -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_ENABLE_COVERAGE=ON -DWEBFRONT_REQUIRE_REFLECTION_TESTS=ON
+            options: -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_ENABLE_COVERAGE=ON -DWEBFRONT_REQUIRE_REFLECTION_TESTS=ON -DWEBFRONT_REQUIRE_UPDATER_TESTS=ON
     runs-on: ${{ matrix.os }}
     # Only the Linux job runs in the prebuilt toolchain image; an empty value means no container.
     container: ${{ matrix.use_image && fromJSON(format('{{"image":"{0}","credentials":{{"username":"{1}","password":"{2}"}},"options":"--shm-size=1g"}}', needs.linux-image.outputs.image, github.actor, github.token)) || '' }}
@@ -279,6 +279,36 @@ jobs:
           -DREPEAT=${{ (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests) && inputs.desktop_passes || ((github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master')) && '3' || '1') }}
           '-DLABEL_EXCLUDE=${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)) && 'none' || (env.WEBFRONT_CONFIGURATION == 'true' && '^(portability|fast)$' || '^(portability|fast|configuration)$') }}'
           -P test/cmake/RunTestSuite.cmake
+      # The installer of the embedded Life example (docs/DISTRIBUTION.md), from the provider that the developer journey of the
+      # tests above wrote with wf embed: built, installed, checked and removed on this runner.
+      - name: Ensure NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { choco install nsis -y --no-progress }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { throw 'NSIS is not available' }
+      - name: Package the Life example, install it and remove it
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Forward slashes on Windows too. The target `package` runs CMake's cpack (Chocolatey ships another `cpack`).
+          workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || pwd)"
+          cmake -S examples/life/package -B build-life -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DWEBFRONT_LIFE_ASSETS="$workspace/build/jp/generated/LifeUI.hpp" -DENABLE_CACHE=OFF \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache ${{ matrix.options }}
+          cmake --build build-life --parallel 4
+          cmake --build build-life --target package
+          cmake -DPACKAGE_DIR="$workspace/build-life" -P test/cmake/CheckLifeInstaller.cmake
+      - name: Retain the Life installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: life-installer-${{ runner.os }}
+          path: |
+            build-life/webfront-life-*.deb
+            build-life/webfront-life-*.dmg
+            build-life/webfront-life-*.exe
+          retention-days: 7
+          if-no-files-found: error
       # Nothing consumes the capture of a pull request, which only lists it in its log: it runs on a push to develop or master
       # and in the full tier. The pull request still builds and runs the instrumented tests.
       - name: Collect coverage
@@ -400,6 +430,65 @@ jobs:
       - name: Portability tests
         shell: bash
         run: ctest --test-dir build -C Release -L portability --output-on-failure --no-tests=error
+
+  # find_package(WebFront) from the vcpkg overlay port and from the Conan recipe (docs/DISTRIBUTION.md): each installs the
+  # package, with the network it needs for the pinned archives, then a consumer configures and builds Hello World with the
+  # public network cut. Part of the portability tier.
+  packages:
+    if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)
+    name: packages (${{ matrix.manager }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VCPKG_REVISION: 9eec002df1cd109f8f104cd966a763daf9751489 # release 2026.10.16
+    strategy:
+      fail-fast: false
+      matrix:
+        manager: [vcpkg, conan]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Package with vcpkg
+        if: matrix.manager == 'vcpkg'
+        run: |
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout --detach "$VCPKG_REVISION"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          "$RUNNER_TEMP/vcpkg/vcpkg" install webfront --overlay-ports=cmake/packaging/vcpkg --binarysource=clear
+          echo "TOOLCHAIN=$RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake" >> "$GITHUB_ENV"
+      - name: Package with Conan
+        if: matrix.manager == 'conan'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/conan"
+          "$RUNNER_TEMP/conan/bin/pip" install conan==2.35.0
+          conan="$RUNNER_TEMP/conan/bin/conan"
+          "$conan" profile detect
+          "$conan" create cmake/packaging/conan -s compiler.cppstd=23 --no-remote
+          "$conan" install test/cmake/package-consumer -c tools.cmake.cmaketoolchain:user_presets= -s compiler.cppstd=23 -s build_type=Release --no-remote --output-folder="$RUNNER_TEMP/conan-consumer"
+          echo "TOOLCHAIN=$RUNNER_TEMP/conan-consumer/conan_toolchain.cmake" >> "$GITHUB_ENV"
+      - name: Cut the public network
+        run: |
+          sudo iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+          sudo iptables -A OUTPUT ! -o lo -j REJECT
+          sudo ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+          sudo ip6tables -A OUTPUT ! -o lo -j REJECT
+      - name: Build Hello World with find_package(WebFront), offline
+        run: |
+          cmake -S test/cmake/package-consumer -B build-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+            -DHELLO_WORLD_SOURCE="$PWD/examples/hello-world/HelloWorld.cpp"
+          cmake --build build-consumer --parallel 4
+          test -x build-consumer/HelloWorld
+      - name: Restore the network
+        if: always()
+        run: |
+          sudo iptables -F OUTPUT
+          sudo ip6tables -F OUTPUT
 
   # GCC 13 on Linux aarch64 (#548): the default compiler of Ubuntu 24.04, JetPack 7.2 and Yocto Scarthgap, on the architecture of
   # the Jetson boards. It builds the library, the examples and every test with the hosted ubuntu-24.04-arm image, then runs the fast

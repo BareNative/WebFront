@@ -22,11 +22,18 @@ these entries stays in the GitHub releases and the Git history.
 - Bundle npm packages that use `#` subpath imports (the `imports` of their `package.json`), such as Svelte 5, once an environment with it is published (#767).
 - Start an interface without a UI library on a C++ state store with `wf create store`, once an environment with it is published (#767, `docs/STORE.md`).
 - `@webfront/store` adapters for Vue and Lit are run in the browser suite, and the Svelte store contract with `svelte/store` 5 in a `wf test` case, with a per-library support policy (#767, ADR-010).
-- Write the SPDX bill of materials of your application with `webfront_write_sbom()` (#762, ADR-028, `docs/DISTRIBUTION.md`).
+- Use an installed WebFront with `find_package(WebFront)`, offline, through `cmake --install`, a vcpkg overlay port or a Conan recipe of the repository (#762, ADR-028, `docs/DISTRIBUTION.md`).
+- Build an installer of your application with `webfront_package()`: Debian package with the WebKitGTK profile, macOS disk image or NSIS installer that detects the WebView2 runtime (#762, ADR-028, `docs/DISTRIBUTION.md`).
+- Replace an executable with a signed one, with rollback, using the optional `webfront/components/update/Updater.hpp` (#762, ADR-028, `docs/DISTRIBUTION.md`).
+- Write the SPDX bill of materials of your application with `webfront_write_sbom()`, with declared licenses, web engines and system libraries (#762, ADR-028, `docs/DISTRIBUTION.md`).
 - First measurements of image streams to the page: raw frames, JPEG and WebCodecs availability under CEF and WebKitGTK (#769, `docs/IMAGE_STREAMS.md`).
 - Open an embedded window maximized, full screen, without a frame or with a minimum size (`WindowOptions`), on WebKitGTK and CEF (#764, `docs/FRONTENDS.md`).
 - `wf dev` applies a change of the stylesheet alone without reloading the page, once an environment with it is published (#763, ADR-014).
 - Check your pages for accessibility in `wf test` with axe-core: a guide says how, and the forms generated from C++ and the fallback page are checked in CI (#768, `docs/ACCESSIBILITY.md`).
+- Fail a spec on an accessibility violation with `await expectAsync(document).toBeAccessible()` once `axe-core` is locked; the `app` and `life` starters carry such a spec (environment 1.3.2, not yet published, #768, `docs/ACCESSIBILITY.md`).
+- Use the developer terminal and the inspectors with the keyboard alone: Shift+Tab leaves the terminal, Escape closes an inspector window and gives the focus back; the terminal supports screen readers (environment 1.3.2, #768).
+- Toggle the cells of the Game of Life with the keyboard, in the starter and the React example, with more legible text (#768).
+- Give an agent the roles, names and states of the page with the MCP operation `accessibility` (grant `inspect`), computed from the DOM (#768, `docs/AUTOMATION.md`).
 - Declare who may call a C++ function at registration (`webfront::callers::localView`, `localClient`, `space`, `when`): WebFront refuses the others with `webfront.denied` before the function runs (#761, ADR-008, `docs/CONTENT_POLICY.md`).
 - Use C++ state stores from any UI library: `webfront::store::Store` with `@webfront/store` (React, Solid and Preact are tested); `webfront::react::Store` stays as its former name (#767, ADR-010, `docs/STORE.md`).
 - Opt-in reconnection of the bridge (`webFront.reconnect`), with its states and `onDisconnect`/`onReconnect`, and the identity of the page for C++ (`ui.pageId()`); the Life React example restores its simulation (#760, ADR-004, `docs/ASYNC_EXECUTION.md`).

@@ -35,10 +35,11 @@ const agentGuide = 'js/developer/starters/agent-guide.md';
 // the provider `wf embed` generates. `copies` are files of the repository written into the starter under another name:
 // `store` carries those of @webfront/store, which no registry that a user's project installs from provides.
 const starterSources = {
-    app: {directory: 'js/developer/starters/app', files: ['main.ts', 'style.css'], entry: 'main.ts', provider: 'AppUI', dependencies: []},
-    life: {directory: 'examples/life/ui', files: ['main.tsx', 'style.css'], entry: 'main.tsx', provider: 'LifeUI', dependencies: ['react', 'react-dom']},
+    app: {directory: 'js/developer/starters/app', files: ['main.ts', 'style.css', 'accessibility.spec.mjs'], entry: 'main.ts', provider: 'AppUI', dependencies: []},
+    life: {directory: 'examples/life/ui', files: ['main.tsx', 'style.css', 'accessibility.spec.mjs'], entry: 'main.tsx', provider: 'LifeUI', dependencies: ['react', 'react-dom']},
     store: {directory: 'js/developer/starters/store', files: ['main.ts', 'style.css'], entry: 'main.ts', provider: 'AppUI', dependencies: [],
-        copies: {'webfront-store.mjs': 'js/store/index.mjs', 'webfront-store.d.mts': 'js/store/index.d.ts'}},
+        copies: {'accessibility.spec.mjs': 'js/developer/starters/app/accessibility.spec.mjs',
+            'webfront-store.mjs': 'js/store/index.mjs', 'webfront-store.d.mts': 'js/store/index.d.ts'}},
 };
 
 export default async function (context) {

@@ -1,0 +1,22 @@
+# An application packaged with webfront_package(), checked by CheckApplicationPackage.cmake.
+cmake_minimum_required(VERSION 3.31)
+project(ApplicationPackage LANGUAGES CXX VERSION 1.0.0)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+if(CPM_MODULE)
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/cmake")
+    get_filename_component(cpm_filename "${CPM_MODULE}" NAME)
+    file(COPY_FILE "${CPM_MODULE}" "${CMAKE_BINARY_DIR}/cmake/${cpm_filename}" ONLY_IF_DIFFERENT)
+endif()
+add_subdirectory("${WEBFRONT_SOURCE_DIR}" webfront EXCLUDE_FROM_ALL)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/main.cpp" "int main() {}\n")
+add_executable(demo-app "${CMAKE_CURRENT_BINARY_DIR}/main.cpp")
+set(abi "")
+if(APPARMOR)
+    set(abi APPARMOR_ABI 4.0)
+endif()
+webfront_package(demo-app NAME "Demo App" VERSION ${PACKAGE_VERSION_UNDER_TEST} ${abi}
+    SBOM SBOM_ARGUMENTS ENGINES NONE
+    SIGN_COMMAND "${CMAKE_COMMAND}" "-DRECORD=${CMAKE_BINARY_DIR}/signed.txt" -P "${CMAKE_CURRENT_SOURCE_DIR}/Sign.cmake")
+if(PACKAGE_TWICE)
+    webfront_package(demo-app VERSION 1.0.0)
+endif()

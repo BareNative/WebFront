@@ -549,14 +549,14 @@ if(_browser_tests_available)
             PROVIDES StoreStarterCreated)
         webfront_add_driver_test(StoreStarterInit 0 "init" OUTPUT "Created webfront.project.json" PROJECT_DIR "${_store_starter}"
             REQUIRES StoreStarterCreated PROVIDES StoreStarterInitialized)
-        webfront_add_driver_test(StoreStarterInstall 0 "install|typescript@5.9.3|jasmine-core@7.0.2" OUTPUT "Installed 2 packages"
+        webfront_add_driver_test(StoreStarterInstall 0 "install|typescript@5.9.3|jasmine-core@7.0.2|axe-core@4.10.3" OUTPUT "Installed 3 packages"
             PROJECT_DIR "${_store_starter}" REQUIRES StoreStarterInitialized PROVIDES StoreStarterInstalled)
         webfront_add_web_step(StoreStarterFiles REQUIRES StoreStarterInstalled PROVIDES StoreStarterConfigured LOCK "${_store_starter}"
             COMMAND ${CMAKE_COMMAND} -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/journey-store -DPROJECT=${_store_starter}
                 -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareStoreStarter.cmake)
         webfront_add_driver_test(StoreStarterCheck 0 "check" OUTPUT "No type errors" PROJECT_DIR "${_store_starter}"
             REQUIRES StoreStarterConfigured PROVIDES StoreStarterChecked)
-        webfront_add_driver_test(StoreStarterTest 0 "test" OUTPUT "PASSED: 1 spec" PROJECT_DIR "${_store_starter}"
+        webfront_add_driver_test(StoreStarterTest 0 "test" OUTPUT "PASSED: 3 specs" PROJECT_DIR "${_store_starter}"
             REQUIRES StoreStarterChecked PROVIDES StoreStarterTested)
         webfront_add_driver_test(StoreStarterEmbed 0 "embed|AppUI" OUTPUT "Generated generated/AppUI.hpp" PROJECT_DIR "${_store_starter}"
             REQUIRES StoreStarterTested)
