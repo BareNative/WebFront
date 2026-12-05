@@ -9,12 +9,49 @@
 # system libraries are not listed: add those you ship with PACKAGE. SOURCE_DATE_EPOCH fixes the creation date.
 include_guard(GLOBAL)
 
-set(_webfront_stdnet_commit "8005774eabcba7e73188c02d2eeca2ff43c4ee3a" CACHE INTERNAL "The stdnet commit WebFront pins")
-
 function(_webfront_sbom_string out value)
     string(REPLACE "\\" "\\\\" value "${value}")
     string(REPLACE "\"" "\\\"" value "${value}")
+    foreach(code RANGE 1 31)  # JSON forbids control characters in a string
+        string(ASCII ${code} character)
+        math(EXPR hex "${code}" OUTPUT_FORMAT HEXADECIMAL)
+        string(SUBSTRING "${hex}" 2 -1 hex)
+        if(code LESS 16)
+            set(hex "0${hex}")
+        endif()
+        string(REPLACE "${character}" "\\u00${hex}" value "${value}")
+    endforeach()
     set(${out} "\"${value}\"" PARENT_SCOPE)
+endfunction()
+
+# The source directories the build uses: empty when it has none.
+function(_webfront_sbom_stdnet_source out)
+    set(${out} "${stdnet_SOURCE_DIR}" PARENT_SCOPE)
+endfunction()
+function(_webfront_sbom_stdexec_source out)
+    set(source "")
+    # stdnet creates this target when it takes stdexec from FetchContent, and not with standard senders or a parent's target.
+    if(TARGET stdnet_stdexec)
+        include(FetchContent)
+        FetchContent_GetProperties(stdexec SOURCE_DIR source)
+    endif()
+    set(${out} "${source}" PARENT_SCOPE)
+endfunction()
+
+# The commit checked out in `source`, or NOASSERTION: a copy without history says nothing of its revision.
+function(_webfront_sbom_revision out source)
+    set(revision NOASSERTION)
+    if(EXISTS "${source}/.git")
+        find_program(GIT_EXECUTABLE git)
+        if(GIT_EXECUTABLE)
+            execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${source}" rev-parse HEAD
+                RESULT_VARIABLE failed OUTPUT_VARIABLE head OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+            if(NOT failed)
+                set(revision "${head}")
+            endif()
+        endif()
+    endif()
+    set(${out} "${revision}" PARENT_SCOPE)
 endfunction()
 
 # Appends one package to `packages` and its relationship to `relations` of the caller.
@@ -34,7 +71,7 @@ endmacro()
 function(webfront_write_sbom)
     cmake_parse_arguments(PARSE_ARGV 0 ARG "" "OUTPUT;NAME;VERSION;LOCK" "PACKAGE")
     foreach(required OUTPUT NAME VERSION)
-        if(NOT ARG_${required})
+        if(NOT DEFINED ARG_${required} OR "${ARG_${required}}" STREQUAL "")
             message(FATAL_ERROR "webfront_write_sbom requires ${required}")
         endif()
     endforeach()
@@ -45,15 +82,13 @@ function(webfront_write_sbom)
     set(_packages "")
     set(_relations "")
 
-    _webfront_sbom_package(stdnet "${_webfront_stdnet_commit}"
-        "git+https://github.com/ambroise-leclerc/stdnet.git@${_webfront_stdnet_commit}" "C++ header-only dependency of WebFront")
-    # stdnet sets the tag even when it does not fetch stdexec (standard senders, or a target of the parent's own).
-    include(FetchContent)
-    set(stdexec_source "")
-    FetchContent_GetProperties(stdexec SOURCE_DIR stdexec_source)
-    if(stdexec_source AND STDNET_STDEXEC_TAG)
-        _webfront_sbom_package(stdexec "${STDNET_STDEXEC_TAG}"
-            "git+https://github.com/NVIDIA/stdexec.git@${STDNET_STDEXEC_TAG}" "C++ header-only dependency of stdnet")
+    _webfront_sbom_stdnet_source(source)
+    _webfront_sbom_revision(revision "${source}")
+    _webfront_sbom_package(stdnet "${revision}" "NOASSERTION" "C++ header-only dependency of WebFront, https://github.com/ambroise-leclerc/stdnet")
+    _webfront_sbom_stdexec_source(source)
+    if(source)
+        _webfront_sbom_revision(revision "${source}")
+        _webfront_sbom_package(stdexec "${revision}" "NOASSERTION" "C++ header-only dependency of stdnet, https://github.com/NVIDIA/stdexec")
     endif()
 
     if(ARG_LOCK)

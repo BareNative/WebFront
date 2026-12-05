@@ -42,7 +42,8 @@ La distribution se découpe en trois lots indépendants, livrés séparément :
 
 ## Prescriptions d'implémentation et de génération de code
 
-- Qu'un changement de la révision de stdnet mette à jour `cmake/WebFrontSbom.cmake` ; le test `Sbom` l'exige.
+- Que les révisions inscrites soient lues dans les sources qu'utilise la construction, jamais supposées d'après
+  l'épinglage ; qu'une révision inconnue soit dite `NOASSERTION`.
 - Qu'aucune documentation ne présente le SBOM comme une conformité.
 
 ## Sources et vérification
