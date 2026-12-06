@@ -54,6 +54,11 @@ describe('Accessibility of the provided interfaces', () => {
         try {
             await frame.contentWindow.webFront.ready;
             expect(await violations(frame)).toEqual([]);
+            // The page is still importing its DOM module and lending its root when `ready` resolves. Removing its frame
+            // then leaves WebKit (WKWebView, WebKitGTK) spinning, and no timer of the suite fires again: wait until a
+            // node made by C++ shows that the page has finished.
+            await frame.contentWindow.webFront.cppFunction('domDocumentBuild')();
+            await until(() => !!frame.contentDocument.querySelector('#webfront-root input'));
         } finally { frame.remove(); }
     }, 20000);
 });
