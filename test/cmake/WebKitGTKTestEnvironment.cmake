@@ -21,8 +21,9 @@ function(webfront_configure_webkitgtk_test name)
         "GDK_BACKEND=x11" "GSK_RENDERER=cairo" "LIBGL_ALWAYS_SOFTWARE=1")
     # XTest controls the display's global pointer. Parallel windows on the suite's shared display can cover the
     # file input or steal a press/release; the port lock does not protect against tests using ephemeral ports.
+    # window-menu also types keys, and stands for a window manager on the root window of its display.
     # WithDisplay.sh then starts a private Xvfb even when RunTestSuite enabled display sharing for the suite.
-    if(name MATCHES "^WebKitGTKAdapter-(choose-file|cancel-choose|close-with-dialog)$")
+    if(name MATCHES "^WebKitGTKAdapter-(choose-file|cancel-choose|close-with-dialog|window-menu)$")
         set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "WEBFRONT_TEST_SHARED_DISPLAY=0")
     endif()
 endfunction()

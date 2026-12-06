@@ -551,7 +551,7 @@ void windowMenu() {
             key(pointer.display, control_, 0, 0);
             pointer.flush(pointer.display);
             if (waiting > 150)
-                tick = 301;  // give up: the checks below report it
+                return true;  // give up: the checks below report it
         }
         if (tick == 1) {
             const webfront::Menu menu{
