@@ -19,7 +19,10 @@ these entries stays in the GitHub releases and the Git history.
 - A type that converts to `std::string_view` without being a string is no longer written as text by `info()`, `fail()` and `checkEqual` (it appears as `{?}` without a `Printer`): specialize `webfront::bdd::isString` (or `Printer`) for it (#739, `docs/BDD.md`).
 
 ### Added
-- Write the SPDX bill of materials of your application with `webfront_write_sbom()` (#762, ADR-028, `docs/DISTRIBUTION.md`).
+- Use an installed WebFront with `find_package(WebFront)`, offline, through `cmake --install`, a vcpkg overlay port or a Conan recipe of the repository (#762, ADR-028, `docs/DISTRIBUTION.md`).
+- Build an installer of your application with `webfront_package()`: Debian package with the WebKitGTK profile, macOS disk image or NSIS installer that detects the WebView2 runtime (#762, ADR-028, `docs/DISTRIBUTION.md`).
+- Replace an executable with a signed one, with rollback, using the optional `webfront/components/update/Updater.hpp` (#762, ADR-028, `docs/DISTRIBUTION.md`).
+- Write the SPDX bill of materials of your application with `webfront_write_sbom()`, with declared licenses, web engines and system libraries (#762, ADR-028, `docs/DISTRIBUTION.md`).
 - First measurements of image streams to the page: raw frames, JPEG and WebCodecs availability under CEF and WebKitGTK (#769, `docs/IMAGE_STREAMS.md`).
 - Open an embedded window maximized, full screen, without a frame or with a minimum size (`WindowOptions`), on WebKitGTK and CEF (#764, `docs/FRONTENDS.md`).
 - `wf dev` applies a change of the stylesheet alone without reloading the page, once an environment with it is published (#763, ADR-014).

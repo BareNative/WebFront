@@ -402,21 +402,20 @@ template <typename T>
 consteval CodedType numericArrayCode() {
     using Element = std::remove_cv_t<T>;
     static_assert(is_numeric_array_element_v<Element>, "Unsupported WebFront numeric array element type");
-    if (std::is_same_v<Element, float>)
+    // Chosen at compile time: MSVC /analyze reports a switch on sizeof as a comparison of constants (C6326).
+    [[maybe_unused]] constexpr bool isSigned = std::is_signed_v<Element>;
+    if constexpr (std::is_same_v<Element, float>)
         return CodedType::arrayFloat;
-    if (std::is_same_v<Element, double>)
+    else if constexpr (std::is_same_v<Element, double>)
         return CodedType::arrayDouble;
-    const bool isSigned = std::is_signed_v<Element>;
-    switch (sizeof(Element)) {
-        case 1:
-            return isSigned ? CodedType::array8 : CodedType::arrayU8;
-        case 2:
-            return isSigned ? CodedType::array16 : CodedType::arrayU16;
-        case 4:
-            return isSigned ? CodedType::array32 : CodedType::arrayU32;
-        default:
-            return isSigned ? CodedType::array64 : CodedType::arrayU64;
-    }
+    else if constexpr (sizeof(Element) == 1)
+        return isSigned ? CodedType::array8 : CodedType::arrayU8;
+    else if constexpr (sizeof(Element) == 2)
+        return isSigned ? CodedType::array16 : CodedType::arrayU16;
+    else if constexpr (sizeof(Element) == 4)
+        return isSigned ? CodedType::array32 : CodedType::arrayU32;
+    else
+        return isSigned ? CodedType::array64 : CodedType::arrayU64;
 }
 
 template <typename T>
@@ -459,9 +458,11 @@ public:
 
 // Message sent by WebFront to acknoledge a Handshake message
 class Ack : public MessageBase<Ack> {
+    // Compared at compile time: MSVC /analyze reports a comparison of constants made while running (C6326).
+    static constexpr JSEndian nativeEndian = std::endian::native == std::endian::little ? JSEndian::little : JSEndian::big;
     struct Header {
         Command  command = Command::ack;
-        JSEndian endian  = std::endian::native == std::endian::little ? JSEndian::little : JSEndian::big;
+        JSEndian endian  = nativeEndian;
     } head;
     static_assert(sizeof(Header) == 2, "Ack header has to be 2 bytes long");
     friend class MessageBase<Ack>;
@@ -667,10 +668,15 @@ protected:
         if (elementCount > std::numeric_limits<std::size_t>::max() / sizeof(Element))
             throw std::length_error("WebFront array byte size overflow");
 
-        if (numericArrayCode<Element>() == CodedType::arrayU8 && elementCount < 256)
-            encodeTypeHeader(CodedType::smallArrayU8, static_cast<std::uint8_t>(elementCount), frame);
-        else
-            encodeTypeHeader(numericArrayCode<Element>(), static_cast<std::uint32_t>(elementCount), frame);
+        // The element's code is tested at compile time: MSVC /analyze reports a comparison of constants (C6326).
+        constexpr CodedType code = numericArrayCode<Element>();
+        if constexpr (code == CodedType::arrayU8) {
+            if (elementCount < 256)
+                encodeTypeHeader(CodedType::smallArrayU8, static_cast<std::uint8_t>(elementCount), frame);
+            else
+                encodeTypeHeader(code, static_cast<std::uint32_t>(elementCount), frame);
+        } else
+            encodeTypeHeader(code, static_cast<std::uint32_t>(elementCount), frame);
 
         const auto byteCount = elementCount * sizeof(Element);
         reservePayload(byteCount);  // its header was counted by encodeTypeHeader
@@ -1459,10 +1465,13 @@ private:
     /// Validates the header against the element type Array holds and reports where its payload starts.
     template <typename Array>
     static NumericArrayLayout readNumericArrayHeader(std::span<const std::byte> data) {
-        using Element         = std::remove_cv_t<numeric_array_element_t<Array>>;
-        const auto type       = static_cast<CodedType>(data.front());
-        const bool smallUint8 = type == CodedType::smallArrayU8;
-        const bool matches    = smallUint8 ? numericArrayCode<Element>() == CodedType::arrayU8 : type == numericArrayCode<Element>();
+        using Element                  = std::remove_cv_t<numeric_array_element_t<Array>>;
+        const auto          type       = static_cast<CodedType>(data.front());
+        const bool          smallUint8 = type == CodedType::smallArrayU8;
+        constexpr CodedType code       = numericArrayCode<Element>();
+        bool                matches    = type == code;
+        if constexpr (code == CodedType::arrayU8)
+            matches = matches || smallUint8;
         if (!matches)
             throw std::runtime_error("Typed array element type does not match its wire type");
 

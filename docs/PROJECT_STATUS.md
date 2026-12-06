@@ -52,7 +52,10 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   directory, with no build step, is embedded from CMake alone by `webfront_embed_directory()` (identity encoded; see
   [embedded assets](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake)).
   `NativeAppWithAssets<Provider>` runs without project files, developer callbacks or tool cache.
-  Native-engine deployment remains application work. The [README walkthrough](../README.md)
+  `find_package(WebFront)` (with a vcpkg overlay port and a Conan recipe, neither published in a registry),
+  `webfront_package()` installers and an optional verified updater are described in [distribution](DISTRIBUTION.md); the
+  installers' CI installs and checks the embedded Life without opening its window, signs nothing, and the updater's swap is
+  not atomic on Windows. Publication, signing identities and update serving remain application work. The [README walkthrough](../README.md)
   covers the console, developer and embedded Game of Life stages; Hello World and the host loop
   (`examples/host-loop/`, a Boing Ball ray-traced by the host on the CPU or with optional CUDA; see
   [the host-loop example](HOST_LOOP_EXAMPLE.md) for its measurements and limits) are also in the default build.
@@ -212,8 +215,8 @@ are retained for investigation; diagnostics alone do not establish a correction.
   WebView2 runs on any thread that is not already MTA (`webfront::UIThread`). Hidden WKWebView tests
   require macOS 14+ and a WindowServer session. Automated CEF coverage is Linux/Xvfb;
   Windows/macOS CEF deployment is not qualified. WebView2 needs its installed Evergreen runtime;
-  fixed-version runtime packaging, application installers and accessibility remain application work (checks and
-  measured limits: [accessibility](ACCESSIBILITY.md)).
+  fixed-version runtime packaging and accessibility remain application work (`webfront_package()` detects the runtime,
+  [distribution](DISTRIBUTION.md); checks and measured limits: [accessibility](ACCESSIBILITY.md)).
 - `WebView2Frontend::open()` releases the STA it initialized. When a window is closed while the runtime is still
   starting, or by a page that closes it on a load failure, the WebView2 runtime (observed with 157.0.4341.46) can keep a
   COM initialization of its own: the thread is then still in an STA (apartment type 3, qualifier 0) when `open()` returns
