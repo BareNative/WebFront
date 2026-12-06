@@ -88,7 +88,8 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
                 live();
                 pending.set(number, resolve);
                 Promise.resolve()
-                    .then(() => call('contextMenu', list(menuEntries(items)), Math.round(x), Math.round(y), number))
+                    // Disposed before it was sent: already answered, and no menu must appear.
+                    .then(() => disposed ? null : call('contextMenu', list(menuEntries(items)), Math.round(x), Math.round(y), number))
                     .catch(error => {
                         pending.delete(number);
                         reject(error);

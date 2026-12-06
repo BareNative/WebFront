@@ -102,6 +102,15 @@ describe('Optional @webfront/services package', () => {
         await expectAsync(view.contextMenu([{id: 'a', label: 'A'}], 0, 0)).toBeRejectedWithError(/disposed/);
     });
 
+    it('does not send a context menu asked for just before it was disposed', async () => {
+        const bridge = fakeBridge();
+        const view = windowService({bridge, target: {}});
+        const chosen = view.contextMenu([{id: 'a', label: 'A'}], 0, 0);
+        view.dispose();
+        expect(await chosen).toBeNull();
+        expect(bridge.calls).toEqual([]);
+    });
+
     it('describes the placement, without a position where there is none', async () => {
         const view = windowService({bridge: fakeBridge({placement: [false, 0, 0, 640, 480, false, true, false]}), target: {}});
         expect(await view.placement()).toEqual({width: 640, height: 480, maximized: false, fullscreen: true, minimized: false});
