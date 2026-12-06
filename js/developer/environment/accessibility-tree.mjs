@@ -42,23 +42,47 @@ const hidden = (element, view) => {
 const invisible = (element, view) => view?.getComputedStyle(element).visibility === 'hidden';
 const clean = text => String(text ?? '').replace(/\s+/g, ' ').trim();
 
-// The text of a subtree as a name gives it: hidden parts left out, images by their alt, controls' values and editable
-// regions, which hold what a person typed, never read.
-function contentText(node, view, depth = 0) {
-    if (node.nodeType === 3) return node.textContent;
-    if (node.nodeType !== 1 || depth > 20 || node.isContentEditable || hidden(node, view)) return '';
-    const label = node.getAttribute('aria-label');
-    if (depth && label) return ` ${label} `;
+// Whether a node is, or is inside, an editable region: what it holds was typed. Read from the attributes too, since an
+// engine may not call an element that is not rendered editable.
+const typed = element => {
+    const editor = element.closest('[contenteditable]');
+    return element.isContentEditable || Boolean(editor && editor.getAttribute('contenteditable').toLowerCase() !== 'false');
+};
+// Whether an element is hidden by itself or by an ancestor.
+const concealed = (element, view) => {
+    if (invisible(element, view)) return true;
+    for (let node = element; node; node = node.parentElement) if (hidden(node, view)) return true;
+    return false;
+};
+
+// The text of a subtree as a name gives it (accname): images by their alt, controls' values and editable regions, which
+// hold what a person typed, never read. Hidden parts are left out, unless `whole`: the subtree of a hidden element that
+// names another one (aria-labelledby, label) is read entirely.
+function contentText(node, view, whole, depth = 0) {
+    if (node.nodeType === 3) return !whole && node.parentElement && invisible(node.parentElement, view) ? '' : node.textContent;
+    if (node.nodeType !== 1 || depth > 20 || skipped.has(node.localName) || (!whole && hidden(node, view))) return '';
+    // An aria-label is what the author wrote; at the root it counts only for an element that names another one (below).
+    const label = node.getAttribute('aria-label')?.trim();
+    if (depth && label && (whole || !invisible(node, view))) return ` ${label} `;
+    if (typed(node)) return '';
     if (node.localName === 'img') return ` ${node.getAttribute('alt') ?? ''} `;
     if (['input', 'select', 'textarea'].includes(node.localName)) return '';
-    const text = [...node.childNodes].map(child => contentText(child, view, depth + 1)).join('');
+    const text = [...node.childNodes].map(child => contentText(child, view, whole, depth + 1)).join('');
     return depth && view?.getComputedStyle(node).display !== 'inline' ? ` ${text} ` : text;
+}
+
+// What an element that names another one gives: its aria-label, else its text, else its title.
+function referencedText(target, view) {
+    const label = target.getAttribute('aria-label')?.trim();
+    if (label) return label;
+    if (target.localName === 'input' && ['button', 'submit', 'reset'].includes(target.type)) return target.value;
+    return clean(contentText(target, view, concealed(target, view))) || (target.getAttribute('title') ?? '');
 }
 
 export function nameOf(element, role = roleOf(element), view = element.ownerDocument.defaultView) {
     const page = element.ownerDocument;
     const referenced = clean((element.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean)
-        .map(id => page.getElementById(id)).filter(Boolean).map(target => contentText(target, null)).join(' '));
+        .map(id => page.getElementById(id)).filter(Boolean).map(target => referencedText(target, view)).join(' '));
     if (referenced) return referenced;
     const label = clean(element.getAttribute('aria-label'));
     if (label) return label;
@@ -67,14 +91,14 @@ export function nameOf(element, role = roleOf(element), view = element.ownerDocu
     // The value of a button is its label; the value of any other control is what the user typed and is never reported.
     if (tag === 'input' && ['button', 'submit', 'reset'].includes(element.type))
         return clean(element.value || {submit: 'Submit', reset: 'Reset'}[element.type] || element.title);
-    const labels = clean([...element.labels ?? []].map(item => contentText(item, view)).join(' '));
+    const labels = clean([...element.labels ?? []].map(item => referencedText(item, view)).join(' '));
     if (labels) return labels;
     const caption = {fieldset: 'legend', table: 'caption', figure: 'figcaption', svg: 'title'}[tag];
     const captioned = caption && [...element.children].find(child => child.localName === caption);
-    if (captioned) return clean(contentText(captioned, null));
+    if (captioned) return clean(contentText(captioned, view, false));
     if (tag === 'iframe') return clean(element.getAttribute('title'));
     if (nameFromContent.has(role)) {
-        const text = clean(contentText(element, view));
+        const text = clean(contentText(element, view, false));
         if (text) return text;
     }
     return clean(element.getAttribute('title') || element.getAttribute('placeholder'));
@@ -152,13 +176,13 @@ export function accessibilityTree(page, {limits = treeLimits, clip = (text, leng
             if (!described) return;
             const {role, shown} = described;
             // What a person typed is not exported: an editable control is listed, its content is not.
-            if (child.isContentEditable) continue;
+            if (typed(child)) continue;
             if (child.localName === 'textarea' || leaves.has(role)) continue;  // a textarea's text is its value
             walk(child, depth + (shown ? 1 : 0), named || (shown && nameFromContent.has(role)));
         }
     };
     if (page.body && !hidden(page.body, view)) {
-        if (page.body.isContentEditable) describe(page.body, 0);
+        if (typed(page.body)) describe(page.body, 0);
         else walk(page.body, 0, false);
     }
     return {nodes, truncated};
