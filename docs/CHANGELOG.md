@@ -22,6 +22,7 @@ these entries stays in the GitHub releases and the Git history.
 - Window control under every embedded frontend (`app.windowControl()`): position, size, states, application and context menus with shortcuts, and a notification icon, with `unsupported` where the toolkit cannot; `WindowOptions::rememberAs` reopens a window where it was (#764, `docs/FRONTENDS.md`).
 - Optional window service for the page (`webfront::services::Window`, `windowService()` of `@webfront/services`), answering the embedded view only (#764, ADR-020).
 - A unit that only registers C++ functions or calls JavaScript can include the light `webfront/Bridge.hpp` and compiles in about a third of the time: pass it `webfront::bridgeFunctions(app)` or `webfront::bridgeUI(ui)` (#766, ADR-029).
+- Measure the build of an application unit with MSVC and try `import webfront;` with it again: the light header makes a unit about four times cheaper, and the module is refused as with Clang (#766, `docs/BUILD_TIME_STUDY.md`).
 - Bundle npm packages that use `#` subpath imports (the `imports` of their `package.json`, naming their own files or a dependency), such as Svelte 5, once an environment with it is published (#767).
 - Start an interface without a UI library on a C++ state store with `wf create store`, once an environment with it is published (#767, `docs/STORE.md`).
 - `@webfront/store` adapters for Vue and Lit are run in the browser suite, and the Svelte store contract with `svelte/store` 5 in a `wf test` case, with a per-library support policy (#767, ADR-010).
