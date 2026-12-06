@@ -19,6 +19,7 @@ these entries stays in the GitHub releases and the Git history.
 - A type that converts to `std::string_view` without being a string is no longer written as text by `info()`, `fail()` and `checkEqual` (it appears as `{?}` without a `Printer`): specialize `webfront::bdd::isString` (or `Printer`) for it (#739, `docs/BDD.md`).
 
 ### Added
+- Know where the compile of an application unit goes and why 30 % less on `HelloWorld.cpp` is out of reach of a header-only core; ADR-029 (`webfront/Bridge.hpp`) is accepted (#766, `docs/BUILD_TIME_STUDY.md`).
 - Show a notification icon under WebKitGTK and CEF on Linux, as a StatusNotifierItem with its menu on the session bus, and an application menu under CEF, as a bar of buttons above the page with its shortcuts (#764, `docs/FRONTENDS.md`).
 - Register global shortcuts, delivered whichever program has the keyboard, with `setGlobalShortcuts` (C++ and `windowService()`): WebView2, WKWebView, and WebKitGTK and CEF under X11; `unsupported` under Wayland (#764, `docs/FRONTENDS.md`).
 - Control a secondary window from C++ with `app.windowControl(page)`, and reopen it where it was with `WindowOptions::rememberAs` (WebKitGTK, WKWebView, WebView2; #764, `docs/FRONTENDS.md`).
