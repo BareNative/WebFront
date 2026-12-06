@@ -204,14 +204,16 @@ inline int acceleratorKey(const frontend::Shortcut& shortcut) {
 class CefApplicationMenu {
 public:
     static constexpr int firstCommand = 27500;  // the leaves, in the order of menuLeaves()
+    static constexpr int firstSubmenu = 26900;  // the entries that open a submenu, below the leaves (validMenu allows 512 items)
 
     using Chosen = std::function<void(std::size_t)>;
 
     /// Fills `bar` (emptied first) with the buttons of `menu`.
     CefApplicationMenu(CefRefPtr<CefPanel> bar, const Menu& menu, Chosen chosen) : panel(std::move(bar)), shared(new Shared(std::move(chosen))) {
         panel->RemoveAllChildViews();
-        std::size_t leaf = 0;
-        int         top  = 0;
+        std::size_t leaf     = 0;
+        int         top      = 0;
+        int         submenus = 0;
         for (const auto& item : menu) {
             if (item.separator)
                 continue;
@@ -223,7 +225,7 @@ public:
                 panel->AddChildView(button);
             } else {
                 auto model = CefMenuModel::CreateMenuModel(shared);
-                build(model, item.items, leaf);
+                build(model, item.items, leaf, submenus);
                 auto button = CefMenuButton::CreateMenuButton(shared, item.label);
                 button->SetID(1 + top);
                 button->SetEnabled(item.enabled);
@@ -282,15 +284,18 @@ private:
         CefRefCount                            references;
     };
 
-    static void build(CefRefPtr<CefMenuModel> target, const Menu& menu, std::size_t& leaf) {
+    static void build(CefRefPtr<CefMenuModel> target, const Menu& menu, std::size_t& leaf, int& submenus) {
         for (const auto& item : menu) {
             if (item.separator) {
                 target->AddSeparator();
                 continue;
             }
             if (!item.items.empty()) {
-                const auto child = target->AddSubMenu(-1, item.label);
-                build(child, item.items, leaf);
+                // Its own command, past the leaves, so that its (inherited) state applies to the entry that opens it.
+                const int  command = firstSubmenu + submenus++;
+                const auto child   = target->AddSubMenu(command, item.label);
+                target->SetEnabled(command, item.enabled);
+                build(child, item.items, leaf, submenus);
                 continue;
             }
             const int command = firstCommand + static_cast<int>(leaf++);

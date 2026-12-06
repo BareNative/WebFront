@@ -339,15 +339,26 @@ private:
         g.builderUnref(entries);
         return value;
     }
-    /// The layout of the item numbered id (its children follow it in that numbering), with level its children.
-    Gio::Variant layout(const Menu& level, int& id, Gio::Variant itemProperties) const {
+    /// The number of items under level, at every depth.
+    static int count(const Menu& level) {
+        int total = 0;
+        for (const auto& item : level)
+            total += 1 + count(item.items);
+        return total;
+    }
+    /// The layout of the item numbered id (its descendants follow it in that numbering), with level its children, down
+    /// to depth levels (-1: all); id ends past its last descendant, listed or not.
+    Gio::Variant layout(const Menu& level, int& id, Gio::Variant itemProperties, int depth) const {
         auto&      g        = Gio::instance();
         const auto own      = id;
         const auto children = g.builderNew("av");
-        for (const auto& item : level) {
-            ++id;
-            g.builderAddValue(children, g.variantVariant(layout(item.items, id, properties(&item))));
-        }
+        if (depth == 0)
+            id += count(level);
+        else
+            for (const auto& item : level) {
+                ++id;
+                g.builderAddValue(children, g.variantVariant(layout(item.items, id, properties(&item), depth < 0 ? -1 : depth - 1)));
+            }
         const auto list = g.builderEnd(children);
         g.builderUnref(children);
         return g.variant("(i@a{sv}@av)", own, itemProperties, list);
@@ -358,7 +369,7 @@ private:
         auto&                  self = *static_cast<StatusNotifierItem*>(data);
         const std::string_view name(method);
         if (name == "GetLayout") {
-            // The subtree of the item asked for, whatever depth is asked: menus are small (validMenu bounds them).
+            // The subtree of the item asked for, to the depth asked for (-1: all of it).
             std::int32_t parent = 0, depth = 0;
             g.variantGet(parameters, "(ii@as)", &parent, &depth, nullptr);
             const auto found = parent == 0 ? Located{} : self.locate(parent);
@@ -368,7 +379,9 @@ private:
             }
             int id = parent;
             g.returnValue(invocation,
-                          g.variant("(u@(ia{sv}av))", self.revision, self.layout(found.item ? found.item->items : self.menu, id, properties(found.item))));
+                          g.variant("(u@(ia{sv}av))",
+                                    self.revision,
+                                    self.layout(found.item ? found.item->items : self.menu, id, properties(found.item), depth < 0 ? -1 : depth)));
         } else if (name == "Event") {
             std::int32_t  id    = 0;
             const char*   event = nullptr;
