@@ -443,6 +443,9 @@ struct Session : FailureState {
     Session(const Session&)            = delete;
     Session& operator=(const Session&) = delete;
     ~Session() {
+        // A secondary window destroyed with the first one (the registry's clear) never ran close(): its control goes here.
+        if (secondary && control)
+            secondaryWindowControlsOf<WebKitGTKHost>().retract(page, *control);
         control.reset();  // before the widgets it uses
         if (portalTimer)
             a.sourceRemove(std::exchange(portalTimer, 0));
