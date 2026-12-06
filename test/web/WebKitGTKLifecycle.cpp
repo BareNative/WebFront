@@ -673,6 +673,7 @@ void windowNormalPosition() {
     const auto                                         move   = reinterpret_cast<MoveWindow>(dlsym(x.x11, "XMoveWindow"));
     int                                                tick   = 0;
     std::optional<webfront::frontend::WindowPlacement> kept;
+    std::vector<webfront::frontend::ScreenArea>        monitors;
     ScenarioFrontend::configure = [](gtk::Session&) { };
     ScenarioFrontend::finished  = [&](gtk::Session& session) {
         const char* title = session.a.viewTitle(session.view);
@@ -680,6 +681,8 @@ void windowNormalPosition() {
             return false;
         auto& control = *session.control;
         ++tick;
+        if (tick == 1)
+            monitors = control.screens();
         if (tick == 2) {
             if (!control.move(90, 110))
                 throw std::runtime_error("The window could not be moved");
@@ -704,6 +707,13 @@ void windowNormalPosition() {
     };
     ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
     app.show("file-services.html?choose");
+    // The monitors GDK lists, not the root window: a window in the first one is reachable, one far beyond all of them is not.
+    if (monitors.empty() || monitors.front().width <= 0 || monitors.front().height <= 0)
+        throw std::runtime_error("No monitor was reported for the X display");
+    const auto first = monitors.front();
+    if (!webfront::frontend::reachable({.x = first.x + 10, .y = first.y + 10, .width = 200, .height = 100}, monitors)
+        || webfront::frontend::reachable({.x = first.x + 100000, .y = first.y, .width = 200, .height = 100}, monitors))
+        throw std::runtime_error("The reachability of a position does not follow the monitors");
     if (!kept)
         throw std::runtime_error("The window did not report that it was maximized");
     if (!kept->maximized || kept->x != 90 || kept->y != 110)

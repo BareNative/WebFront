@@ -113,6 +113,11 @@ public:
     unsigned (*idleAdd)(int, int (*)(void*), void*, void (*)(void*))                             = symbol<decltype(idleAdd)>("g_idle_add_full");
     int (*sourceRemove)(unsigned)                                                                = symbol<decltype(sourceRemove)>("g_source_remove");
     unsigned (*timeoutAdd)(int, unsigned, int (*)(void*), void*, void (*)(void*))                = symbol<decltype(timeoutAdd)>("g_timeout_add_full");
+    Object (*displayMonitors)(Object)           = symbol<decltype(displayMonitors)>("gdk_display_get_monitors");
+    unsigned (*itemCount)(Object)               = symbol<decltype(itemCount)>("g_list_model_get_n_items");
+    Object (*itemAt)(Object, unsigned)          = symbol<decltype(itemAt)>("g_list_model_get_item");
+    void (*monitorGeometry)(Object, Rectangle*) = symbol<decltype(monitorGeometry)>("gdk_monitor_get_geometry");
+    int (*monitorScale)(Object)                 = symbol<decltype(monitorScale)>("gdk_monitor_get_scale_factor");
     // Xlib, absent on a Wayland-only system.
     int (*xMove)(Object, unsigned long, int, int)                                                 = xSymbol<decltype(xMove)>("XMoveWindow");
     int (*xFlush)(Object)                                                                         = xSymbol<decltype(xFlush)>("XFlush");
@@ -492,15 +497,30 @@ public:
         return result;
     }
 
-    /// The screens of the X display, as one area; empty without one.
+    /// The monitors of the X display, each in the pixels a window position is given in (GDK divides them by the scale of the
+    /// monitor); the whole X screen when GDK lists none. Empty without an X display.
     [[nodiscard]] std::vector<ScreenArea> screens() const {
         const auto target = x11();
         if (!target)
             return {};
-        const auto screen = a.xDefaultScreen(target->display);
-        return {
-            {0, 0, a.xScreenWidth(target->display, screen), a.xScreenHeight(target->display, screen)}
-        };
+        std::vector<ScreenArea> areas;
+        if (const auto monitors = a.displayMonitors(a.surfaceDisplay(a.nativeSurface(window)))) {
+            for (unsigned i = 0, count = a.itemCount(monitors); i < count; ++i) {
+                const auto monitor = a.itemAt(monitors, i);
+                if (!monitor)
+                    continue;
+                WindowApi::Rectangle geometry{};
+                a.monitorGeometry(monitor, &geometry);
+                const auto scale = std::max(1, a.monitorScale(monitor));
+                areas.push_back({geometry.x * scale, geometry.y * scale, geometry.width * scale, geometry.height * scale});
+                a.unref(monitor);
+            }
+        }
+        if (areas.empty()) {
+            const auto screen = a.xDefaultScreen(target->display);
+            areas.push_back({0, 0, a.xScreenWidth(target->display, screen), a.xScreenHeight(target->display, screen)});
+        }
+        return areas;
     }
 
     WindowStatus move(int x, int y) override {
