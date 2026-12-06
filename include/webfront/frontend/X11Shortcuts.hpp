@@ -160,7 +160,8 @@ public:
     static bool available() {
         const char* display = std::getenv("DISPLAY");
         const char* session = std::getenv("XDG_SESSION_TYPE");
-        return display && *display && !waylandSession(session ? session : "") && Xcb::instance().loaded();
+        const char* wayland = std::getenv("WAYLAND_DISPLAY");  // set with XWayland even when the session type is not
+        return display && *display && !(wayland && *wayland) && !waylandSession(session ? session : "") && Xcb::instance().loaded();
     }
 
     GlobalShortcuts(Post post, Fired fired) : shared(std::make_shared<Shared>()) {
