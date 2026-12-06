@@ -270,7 +270,7 @@ private:
             return;
         shared->stopping = true;
         const char byte  = 0;
-        static_cast<void>(::write(wake[1], &byte, 1));
+        if (::write(wake[1], &byte, 1) < 0) { }  // the reader also wakes every 250 ms
         if (reader.joinable())
             reader.join();
         auto& x = Xcb::instance();
