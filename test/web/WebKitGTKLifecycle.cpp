@@ -530,6 +530,8 @@ void windowMenu() {
     int        tick             = 0;
     int        waiting          = 0;
     bool       above            = false;
+    bool       hidden           = false;
+    bool       minimized        = false;
     void*      manager          = nullptr;
     ScenarioFrontend::configure = [](gtk::Session&) { };
     ScenarioFrontend::finished  = [&](gtk::Session& session) {
@@ -610,7 +612,28 @@ void windowMenu() {
                 if (static_cast<int>(event[0] & 0xffffffff) == 33)  // ClientMessage
                     above = true;
             }
-            return above || tick > 200;
+            if (above && !hidden) {
+                // The window manager's part of minimizing: it marks the window hidden.
+                using Intern        = unsigned long (*)(void*, const char*, int);
+                using Change        = int (*)(void*, unsigned long, unsigned long, unsigned long, int, int, const unsigned char*, int);
+                const auto intern   = reinterpret_cast<Intern>(dlsym(pointer.x11, "XInternAtom"));
+                const auto change   = reinterpret_cast<Change>(dlsym(pointer.x11, "XChangeProperty"));
+                const long state    = static_cast<long>(intern(manager, "_NET_WM_STATE_HIDDEN", 0));
+                const auto property = intern(manager, "_NET_WM_STATE", 0);
+                change(manager,
+                       pointer.xid(pointer.surface(session.window)),
+                       property,
+                       4 /*XA_ATOM*/,
+                       32,
+                       0 /*replace*/,
+                       reinterpret_cast<const unsigned char*>(&state),
+                       1);
+                pointer.flush(manager);
+                hidden = true;
+            }
+            const auto placed = control.placement();
+            minimized         = hidden && placed && placed->minimized;
+            return minimized || tick > 200;
         }
         return false;
     };
@@ -624,6 +647,8 @@ void windowMenu() {
         throw std::runtime_error("The dismissed context menu must answer once, with nothing");
     if (!above)
         throw std::runtime_error("No _NET_WM_STATE request reached the root window");
+    if (!minimized)
+        throw std::runtime_error("The placement of a minimized window does not say that it is");
 }
 
 void windowTitle() {

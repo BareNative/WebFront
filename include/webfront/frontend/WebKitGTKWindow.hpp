@@ -99,6 +99,7 @@ public:
     Object (*nextSibling)(Object)                                      = symbol<decltype(nextSibling)>("gtk_widget_get_next_sibling");
     void (*setSensitive)(Object, int)                                  = symbol<decltype(setSensitive)>("gtk_widget_set_sensitive");
     int (*getSensitive)(Object)                                        = symbol<decltype(getSensitive)>("gtk_widget_get_sensitive");
+    unsigned (*toplevelState)(Object)                                  = symbol<decltype(toplevelState)>("gdk_toplevel_get_state");
     Object (*shortcutControllerNew)()                                  = symbol<decltype(shortcutControllerNew)>("gtk_shortcut_controller_new");
     void (*propagationPhase)(Object, int)                              = symbol<decltype(propagationPhase)>("gtk_event_controller_set_propagation_phase");
     Object (*triggerParse)(const char*)                                = symbol<decltype(triggerParse)>("gtk_shortcut_trigger_parse_string");
@@ -416,6 +417,9 @@ public:
         WindowPlacement result;
         result.maximized  = a.isMaximized(window) != 0;
         result.fullscreen = a.isFullscreen(window) != 0;
+        // GDK_TOPLEVEL_STATE_MINIMIZED, which only X11 reports: no Wayland protocol tells a window that it is minimized.
+        if (const auto surface = a.nativeSurface(window))
+            result.minimized = (a.toplevelState(surface) & 1u) != 0;
         a.defaultSize(window, &result.width, &result.height);
         if (result.maximized || result.fullscreen) {
             result.width  = a.width(window);
@@ -438,6 +442,8 @@ public:
 
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> restorablePlacement() override {
         auto result = placement();
+        if (result)
+            result->minimized = false;                               // a window does not open minimized
         if (result && (result->maximized || result->fullscreen)) {
             a.defaultSize(window, &result->width, &result->height);  // GTK keeps the size from before
             result->x = result->y = std::nullopt;
