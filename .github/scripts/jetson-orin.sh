@@ -39,19 +39,25 @@ common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_ENABLE_TESTING=ON
     -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
     -DCMAKE_JOB_POOLS=jetson_compile=1 -DCMAKE_JOB_POOL_COMPILE=jetson_compile
     -DWEBFRONT_HOST_LOOP_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=87)
-cmake -S . -B build-jetson-core "${common[@]}" -DWEBFRONT_EMBED_WEBKITGTK=OFF
-cmake --build build-jetson-core --parallel 2
-# Select one scenario directly: Bdd exits 4 if it skips for lack of a GPU. CTest permits skips.
-build-jetson-core/test/unit/tests --exact 'Host loop: CUDA computes the image of the CPU, within the rounding of the device'
-ctest --test-dir build-jetson-core --output-on-failure --no-tests=error --parallel 2 \
-    --output-junit core-results.xml
+# A maintainer's dispatch may ask for the image stream measurement alone (docs/IMAGE_STREAMS.md): no test suite is built.
+measure_only=${WEBFRONT_JETSON_MEASURE_ONLY:-false}
+if [[ "$measure_only" != true ]]; then
+    cmake -S . -B build-jetson-core "${common[@]}" -DWEBFRONT_EMBED_WEBKITGTK=OFF
+    cmake --build build-jetson-core --parallel 2
+    # Select one scenario directly: Bdd exits 4 if it skips for lack of a GPU. CTest permits skips.
+    build-jetson-core/test/unit/tests --exact 'Host loop: CUDA computes the image of the CPU, within the rounding of the device'
+    ctest --test-dir build-jetson-core --output-on-failure --no-tests=error --parallel 2 \
+        --output-junit core-results.xml
+fi
 cmake -S . -B build-jetson-webkitgtk "${common[@]}" -DWEBFRONT_EMBED_WEBKITGTK=ON \
     -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_BUILD_EXAMPLES=OFF
-cmake --build build-jetson-webkitgtk --target webtest developer_integration webfront-wf --parallel 2
-ctest --test-dir build-jetson-webkitgtk -L web-integration --output-on-failure --no-tests=error \
-    --parallel 2 --output-junit webkitgtk-results.xml
+if [[ "$measure_only" != true ]]; then
+    cmake --build build-jetson-webkitgtk --target webtest developer_integration webfront-wf --parallel 2
+    ctest --test-dir build-jetson-webkitgtk -L web-integration --output-on-failure --no-tests=error \
+        --parallel 2 --output-junit webkitgtk-results.xml
+fi
 # The image stream measurement (docs/IMAGE_STREAMS.md), on a maintainer's dispatch only: figures in the log, no threshold.
-if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch || "$measure_only" == true ]]; then
     cmake --build build-jetson-webkitgtk --target image_stream_bench --parallel 2
     xvfb-run -a build-jetson-webkitgtk/test/web/image_stream_bench "$PWD/test/web/image-stream" \
         build-jetson-webkitgtk/image-streams-results.json

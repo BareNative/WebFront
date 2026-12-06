@@ -25,6 +25,10 @@ on:
         description: 'Also run the WebKitGTK aarch64 browser integration (GCC 13)'
         type: boolean
         default: false
+      jetson_orin_measure_only:
+        description: 'With jetson_orin: build and run only the image stream measurement, not the test suites'
+        type: boolean
+        default: false
       image_streams:
         description: 'Record the image stream measurement (docs/IMAGE_STREAMS.md) on WebView2 and WKWebView'
         type: boolean
@@ -70,6 +74,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and test at low priority
+        env:
+          WEBFRONT_JETSON_MEASURE_ONLY: ${{ inputs.jetson_orin_measure_only }}
         run: nice -n 15 ionice -c 3 bash .github/scripts/jetson-orin.sh
       - name: Retain diagnostics
         if: always()
