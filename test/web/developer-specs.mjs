@@ -189,7 +189,9 @@ async function hotReplacement(context) {
         + `root.textContent = label + ' ' + (former + 1);\n`
         + `(import.meta as any).hot?.dispose((data: any) => { data.runs = former + 1; });\n`
         + `(import.meta as any).hot?.accept();\n`;
-    await writeFile('plain/main.ts', "import './counter';\nimport {name} from './name';\nimport data from './data.json';\nimport icon from './icon.svg';\n"
+    // An import used only under import.meta.hot is linked too.
+    await writeFile('plain/tool.ts', "export const tool = 'tool';\n");
+    await writeFile('plain/main.ts', "import './counter';\nimport {tool} from './tool';\nif ((import.meta as any).hot) document.body.dataset.tool = tool;\nimport {name} from './name';\nimport data from './data.json';\nimport icon from './icon.svg';\n"
         + "document.title = name;\ndocument.body.dataset.linked = data.word + ' ' + /assets\\/icon-\\w+\\.svg$/.test(icon);\n");
     await writeFile('plain/data.json', '{"word": "json"}\n');
     await writeFile('plain/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
@@ -197,6 +199,7 @@ async function hotReplacement(context) {
     await writeFile('plain/name.ts', "export const name = 'first';\n");
     await dev('plain/main.ts', async () => {
         await shows(() => text('#root') === 'one 1', 'The plain entry must start');
+        assert(page().body.dataset.tool === 'tool', 'A module imported under import.meta.hot only must run');
         assert(page().body.dataset.linked === 'json true', `JSON and assets must be linked: ${page().body.dataset.linked}`);
         const shown = page();
         await edit('plain/counter.ts', counter('two'), 'Hot update: plain/counter.ts');

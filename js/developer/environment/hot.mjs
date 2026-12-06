@@ -24,14 +24,16 @@ async function vendorScript(esbuild, {targets, lock, packages, readProject}) {
     return decoder.decode(result.outputFiles.find(file => file.path.endsWith('.js')).contents);
 }
 
-// Where the ordinary build put each file it copied (images and other assets).
-function assetPaths(metafile) {
-    const paths = new Map();
-    for (const [output, {inputs}] of Object.entries(metafile.outputs)) {
-        const names = Object.keys(inputs), path = output.replace(/^.*?(assets\/)/, '$1');
-        if (names.length === 1 && path.startsWith('assets/') && !scripts.test(names[0]) && !names[0].endsWith('.css')) paths.set(names[0], `./${path}`);
+// The published copy of a file that is not a script: assets/<name>-<hash><extension> with the same bytes. The metafile
+// cannot tell: files of the same name and content share one output, which lists only one of them.
+function publishedAsset(files, id, bytes) {
+    const file = id.split(/[/:]/).pop(), dot = file.lastIndexOf('.');
+    const [name, extension] = dot > 0 ? [file.slice(0, dot), file.slice(dot)] : [file, ''];
+    for (const [path, content] of files) {
+        if (path.startsWith(`assets/${name}-`) && path.endsWith(extension) && /^[A-Z0-9]{8}$/.test(path.slice(`assets/${name}-`.length, path.length - extension.length))
+            && content.length === bytes.length && content.every((byte, index) => byte === bytes[index])) return `./${path}`;
     }
-    return paths;
+    throw unsupported(`${id.slice(8)} has no published file`);
 }
 
 // The project modules reached from the entry, with the module id of each of their imports, and the packages they import.
@@ -75,7 +77,14 @@ const usesImportMetaHot = source => /\bimport\.meta\b/.test(source) && /\.hot\b/
  * cannot be hot.
  */
 export function hotBuilder(esbuild, {preamble, refresh}) {
-    let transformed = new Map(), vendor = {key: undefined, text: ''};
+    let transformed = new Map(), vendor = {key: undefined, inputs: new Map(), text: ''};
+    // The package files a build read, by id: the vendor script is stale once one of them differs, whatever the lock says.
+    const packageInputs = (metafile, sources) => new Map(Object.keys(metafile.inputs).filter(id => id.startsWith('npm:')).sort()
+        .map(id => [id, sources.get(id)]));
+    const sameInputs = (former, next) => former.size === next.size && [...next].every(([id, bytes]) => {
+        const before = former.get(id);
+        return before !== undefined && bytes !== undefined && before.length === bytes.length && before.every((byte, index) => byte === bytes[index]);
+    });
 
     async function factory(id, source, react) {
         const path = id.slice('project:'.length);
@@ -93,21 +102,24 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
     }
 
     return {
-        async build({files, metafile, sources, lock, packages, readProject}) {
-            if (!wantsHot(metafile, sources)) return {files};
+        // `graph()` gives the development build, whose files, metafile and sources a hot preview is made of.
+        async build({files: ordinary, metafile: shipped, sources: read, graph, lock, packages, readProject}) {
+            if (!wantsHot(shipped, read)) return {files: ordinary};
+            const {files, metafile, sources} = graph ? await graph() : {files: ordinary, metafile: shipped, sources: read};
             try {
                 const {entry, modules, targets} = moduleGraph(metafile);
                 const react = Object.keys(metafile.inputs).some(id => id.startsWith('npm:react-dom@'));
-                const key = JSON.stringify([targets, lock]);
-                if (vendor.key !== key) vendor = {key, text: targets.length ? await vendorScript(esbuild, {targets, lock, packages, readProject}) : ''};
-                const assets = assetPaths(metafile), definitions = {}, next = new Map();
+                const key = JSON.stringify([targets, lock]), inputs = packageInputs(metafile, sources);
+                if (vendor.key !== key || !sameInputs(vendor.inputs, inputs))
+                    vendor = {key, inputs, text: targets.length ? await vendorScript(esbuild, {targets, lock, packages, readProject}) : ''};
+                const definitions = {}, next = new Map();
                 for (const [id, deps] of modules) {
                     let code;
-                    if (assets.has(id)) code = `module.exports = ${JSON.stringify(assets.get(id))};\n`;
-                    else if (!scripts.test(id)) code = '';  // a stylesheet imported as the entry's own
+                    const bytes = sources.get(id);
+                    if (id.endsWith('.css')) code = '';  // a stylesheet as the entry
+                    else if (!bytes) throw unsupported(`${id.slice(8)} was not read`);
+                    else if (!scripts.test(id)) code = `module.exports = ${JSON.stringify(publishedAsset(files, id, bytes))};\n`;
                     else {
-                        const bytes = sources.get(id);
-                        if (!bytes) throw unsupported(`${id.slice(8)} was not read`);
                         const source = decoder.decode(bytes), former = transformed.get(id);
                         code = former?.source === source && former.react === react ? former.code : await factory(id, source, react);
                         next.set(id, {source, react, code});
@@ -121,7 +133,7 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
                 return {files: new Map(files).set('app.js', encoder.encode(app)), hot: {base: `${entry}\n${base}`, modules: definitions}};
             } catch (error) {
                 if (!error.unsupported) throw error;
-                return {files, reason: error.message};
+                return {files: ordinary, reason: error.message};
             }
         },
     };

@@ -38,9 +38,9 @@
   "js/developer/environment/files.mjs": "199336f7f3d23f6370da352993bf4686738b1f394b79aa9883769d19824540e0",
   "js/developer/environment/dependencies.mjs": "7f536e30584b10822dea6b5642fd584e5935c58f90a271ee70a03d3023e9dd34",
   "js/developer/environment/compiler.mjs": "697e1c9fbb97e27ea8eb1321918e55771abe807588ab5a24bbdc55d7fb645a26",
-  "js/developer/environment/bundler.mjs": "3557ac43865177f3a4d5635d83683c72eaa91f06f995345293fbff5d396ff6ce",
-  "js/developer/environment/hot.mjs": "7f168ece76f67f42a58b07549b8d462dac9cdd2511d14c6f10808abbbc0f4265",
-  "js/developer/environment/hot-runtime.mjs": "1817b258b40adafb34c7942a6b4af4b4580bf3640471bbf233517eda42b2afda",
+  "js/developer/environment/bundler.mjs": "694a0fd71f4457f9b9fe408f6a9cc02ad5a1f2f3273835beea95a568359dd7f7",
+  "js/developer/environment/hot.mjs": "a51f687f4e9470c9156a28f0e3018e67a2156419d751ce76912998f22efbf13c",
+  "js/developer/environment/hot-runtime.mjs": "ad36aaea742d2a667067571e03f81489fd2f70182ca29f78abd8ce3b5371fd62",
   "js/developer/environment/hot-preamble.mjs": "29f7415fdfe3a6227f87738defec4d8d89a613043d47685d30874e1e90436aa3",
   "js/developer/environment/refresh.mjs": "7e4a25c0dd702ef23159e462d048805ac56daaba94a1a5abcf3828e1e1dbddaf",
   "js/developer/environment/entry.mjs": "afc3c0555a6383d75af678fef31d5c6cb8a355c3b62208a72ef2ce9453115c9c",
@@ -71,6 +71,6 @@
   "js/developer/scripts/build.mjs": "27d759235705433fc942b6bca2f2833273125a265e89884f953c85320cbe68ae",
   "js/developer/webfront.project.json": "1e6058e1c905f39ab4e1f794e71e208847543c804fa30d85cf20e71d306329d1",
   "js/core/bootstrap/bootstrap.bundle.mjs": "18a0567efa928fddbaa3f8d16a4d1e8440f21709ff2e3058d10ba406b2e9b66d",
-  "js/developer/environment/packages.bundle.mjs": "f148187eab89acb6b959fc273d985a45850c9c42cccb200091173895655a8826",
+  "js/developer/environment/packages.bundle.mjs": "6ec8804aaf287f2f5951cf0dd5880ddbfc816515b28ea1084377685b183783a0",
   "include/webfront/system/DeveloperReleaseData.hpp": "527927cc77e8874dd12553faa76149405e772e97197b611b3b89e9f1136a2c5b"
 }

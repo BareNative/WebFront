@@ -85,15 +85,39 @@ export async function bundle(esbuild, options) {
  * is {files, hot, reason} as hot.mjs gives it.
  */
 export async function bundleContext(esbuild, {hot, ...options}) {
-    const loaded = new Map();
-    const context = await esbuild.context({...applicationOptions({...options, loaded}), metafile: Boolean(hot)});
+    // Both builds of a hot preview see the same bytes, and each file counts once against the bounds of a pass.
+    const reads = new Map();
+    const readProject = !hot ? options.readProject : path => {
+        if (!reads.has(path)) reads.set(path, options.readProject(path));
+        return reads.get(path);
+    };
+    const open = async define => {
+        const loaded = new Map();
+        const base = applicationOptions({...options, readProject, loaded});
+        const context = await esbuild.context({...base, define: {...base.define, ...define}, metafile: Boolean(hot)});
+        return {context, async run() {
+            const result = await context.rebuild();
+            return {files: outputFiles(result), metafile: result.metafile, sources: loaded};
+        }};
+    };
+    const ordinary = await open();
+    let development;
+    // The graph of a hot preview is that of the code it runs: an import used only under import.meta.hot, or only in
+    // development, is dead in the ordinary build.
+    const graph = async () => {
+        development ??= await open({'process.env.NODE_ENV': '"development"', 'import.meta.hot': '__wfHot'});
+        return development.run();
+    };
     return {
         async rebuild() {
-            const result = await context.rebuild();
-            const files = outputFiles(result);
-            return hot ? hot.build({...options, files, metafile: result.metafile, sources: loaded}) : {files};
+            reads.clear();
+            const built = await ordinary.run();
+            return hot ? hot.build({...options, readProject, ...built, graph}) : {files: built.files};
         },
-        dispose: () => context.dispose(),
+        async dispose() {
+            await development?.context.dispose();
+            await ordinary.context.dispose();
+        },
     };
 }
 
