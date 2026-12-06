@@ -26,7 +26,7 @@ concurrency:
 jobs:
   jetson-orin:
     if: >-
-      github.repository == 'ambroise-leclerc/WebFront' && !cancelled() &&
+      github.repository == 'BareNative/WebFront' && !cancelled() &&
       (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
       (github.event_name == 'workflow_dispatch' && github.actor == 'ambroise-leclerc' && github.ref_type == 'branch'))
     runs-on: [self-hosted, linux, arm64, jetson-orin]
@@ -37,7 +37,7 @@ jobs:
 
 VALIDATION_CONTROL = """  jetson-validation:
     if: >-
-      github.repository == 'ambroise-leclerc/WebFront' && !cancelled() && github.event_name == 'workflow_dispatch' &&
+      github.repository == 'BareNative/WebFront' && !cancelled() && github.event_name == 'workflow_dispatch' &&
       github.actor == 'ambroise-leclerc' && github.ref_type == 'branch' && inputs.jetson_orin
     runs-on: [self-hosted, linux, arm64, jetson-orin]
     timeout-minutes: 180
@@ -110,7 +110,7 @@ class HardwareWorkflows(unittest.TestCase):
             ('branches: [master]', 'branches: [develop, master]'),
             ("github.ref == 'refs/heads/master'", 'true'),
             ("github.actor == 'ambroise-leclerc'", 'true'),
-            ("github.repository == 'ambroise-leclerc/WebFront'", 'true'),
+            ("github.repository == 'BareNative/WebFront'", 'true'),
             ("github.ref_type == 'branch'", 'true'),
             ("github.event_name == 'push'", "github.event_name == 'pull_request'"),
             ('contents: read', 'contents: write'),
