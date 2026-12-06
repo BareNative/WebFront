@@ -520,17 +520,20 @@ void windowMenu() {
     using Next                  = int (*)(void*, void*);
     using Open                  = void* (*)(const char*);
     using Close                 = int (*)(void*);
-    const auto key              = reinterpret_cast<FakeKey>(dlsym(pointer.xtest, "XTestFakeKeyEvent"));
-    const auto keycode          = reinterpret_cast<Keycode>(dlsym(pointer.x11, "XKeysymToKeycode"));
-    const auto select           = reinterpret_cast<Select>(dlsym(pointer.x11, "XSelectInput"));
-    const auto pending          = reinterpret_cast<Pending>(dlsym(pointer.x11, "XPending"));
-    const auto next             = reinterpret_cast<Next>(dlsym(pointer.x11, "XNextEvent"));
-    const auto closeX           = reinterpret_cast<Close>(dlsym(pointer.x11, "XCloseDisplay"));
-    const auto openX            = reinterpret_cast<Open>(dlsym(pointer.x11, "XOpenDisplay"));
-    int        tick             = 0;
-    int        waiting          = 0;
-    bool       above            = false;
-    void*      manager          = nullptr;
+    const auto    key           = reinterpret_cast<FakeKey>(dlsym(pointer.xtest, "XTestFakeKeyEvent"));
+    const auto    keycode       = reinterpret_cast<Keycode>(dlsym(pointer.x11, "XKeysymToKeycode"));
+    const auto    select        = reinterpret_cast<Select>(dlsym(pointer.x11, "XSelectInput"));
+    const auto    pending       = reinterpret_cast<Pending>(dlsym(pointer.x11, "XPending"));
+    const auto    next          = reinterpret_cast<Next>(dlsym(pointer.x11, "XNextEvent"));
+    const auto    closeX        = reinterpret_cast<Close>(dlsym(pointer.x11, "XCloseDisplay"));
+    const auto    openX         = reinterpret_cast<Open>(dlsym(pointer.x11, "XOpenDisplay"));
+    int           tick          = 0;
+    int           waiting       = 0;
+    bool          above         = false;
+    unsigned long aboveAtom     = 0;
+    bool          hidden        = false;
+    bool          minimized     = false;
+    void*         manager       = nullptr;
     ScenarioFrontend::configure = [](gtk::Session&) { };
     ScenarioFrontend::finished  = [&](gtk::Session& session) {
         const char* title = session.a.viewTitle(session.view);
@@ -597,20 +600,49 @@ void windowMenu() {
             if (!control.setMenu({}, {}) || gtk::GtkWindowControl::liveChoices() != 0)
                 throw std::runtime_error("A removed menu keeps its handlers");
         } else if (tick == 30) {
-            // Stands for a window manager: the requests sent to the root window arrive here.
-            manager = openX(nullptr);
-            select(manager, pointer.root(manager), 1L << 20);  // SubstructureRedirectMask
-            pointer.flush(manager);
+            // Watches the requests sent to the root window, as a window manager would receive them. The selection is made
+            // on a connection of its own: XSync, not XFlush, so that the server has it before GTK's connection sends the
+            // request, which is not repeated. SubstructureNotifyMask, which no other client can hold against this one.
+            manager           = openX(nullptr);
+            using Sync        = int (*)(void*, int);
+            const auto sync   = reinterpret_cast<Sync>(dlsym(pointer.x11, "XSync"));
+            using Intern      = unsigned long (*)(void*, const char*, int);
+            const auto intern = reinterpret_cast<Intern>(dlsym(pointer.x11, "XInternAtom"));
+            aboveAtom         = intern(manager, "_NET_WM_STATE_ABOVE", 0);
+            select(manager, pointer.root(manager), 1L << 19);
+            sync(manager, 0);
             if (!control.setAlwaysOnTop(true))
                 throw std::runtime_error("Always on top was refused under X11");
         } else if (tick > 30) {
             while (pending(manager)) {
                 long event[24]{};
                 next(manager, event);
-                if (static_cast<int>(event[0] & 0xffffffff) == 33)  // ClientMessage
+                // XClientMessageEvent: the type first, the data from the eighth long; data[1] is the state asked for.
+                if (static_cast<int>(event[0] & 0xffffffff) == 33 && static_cast<unsigned long>(event[8]) == aboveAtom)
                     above = true;
             }
-            return above || tick > 200;
+            if (above && !hidden) {
+                // The window manager's part of minimizing: it marks the window hidden.
+                using Intern        = unsigned long (*)(void*, const char*, int);
+                using Change        = int (*)(void*, unsigned long, unsigned long, unsigned long, int, int, const unsigned char*, int);
+                const auto intern   = reinterpret_cast<Intern>(dlsym(pointer.x11, "XInternAtom"));
+                const auto change   = reinterpret_cast<Change>(dlsym(pointer.x11, "XChangeProperty"));
+                const long state    = static_cast<long>(intern(manager, "_NET_WM_STATE_HIDDEN", 0));
+                const auto property = intern(manager, "_NET_WM_STATE", 0);
+                change(manager,
+                       pointer.xid(pointer.surface(session.window)),
+                       property,
+                       4 /*XA_ATOM*/,
+                       32,
+                       0 /*replace*/,
+                       reinterpret_cast<const unsigned char*>(&state),
+                       1);
+                pointer.flush(manager);
+                hidden = true;
+            }
+            const auto placed = control.placement();
+            minimized         = hidden && placed && placed->minimized;
+            return minimized || tick > 200;
         }
         return false;
     };
@@ -624,6 +656,8 @@ void windowMenu() {
         throw std::runtime_error("The dismissed context menu must answer once, with nothing");
     if (!above)
         throw std::runtime_error("No _NET_WM_STATE request reached the root window");
+    if (!minimized)
+        throw std::runtime_error("The placement of a minimized window does not say that it is");
 }
 
 void windowTitle() {

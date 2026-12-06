@@ -26,7 +26,13 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
     if (target[windowEvents]) throw new Error('The window service is already in use in this page');
     const call = (name, ...values) => bridge.cppFunction(windowPrefix + name)(...values);
     const list = entries => bridge.list ? bridge.list(entries) : entries;
-    const handlers = {application: null, tray: null};
+    // For each source, the handler of the last accepted call followed by those of the calls not answered yet, in call
+    // order: the last one is in force.
+    const handlers = {application: [{handler: null}], tray: [{handler: null}]};
+    let disposed = false;
+    const live = () => {
+        if (disposed) throw new Error('The window service is disposed');
+    };
     const pending = new Map();
     // Numbered across the instances of a page: a late answer for a disposed one must not settle a call of the next.
     const nextRequest = () => (target.webfrontWindowRequests = ((target.webfrontWindowRequests ?? 0) % 0x7fffffff) + 1);
@@ -37,20 +43,25 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             settle?.(id === '' ? null : id);
             return;
         }
-        handlers[source]?.(id);
+        handlers[source]?.at(-1).handler?.(id);
     };
     target[windowEvents] = receive;
 
-    // The handler is installed before the call, which a selection may precede the answer of; a refused menu keeps the former one.
+    // The handler is installed before the call, which a selection may precede the answer of. A refused call takes back its
+    // own handler only, whatever other calls were made meanwhile.
     const install = async (source, handler, send) => {
-        const former = handlers[source];
-        handlers[source] = handler;
+        live();
+        const calls = handlers[source], entry = {handler};
+        calls.push(entry);
         try {
             await send();
         } catch (error) {
-            handlers[source] = former;
+            const index = calls.indexOf(entry);
+            if (index >= 0) calls.splice(index, 1);
             throw error;
         }
+        const index = calls.indexOf(entry);
+        if (index > 0) calls.splice(0, index);
     };
 
     return Object.freeze({
@@ -74,6 +85,7 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
         contextMenu(items, x, y) {
             const number = nextRequest();
             return new Promise((resolve, reject) => {
+                live();
                 pending.set(number, resolve);
                 Promise.resolve()
                     .then(() => call('contextMenu', list(menuEntries(items)), Math.round(x), Math.round(y), number))
@@ -86,9 +98,10 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
         /** Chooses an item of a native menu ('application', 'context' or 'tray') as the user would. */
         activate: (source, id) => call('activate', source, id),
         dispose() {
+            disposed = true;
             for (const settle of pending.values()) settle(null);
             pending.clear();
-            handlers.application = handlers.tray = null;
+            for (const calls of Object.values(handlers)) calls.splice(0, calls.length, {handler: null});
             if (target[windowEvents] === receive) delete target[windowEvents];
         },
     });

@@ -147,10 +147,12 @@ public:
     void boundsChanged() {
         if (!window)
             return;
-        const auto now        = current();
+        const auto now = current();
+        if (now.minimized)
+            return;  // a minimized window does not say that it was maximized: keep what was known
         remembered.maximized  = now.maximized;
         remembered.fullscreen = now.fullscreen;
-        if (!now.maximized && !now.fullscreen && !now.minimized && now.width > 0 && now.height > 0) {
+        if (!now.maximized && !now.fullscreen && now.width > 0 && now.height > 0) {
             remembered.x      = now.x;
             remembered.y      = now.y;
             remembered.width  = now.width;
