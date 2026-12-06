@@ -37,7 +37,7 @@ Before connecting the runner, require approval for **all external contributors**
 in Settings → Actions → General. Inspect without displaying credentials:
 
 ```sh
-gh api repos/ambroise-leclerc/WebFront/actions/permissions/fork-pr-contributor-approval
+gh api repos/BareNative/WebFront/actions/permissions/fork-pr-contributor-approval
 ```
 
 The expected `approval_policy` is `all_external_contributors`. The earlier
@@ -64,7 +64,7 @@ Download the offered `actions/runner` release, verify the supplied SHA-256 befor
 extracting it as the service account, then configure from the runner directory:
 
 ```sh
-./config.sh --url https://github.com/ambroise-leclerc/WebFront \
+./config.sh --url https://github.com/BareNative/WebFront \
   --name webfront-jetson-orin --labels linux,arm64,jetson-orin \
   --work _work --unattended --token "$REGISTRATION_TOKEN"
 ```
