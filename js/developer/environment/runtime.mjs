@@ -115,6 +115,17 @@ async function create([starter, directory, ...extra], {bridge, config, signal}) 
     const spec = `${destination}/${accessibilitySpec}`;
     if (!await exists(bridge, spec)) return help;
     const check = `${help}\nAccessibility check: wf install ${accessibilityPackages}, then wf test`;
+    // The destination is published: from here a failure is a warning that says how to finish by hand.
+    try {
+        return await declared(bridge, {check, spec, destination, signal});
+    } catch (error) {
+        signal?.throwIfAborted();
+        return `${check}\nWarning: ${spec} was not declared: ${error.message}\nWhen that is fixed, add "${spec}" to "test.specs" in ${manifestPath}.`;
+    }
+}
+
+// What follows the help of a created starter that carries its spec: the spec declared, or what is left to do.
+async function declared(bridge, {check, spec, destination, signal}) {
     // Without a manifest, wf init declares the spec of ui/; with one it will not run again, so this command does.
     if (!await exists(bridge, manifestPath))
         return check + (destination === 'ui' ? '' : ` (after wf init, add "test": {"specs": ["${spec}"]} to ${manifestPath})`);
@@ -290,7 +301,7 @@ async function test(args, {bridge, signal, write = () => {}, createFrame, onRepo
         const files = await step(buildInWorker(bridge, {type: 'tests', specs, lock}, preparing));
         const jasmineBytes = await step(readProject(bridge, `${packageRoot}/${jasmine.node.key}/${jasmine.path}`));
         const axe = axeCore(lock);
-        const axeBytes = axe && await step(readProject(bridge, `${packageRoot}/${axe.node.key}/${axe.path}`));
+        const axeBytes = axe && (axe.unavailable ?? await step(readProject(bridge, `${packageRoot}/${axe.node.key}/${axe.path}`)));
         await step(publish(bridge, directory, runnerFiles(files, jasmineBytes, axeBytes), {signal: preparing}));
         clearTimeout(timer);
         signal?.removeEventListener('abort', interrupt);

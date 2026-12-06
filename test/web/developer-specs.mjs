@@ -508,6 +508,23 @@ try {
         await waitFor(() => button('population').textContent === '2', 'Plant a second cell with Enter');
         press('Enter');
         await waitFor(() => button('population').textContent === '1', 'Remove it with Enter');
+        // The announcement follows the board, whatever changes it.
+        const spoken = () => life.querySelector('.spoken').textContent;
+        press('Enter');
+        await waitFor(() => spoken() === 'Row 15, column 16: alive', 'The toggled cell must be said alive');
+        button('clear').click();
+        await waitFor(() => button('population').textContent === '0' && spoken() === 'Row 15, column 16: dead', `Clear must update what is said: ${spoken()}`);
+        button('pattern-glider').click();
+        await waitFor(() => spoken() === 'Row 15, column 16: alive', `A pattern must update what is said: ${spoken()}`);
+        button('pattern-blinker').click();
+        await waitFor(() => spoken() === 'Row 15, column 16: dead', `Another pattern must update what is said: ${spoken()}`);
+        button('step').click();
+        await waitFor(() => button('generation').textContent === '0001' && spoken() === 'Row 15, column 16: alive', `A step must update what is said: ${spoken()}`);
+        // While playing, the region says nothing rather than one announcement per generation.
+        button('play').click();
+        await waitFor(() => spoken() === '', 'Nothing is announced while playing');
+        button('play').click();
+        await waitFor(() => spoken() !== '', 'The state is said again once paused');
         button('clear').click();
         await waitFor(() => button('population').textContent === '0', 'Clear after the keyboard');
         // Paint across an octet boundary, then let C++ eliminate the two isolated cells.
@@ -1056,6 +1073,13 @@ try {
         const adopted = await execute(['create', 'app', 'otherui'], context);
         assert(JSON.stringify((await readManifest()).test) === '{"specs":["otherui/accessibility.spec.mjs"]}' && /wf test runs otherui/.test(adopted),
             `wf create must declare the spec of a project without tests: ${adopted}`);
+        // The starter is in place once downloaded: a manifest that cannot take the declaration is a warning, not a failure.
+        const manifestText = new TextDecoder().decode(await readFile('webfront.project.json'));
+        await writeFile('webfront.project.json', '{');
+        const warned = await execute(['create', 'app', 'warnedui'], context).catch(error => `failed: ${error.message}`);
+        assert(/Created warnedui/.test(warned) && /Warning: /.test(warned) && /add "warnedui\/accessibility\.spec\.mjs" to "test\.specs"/.test(warned),
+            `wf create must only warn when it cannot declare the spec: ${warned}`);
+        await writeFile('webfront.project.json', manifestText);
         await specsOf(['appui/accessibility.spec.mjs']);
         const application = await tested();
         assert(application.report?.status === 'passed' && application.report.total === 2, `The app starter must have no violation: ${application.error?.message}`);
@@ -1136,6 +1160,8 @@ try {
             await until(() => inside()?.querySelector('table.registry tbody tr'), 'The panel must show its content');
             const within = inside().querySelector('button, input, select') ?? inside().body;
             within.focus();
+            within.dispatchEvent(new (inside().defaultView.KeyboardEvent)('keydown', {key: 'Escape', ctrlKey: true, bubbles: true, cancelable: true}));
+            assert(!floating().hidden, 'A modified Escape is not the inspector window\'s');
             within.dispatchEvent(new (inside().defaultView.KeyboardEvent)('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
             assert(floating().hidden && page.activeElement === toggle(), 'Escape in the inspector panel must close it and give the focus back');
             await webFront.cppFunction('test.watchLife')();
