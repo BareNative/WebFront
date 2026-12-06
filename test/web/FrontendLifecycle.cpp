@@ -1368,7 +1368,7 @@ int checkWindowPersistence() {
     return 0;
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) && defined(WEBFRONT_EMBED_WEBVIEW2)
 // What WebView2 exposes to UI Automation (docs/ACCESSIBILITY.md): once the probe page is ready, another thread of the
 // process reads the tree of the window as a screen reader's client would, and the window is closed.
 int checkAccessibilityTree() {
@@ -1481,7 +1481,7 @@ int run(std::string_view mode) {
     cases.emplace("window-services", checkWindowServices);
     cases.emplace("window-persistence", checkWindowPersistence);
     cases.emplace("window-persistence-first", saveFirstPlacement);
-#if defined(_WIN32)
+#if defined(_WIN32) && defined(WEBFRONT_EMBED_WEBVIEW2)
     cases.emplace("accessibility-tree", checkAccessibilityTree);
 #endif
     cases.emplace("second-open", checkSecondOpen);
