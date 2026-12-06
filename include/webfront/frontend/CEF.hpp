@@ -374,7 +374,7 @@ public:
     // CefWindowDelegate methods
     void OnWindowCreated(CefRefPtr<CefWindow> window) override {
         // The bar of the application menu (empty until setMenu()) above the browser view, which takes the rest.
-        auto menuBar = CefPanel::CreatePanel(nullptr);
+        auto                 menuBar = CefPanel::CreatePanel(nullptr);
         CefBoxLayoutSettings row;
         row.horizontal = true;
         menuBar->SetToBoxLayout(row);

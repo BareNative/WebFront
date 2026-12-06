@@ -9,8 +9,8 @@
 
 #pragma once
 
-#include "WindowControl.hpp"
 #include "StatusNotifier.hpp"
+#include "WindowControl.hpp"
 #include "X11Shortcuts.hpp"
 
 #if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
@@ -244,7 +244,7 @@ class GtkWindowControl : public WindowControl {
     std::optional<std::pair<int, int>>    normalPosition;
     std::optional<std::pair<int, int>>    candidatePosition;
     unsigned                              tracker = 0;
-    std::unique_ptr<x11::GlobalShortcuts> grabber;  // the global shortcuts, X11 only
+    std::unique_ptr<x11::GlobalShortcuts> grabber;   // the global shortcuts, X11 only
     sni::TrayIcon                         trayIcon;  // GTK 4 has no status icon: a StatusNotifierItem on the session bus
 
     static int runPosted(void* data) noexcept {

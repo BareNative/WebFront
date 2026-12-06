@@ -51,35 +51,36 @@ struct Gio {
     Function symbol(const char* name) const {
         return library ? reinterpret_cast<Function>(dlsym(library, name)) : nullptr;
     }
-    Object (*busGet)(int, Object, Error**)                                                    = symbol<decltype(busGet)>("g_bus_get_sync");
-    Object (*nodeInfo)(const char*, Error**)                                                  = symbol<decltype(nodeInfo)>("g_dbus_node_info_new_for_xml");
-    Object (*lookupInterface)(Object, const char*)                                            = symbol<decltype(lookupInterface)>("g_dbus_node_info_lookup_interface");
+    Object (*busGet)(int, Object, Error**)         = symbol<decltype(busGet)>("g_bus_get_sync");
+    Object (*nodeInfo)(const char*, Error**)       = symbol<decltype(nodeInfo)>("g_dbus_node_info_new_for_xml");
+    Object (*lookupInterface)(Object, const char*) = symbol<decltype(lookupInterface)>("g_dbus_node_info_lookup_interface");
     unsigned (*registerObject)(Object, const char*, Object, const VTable*, void*, void (*)(void*), Error**) =
         symbol<decltype(registerObject)>("g_dbus_connection_register_object");
     int (*unregisterObject)(Object, unsigned) = symbol<decltype(unregisterObject)>("g_dbus_connection_unregister_object");
     Variant (*callSync)(Object, const char*, const char*, const char*, const char*, Variant, const char*, int, int, Object, Error**) =
         symbol<decltype(callSync)>("g_dbus_connection_call_sync");
-    int (*emitSignal)(Object, const char*, const char*, const char*, const char*, Variant, Error**) = symbol<decltype(emitSignal)>("g_dbus_connection_emit_signal");
-    void (*returnValue)(Object, Variant)                                                 = symbol<decltype(returnValue)>("g_dbus_method_invocation_return_value");
-    void (*returnError)(Object, const char*, const char*)                                = symbol<decltype(returnError)>("g_dbus_method_invocation_return_dbus_error");
-    Variant (*variant)(const char*, ...)                                                 = symbol<decltype(variant)>("g_variant_new");
-    Variant (*variantString)(const char*)                                                = symbol<decltype(variantString)>("g_variant_new_string");
-    Variant (*variantBoolean)(int)                                                       = symbol<decltype(variantBoolean)>("g_variant_new_boolean");
-    Variant (*variantInt)(std::int32_t)                                                  = symbol<decltype(variantInt)>("g_variant_new_int32");
-    Variant (*variantVariant)(Variant)                                                   = symbol<decltype(variantVariant)>("g_variant_new_variant");
-    void (*variantGet)(Variant, const char*, ...)                                        = symbol<decltype(variantGet)>("g_variant_get");
-    void (*variantUnref)(Variant)                                                        = symbol<decltype(variantUnref)>("g_variant_unref");
-    Object (*builderNew)(const char*)                                                    = symbol<decltype(builderNew)>("g_variant_builder_new");
-    void (*builderAddValue)(Object, Variant)                                             = symbol<decltype(builderAddValue)>("g_variant_builder_add_value");
-    Variant (*builderEnd)(Object)                                                        = symbol<decltype(builderEnd)>("g_variant_builder_end");
-    void (*builderUnref)(Object)                                                         = symbol<decltype(builderUnref)>("g_variant_builder_unref");
-    const char* (*uniqueName)(Object)                                                    = symbol<decltype(uniqueName)>("g_dbus_connection_get_unique_name");
-    void (*errorFree)(Error*)                                                            = symbol<decltype(errorFree)>("g_error_free");
+    int (*emitSignal)(Object, const char*, const char*, const char*, const char*, Variant, Error**) =
+        symbol<decltype(emitSignal)>("g_dbus_connection_emit_signal");
+    void (*returnValue)(Object, Variant)                  = symbol<decltype(returnValue)>("g_dbus_method_invocation_return_value");
+    void (*returnError)(Object, const char*, const char*) = symbol<decltype(returnError)>("g_dbus_method_invocation_return_dbus_error");
+    Variant (*variant)(const char*, ...)                  = symbol<decltype(variant)>("g_variant_new");
+    Variant (*variantString)(const char*)                 = symbol<decltype(variantString)>("g_variant_new_string");
+    Variant (*variantBoolean)(int)                        = symbol<decltype(variantBoolean)>("g_variant_new_boolean");
+    Variant (*variantInt)(std::int32_t)                   = symbol<decltype(variantInt)>("g_variant_new_int32");
+    Variant (*variantVariant)(Variant)                    = symbol<decltype(variantVariant)>("g_variant_new_variant");
+    void (*variantGet)(Variant, const char*, ...)         = symbol<decltype(variantGet)>("g_variant_get");
+    void (*variantUnref)(Variant)                         = symbol<decltype(variantUnref)>("g_variant_unref");
+    Object (*builderNew)(const char*)                     = symbol<decltype(builderNew)>("g_variant_builder_new");
+    void (*builderAddValue)(Object, Variant)              = symbol<decltype(builderAddValue)>("g_variant_builder_add_value");
+    Variant (*builderEnd)(Object)                         = symbol<decltype(builderEnd)>("g_variant_builder_end");
+    void (*builderUnref)(Object)                          = symbol<decltype(builderUnref)>("g_variant_builder_unref");
+    const char* (*uniqueName)(Object)                     = symbol<decltype(uniqueName)>("g_dbus_connection_get_unique_name");
+    void (*errorFree)(Error*)                             = symbol<decltype(errorFree)>("g_error_free");
 
     [[nodiscard]] bool loaded() const {
-        return busGet && nodeInfo && lookupInterface && registerObject && unregisterObject && callSync && emitSignal && returnValue && returnError
-               && variant && variantString && variantBoolean && variantInt && variantVariant && variantGet && variantUnref && builderNew
-               && builderAddValue && builderEnd && builderUnref && uniqueName && errorFree;
+        return busGet && nodeInfo && lookupInterface && registerObject && unregisterObject && callSync && emitSignal && returnValue && returnError && variant
+               && variantString && variantBoolean && variantInt && variantVariant && variantGet && variantUnref && builderNew && builderAddValue && builderEnd
+               && builderUnref && uniqueName && errorFree;
     }
     static Gio& instance() {
         static Gio api;
@@ -169,9 +170,18 @@ public:
             return {};
         }
         // The watcher answers with an error when the session has no notification area.
-        Gio::Error* error   = nullptr;
-        const auto  answer  = g.callSync(connection, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher",
-                                       "RegisterStatusNotifierItem", g.variant("(s)", name.c_str()), nullptr, 0, 2000, nullptr, &error);
+        Gio::Error* error  = nullptr;
+        const auto  answer = g.callSync(connection,
+                                        "org.kde.StatusNotifierWatcher",
+                                        "/StatusNotifierWatcher",
+                                        "org.kde.StatusNotifierWatcher",
+                                        "RegisterStatusNotifierItem",
+                                        g.variant("(s)", name.c_str()),
+                                        nullptr,
+                                        0,
+                                        2000,
+                                        nullptr,
+                                        &error);
         if (!answer) {
             if (error)
                 g.errorFree(error);
@@ -192,8 +202,17 @@ public:
             g.unregisterObject(connection, id);
         objects.clear();
         if (!name.empty()) {
-            if (const auto released = g.callSync(connection, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
-                                                 g.variant("(s)", name.c_str()), nullptr, 0, 1000, nullptr, nullptr))
+            if (const auto released = g.callSync(connection,
+                                                 "org.freedesktop.DBus",
+                                                 "/org/freedesktop/DBus",
+                                                 "org.freedesktop.DBus",
+                                                 "ReleaseName",
+                                                 g.variant("(s)", name.c_str()),
+                                                 nullptr,
+                                                 0,
+                                                 1000,
+                                                 nullptr,
+                                                 nullptr))
                 g.variantUnref(released);
             name.clear();
         }
@@ -227,14 +246,23 @@ private:
                 g.errorFree(error);
             return false;
         }
-        static Gio::Object info = g.nodeInfo(interfaces, nullptr);  // kept for the life of the process
+        static Gio::Object       info = g.nodeInfo(interfaces, nullptr);  // kept for the life of the process
         static const Gio::VTable item{onItemCall, onItemProperty, nullptr, {}};
         static const Gio::VTable dbusmenu{onMenuCall, onMenuProperty, nullptr, {}};
         static unsigned          counter = 0;
-        name = "org.kde.StatusNotifierItem-" + std::to_string(::getpid()) + "-" + std::to_string(++counter);
-        const auto requested = g.callSync(connection, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
-                                          g.variant("(su)", name.c_str(), 4u /*DO_NOT_QUEUE*/), "(u)", 0, 1000, nullptr, nullptr);
-        std::uint32_t reply = 0;
+        name                             = "org.kde.StatusNotifierItem-" + std::to_string(::getpid()) + "-" + std::to_string(++counter);
+        const auto    requested          = g.callSync(connection,
+                                                      "org.freedesktop.DBus",
+                                                      "/org/freedesktop/DBus",
+                                                      "org.freedesktop.DBus",
+                                                      "RequestName",
+                                                      g.variant("(su)", name.c_str(), 4u /*DO_NOT_QUEUE*/),
+                                                      "(u)",
+                                                      0,
+                                                      1000,
+                                                      nullptr,
+                                                      nullptr);
+        std::uint32_t reply              = 0;
         if (requested) {
             g.variantGet(requested, "(u)", &reply);
             g.variantUnref(requested);
@@ -244,8 +272,10 @@ private:
             remove();
             return false;
         }
-        for (const auto& [path, interfaceName, table] : {std::tuple{itemPath, "org.kde.StatusNotifierItem", &item},
-                                                         std::tuple{menuPath, "com.canonical.dbusmenu", &dbusmenu}}) {
+        for (const auto& [path, interfaceName, table] : {
+                 std::tuple{itemPath, "org.kde.StatusNotifierItem",     &item},
+                 std::tuple{menuPath,     "com.canonical.dbusmenu", &dbusmenu}
+        }) {
             const auto id = g.registerObject(connection, path, g.lookupInterface(info, interfaceName), table, this, nullptr, nullptr);
             if (!id) {
                 remove();
@@ -336,8 +366,8 @@ private:
         g.builderUnref(children);
         return g.variant("(i@a{sv}@av)", own, properties, list);
     }
-    static void onMenuCall(Gio::Object, const char*, const char*, const char*, const char* method, Gio::Variant parameters, Gio::Object invocation,
-                           void* data) {
+    static void
+    onMenuCall(Gio::Object, const char*, const char*, const char*, const char* method, Gio::Variant parameters, Gio::Object invocation, void* data) {
         auto&                  g    = Gio::instance();
         auto&                  self = *static_cast<StatusNotifierItem*>(data);
         const std::string_view name(method);
@@ -350,10 +380,10 @@ private:
             g.builderUnref(root);
             g.returnValue(invocation, g.variant("(u@(ia{sv}av))", self.revision, self.layout(self.menu, id, rootProperties)));
         } else if (name == "Event") {
-            std::int32_t id    = 0;
-            const char*  event = nullptr;
-            Gio::Variant value = nullptr;
-            std::uint32_t time = 0;
+            std::int32_t  id    = 0;
+            const char*   event = nullptr;
+            Gio::Variant  value = nullptr;
+            std::uint32_t time  = 0;
             g.variantGet(parameters, "(i&svu)", &id, &event, &value, &time);
             if (value)
                 g.variantUnref(value);
@@ -456,4 +486,3 @@ public:
 
 }  // namespace webfront::frontend::detail::sni
 #endif
-
