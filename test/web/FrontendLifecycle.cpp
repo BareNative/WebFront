@@ -1228,6 +1228,8 @@ int checkStartupTime() {
 // The frontend with the test injection of context menus: where the native menu blocks until the user chooses, the choice is
 // made for them.
 inline std::atomic<bool> contextMenuAnswered = false;
+// False when a case shows the native menu and chooses in it with activate("context", id) (window-context).
+inline std::atomic<bool> answerContextMenus = true;
 template <typename Base>
 struct ContextAnswering : Base {
     static auto startingOptions()
@@ -1235,10 +1237,11 @@ struct ContextAnswering : Base {
     {
         auto options = Base::startingOptions();
 #if defined(_WIN32) || defined(__APPLE__)
-        options.answerContextMenu = [](const webfront::frontend::Menu& menu) {
-            contextMenuAnswered = true;
-            return std::optional<std::string>{menu.back().id};
-        };
+        if (answerContextMenus)
+            options.answerContextMenu = [](const webfront::frontend::Menu& menu) {
+                contextMenuAnswered = true;
+                return std::optional<std::string>{menu.back().id};
+            };
 #endif
         return options;
     }
@@ -1305,6 +1308,17 @@ int checkWindowServices() {
     // Wayland neither tells nor accepts where a window is: the page is told so (it then checked the `unsupported` errors).
     if (!linuxTestVariable("WEBFRONT_TEST_WAYLAND").empty() && (report.contains("position") || report.contains("alwaysOnTop")))
         throw std::runtime_error("A position or an always-on-top is announced under Wayland: " + report);
+    return 0;
+}
+
+// A context menu shown for real, without the test injection: the page chooses in it with activate("context", id) while
+// it is open (WebView2's TrackPopupMenu and AppKit's tracking loop run the interface thread's work).
+int checkWindowContext() {
+    answerContextMenus = false;
+    const auto report  = windowReport({.documentRoot = std::filesystem::current_path()}, "window-services.html?context");
+    std::cout << "window-context: " << report << std::endl;
+    if (report != "ok:context")
+        throw std::runtime_error("The context menu scenario failed: " + report);
     return 0;
 }
 
@@ -1479,6 +1493,7 @@ int run(std::string_view mode) {
     cases.emplace("ui-executor", checkUIExecutor);
     cases.emplace("native-window", checkNativeWindow);
     cases.emplace("window-services", checkWindowServices);
+    cases.emplace("window-context", checkWindowContext);
     cases.emplace("window-persistence", checkWindowPersistence);
     cases.emplace("window-persistence-first", saveFirstPlacement);
 #if defined(_WIN32) && defined(WEBFRONT_EMBED_WEBVIEW2)

@@ -446,6 +446,8 @@ function(webfront_add_browser_tests target frontend assets_directory lifecycle_t
         # and WebView2's page its controller (#708).
         if(frontend MATCHES "^(WKWebView|WebView2)$")
             list(APPEND lifecycle_modes secondary-close)
+            # Their context menu is modal: window-services answers it by injection, window-context shows it and chooses in it.
+            list(APPEND lifecycle_modes window-context)
         endif()
         # What the engine exposes to UI Automation, read from the process as a screen reader's client would (docs/ACCESSIBILITY.md).
         if(frontend STREQUAL "WebView2")

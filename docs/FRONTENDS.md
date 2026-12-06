@@ -115,7 +115,7 @@ use the service.
 | application menu and shortcuts | menu bar in the window | the macOS menu bar | menu bar; shortcuts while the page has the keyboard | `unsupported` |
 | context menu | yes | yes | yes | yes |
 | notification icon | `unsupported` (GTK 4 has none) | status item | notification area | `unsupported` |
-| `activate("context", id)` (automation) | yes | `unsupported` | `unsupported` | yes |
+| `activate("context", id)` (automation) | yes | yes, while the menu is shown | yes, while the menu is shown | yes |
 
 Under Wayland the system neither tells nor accepts where a window is: a placement has no position, and a remembered
 window reopens with its size and state only (tested with a headless weston where it is installed,

@@ -96,6 +96,14 @@ class WindowControlWin32 : public WindowControl {
     LONG_PTR                 savedStyle = 0;
     WINDOWPLACEMENT          savedWindowPlacement{};
     int                      minimumWidth = 0, minimumHeight = 0;
+    // The context menu being shown: TrackPopupMenu runs a modal loop, which still dispatches the interface thread's work, so
+    // activate("context", id) can choose in it and end that loop.
+    struct ShownContext {
+        HMENU                      menu = nullptr;
+        std::vector<std::string>   ids;
+        std::optional<std::size_t> chosen;
+    };
+    ShownContext* shownContext = nullptr;
 
     [[nodiscard]] bool alive() const {
         return window && IsWindow(window);
@@ -491,10 +499,23 @@ public:
     }
 
     WindowStatus activate(MenuSource source, std::string_view id) override {
-        if (source == MenuSource::context)
-            return unsupported();  // TrackPopupMenu blocks until the user chooses
         if (!alive())
             return closed();
+        if (source == MenuSource::context) {
+            // Only while a context menu is shown: the call runs inside its modal loop, which EndMenu() ends.
+            if (!shownContext)
+                return std::unexpected(WindowFailure::invalid);
+            const auto found = std::ranges::find(shownContext->ids, id);
+            if (found == shownContext->ids.end())
+                return std::unexpected(WindowFailure::invalid);
+            const auto index = static_cast<std::size_t>(found - shownContext->ids.begin());
+            const auto state = GetMenuState(shownContext->menu, contextBase + static_cast<UINT>(index), MF_BYCOMMAND);
+            if (state == static_cast<UINT>(-1) || (state & MF_GRAYED) != 0)
+                return {};  // a disabled item, as a click on it: the menu stays
+            shownContext->chosen = index;
+            EndMenu();
+            return {};
+        }
         const bool  fromTray = source == MenuSource::tray;
         const auto& ids      = fromTray ? trayIds : menuIds;
         const auto  menu     = fromTray ? trayMenu : menuBar;
@@ -512,8 +533,8 @@ protected:
     WindowStatus popUp(const Menu& menu, int x, int y, Closed done) override {
         if (!alive())
             return closed();
-        std::vector<std::string> ids;
-        const auto               popup   = build(withInheritedState(menu), CreatePopupMenu(), contextBase, ids, nullptr);
+        ShownContext shown;
+        const auto   popup = build(withInheritedState(menu), CreatePopupMenu(), contextBase, shown.ids, nullptr);
         const auto               context = GetDC(window);
         const int                dpi     = context ? GetDeviceCaps(context, LOGPIXELSX) : 96;
         if (context)
@@ -521,11 +542,17 @@ protected:
         POINT at{MulDiv(x, dpi, 96), MulDiv(y, dpi, 96)};
         ClientToScreen(window, &at);
         SetForegroundWindow(window);
+        // A menu shown from inside another one's loop replaces it as the one activate() chooses in, until it closes.
+        shown.menu       = popup;
+        const auto outer = std::exchange(shownContext, &shown);
         const auto chosen = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
+        shownContext      = outer;
         DestroyMenu(popup);
         std::optional<std::string> id;
-        if (chosen >= static_cast<BOOL>(contextBase) && static_cast<std::size_t>(chosen) - contextBase < ids.size())
-            id = ids[static_cast<std::size_t>(chosen) - contextBase];
+        if (chosen >= static_cast<BOOL>(contextBase) && static_cast<std::size_t>(chosen) - contextBase < shown.ids.size())
+            id = shown.ids[static_cast<std::size_t>(chosen) - contextBase];
+        else if (shown.chosen)
+            id = shown.ids[*shown.chosen];
         done(std::move(id));
         return {};
     }

@@ -104,9 +104,11 @@ class CocoaWindowControl : public WindowControl {
 
     std::vector<std::string>   menuIds, trayIds, contextIds;
     std::vector<id>            menuItems;  // the entries added to the main menu, retained
-    std::vector<id>            menuLeaves, trayLeaves;
+    std::vector<id>            menuLeaves, trayLeaves, contextLeaves;
     Selected                   menuSelected, traySelected;
     std::optional<std::string> contextChoice;
+    // The context menu being shown: its tracking loop still runs the main queue, so activate("context", id) chooses in it.
+    id shownContext = nullptr;
     id                         statusItem = nullptr;
     WindowPlacement            normal{};  // the geometry when neither zoomed, full screen nor miniaturized
 
@@ -433,10 +435,20 @@ public:
     }
 
     WindowStatus activate(MenuSource source, std::string_view item) override {
-        if (source == MenuSource::context)
-            return unsupported();  // popUpMenuPositioningItem: blocks until the user chooses
         if (!window)
             return closed();
+        if (source == MenuSource::context) {
+            // Only while a context menu is shown: the call runs inside its tracking loop, which cancelTracking ends.
+            const auto found = std::ranges::find(contextIds, item);
+            if (!shownContext || found == contextIds.end())
+                return std::unexpected(WindowFailure::invalid);
+            const auto entry = contextLeaves[static_cast<std::size_t>(found - contextIds.begin())];
+            if (!msg<BOOL>(entry, "isEnabled"))
+                return {};  // a disabled item, as a click on it: the menu stays
+            contextChoice = *found;
+            msg<void>(shownContext, "cancelTracking");
+            return {};
+        }
         const bool  fromTray = source == MenuSource::tray;
         const auto& ids      = fromTray ? trayIds : menuIds;
         const auto& leaves   = fromTray ? trayLeaves : menuLeaves;
@@ -456,12 +468,16 @@ protected:
         if (!window)
             return closed();
         contextIds.clear();
+        contextLeaves.clear();
         contextChoice.reset();
         const Owned nativeMenu(msg(classNamed("NSMenu"), "new"));
-        build(nativeMenu.value, withInheritedState(menu), contextBase, contextIds, nullptr);
+        build(nativeMenu.value, withInheritedState(menu), contextBase, contextIds, &contextLeaves);
         // WKWebView is flipped: its coordinates are those of the page.
         const CGPoint at{static_cast<CGFloat>(x), static_cast<CGFloat>(y)};
+        shownContext = nativeMenu.value;
         msg<BOOL>(nativeMenu.value, "popUpMenuPositioningItem:atLocation:inView:", static_cast<id>(nullptr), at, view);
+        shownContext = nullptr;
+        contextLeaves.clear();
         done(std::exchange(contextChoice, std::nullopt));
         return {};
     }
