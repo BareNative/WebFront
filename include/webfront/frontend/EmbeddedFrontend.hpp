@@ -125,6 +125,12 @@ struct EmbeddedFrontend {
     [[nodiscard]] static WindowControlRef windowControl() {
         return windowControlHostOf<typename Derived::Host>().control();
     }
+    /// Control of the secondary window showing `page` (as given to openSecondaryWindow()), on the interface thread.
+    [[nodiscard]] static WindowControlRef windowControl(std::string_view page)
+        requires(Derived::secondaryWindows)
+    {
+        return secondaryWindowControlsOf<typename Derived::Host>().control(page);
+    }
 
     static void initialize() {
         if constexpr (requires { Derived::initializeNative(); })

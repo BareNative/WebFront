@@ -19,6 +19,7 @@ these entries stays in the GitHub releases and the Git history.
 - A type that converts to `std::string_view` without being a string is no longer written as text by `info()`, `fail()` and `checkEqual` (it appears as `{?}` without a `Printer`): specialize `webfront::bdd::isString` (or `Printer`) for it (#739, `docs/BDD.md`).
 
 ### Added
+- Control a secondary window from C++ with `app.windowControl(page)`, and reopen it where it was with `WindowOptions::rememberAs` (WebKitGTK, WKWebView, WebView2; #764, `docs/FRONTENDS.md`).
 - Choose an item of a context menu shown under WebView2 or WKWebView with `activate("context", id)`, as under WebKitGTK and CEF: the menu is modal there, and the choice is made inside its loop (#764, `docs/FRONTENDS.md`).
 - Fail a spec on what axe cannot decide too, with `toBeAccessible({incomplete: 'fail'})` (environment 1.3.3, #768, `docs/ACCESSIBILITY.md`).
 - The browser suite checks the host-loop, PTY and Life React examples and an island built from C++ with axe, and reads the tree that WebView2 exposes to UI Automation (#768, `docs/ACCESSIBILITY.md`).

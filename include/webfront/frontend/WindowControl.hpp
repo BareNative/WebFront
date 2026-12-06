@@ -23,6 +23,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -414,6 +415,53 @@ template <typename Tag>
 [[nodiscard]] WindowControlHost& windowControlHostOf() {
     static WindowControlHost host{uiExecutorHostOf<Tag>().executor()};
     return host;
+}
+
+/// @brief The controls of the secondary windows of a frontend, by the page they show (the string given to
+/// openSecondaryWindow()). A reference follows the page: it answers `notOpen` before its window first opens, `closed` once it
+/// closed, and the next window of that page again.
+class SecondaryWindowControls {
+    mutable std::mutex                                                                       mutex;
+    std::map<std::string, std::shared_ptr<detail::WindowControlShared>, std::less<>>         windows;
+    std::map<std::string, const WindowControl*, std::less<>>                                 owners;
+    UIExecutor                                                                               executor;
+
+    std::shared_ptr<detail::WindowControlShared> entry(std::string_view page) {
+        auto found = windows.find(page);
+        if (found == windows.end())
+            found = windows.emplace(std::string(page), std::make_shared<detail::WindowControlShared>()).first;
+        return found->second;
+    }
+
+public:
+    explicit SecondaryWindowControls(UIExecutor uiExecutor) : executor(std::move(uiExecutor)) { }
+
+    [[nodiscard]] WindowControlRef control(std::string_view page) {
+        std::lock_guard lock(mutex);
+        return WindowControlRef{entry(page), executor};
+    }
+    /// The window of `page` was created with `control`.
+    void publish(std::string_view page, WindowControl& control) {
+        std::lock_guard lock(mutex);
+        entry(page)->publish(control);
+        owners.insert_or_assign(std::string(page), &control);
+    }
+    /// The window of `page` that had `control` is closing; a newer window of that page, opened meanwhile, stays published.
+    void retract(std::string_view page, const WindowControl& control) noexcept {
+        std::lock_guard lock(mutex);
+        const auto      owner = owners.find(page);
+        if (owner == owners.end() || owner->second != &control)
+            return;
+        owners.erase(owner);
+        if (const auto found = windows.find(page); found != windows.end())
+            found->second->retract();
+    }
+};
+
+template <typename Tag>
+[[nodiscard]] SecondaryWindowControls& secondaryWindowControlsOf() {
+    static SecondaryWindowControls controls{uiExecutorHostOf<Tag>().executor()};
+    return controls;
 }
 
 /// @brief Publishes a control for the time of a scope.

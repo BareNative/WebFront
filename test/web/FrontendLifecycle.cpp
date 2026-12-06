@@ -861,6 +861,41 @@ public:
     }
 };
 
+// Runs `function` on the interface thread and waits for it; what it throws is thrown here.
+template <typename AppType, typename Function>
+void onInterface(AppType& app, Function function) {
+    std::exception_ptr failure;
+    OnInterfaceThread  operation(app.uiExecutor(), [&]() noexcept {
+        try {
+            function();
+        } catch (...) {
+            failure = std::current_exception();
+        }
+    });
+    auto outcome = operation.outcome();
+    operation.start();
+    if (outcome.wait_for(std::chrono::seconds(20)) != std::future_status::ready || outcome.get() != Outcome::ran)
+        throw std::runtime_error("An operation of the interface thread did not run");
+    if (failure)
+        std::rethrow_exception(failure);
+}
+
+// The placement of the secondary window showing `page`, read through its control; or the failure, by name.
+template <typename AppType>
+std::string secondaryPlacement(AppType& app, std::string_view page) {
+    std::string text;
+    onInterface(app, [&] {
+        const auto control = app.windowControl(page).get();
+        if (!control) {
+            text = std::string(webfront::frontend::describe(control.error()));
+            return;
+        }
+        const auto placement = (*control)->placement();
+        text = placement ? std::to_string(placement->width) + "x" + std::to_string(placement->height) : std::string(webfront::frontend::describe(placement.error()));
+    });
+    return text;
+}
+
 // The milestones of each window's start (WEBFRONT_STARTUP_TRACE), on standard error: CTest keeps them with a failure.
 void traceStartup() {
 #if defined(_WIN32)
@@ -888,6 +923,15 @@ int checkSecondWindow() {
     windows.setup(app);
     std::string       failure;
     std::atomic<bool> earlyOpened = false;
+    const auto        placements  = std::filesystem::temp_directory_path()
+                            / ("webfront-secondary-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Remove {
+        std::filesystem::path path;
+        ~Remove() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } removePlacements{placements};
     std::thread       host([&] {
         try {
             const auto check = [&](bool condition, const char* message) {
@@ -929,12 +973,30 @@ int checkSecondWindow() {
                 // The round trip orders the fire-and-forget write before creating the second view.
                 check(windows.window("main").template jsFunction<std::string>("windowTests.getStorage")().get() == "from-main",
                       "The first window could not write storage");
+                // The second window is controlled from C++ and remembered under its own name (#764).
                 webfront::WindowOptions options;
-                options.title  = "Second window";
-                options.width  = 640;
-                options.height = 480;
+                options.title          = "Second window";
+                options.width          = 640;
+                options.height         = 480;
+                options.rememberAs     = "lifecycle-secondary";
+                options.stateDirectory = placements;
+                check(secondaryPlacement(app, secondPage) == "notOpen", "The control of a window not yet opened did not say so");
                 app.openSecondaryWindow(secondPage, options);
                 check(windows.ready("editor"), "The second window did not connect");
+                onInterface(app, [&] {
+                    const auto control = app.windowControl(secondPage).get();
+                    if (!control || !(*control)->resize(520, 410))
+                        throw std::runtime_error("The second window could not be resized through its control");
+                });
+                const auto resized = [&] {
+                    for (int attempt = 0; attempt < 200; ++attempt) {
+                        if (secondaryPlacement(app, secondPage) == "520x410")
+                            return true;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                    }
+                    return false;
+                };
+                check(resized(), "The second window did not take the size given through its control");
                 check(windows.isEmbedded("main") && windows.isEmbedded("editor"), "A window of the application lacks the proof of an embedded view");
                 check(windows.window("editor").template jsFunction<std::string>("windowTests.getStorage")().get() == "from-main",
                       "The second window does not share storage");
@@ -950,12 +1012,16 @@ int checkSecondWindow() {
                 for (int attempt = 0; attempt < 200 && app.requestClose(secondPage); ++attempt)
                     std::this_thread::sleep_for(std::chrono::milliseconds(25));
                 check(!app.requestClose(secondPage), "The second window did not close");
+                check(secondaryPlacement(app, secondPage) == "closed", "The control of a closed window did not say so");
+                const auto kept = webfront::frontend::loadPlacement(options);
+                check(kept && kept->width == 520 && kept->height == 410, "The placement of the second window was not kept");
                 check(windows.window("main").template jsFunction<std::string>("windowTests.name")().get() == "main",
                       "The first window is not usable after the second closed");
-                // Opened again, it shares the state again.
+                // Opened again, it shares the state again, and reopens with its kept size.
                 windows.forget("editor");
                 app.openSecondaryWindow(secondPage, options);
                 check(windows.ready("editor"), "The second window did not reopen");
+                check(resized(), "The reopened second window did not take its kept size");
                 windows.window("main").jsFunction("windowTests.bump")();
                 check(windows.saw("editor", 2) && windows.saw("main", 2), "The reopened window does not share the state");
                 // A request that the loop runs after the first window closed, in the same pass, is refused: the window it

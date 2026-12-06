@@ -310,6 +310,7 @@ public:
     // A window opened beside the application's own (#616): it shares the environment (profile, browser process) of the first,
     // runs no loop of its own and reports its closing to closedHook, once, instead of ending the session.
     bool                  secondary = false;
+    std::string           page;  // the page of a secondary window: its control is published under it
     std::function<void()> closedHook;
     // Called once when a secondary window starts to end its page (#708): the registry takes it out of its table, so that
     // its page can be opened again while it closes.
@@ -379,8 +380,11 @@ public:
             return;
         keepPlacement();
         closed = true;
-        if (control)
+        if (control) {
+            if (secondary)
+                secondaryWindowControlsOf<WebView2Frontend>().retract(page, *control);
             control->release();  // after `closed`: removing the menu resizes the window
+        }
         captureRegistration = {};
         for (const auto& job : captureQueue->close())
             answer(*job, std::unexpected("the window is closed"));
@@ -402,9 +406,9 @@ public:
         }
     }
 
-    /// Keeps the placement of the application's own window for its next one, while the window still exists.
+    /// Keeps the placement of a window with `rememberAs` for its next one, while the window still exists.
     void keepPlacement() noexcept {
-        if (secondary || !window || !control || windowOptions.rememberAs.empty())
+        if (!window || !control || windowOptions.rememberAs.empty())
             return;
         try {
             if (const auto placement = control->restorablePlacement())
@@ -460,11 +464,8 @@ public:
     void createWindow(bool visible = true, WindowOptions settings = {}) {
         windowOptions = frontend::detail::resolveWindow(std::move(settings));
         visibleWindow = visible;
-        std::optional<WindowPlacement> saved;
-        if (!secondary) {
-            saved         = loadPlacement(windowOptions);
-            windowOptions = restoredOptions(std::move(windowOptions), saved);
-        }
+        const auto saved = loadPlacement(windowOptions);
+        windowOptions    = restoredOptions(std::move(windowOptions), saved);
         trace("session creation");
         className = L"WebFront.WebView2." + std::to_wstring(reinterpret_cast<std::uintptr_t>(this));
         WNDCLASSW windowClass{};
@@ -1247,6 +1248,7 @@ inline void openSecondary(std::string_view address, std::string_view port, std::
             // The first window's delay, which the application configured (WebView2FrontendWithOptions), not this call's default.
             auto session       = std::make_shared<Session>(primary.startupTimeout());
             session->secondary = true;
+            session->page      = std::string(page);
             session->traceAs(std::string(page));
             session->contentPolicy      = webfront::detail::BoundContentPolicy{frontend::detail::applicationUrl(address, port, "", options.launch.origin),
                                                                                options.contentPolicy};
@@ -1254,6 +1256,7 @@ inline void openSecondary(std::string_view address, std::string_view port, std::
             session->url                = utf16(frontend::detail::applicationUrl(address, port, page, options.launch.origin));
             session->answerScriptDialog = primary.answerScriptDialog;
             session->createWindow(primary.shown(), options.window);
+            secondaryWindowControlsOf<WebView2Frontend>().publish(page, *session->control);
             return session;
         },
         [](Session& session, Session& primary) {

@@ -393,6 +393,7 @@ struct Session : FailureState {
     /// of the first one, runs no loop of its own and reports its closing to `closedHook` instead of ending the loop.
     Api::Object           sharedNetwork = nullptr;
     bool                  secondary     = false;
+    std::string           page;  // the page of a secondary window: its control is published under it
     std::function<void()> closedHook;
     /// Download folder; empty selects the user's XDG download folder, else the home folder.
     std::filesystem::path downloadDirectory;
@@ -497,9 +498,9 @@ struct Session : FailureState {
         a.windowDestroy(std::exchange(window, nullptr));
     }
 
-    /// Keeps the placement of the application's own window for its next one, while the window is still on screen.
+    /// Keeps the placement of a window with `rememberAs` for its next one, while the window is still on screen.
     void keepPlacement() noexcept {
-        if (secondary || !mapped || !control || windowOptions.rememberAs.empty())
+        if (!mapped || !control || windowOptions.rememberAs.empty())
             return;
         try {
             if (const auto placement = control->restorablePlacement())
@@ -523,6 +524,8 @@ struct Session : FailureState {
         const bool first = !closed;
         if (first)
             keepPlacement();
+        if (first && secondary && control)
+            secondaryWindowControlsOf<WebKitGTKHost>().retract(page, *control);
         closed = true;
         mediaScope.reset();
         a.loopQuit(loop);
@@ -592,10 +595,8 @@ struct Session : FailureState {
         }
         view = a.refSink(a.objectNew(a.viewType(), "web-context", context, "network-session", network, nullptr));
         a.unref(context);
-        if (!secondary) {
-            savedPlacement = loadPlacement(windowOptions);
-            windowOptions  = restoredOptions(std::move(windowOptions), savedPlacement);
-        }
+        savedPlacement = loadPlacement(windowOptions);
+        windowOptions  = restoredOptions(std::move(windowOptions), savedPlacement);
         window = a.windowNew();
         a.windowTitle(window, windowOptions.title.c_str());
         a.windowSize(window, windowOptions.width, windowOptions.height);
@@ -1112,6 +1113,7 @@ inline void openSecondary(const std::string& address, const std::string& port, c
                 webfront::detail::BoundContentPolicy{applicationUrl(address, port, "", options.launch.origin), options.contentPolicy},
                 options.window);
             session->secondary          = true;
+            session->page               = file;
             session->trace.label        = file;  // its milestones are told from the first window's (#716)
             session->sharedNetwork      = primary.network;
             session->launch             = options.launch;
@@ -1121,6 +1123,7 @@ inline void openSecondary(const std::string& address, const std::string& port, c
             session->downloadFinished   = primary.downloadFinished;
             session->answerScriptDialog = primary.answerScriptDialog;
             session->create(mode);
+            secondaryWindowControlsOf<WebKitGTKHost>().publish(file, *session->control);
             return session;
         },
         [&](Session& session, Session&) {
