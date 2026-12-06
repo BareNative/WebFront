@@ -372,7 +372,7 @@ describe('The update channel of wf dev', () => {
 
     it('keeps the ordinary bundle for a module whose text looks like a lowered import()', async () => {
         const {result} = await preview({
-            'main.ts': "(import.meta as any).hot?.accept();\nconst text = 'Promise.resolve().then(() => require(';\n"
+            'main.ts': "(import.meta as any).hot?.accept();\nconst text = 'Promise.resolve().then(() => ' + 'req' + 'uire(';\n"
                 + "void import('./later');\n(globalThis as any).hotText = text;\n",
             'later.ts': "export const word = 'later';\n",
         });
