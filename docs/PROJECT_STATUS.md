@@ -57,8 +57,8 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   `NativeAppWithAssets<Provider>` runs without project files, developer callbacks or tool cache.
   `find_package(WebFront)` (with a vcpkg overlay port and a Conan recipe, neither published in a registry),
   `webfront_package()` installers and an optional verified updater are described in [distribution](DISTRIBUTION.md); the
-  installers' CI installs and checks the embedded Life without opening its window, signs nothing, and the updater's swap is
-  not atomic on Windows. Publication, signing identities and update serving remain application work. The [README walkthrough](../README.md)
+  installers' CI installs and checks the embedded Life without opening its window, signs nothing, and the updater's swap on Windows is one
+  `ReplaceFile` call, not an atomic primitive. Publication, signing identities and update serving remain application work. The [README walkthrough](../README.md)
   covers the console, developer and embedded Game of Life stages; Hello World and the host loop
   (`examples/host-loop/`, a Boing Ball ray-traced by the host on the CPU or with optional CUDA; see
   [the host-loop example](HOST_LOOP_EXAMPLE.md) for its measurements and limits) are also in the default build.

@@ -192,7 +192,7 @@ const Scenario unconfirmed{"A new version that is never confirmed is rolled back
                            }};
 
 const Scenario interrupted{"An update interrupted at any step is repaired by recover()", [] {
-                               for (const auto step : {Step::staged, Step::verified, Step::prepared, Step::movedAside, Step::swapped}) {
+                               for (const auto step : {Step::staged, Step::verified, Step::prepared, Step::swapped}) {
                                    Installation installation;
                                    bool         cut = false;
                                    try {
@@ -203,20 +203,13 @@ const Scenario interrupted{"An update interrupted at any step is repaired by rec
                                    } catch (const PowerCut&) {
                                        cut = true;
                                    }
-#if defined(_WIN32)
                                    require(cut);
-#else
-        if (step == Step::movedAside) continue;  // the swap is a single rename
-        require(cut);
-#endif
                                    Updater    updater{installation.app};
                                    const auto recovery = updater.recover();
                                    if (step == Step::swapped) {
                                        require(recovery == Recovery::pending);
                                        checkEqual(read(installation.app), std::string{newContent});
                                        require(updater.rollback());
-                                   } else if (step == Step::movedAside) {
-                                       require(recovery == Recovery::restored);
                                    } else if (step == Step::prepared) {
                                        require(recovery == Recovery::abandoned);
                                    } else {

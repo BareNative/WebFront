@@ -115,17 +115,17 @@ on 24 threads).
 
 One Windows 11 machine (Intel Core i7-8700, 12 threads, 16 GB), MSVC 19.52, `-std:c++latest /EHsc /MT`, a direct `cl /c` of
 each unit with the include paths of the CMake build, no compiler cache, three runs each, with the machine's usual background
-load. Peak memory was not taken. Compare these figures with each other, not with the GCC ones or the runner figures above.
+load. The peak is the largest working set of the compiler's processes, sampled every 200 ms (one run each). Compare these figures with each other, not with the GCC ones or the runner figures above.
 
-| What is compiled | `/O2 /DNDEBUG` | `/Od` |
-| --- | --- | --- |
-| `HelloWorld.cpp` | 29.5 to 29.9 s | |
-| `HelloWorld.cpp`, `/Zs` (front end only) | 16.7 to 16.9 s | |
-| A second unit that only calls `ui.jsFunction`, with `WebFront.hpp` | 18.7 to 19.2 s | 15.4 to 15.7 s |
-| `test/unit/BridgeLightPage.cpp` (eight functions, two JavaScript calls), with `Bridge.hpp` | 4.2 to 4.3 s | 3.3 to 4.2 s |
+| What is compiled | `/O2 /DNDEBUG` | `/Od` | Peak memory |
+| --- | --- | --- | --- |
+| `HelloWorld.cpp` | 29.5 to 29.9 s | | 0.90 GB |
+| `HelloWorld.cpp`, `/Zs` (front end only) | 16.7 to 16.9 s | | 0.87 GB |
+| A second unit that only calls `ui.jsFunction`, with `WebFront.hpp` | 18.7 to 19.2 s | 15.4 to 15.7 s | 0.77 GB |
+| `test/unit/BridgeLightPage.cpp` (eight functions, two JavaScript calls), with `Bridge.hpp` | 4.2 to 4.3 s | 3.3 to 4.2 s | 0.25 GB |
 
 - The unit with the light header, which does more than the heavy one, takes about a quarter of the time with optimisation
-  (GCC: 5.4 s against 17.8 s, a third). The front end is 57 % of `HelloWorld.cpp` on MSVC.
+  (GCC: 5.4 s against 17.8 s, a third) and a third of the memory (0.25 GB against 0.77 GB; GCC: 0.42 GB against 1.1 GB). The front end is 57 % of `HelloWorld.cpp` on MSVC.
 - **`import webfront;`** is not adopted with MSVC either: a module interface unit whose global module fragment includes
   `WebFront.hpp` compiles in 14 s, and a unit that imports it and calls `ui.jsFunction` stops with
   `C1116: unrecoverable error importing module 'webfront'` (specialization of `stdexec::connect_result_t` for `starts_on_t`
