@@ -16,7 +16,7 @@ commands of the terminal operate on it:
 | `wf init`, `wf create <starter>` | write the manifest; copy a starter (`app` or `life`, not your project's name) into a new directory |
 | `wf help [command\|agents]` | list the commands, describe one, or print the sequence for an agent |
 | `wf install`, `wf restore` | resolve, download and lock packages; rebuild or verify the cache from the lock |
-| `wf dev`, `wf build`, `wf preview` | rebuild and reload the preview on every change; build once; preview once |
+| `wf dev`, `wf build`, `wf preview` | rebuild and update the preview on every change; build once; preview once |
 | `wf check` | type-check with the locked TypeScript compiler |
 | `wf test` | run Jasmine specs in the application's window |
 | `wf run`, `wf exec` | run a manifest script or a package's executable entry |
@@ -177,7 +177,8 @@ Every step awaits `webFront.cppFunction('life.step')(cells)`; no Life rules run 
 Only one generation request can be outstanding. Replacing a pattern or clearing the field stops
 animation and discards stale replies. Errors stop playback and appear in the interface.
 The board, the patterns and the simulation controls work with the keyboard: with the board focused,
-the arrow keys choose a cell and Space or Enter toggles it, and its position and state are announced.
+the arrow keys choose a cell and Space or Enter toggles it, and its position and state are announced,
+and again when the board changes it; nothing is announced while the simulation plays.
 No fonts, images, 3D library or additional UI framework are downloaded.
 
 ![The native Game of Life demo at generation 26](images/life-preview.jpg)
@@ -782,11 +783,49 @@ input, read in 256 KiB chunks; each compilation has a 120 s deadline. Polling ne
 another poll. Large projects can hit these explicit limits. An edit made during a build is detected by
 the next poll; polling can miss a change that is reverted completely between reads.
 
-When a build differs from the one shown by its stylesheet only (`app.css`), the preview does not reload: the new
-stylesheet is loaded into the document, which keeps its state, its bridge and its `UI`. JavaScript modules have no hot
-replacement: any other change reloads the page.
+### Hot replacement
 
-Only a successful build and publication reload the preview, replacing its session history entry. A build
+`wf dev` changes a running preview without reloading it when it can. The page keeps its state, its bridge and its
+`UI` (same `ui.id()`), so C++ stores, watches and per-browser sessions are not reset.
+
+- **Stylesheet.** When a build differs by `app.css` only, the new stylesheet is loaded into the document.
+- **React components.** A project that bundles `react-dom` is previewed with React's development build and
+  [Fast Refresh](https://react.dev/learn/fast-refresh): editing a module whose exports are all components renders them
+  again, keeping their local state (a change of the hooks resets that component). Declare components at the top level
+  of a module that exports nothing else (types aside), as `examples/life/react/Life.tsx` does; the entry that calls
+  `createRoot` accepts no update.
+- **`import.meta.hot`.** Any other module can accept its own updates:
+
+  ```ts
+  if (import.meta.hot) {
+      import.meta.hot.dispose(data => { data.count = count; });  // data is the next version's import.meta.hot.data
+      import.meta.hot.accept(next => { /* the new exports of this module */ });
+  }
+  ```
+
+  `data`, `accept([callback])`, `dispose(callback)` and `invalidate()` are all there is: a module cannot accept
+  updates of its dependencies. As elsewhere, the modules that imported it keep the former exports. Declare the type for
+  `wf check`, since the environment provides none: `interface ImportMeta { readonly hot?: any }` in a `.d.ts` file.
+
+An update runs the changed modules again, then their importers up to the first that accepts or is a module of
+components. The page is reloaded instead, with `Full reload: <reason>` in the terminal, when a path reaches a module
+that accepts nothing, when a module of components starts exporting anything else, when a new version throws while it
+runs or calls `invalidate()`, and when the imported packages, the lock, the entry or a copied asset changed. An error
+thrown later, while React renders, is React's: correct the source and the next update renders again.
+
+A project with neither `react-dom` nor `import.meta.hot` is previewed as `wf build` bundles it and reloads on every
+change other than the stylesheet. So is a project that the module registry cannot link (an `import()` of one of its own
+modules, or of a package, by a literal name; a top-level `await`): the terminal says `No hot update: <reason>`.
+
+A hot preview differs from a build: project modules are not minified or tree-shaken, packages and
+`process.env.NODE_ENV` are those of development, and modules run through a registry, not as one ES module. Check
+behaviour that depends on it with `wf preview`. Nothing of this reaches `wf build`, `wf preview`, `wf test` or
+`wf embed`, where `import.meta.hot` is `undefined`.
+
+Hot replacement is in the sources of environment 1.3.2, which is not published: the released environment reloads the
+page on every change.
+
+Only a successful build and publication update the preview; a reload replaces its session history entry. A build
 error leaves its last successful files and running document intact. Diagnostics (`file:line:column`, with
 one-based line and column numbers) stream to the terminal and appear as a text overlay in the preview.
 Fixing the source resumes rebuilding and clears the overlay. An interruption ends it with exit code 130, terminates
@@ -1115,7 +1154,7 @@ WKWebView and all 14 Linux CEF/Xvfb cases with both GCC and Clang in
 The packed 0.3.0 version passes WKWebView and all 14 GCC CEF/Xvfb cases in
 [run 39490581423](https://github.com/ambroise-leclerc/WebFront/actions/runs/39490581423).
 For Linux, select CEF and Xvfb instead; the same developer tests use the selected test frontend.
-`DeveloperBrowserIntegration` (the application part: starter, build, `wf dev`, Life preview, embedding) and `DeveloperBrowserIntegration-scripts`, `-typescript`, `-jasmine`, `-terminal` and `-workspace` (the page layout: first launch, launch on an existing interface, floating terminal and its session) exercise, in parallel and each from its own project, the real WASM compiler, local registry, `wf test` under the locked jasmine-core (pass, fail, pending, asynchronous failures, pattern, time limit, interruption, non-interactive report to C++), build without navigation, incremental dev reload/error/recovery/interruption, keyboard copy and paste in the terminal (CEF), the Life preview, C++ generation/animation and repeatable header generation. The developer journey (`Journey*`) then
+`DeveloperBrowserIntegration` (the application part: starter, build, `wf dev`, Life preview, embedding) and `DeveloperBrowserIntegration-scripts`, `-typescript`, `-jasmine`, `-terminal` and `-workspace` (the page layout: first launch, launch on an existing interface, floating terminal and its session) and `-hot` (hot replacement with Life React) exercise, in parallel and each from its own project, the real WASM compiler, local registry, `wf test` under the locked jasmine-core (pass, fail, pending, asynchronous failures, pattern, time limit, interruption, non-interactive report to C++), build without navigation, incremental dev reload/error/recovery/interruption, keyboard copy and paste in the terminal (CEF), the Life preview, C++ generation/animation and repeatable header generation. The developer journey (`Journey*`) then
 builds the header that its own `wf embed` generated and runs `JourneyEmbeddedRun` from an empty working directory
 with no developer callbacks.
 Deadline and grace-period regressions advance a scoped clock instead of sleeping for seconds; Worker startup,

@@ -184,6 +184,7 @@ are retained for investigation; diagnostics alone do not establish a correction.
   encoding; the first request of a connection has no read timeout. WebSocket connections remain open. Accepted stdnet sockets
   enable `TCP_NODELAY`. Gzip fallback has bounded decoding, cache retention and worker admission;
   reads from filesystem providers remain synchronous on the I/O context. See [HTTP assets](HTTP_ASSETS.md).
+- Hot replacement in `wf dev` (React Fast Refresh, `import.meta.hot`) is exercised under CEF by the browser suite with React 19.3.1; it is in the sources of environment 1.3.2, not yet published. A hot preview is a development build run through a module registry, not the bundle `wf build` makes; literal dynamic imports of bundled modules and top-level `await` are previewed with a full reload.
 - The developer environment and `NativeDebugFS` are trusted development facilities, not sandboxes.
   Manifest permissions bound only the scripts' `context` API. Only browser packages install;
   installation scripts and native add-ons do not run. The [content policy](CONTENT_POLICY.md)

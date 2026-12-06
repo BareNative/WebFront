@@ -49,7 +49,7 @@ export function virtualPlugin(lock, packages, readProject) {
     return virtualPluginWith(lock, packages, readProject, new Map());
 }
 
-function virtualPluginWith(lock, packages, readProject, loaded) {
+export function virtualPluginWith(lock, packages, readProject, loaded) {
     const {read, find} = createFinder(packages, readProject, loaded, lock);
     const load = namespace => async args => {
         const bytes = loaded.get(`${namespace}:${args.path}`) ?? await read(namespace, args.path);
@@ -65,12 +65,13 @@ function virtualPluginWith(lock, packages, readProject, loaded) {
     }};
 }
 
-function applicationOptions({entry, lock, packages, readProject}) {
+function applicationOptions({entry, lock, packages, readProject, loaded = new Map()}) {
     return {entryPoints: [entry], bundle: true, write: false,
         outdir: '/output', entryNames: 'app', assetNames: 'assets/[name]-[hash]',
         format: 'esm', platform: 'browser', target: 'es2020', jsx: 'automatic', minify: true,
-        define: {'process.env.NODE_ENV': '"production"'}, legalComments: 'inline',
-        plugins: [virtualPlugin(lock, packages, readProject)]};
+        // No hot replacement outside `wf dev`: the branches that use import.meta.hot are dropped.
+        define: {'process.env.NODE_ENV': '"production"', 'import.meta.hot': 'undefined'}, legalComments: 'inline',
+        plugins: [virtualPluginWith(lock, packages, readProject, loaded)]};
 }
 
 const outputFiles = result => new Map(result.outputFiles.map(file => [file.path.replace(/^\/output\//, ''), file.contents]));
@@ -79,10 +80,21 @@ export async function bundle(esbuild, options) {
     return outputFiles(await esbuild.build(applicationOptions(options)));
 }
 
-/** One esbuild context for repeated builds; the virtual filesystem is read again on every rebuild. */
-export async function bundleContext(esbuild, options) {
-    const context = await esbuild.context(applicationOptions(options));
-    return {rebuild: async () => outputFiles(await context.rebuild()), dispose: () => context.dispose()};
+/**
+ * One esbuild context for repeated builds; the virtual filesystem is read again on every rebuild. With `hot`, the result
+ * is {files, hot, reason} as hot.mjs gives it.
+ */
+export async function bundleContext(esbuild, {hot, ...options}) {
+    const loaded = new Map();
+    const context = await esbuild.context({...applicationOptions({...options, loaded}), metafile: Boolean(hot)});
+    return {
+        async rebuild() {
+            const result = await context.rebuild();
+            const files = outputFiles(result);
+            return hot ? hot.build({...options, files, metafile: result.metafile, sources: loaded}) : {files};
+        },
+        dispose: () => context.dispose(),
+    };
 }
 
 // Node.js built-in modules: a script importing one fails while it is loaded, unless a locked package of that name

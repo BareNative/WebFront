@@ -83,12 +83,14 @@ function cellAt({x: px, y: py}: Point, flat: boolean) {
     return inside(x) && inside(y) ? y * size + x : -1;
 }
 
-function Board({cells, flat, toggle}: {cells: Uint8Array; flat: boolean; toggle: (index: number) => void}) {
+function Board({cells, flat, playing, toggle}: {cells: Uint8Array; flat: boolean; playing: boolean; toggle: (index: number) => void}) {
     const canvas = useRef<HTMLCanvasElement>(null);
     const [cursor, setCursor] = useState(size * 14 + 14);
     const [focused, setFocused] = useState(false);
-    const [said, setSaid] = useState('');
-    const say = (index: number, alive: boolean) => setSaid(`Row ${Math.floor(index / size) + 1}, column ${index % size + 1}: ${alive ? 'alive' : 'dead'}`);
+    // The live region speaks once the keyboard is used: the chosen cell and its state as the board shows it, whatever
+    // changed it. It is silent while playing, which would announce every generation.
+    const [keyboard, setKeyboard] = useState(false);
+    const said = keyboard && !playing ? `Row ${Math.floor(cursor / size) + 1}, column ${cursor % size + 1}: ${isAlive(cells, cursor) ? 'alive' : 'dead'}` : '';
     useEffect(() => {
         const element = canvas.current!;
         const draw = () => paintBoard(element, cells, flat, focused ? cursor : null);
@@ -101,9 +103,10 @@ function Board({cells, flat, toggle}: {cells: Uint8Array; flat: boolean; toggle:
         onKeyDown={event => {
             if (event.ctrlKey || event.altKey || event.metaKey) return;
             const next = movedBy(cursor, event.key);
-            if (next !== null) { setCursor(next); say(next, isAlive(cells, next)); }
-            else if (event.key === ' ' || event.key === 'Enter') { toggle(cursor); say(cursor, !isAlive(cells, cursor)); }
+            if (next !== null) setCursor(next);
+            else if (event.key === ' ' || event.key === 'Enter') toggle(cursor);
             else return;
+            setKeyboard(true);
             event.preventDefault(); setFocused(true);
         }}
         onClick={event => {
@@ -201,7 +204,7 @@ function Life() {
         <section className="scene">
             <div className="intro"><span className="eyebrow">CONWAY’S GAME OF LIFE</span><h1>Game of Life</h1>
                 <p>32 × 32 grid · wrapping edges.<br/>B3/S23 rules computed in C++.</p></div>
-            <div className="world"><div className="halo"/><Board cells={cells} flat={flat} toggle={index => replace(toggleCell(state.current.cells, index), 'Custom')}/></div>
+            <div className="world"><div className="halo"/><Board cells={cells} flat={flat} playing={playing} toggle={index => replace(toggleCell(state.current.cells, index), 'Custom')}/></div>
             <Telemetry generation={generation} population={population}/>
             <div className="coordinates">B3 / S23 <span>CLICK A CELL TO TOGGLE IT</span> 32²</div>
         </section>

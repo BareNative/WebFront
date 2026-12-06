@@ -308,7 +308,7 @@ private:
     }
 
     template <typename R, typename... Parameters>
-    static void describe(detail::BridgeRegistration& registration) {
+    static void describe([[maybe_unused]] detail::BridgeRegistration& registration) {  // unused in a distribution build
         if constexpr (inspect::introspection) {
             registration.parameters = {inspect::typescriptType<Parameters>()...};
             registration.result     = inspect::typescriptType<R>();
@@ -324,7 +324,8 @@ private:
     template <typename R, typename... Parameters, typename Function, bool Caller>
     static void bind(detail::BridgeRegistration& registration, Function&& function, std::bool_constant<Caller>) {
         auto decoded        = detail::makeCppFunctionHandler<Policy, R, std::decay_t<Parameters>...>(std::forward<Function>(function));
-        registration.invoke = [decoded = std::move(decoded)](std::span<const std::byte> data, std::shared_ptr<const detail::BridgeTarget> caller) mutable {
+        registration.invoke = [decoded = std::move(decoded)](std::span<const std::byte>                                   data,
+                                                             [[maybe_unused]] std::shared_ptr<const detail::BridgeTarget> caller) mutable {
             // A failure may come from the callback or from encoding its value, which can leave a message partly encoded:
             // a failure is sent in a fresh one.
             try {

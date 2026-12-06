@@ -104,6 +104,121 @@ const bootstrapped = async (page, what) => {
         await delay(100);
     }
 };
+async function hotReplacement(context) {
+    const frame = context.preview;
+    const source = async name => (await fetch(`/fixtures/life-react/${name}`)).text();
+    const page = () => frame.contentDocument;
+    const view = () => frame.contentWindow;
+    const find = selector => page()?.querySelector(selector);
+    const text = selector => find(selector)?.textContent ?? '';
+    const slowly = {attempts: 1200, every: 50};
+    let output = '';
+    const shows = async (predicate, what) => eventually(predicate, () => `${what}\nwf dev wrote:\n${output}\nPage: ${page()?.body?.textContent?.slice(0, 500)}`, slowly);
+    const dev = async (entry, body) => {
+        output = '';
+        const stop = new AbortController();
+        const done = execute(['dev', entry], {...context, signal: stop.signal, write: chunk => { output += chunk; }}).then(() => null, error => error);
+        try { await body(); } finally { stop.abort(new Error('Interrupted')); await done; }
+    };
+    const count = pattern => output.match(new RegExp(pattern, 'g'))?.length ?? 0;
+    // Writes one file and waits for the loop to say what it did with it.
+    const edit = async (path, content, said) => {
+        const before = count(said);
+        await writeFile(path, content);
+        await shows(() => count(said) > before, `Editing ${path} must report ${said}`);
+    };
+
+    await execute(['init'], context);
+    await execute(['install', 'react@19.3.1', 'react-dom@19.3.1', '@webfront/react@0.2.0'], context);
+    const main = await source('main.tsx');
+    const component = "import './style.css';\n" + await source('Life.tsx');
+    const title = 'Game of Life · React + C++ island';
+    assert(component.includes(title), 'The component of Life React must carry the title the test edits');
+    await writeFile('ui/main.tsx', main);
+    await writeFile('ui/Life.tsx', component);
+    await writeFile('ui/style.css', 'h1 { color: rgb(1, 2, 3); }\n');
+    await dev('ui/main.tsx', async () => {
+        const status = () => text('[data-testid="react-status"]');
+        const step = () => find('[data-testid="cpp-step"]');
+        await shows(() => /Preview ready/.test(output) && step() && find('canvas')?.getAttribute('aria-disabled') === 'false', 'Life React must start');
+        for (let generation = 1; generation <= 3; ++generation) {
+            step().click();
+            await shows(() => status().startsWith(`Generation ${generation} `), `C++ must reach generation ${generation}`);
+        }
+        // A state of the component itself: the cell chosen with the keyboard.
+        find('canvas').dispatchEvent(new (view().KeyboardEvent)('keydown', {key: 'ArrowRight', bubbles: true}));
+        await shows(() => /column 2/.test(text('[role="status"]')), 'The keyboard must choose a cell');
+        const kept = {document: page(), window: view(), socket: view().webFront.socket, status: status(),
+            cell: text('[role="status"]'), id: await view().webFront.cppFunction('test.uiId')()};
+        const unchanged = async what => {
+            assert(page() === kept.document && view() === kept.window, `${what} must not reload the page`);
+            assert(status() === kept.status && text('[role="status"]') === kept.cell, `${what} must keep the state: ${status()} / ${text('[role="status"]')}`);
+            assert(view().webFront.socket === kept.socket && await view().webFront.cppFunction('test.uiId')() === kept.id,
+                `${what} must keep the connection`);
+        };
+
+        await edit('ui/Life.tsx', component.replace(title, 'Replaced in place'), 'Hot update: ui/Life.tsx');
+        await shows(() => text('h1') === 'Replaced in place', 'The component must render its new version');
+        await unchanged('A component edit');
+
+        const color = () => view().getComputedStyle(find('h1')).color;
+        await writeFile('ui/style.css', 'h1 { color: rgb(4, 5, 6); }\n');
+        await shows(() => color() === 'rgb(4, 5, 6)', 'The stylesheet must be replaced');
+        await unchanged('A stylesheet edit');
+
+        await writeFile('ui/Life.tsx', component.replace(title, 'Broken').replace('const [cursor', 'const = [cursor'));
+        await shows(() => find('#webfront-build-diagnostics')?.textContent.includes('Life.tsx'), 'A compile error must be shown over the page');
+        assert(text('h1') === 'Replaced in place', 'A compile error must keep the former interface');
+        await unchanged('A compile error');
+        await edit('ui/Life.tsx', component.replace(title, 'Recovered'), 'Hot update: ui/Life.tsx');
+        await shows(() => text('h1') === 'Recovered' && !find('#webfront-build-diagnostics'), 'The corrected component must replace the diagnostic');
+        await unchanged('The recovery');
+        // The replaced component still calls C++ and receives its store.
+        step().click();
+        await shows(() => status().startsWith('Generation 4 '), 'The replaced component must still receive the C++ store');
+
+        // The entry accepts no update: the page is reloaded.
+        await edit('ui/main.tsx', main + 'document.title = "reloaded";\n', 'Full reload: project:ui/main.tsx does not accept updates');
+        await shows(() => page() !== kept.document && page()?.title === 'reloaded' && step(), 'A change of the entry must reload the page');
+    });
+
+    // import.meta.hot without React: accept and dispose.
+    const counter = label => `export const label = '${label}';\n`
+        + `const root = document.getElementById('root')!;\n`
+        + `const former = (import.meta as any).hot?.data.runs ?? 0;\n`
+        + `root.textContent = label + ' ' + (former + 1);\n`
+        + `(import.meta as any).hot?.dispose((data: any) => { data.runs = former + 1; });\n`
+        + `(import.meta as any).hot?.accept();\n`;
+    await writeFile('plain/main.ts', "import './counter';\nimport {name} from './name';\nimport data from './data.json';\nimport icon from './icon.svg';\n"
+        + "document.title = name;\ndocument.body.dataset.linked = data.word + ' ' + /assets\\/icon-\\w+\\.svg$/.test(icon);\n");
+    await writeFile('plain/data.json', '{"word": "json"}\n');
+    await writeFile('plain/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
+    await writeFile('plain/counter.ts', counter('one'));
+    await writeFile('plain/name.ts', "export const name = 'first';\n");
+    await dev('plain/main.ts', async () => {
+        await shows(() => text('#root') === 'one 1', 'The plain entry must start');
+        assert(page().body.dataset.linked === 'json true', `JSON and assets must be linked: ${page().body.dataset.linked}`);
+        const shown = page();
+        await edit('plain/counter.ts', counter('two'), 'Hot update: plain/counter.ts');
+        await shows(() => text('#root') === 'two 2', 'An accepting module must run again with the data its former version left');
+        assert(page() === shown, 'An accepted update must not reload the page');
+        await edit('plain/name.ts', "export const name = 'second';\n", 'Full reload');
+        await shows(() => page() !== shown && page()?.title === 'second' && text('#root') === 'two 1', 'A module that does not accept must reload');
+    });
+
+    // What the registry cannot link keeps the ordinary bundle, and says why.
+    await writeFile('lazy/main.ts', "(import.meta as any).hot?.accept();\nvoid import('./later').then(later => { document.title = later.word; });\n");
+    await writeFile('lazy/later.ts', "export const word = 'later';\n");
+    await dev('lazy/main.ts', async () => {
+        await shows(() => page()?.title === 'later' && /No hot update: lazy\/main\.ts imports \.\/later dynamically/.test(output),
+            'A dynamic import must keep the ordinary bundle');
+    });
+
+    // Nothing of the hot replacement reaches a build.
+    await execute(['build', 'plain/main.ts'], context);
+    const built = new TextDecoder().decode(await readFile('.webfront/developer/build/app.js'));
+    assert(!/__wfHot|__webfront_hmr__|RefreshReg/.test(built), 'A build must not carry the hot replacement');
+}
 try {
     await webFront.ready;
     await bootstrapped(document, 'The bootstrap page');
@@ -161,6 +276,11 @@ try {
     };
     const context = {bridge: webFront, config, createFrame, preview: document.getElementById('preview'), signal: new AbortController().signal,
         write: text => console.log(text)};
+    // Hot replacement in wf dev (#763): a part of its own, on the environment built from the sources.
+    if (part === 'hot') {
+        await hotReplacement(context);
+        throw new Done('Hot replacement: Fast Refresh keeping state and connection, stylesheet, error and recovery, reload fallback and import.meta.hot passed');
+    }
     if (wants('app') && currentDistribution) assert(await execute(['create', 'pi'], context).then(() => false, error => /Unknown pinned starter/.test(error.message)),
         'The retired PI starter must not be offered');
     await execute(['create', 'life'], context);
@@ -388,6 +508,23 @@ try {
         await waitFor(() => button('population').textContent === '2', 'Plant a second cell with Enter');
         press('Enter');
         await waitFor(() => button('population').textContent === '1', 'Remove it with Enter');
+        // The announcement follows the board, whatever changes it.
+        const spoken = () => life.querySelector('.spoken').textContent;
+        press('Enter');
+        await waitFor(() => spoken() === 'Row 15, column 16: alive', 'The toggled cell must be said alive');
+        button('clear').click();
+        await waitFor(() => button('population').textContent === '0' && spoken() === 'Row 15, column 16: dead', `Clear must update what is said: ${spoken()}`);
+        button('pattern-glider').click();
+        await waitFor(() => spoken() === 'Row 15, column 16: alive', `A pattern must update what is said: ${spoken()}`);
+        button('pattern-blinker').click();
+        await waitFor(() => spoken() === 'Row 15, column 16: dead', `Another pattern must update what is said: ${spoken()}`);
+        button('step').click();
+        await waitFor(() => button('generation').textContent === '0001' && spoken() === 'Row 15, column 16: alive', `A step must update what is said: ${spoken()}`);
+        // While playing, the region says nothing rather than one announcement per generation.
+        button('play').click();
+        await waitFor(() => spoken() === '', 'Nothing is announced while playing');
+        button('play').click();
+        await waitFor(() => spoken() !== '', 'The state is said again once paused');
         button('clear').click();
         await waitFor(() => button('population').textContent === '0', 'Clear after the keyboard');
         // Paint across an octet boundary, then let C++ eliminate the two isolated cells.
@@ -936,6 +1073,13 @@ try {
         const adopted = await execute(['create', 'app', 'otherui'], context);
         assert(JSON.stringify((await readManifest()).test) === '{"specs":["otherui/accessibility.spec.mjs"]}' && /wf test runs otherui/.test(adopted),
             `wf create must declare the spec of a project without tests: ${adopted}`);
+        // The starter is in place once downloaded: a manifest that cannot take the declaration is a warning, not a failure.
+        const manifestText = new TextDecoder().decode(await readFile('webfront.project.json'));
+        await writeFile('webfront.project.json', '{');
+        const warned = await execute(['create', 'app', 'warnedui'], context).catch(error => `failed: ${error.message}`);
+        assert(/Created warnedui/.test(warned) && /Warning: /.test(warned) && /add "warnedui\/accessibility\.spec\.mjs" to "test\.specs"/.test(warned),
+            `wf create must only warn when it cannot declare the spec: ${warned}`);
+        await writeFile('webfront.project.json', manifestText);
         await specsOf(['appui/accessibility.spec.mjs']);
         const application = await tested();
         assert(application.report?.status === 'passed' && application.report.total === 2, `The app starter must have no violation: ${application.error?.message}`);
@@ -1016,6 +1160,8 @@ try {
             await until(() => inside()?.querySelector('table.registry tbody tr'), 'The panel must show its content');
             const within = inside().querySelector('button, input, select') ?? inside().body;
             within.focus();
+            within.dispatchEvent(new (inside().defaultView.KeyboardEvent)('keydown', {key: 'Escape', ctrlKey: true, bubbles: true, cancelable: true}));
+            assert(!floating().hidden, 'A modified Escape is not the inspector window\'s');
             within.dispatchEvent(new (inside().defaultView.KeyboardEvent)('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
             assert(floating().hidden && page.activeElement === toggle(), 'Escape in the inspector panel must close it and give the focus back');
             await webFront.cppFunction('test.watchLife')();
