@@ -19,6 +19,7 @@ these entries stays in the GitHub releases and the Git history.
 - A type that converts to `std::string_view` without being a string is no longer written as text by `info()`, `fail()` and `checkEqual` (it appears as `{?}` without a `Printer`): specialize `webfront::bdd::isString` (or `Printer`) for it (#739, `docs/BDD.md`).
 
 ### Added
+- A unit that only registers C++ functions or calls JavaScript can include the light `webfront/Bridge.hpp` and compiles in about a third of the time: pass it `webfront::bridgeFunctions(app)` or `webfront::bridgeUI(ui)` (#766, ADR-029).
 - Bundle npm packages that use `#` subpath imports (the `imports` of their `package.json`, naming their own files or a dependency), such as Svelte 5, once an environment with it is published (#767).
 - Start an interface without a UI library on a C++ state store with `wf create store`, once an environment with it is published (#767, `docs/STORE.md`).
 - `@webfront/store` adapters for Vue and Lit are run in the browser suite, and the Svelte store contract with `svelte/store` 5 in a `wf test` case, with a per-library support policy (#767, ADR-010).

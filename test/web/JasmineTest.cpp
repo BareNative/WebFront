@@ -25,6 +25,7 @@
 #include "../../examples/host-loop/HostLoopUI.hpp"
 #include "../../examples/life/react/LifeReact.hpp"
 #include "../driver/WfDriver.hpp"
+#include "../unit/BridgeLightPage.hpp"
 #include "../unit/BridgeStructsFixture.hpp"
 #include "../unit/FormsSettings.hpp"
 #include "RejectedWebSocketServer.hpp"
@@ -557,6 +558,9 @@ private:
     }
 
     void registerListCallbacks() {
+        auto lightFunctions = webfront::bridgeFunctions(*webFront);
+        if (!registerLightPage(lightFunctions))
+            throw std::logic_error("a function of the light unit was already registered");
         webFront->cppFunction("deepEcho", [](const vector<Nested<32>::type>& value) {
             return value;
         });

@@ -464,6 +464,20 @@ target_link_libraries(MyApp PRIVATE WebFront::WebFront)
 
 As a subproject, examples and tests are off by default and compiler settings do not leak into your targets. `WEBFRONT_BUILD_EXAMPLES=OFF` disables examples in a standalone build too.
 
+`WebFront.hpp` is slow to compile. A unit that only registers C++ functions or calls JavaScript can include the light `webfront/Bridge.hpp` instead, and receives `webfront::bridgeFunctions(app)` or `webfront::bridgeUI(ui)` from the unit that creates the application ([ADR-029](docs/adr/ADR-029-en-tete-leger-du-bridge.md), [measurements](docs/BUILD_TIME_STUDY.md)):
+
+```cpp
+#include <webfront/Bridge.hpp>
+
+void registerFunctions(webfront::BridgeFunctions& functions) {
+    functions.cppFunction("greet", [](webfront::BridgeUI browser, const std::string& name) {
+        browser.jsFunction("print")("hello " + name);
+    });
+}
+```
+
+Its callbacks answer at once: register senders, coroutines and streams on the application.
+
 An installed WebFront (`cmake --install`, the vcpkg overlay port or the Conan recipe) is used with `find_package(WebFront CONFIG REQUIRED)`. [Distributing an application](docs/DISTRIBUTION.md) covers it, installers (`webfront_package()`), the bill of materials and verified updates.
 
 <details>

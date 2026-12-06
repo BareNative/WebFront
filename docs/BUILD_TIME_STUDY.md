@@ -76,14 +76,40 @@ The rows overlap: they cannot be added.
 - **`<regex>`** was included by `HTTPServer.hpp` and used nowhere. The include is removed; the effect on `HelloWorld.cpp`
   is within the noise (32.9 s and 33.5 s).
 - **The development components** (inspectors, introspection) do not change the cost measurably in a minimal application.
-- **A lighter header** is not delivered. A second unit under 5 s would have to avoid `WebLink.hpp` (5.1 s for the front end
-  alone), which `UI`, `cppFunction` and `jsFunction` are templates over: it needs a type-erased boundary between an
-  application unit and the units that use it, a change of the public design rather than of the includes.
-- **`import webfront;`** (a module whose global module fragment includes `WebFront.hpp`) is not adopted: GCC 16.1 stops
-  with an internal compiler error (segmentation fault, `stdexec/__detail/__query.hpp`). Clang and MSVC were not tried; a
-  module is not worth offering until the three compilers of the CI build it.
+- **A lighter header** is delivered: `webfront/Bridge.hpp`, below.
+- **`import webfront;`** (a module whose global module fragment includes `WebFront.hpp`) is not adopted. Tried again with
+  the light header: GCC 16.1 still ends with an internal compiler error (`stdexec/__detail/__query.hpp`), and Clang 22
+  precompiles a module whose import then fails to compile in stdexec (`no matching function for call` from
+  `__detail/__storage.hpp`). MSVC was not tried.
 
-No MSVC figure was taken for this study: the target of 30 % less on `HelloWorld.cpp` with MSVC remains open.
+## The light header (#766, ADR-029)
+
+A unit that only registers C++ functions or calls JavaScript includes `webfront/Bridge.hpp` and takes a
+`webfront::BridgeFunctions` or a `webfront::BridgeUI`; the unit that includes `WebFront.hpp` makes them with
+`webfront::bridgeFunctions(app)` and `webfront::bridgeUI(ui)`.
+
+Same machine, GCC 16.1, medians of three runs, no compiler cache, while the machine had some other load (average 4 to 12
+on 24 threads).
+
+| What is compiled | `-O3 -DNDEBUG` | `-O0` | Peak memory (`-O3`) |
+| --- | --- | --- | --- |
+| A second unit that calls `ui.jsFunction`, with `WebFront.hpp` | 17.8 s | 11.8 s | 1.1 GB |
+| The same with `Bridge.hpp` | 2.3 s | 1.9 s | 0.33 GB |
+| `test/unit/BridgeLightPage.cpp`: eight functions, two JavaScript calls | 5.4 s | 3.2 s | 0.42 GB |
+| `Bridge.hpp` alone, `-fsyntax-only` | 1.8 s | | 0.29 GB |
+| `HelloWorld.cpp` before the change | 35.6 s | | 1.4 GB |
+| `HelloWorld.cpp` after the change | 32.8 s | | 1.4 GB |
+
+- The target of a secondary application unit under 5 s with GCC is met for a unit that calls JavaScript. A unit pays for
+  each signature it instantiates: eight registrations are at 5.4 s with optimisation.
+- **`HelloWorld.cpp` does not get cheaper**: the difference above is within the noise. It instantiates the application,
+  which `Bridge.hpp` does not touch. The target of 30 % less on `HelloWorld.cpp` is **not met**, and no MSVC figure was
+  taken (no MSVC on the machine that made these measurements).
+- Clang 22 `-ftime-trace` on `HelloWorld.cpp` (38 s): 17.5 s front end and 20.4 s back end. The largest instantiations,
+  which overlap, are `webfront::BasicWF` (12.5 s) and `webfront::http::Server` (8.5 s), then the senders of stdexec.
+  Reducing it means instantiating less of the server and the application, or compiling them once, which a header-only
+  core does not do (ADR-001).
+- `<regex>` is no longer included anywhere under `include/`: nothing is left to rewrite by hand.
 
 ## Run time
 
