@@ -73,6 +73,19 @@ inline UINT virtualKey(const Shortcut& shortcut) {
     return 0;
 }
 
+/// The modifiers the keyboard layout needs to type the character of a shortcut (Shift for plus on a US keyboard, AltGr
+/// elsewhere), as RegisterHotKey flags; none for a key that types no character.
+inline UINT layoutModifiers(const Shortcut& shortcut) {
+    const auto& key = shortcut.key;
+    if (key.size() != 1 && key != "plus")
+        return 0;
+    const auto scan = VkKeyScanW(key == "plus" ? L'+' : static_cast<wchar_t>(key[0]));
+    if (scan == -1)
+        return 0;
+    const auto shifts = (scan >> 8) & 0xFF;
+    return ((shifts & 1) ? MOD_SHIFT : 0u) | ((shifts & 2) ? MOD_CONTROL : 0u) | ((shifts & 4) ? MOD_ALT : 0u);
+}
+
 class WindowControlWin32 : public WindowControl {
     static constexpr UINT applicationBase = 1000;
     static constexpr UINT trayBase        = 2000;
@@ -266,7 +279,8 @@ class WindowControlWin32 : public WindowControl {
             const auto shortcut  = parseShortcut(shortcuts[index].shortcut);
             const auto key       = shortcut ? virtualKey(*shortcut) : 0u;
             const UINT modifiers = (shortcut && shortcut->alt ? MOD_ALT : 0u) | (shortcut && shortcut->control ? MOD_CONTROL : 0u)
-                                   | (shortcut && shortcut->shift ? MOD_SHIFT : 0u) | (shortcut && shortcut->meta ? MOD_WIN : 0u) | MOD_NOREPEAT;
+                                   | (shortcut && shortcut->shift ? MOD_SHIFT : 0u) | (shortcut && shortcut->meta ? MOD_WIN : 0u)
+                                   | (shortcut ? layoutModifiers(*shortcut) : 0u) | MOD_NOREPEAT;
             const int  id        = nextHotKey;
             nextHotKey           = nextHotKey == 0xBFFF ? hotKeyBase : nextHotKey + 1;
             if (!key || !RegisterHotKey(window, id, modifiers, key)) {

@@ -173,6 +173,16 @@ public:
             const bool shifted = x.keycodeToKeysym(shared->display, code, 0, 0) != sym && x.keycodeToKeysym(shared->display, code, 0, 1) == sym;
             next.push_back({code, modifierMask(shortcut) | (shifted ? 1u : 0u)});
         }
+        // Two shortcuts on one key would both run on each press: refused, as RegisterHotKey and Carbon refuse them.
+        for (std::size_t index = 0; index < next.size(); ++index)
+            for (std::size_t other = index + 1; other < next.size(); ++other)
+                if (next[index].code == next[other].code && next[index].modifiers == next[other].modifiers)
+                    return std::unexpected(WindowFailure::invalid);
+        // The presses already read are the former list's: they are dropped, not matched against the new one.
+        while (x.pending(shared->display) > 0) {
+            Xlib::Event ignored{};
+            x.nextEvent(shared->display, &ignored);
+        }
         ungrab(shared->grabs);
         if (!grab(next)) {
             ungrab(next);
