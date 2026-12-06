@@ -177,7 +177,8 @@ Every step awaits `webFront.cppFunction('life.step')(cells)`; no Life rules run 
 Only one generation request can be outstanding. Replacing a pattern or clearing the field stops
 animation and discards stale replies. Errors stop playback and appear in the interface.
 The board, the patterns and the simulation controls work with the keyboard: with the board focused,
-the arrow keys choose a cell and Space or Enter toggles it, and its position and state are announced.
+the arrow keys choose a cell and Space or Enter toggles it, and its position and state are announced,
+and again when the board changes it; nothing is announced while the simulation plays.
 No fonts, images, 3D library or additional UI framework are downloaded.
 
 ![The native Game of Life demo at generation 26](images/life-preview.jpg)

@@ -428,6 +428,21 @@ describe('Developer automation', () => {
             const edited = accessibilityTree(page).nodes;
             expect(JSON.stringify(edited)).not.toContain('secret');
             expect(edited.map(node => node.name)).toEqual(jasmine.arrayContaining(['Send', 'Draft', 'Note', 'Group', 'Label']));
+            // As accname has it: a hidden element that names another through aria-labelledby or <label> is read, with its
+            // hidden descendants; hidden parts of a shown one are not; what was typed never is.
+            const typedHidden = '<span contenteditable="true">typed-secret</span><textarea>typed-secret</textarea><input value="typed-secret">';
+            page.body.innerHTML = `<span id="a" hidden>Hidden <b hidden>attribute</b>${typedHidden}</span>` +
+                '<span id="b" style="display:none">No display</span><span id="c" style="visibility:hidden">Invisible</span>' +
+                '<div aria-hidden="true"><span id="d">Inside hidden</span></div><span id="e" aria-label="Its label" hidden>content</span>' +
+                `<div contenteditable="true" hidden><span id="f">typed-secret</span></div>` +
+                '<span id="g">Shown <i hidden>not</i><i style="display:none">not</i><i style="visibility:hidden">not</i><i aria-hidden="true">not</i></span>' +
+                ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(id => `<button aria-labelledby="${id}"></button>`).join('') +
+                '<label for="h" hidden>Hidden label</label><input id="h">' +
+                '<button>Save <span style="visibility:hidden">not</span></button>';
+            const named = accessibilityTree(page).nodes;
+            expect(named.filter(node => node.role === 'button' || node.role === 'textbox' && node.id === 'h').map(node => node.name))
+                .toEqual(['Hidden attribute', 'No display', 'Invisible', 'Inside hidden', 'Its label', '', 'Shown', 'Hidden label', 'Save']);
+            expect(JSON.stringify(named)).not.toContain('secret');
             // An editable control is still in the tree, with its role, name, id and focus: only its content is left out.
             page.body.innerHTML = '<div id="editor" contenteditable="true" role="textbox" aria-label="Message">typed-secret<button>typed-secret</button></div>' +
                 '<div id="bare" contenteditable="true">typed-secret</div>';
