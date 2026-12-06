@@ -808,8 +808,8 @@ the next poll; polling can miss a change that is reverted completely between rea
   `wf check`, since the environment provides none: `interface ImportMeta { readonly hot?: any }` in a `.d.ts` file.
 
 An update runs the changed modules again, then their importers up to the first that accepts or is a module of
-components. The page is reloaded instead, with `Full reload: <reason>` in the terminal, when a path reaches a module
-that accepts nothing, when a module of components starts exporting anything else, when a new version throws while it
+components. The page is reloaded instead, with `Full reload: <reason>` in the terminal, when a path reaches the entry or a module
+nothing imports without being accepted, when an import cycle reaches no module that accepts, when a module of components starts exporting anything else, when a new version throws while it
 runs or calls `invalidate()`, and when the imported packages, the lock, the entry or a copied asset changed. An error
 thrown later, while React renders, is React's: correct the source and the next update renders again.
 

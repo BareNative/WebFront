@@ -93,8 +93,10 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
     }
 
     return {
-        async build({files, metafile, sources, lock, packages, readProject}) {
-            if (!wantsHot(metafile, sources)) return {files};
+        // `graph()` gives the development build, whose files, metafile and sources a hot preview is made of.
+        async build({files: ordinary, metafile: shipped, sources: read, graph, lock, packages, readProject}) {
+            if (!wantsHot(shipped, read)) return {files: ordinary};
+            const {files, metafile, sources} = graph ? await graph() : {files: ordinary, metafile: shipped, sources: read};
             try {
                 const {entry, modules, targets} = moduleGraph(metafile);
                 const react = Object.keys(metafile.inputs).some(id => id.startsWith('npm:react-dom@'));
@@ -121,7 +123,7 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
                 return {files: new Map(files).set('app.js', encoder.encode(app)), hot: {base: `${entry}\n${base}`, modules: definitions}};
             } catch (error) {
                 if (!error.unsupported) throw error;
-                return {files, reason: error.message};
+                return {files: ordinary, reason: error.message};
             }
         },
     };

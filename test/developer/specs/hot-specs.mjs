@@ -3,6 +3,8 @@
 import {createHotRuntime} from '../../../js/developer/environment/hot-runtime.mjs';
 import {planUpdate, updateScript} from '../../../js/developer/environment/development.mjs';
 import {wantsHot, hotBuilder} from '../../../js/developer/environment/hot.mjs';
+import {bundleContext} from '../../../js/developer/environment/bundler.mjs';
+import {esbuild} from '../support.mjs';
 
 const encode = text => new TextEncoder().encode(text);
 
@@ -46,6 +48,63 @@ describe('The hot module registry', () => {
         expect(runs).toEqual({main: 1, view: 1, helper: 1});
     });
 
+    // Modules given with their imports, the first one the entry; each factory imports them all.
+    const graph = (modules, accepting = []) => {
+        const runtime = createHotRuntime(), runs = {};
+        const define = id => runtime.define(id, Object.fromEntries(modules[id].map(other => [other, other])), (module, exports, imports, hot) => {
+            runs[id] = (runs[id] ?? 0) + 1;
+            if (accepting.includes(id)) hot.accept();
+            modules[id].forEach(imports);
+        });
+        Object.keys(modules).forEach(define);
+        runtime.start(Object.keys(modules)[0]);
+        return {runtime, runs, define};
+    };
+
+    it('reloads for an import cycle that reaches no module accepting', () => {
+        for (const [modules, accepting, changed] of [
+            [{main: ['a'], a: ['main']}, [], 'a'],
+            [{main: ['a'], a: ['main']}, [], 'main'],
+            [{main: ['a'], a: ['b'], b: ['a']}, [], 'b'],
+            [{main: ['a', 'view'], a: ['main'], view: ['a']}, ['view'], 'a'],
+        ]) {
+            const {runtime, runs, define} = graph(modules, accepting), before = {...runs};
+            define(changed);
+            expect(runtime.update([changed], 1).applied).withContext(JSON.stringify(modules)).toBeFalse();
+            expect(runs).toEqual(before);
+        }
+    });
+
+    it('reloads for a cycle that an update detached, and replaces a cycle under a module accepting', () => {
+        const modules = {main: ['view'], view: ['a'], a: ['b'], b: ['a']};
+        const {runtime, runs, define} = graph(modules, ['view']);
+        define('b');
+        expect(runtime.update(['b'], 1).applied).toBeTrue();
+        expect(runs).toEqual({main: 1, view: 2, a: 2, b: 2});
+        modules.view = [];
+        define('view');
+        expect(runtime.update(['view'], 2).applied).toBeTrue();
+        define('b');
+        expect(runtime.update(['b'], 3).applied).toBeFalse();
+    });
+
+    it('disposes every affected module before any runs again', () => {
+        const runtime = createHotRuntime(), log = [];
+        const define = (id, other, accepts) => runtime.define(id, other ? {[other]: other} : {}, (module, exports, imports, hot) => {
+            log.push(`run ${id}`);
+            hot.dispose(() => log.push(`dispose ${id}`));
+            if (accepts) hot.accept();
+            if (other) imports(other);
+        });
+        define('main', 'view');
+        define('view', 'helper', true);
+        define('helper');
+        runtime.start('main');
+        log.length = 0;
+        expect(runtime.update(['helper'], 1).applied).toBeTrue();
+        expect(log).toEqual(['dispose helper', 'dispose view', 'run view', 'run helper']);
+    });
+
     it('asks for a reload when the new version fails or refuses', () => {
         const failing = application({accept: hot => hot.accept()});
         failing.runtime.define('helper', {}, () => { throw new Error('boom'); });
@@ -74,6 +133,7 @@ describe('The hot module registry', () => {
 });
 
 describe('The update channel of wf dev', () => {
+    beforeAll(esbuild, 120000);
     const build = (modules, {base = 'vendor', css = 'a', asset = 'x'} = {}) => Object.assign(new Map([
         ['app.js', encode(Object.values(modules).join(''))], ['app.css', encode(css)], ['assets/a.png', encode(asset)],
     ]), {hot: {base, modules}});
@@ -96,6 +156,29 @@ describe('The update channel of wf dev', () => {
         expect(planUpdate(before, new Map(before))).toBeNull();
         expect(planUpdate(before, build({'project:a': 'a1'}))).toBeNull();
     });
+
+    it('links what is imported only under import.meta.hot or in development', async () => {
+        const files = new Map(Object.entries({
+            'main.ts': "import {tool} from './tool'; import {check} from './check';\n"
+                + "if ((import.meta as any).hot) { document.title = tool; (import.meta as any).hot.accept(); }\n"
+                + "if (process.env.NODE_ENV !== 'production') document.title = check;\n",
+            'tool.ts': "export const tool = 'tool';\n", 'check.ts': "export const check = 'check';\n",
+        }).map(([path, text]) => [path, encode(text)]));
+        const compiler = await esbuild(), reads = [];
+        const context = await bundleContext(compiler, {entry: 'main.ts', lock: {format: 1, roots: {}, packages: {}},
+            hot: hotBuilder(compiler, {preamble: ''}), readProject: async path => {
+                if (!files.has(path)) throw new Error('missing');
+                reads.push(path);
+                return files.get(path);
+            }});
+        try {
+            const result = await context.rebuild();
+            expect(result.reason).toBeUndefined();
+            expect(Object.keys(result.hot.modules).sort()).toEqual(['project:check.ts', 'project:main.ts', 'project:tool.ts']);
+            expect(result.hot.modules['project:main.ts']).toContain('"./tool":"project:tool.ts"');
+            expect(reads.sort()).toEqual(['check.ts', 'main.ts', 'tool.ts']);
+        } finally { await context.dispose(); }
+    }, 60000);
 
     it('previews hot only with React or import.meta.hot, and says why it cannot', async () => {
         const inputs = {'project:main.ts': {imports: []}};

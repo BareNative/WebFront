@@ -9,6 +9,7 @@
 export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}) {
     const definitions = new Map(), cache = new Map(), vendors = new Map(), loadedVendors = new Map();
     const left = new Map();  // what dispose() kept for the next version of a module
+    let entry;
     let updating = null;  // the reason to reload that an invalidate() gave during an update
 
     function vendorValue(id) {
@@ -75,10 +76,18 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
             const record = cache.get(id);
             const components = componentExports(record.module.exports);
             if (record.accepted || components !== null) boundaries.set(id, {record, components});
-            else if (!record.importers.size) return {reason: `${id} does not accept updates`};
+            // The entry is also run by the page itself: whatever imports it back, nothing can run it again.
+            else if (id === entry || !record.importers.size) return {reason: `${id} does not accept updates`};
             else queue.push(...record.importers);
         }
-        return {affected, boundaries};
+        // Every affected module must be run again by a boundary: a cycle that reaches none would change nothing.
+        const reached = new Set(boundaries.keys());
+        for (let size = -1; size !== reached.size;) {
+            size = reached.size;
+            for (const id of affected) if ([...cache.get(id).importers].some(importer => reached.has(importer))) reached.add(id);
+        }
+        const lost = [...affected].find(id => !reached.has(id));
+        return lost === undefined ? {affected, boundaries} : {reason: `${lost} is in an import cycle that accepts no update`};
     }
 
     function apply(changed) {
@@ -110,7 +119,10 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
         define(id, deps, factory) { definitions.set(id, {deps, factory}); },
         /** Declares a package entry the project imports. */
         vendor(id, load) { vendors.set(id, load); },
-        start(entry) { load(entry); },
+        start(id) {
+            entry = id;
+            load(id);
+        },
         /** Applies the new definitions of `changed`; the result is also kept in `last`, with its revision. */
         update(changed, revision) {
             updating = {};
