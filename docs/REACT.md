@@ -78,17 +78,19 @@ simulation, released on disconnect. The original Life starter remains available.
 
 Build the `WebFrontLifeReact` CMake target. The application only creates an
 empty project directory when it is missing (without argument `./life-project`);
-it does not copy the example's sources. Use a new directory, so that no existing project is touched: `mkdir` fails if it exists and `cp -n` never overwrites a file. Copy `main.tsx` and
+it does not copy the example's sources. Use a new directory, so that no existing project is touched: `mkdir` fails if it exists and `cp -n` never overwrites a file. Copy `main.tsx`, `Life.tsx` and
 `webfront.project.json` from `examples/life/react/` into that directory first,
 then start the application:
 
 ```sh
 mkdir life-react-project
-cp -n examples/life/react/main.tsx examples/life/react/webfront.project.json life-react-project/
+cp -n examples/life/react/main.tsx examples/life/react/Life.tsx examples/life/react/webfront.project.json life-react-project/
 ./build/examples/WebFrontLifeReact life-react-project
 ```
 
-In its terminal, run `wf install`, then `wf preview`. The configured registry must
+In its terminal, run `wf install`, then `wf preview` (or `wf dev`: editing the rendering in
+`Life.tsx` then keeps the grid, the generation and the connection, see
+[hot replacement](DEVELOPER_ENVIRONMENT.md#hot-replacement); `main.tsx` only starts the page, so a change of it reloads). The configured registry must
 carry `@webfront/react@0.2.0` and its dependency `@webfront/store@0.1.0`; this change prepares the archive but does not publish
 to npm. The repository's test registry already carries the package. For a local
 evaluation, configure the driver with `--registry-dir <build>/test/web/self-build-project/build-registry`;

@@ -29,4 +29,7 @@ if(LIFE_REACT)
     get_filename_component(entry_directory "${PROJECT}/${life_react_entry}" DIRECTORY)
     file(MAKE_DIRECTORY "${entry_directory}")
     file(COPY_FILE "${LIFE_REACT}" "${PROJECT}/${life_react_entry}")
+    # The component the example's entry imports.
+    get_filename_component(life_react_source "${LIFE_REACT}" DIRECTORY)
+    file(COPY "${life_react_source}/Life.tsx" DESTINATION "${entry_directory}")
 endif()
