@@ -1273,7 +1273,22 @@ struct WindowHooks {
                 // drained, and what the window's closure autoreleased would keep its view, hence its page and its
                 // connection, until the next event of the application.
                 Object pool(send(type("NSAutoreleasePool"), "new"));
-                reapSecondaryWindows();
+                reapUnlessModal();
+            });
+    }
+    // A menu's tracking loop runs on this thread (its window could be one of those to destroy): the reap comes later.
+    static void reapUnlessModal() {
+        if (cocoawindow::modalDepth == 0) {
+            reapSecondaryWindows();
+            return;
+        }
+        dispatch_after_f(
+            dispatch_time(DISPATCH_TIME_NOW, 100 * 1000 * 1000),
+            dispatch_get_main_queue(),
+            nullptr,
+            +[](void*) {
+                Object pool(send(type("NSAutoreleasePool"), "new"));
+                reapUnlessModal();
             });
     }
     void cancelReap() { }  // nothing is pending that clear() must withdraw: a late reap() finds the registry empty

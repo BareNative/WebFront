@@ -27,6 +27,9 @@
 
 namespace webfront::frontend::detail::cocoawindow {
 
+/// How many menu tracking loops run on the main thread: a secondary window is not destroyed under one (its control is in use).
+inline int modalDepth = 0;
+
 template <typename Result = id, typename... Args>
 Result msg(id object, const char* selector, Args... args) {
     return reinterpret_cast<Result (*)(id, SEL, Args...)>(objc_msgSend)(object, sel_registerName(selector), args...);
@@ -493,7 +496,9 @@ protected:
         const auto            pump = CFRunLoopTimerCreate(nullptr, CFAbsoluteTimeGetCurrent() + 0.025, 0.025, 0, 0, onModalTimer, &pumpContext);
         if (pump)
             CFRunLoopAddTimer(CFRunLoopGetCurrent(), pump, kCFRunLoopCommonModes);
+        ++modalDepth;
         msg<BOOL>(nativeMenu.value, "popUpMenuPositioningItem:atLocation:inView:", static_cast<id>(nullptr), at, view);
+        --modalDepth;
         if (pump) {
             CFRunLoopTimerInvalidate(pump);
             CFRelease(pump);
