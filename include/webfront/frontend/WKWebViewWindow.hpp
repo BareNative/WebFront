@@ -108,9 +108,9 @@ class CocoaWindowControl : public WindowControl {
     Selected                   menuSelected, traySelected;
     std::optional<std::string> contextChoice;
     // The context menu being shown: its tracking loop still runs the main queue, so activate("context", id) chooses in it.
-    id shownContext = nullptr;
-    id                         statusItem = nullptr;
-    WindowPlacement            normal{};  // the geometry when neither zoomed, full screen nor miniaturized
+    id              shownContext = nullptr;
+    id              statusItem   = nullptr;
+    WindowPlacement normal{};  // the geometry when neither zoomed, full screen nor miniaturized
 
     static WindowStatus closed() {
         return std::unexpected(WindowFailure::closed);

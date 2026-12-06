@@ -107,14 +107,14 @@ class WindowControlWin32 : public WindowControl {
     // The modal loop of a menu dispatches timers but not the messages posted to wake the interface thread: while a menu is
     // open, a timer runs modalPump (the executor's queue) instead.
     static inline thread_local const std::function<void()>* activePump = nullptr;
-    static void CALLBACK onModalTimer(HWND, UINT, UINT_PTR, DWORD) {
+    static void CALLBACK                                    onModalTimer(HWND, UINT, UINT_PTR, DWORD) {
         if (activePump && *activePump)
             (*activePump)();
     }
     /// Runs menu with TrackPopupMenu, the interface thread's work still running.
     BOOL trackModal(HMENU menu, POINT at) {
-        const auto outer = std::exchange(activePump, &modalPump);
-        const auto timer = SetTimer(nullptr, 0, 25, onModalTimer);
+        const auto outer  = std::exchange(activePump, &modalPump);
+        const auto timer  = SetTimer(nullptr, 0, 25, onModalTimer);
         const auto chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
         if (timer)
             KillTimer(nullptr, timer);
@@ -554,17 +554,17 @@ protected:
         if (!alive())
             return closed();
         ShownContext shown;
-        const auto   popup = build(withInheritedState(menu), CreatePopupMenu(), contextBase, shown.ids, nullptr);
-        const auto               context = GetDC(window);
-        const int                dpi     = context ? GetDeviceCaps(context, LOGPIXELSX) : 96;
+        const auto   popup   = build(withInheritedState(menu), CreatePopupMenu(), contextBase, shown.ids, nullptr);
+        const auto   context = GetDC(window);
+        const int    dpi     = context ? GetDeviceCaps(context, LOGPIXELSX) : 96;
         if (context)
             ReleaseDC(window, context);
         POINT at{MulDiv(x, dpi, 96), MulDiv(y, dpi, 96)};
         ClientToScreen(window, &at);
         SetForegroundWindow(window);
         // A menu shown from inside another one's loop replaces it as the one activate() chooses in, until it closes.
-        shown.menu       = popup;
-        const auto outer = std::exchange(shownContext, &shown);
+        shown.menu        = popup;
+        const auto outer  = std::exchange(shownContext, &shown);
         const auto chosen = trackModal(popup, at);
         shownContext      = outer;
         DestroyMenu(popup);
