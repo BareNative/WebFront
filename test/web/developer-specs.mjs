@@ -209,12 +209,24 @@ async function hotReplacement(context) {
         await shows(() => page() !== shown && page()?.title === 'second' && text('#root') === 'two 1', 'A module that does not accept must reload');
     });
 
-    // What the registry cannot link keeps the ordinary bundle, and says why.
+    // A literal dynamic import is linked by the registry: the module it loads is replaced in place.
     await writeFile('lazy/main.ts', "(import.meta as any).hot?.accept();\nvoid import('./later').then(later => { document.title = later.word; });\n");
     await writeFile('lazy/later.ts', "export const word = 'later';\n");
     await dev('lazy/main.ts', async () => {
-        await shows(() => page()?.title === 'later' && /No hot update: lazy\/main\.ts imports \.\/later dynamically/.test(output),
-            'A dynamic import must keep the ordinary bundle');
+        await shows(() => page()?.title === 'later', 'A dynamic import must load its module');
+        assert(!/No hot update/.test(output), `A literal dynamic import must be previewed hot:\n${output}`);
+        const shown = page();
+        await edit('lazy/later.ts', "export const word = 'edited';\n", 'Hot update: lazy/later.ts');
+        await shows(() => page()?.title === 'edited', 'The module loaded by import() must be replaced');
+        assert(page() === shown, 'Replacing a module loaded by import() must not reload the page');
+    });
+
+    // What the registry cannot link keeps the ordinary bundle, and says why.
+    await writeFile('computed/main.ts', "(import.meta as any).hot?.accept();\nconst name = './later';\nvoid import(name).then(later => { document.title = later.word; }, () => { document.title = 'not loaded'; });\n");
+    await writeFile('computed/later.js', "export const word = 'computed';\n");
+    await dev('computed/main.ts', async () => {
+        await shows(() => /No hot update: computed\/main\.ts imports a computed specifier dynamically/.test(output),
+            'An import of a computed specifier must keep the ordinary bundle');
     });
 
     // Nothing of the hot replacement reaches a build.

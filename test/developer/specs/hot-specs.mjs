@@ -279,11 +279,54 @@ describe('The update channel of wf dev', () => {
         expect(wantsHot({inputs}, sources('import.meta.hot?.accept();'))).toBeTrue();
         expect(wantsHot({inputs}, sources('(import.meta as any).hot?.accept();'))).toBeTrue();
         expect(wantsHot({inputs: {'npm:react-dom@19.3.1/index.js': {}}}, new Map())).toBeTrue();
-        const metafile = {inputs: {'project:main.ts': {imports: [{path: 'project:later.ts', original: './later', kind: 'dynamic-import'}]}},
+        const metafile = {inputs: {'project:main.ts': {imports: [{path: 'https://example.com/x.js', external: true}]}},
             outputs: {'output/app.js': {entryPoint: 'project:main.ts', inputs: {}}}};
         const files = new Map([['app.js', encode('bundle')]]);
         const result = await hotBuilder({}, {preamble: ''}).build({files, metafile, sources: sources('import.meta.hot'), lock: {packages: {}}});
-        expect(result.reason).toBe('main.ts imports ./later dynamically');
+        expect(result.reason).toBe('main.ts imports https://example.com/x.js, which a hot preview cannot link');
         expect(result.files).toBe(files);
     });
+
+    // The project's files as a hot preview: its result, and what running its app.js in a registry gave.
+    const preview = async (sources, entry = 'main.ts') => {
+        const files = new Map(Object.entries(sources).map(([path, text]) => [path, encode(text)]));
+        const compiler = await esbuild();
+        const context = await bundleContext(compiler, {entry, lock: {format: 1, roots: {}, packages: {}},
+            hot: hotBuilder(compiler, {preamble: ''}), readProject: async path => {
+                if (!files.has(path)) throw new Error('missing');
+                return files.get(path);
+            }});
+        try {
+            const result = await context.rebuild();
+            if (result.reason !== undefined) return {result};
+            const runtime = createHotRuntime();
+            new Function('__webfront_hmr__', new TextDecoder().decode(result.files.get('app.js')))(runtime);
+            return {result, runtime};
+        } finally { await context.dispose(); }
+    };
+
+    it('links a literal dynamic import and replaces the module it loads', async () => {
+        const {result, runtime} = await preview({
+            'main.ts': "(import.meta as any).hot?.accept();\n"
+                + "(globalThis as any).hotLater = import('./later').then(later => later.word);\n",
+            'later.ts': "export const word = 'later';\n",
+        });
+        try {
+            expect(result.reason).toBeUndefined();
+            expect(result.hot.modules['project:main.ts']).toContain('"./later":"project:later.ts"');
+            expect(await globalThis.hotLater).toBe('later');
+            // The module loaded by import() is replaced, and its importer, which accepts, imports it again.
+            runtime.define('project:later.ts', {}, (module, exports) => { exports.word = 'edited'; });
+            expect(runtime.update(['project:later.ts'], 1).applied).toBeTrue();
+            expect(await globalThis.hotLater).toBe('edited');
+        } finally { delete globalThis.hotLater; }
+    }, 60000);
+
+    it('keeps the ordinary bundle for an import of a computed specifier, and says why', async () => {
+        const {result} = await preview({
+            'main.ts': "(import.meta as any).hot?.accept();\nconst name = './later';\nvoid import(name);\n",
+            'later.ts': "export const word = 'later';\n",
+        });
+        expect(result.reason).toBe('main.ts imports a computed specifier dynamically');
+    }, 60000);
 });

@@ -69,8 +69,11 @@ trajectoire de retrait de l'ADR-016.
 - **React Fast Refresh.** `react-refresh` et la transformation Babel (`@babel/standalone`) sont verrouillés dans le
   lock de l'environnement, servis par lui, la transformation n'étant téléchargée que pour un projet React.
   `build`, `preview`, `test` et `embed` ne les incluent pas et définissent `import.meta.hot` comme `undefined`.
-- **Limites.** Aperçu en mode développement, modules du projet non minifiés ; pas d'`import()` littéral d'un module
-  groupé ni d'`await` de premier niveau (bundle ordinaire dans ce cas) ; pas d'`accept` des dépendances ni de liaisons
+- **Imports dynamiques.** Un `import()` littéral est une dépendance du registre comme un import statique : esbuild
+  le transforme en `Promise.resolve().then(() => require(...))` et le module chargé se remplace comme les autres
+  (environnement 1.3.3).
+- **Limites.** Aperçu en mode développement, modules du projet non minifiés ; pas d'`import()` d'un spécificateur
+  calculé ni d'`await` de premier niveau (bundle ordinaire dans ce cas) ; pas d'`accept` des dépendances ni de liaisons
   ES vivantes vers les anciens importateurs. Ce n'est pas la sémantique d'un build : `wf preview` reste la référence.
 - **Alternatives écartées.** Une transformation Refresh écrite à la main ou par expressions régulières (signatures des
   hooks incertaines) ; un serveur de modules ES natifs (une requête par module et une seconde résolution des paquets) ;

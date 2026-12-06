@@ -7,6 +7,8 @@ const decoder = new TextDecoder(), encoder = new TextEncoder();
 const scripts = /\.(tsx?|jsx?|mjs|cjs|json)$/;
 const loaderOf = path => ({mjs: 'js', cjs: 'js'})[path.split('.').pop()] ?? path.split('.').pop();
 const unsupported = reason => Object.assign(new Error(reason), {unsupported: true});
+// What esbuild writes for an import() whose specifier is not a string literal, once dynamic imports are not supported.
+const computedImport = /Promise\.resolve\(\)\.then\(\(\) => (?:__toESM\()?require\((?!"(?:[^"\\\n]|\\.)*"\))/;
 
 /** The paths of the packages the project imports, as one script that declares each of them lazily. */
 async function vendorScript(esbuild, {targets, lock, packages, readProject}) {
@@ -47,9 +49,9 @@ function moduleGraph(metafile) {
         const deps = {};
         modules.set(id, deps);
         if (!scripts.test(id)) continue;
-        for (const {path, original, external, kind} of metafile.inputs[id].imports) {
+        for (const {path, original, external} of metafile.inputs[id].imports) {
             if (external || original === undefined) throw unsupported(`${id.slice(8)} imports ${path}, which a hot preview cannot link`);
-            if (kind === 'dynamic-import') throw unsupported(`${id.slice(8)} imports ${original} dynamically`);
+            // A literal import() is a dependency like the others: its factory runs when the promise does (see factory()).
             if (path.startsWith('empty:') || path.endsWith('.css')) deps[original] = null;
             else {
                 deps[original] = path;
@@ -92,13 +94,18 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
         let code = source;
         // A source Babel refuses is compiled as written: it is then not a refresh boundary, and the page reloads.
         try { code = register?.(source, path) ?? source; } catch { code = source; }
+        let compiled;
         try {
-            return (await esbuild.transform(code, {loader: loaderOf(path), format: 'cjs', platform: 'browser', target: 'es2020',
-                jsx: 'automatic', sourcefile: path, legalComments: 'inline',
+            // import() becomes Promise.resolve().then(() => require(...)): the registry links it as the bundle does.
+            compiled = (await esbuild.transform(code, {loader: loaderOf(path), format: 'cjs', platform: 'browser', target: 'es2020',
+                supported: {'dynamic-import': false}, jsx: 'automatic', sourcefile: path, legalComments: 'inline',
                 define: {'process.env.NODE_ENV': '"development"', 'import.meta.hot': '__wfHot', 'import.meta.url': '__wfUrl'}})).code;
         } catch (error) {
             throw unsupported(`${path}: ${error.errors?.[0]?.text ?? error.message}`);
         }
+        // An import() of a computed specifier names no module of the build: the bundle keeps it for the browser to load.
+        if (computedImport.test(compiled)) throw unsupported(`${path} imports a computed specifier dynamically`);
+        return compiled;
     }
 
     return {

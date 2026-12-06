@@ -158,9 +158,9 @@ application: `ui/main.ts` calls one C++ callback, `app.greet`, and each of its e
 `AGENTS.md` that states the model and how an agent runs `wf` (the text of `js/developer/starters/agent-guide.md`).
 
 An import of a locked package that starts with `#` is resolved through the `imports` map of its own `package.json`, to a file of that package or to one of its dependencies
-(sources of environment 1.3.2); the project's own `#` specifiers are not resolved.
+(environment 1.3.2 and later); the project's own `#` specifiers are not resolved.
 
-`store` (sources of environment 1.3.2, not yet published) renders a C++ [state store](STORE.md) without a UI library and
+`store` (environment 1.3.2 and later) renders a C++ [state store](STORE.md) without a UI library and
 without dependency: `ui/main.ts` carries in a comment the C++ that feeds it, and `webfront-store.mjs` with
 `webfront-store.d.mts` are copies of `@webfront/store`, written into the starter by the environment build.
 
@@ -815,16 +815,18 @@ runs or calls `invalidate()`, and when the imported packages, the lock, the entr
 thrown later, while React renders, is React's: correct the source and the next update renders again.
 
 A project with neither `react-dom` nor `import.meta.hot` is previewed as `wf build` bundles it and reloads on every
-change other than the stylesheet. So is a project that the module registry cannot link (an `import()` of one of its own
-modules, or of a package, by a literal name; a top-level `await`): the terminal says `No hot update: <reason>`.
+change other than the stylesheet. So is a project that the module registry cannot link (an `import()` of a computed
+specifier, an import the build leaves external, a top-level `await`): the terminal says `No hot update: <reason>`. An
+`import()` of one of its own modules or of a package by a literal name is linked like a static import (environment
+1.3.3): the module it loads is replaced like the others, and its importers are run again up to one that accepts.
 
 A hot preview differs from a build: project modules are not minified or tree-shaken, packages and
 `process.env.NODE_ENV` are those of development, and modules run through a registry, not as one ES module. Check
 behaviour that depends on it with `wf preview`. Nothing of this reaches `wf build`, `wf preview`, `wf test` or
 `wf embed`, where `import.meta.hot` is `undefined`.
 
-Hot replacement is in the sources of environment 1.3.2, which is not published: the released environment reloads the
-page on every change.
+Hot replacement is in environment 1.3.2 and later; an earlier environment reloads the page on every change. It is
+exercised by the browser suite under WebView2, WKWebView, WebKitGTK and CEF (`DeveloperBrowserIntegration-hot`).
 
 Only a successful build and publication update the preview; a reload replaces its session history entry. A build
 error leaves its last successful files and running document intact. Diagnostics (`file:line:column`, with
@@ -1103,8 +1105,8 @@ checks the pinned header against the published archive. The headers of the core'
 `@webfront/developer-environment`, `@webfront/app-starter`, `@webfront/life-starter` and `@webfront/store-starter`. They are distributed as static
 GitHub Pages downloads; no npm publication or scope ownership is required.
 
-The version in `distribution.json` is the version built from the current sources (currently 1.0.3, not yet published).
-It can be ahead of `DeveloperReleaseData.hpp`, which pins the published 1.0.2 environment used by applications. The
+The version in `distribution.json` is the version built from the current sources. It can be ahead of
+`DeveloperReleaseData.hpp`, which pins the published environment used by applications. The
 compatibility table above records that published pin, not the next source build. The default branch receives a new
 pin only after the new distribution is published and its files are verified. Before the tag, the release branch carries
 the regenerated header, and `wf run build <directory> --refresh-bootstrap` rewrites it locally.
