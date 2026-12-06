@@ -27,7 +27,8 @@ these entries stays in the GitHub releases and the Git history.
 - Build an installer of your application with `webfront_package()`: Debian package with the WebKitGTK profile, macOS disk image or NSIS installer that detects the WebView2 runtime (#762, ADR-028, `docs/DISTRIBUTION.md`).
 - Replace an executable with a signed one, with rollback, using the optional `webfront/components/update/Updater.hpp` (#762, ADR-028, `docs/DISTRIBUTION.md`).
 - Write the SPDX bill of materials of your application with `webfront_write_sbom()`, with declared licenses, web engines and system libraries (#762, ADR-028, `docs/DISTRIBUTION.md`).
-- First measurements of image streams to the page: raw frames, JPEG and WebCodecs availability under CEF and WebKitGTK (#769, `docs/IMAGE_STREAMS.md`).
+- Show images of the host in the page with the `examples/image-stream/` example: JPEG frames skipped when the page lags, typed-array pixels as fallback (#769, `docs/IMAGE_STREAMS.md`).
+- Compare the ways to send images to the page with the manual `image_stream_report` target: bridge, streamed route, shared memory prototype, WebCodecs and host encoders (#769, `docs/IMAGE_STREAMS.md`).
 - Open an embedded window maximized, full screen, without a frame or with a minimum size (`WindowOptions`), on WebKitGTK and CEF (#764, `docs/FRONTENDS.md`).
 - `wf dev` applies a change of the stylesheet alone without reloading the page, once an environment with it is published (#763, ADR-014).
 - Check your pages for accessibility in `wf test` with axe-core: a guide says how, and the forms generated from C++ and the fallback page are checked in CI (#768, `docs/ACCESSIBILITY.md`).
