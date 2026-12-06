@@ -1378,18 +1378,28 @@ int checkAccessibilityTree() {
         App                      app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
         std::atomic<bool>        ready = false, done = false;
         std::vector<std::string> tree, missing;
-        app.cppFunction("windowReport", [&](std::string) { ready = true; });
+        app.cppFunction("windowReport", [&](std::string) {
+            ready = true;
+        });
         lifecycleStage = LifecycleStage::startingInstrumented;
         // Each line read must be in the tree: the engine builds it on the first request of a client, so it is read again
         // until it is complete or ten seconds have passed.
-        const std::vector<std::string> expected = {"document Accessibility probe", "text Probe heading (heading 1)", "edit Your name",
-                                                   "button Start", "button Close the dialog", "button ", "check box Wrap [on]",
-                                                   "image Board", "button Added later", "status bar  [polite]", "text Generation 3"};
-        std::thread reader([&] {
+        const std::vector<std::string> expected = {"document Accessibility probe",
+                                                   "text Probe heading (heading 1)",
+                                                   "edit Your name",
+                                                   "button Start",
+                                                   "button Close the dialog",
+                                                   "button ",
+                                                   "check box Wrap [on]",
+                                                   "image Board",
+                                                   "button Added later",
+                                                   "status bar  [polite]",
+                                                   "text Generation 3"};
+        std::thread                    reader([&] {
             while (!ready && !done)
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             for (auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10); !done;) {
-                tree    = webfront::testing::uia::tree(webfront::testing::uia::processWindow());
+                tree = webfront::testing::uia::tree(webfront::testing::uia::processWindow());
                 missing.clear();
                 for (const auto& line : expected)
                     if (std::ranges::find(tree, line) == tree.end())

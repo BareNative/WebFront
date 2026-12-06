@@ -29,8 +29,8 @@ inline HWND processWindow() {
     } search{GetCurrentProcessId(), nullptr};
     EnumWindows(
         [](HWND window, LPARAM data) -> BOOL {
-            auto& state  = *reinterpret_cast<Search*>(data);
-            DWORD owner  = 0;
+            auto& state = *reinterpret_cast<Search*>(data);
+            DWORD owner = 0;
             GetWindowThreadProcessId(window, &owner);
             if (owner != state.process || !IsWindowVisible(window) || GetWindow(window, GW_OWNER))
                 return TRUE;
@@ -98,12 +98,12 @@ inline std::vector<std::string> tree(HWND window) {
     if (FAILED(initialized))
         return lines;
     {
-        IUIAutomation*            automation = nullptr;
-        IUIAutomationElement*     root       = nullptr;
-        IUIAutomationCondition*   all        = nullptr;
-        IUIAutomationCacheRequest* cache     = nullptr;
-        IUIAutomationElementArray* found     = nullptr;
-        const auto                 release   = [](auto*& pointer) {
+        IUIAutomation*             automation = nullptr;
+        IUIAutomationElement*      root       = nullptr;
+        IUIAutomationCondition*    all        = nullptr;
+        IUIAutomationCacheRequest* cache      = nullptr;
+        IUIAutomationElementArray* found      = nullptr;
+        const auto                 release    = [](auto*& pointer) {
             if (pointer)
                 pointer->Release();
             pointer = nullptr;
@@ -111,8 +111,8 @@ inline std::vector<std::string> tree(HWND window) {
         if (SUCCEEDED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), reinterpret_cast<void**>(&automation)))
             && SUCCEEDED(automation->ElementFromHandle(window, &root)) && SUCCEEDED(automation->CreateTrueCondition(&all))
             && SUCCEEDED(automation->CreateCacheRequest(&cache))) {
-            for (const auto property : {UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_ToggleToggleStatePropertyId, UIA_LiveSettingPropertyId,
-                                        UIA_HeadingLevelPropertyId})
+            for (const auto property :
+                 {UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_ToggleToggleStatePropertyId, UIA_LiveSettingPropertyId, UIA_HeadingLevelPropertyId})
                 cache->AddProperty(property);
             cache->AddPattern(UIA_TogglePatternId);
             if (SUCCEEDED(root->FindAllBuildCache(TreeScope_Descendants, all, cache, &found)) && found) {
