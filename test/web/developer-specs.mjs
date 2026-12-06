@@ -388,6 +388,23 @@ try {
         await waitFor(() => button('population').textContent === '2', 'Plant a second cell with Enter');
         press('Enter');
         await waitFor(() => button('population').textContent === '1', 'Remove it with Enter');
+        // The announcement follows the board, whatever changes it.
+        const spoken = () => life.querySelector('.spoken').textContent;
+        press('Enter');
+        await waitFor(() => spoken() === 'Row 15, column 16: alive', 'The toggled cell must be said alive');
+        button('clear').click();
+        await waitFor(() => button('population').textContent === '0' && spoken() === 'Row 15, column 16: dead', `Clear must update what is said: ${spoken()}`);
+        button('pattern-glider').click();
+        await waitFor(() => spoken() === 'Row 15, column 16: alive', `A pattern must update what is said: ${spoken()}`);
+        button('pattern-blinker').click();
+        await waitFor(() => spoken() === 'Row 15, column 16: dead', `Another pattern must update what is said: ${spoken()}`);
+        button('step').click();
+        await waitFor(() => button('generation').textContent === '0001' && spoken() === 'Row 15, column 16: alive', `A step must update what is said: ${spoken()}`);
+        // While playing, the region says nothing rather than one announcement per generation.
+        button('play').click();
+        await waitFor(() => spoken() === '', 'Nothing is announced while playing');
+        button('play').click();
+        await waitFor(() => spoken() !== '', 'The state is said again once paused');
         button('clear').click();
         await waitFor(() => button('population').textContent === '0', 'Clear after the keyboard');
         // Paint across an octet boundary, then let C++ eliminate the two isolated cells.
