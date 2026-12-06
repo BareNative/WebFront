@@ -58,7 +58,7 @@ const Scenario globalShortcuts{"global shortcuts every toolkit can register", {"
                                        {.id = "a", .shortcut = "K"}
                                    }));
                                    check(!validGlobalShortcuts({
-                                       {.id = "a", .shortcut = "Ctrl+K"},
+                                       {.id = "a",    .shortcut = "Ctrl+K"},
                                        {.id = "b", .shortcut = "control+k"}
                                    }));
                                    // The page's selection reaches the handler through activate(global), as the key would.
