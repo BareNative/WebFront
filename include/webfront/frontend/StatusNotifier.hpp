@@ -51,9 +51,13 @@ struct Gio {
     Function symbol(const char* name) const {
         return library ? reinterpret_cast<Function>(dlsym(library, name)) : nullptr;
     }
-    Object (*busGet)(int, Object, Error**)         = symbol<decltype(busGet)>("g_bus_get_sync");
-    Object (*nodeInfo)(const char*, Error**)       = symbol<decltype(nodeInfo)>("g_dbus_node_info_new_for_xml");
-    Object (*lookupInterface)(Object, const char*) = symbol<decltype(lookupInterface)>("g_dbus_node_info_lookup_interface");
+    char* (*busAddress)(int, Object, Error**)                           = symbol<decltype(busAddress)>("g_dbus_address_get_for_bus_sync");
+    Object (*connectAddress)(const char*, int, Object, Object, Error**) = symbol<decltype(connectAddress)>("g_dbus_connection_new_for_address_sync");
+    int (*closeSync)(Object, Object, Error**)                           = symbol<decltype(closeSync)>("g_dbus_connection_close_sync");
+    void (*objectUnref)(Object)                                         = symbol<decltype(objectUnref)>("g_object_unref");
+    void (*free)(void*)                                                 = symbol<decltype(free)>("g_free");
+    Object (*nodeInfo)(const char*, Error**)                            = symbol<decltype(nodeInfo)>("g_dbus_node_info_new_for_xml");
+    Object (*lookupInterface)(Object, const char*)                      = symbol<decltype(lookupInterface)>("g_dbus_node_info_lookup_interface");
     unsigned (*registerObject)(Object, const char*, Object, const VTable*, void*, void (*)(void*), Error**) =
         symbol<decltype(registerObject)>("g_dbus_connection_register_object");
     int (*unregisterObject)(Object, unsigned) = symbol<decltype(unregisterObject)>("g_dbus_connection_unregister_object");
@@ -78,9 +82,9 @@ struct Gio {
     void (*errorFree)(Error*)                             = symbol<decltype(errorFree)>("g_error_free");
 
     [[nodiscard]] bool loaded() const {
-        return busGet && nodeInfo && lookupInterface && registerObject && unregisterObject && callSync && emitSignal && returnValue && returnError && variant
-               && variantString && variantBoolean && variantInt && variantVariant && variantGet && variantUnref && builderNew && builderAddValue && builderEnd
-               && builderUnref && uniqueName && errorFree;
+        return busAddress && connectAddress && closeSync && objectUnref && free && nodeInfo && lookupInterface && registerObject && unregisterObject && callSync
+               && emitSignal && returnValue && returnError && variant && variantString && variantBoolean && variantInt && variantVariant && variantGet
+               && variantUnref && builderNew && builderAddValue && builderEnd && builderUnref && uniqueName && errorFree;
     }
     static Gio& instance() {
         static Gio api;
@@ -131,8 +135,8 @@ inline constexpr const char* interfaces = R"xml(<node>
 </node>)xml";
 
 /**
- * One icon in the notification area, its menu served with com.canonical.dbusmenu. The item owns a name of its own on the
- * session bus, so that releasing the name removes it from the area. `chosen(index)` receives the position of the chosen item
+ * One icon in the notification area, its menu served with com.canonical.dbusmenu. The item has a connection of its own to the
+ * session bus, whose closing removes it from the area. `chosen(index)` receives the position of the chosen item
  * among the leaves of the menu (menuLeaves()), on the thread of the default GLib main context.
  */
 class StatusNotifierItem {
@@ -193,7 +197,7 @@ public:
         return {};
     }
 
-    /// Takes the icon away: the item's name is released, which tells the area.
+    /// Takes the icon away: the item's own connection to the bus is closed, so its name vanishes and the area forgets it.
     void remove() noexcept {
         auto& g = Gio::instance();
         if (!connection)
@@ -201,23 +205,10 @@ public:
         for (const auto id : objects)
             g.unregisterObject(connection, id);
         objects.clear();
-        if (!name.empty()) {
-            if (const auto released = g.callSync(connection,
-                                                 "org.freedesktop.DBus",
-                                                 "/org/freedesktop/DBus",
-                                                 "org.freedesktop.DBus",
-                                                 "ReleaseName",
-                                                 g.variant("(s)", name.c_str()),
-                                                 nullptr,
-                                                 0,
-                                                 1000,
-                                                 nullptr,
-                                                 nullptr))
-                g.variantUnref(released);
-            name.clear();
-        }
-        connection = nullptr;  // the shared session bus, never closed
-        shown      = false;
+        g.closeSync(connection, nullptr, nullptr);
+        g.objectUnref(std::exchange(connection, nullptr));
+        name.clear();
+        shown = false;
     }
 
     /// The bus name of the item while it is shown (tests).
@@ -237,10 +228,14 @@ private:
     std::uint32_t         revision = 0;
     bool                  shown    = false;
 
+    /// A connection of its own to the session bus: each item has its own name, under the object paths the hosts expect.
     bool connect() {
-        auto&       g     = Gio::instance();
-        Gio::Error* error = nullptr;
-        connection        = g.busGet(2 /*G_BUS_TYPE_SESSION*/, nullptr, &error);
+        auto&       g       = Gio::instance();
+        Gio::Error* error   = nullptr;
+        char*       address = g.busAddress(2 /*G_BUS_TYPE_SESSION*/, nullptr, &error);
+        if (address)
+            connection = g.connectAddress(address, 1 | 8 /*AUTHENTICATION_CLIENT | MESSAGE_BUS_CONNECTION*/, nullptr, nullptr, &error);
+        g.free(address);
         if (!connection) {
             if (error)
                 g.errorFree(error);
@@ -249,26 +244,9 @@ private:
         static Gio::Object       info = g.nodeInfo(interfaces, nullptr);  // kept for the life of the process
         static const Gio::VTable item{onItemCall, onItemProperty, nullptr, {}};
         static const Gio::VTable dbusmenu{onMenuCall, onMenuProperty, nullptr, {}};
-        static unsigned          counter = 0;
-        name                             = "org.kde.StatusNotifierItem-" + std::to_string(::getpid()) + "-" + std::to_string(++counter);
-        const auto    requested          = g.callSync(connection,
-                                                      "org.freedesktop.DBus",
-                                                      "/org/freedesktop/DBus",
-                                                      "org.freedesktop.DBus",
-                                                      "RequestName",
-                                                      g.variant("(su)", name.c_str(), 4u /*DO_NOT_QUEUE*/),
-                                                      "(u)",
-                                                      0,
-                                                      1000,
-                                                      nullptr,
-                                                      nullptr);
-        std::uint32_t reply              = 0;
-        if (requested) {
-            g.variantGet(requested, "(u)", &reply);
-            g.variantUnref(requested);
-        }
-        if (!info || reply != 1 /*PRIMARY_OWNER*/) {
-            name.clear();
+        const auto*              unique = g.uniqueName(connection);
+        name                            = unique ? unique : "";
+        if (!info || name.empty()) {
             remove();
             return false;
         }
@@ -285,7 +263,6 @@ private:
         }
         return true;
     }
-
     // --- org.kde.StatusNotifierItem -------------------------------------------------------------------------------------
     static Gio::Variant onItemProperty(Gio::Object, const char*, const char*, const char*, const char* property, Gio::Error**, void* data) {
         auto&       g    = Gio::instance();
@@ -339,32 +316,38 @@ private:
         visit(visit, menu);
         return found;
     }
-    Gio::Variant layout(const Menu& level, int& id, Gio::Variant properties) const {
+    /// The dbusmenu properties of an item; the root (no item) only has children.
+    static Gio::Variant properties(const MenuItem* item) {
+        auto&      g       = Gio::instance();
+        const auto entries = g.builderNew("a{sv}");
+        if (item && item->separator)
+            g.builderAddValue(entries, g.entry("type", g.variantString("separator")));
+        else if (item) {
+            g.builderAddValue(entries, g.entry("label", g.variantString(item->label.c_str())));
+            g.builderAddValue(entries, g.entry("enabled", g.variantBoolean(item->enabled)));
+            if (item->checkable) {
+                g.builderAddValue(entries, g.entry("toggle-type", g.variantString("checkmark")));
+                g.builderAddValue(entries, g.entry("toggle-state", g.variantInt(item->checked ? 1 : 0)));
+            }
+        }
+        if (!item || !item->items.empty())
+            g.builderAddValue(entries, g.entry("children-display", g.variantString("submenu")));
+        const auto value = g.builderEnd(entries);
+        g.builderUnref(entries);
+        return value;
+    }
+    /// The layout of the item numbered id (its children follow it in that numbering), with level its children.
+    Gio::Variant layout(const Menu& level, int& id, Gio::Variant itemProperties) const {
         auto&      g        = Gio::instance();
         const auto own      = id;
         const auto children = g.builderNew("av");
         for (const auto& item : level) {
             ++id;
-            const auto entries = g.builderNew("a{sv}");
-            if (item.separator)
-                g.builderAddValue(entries, g.entry("type", g.variantString("separator")));
-            else {
-                g.builderAddValue(entries, g.entry("label", g.variantString(item.label.c_str())));
-                g.builderAddValue(entries, g.entry("enabled", g.variantBoolean(item.enabled)));
-                if (item.checkable) {
-                    g.builderAddValue(entries, g.entry("toggle-type", g.variantString("checkmark")));
-                    g.builderAddValue(entries, g.entry("toggle-state", g.variantInt(item.checked ? 1 : 0)));
-                }
-                if (!item.items.empty())
-                    g.builderAddValue(entries, g.entry("children-display", g.variantString("submenu")));
-            }
-            const auto entriesValue = g.builderEnd(entries);
-            g.builderUnref(entries);
-            g.builderAddValue(children, g.variantVariant(layout(item.items, id, entriesValue)));
+            g.builderAddValue(children, g.variantVariant(layout(item.items, id, properties(&item))));
         }
         const auto list = g.builderEnd(children);
         g.builderUnref(children);
-        return g.variant("(i@a{sv}@av)", own, properties, list);
+        return g.variant("(i@a{sv}@av)", own, itemProperties, list);
     }
     static void
     onMenuCall(Gio::Object, const char*, const char*, const char*, const char* method, Gio::Variant parameters, Gio::Object invocation, void* data) {
@@ -372,13 +355,17 @@ private:
         auto&                  self = *static_cast<StatusNotifierItem*>(data);
         const std::string_view name(method);
         if (name == "GetLayout") {
-            // The whole menu, whatever part is asked: menus are small (validMenu bounds them).
-            int        id   = 0;
-            const auto root = g.builderNew("a{sv}");
-            g.builderAddValue(root, g.entry("children-display", g.variantString("submenu")));
-            const auto rootProperties = g.builderEnd(root);
-            g.builderUnref(root);
-            g.returnValue(invocation, g.variant("(u@(ia{sv}av))", self.revision, self.layout(self.menu, id, rootProperties)));
+            // The subtree of the item asked for, whatever depth is asked: menus are small (validMenu bounds them).
+            std::int32_t parent = 0, depth = 0;
+            g.variantGet(parameters, "(ii@as)", &parent, &depth, nullptr);
+            const auto found = parent == 0 ? Located{} : self.locate(parent);
+            if (parent != 0 && !found.item) {
+                g.returnError(invocation, "org.freedesktop.DBus.Error.InvalidArgs", "No such menu item");
+                return;
+            }
+            int id = parent;
+            g.returnValue(invocation,
+                          g.variant("(u@(ia{sv}av))", self.revision, self.layout(found.item ? found.item->items : self.menu, id, properties(found.item))));
         } else if (name == "Event") {
             std::int32_t  id    = 0;
             const char*   event = nullptr;
