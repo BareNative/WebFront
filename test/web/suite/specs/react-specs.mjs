@@ -236,6 +236,13 @@ describe('Optional wf React adapter', () => {
             await until(() => said() === 'Row 1, column 2: dead');
             press('Enter');
             await until(() => said() === 'Row 1, column 2: alive');
+            // A shortcut of the browser or the system is not the board's: neither consumed nor acted on.
+            for (const modifier of ['ctrlKey', 'altKey', 'metaKey'])
+                for (const key of ['ArrowRight', ' ', 'Enter'])
+                    expect(canvas.dispatchEvent(new page.KeyboardEvent('keydown', {key, [modifier]: true, bubbles: true, cancelable: true})))
+                        .withContext(`${modifier} ${key}`).toBeTrue();
+            await new Promise(resolve => setTimeout(resolve, 100));
+            expect(said()).toBe('Row 1, column 2: alive');
         } finally { frame.remove(); }
     });
 

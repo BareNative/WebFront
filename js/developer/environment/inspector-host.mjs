@@ -372,7 +372,7 @@ export async function createInspectorHost({bridge, page, inspectorUrl, access, e
     // used the key (an edition in place cancels).
     let opener = null;
     function closeOnEscape(event) {
-        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        if (event.key !== 'Escape' || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
         event.preventDefault();
         closeFloating();
     }

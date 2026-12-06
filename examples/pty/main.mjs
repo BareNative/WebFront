@@ -23,7 +23,7 @@ async function start(restart = false) {
     try {
         terminal = new Terminal({ cursorBlink: true, screenReaderMode: true });
         // Tab is the program's; Shift+Tab is left to the browser, so that the keyboard can leave the terminal.
-        terminal.attachCustomKeyEventHandler(event => !(event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.altKey));
+        terminal.attachCustomKeyEventHandler(event => !(event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey));
         const session = await mount(element, {
             terminal, fit: new FitAddon(), restart,
             onError: error => { status.textContent = error.message; },
