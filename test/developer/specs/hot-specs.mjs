@@ -4,6 +4,7 @@ import {createHotRuntime} from '../../../js/developer/environment/hot-runtime.mj
 import {planUpdate, updateScript} from '../../../js/developer/environment/development.mjs';
 import {wantsHot, hotBuilder} from '../../../js/developer/environment/hot.mjs';
 import {bundleContext} from '../../../js/developer/environment/bundler.mjs';
+import {packageRoot} from '../../../js/developer/environment/paths.mjs';
 import {esbuild} from '../support.mjs';
 
 const encode = text => new TextEncoder().encode(text);
@@ -244,6 +245,31 @@ describe('The update channel of wf dev', () => {
         const shipped = await run();
         expect(shipped).toContain('./assets/icon-');
         expect(await run(hotBuilder(compiler, {preamble: ''}))).toBe(shipped);
+    }, 60000);
+
+    it('rebuilds the packages when one of their files changes under the same lock', async () => {
+        const lock = {format: 1, roots: {lib: {requested: '1.0.0', id: 'lib@1.0.0'}}, packages: {'lib@1.0.0': {name: 'lib', version: '1.0.0',
+            key: 'lib-key', manifest: {name: 'lib', main: 'index.js'}, files: ['index.js', 'word.js'], dependencies: {}}}};
+        const files = new Map(Object.entries({
+            'main.ts': "import {word} from 'lib'; document.title = word; (import.meta as any).hot?.accept();\n",
+            [`${packageRoot}/lib-key/index.js`]: "export {word} from './word.js';\n",
+            [`${packageRoot}/lib-key/word.js`]: "export const word = 'former';\n",
+        }).map(([path, content]) => [path, encode(content)]));
+        const compiler = await esbuild();
+        const context = await bundleContext(compiler, {entry: 'main.ts', lock, hot: hotBuilder(compiler, {preamble: ''}), readProject: async path => {
+            if (!files.has(path)) throw new Error('missing');
+            return files.get(path);
+        }});
+        try {
+            const former = await context.rebuild();
+            expect(former.reason).toBeUndefined();
+            expect((await context.rebuild()).hot.base).toBe(former.hot.base);
+            // A file the project does not import itself.
+            files.set(`${packageRoot}/lib-key/word.js`, encode("export const word = 'edited';\n"));
+            const edited = await context.rebuild();
+            expect(new TextDecoder().decode(edited.files.get('app.js'))).toContain('edited');
+            expect(planUpdate(Object.assign(former.files, {hot: former.hot}), Object.assign(edited.files, {hot: edited.hot}))).toBeNull();
+        } finally { await context.dispose(); }
     }, 60000);
 
     it('previews hot only with React or import.meta.hot, and says why it cannot', async () => {

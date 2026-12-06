@@ -77,7 +77,14 @@ const usesImportMetaHot = source => /\bimport\.meta\b/.test(source) && /\.hot\b/
  * cannot be hot.
  */
 export function hotBuilder(esbuild, {preamble, refresh}) {
-    let transformed = new Map(), vendor = {key: undefined, text: ''};
+    let transformed = new Map(), vendor = {key: undefined, inputs: new Map(), text: ''};
+    // The package files a build read, by id: the vendor script is stale once one of them differs, whatever the lock says.
+    const packageInputs = (metafile, sources) => new Map(Object.keys(metafile.inputs).filter(id => id.startsWith('npm:')).sort()
+        .map(id => [id, sources.get(id)]));
+    const sameInputs = (former, next) => former.size === next.size && [...next].every(([id, bytes]) => {
+        const before = former.get(id);
+        return before !== undefined && bytes !== undefined && before.length === bytes.length && before.every((byte, index) => byte === bytes[index]);
+    });
 
     async function factory(id, source, react) {
         const path = id.slice('project:'.length);
@@ -102,8 +109,9 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
             try {
                 const {entry, modules, targets} = moduleGraph(metafile);
                 const react = Object.keys(metafile.inputs).some(id => id.startsWith('npm:react-dom@'));
-                const key = JSON.stringify([targets, lock]);
-                if (vendor.key !== key) vendor = {key, text: targets.length ? await vendorScript(esbuild, {targets, lock, packages, readProject}) : ''};
+                const key = JSON.stringify([targets, lock]), inputs = packageInputs(metafile, sources);
+                if (vendor.key !== key || !sameInputs(vendor.inputs, inputs))
+                    vendor = {key, inputs, text: targets.length ? await vendorScript(esbuild, {targets, lock, packages, readProject}) : ''};
                 const definitions = {}, next = new Map();
                 for (const [id, deps] of modules) {
                     let code;
