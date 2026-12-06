@@ -17,9 +17,9 @@
     #include "cef_menu_model.h"
     #include "cef_menu_model_delegate.h"
     #include "cef_task.h"
-    #include "wrapper/cef_closure_task.h"
     #include "views/cef_display.h"
     #include "views/cef_window.h"
+    #include "wrapper/cef_closure_task.h"
 
     #if defined(__linux__)
         #include "internal/cef_types_linux.h"
@@ -211,8 +211,8 @@ public:
                 .alwaysOnTop = placed,
                 .minimumSize = true,
                 .menu        = false,
-                .contextMenu     = true,
-                .tray            = false,
+                .contextMenu = true,
+                .tray        = false,
     #if defined(__linux__)
                 .globalShortcuts = frontend::detail::x11::GlobalShortcuts::available()};
     #else
@@ -302,7 +302,12 @@ public:
         if (!grabber)
             grabber = std::make_unique<frontend::detail::x11::GlobalShortcuts>(
                 [](std::function<void()> work) {
-                    CefPostTask(TID_UI, base::BindOnce([](std::function<void()> task) { task(); }, std::move(work)));
+                    CefPostTask(TID_UI,
+                                base::BindOnce(
+                                    [](std::function<void()> task) {
+                                        task();
+                                    },
+                                    std::move(work)));
                 },
                 [this](std::size_t index) {
                     fireGlobal(index);
@@ -383,10 +388,10 @@ private:
         return result;
     }
 
-    CefRefPtr<CefWindow>          window;
-    CefRefPtr<CefView>            view;
-    CefRefPtr<CefContextMenu>     pending;
-    WindowPlacement               remembered{};
+    CefRefPtr<CefWindow>      window;
+    CefRefPtr<CefView>        view;
+    CefRefPtr<CefContextMenu> pending;
+    WindowPlacement           remembered{};
     #if defined(__linux__)
     std::unique_ptr<frontend::detail::x11::GlobalShortcuts> grabber;  // the global shortcuts, X11 only
     #endif

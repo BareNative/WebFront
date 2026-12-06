@@ -374,14 +374,14 @@ public:
     }
 
     [[nodiscard]] WindowFeatures features() override {
-        return {.position    = true,
-                .size        = true,
-                .maximize    = true,
-                .fullscreen  = true,
-                .minimize    = true,
-                .alwaysOnTop = true,
-                .minimumSize = true,
-                .menu        = true,
+        return {.position        = true,
+                .size            = true,
+                .maximize        = true,
+                .fullscreen      = true,
+                .minimize        = true,
+                .alwaysOnTop     = true,
+                .minimumSize     = true,
+                .menu            = true,
                 .contextMenu     = true,
                 .tray            = true,
                 .globalShortcuts = true};

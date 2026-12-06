@@ -240,9 +240,9 @@ class GtkWindowControl : public WindowControl {
     std::unique_ptr<Popup>   popup;
     // Where the window was when last neither maximized nor full screen. GTK 4 tells of no move, so it is sampled; a sample
     // counts once the next one agrees, as a window manager may move a window before it says that it is maximized.
-    std::optional<std::pair<int, int>> normalPosition;
-    std::optional<std::pair<int, int>> candidatePosition;
-    unsigned                           tracker = 0;
+    std::optional<std::pair<int, int>>    normalPosition;
+    std::optional<std::pair<int, int>>    candidatePosition;
+    unsigned                              tracker = 0;
     std::unique_ptr<x11::GlobalShortcuts> grabber;  // the global shortcuts, X11 only
 
     static int runPosted(void* data) noexcept {
@@ -456,14 +456,14 @@ public:
 
     [[nodiscard]] WindowFeatures features() override {
         const bool onX11 = x11().has_value();
-        return {.position    = onX11,
-                .size        = true,
-                .maximize    = true,
-                .fullscreen  = true,
-                .minimize    = true,
-                .alwaysOnTop = onX11,
-                .minimumSize = true,
-                .menu        = true,
+        return {.position        = onX11,
+                .size            = true,
+                .maximize        = true,
+                .fullscreen      = true,
+                .minimize        = true,
+                .alwaysOnTop     = onX11,
+                .minimumSize     = true,
+                .menu            = true,
                 .contextMenu     = true,
                 .tray            = false,  // GTK 4 has no status icon
                 .globalShortcuts = x11::GlobalShortcuts::available()};

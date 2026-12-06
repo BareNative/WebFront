@@ -42,11 +42,21 @@ const Scenario shortcuts{"menu shortcuts", {"window-control"}, [] {
                          }};
 
 const Scenario globalShortcuts{"global shortcuts every toolkit can register", {"window-control"}, [] {
-                                   require(validGlobalShortcuts({{.id = "show", .shortcut = "CmdOrCtrl+Shift+K"}, {.id = "hide", .shortcut = "F9"}}));
+                                   require(validGlobalShortcuts({
+                                       {.id = "show", .shortcut = "CmdOrCtrl+Shift+K"},
+                                       {.id = "hide",                .shortcut = "F9"}
+                                   }));
                                    check(validGlobalShortcuts({}));
-                                   check(!validGlobalShortcuts({{.id = "", .shortcut = "F9"}}));
-                                   check(!validGlobalShortcuts({{.id = "a", .shortcut = "F9"}, {.id = "a", .shortcut = "F8"}}));
-                                   check(!validGlobalShortcuts({{.id = "a", .shortcut = "K"}}));
+                                   check(!validGlobalShortcuts({
+                                       {.id = "", .shortcut = "F9"}
+                                   }));
+                                   check(!validGlobalShortcuts({
+                                       {.id = "a", .shortcut = "F9"},
+                                       {.id = "a", .shortcut = "F8"}
+                                   }));
+                                   check(!validGlobalShortcuts({
+                                       {.id = "a", .shortcut = "K"}
+                                   }));
                                    // The page's selection reaches the handler through activate(global), as the key would.
                                    struct Window : BareWindow {
                                        WindowStatus setGlobalShortcuts(const std::vector<GlobalShortcut>& list, Selected selected) override {
@@ -59,9 +69,13 @@ const Scenario globalShortcuts{"global shortcuts every toolkit can register", {"
                                        }
                                    } window;
                                    std::string pressed;
-                                   require(window.setGlobalShortcuts({{.id = "show", .shortcut = "F9"}}, [&](const std::string& id) {
-                                       pressed = id;
-                                   }));
+                                   require(window.setGlobalShortcuts(
+                                       {
+                                           {.id = "show", .shortcut = "F9"}
+                                   },
+                                       [&](const std::string& id) {
+                                           pressed = id;
+                                       }));
                                    require(window.activate(MenuSource::global, "show"));
                                    checkEqual(pressed, std::string("show"));
                                    check(window.activate(MenuSource::global, "absent").error() == WindowFailure::invalid);

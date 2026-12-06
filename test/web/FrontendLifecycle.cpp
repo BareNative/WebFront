@@ -1339,10 +1339,10 @@ bool pressGlobalShortcut() {
     void* xtest = dlopen("libXtst.so.6", RTLD_NOW | RTLD_LOCAL);
     if (!xtest)
         return false;
-    using Display  = void;
-    auto& x        = webfront::frontend::detail::x11::Xlib::instance();
-    auto  fake     = reinterpret_cast<int (*)(Display*, unsigned, int, unsigned long)>(dlsym(xtest, "XTestFakeKeyEvent"));
-    auto* display  = fake ? x.openDisplay(nullptr) : nullptr;
+    using Display = void;
+    auto& x       = webfront::frontend::detail::x11::Xlib::instance();
+    auto  fake    = reinterpret_cast<int (*)(Display*, unsigned, int, unsigned long)>(dlsym(xtest, "XTestFakeKeyEvent"));
+    auto* display = fake ? x.openDisplay(nullptr) : nullptr;
     if (!display)
         return false;
     const auto code = [&](const char* name) {

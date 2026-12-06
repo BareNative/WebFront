@@ -55,22 +55,22 @@ struct Xlib {
     Function symbol(const char* name) const {
         return library ? reinterpret_cast<Function>(dlsym(library, name)) : nullptr;
     }
-    Display* (*openDisplay)(const char*)                                       = symbol<decltype(openDisplay)>("XOpenDisplay");
-    int (*closeDisplay)(Display*)                                              = symbol<decltype(closeDisplay)>("XCloseDisplay");
-    unsigned long (*rootWindow)(Display*)                                      = symbol<decltype(rootWindow)>("XDefaultRootWindow");
-    unsigned long (*stringToKeysym)(const char*)                               = symbol<decltype(stringToKeysym)>("XStringToKeysym");
-    unsigned char (*keysymToKeycode)(Display*, unsigned long)                  = symbol<decltype(keysymToKeycode)>("XKeysymToKeycode");
-    int (*grabKey)(Display*, int, unsigned, unsigned long, int, int, int)      = symbol<decltype(grabKey)>("XGrabKey");
-    int (*ungrabKey)(Display*, int, unsigned, unsigned long)                   = symbol<decltype(ungrabKey)>("XUngrabKey");
-    int (*sync)(Display*, int)                                                 = symbol<decltype(sync)>("XSync");
-    int (*pending)(Display*)                                                   = symbol<decltype(pending)>("XPending");
-    int (*nextEvent)(Display*, Event*)                                         = symbol<decltype(nextEvent)>("XNextEvent");
-    int (*connection)(Display*)                                                = symbol<decltype(connection)>("XConnectionNumber");
-    ErrorHandler (*setErrorHandler)(ErrorHandler)                              = symbol<decltype(setErrorHandler)>("XSetErrorHandler");
+    Display* (*openDisplay)(const char*)                                  = symbol<decltype(openDisplay)>("XOpenDisplay");
+    int (*closeDisplay)(Display*)                                         = symbol<decltype(closeDisplay)>("XCloseDisplay");
+    unsigned long (*rootWindow)(Display*)                                 = symbol<decltype(rootWindow)>("XDefaultRootWindow");
+    unsigned long (*stringToKeysym)(const char*)                          = symbol<decltype(stringToKeysym)>("XStringToKeysym");
+    unsigned char (*keysymToKeycode)(Display*, unsigned long)             = symbol<decltype(keysymToKeycode)>("XKeysymToKeycode");
+    int (*grabKey)(Display*, int, unsigned, unsigned long, int, int, int) = symbol<decltype(grabKey)>("XGrabKey");
+    int (*ungrabKey)(Display*, int, unsigned, unsigned long)              = symbol<decltype(ungrabKey)>("XUngrabKey");
+    int (*sync)(Display*, int)                                            = symbol<decltype(sync)>("XSync");
+    int (*pending)(Display*)                                              = symbol<decltype(pending)>("XPending");
+    int (*nextEvent)(Display*, Event*)                                    = symbol<decltype(nextEvent)>("XNextEvent");
+    int (*connection)(Display*)                                           = symbol<decltype(connection)>("XConnectionNumber");
+    ErrorHandler (*setErrorHandler)(ErrorHandler)                         = symbol<decltype(setErrorHandler)>("XSetErrorHandler");
 
     [[nodiscard]] bool loaded() const {
-        return openDisplay && closeDisplay && rootWindow && stringToKeysym && keysymToKeycode && grabKey && ungrabKey && sync && pending
-               && nextEvent && connection && setErrorHandler;
+        return openDisplay && closeDisplay && rootWindow && stringToKeysym && keysymToKeycode && grabKey && ungrabKey && sync && pending && nextEvent
+               && connection && setErrorHandler;
     }
     static Xlib& instance() {
         static Xlib api;
@@ -82,8 +82,17 @@ struct Xlib {
 inline std::string keysymName(const std::string& key) {
     if (key.size() == 1) {
         static constexpr std::pair<char, const char*> punctuation[] = {
-            {'-', "minus"},  {'=', "equal"},      {',', "comma"},        {'.', "period"},    {'/', "slash"},  {';', "semicolon"},
-            {'\'', "apostrophe"}, {'[', "bracketleft"}, {']', "bracketright"}, {'\\', "backslash"}, {'`', "grave"},
+            { '-',        "minus"},
+            { '=',        "equal"},
+            { ',',        "comma"},
+            { '.',       "period"},
+            { '/',        "slash"},
+            { ';',    "semicolon"},
+            {'\'',   "apostrophe"},
+            { '[',  "bracketleft"},
+            { ']', "bracketright"},
+            {'\\',    "backslash"},
+            { '`',        "grave"},
         };
         for (const auto& [character, name] : punctuation)
             if (key[0] == character)
@@ -91,8 +100,16 @@ inline std::string keysymName(const std::string& key) {
         return key;  // letters and digits are their own names
     }
     static constexpr std::pair<std::string_view, const char*> names[] = {
-        {"enter", "Return"}, {"escape", "Escape"}, {"delete", "Delete"}, {"space", "space"}, {"tab", "Tab"},
-        {"up", "Up"},        {"down", "Down"},     {"left", "Left"},     {"right", "Right"}, {"plus", "plus"},
+        { "enter", "Return"},
+        {"escape", "Escape"},
+        {"delete", "Delete"},
+        { "space",  "space"},
+        {   "tab",    "Tab"},
+        {    "up",     "Up"},
+        {  "down",   "Down"},
+        {  "left",   "Left"},
+        { "right",  "Right"},
+        {  "plus",   "plus"},
     };
     for (const auto& [name, keysym] : names)
         if (key == name)
@@ -176,7 +193,7 @@ private:
         std::atomic<bool> stopping{false};
     };
     // The locks the user's keyboard may have on: a grab is made for each combination, so Caps Lock or Num Lock do not hide it.
-    static constexpr unsigned locks[] = {0u, 2u /*Lock*/, 16u /*Mod2, Num Lock*/, 18u};
+    static constexpr unsigned       locks[] = {0u, 2u /*Lock*/, 16u /*Mod2, Num Lock*/, 18u};
     static inline std::atomic<bool> refused{false};
 
     std::shared_ptr<Shared> shared;
@@ -246,7 +263,10 @@ private:
     static void run(std::shared_ptr<Shared> state, int connection, int stopFd) noexcept {
         auto& x = Xlib::instance();
         while (!state->stopping) {
-            pollfd watched[] = {{connection, POLLIN, 0}, {stopFd, POLLIN, 0}};
+            pollfd watched[] = {
+                {connection, POLLIN, 0},
+                {    stopFd, POLLIN, 0}
+            };
             if (::poll(watched, 2, -1) < 0)
                 continue;
             if (state->stopping)
