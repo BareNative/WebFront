@@ -126,8 +126,13 @@ machine has no NVIDIA GPU, and NVIDIA lists the Jetson Orin Nano without a hardw
 
 ### Decoding with WebCodecs
 
-The page encodes 90 frames with the engine's `VideoEncoder`, then times each from `decode()` to the drawn output, one at a
-time (median / 95th percentile). The content differs from the frames above.
+The page encodes 90 frames with the engine's `VideoEncoder`, then times each from `decode()` to the drawn output of the
+same timestamp, one at a time (median / 95th percentile); a frame not given within 250 ms is counted as held back and not
+timed. The content differs from the frames above.
+
+The figures here and for WebView2 and WKWebView were recorded before the page matched outputs by timestamp. They are not
+affected: a wrong match needed a held-back frame first, and every codec that decoded gave all 90 outputs in time, with
+none held back.
 
 | Codec | WebKitGTK 960x720 | WebKitGTK 1920x1080 | CEF 960x720 | CEF 1920x1080 |
 | --- | --- | --- | --- | --- |

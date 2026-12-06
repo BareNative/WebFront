@@ -84,7 +84,8 @@
         return result;
     }
 
-    /** Encodes frames with the engine's encoder, then times each frame from decode() to its output, one at a time. */
+    /** Encodes frames with the engine's encoder, then times each chunk from decode() to the output of the same timestamp,
+     * one at a time. */
     async function measureCodec(codec, [w, h]) {
         if (typeof VideoDecoder === 'undefined' || typeof VideoEncoder === 'undefined')
             return {error: `no ${typeof VideoDecoder === 'undefined' ? 'VideoDecoder' : 'VideoEncoder'}`};
@@ -112,10 +113,16 @@
         await encoder.flush();
         encoder.close();
         if (broken) throw broken;
-        let ready = null;
+        // The chunk being timed. A decoder that holds frames back may give an earlier one now: it does not end the wait.
+        let awaited = null;
         const decoder = new VideoDecoder({
-            output: frame => { context.drawImage(frame, 0, 0); frame.close(); ready?.(); },
-            error: error => { broken = error; ready?.(); }
+            output: frame => {
+                const {timestamp} = frame;
+                context.drawImage(frame, 0, 0);
+                frame.close();
+                if (awaited?.timestamp === timestamp) awaited.resolve(true);
+            },
+            error: error => { broken = error; awaited?.resolve(false); }
         });
         decoder.configure({codec, codedWidth: w, codedHeight: h, optimizeForLatency: true});
         canvas.width = w;
@@ -123,14 +130,19 @@
         const times = [];
         let late = 0, bytes = 0;
         for (const chunk of chunks) {
+            const output = new Promise(resolve => { awaited = {timestamp: chunk.timestamp, resolve}; });
             const start = performance.now();
-            const output = new Promise(resolve => { ready = () => resolve(true); });
             decoder.decode(chunk);
-            // A decoder that holds frames back gives nothing until it has more input: count it instead of waiting.
-            if (await Promise.race([output, new Promise(resolve => setTimeout(() => resolve(false), 250))])) {
+            // A decoder that holds frames back gives nothing until it has more input: count it instead of waiting. Its
+            // output, when it comes, is not timed: the delay would be that of this loop.
+            let timer;
+            const given = await Promise.race([output, new Promise(resolve => { timer = setTimeout(() => resolve(false), 250); })]);
+            clearTimeout(timer);
+            awaited = null;
+            if (given) {
                 context.getImageData(0, 0, 1, 1);
                 times.push(performance.now() - start);
-            } else
+            } else if (!broken)
                 ++late;
             bytes += chunk.byteLength;
             if (broken) throw broken;
