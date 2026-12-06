@@ -4,7 +4,7 @@
 #include <string_view>
 
 namespace webfront::developer::release {
-inline constexpr std::string_view version{"1.3.1"};
-inline constexpr std::string_view environment{"https://dist.webfront.fr/developer/1.3.1/environment.tgz"};
-inline constexpr std::string_view integrity{"sha512-amMhg6xwdps5qaPbiKhNg6f+1Fk7jh20cf6KDxIW2Offw7+Mp9N2H2+HSpR6vCZKT6rtVEIiKCKez6aMDLfqtQ=="};
+inline constexpr std::string_view version{"1.3.2"};
+inline constexpr std::string_view environment{"https://dist.webfront.fr/developer/1.3.2/environment.tgz"};
+inline constexpr std::string_view integrity{"sha512-9xaf5CuHKMcg1brAUU6WcjhjK/BqntUzXecEsXAdPKBSCj1S/2pUg7xrdbIElDkET1UGRKtTa8Co5PxpEW9cwA=="};
 } // namespace webfront::developer::release
