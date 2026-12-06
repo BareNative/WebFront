@@ -793,7 +793,8 @@ the next poll; polling can miss a change that is reverted completely between rea
   [Fast Refresh](https://react.dev/learn/fast-refresh): editing a module whose exports are all components renders them
   again, keeping their local state (a change of the hooks resets that component). Declare components at the top level
   of a module that exports nothing else (types aside), as `examples/life/react/Life.tsx` does; the entry that calls
-  `createRoot` accepts no update.
+  `createRoot` accepts no update. A component Fast Refresh does not register (anonymous, re-exported from another
+  module, in a `.cjs` file or a source its transform refuses) does not count: such a module accepts nothing.
 - **`import.meta.hot`.** Any other module can accept its own updates:
 
   ```ts

@@ -31,7 +31,7 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
         if (record) return record;
         const definition = definitions.get(id);
         if (!definition) throw new Error(`Unknown module ${id}`);
-        record = {module: {exports: {}}, importers: new Set(), disposers: [], accepted: false, callbacks: [], data: left.get(id) ?? {}};
+        record = {module: {exports: {}}, importers: new Set(), disposers: [], accepted: false, callbacks: [], families: new Map(), data: left.get(id) ?? {}};
         left.delete(id);
         const own = record;
         const hot = Object.freeze({
@@ -49,7 +49,10 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
             },
         });
         cache.set(id, record);
-        const register = (type, name) => refresh?.register(type, `${id} ${name}`);
+        const register = (type, name) => {
+            own.families.set(type, name);
+            refresh?.register(type, `${id} ${name}`);
+        };
         const signature = refresh ? refresh.createSignatureFunctionForTransform : () => type => type;
         try {
             definition.factory.call(record.module.exports, record.module, record.module.exports,
@@ -60,11 +63,14 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
         }
         return record;
     }
-    // The export names of a module whose exports are all React components, which Fast Refresh can replace; else null.
-    function componentExports(exports) {
+    // What Fast Refresh can replace: a module whose exports are all React components that it registered itself, given as
+    // each export name with its family; else null. A component it did not register (a .cjs file, a source Babel refused, an
+    // anonymous or re-exported one) has no family of this module: its importers would keep rendering the former one.
+    function componentExports({module: {exports}, families}) {
         if (!refresh || exports === null || typeof exports !== 'object') return null;
         const names = Object.keys(exports).filter(name => name !== '__esModule').sort();
-        return names.length && names.every(name => refresh.isLikelyComponentType(exports[name])) ? names.join() : null;
+        return names.length && names.every(name => families.has(exports[name]) && refresh.isLikelyComponentType(exports[name]))
+            ? JSON.stringify(names.map(name => [name, families.get(exports[name])])) : null;
     }
 
     function plan(changed) {
@@ -74,7 +80,7 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
             if (affected.has(id)) continue;
             affected.add(id);
             const record = cache.get(id);
-            const components = componentExports(record.module.exports);
+            const components = componentExports(record);
             if (record.accepted || components !== null) boundaries.set(id, {record, components});
             // The entry is also run by the page itself: whatever imports it back, nothing can run it again.
             else if (id === entry || !record.importers.size) return {reason: `${id} does not accept updates`};
@@ -106,7 +112,7 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
             const record = load(id);
             for (const importer of kept.get(id)) record.importers.add(importer);
             if (former.accepted) for (const callback of former.callbacks) callback(record.module.exports);
-            else if (componentExports(record.module.exports) !== components)
+            else if (componentExports(record) !== components)
                 return {applied: false, reason: `${id} no longer exports the same components only`};
         }
         // A module that only the former versions imported is loaded again by whoever imports it next.

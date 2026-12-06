@@ -120,7 +120,11 @@ describe('The hot module registry', () => {
         const refresh = {register() {}, createSignatureFunctionForTransform: () => type => type,
             isLikelyComponentType: value => typeof value === 'function', performReactRefresh: () => ++refreshes};
         const runtime = createHotRuntime({refresh});
-        const component = extra => runtime.define('view', {}, (module, exports) => { exports.View = () => 1; Object.assign(exports, extra); });
+        const component = extra => runtime.define('view', {}, (module, exports, imports, hot, url, register) => {
+            exports.View = () => 1;
+            register(exports.View, 'View');
+            Object.assign(exports, extra);
+        });
         component({});
         runtime.define('main', {'./view': 'view'}, (module, exports, imports) => { imports('./view'); });
         runtime.start('main');
@@ -129,6 +133,36 @@ describe('The hot module registry', () => {
         expect(refreshes).toBe(1);
         component({limit: 3});
         expect(runtime.update(['view'], 2).reason).toBe('view no longer exports the same components only');
+    });
+});
+
+describe('A module of components Fast Refresh did not register', () => {
+    const refresh = {register() {}, createSignatureFunctionForTransform: () => type => type,
+        isLikelyComponentType: value => typeof value === 'function', performReactRefresh() {}};
+    // view registers its export as `family`, or not at all; main imports it.
+    const application = family => {
+        const runtime = createHotRuntime({refresh});
+        const view = name => runtime.define('view', {}, (module, exports, imports, hot, url, register) => {
+            exports.View = () => 1;
+            if (name) register(exports.View, name);
+        });
+        view(family);
+        runtime.define('main', {'./view': 'view'}, (module, exports, imports) => { imports('./view'); });
+        runtime.start('main');
+        return {runtime, view};
+    };
+
+    it('accepts no update, whichever version lacks the registration', () => {
+        for (const [before, after, reason] of [
+            [null, null, 'main does not accept updates'],
+            [null, 'View', 'main does not accept updates'],
+            ['View', null, 'view no longer exports the same components only'],
+            ['View', 'Other', 'view no longer exports the same components only'],
+        ]) {
+            const {runtime, view} = application(before);
+            view(after);
+            expect(runtime.update(['view'], 1)).withContext(`${before} -> ${after}`).toEqual({revision: 1, applied: false, reason});
+        }
     });
 });
 
