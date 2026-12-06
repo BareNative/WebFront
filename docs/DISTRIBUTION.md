@@ -79,7 +79,10 @@ Then `cmake --build <build> --target package` (or `cpack` in it) writes one inst
   statically, as [the Life package](../examples/life/package/CMakeLists.txt) does, or ship its redistributable.
 
 The CI packages the embedded Game of Life this way on the three systems, installs it, runs `--check` and removes it
-(`test/cmake/CheckLifeInstaller.cmake`). It does not open the installed application's window.
+(`test/cmake/CheckLifeInstaller.cmake`). The removal is checked beyond the application's directory: on Windows the entries of
+Settings and of the start menu are the same before the installation and after the uninstaller; on Debian every file of the
+package is gone after `dpkg --purge` and dpkg forgets the package; on macOS the bundle is the whole installation. The check does
+not open the installed application's window.
 
 ## Verified updates
 
