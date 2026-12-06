@@ -14,6 +14,7 @@
 //   image_stream_bench <page directory> [<report.json>] [--seconds N]
 //   image_stream_bench --dump-frames <directory>     (the frames, for image-stream/host-encoders.sh)
 
+#include "ImageStreamPacing.hpp"
 #include "ImageStreamReport.hpp"
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/WebFront.hpp>
@@ -347,10 +348,10 @@ class Bench {
     }
 
     static void produce(std::shared_ptr<Run> state, App::UI ui) {
-        const auto period = std::chrono::nanoseconds(state->fps > 0 ? 1'000'000'000 / state->fps : 0);
-        auto       tick   = Clock::now();
-        const bool jpeg   = state->track.starts_with("jpeg");
-        const bool route  = state->track.ends_with("route");
+        const auto                       period = std::chrono::nanoseconds(state->fps > 0 ? 1'000'000'000 / state->fps : 0);
+        image_stream_bench::Pacer<Clock> pacer(Clock::now(), period);
+        const bool                       jpeg  = state->track.starts_with("jpeg");
+        const bool                       route = state->track.ends_with("route");
         for (;;) {
             {
                 std::unique_lock lock(state->mutex);
@@ -358,8 +359,11 @@ class Bench {
                     return state->stopping || static_cast<int>(state->inFlight.size()) < state->window;
                 };
                 if (state->fps > 0) {
-                    tick += period;
-                    state->changed.wait_until(lock, tick, [&] {
+                    // Ticks that went by while the previous frame was prepared are skipped, not caught up.
+                    const auto missed = pacer.advance(Clock::now());
+                    if (state->measuring)
+                        state->skipped += missed;
+                    state->changed.wait_until(lock, pacer.tick(), [&] {
                         return state->stopping;
                     });
                     if (!state->stopping && !free()) {
@@ -472,7 +476,7 @@ private:
 public:
     std::string failure = "the benchmark page closed without a report";  // empty: reported
 
-    Bench(int duration, std::filesystem::path path) : seconds(duration), reportPath(std::move(path)) { }
+    Bench(int duration, std::filesystem::path path) : seconds(duration), reportPath(std::move(path)) {}
 
     /// Registers the route and the callbacks. The route is the caller's, to remove before the application is destroyed.
     [[nodiscard]] webfront::http::RouteTable::Registration attach(App& app) {
@@ -599,7 +603,7 @@ struct ProducerShutdown {
     App&   app;
     Bench& bench;
 
-    ProducerShutdown(App& application, Bench& measured) : app(application), bench(measured) { }
+    ProducerShutdown(App& application, Bench& measured) : app(application), bench(measured) {}
     ProducerShutdown(const ProducerShutdown&)            = delete;
     ProducerShutdown& operator=(const ProducerShutdown&) = delete;
     ~ProducerShutdown() {

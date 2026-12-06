@@ -27,6 +27,17 @@ the example's would be; its latencies at 30 images a second are the relevant com
 
 ## What was measured
 
+> **Pacing of the source (changed after the figures below were recorded).** The source ticks every 1/30 s. Earlier
+> runs advanced the tick once per prepared frame, so when preparing a frame took longer than the period the ticks that
+> went by were neither counted as skipped nor dropped, and the source could burst afterwards. The tick now moves to the
+> first one in the future and the missed ticks are counted in `skippedPerSecond`
+> (`test/web/ImageStreamPacing.hpp`, tested by `ImageStreamPacingTests`). **Figures recorded before this change that may
+> be affected: the 30 images a second rows whose frame preparation is close to or above 33 ms, that is the Jetson
+> 1920 x 1080 JPEG rows (libjpeg 34 ms) and, less, the Jetson 960 x 720 JPEG rows; their fps, skipped and latency are
+> to be replaced.** The PC (encoding 2 and 6 ms) and the Windows and macOS runners (the page encodes there, the host
+> only copies) prepare each frame well within the period and the maximum rate rows have no source tick, so they should
+> not change; they are marked as recorded with the earlier pacing until measured again.
+
 `image_stream_bench` (`test/web/ImageStreamBenchmark.cpp`) runs the same page in the engine of the browser tests. The
 host holds 16 synthetic RGBA frames (gradients, a moving checkerboard, three bits of noise in every channel) and sends
 them by one track; the page draws each frame, reads one pixel back, and acknowledges it. At most two frames are
