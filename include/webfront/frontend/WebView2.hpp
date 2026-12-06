@@ -605,6 +605,10 @@ private:
             return false;
         try {
             unloading = true;
+            // From here on the window is closed for the application: its placement is kept and its control withdrawn.
+            keepPlacement();
+            if (control)
+                secondaryWindowControlsOf<WebView2Frontend>().retract(page, *control);
             ShowWindow(window, SW_HIDE);
             unloadTimer = SetTimer(window, unloadTimerId, unloadMilliseconds, nullptr);
             if (!unloadTimer)
