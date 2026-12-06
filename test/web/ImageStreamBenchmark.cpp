@@ -4,7 +4,7 @@
 //
 // WebFront — tests/web
 // Role: End-to-end measurement of the ways to send images from the host to the page (#769).
-// Thread: multi-thread | Alloc: unrestricted
+// Thread: thread-safe | Alloc: unrestricted
 // LLM: manual benchmark; fails on a wrong run, never on a timing
 
 // The host produces RGBA frames, sends them by one of several tracks, and the page draws each one and acknowledges it:

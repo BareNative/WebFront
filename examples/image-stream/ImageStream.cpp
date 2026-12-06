@@ -4,7 +4,7 @@
 //
 // WebFront — examples
 // Role: Shows a stream of images of the host in the page: JPEG frames, or pixels with --raw or without a JPEG library.
-// Thread: multi-thread | Alloc: unrestricted
+// Thread: thread-safe | Alloc: unrestricted
 // LLM: example; see ImageStreamHost.hpp and docs/IMAGE_STREAMS.md
 
 #include "../PortOption.hpp"

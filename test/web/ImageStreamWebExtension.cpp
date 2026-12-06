@@ -4,7 +4,7 @@
 //
 // WebFront — tests/web
 // Role: Prototype WebKitGTK web process extension exposing a host's shared memory to the page (#769).
-// Thread: ui-loop | Alloc: bounded
+// Thread: ui-loop | Alloc: unrestricted
 // LLM: measurement prototype only; no origin or frame filtering, never ship it as is
 
 // Loaded by image_stream_bench into the web process: window.wfSharedSlot(slot, length) returns the first bytes of a

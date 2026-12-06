@@ -4,7 +4,7 @@
 //
 // WebFront — examples
 // Role: A source of images and the callbacks and page that show them: JPEG frames, or pixels in a typed array.
-// Thread: multi-thread | Alloc: unrestricted
+// Thread: thread-safe | Alloc: unrestricted
 // LLM: example; the source must outlive the application that registers its callbacks
 
 #pragma once
