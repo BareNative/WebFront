@@ -56,7 +56,13 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
         const signature = refresh ? refresh.createSignatureFunctionForTransform : () => type => type;
         // import() of a module of the build (a string literal): its namespace, as the bundle gives it (a CommonJS value becomes
         // its default). An import() of a computed specifier is the browser's, as in the bundle, whatever its value.
-        const dynamicImport = specifier => Promise.resolve().then(() => namespaceOf(requireFrom(id, specifier)));
+        // A module that an update loads this way runs after the update has answered: should it fail, the page is reloaded,
+        // as the update would have been.
+        const dynamicImport = specifier => {
+            const loading = Promise.resolve().then(() => namespaceOf(requireFrom(id, specifier)));
+            if (updating) loading.catch(() => invalidate());
+            return loading;
+        };
         const nativeImport = specifier => import(specifier);
         const namespaceOf = value => {
             const properties = value !== null && (typeof value === 'object' || typeof value === 'function');

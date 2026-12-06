@@ -322,6 +322,21 @@ describe('The update channel of wf dev', () => {
         } finally { delete globalThis.hotLater; }
     }, 60000);
 
+    it('reloads when a module that an update loads with import() fails', async () => {
+        let reloads = 0, loading;
+        const runtime = createHotRuntime({invalidate: () => ++reloads});
+        runtime.define('later', {}, () => {});
+        runtime.define('main', {'./later': 'later'}, (module, exports, require, hot, url, register, signature, load) => {
+            hot.accept();
+            loading = load('./later');
+        });
+        runtime.start('main');
+        await loading;
+        runtime.define('later', {}, () => { throw new Error('broken'); });
+        expect(runtime.update(['later'], 1).applied).toBeTrue();
+        await expectAsync(loading).toBeRejected();
+        expect(reloads).toBe(1);
+    });
     it('gives the namespace of a callable CommonJS module loaded by import() its properties', async () => {
         const runtime = createHotRuntime();
         const lib = Object.defineProperty(Object.assign(() => 'called', {helper: 'helper'}), 'hidden', {value: 'hidden', enumerable: false});
