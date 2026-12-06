@@ -597,7 +597,7 @@ struct Session : FailureState {
         a.unref(context);
         savedPlacement = loadPlacement(windowOptions);
         windowOptions  = restoredOptions(std::move(windowOptions), savedPlacement);
-        window = a.windowNew();
+        window         = a.windowNew();
         a.windowTitle(window, windowOptions.title.c_str());
         a.windowSize(window, windowOptions.width, windowOptions.height);
         content = a.boxNew(1 /*GTK_ORIENTATION_VERTICAL*/, 0);

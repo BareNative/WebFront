@@ -872,7 +872,7 @@ void onInterface(AppType& app, Function function) {
             failure = std::current_exception();
         }
     });
-    auto outcome = operation.outcome();
+    auto               outcome = operation.outcome();
     operation.start();
     if (outcome.wait_for(std::chrono::seconds(20)) != std::future_status::ready || outcome.get() != Outcome::ran)
         throw std::runtime_error("An operation of the interface thread did not run");
@@ -891,7 +891,8 @@ std::string secondaryPlacement(AppType& app, std::string_view page) {
             return;
         }
         const auto placement = (*control)->placement();
-        text = placement ? std::to_string(placement->width) + "x" + std::to_string(placement->height) : std::string(webfront::frontend::describe(placement.error()));
+        text                 = placement ? std::to_string(placement->width) + "x" + std::to_string(placement->height)
+                                         : std::string(webfront::frontend::describe(placement.error()));
     });
     return text;
 }
@@ -924,7 +925,7 @@ int checkSecondWindow() {
     std::string       failure;
     std::atomic<bool> earlyOpened = false;
     const auto        placements  = std::filesystem::temp_directory_path()
-                            / ("webfront-secondary-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+                                    / ("webfront-secondary-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     struct Remove {
         std::filesystem::path path;
         ~Remove() {
@@ -932,7 +933,7 @@ int checkSecondWindow() {
             std::filesystem::remove_all(path, ignored);
         }
     } removePlacements{placements};
-    std::thread       host([&] {
+    std::thread host([&] {
         try {
             const auto check = [&](bool condition, const char* message) {
                 if (!condition)

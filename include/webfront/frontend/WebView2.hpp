@@ -462,8 +462,8 @@ public:
     }
 
     void createWindow(bool visible = true, WindowOptions settings = {}) {
-        windowOptions = frontend::detail::resolveWindow(std::move(settings));
-        visibleWindow = visible;
+        windowOptions    = frontend::detail::resolveWindow(std::move(settings));
+        visibleWindow    = visible;
         const auto saved = loadPlacement(windowOptions);
         windowOptions    = restoredOptions(std::move(windowOptions), saved);
         trace("session creation");

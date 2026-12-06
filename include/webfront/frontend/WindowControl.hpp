@@ -421,10 +421,10 @@ template <typename Tag>
 /// openSecondaryWindow()). A reference follows the page: it answers `notOpen` before its window first opens, `closed` once it
 /// closed, and the next window of that page again.
 class SecondaryWindowControls {
-    mutable std::mutex                                                                       mutex;
-    std::map<std::string, std::shared_ptr<detail::WindowControlShared>, std::less<>>         windows;
-    std::map<std::string, const WindowControl*, std::less<>>                                 owners;
-    UIExecutor                                                                               executor;
+    mutable std::mutex                                                               mutex;
+    std::map<std::string, std::shared_ptr<detail::WindowControlShared>, std::less<>> windows;
+    std::map<std::string, const WindowControl*, std::less<>>                         owners;
+    UIExecutor                                                                       executor;
 
     std::shared_ptr<detail::WindowControlShared> entry(std::string_view page) {
         auto found = windows.find(page);

@@ -325,7 +325,7 @@ struct Session {
     id                             previousDelegate = nullptr, previousMenu = nullptr;
     long                           previousActivationPolicy = 0;
     bool                           installed = false, running = false, closed = false, loaded = false;
-    bool                           secondary       = false;
+    bool                           secondary = false;
     std::string                    page;  // the page of a secondary window: its control is published under it
     id                             sharedDataStore = nullptr;
     std::function<void()>          closedHook;
