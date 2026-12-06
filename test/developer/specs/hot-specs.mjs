@@ -2,7 +2,7 @@
 // real browser case, with Life React, is the `hot` part of test/web/developer-specs.mjs.
 import {createHotRuntime} from '../../../js/developer/environment/hot-runtime.mjs';
 import {planUpdate, updateScript} from '../../../js/developer/environment/development.mjs';
-import {wantsHot, hotBuilder} from '../../../js/developer/environment/hot.mjs';
+import {wantsHot, hotBuilder, rewriteImports} from '../../../js/developer/environment/hot.mjs';
 import {bundleContext} from '../../../js/developer/environment/bundler.mjs';
 import {packageRoot} from '../../../js/developer/environment/paths.mjs';
 import {esbuild} from '../support.mjs';
@@ -322,6 +322,23 @@ describe('The update channel of wf dev', () => {
         } finally { delete globalThis.hotLater; }
     }, 60000);
 
+    it('rewrites the import() expressions of the code only, not strings, templates, comments or regular expressions', () => {
+        const code = 'a = `import("./x")` + import("./x"); // import("./x")\nb = /import\\("\\.\\/x"\\)/; c = "import(\\"./x\\")";\n'
+            + 'd = `${import("./x")}`; e = import("./y");';
+        expect(rewriteImports(code, ['./x'])).toBe('a = `import("./x")` + __wfImport("./x"); // import("./x")\nb = /import\\("\\.\\/x"\\)/; c = "import(\\"./x\\")";\n'
+            + 'd = `${__wfImport("./x")}`; e = import("./y");');
+    });
+
+    it('gives the namespace of a callable CommonJS module loaded by import() its properties', async () => {
+        const runtime = createHotRuntime();
+        runtime.vendor('npm:lib', () => Object.assign(() => 'called', {helper: 'helper'}));
+        let loaded;
+        runtime.define('main', {lib: 'npm:lib'}, (module, exports, require, hot, url, register, signature, load) => { loaded = load('lib'); });
+        runtime.start('main');
+        const namespace = await loaded;
+        expect(namespace.helper).toBe('helper');
+        expect(namespace.default()).toBe('called');
+    });
     it('leaves an import of a computed specifier to the browser, as the bundle does', async () => {
         const {result} = await preview({
             'main.ts': "(import.meta as any).hot?.accept();\nconst name = '/elsewhere.js';\nvoid import(name).catch(() => {});\n"

@@ -7,7 +7,71 @@ const decoder = new TextDecoder(), encoder = new TextEncoder();
 const scripts = /\.(tsx?|jsx?|mjs|cjs|json)$/;
 const loaderOf = path => ({mjs: 'js', cjs: 'js'})[path.split('.').pop()] ?? path.split('.').pop();
 const unsupported = reason => Object.assign(new Error(reason), {unsupported: true});
-const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * `code` (esbuild's output) with each `import("<specifier>")` of `specifiers` written `__wfImport("<specifier>")`. Only
+ * code is rewritten: strings, template texts, comments and regular expressions are copied as they are.
+ */
+export function rewriteImports(code, specifiers) {
+    const wanted = new Set(specifiers);
+    if (!wanted.size) return code;
+    let out = '', index = 0, previous = '';  // previous: the last significant character of code, for regular expressions
+    const braces = [];  // for each open `${` of a template, the depth of braces within it
+    // After these words a slash starts a regular expression, not a division.
+    const keywordBefore = at => /(?:^|[^\w$.])(?:return|typeof|case|do|else|in|of|new|delete|void|throw|yield|await)\s*$/.test(code.slice(Math.max(0, at - 16), at));
+    const copyQuoted = quote => {
+        const start = index++;
+        while (index < code.length && code[index] !== quote) index += code[index] === '\\' ? 2 : 1;
+        out += code.slice(start, ++index);
+    };
+    // A template's text up to its end or to `${`.
+    const copyTemplate = () => {
+        const start = index;
+        while (index < code.length && code[index] !== '`' && !(code[index] === '$' && code[index + 1] === '{'))
+            index += code[index] === '\\' ? 2 : 1;
+        if (code[index] === '`') { out += code.slice(start, ++index); return; }
+        out += code.slice(start, index += 2);
+        braces.push(0);
+    };
+    while (index < code.length) {
+        const c = code[index], next = code[index + 1];
+        if (c === '/' && next === '/') { const end = code.indexOf('\n', index); const stop = end < 0 ? code.length : end; out += code.slice(index, stop); index = stop; continue; }
+        if (c === '/' && next === '*') { const end = code.indexOf('*/', index + 2); const stop = end < 0 ? code.length : end + 2; out += code.slice(index, stop); index = stop; continue; }
+        if (c === '"' || c === "'") { copyQuoted(c); previous = c; continue; }
+        if (c === '`') { out += c; ++index; copyTemplate(); previous = '`'; continue; }
+        if (c === '/' && (previous === '' || /[(,=:[!&|?{};+\-*%<>~^]/.test(previous) || keywordBefore(index))) {
+            // A regular expression literal: to its closing slash, outside a character class.
+            const start = index++;
+            for (let inClass = false; index < code.length && (inClass || code[index] !== '/'); ++index) {
+                if (code[index] === '\\') ++index;
+                else if (code[index] === '[') inClass = true;
+                else if (code[index] === ']') inClass = false;
+            }
+            out += code.slice(start, ++index);
+            previous = '/';
+            continue;
+        }
+        if (braces.length && (c === '{' || c === '}')) {
+            if (c === '{') ++braces[braces.length - 1];
+            else if (braces[braces.length - 1]-- === 0) { braces.pop(); out += c; ++index; copyTemplate(); previous = '`'; continue; }
+        }
+        if (c === 'i' && code.startsWith('import', index) && !/[\w$.]/.test(code[index - 1] ?? '')) {
+            const call = /^import\(\s*("(?:[^"\\\n]|\\.)*")\s*\)/.exec(code.slice(index, index + 4096));
+            let specifier;
+            try { specifier = call && JSON.parse(call[1]); } catch { specifier = undefined; }
+            if (call && wanted.has(specifier)) {
+                out += `__wfImport(${call[1]})`;
+                index += call[0].length;
+                previous = ')';
+                continue;
+            }
+        }
+        out += c;
+        ++index;
+        if (!/\s/.test(c)) previous = c;
+    }
+    return out;
+}
 
 /** The paths of the packages the project imports, as one script that declares each of them lazily. */
 async function vendorScript(esbuild, {targets, lock, packages, readProject}) {
@@ -106,10 +170,7 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
         }
         // The import() of a module of the build becomes the registry's (__wfImport); esbuild writes its specifier as a JSON
         // string. The others are left to the browser.
-        for (const specifier of literal)
-            compiled = compiled.replace(new RegExp(`\\bimport\\(\\s*${escaped(JSON.stringify(specifier))}\\s*\\)`, 'g'),
-                `__wfImport(${JSON.stringify(specifier)})`);
-        return compiled;
+        return rewriteImports(compiled, literal);
     }
 
     return {
