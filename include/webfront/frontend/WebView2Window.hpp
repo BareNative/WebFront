@@ -78,7 +78,7 @@ class WindowControlWin32 : public WindowControl {
     static constexpr UINT trayBase        = 2000;
     static constexpr UINT contextBase     = 3000;
     static constexpr UINT trayId          = 1;
-    static constexpr int  hotKeyBase      = 0x4000;  // the identifiers of RegisterHotKey, one per global shortcut
+    static constexpr int  hotKeyBase      = 0x4000;  // the identifiers of RegisterHotKey: 0x4000 to 0xBFFF, renewed on each list
 
     struct Accelerator {
         Shortcut    shortcut;
@@ -252,23 +252,30 @@ class WindowControlWin32 : public WindowControl {
             choose(ids, selected, static_cast<std::size_t>(chosen) - trayBase);
     }
 
-    void unregisterHotKeys(std::size_t count) noexcept {
-        for (std::size_t index = 0; index < count; ++index)
-            UnregisterHotKey(window, hotKeyBase + static_cast<int>(index));
+    // The identifier of each global shortcut, in its order: a WM_HOTKEY of a former list, still queued, matches none.
+    std::vector<int> hotKeyIds;
+    int              nextHotKey = hotKeyBase;
+    void             unregisterHotKeys(const std::vector<int>& ids) noexcept {
+        for (const auto id : ids)
+            UnregisterHotKey(window, id);
     }
-    /// Registers each shortcut under hotKeyBase plus its position; on a refusal, none stays registered.
-    WindowStatus registerHotKeys(const std::vector<GlobalShortcut>& shortcuts) {
+    /// Registers each shortcut under a new identifier; on a refusal, none stays registered.
+    std::expected<std::vector<int>, WindowFailure> registerHotKeys(const std::vector<GlobalShortcut>& shortcuts) {
+        std::vector<int> ids;
         for (std::size_t index = 0; index < shortcuts.size(); ++index) {
             const auto shortcut  = parseShortcut(shortcuts[index].shortcut);
             const auto key       = shortcut ? virtualKey(*shortcut) : 0u;
             const UINT modifiers = (shortcut && shortcut->alt ? MOD_ALT : 0u) | (shortcut && shortcut->control ? MOD_CONTROL : 0u)
                                    | (shortcut && shortcut->shift ? MOD_SHIFT : 0u) | (shortcut && shortcut->meta ? MOD_WIN : 0u) | MOD_NOREPEAT;
-            if (!key || !RegisterHotKey(window, hotKeyBase + static_cast<int>(index), modifiers, key)) {
-                unregisterHotKeys(index);
+            const int  id        = nextHotKey;
+            nextHotKey           = nextHotKey == 0xBFFF ? hotKeyBase : nextHotKey + 1;
+            if (!key || !RegisterHotKey(window, id, modifiers, key)) {
+                unregisterHotKeys(ids);
                 return std::unexpected(key ? WindowFailure::failed : WindowFailure::invalid);
             }
+            ids.push_back(id);
         }
-        return {};
+        return ids;
     }
 
     RECT outerRect() const {
@@ -291,7 +298,8 @@ public:
         try {
             removeTray();
             removeMenu();
-            unregisterHotKeys(globals.size());
+            unregisterHotKeys(hotKeyIds);
+            hotKeyIds.clear();
             globals.clear();
             globalSelected = {};
         } catch (...) { }
@@ -313,7 +321,8 @@ public:
             return true;
         }
         if (message == WM_HOTKEY && static_cast<int>(wParam) >= hotKeyBase) {
-            fireGlobal(static_cast<std::size_t>(static_cast<int>(wParam) - hotKeyBase));
+            if (const auto found = std::ranges::find(hotKeyIds, static_cast<int>(wParam)); found != hotKeyIds.end())
+                fireGlobal(static_cast<std::size_t>(found - hotKeyIds.begin()));
             return true;
         }
         if (message == trayMessage && wParam == trayId) {
@@ -575,11 +584,13 @@ public:
             return std::unexpected(WindowFailure::invalid);
         if (!alive())
             return closed();
-        unregisterHotKeys(globals.size());
-        if (const auto refused = registerHotKeys(shortcuts); !refused) {
-            static_cast<void>(registerHotKeys(globals));  // the former ones, which nobody took meanwhile
-            return std::unexpected(refused.error());
+        unregisterHotKeys(hotKeyIds);
+        auto ids = registerHotKeys(shortcuts);
+        if (!ids) {
+            hotKeyIds = registerHotKeys(globals).value_or(std::vector<int>{});  // the former ones, which nobody took meanwhile
+            return std::unexpected(ids.error());
         }
+        hotKeyIds      = std::move(*ids);
         globals        = shortcuts;
         globalSelected = std::move(selected);
         return {};

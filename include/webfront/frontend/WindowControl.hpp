@@ -383,13 +383,19 @@ protected:
     }
 };
 
-/// @brief Whether every toolkit can be given these global shortcuts: at most 64, unique ids, and shortcuts that parse.
+/// @brief Whether every toolkit can be given these global shortcuts: at most 64, unique ids, and shortcuts that parse, each
+/// combination once (two ids on one key would both run on every press under X11, and be refused elsewhere).
 [[nodiscard]] inline bool validGlobalShortcuts(const std::vector<GlobalShortcut>& shortcuts) {
     std::set<std::string> ids;
+    std::vector<Shortcut> keys;
     if (shortcuts.size() > 64)
         return false;
     return std::ranges::all_of(shortcuts, [&](const GlobalShortcut& item) {
-        return !item.id.empty() && ids.insert(item.id).second && parseShortcut(item.shortcut).has_value();
+        const auto key = parseShortcut(item.shortcut);
+        if (item.id.empty() || !ids.insert(item.id).second || !key || std::ranges::find(keys, *key) != keys.end())
+            return false;
+        keys.push_back(*key);
+        return true;
     });
 }
 

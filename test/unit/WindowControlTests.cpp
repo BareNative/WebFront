@@ -57,6 +57,10 @@ const Scenario globalShortcuts{"global shortcuts every toolkit can register", {"
                                    check(!validGlobalShortcuts({
                                        {.id = "a", .shortcut = "K"}
                                    }));
+                                   check(!validGlobalShortcuts({
+                                       {.id = "a", .shortcut = "Ctrl+K"},
+                                       {.id = "b", .shortcut = "control+k"}
+                                   }));
                                    // The page's selection reaches the handler through activate(global), as the key would.
                                    struct Window : BareWindow {
                                        WindowStatus setGlobalShortcuts(const std::vector<GlobalShortcut>& list, Selected selected) override {

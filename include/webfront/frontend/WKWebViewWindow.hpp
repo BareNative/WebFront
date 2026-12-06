@@ -14,6 +14,7 @@
 #if defined(__APPLE__)
 
     #include <algorithm>
+    #include <cctype>
     #include <cmath>
     #include <cstdint>
     #include <cstdlib>
@@ -132,8 +133,49 @@ struct Carbon {
         return (static_cast<std::uint32_t>(text[0]) << 24) | (static_cast<std::uint32_t>(text[1]) << 16) | (static_cast<std::uint32_t>(text[2]) << 8)
                | static_cast<std::uint32_t>(text[3]);
     }
+    // The keyboard layout in use, to find the key that types a character (HIToolbox, CoreFoundation).
+    void* (*currentLayout)()                      = symbol<decltype(currentLayout)>("TISCopyCurrentKeyboardLayoutInputSource");
+    void* (*sourceProperty)(void*, const void*)   = symbol<decltype(sourceProperty)>("TISGetInputSourceProperty");
+    const void* const* layoutDataKey              = symbol<const void* const*>("kTISPropertyUnicodeKeyLayoutData");
+    const std::uint8_t* (*dataBytes)(const void*) = symbol<decltype(dataBytes)>("CFDataGetBytePtr");
+    void (*release)(const void*)                  = symbol<decltype(release)>("CFRelease");
+    std::uint8_t (*keyboardType)()                = symbol<decltype(keyboardType)>("LMGetKbdType");
+    OSStatus (*translate)(const void*,
+                          std::uint16_t,
+                          std::uint16_t,
+                          std::uint32_t,
+                          std::uint32_t,
+                          std::uint32_t,
+                          std::uint32_t*,
+                          unsigned long,
+                          unsigned long*,
+                          std::uint16_t*)         = symbol<decltype(translate)>("UCKeyTranslate");
+
     [[nodiscard]] bool loaded() const {
         return applicationTarget && installHandler && removeHandler && registerHotKey && unregisterHotKey && parameter;
+    }
+    /// The virtual key that types `character` without modifiers in the current layout, or -1.
+    [[nodiscard]] int keyTyping(char character) const {
+        if (!currentLayout || !sourceProperty || !layoutDataKey || !*layoutDataKey || !dataBytes || !release || !keyboardType || !translate)
+            return -1;
+        const auto source = currentLayout();
+        if (!source)
+            return -1;
+        int        found = -1;
+        const auto data  = sourceProperty(source, *layoutDataKey);
+        if (const auto* layout = data ? dataBytes(data) : nullptr) {
+            for (std::uint16_t key = 0; key < 128 && found < 0; ++key) {
+                std::uint32_t dead   = 0;
+                unsigned long length = 0;
+                std::uint16_t typed[4]{};
+                // kUCKeyActionDisplay, no modifiers, kUCKeyTranslateNoDeadKeysMask
+                if (translate(layout, key, 3, 0, keyboardType(), 1, &dead, 4, &length, typed) == 0 && length == 1 && typed[0] < 128
+                    && std::tolower(typed[0]) == static_cast<unsigned char>(character))
+                    found = key;
+            }
+        }
+        release(source);
+        return found;
     }
     static Carbon& instance() {
         static Carbon api;
@@ -141,8 +183,12 @@ struct Carbon {
     }
 };
 
-/// The virtual key code (US layout) of a key of parseShortcut(), or -1.
+/// The virtual key code of a key of parseShortcut(), or -1: the key that types it in the current layout, else its place on a
+/// US keyboard (and always for the keys that type no character).
 inline int virtualKeyCode(const std::string& key) {
+    if (key.size() == 1)
+        if (const auto typed = Carbon::instance().keyTyping(key[0]); typed >= 0)
+            return typed;
     static constexpr std::pair<std::string_view, int> codes[] = {
         {     "a", 0x00},
         {     "s", 0x01},
