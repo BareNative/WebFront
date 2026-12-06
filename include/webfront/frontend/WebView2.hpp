@@ -311,6 +311,7 @@ public:
     // runs no loop of its own and reports its closing to closedHook, once, instead of ending the session.
     bool                  secondary = false;
     std::string           page;  // the page of a secondary window: its control is published under it
+    bool                  placementKept = false;
     std::function<void()> closedHook;
     // Called once when a secondary window starts to end its page (#708): the registry takes it out of its table, so that
     // its page can be opened again while it closes.
@@ -406,10 +407,13 @@ public:
         }
     }
 
-    /// Keeps the placement of a window with `rememberAs` for its next one, while the window still exists.
+    /// Keeps the placement of a window with `rememberAs` for its next one, while the window still exists. Once only: a
+    /// secondary window keeps it when it starts to close, and a window of the same page opened meanwhile may have kept its own
+    /// since.
     void keepPlacement() noexcept {
-        if (!window || !control || windowOptions.rememberAs.empty())
+        if (placementKept || !window || !control || windowOptions.rememberAs.empty())
             return;
+        placementKept = true;
         try {
             if (const auto placement = control->restorablePlacement())
                 savePlacement(windowOptions, *placement);
