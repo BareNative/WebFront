@@ -71,6 +71,6 @@
   "js/developer/scripts/build.mjs": "27d759235705433fc942b6bca2f2833273125a265e89884f953c85320cbe68ae",
   "js/developer/webfront.project.json": "1e6058e1c905f39ab4e1f794e71e208847543c804fa30d85cf20e71d306329d1",
   "js/core/bootstrap/bootstrap.bundle.mjs": "18a0567efa928fddbaa3f8d16a4d1e8440f21709ff2e3058d10ba406b2e9b66d",
-  "js/developer/environment/packages.bundle.mjs": "f148187eab89acb6b959fc273d985a45850c9c42cccb200091173895655a8826",
+  "js/developer/environment/packages.bundle.mjs": "6ec8804aaf287f2f5951cf0dd5880ddbfc816515b28ea1084377685b183783a0",
   "include/webfront/system/DeveloperReleaseData.hpp": "527927cc77e8874dd12553faa76149405e772e97197b611b3b89e9f1136a2c5b"
 }
