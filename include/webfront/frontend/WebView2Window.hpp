@@ -49,8 +49,9 @@ inline std::wstring wide(std::string_view text) {
 /// The virtual key of a parsed shortcut, 0 when the keyboard has none.
 inline UINT virtualKey(const Shortcut& shortcut) {
     const auto& key = shortcut.key;
-    if (key.size() == 1) {
-        const auto scan = VkKeyScanW(static_cast<wchar_t>(key[0]));
+    if (key.size() == 1 || key == "plus") {
+        // The key that types the character in the current layout (its modifiers: layoutModifiers()).
+        const auto scan = VkKeyScanW(key == "plus" ? L'+' : static_cast<wchar_t>(key[0]));
         return scan == -1 ? 0u : static_cast<UINT>(scan & 0xFF);
     }
     static constexpr std::pair<std::string_view, UINT> names[] = {

@@ -1339,21 +1339,27 @@ bool pressGlobalShortcut() {
     void* xtest = dlopen("libXtst.so.6", RTLD_NOW | RTLD_LOCAL);
     if (!xtest)
         return false;
-    using Display = void;
-    auto& x       = webfront::frontend::detail::x11::Xlib::instance();
-    auto  fake    = reinterpret_cast<int (*)(Display*, unsigned, int, unsigned long)>(dlsym(xtest, "XTestFakeKeyEvent"));
-    auto* display = fake ? x.openDisplay(nullptr) : nullptr;
+    // Xlib, which XTest needs, is the test's own: the library's grabs go through XCB.
+    using Display      = void;
+    void* xlib         = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+    auto  fake         = reinterpret_cast<int (*)(Display*, unsigned, int, unsigned long)>(dlsym(xtest, "XTestFakeKeyEvent"));
+    auto  openDisplay  = xlib ? reinterpret_cast<Display* (*)(const char*)>(dlsym(xlib, "XOpenDisplay")) : nullptr;
+    auto  closeDisplay = xlib ? reinterpret_cast<int (*)(Display*)>(dlsym(xlib, "XCloseDisplay")) : nullptr;
+    auto  sync         = xlib ? reinterpret_cast<int (*)(Display*, int)>(dlsym(xlib, "XSync")) : nullptr;
+    auto  toKeysym     = xlib ? reinterpret_cast<unsigned long (*)(const char*)>(dlsym(xlib, "XStringToKeysym")) : nullptr;
+    auto  toKeycode    = xlib ? reinterpret_cast<unsigned char (*)(Display*, unsigned long)>(dlsym(xlib, "XKeysymToKeycode")) : nullptr;
+    auto* display      = fake && openDisplay && closeDisplay && sync && toKeysym && toKeycode ? openDisplay(nullptr) : nullptr;
     if (!display)
         return false;
     const auto code = [&](const char* name) {
-        return static_cast<unsigned>(x.keysymToKeycode(display, x.stringToKeysym(name)));
+        return static_cast<unsigned>(toKeycode(display, toKeysym(name)));
     };
     for (const auto* name : {"Control_L", "Alt_L", "Shift_L", "F9"})
         fake(display, code(name), 1, 0);
     for (const auto* name : {"F9", "Shift_L", "Alt_L", "Control_L"})
         fake(display, code(name), 0, 0);
-    x.sync(display, 0);
-    x.closeDisplay(display);
+    sync(display, 0);
+    closeDisplay(display);
     return true;
 #else
     return false;
