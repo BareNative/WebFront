@@ -101,7 +101,7 @@ Review and commit the updated checked-in bootstrap bundles and checksums. Regene
 is committed on a release branch before the tag, because the publication workflow requires it to match the build, and it
 reaches the default branch only after the deployed files are verified, so that the default bootstrap never names an
 archive that is unavailable. The header pins the exact environment archive and URL.
-The environment pins the starter archive in turn. `provision.json` is informational; applications
+The environment pins each starter archive in turn. `provision.json` is informational; applications
 do not discover a replacement trust hash from that remote file or follow `latest` at startup.
 
 The static branch preserves every version. Republishing identical bytes is allowed; replacing a

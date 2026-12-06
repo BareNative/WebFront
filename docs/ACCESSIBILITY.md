@@ -31,7 +31,7 @@ tagged `wcag2a`, `wcag2aa`, `wcag21a` and `wcag21aa`. A failure names each rule,
 Without axe-core in the lock the matcher fails and says what to install. It needs an environment built from these
 sources (1.3.2); the published 1.3.1 does not have it.
 
-The `app` and `life` starters carry this spec (`accessibility.spec.mjs`), and `wf init` declares it in `test.specs`.
+The `app`, `life` and `store` starters carry this spec (`accessibility.spec.mjs`), and `wf init` declares it in `test.specs`.
 `wf create` prints what to install. In a project that already has a manifest, where `wf init` will not run again, it
 declares the spec when there is no `test` entry, and otherwise says what to add to `test.specs`; before `wf init`, for
 another destination than `ui`, it says what to declare.
@@ -47,7 +47,7 @@ over a gradient or a canvas) do not fail the matcher.
 | Forms and tables generated from C++ descriptions ([forms](FORMS.md)) | axe: no violation |
 | Embedded fallback page | axe: no violation |
 | Developer terminal, collapsed and floating, its tab menu, the inspector panels and their window | axe: no violation (`developer_integration`, part `jasmine`) |
-| `app` and `life` starters | their own spec: no violation (same part) |
+| `app`, `life` and `store` starters | their own spec: no violation (same part) |
 | Host-loop, PTY and `life/react` examples | fixed by review; not checked by axe |
 | DOM islands | not checked: their content is the application's |
 

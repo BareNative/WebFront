@@ -2,6 +2,7 @@
 import {rejects, throws, integrity} from '../support.mjs';
 import {resolvePackages, downloadPackage, validateLock} from '../../../js/developer/environment/packages.bundle.mjs';
 import {packageEntry, normalize, virtualPlugin} from '../../../js/developer/environment/bundler.mjs';
+import {packageImport} from '../../../js/developer/environment/entry.mjs';
 import {generateProvider, compress} from '../../../js/developer/environment/embed.mjs';
 import {environmentFiles, bootstrap} from '../../../js/developer/environment/bootstrap.mjs';
 import {publish, responseBytes} from '../../../js/developer/environment/io.mjs';
@@ -117,6 +118,76 @@ describe('The environment', () => {
         let resolve;
         virtualPlugin({packages: {}, roots: {}}, {}, async () => undefined).setup({onResolve: (_, cb) => { resolve = cb; }, onLoad() {}});
         await rejects(resolve({path: 'node:fs', importer: 'entry.tsx', namespace: 'project', kind: 'import-statement'}), /Unsupported browser import/);
+    });
+
+    it('resolves the "#" imports of a locked package to its own files, and no others', async () => {
+        const manifest = {name: 'lib', imports: {'#constants': {browser: './src/browser.js', default: './src/node.js'}, '#utils/*': './src/utils/*.js'}};
+        const lock = {roots: {lib: {id: 'lib@1.0.0'}}, packages: {'lib@1.0.0': {name: 'lib', manifest, dependencies: {}}}};
+        const files = {'lib@1.0.0': new Map(['index.js', 'src/browser.js', 'src/utils/a.js'].map(path => [path, encode('')]))};
+        let resolve;
+        virtualPlugin(lock, files, async () => undefined).setup({onResolve: (_, cb) => { resolve = cb; }, onLoad() {}});
+        const from = path => resolve({path, importer: 'lib@1.0.0/index.js', namespace: 'npm', kind: 'import-statement'});
+        expect((await from('#constants')).path).toBe('lib@1.0.0/src/browser.js');
+        expect((await from('#utils/a')).path).toBe('lib@1.0.0/src/utils/a.js');
+        await rejects(from('#absent'), /does not export/);
+        await rejects(resolve({path: '#constants', importer: 'main.ts', namespace: 'project', kind: 'import-statement'}), /Unsupported browser import/);
+    });
+
+    it('resolves a "#" import that names another package among the dependencies of the importer', async () => {
+        const manifest = {name: 'lib', imports: {'#parser': 'parser-lib', '#tools/*': '@scope/tools/*', '#absent': 'not-installed',
+            '#url': 'https://example.test/x.js', '#node': 'node:fs'}};
+        const lock = {roots: {lib: {id: 'lib@1.0.0'}, 'parser-lib': {id: 'parser-lib@2.0.0'}}, packages: {
+            'lib@1.0.0': {name: 'lib', manifest, dependencies: {'parser-lib': 'parser-lib@1.0.0', '@scope/tools': '@scope+tools@1.0.0'}},
+            'parser-lib@1.0.0': {name: 'parser-lib', manifest: {main: 'main.js'}, dependencies: {}},
+            'parser-lib@2.0.0': {name: 'parser-lib', manifest: {main: 'main.js'}, dependencies: {}},
+            '@scope+tools@1.0.0': {name: '@scope/tools', manifest: {exports: {'./*': './src/*.js'}}, dependencies: {}}}};
+        const files = {'parser-lib@1.0.0': new Map([['main.js', encode('')]]), '@scope+tools@1.0.0': new Map([['src/a.js', encode('')]])};
+        let resolve;
+        virtualPlugin(lock, files, async () => undefined).setup({onResolve: (_, cb) => { resolve = cb; }, onLoad() {}});
+        const from = path => resolve({path, importer: 'lib@1.0.0/index.js', namespace: 'npm', kind: 'import-statement'});
+        expect((await from('#parser')).path).toBe('parser-lib@1.0.0/main.js');
+        expect((await from('#tools/a')).path).toBe('@scope+tools@1.0.0/src/a.js');
+        await rejects(from('#absent'), /Uninstalled browser dependency: not-installed/);
+        await rejects(from('#url'), /Unsupported package export/);
+        await rejects(from('#node'), /Unsupported package export/);
+    });
+
+    it('applies the "browser" field and the conditions to what a "#" import gives', async () => {
+        const manifest = {name: 'lib', imports: {'#file': './node.js', '#hidden': './secret.js', '#to-package': './shim.js', '#named': './node.js',
+            '#package': 'fs-like', '#kind': {require: './cjs.js', import: './esm.js'}, '#none': {node: './node.js'},
+            '#list': [{node: './node.js'}, './esm.js'], '#private/*': './private/*.js', '#private/closed/*': null},
+        browser: {'./node.js': './browser.js', './secret.js': false, './shim.js': 'dep', 'fs-like': false, '#named': './esm.js'}};
+        const lock = {roots: {}, packages: {'lib@1.0.0': {name: 'lib', manifest, dependencies: {dep: 'dep@1.0.0'}},
+            'dep@1.0.0': {name: 'dep', manifest: {main: 'main.js'}, dependencies: {}}}};
+        const files = {'lib@1.0.0': new Map(['node.js', 'browser.js', 'secret.js', 'shim.js', 'cjs.js', 'esm.js'].map(path => [path, encode('')])),
+            'dep@1.0.0': new Map([['main.js', encode('')]])};
+        let resolve;
+        virtualPlugin(lock, files, async () => undefined).setup({onResolve: (_, cb) => { resolve = cb; }, onLoad() {}});
+        const from = (path, kind = 'import-statement') => resolve({path, importer: 'lib@1.0.0/index.js', namespace: 'npm', kind});
+        expect((await from('#file')).path).toBe('lib@1.0.0/browser.js');
+        expect((await from('#hidden')).namespace).toBe('empty');
+        expect((await from('#to-package')).path).toBe('dep@1.0.0/main.js');
+        expect((await from('#named')).path).toBe('lib@1.0.0/esm.js');
+        expect((await from('#package')).namespace).toBe('empty');
+        expect((await from('#kind')).path).toBe('lib@1.0.0/esm.js');
+        expect((await from('#kind', 'require-call')).path).toBe('lib@1.0.0/cjs.js');
+        expect((await from('#list')).path).toBe('lib@1.0.0/esm.js');
+        await rejects(from('#none'), /Unsupported package export/);
+        await rejects(from('#private/closed/a'), /Unsupported package export/);
+    });
+
+    it('orders overlapping "*" patterns of exports and imports as Node does', () => {
+        // The longer prefix wins over the longer key, in either order of declaration; then the longer key.
+        const patterns = {'./*/very/long/suffix.js': './suffix/*.js', './feature/*': './prefix/*', './feature/*.js': './both/*.js'};
+        for (const exports of [patterns, Object.fromEntries(Object.entries(patterns).reverse())]) {
+            expect(packageEntry({exports}, 'feature/very/long/suffix.js')).toBe('both/very/long/suffix.js');
+            expect(packageEntry({exports}, 'feature/a')).toBe('prefix/a');
+            expect(packageEntry({exports}, 'other/very/long/suffix.js')).toBe('suffix/other.js');
+        }
+        const imports = {'#*/internal/index': './suffix/*.js', '#lib/*': './prefix/*.js'};
+        expect(packageImport({imports}, '#lib/internal/index')).toEqual({file: 'prefix/internal/index.js'});
+        // "*" is never empty.
+        throws(() => packageEntry({exports: {'./a*a': './*.js'}}, 'a'), /does not export/);
     });
 
     it('generated gzip words decode to the exact resources and generation is reproducible', async () => {

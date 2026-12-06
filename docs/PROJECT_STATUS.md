@@ -237,7 +237,7 @@ are retained for investigation; diagnostics alone do not establish a correction.
   [DOM from C++](DOM.md). A direct engine transport remains future work.
   The optional [React adapter](REACT.md) provides a coalesced C++ store and a StrictMode-safe
   `Island`, demonstrated in the Life variant. Its npm archive is prepared locally; public
-  registry publication is a separate action. `@webfront/store` carries the same C++ snapshots to any library; Solid 1.9.9 and Preact 10.27.2 are tested beside React, while Svelte, Vue and Lit adapters are documented but not run (`docs/STORE.md`).
+  registry publication is a separate action. `@webfront/store` carries the same C++ snapshots to any library; Solid 1.9.9, Preact 10.27.2, Vue 3.5.45 (`@vue/runtime-dom`, not `.vue` files) and Lit 3.3.3 are tested beside React 19.3.1 against the same C++ store, each at that version only. Svelte 5.60.2 (`svelte/store`, not `.svelte` components) is tested without a C++ store, and needs environment 1.3.2, not yet published (`js/store/README.md`). The `store` starter uses a copy of the package without a UI library; it reaches `wf create` with the next published developer environment, and depending on the package instead waits for its publication.
   Optional [forms and inspectors](FORMS.md) are generated from C++23 type descriptors, which also
   produce TypeScript declarations for `wf check`; an optional C++26 layer reflects the descriptors
   from annotations and is compiled and tested only with GCC 16 (`-std=c++26 -freflection`).

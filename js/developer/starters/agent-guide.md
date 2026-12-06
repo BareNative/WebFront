@@ -32,7 +32,8 @@ int main() {
 
 ## The development loop
 
-`wf create <starter>` takes the name of a **starter**, not the name of your project: `app` is a minimal TypeScript interface
+`wf create <starter>` takes the name of a **starter**, not the name of your project (`store`, when the environment lists it,
+renders a C++ state store without a UI library): `app` is a minimal TypeScript interface
 (environment 0.9.2 or later), `life` the React example. In the application's terminal, with environment **0.9.2 or later**:
 
 ```text

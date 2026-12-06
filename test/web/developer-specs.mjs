@@ -151,7 +151,7 @@ try {
     const environment = await (await fetch('/webfront/developer/environment/environment.json')).json();
     const currentDistribution = !config.environment.startsWith('https:');
     assert(!currentDistribution || runtime.interruptKey === '\x1b', 'The environment must interrupt a command on Escape');
-    if (currentDistribution) assert(JSON.stringify(Object.keys(environment.starters)) === JSON.stringify(['app', 'life']), 'Only the application and Life starters must be shipped');
+    if (currentDistribution) assert(JSON.stringify(Object.keys(environment.starters)) === JSON.stringify(['app', 'life', 'store']), 'Only the application, Life and store starters must be shipped');
     config.starters = Object.fromEntries(Object.entries(environment.starters).map(([name, value]) => [name, {url: new URL(value.archive, new URL(config.environment, location.href)).href, integrity: value.integrity}]));
     const createFrame = () => {
         const frame = document.createElement('iframe');
@@ -963,6 +963,11 @@ try {
         await specsOf(['appui/accessibility.spec.mjs']);
         const application = await tested();
         assert(application.report?.status === 'passed' && application.report.total === 2, `The app starter must have no violation: ${application.error?.message}`);
+
+        await execute(['create', 'store', 'storeui'], context);
+        await specsOf(['storeui/accessibility.spec.mjs']);
+        const stored = await tested();
+        assert(stored.report?.status === 'passed' && stored.report.total === 2, `The store starter must have no violation: ${stored.error?.message}`);
 
         // The environment's own pages: the terminal, the tab's menu and every inspector panel, with the same rules.
         const auditLock = await runtime.readLock(webFront);
