@@ -7,6 +7,8 @@
 | 0.1 | 2026-10-20 | Proposée | Ambroise Leclerc | Proposition et première implémentation du résolveur npm et du compilateur navigateur. | À renseigner après intégration. |
 | 0.2 | 2026-10-22 | Proposée | Ambroise Leclerc | Alignement sur ADR-016 : la proposition devient la base de l'architecture ; preuves multiplateformes manquantes listées. | [404fed2](https://github.com/ambroise-leclerc/WebFront/commit/404fed2c2145d4faba8efee035e10522ff87a91f) |
 | 1.0 | 2026-10-24 | Acceptée | Ambroise Leclerc | Qualification multiplateforme du parcours développeur (#316) : la proposition est acceptée. | [#348](https://github.com/ambroise-leclerc/WebFront/pull/348) |
+| 1.1 | 2026-12-05 | Proposée | Ambroise Leclerc | `wf dev` remplace la feuille de style seule sans recharger la page (#763). | [e1bc438](https://github.com/ambroise-leclerc/WebFront/commit/e1bc4381) |
+| 1.2 | 2026-12-06 | Proposée | Ambroise Leclerc | Remplacement à chaud des modules en développement : graphe de modules, canal de mise à jour, React Fast Refresh, `import.meta.hot` et limites (#763). | Branche `763-hmr` |
 
 ## Statut et date
 
@@ -46,6 +48,33 @@ processus C++ de compilation ou shell n'est lancé. La transformation TS n'effec
 [ADR-016](ADR-016-bootstrap-comme-socle.md) retient cette proposition comme base de l'architecture.
 Elle est **Acceptée** depuis les preuves de #316 (voir le statut). Les providers et composants historiques évoqués ici suivent la
 trajectoire de retrait de l'ADR-016.
+
+## Remplacement à chaud des modules (1.1 et 1.2, développement seulement)
+
+`wf dev`, et lui seul, met à jour l'aperçu sans le recharger, pour que le document, le pont et son `UI` demeurent.
+
+- **Feuille de style.** Si seul `app.css` change, la nouvelle feuille est chargée dans le document.
+- **Aperçus concernés.** Ceux qui incluent `react-dom` ou utilisent `import.meta.hot`. Les autres restent le bundle
+  ordinaire, rechargé à chaque changement.
+- **Graphe.** Le build esbuild ordinaire reste exécuté d'abord : il donne les diagnostics, le CSS, les ressources et,
+  par son `metafile`, le graphe résolu. Chaque module du projet est ensuite transformé seul en une fabrique CommonJS
+  d'un registre, retransformé uniquement quand sa source change ; les paquets importés forment un seul script, reconstruit
+  quand leurs entrées ou le lock changent. Aucune seconde résolution d'imports n'est écrite.
+- **Canal.** Le même `app.js` publié contient le registre et tous les modules ; une publication y joint `update.js`
+  avec les seuls modules modifiés, que la boucle charge comme script dans le document affiché (même origine, sans
+  `eval`). Aucune connexion ni fonction C++ nouvelle.
+- **Frontières.** Un module accepte par `import.meta.hot.accept()` (lui-même seulement ; `dispose`, `data`,
+  `invalidate`) ou parce que tous ses exports sont des composants React. Sinon la mise à jour remonte vers ses
+  importateurs ; sans frontière, ou en cas d'échec, la page est rechargée et la raison écrite.
+- **React Fast Refresh.** `react-refresh` et la transformation Babel (`@babel/standalone`) sont verrouillés dans le
+  lock de l'environnement, servis par lui, la transformation n'étant téléchargée que pour un projet React.
+  `build`, `preview`, `test` et `embed` ne les incluent pas et définissent `import.meta.hot` comme `undefined`.
+- **Limites.** Aperçu en mode développement, modules du projet non minifiés ; pas d'`import()` littéral d'un module
+  groupé ni d'`await` de premier niveau (bundle ordinaire dans ce cas) ; pas d'`accept` des dépendances ni de liaisons
+  ES vivantes vers les anciens importateurs. Ce n'est pas la sémantique d'un build : `wf preview` reste la référence.
+- **Alternatives écartées.** Une transformation Refresh écrite à la main ou par expressions régulières (signatures des
+  hooks incertaines) ; un serveur de modules ES natifs (une requête par module et une seconde résolution des paquets) ;
+  Babel pour tous les projets (poids sans utilité).
 
 ## Alternatives et conséquences
 
