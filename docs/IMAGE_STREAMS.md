@@ -18,8 +18,9 @@ build/examples/WebFrontImageStream --raw    # the typed-array fallback
   skipped, so latency does not grow when the page or the network is slow. No `WebFront.js`, wire format or core change.
 - JPEG is encoded with libjpeg, searched by default on Linux only (`-DWEBFRONT_IMAGE_STREAM_JPEG=ON` elsewhere, with a
   libjpeg of your toolchain). Without it, or when the page cannot decode, the pixels are sent as they are.
-- At 960 x 720 the fallback is usable on a desktop; at 1920 x 1080 and 30 images a second it costs a large part of the
-  frame period (see below).
+- Which format is faster depends on the engine and the machine. Under WebKitGTK, CEF and WebView2, JPEG had the lower
+  latency; on the hosted macOS runner, where WKWebView decoded a JPEG slowly, raw pixels did as well at 960 x 720 and
+  better at 1920 x 1080 (see below). Measure on your target; `--raw` is one option away.
 
 The example asks for one image at a time. The benchmark keeps two in flight, so its throughput figures are higher than
 the example's would be; its latencies at 30 images a second are the relevant comparison.
@@ -72,6 +73,40 @@ The WebKitGTK host figures are higher than the CEF ones for the same host work; 
 A JPEG frame is about 81 KB at 960 x 720 and 238 KB at 1920 x 1080 (raw: 2.8 MB and 8.3 MB). libjpeg took about 2 ms
 and 6 ms per frame; drawing it took the page 3 to 5 ms and 10 to 12 ms.
 
+### WebView2 and WKWebView (hosted runners)
+
+Recorded on 2026-12-06 by the `image_streams` dispatch of `BuildAndTest.yml`, Release builds, one run each, on GitHub's
+hosted virtual machines: `windows-2025` (4 logical processors reported to the page, Edge WebView2 158) and `macos-26`
+(3 reported, system WKWebView). Their GPU and the load of their physical hosts are unknown, so **do not compare these
+figures with the tables above**. Neither host had a JPEG library: the page encoded the JPEG frames once, beforehand, so
+**the latencies contain no encoding time** and are not comparable with the JPEG latencies above either. There is no
+shared memory track, and on macOS the engine's CPU is not measured.
+
+| Track, WebView2 | 960x720 at 30 fps: latency, CPU | 960x720 max fps | 1920x1080 at 30 fps: fps, latency, CPU | 1920x1080 max fps |
+| --- | --- | ---: | --- | ---: |
+| raw-bridge | 4.5 / 10.2, 0.02 + 0.21 | 218 | 30.0, 11.9 / 14.2, 0.07 + 0.49 | 76 |
+| raw-route | 10.5 / 12.1, 0.32 + 0.57 | 98 | 30.0, 31.9 / 36.6, 1.08 + 1.61 | 32 |
+| jpeg-bridge | 3.3 / 3.7, 0.02 + 0.13 | 405 | 30.0, 7.3 / 7.8, 0.02 + 0.26 | 147 |
+| jpeg-route | 3.3 / 3.6, 0.02 + 0.15 | 396 | 30.0, 7.5 / 8.1, 0.04 + 0.29 | 149 |
+
+| Track, WKWebView | 960x720 at 30 fps: fps, latency, host CPU | 960x720 max fps | 1920x1080 at 30 fps: fps, latency, host CPU | 1920x1080 max fps |
+| --- | --- | ---: | --- | ---: |
+| raw-bridge | 28.0, 17.0 / 31.0, 0.09 | 110 | 28.2, 24.6 / 41.0, 0.13 | 50 |
+| raw-route | 25.4, 32.8 / 105, 0.45 | 32 | 12.6, 158 / 176, 0.60 | 10 |
+| jpeg-bridge | 28.4, 18.1 / 42.2, 0.04 | 52 | 29.4, 34.6 / 72.3, 0.04 | 30 |
+| jpeg-route | 17.2, 47.7 / 169, 0.04 | stalled | 24.6, 67.3 / 84.3, 0.10 | 31 |
+
+The JPEG frames each engine encoded at "quality 0.85" differ in size: 53 KB and 153 KB under WebView2, 155 KB and 461 KB
+under WKWebView. Drawing one took 2.5 ms and 6.5 ms under WebView2, 16 ms and 31 ms under WKWebView.
+
+WebCodecs, same method as below (median / 95th percentile):
+
+| Codec | WebView2 960x720 | WebView2 1920x1080 | WKWebView 960x720 | WKWebView 1920x1080 |
+| --- | --- | --- | --- | --- |
+| VP8 | 2.9 / 3.3 ms | 7.7 / 8.7 ms | 41 / 70 ms | 46 / 77 ms |
+| VP9 | 2.7 / 3.2 ms | 7.3 / 8.3 ms | 27 / 53 ms | 39 / 51 ms |
+| H.264 baseline (Annex B) | 2.3 / 2.8 ms | 6.3 / 7.3 ms | 29 / 39 ms | 37 / 51 ms |
+
 ### Encoding on the host
 
 `test/web/image-stream/host-encoders.sh` times ffmpeg 8.0.1 on the same frames (160 per size, RGBA input, conversion
@@ -102,17 +137,20 @@ time (median / 95th percentile). The content differs from the frames above.
 
 ## Why the other tracks were not selected
 
-- **WebCodecs.** Decoding a frame costs about what decoding a JPEG does. What it saves is bandwidth, which the loopback
-  does not lack. It needs a video encoder in the host: the software VP8 and VP9 timings above are close to or beyond the
-  frame period at 1920 x 1080, and H.264, the codec with fast and hardware encoders, did not decode in either engine
-  tested (WebKitGTK accepts the configuration and then fails on the stream its own encoder produced; whether another
-  H.264 stream decodes was not tried). Reconsider it for a remote browser on a narrow link.
-- **Streamed route.** In WebKitGTK, at 30 images a second, a frame arrived about one frame period later than over the
-  bridge, as if the end of each frame were held until more data came, and the unpaced 960 x 720 JPEG case stalled. CEF
-  showed no such delay, which points to the WebKit side of the exchange; the cause was not identified. Raw frames were
-  slower than over the bridge in both engines (the server sends a route's body in chunks of 8 KiB, each read on a worker
-  thread, which may explain it). One viewer also holds one of the 4 route worker threads for as long as it watches
-  ([HTTP_ASSETS](HTTP_ASSETS.md#streaming-and-dynamic-routes-454)).
+- **WebCodecs.** Decoding a frame costs about what decoding a JPEG does, or more (WKWebView on the hosted runner). What
+  it saves is bandwidth, which the loopback does not lack. It needs a video encoder in the host: the software VP8 and
+  VP9 timings above are close to or beyond the frame period at 1920 x 1080, and H.264, the codec with fast and hardware
+  encoders, decodes under WebView2 and WKWebView but not under WebKitGTK (which accepts the configuration and then
+  fails on the stream its own encoder produced; whether another H.264 stream decodes was not tried) nor the CEF build.
+  Reconsider it for a remote browser on a narrow link.
+- **Streamed route.** It depends on the engine. Under WebView2 and CEF its JPEG figures equal the bridge's. Under
+  WKWebView it fell behind (17 and 25 images a second where 30 were asked, and the same stall of the unpaced 960 x 720
+  JPEG case as under WebKitGTK). In WebKitGTK, at 30 images a second, a frame arrived about one frame period later than
+  over the bridge, as if the end of each frame were held until more data came, and the unpaced 960 x 720 JPEG case
+  stalled. Both WebKit engines being affected points to WebKit's side of the exchange; the cause was not identified.
+  Raw frames were slower than over the bridge in all four engines (the server sends a route's body in chunks of 8 KiB,
+  each read on a worker thread, which may explain it). One viewer also holds one of the 4 route worker threads for as
+  long as it watches ([HTTP_ASSETS](HTTP_ASSETS.md#streaming-and-dynamic-routes-454)).
 - **Shared memory.** By far the fastest, and the only track that holds 1920 x 1080 raw frames comfortably. It is not
   selected: it was prototyped for one embedded engine only, needs a native web process extension in the page's process,
   needs WebKitGTK's sandbox disabled (the development mode), offers nothing to a browser on another machine, and the
@@ -124,12 +162,11 @@ time (median / 95th percentile). The content differs from the frames above.
 
 ## Not measured
 
-- WebView2 and WKWebView: no maintainer machine used here runs them. The `image_streams` dispatch of `BuildAndTest.yml`
-  records them on hosted runners (artifacts `image-streams-*`); their host has no JPEG library, so the page encodes the
-  JPEG tracks and there is no host encoding figure. On macOS the engine's CPU is not measured. **No figures are recorded
-  here yet.**
-- Jetson Orin Nano: measured by a manual dispatch of the hardware validation ([JETSON_RUNNER](JETSON_RUNNER.md)). **No
-  figures are recorded here yet.**
+- **Jetson Orin Nano: no figures.** The measurement is part of the manual hardware validation
+  ([JETSON_RUNNER](JETSON_RUNNER.md)), but its job was skipped when dispatched: its guard still requires the repository
+  name `ambroise-leclerc/WebFront`, which no longer matches since the move to BareNative. Changing that guard is a
+  maintainer's decision.
+- Host-side JPEG encoding on Windows and macOS, and the engine's CPU on macOS.
 - A GPU-accelerated display, a physical screen, a browser on another machine.
 
 ## Running it again
