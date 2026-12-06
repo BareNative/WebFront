@@ -495,6 +495,9 @@ public:
             resize();
         });
         control->answerContextMenu = answerContextMenu;
+        control->modalPump         = [] {
+            uiExecutorHostOf<WebView2Frontend>().drain();
+        };
         static_cast<void>(control->setMinimumSize(windowOptions.minimumWidth, windowOptions.minimumHeight));
         if (windowOptions.width < windowOptions.minimumWidth || windowOptions.height < windowOptions.minimumHeight)
             static_cast<void>(

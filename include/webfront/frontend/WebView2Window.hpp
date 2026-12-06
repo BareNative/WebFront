@@ -104,6 +104,23 @@ class WindowControlWin32 : public WindowControl {
         std::optional<std::size_t> chosen;
     };
     ShownContext* shownContext = nullptr;
+    // The modal loop of a menu dispatches timers but not the messages posted to wake the interface thread: while a menu is
+    // open, a timer runs modalPump (the executor's queue) instead.
+    static inline thread_local const std::function<void()>* activePump = nullptr;
+    static void CALLBACK onModalTimer(HWND, UINT, UINT_PTR, DWORD) {
+        if (activePump && *activePump)
+            (*activePump)();
+    }
+    /// Runs menu with TrackPopupMenu, the interface thread's work still running.
+    BOOL trackModal(HMENU menu, POINT at) {
+        const auto outer = std::exchange(activePump, &modalPump);
+        const auto timer = SetTimer(nullptr, 0, 25, onModalTimer);
+        const auto chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
+        if (timer)
+            KillTimer(nullptr, timer);
+        activePump = outer;
+        return chosen;
+    }
 
     [[nodiscard]] bool alive() const {
         return window && IsWindow(window);
@@ -205,7 +222,7 @@ class WindowControlWin32 : public WindowControl {
         POINT at{};
         GetCursorPos(&at);
         SetForegroundWindow(window);  // without it the menu does not close when the user clicks elsewhere
-        const auto chosen = TrackPopupMenu(trayMenu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
+        const auto chosen = trackModal(trayMenu, at);
         if (chosen >= static_cast<BOOL>(trayBase))
             choose(trayIds, traySelected, static_cast<std::size_t>(chosen) - trayBase);
     }
@@ -217,6 +234,9 @@ class WindowControlWin32 : public WindowControl {
     }
 
 public:
+    /// What the interface thread runs while a menu is open (WebView2: the executor's queue).
+    std::function<void()> modalPump;
+
     WindowControlWin32(HWND handle, std::function<void()> onClientAreaChanged) : window(handle), relayout(std::move(onClientAreaChanged)) { }
     ~WindowControlWin32() override {
         release();
@@ -545,7 +565,7 @@ protected:
         // A menu shown from inside another one's loop replaces it as the one activate() chooses in, until it closes.
         shown.menu       = popup;
         const auto outer = std::exchange(shownContext, &shown);
-        const auto chosen = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
+        const auto chosen = trackModal(popup, at);
         shownContext      = outer;
         DestroyMenu(popup);
         std::optional<std::string> id;
