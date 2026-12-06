@@ -23,9 +23,9 @@ these entries stays in the GitHub releases and the Git history.
 - Optional window service for the page (`webfront::services::Window`, `windowService()` of `@webfront/services`), answering the embedded view only (#764, ADR-020).
 - A unit that only registers C++ functions or calls JavaScript can include the light `webfront/Bridge.hpp` and compiles in about a third of the time: pass it `webfront::bridgeFunctions(app)` or `webfront::bridgeUI(ui)` (#766, ADR-029).
 - Measure the build of an application unit with MSVC and try `import webfront;` with it again: the light header makes a unit about four times cheaper, and the module is refused as with Clang (#766, `docs/BUILD_TIME_STUDY.md`).
-- Bundle npm packages that use `#` subpath imports (the `imports` of their `package.json`, naming their own files or a dependency), such as Svelte 5, once an environment with it is published (#767).
+- Bundle npm packages that use `#` subpath imports (the `imports` of their `package.json`, naming their own files or a dependency), such as Svelte 5 (environment 1.3.2, #767).
 - Start an interface without a UI library on a C++ state store with `wf create store`, once an environment with it is published (#767, `docs/STORE.md`).
-- `@webfront/store` adapters for Vue and Lit are run in the browser suite, and the Svelte store contract with `svelte/store` 5 in a `wf test` case, with a per-library support policy (#767, ADR-010).
+- `@webfront/store` adapters for Vue, Lit and Svelte 5 (`svelte/store`) are run in the browser suite on the same C++ store, with a per-library support policy (#767, ADR-010).
 - Verify that the Life installer leaves nothing behind: Settings and start-menu entries on Windows, every file and the package record on Debian (#762, `docs/DISTRIBUTION.md`).
 - Use an installed WebFront with `find_package(WebFront)`, offline, through `cmake --install`, a vcpkg overlay port or a Conan recipe of the repository (#762, ADR-028, `docs/DISTRIBUTION.md`).
 - Build an installer of your application with `webfront_package()`: Debian package with the WebKitGTK profile, macOS disk image or NSIS installer that detects the WebView2 runtime (#762, ADR-028, `docs/DISTRIBUTION.md`).

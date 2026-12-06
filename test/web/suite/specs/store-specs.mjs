@@ -6,6 +6,7 @@ import {createElement, render} from 'preact';
 import {useSyncExternalStore} from 'preact/compat';
 import {createApp, h, onScopeDispose, shallowRef} from '@vue/runtime-dom';
 import {LitElement, html} from 'lit';
+import {derived, get} from 'svelte/store';
 
 const until = async predicate => {
     const deadline = performance.now() + 5000;
@@ -143,5 +144,23 @@ describe('Optional @webfront/store package', () => {
             view.remove();
             expect(counter.listeners).toBe(0);
         } finally { view.remove(); dispose(); frame.remove(); }
+    });
+
+    it('drives a derived Svelte store with one message for 1000 C++ updates', async () => {
+        const frame = await page();
+        const {counter, store, dispose} = counted(frame);
+        // The readable's subscribe is the contract of svelte/store: the value at once, then each change; a derived store
+        // subscribes to it while it has a subscriber.
+        const readable = {subscribe: run => store.readable.subscribe(run)};
+        const seen = [];
+        try {
+            expect(get(readable)).toEqual([0, 'initial']);
+            const off = derived(readable, value => value.join(' ')).subscribe(value => seen.push(value));
+            await burst(frame);
+            await until(() => seen.at(-1) === '999 été 🌍');
+            off();
+            expect(seen).toEqual(['0 initial', '999 été 🌍']);
+            expect(counter.messages).toBe(1);
+        } finally { dispose(); frame.remove(); }
     });
 });

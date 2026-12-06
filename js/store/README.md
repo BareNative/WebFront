@@ -34,15 +34,15 @@ class StoreController {
 
 ## Support policy
 
-Each library is supported at the version of its row, which the tests lock. The browser suite runs React, Solid, Preact, Vue and Lit
+Each library is supported at the version of its row, which the tests lock. The browser suite runs React, Solid, Preact, Vue, Lit and Svelte
 against the same C++ store: 1000 `set` give the page one message. Another version, and any other library, is not qualified; an adapter that fails at
 another version is not a defect of `@webfront/store` unless the contract above is broken. WebFront moves a locked version
 in a change that runs the suite with it.
 
-- **Svelte**: Svelte 5 uses `#` subpath imports, which `wf` resolves from environment 1.3.2, not yet published; an earlier
-  environment fails to build it. Its case runs `wf test` in the environment built from the sources and calls the page
-  receiver itself, not a C++ store. `wf` has no Svelte compiler step, so it does not build `.svelte` components. What is tested is the store
-  contract with `svelte/store`; a component compiled by your own toolchain, with its `$` syntax, is not run here.
+- **Svelte**: Svelte 5 uses `#` subpath imports, which `wf` resolves from environment 1.3.2 (published); an earlier
+  environment fails to build it. `wf` has no Svelte compiler step, so it does not build `.svelte` components. What is tested
+  is the store contract with `svelte/store` (`derived`), driven by the same C++ store as the other libraries; a component compiled by
+  your own toolchain, with its `$` syntax, is not run here.
 - **Vue**: `wf` does not compile `.vue` single-file components: write components with `h` or render functions. The `vue`
   package itself is not installed by the suite, only `@vue/runtime-dom`.
 - The adapters of Solid, Preact, Svelte, Vue and Lit are a few lines to copy, not packages of WebFront.
