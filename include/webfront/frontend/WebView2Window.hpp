@@ -212,7 +212,7 @@ class WindowControlWin32 : public WindowControl {
             Shell_NotifyIconW(NIM_DELETE, &data);
         }
         if (trayMenu)
-            DestroyMenu(std::exchange(trayMenu, nullptr));
+            releaseTrayMenu(std::exchange(trayMenu, nullptr));
         if (trayIcon && ownsTrayIcon)
             DestroyIcon(trayIcon);
         trayIcon     = nullptr;
@@ -221,15 +221,32 @@ class WindowControlWin32 : public WindowControl {
         traySelected = {};
     }
 
+    // The tray menu being shown: the application may replace the tray from inside its modal loop (the pump runs its work),
+    // so the menu shown is destroyed only once the loop is over, and its own items and handler answer the choice.
+    HMENU trackedTray  = nullptr;
+    HMENU deferredTray = nullptr;
+    void  releaseTrayMenu(HMENU menu) {
+        if (menu == trackedTray)
+            deferredTray = menu;
+        else
+            DestroyMenu(menu);
+    }
+
     void showTrayMenu() {
         if (!trayMenu)
             return;
         POINT at{};
         GetCursorPos(&at);
         SetForegroundWindow(window);  // without it the menu does not close when the user clicks elsewhere
-        const auto chosen = trackModal(trayMenu, at);
+        const auto ids      = trayIds;
+        const auto selected = traySelected;
+        trackedTray         = trayMenu;
+        const auto chosen   = trackModal(trayMenu, at);
+        trackedTray         = nullptr;
+        if (deferredTray)
+            DestroyMenu(std::exchange(deferredTray, nullptr));
         if (chosen >= static_cast<BOOL>(trayBase))
-            choose(trayIds, traySelected, static_cast<std::size_t>(chosen) - trayBase);
+            choose(ids, selected, static_cast<std::size_t>(chosen) - trayBase);
     }
 
     RECT outerRect() const {
@@ -511,7 +528,7 @@ public:
             return std::unexpected(WindowFailure::failed);
         }
         if (trayMenu)
-            DestroyMenu(trayMenu);
+            releaseTrayMenu(trayMenu);
         if (trayIcon && ownsTrayIcon)
             DestroyIcon(trayIcon);
         trayMenu     = menu;
