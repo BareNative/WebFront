@@ -953,6 +953,13 @@ try {
         const adopted = await execute(['create', 'app', 'otherui'], context);
         assert(JSON.stringify((await readManifest()).test) === '{"specs":["otherui/accessibility.spec.mjs"]}' && /wf test runs otherui/.test(adopted),
             `wf create must declare the spec of a project without tests: ${adopted}`);
+        // The starter is in place once downloaded: a manifest that cannot take the declaration is a warning, not a failure.
+        const manifestText = new TextDecoder().decode(await readFile('webfront.project.json'));
+        await writeFile('webfront.project.json', '{');
+        const warned = await execute(['create', 'app', 'warnedui'], context).catch(error => `failed: ${error.message}`);
+        assert(/Created warnedui/.test(warned) && /Warning: /.test(warned) && /add "warnedui\/accessibility\.spec\.mjs" to "test\.specs"/.test(warned),
+            `wf create must only warn when it cannot declare the spec: ${warned}`);
+        await writeFile('webfront.project.json', manifestText);
         await specsOf(['appui/accessibility.spec.mjs']);
         const application = await tested();
         assert(application.report?.status === 'passed' && application.report.total === 2, `The app starter must have no violation: ${application.error?.message}`);
