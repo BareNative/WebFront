@@ -118,8 +118,9 @@ use the service.
 | `activate("context", id)` (automation) | yes | `unsupported` | `unsupported` | yes |
 
 Under Wayland the system neither tells nor accepts where a window is: a placement has no position, and a remembered
-window reopens with its size and state only. Positions and sizes are in the units of the toolkit (pixels of the outer
-window on Windows, points of the frame on macOS) and are meant to be given back on the same machine.
+window reopens with its size and state only (tested with a headless weston where it is installed,
+`WebKitGTKWayland-*`). Positions and sizes are in the units of the toolkit (pixels of the outer window on Windows,
+points of the frame on macOS) and are meant to be given back on the same machine.
 
 On Linux, maximizing, full screen and minimizing depend on a window manager; the automated tests, which run without one,
 do not verify their effect.

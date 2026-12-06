@@ -1290,6 +1290,9 @@ int checkWindowServices() {
     std::cout << "window-services: " << report << std::endl;
     if (!report.starts_with("ok:"))
         throw std::runtime_error("The window services scenario failed: " + report);
+    // Wayland neither tells nor accepts where a window is: the page is told so (it then checked the `unsupported` errors).
+    if (std::getenv("WEBFRONT_TEST_WAYLAND") && (report.contains("position") || report.contains("alwaysOnTop")))
+        throw std::runtime_error("A position or an always-on-top is announced under Wayland: " + report);
     return 0;
 }
 
@@ -1307,6 +1310,8 @@ std::string firstPlacement(const std::filesystem::path& directory) {
     std::cout << "window-persistence: saved " << first << std::endl;
     if (!first.ends_with(" 700x500"))
         throw std::runtime_error("The window could not be resized: " + first);
+    if (std::getenv("WEBFRONT_TEST_WAYLAND") && !first.starts_with("unknown "))
+        throw std::runtime_error("A position is told under Wayland: " + first);
     const auto saved = webfront::frontend::loadPlacement(persistenceConfig(directory).window);
     if (!saved || saved->width != 700 || saved->height != 500)
         throw std::runtime_error("The placement of the first session was not saved");
