@@ -1,4 +1,5 @@
-# Three examples: the minimal application, the successive Game of Life stages and a host application that keeps its loop.
+# Four examples: the minimal application, the successive Game of Life stages, a host application that keeps its loop and
+# images of the host shown in the page.
 include(Frontends)
 
 # The Life examples use NativeOrBrowserFrontend: the native window when its engine is built and a session exists,
@@ -34,6 +35,13 @@ if(WEBFRONT_ENABLE_TESTING)
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckHostLoopCaptureModes.cmake)
     set_tests_properties(HostLoopCaptureModes PROPERTIES TIMEOUT 15 LABELS fast)
 endif()
+
+# Images of the host shown in the page (docs/IMAGE_STREAMS.md): JPEG frames when a JPEG library is found, raw pixels otherwise.
+add_executable(WebFrontImageStream image-stream/ImageStream.cpp)
+target_link_libraries(WebFrontImageStream PRIVATE WebFront WebFront_warnings WebFront_options)
+webfront_setup_frontends_for_target(WebFrontImageStream)
+include(ImageStreamJpeg)
+webfront_link_image_stream_jpeg(WebFrontImageStream WEBFRONT_EXAMPLE_JPEG)
 
 # The simulation can be explored before adding a UI or enabling a native engine.
 add_executable(WebFrontLifeConsole life/LifeConsole.cpp)
