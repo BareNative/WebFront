@@ -58,7 +58,15 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
         const dynamicImport = specifier => Promise.resolve().then(() => {
             const value = requireFrom(id, specifier);
             const properties = value !== null && (typeof value === 'object' || typeof value === 'function');
-            return properties && value.__esModule ? value : Object.freeze({__proto__: null, ...(properties ? value : {}), default: value});
+            if (properties && value.__esModule) return value;
+            // Live bindings, as esbuild's interop gives them: every own property, enumerable or not, read when it is read.
+            const namespace = Object.create(null);
+            if (properties)
+                for (const key of Object.getOwnPropertyNames(value))
+                    if (key !== 'default' && !(typeof value === 'function' && ['length', 'name', 'prototype', 'arguments', 'caller'].includes(key)))
+                        Object.defineProperty(namespace, key, {enumerable: true, get: () => value[key]});
+            Object.defineProperty(namespace, 'default', {enumerable: true, value});
+            return Object.freeze(namespace);
         });
         try {
             definition.factory.call(record.module.exports, record.module, record.module.exports,

@@ -331,12 +331,16 @@ describe('The update channel of wf dev', () => {
 
     it('gives the namespace of a callable CommonJS module loaded by import() its properties', async () => {
         const runtime = createHotRuntime();
-        runtime.vendor('npm:lib', () => Object.assign(() => 'called', {helper: 'helper'}));
+        const lib = Object.defineProperty(Object.assign(() => 'called', {helper: 'helper'}), 'hidden', {value: 'hidden', enumerable: false});
+        runtime.vendor('npm:lib', () => lib);
         let loaded;
         runtime.define('main', {lib: 'npm:lib'}, (module, exports, require, hot, url, register, signature, load) => { loaded = load('lib'); });
         runtime.start('main');
         const namespace = await loaded;
         expect(namespace.helper).toBe('helper');
+        expect(namespace.hidden).toBe('hidden');
+        lib.helper = 'changed';  // a live binding, as in the bundle
+        expect(namespace.helper).toBe('changed');
         expect(namespace.default()).toBe('called');
     });
     it('leaves an import of a computed specifier to the browser, as the bundle does', async () => {
