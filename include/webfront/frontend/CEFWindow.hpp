@@ -184,6 +184,8 @@ public:
     #if defined(__linux__)
         grabber.reset();
     #endif
+        globals.clear();
+        globalSelected = {};
         if (pending) {
             pending->answer();
             pending = nullptr;
@@ -335,6 +337,8 @@ public:
     }
 
     frontend::WindowStatus activate(frontend::MenuSource source, std::string_view id) override {
+        if (!window)
+            return closed();
         if (source == frontend::MenuSource::global)
             return activateGlobal(id);
         if (source != frontend::MenuSource::context)

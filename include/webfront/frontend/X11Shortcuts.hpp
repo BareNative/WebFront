@@ -13,6 +13,8 @@
 
 #if defined(__linux__)
 
+    #include <algorithm>
+    #include <array>
     #include <atomic>
     #include <cstdint>
     #include <cstdlib>
@@ -62,6 +64,13 @@ struct Xcb {
     struct MappingCookie {
         unsigned sequence;
     };
+    struct ModifierReply {  // xcb_get_modifier_mapping_reply_t
+        std::uint8_t  responseType;
+        std::uint8_t  keycodesPerModifier;
+        std::uint16_t sequence;
+        std::uint32_t length;
+        std::uint8_t  pad[24];
+    };
     struct MappingReply {  // xcb_get_keyboard_mapping_reply_t
         std::uint8_t  responseType;
         std::uint8_t  keysymsPerKeycode;
@@ -91,11 +100,14 @@ struct Xcb {
     MappingCookie (*mapping)(Connection*, std::uint8_t, std::uint8_t)            = symbol<decltype(mapping)>("xcb_get_keyboard_mapping");
     MappingReply* (*mappingReply)(Connection*, MappingCookie, void**)            = symbol<decltype(mappingReply)>("xcb_get_keyboard_mapping_reply");
     const std::uint32_t* (*mappingKeysyms)(const MappingReply*)                  = symbol<decltype(mappingKeysyms)>("xcb_get_keyboard_mapping_keysyms");
+    MappingCookie (*modifiers)(Connection*)                                      = symbol<decltype(modifiers)>("xcb_get_modifier_mapping");
+    ModifierReply* (*modifiersReply)(Connection*, MappingCookie, void**)         = symbol<decltype(modifiersReply)>("xcb_get_modifier_mapping_reply");
+    const std::uint8_t* (*modifiersKeycodes)(const ModifierReply*)               = symbol<decltype(modifiersKeycodes)>("xcb_get_modifier_mapping_keycodes");
     int (*mappingLength)(const MappingReply*)                                    = symbol<decltype(mappingLength)>("xcb_get_keyboard_mapping_keysyms_length");
 
     [[nodiscard]] bool loaded() const {
         return connect && hasError && disconnect && setup && roots && nextScreen && fileDescriptor && pollEvent && flush && grabKey && ungrabKey && requestCheck
-               && mapping && mappingReply && mappingKeysyms && mappingLength;
+               && mapping && mappingReply && mappingKeysyms && mappingLength && modifiers && modifiersReply && modifiersKeycodes;
     }
     static Xcb& instance() {
         static Xcb api;
@@ -210,15 +222,19 @@ private:
         std::atomic<bool>          stopping{false};
         std::atomic<std::uint64_t> generation{0};  // of the list of grabs, which set() replaces
     };
-    // The locks the user's keyboard may have on: a grab is made for each combination, so Caps Lock or Num Lock do not hide it.
-    static constexpr std::uint16_t locks[] = {0u, 2u /*Lock*/, 16u /*Mod2, Num Lock*/, 18u};
     // The modifiers of the column of the keyboard mapping where a keysym is found: the levels of the first group, then of the
     // third and fourth columns (AltGr, Mod5) as XKB writes the core mapping.
     static constexpr std::uint16_t columns[] = {0u, 1u /*Shift*/, 0u, 0u, 128u /*Mod5*/, 129u};
 
     std::shared_ptr<Shared> shared;
-    std::thread             reader;
-    int                     wake[2] = {-1, -1};
+    std::uint16_t           numLock = 16u;  // the modifier that holds Num Lock in the server's mapping (Mod2 if it cannot tell)
+
+    // The locks the user's keyboard may have on: a grab is made for each combination, so Caps Lock or Num Lock do not hide it.
+    [[nodiscard]] std::array<std::uint16_t, 4> locks() const {
+        return {0u, 2u /*Lock*/, numLock, static_cast<std::uint16_t>(2u | numLock)};
+    }
+    std::thread reader;
+    int         wake[2] = {-1, -1};
 
     bool start() {
         if (shared->connection)
@@ -242,7 +258,9 @@ private:
         }
         shared->connection = connection;
         shared->root       = static_cast<const Xcb::Screen*>(iterator.data)->root;
-        reader             = std::thread([state = shared, fd = x.fileDescriptor(connection), stopFd = wake[0]] {
+        if (const auto mask = modifierOf(0xFF7F /*Num_Lock*/))
+            numLock = mask;
+        reader = std::thread([state = shared, fd = x.fileDescriptor(connection), stopFd = wake[0]] {
             run(state, fd, stopFd);
         });
         return true;
@@ -295,12 +313,40 @@ private:
         return found;
     }
 
+    /// The modifier mask (1 << index) whose keys include the key of keysym, 0 when none does.
+    std::uint16_t modifierOf(std::uint32_t keysym) {
+        auto&                     x = Xcb::instance();
+        std::vector<std::uint8_t> codes;
+        constexpr std::uint8_t    first = 8, count = 248;
+        if (auto* reply = x.mappingReply(shared->connection, x.mapping(shared->connection, first, count), nullptr)) {
+            const auto* keysyms = x.mappingKeysyms(reply);
+            const auto  length  = x.mappingLength(reply);
+            const auto  width   = reply->keysymsPerKeycode;
+            for (int index = 0; width && index < length; ++index)
+                if (keysyms[index] == keysym)
+                    codes.push_back(static_cast<std::uint8_t>(first + index / width));
+            std::free(reply);
+        }
+        std::uint16_t mask = 0;
+        if (auto* reply = x.modifiersReply(shared->connection, x.modifiers(shared->connection), nullptr)) {
+            const auto* keycodes = x.modifiersKeycodes(reply);
+            for (int modifier = 0; modifier < 8; ++modifier)
+                for (int slot = 0; slot < reply->keycodesPerModifier; ++slot) {
+                    const auto code = keycodes[modifier * reply->keycodesPerModifier + slot];
+                    if (code && std::ranges::find(codes, code) != codes.end())
+                        mask = static_cast<std::uint16_t>(mask | (1u << modifier));
+                }
+            std::free(reply);
+        }
+        return mask;
+    }
+
     // Called with the mutex held.
     bool grab(const std::vector<Grab>& grabs) {
         auto& x       = Xcb::instance();
         bool  refused = false;
         for (const auto& item : grabs)
-            for (const auto lock : locks) {
+            for (const auto lock : locks()) {
                 // BadAccess: another client holds the key.
                 if (auto* error = x.requestCheck(
                         shared->connection,
@@ -314,7 +360,7 @@ private:
     void ungrab(const std::vector<Grab>& grabs) {
         auto& x = Xcb::instance();
         for (const auto& item : grabs)
-            for (const auto lock : locks)
+            for (const auto lock : locks())
                 if (auto* error = x.requestCheck(shared->connection,
                                                  x.ungrabKey(shared->connection, item.code, shared->root, static_cast<std::uint16_t>(item.modifiers | lock))))
                     std::free(error);
