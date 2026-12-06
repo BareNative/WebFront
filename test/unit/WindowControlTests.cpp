@@ -4,7 +4,7 @@
 //
 // WebFront — test/unit
 // Role: Shortcuts, menus, kept placements and the publication of a WindowControl, without a window.
-// Thread: single-thread | Alloc: unrestricted
+// Thread: thread-safe | Alloc: unrestricted
 // LLM: the engines' behaviour is tested in test/web (window-services, window-persistence, window-menu)
 
 #include "TemporaryDirectory.hpp"
