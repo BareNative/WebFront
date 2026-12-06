@@ -8,12 +8,14 @@
 // LLM: real-browser test; a stage is selected through the bridge by the specs
 
 #include "../driver/TestFrontend.hpp"
+#include "UiaTree.hpp"
 #include <webfront/services/window/WindowService.hpp>
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/UIThread.hpp>
 #include <webfront/utils/Json.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <concepts>
@@ -32,6 +34,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1365,6 +1368,71 @@ int checkWindowPersistence() {
     return 0;
 }
 
+#if defined(_WIN32)
+// What WebView2 exposes to UI Automation (docs/ACCESSIBILITY.md): once the probe page is ready, another thread of the
+// process reads the tree of the window as a screen reader's client would, and the window is closed.
+int checkAccessibilityTree() {
+    if constexpr (!std::is_same_v<Frontend, webfront::frontend::WebView2Frontend>) {
+        throw std::runtime_error("accessibility-tree reads UI Automation, which only the WebView2 case uses");
+    } else {
+        App                      app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
+        std::atomic<bool>        ready = false, done = false;
+        std::vector<std::string> tree, missing;
+        app.cppFunction("windowReport", [&](std::string) { ready = true; });
+        lifecycleStage = LifecycleStage::startingInstrumented;
+        // Each line read must be in the tree: the engine builds it on the first request of a client, so it is read again
+        // until it is complete or ten seconds have passed.
+        const std::vector<std::string> expected = {"document Accessibility probe", "text Probe heading (heading 1)", "edit Your name",
+                                                   "button Start", "button Close the dialog", "button ", "check box Wrap [on]",
+                                                   "image Board", "button Added later"};
+        std::thread reader([&] {
+            while (!ready && !done)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            for (auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10); !done;) {
+                tree    = webfront::testing::uia::tree(webfront::testing::uia::processWindow());
+                missing.clear();
+                for (const auto& line : expected)
+                    if (std::ranges::find(tree, line) == tree.end())
+                        missing.push_back(line);
+                if (missing.empty() || std::chrono::steady_clock::now() > deadline)
+                    break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            }
+            while (!done) {
+                app.requestClose();
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        });
+        {
+            struct Join {
+                std::atomic<bool>& done;
+                std::thread&       thread;
+                ~Join() {
+                    done = true;
+                    thread.join();
+                }
+            } join{done, reader};
+            app.show("accessibility-probe.html");
+        }
+        for (const auto& line : tree)
+            std::cout << "accessibility-tree: " << line << '\n';
+        const bool live = std::ranges::any_of(tree, [](const std::string& line) {
+            return line.ends_with(" [polite]");
+        });
+        if (!ready)
+            throw std::runtime_error("The probe page did not report");
+        if (!missing.empty() || !live) {
+            std::string text;
+            for (const auto& line : missing)
+                text += "\n  " + line;
+            throw std::runtime_error("UI Automation does not expose:" + text + (live ? "" : "\n  a polite live region"));
+        }
+        std::cout << "accessibility-tree: " << tree.size() << " elements read through UI Automation" << std::endl;
+        return 0;
+    }
+}
+#endif
+
 int run(std::string_view mode) {
     std::map<std::string_view, int (*)()> cases;
     cases.emplace(
@@ -1403,6 +1471,9 @@ int run(std::string_view mode) {
     cases.emplace("window-services", checkWindowServices);
     cases.emplace("window-persistence", checkWindowPersistence);
     cases.emplace("window-persistence-first", saveFirstPlacement);
+#if defined(_WIN32)
+    cases.emplace("accessibility-tree", checkAccessibilityTree);
+#endif
     cases.emplace("second-open", checkSecondOpen);
     cases.emplace("host-close", checkHostClose);
     cases.emplace("second-window", checkSecondWindow);

@@ -1,6 +1,8 @@
 // The host-loop example (examples/host-loop) in a real browser: C++ adds the example's page to this document as the
 // example does, and a loop on a thread of the test program computes the images. These specs check what the page shows,
 // that its controls reach the loop, the contract of the bridge and the stop. C++ checks that its loop ended on request.
+import {violationsOf} from './axe-check.mjs';
+
 const call = (name, ...args) => webFront.cppFunction(name)(...args);
 const until = async (predicate, what) => {
     const deadline = performance.now() + 15000;
@@ -90,6 +92,10 @@ describe('Host-loop example', () => {
             root?.remove();
             delete globalThis.hostLoop;
         }
+    }, limit);
+
+    it('has no accessibility violation in its controls, image and status', async () => {
+        expect(await violationsOf(root)).toEqual([]);
     }, limit);
 
     it('draws the image computed by the host on its canvas', async () => {

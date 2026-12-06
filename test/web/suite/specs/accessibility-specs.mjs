@@ -1,6 +1,7 @@
 // Automated WCAG 2.1 A and AA checks (axe-core, locked and installed from the local registry) of the interfaces WebFront
 // provides. An automated check finds only part of what WCAG asks: see docs/ACCESSIBILITY.md.
-import axe from 'axe-core';
+import {violationsOf} from './axe-check.mjs';
+
 
 async function until(predicate) {
     const deadline = performance.now() + 5000;
@@ -18,13 +19,8 @@ async function frameOf(source) {
     await loaded;
     return frame;
 }
-/** The violations of the frame's document, one line each: rule and offending elements. */
-async function violations(frame) {
-    const page = frame.contentWindow;
-    if (!page.axe) page.eval(axe.source);
-    const report = await page.axe.run(page.document, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']}});
-    return report.violations.map(rule => `${rule.id}: ${rule.nodes.map(node => node.target.join(' ')).join(', ')}`);
-}
+const violations = frame => violationsOf(frame.contentDocument);
+
 
 describe('Accessibility of the provided interfaces', () => {
     it('reports a button without an accessible name', async () => {
@@ -59,6 +55,25 @@ describe('Accessibility of the provided interfaces', () => {
             // node made by C++ shows that the page has finished.
             await frame.contentWindow.webFront.cppFunction('domDocumentBuild')();
             await until(() => !!frame.contentDocument.querySelector('#webfront-root input'));
+        } finally { frame.remove(); }
+    }, 20000);
+
+    // What an island holds is the application's: the check reaches the nodes C++ made, and finds the button it left unnamed.
+    it('checks the nodes of a DOM island that C++ built', async () => {
+        const frame = await frameOf('/dom-document.html');
+        try {
+            await until(() => !!frame.contentWindow.documentConnected);
+            await frame.contentWindow.documentConnected;
+            frame.contentDocument.documentElement.lang = 'en';
+            frame.contentDocument.title = 'island';
+            const build = named => frame.contentWindow.webFront.cppFunction('accessibilityIsland')(named);
+            const root = frame.contentDocument.getElementById('root');
+            await build(true);
+            await until(() => root.querySelector('button[aria-label="Start the simulation"]') && root.querySelector('[role="status"]'));
+            expect(await violations(frame)).toEqual([]);
+            await build(false);
+            await until(() => root.querySelector('button:not([aria-label])'));
+            expect(await violations(frame)).toEqual([jasmine.stringMatching(/^button-name: /)]);
         } finally { frame.remove(); }
     }, 20000);
 });

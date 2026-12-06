@@ -1074,6 +1074,16 @@ try {
         await execute(['install', 'axe-core@4.10.3'], context);
         const unnamed = await tested();
         assert(unnamed.error?.exitCode === 1 && /button-name/.test(unnamed.error.message), `A button without a name must fail: ${unnamed.error?.message ?? unnamed.text}`);
+        // What axe cannot decide (text over a gradient) passes, unless the spec asks for it to fail.
+        await writeFile('tests/undecided.spec.js', "describe('text over a gradient', () => {\n"
+            + "    const shown = () => Object.assign(document.body.appendChild(document.createElement('p')), {textContent: 'Over a gradient'});\n"
+            + "    const styled = p => { p.style.cssText = 'background: linear-gradient(#fff, #000); color: #777'; return p; };\n"
+            + "    it('passes by default', async () => { const p = styled(shown()); try { await expectAsync(p).toBeAccessible(); } finally { p.remove(); } });\n"
+            + "    it('fails when asked', async () => { const p = styled(shown()); try { await expectAsync(p).not.toBeAccessible({incomplete: 'fail'}); } finally { p.remove(); } });\n"
+            + "});\n");
+        await specsOf(['tests/undecided.spec.js']);
+        const undecided = await tested();
+        assert(undecided.report?.status === 'passed' && undecided.report.total === 2, `incomplete: 'fail' must fail what axe cannot decide: ${undecided.error?.message ?? JSON.stringify(undecided.report)}`);
         // The starters' own specs pass: no violation in the interface of either.
         await execute(['install', 'react@19.3.1', 'react-dom@19.3.1'], context);
         await specsOf(['ui/accessibility.spec.mjs']);
