@@ -54,12 +54,10 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
             refresh?.register(type, `${id} ${name}`);
         };
         const signature = refresh ? refresh.createSignatureFunctionForTransform : () => type => type;
-        // import() of a module of the build: its namespace, as the bundle gives it (a CommonJS value becomes its default). Any
-        // other specifier (computed, a URL known at run time) is the browser's, as in the bundle.
-        const dynamicImport = specifier => {
-            if (!Object.hasOwn(definitions.get(id).deps, specifier)) return import(specifier);
-            return Promise.resolve().then(() => namespaceOf(requireFrom(id, specifier)));
-        };
+        // import() of a module of the build (a string literal): its namespace, as the bundle gives it (a CommonJS value becomes
+        // its default). An import() of a computed specifier is the browser's, as in the bundle, whatever its value.
+        const dynamicImport = specifier => Promise.resolve().then(() => namespaceOf(requireFrom(id, specifier)));
+        const nativeImport = specifier => import(specifier);
         const namespaceOf = value => {
             const properties = value !== null && (typeof value === 'object' || typeof value === 'function');
             if (properties && value.__esModule) return value;
@@ -74,7 +72,7 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
         };
         try {
             definition.factory.call(record.module.exports, record.module, record.module.exports,
-                specifier => requireFrom(id, specifier), hot, url, register, signature, dynamicImport);
+                specifier => requireFrom(id, specifier), hot, url, register, signature, dynamicImport, nativeImport);
         } catch (error) {
             cache.delete(id);
             throw error;

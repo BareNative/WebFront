@@ -336,11 +336,11 @@ describe('The update channel of wf dev', () => {
         expect(namespace.helper).toBe('changed');
         expect(namespace.default()).toBe('called');
     });
-    it('leaves an import of a computed specifier to the browser, as the bundle does', async () => {
-        // Strings that look like an import() are code of no one: only the import() expressions go through the registry.
+    it('leaves an import of a computed specifier to the browser, as the bundle does, whatever its value', async () => {
+        // The computed specifier names a module of the build: still the browser's, which cannot find the source file.
         const {result, runtime} = await preview({
-            'main.ts': "(import.meta as any).hot?.accept();\nconst name = '/absent-hot-module.js';\n"
-                + "(globalThis as any).hotComputed = import(name).then(() => 'loaded', error => String(error));\n"
+            'main.ts': "(import.meta as any).hot?.accept();\nconst name = './later';\n"
+                + "(globalThis as any).hotComputed = import(name).then(module => module.word, error => String(error));\n"
                 + "(globalThis as any).hotText = `import('./later')` + ' / ' + {} / 2;\n"
                 + "(globalThis as any).hotLiteral = import('./later').then(later => later.word);\n",
             'later.ts': "export const word = 'later';\n",
@@ -348,10 +348,20 @@ describe('The update channel of wf dev', () => {
         try {
             expect(result.reason).toBeUndefined();
             expect(runtime).toBeDefined();
-            // The browser was asked, and could not find the module: the registry would have refused it as unknown.
+            expect(await globalThis.hotComputed).not.toBe('later');
             expect(await globalThis.hotComputed).not.toContain('hot preview');
             expect(await globalThis.hotLiteral).toBe('later');
             expect(globalThis.hotText).toBe("import('./later') / NaN");
         } finally { delete globalThis.hotComputed; delete globalThis.hotLiteral; delete globalThis.hotText; }
+    }, 60000);
+
+    it('keeps the ordinary bundle for a module whose text looks like a lowered import()', async () => {
+        const {result} = await preview({
+            'main.ts': "(import.meta as any).hot?.accept();\nconst text = 'Promise.resolve().then(() => require(';\n"
+                + "void import('./later');\n(globalThis as any).hotText = text;\n",
+            'later.ts': "export const word = 'later';\n",
+        });
+        delete globalThis.hotText;
+        expect(result.reason).toBe('main.ts contains the text esbuild writes for import()');
     }, 60000);
 });
