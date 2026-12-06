@@ -646,13 +646,6 @@ private:
         webFront->cppFunction("setEcho", [](const set<string>& value) {
             return value;
         });
-        // For the measurement of test/web/suite/bench/image-streams.mjs: a frame there and back, and its report.
-        webFront->cppFunction("bytesEcho", [](const vector<std::uint8_t>& value) {
-            return value;
-        });
-        webFront->cppFunction("benchReport", [](const string& report) {
-            std::cout << "IMAGE-STREAMS " << report << std::endl;
-        });
         webFront->cppFunction("dequeEcho", [](const deque<int32_t>& value) {
             return value;
         });

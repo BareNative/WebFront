@@ -140,11 +140,26 @@ function(consume name)
     run("${CMAKE_COMMAND}" -S "${WORK}/consumer" -B "${WORK}/${name}" ${common} ${ARGN})
 endfunction()
 if(NOT MSVC_COMPILER)
-    foreach(standard 23 26)
+    # A compiler without a C++26 mode (GCC 13 refuses -std=c++26, and its C++23 mode reports 202100) cannot show the senders
+    # of C++26: ask it, and keep to C++23 when it does not go past 202302.
+    file(WRITE "${WORK}/mode.cpp" "__cplusplus\n")
+    execute_process(COMMAND "${TEST_CXX_COMPILER}" "${latest}" -E -x c++ "${WORK}/mode.cpp"
+        RESULT_VARIABLE mode_status OUTPUT_VARIABLE mode_output ERROR_QUIET)
+    set(standards 23)
+    set(has_26 FALSE)
+    if(mode_status EQUAL 0 AND mode_output MATCHES "([0-9][0-9][0-9][0-9][0-9][0-9])L" AND CMAKE_MATCH_1 GREATER 202302)
+        set(standards 23 26)
+        set(has_26 TRUE)
+    else()
+        message(STATUS "${TEST_CXX_COMPILER} has no C++26 mode: only C++23 is consumed")
+    endif()
+    foreach(standard ${standards})
         consume(standard-${standard} "-DCMAKE_PREFIX_PATH=${prefix}" -DCMAKE_CXX_STANDARD=${standard} -DSTANDARD=${standard}
             "-DCMAKE_CXX_FLAGS=${include_flag}${stand_in}")
     endforeach()
-    consume(standard-flag "-DCMAKE_PREFIX_PATH=${prefix}" -DSTANDARD=26 "-DCMAKE_CXX_FLAGS=${latest} ${include_flag}${stand_in}")
+    if(has_26)
+        consume(standard-flag "-DCMAKE_PREFIX_PATH=${prefix}" -DSTANDARD=26 "-DCMAKE_CXX_FLAGS=${latest} ${include_flag}${stand_in}")
+    endif()
 endif()
 
 # The component WebFront alone is a complete package.

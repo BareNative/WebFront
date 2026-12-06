@@ -65,6 +65,12 @@ if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION}
     set_tests_properties(FrontendLifecycleWatchdog PROPERTIES TIMEOUT 10 LABELS fast)
 endif()
 
+# Manual measurement of image streams (#769): never built by default nor run by CTest.
+if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION})
+    include(ImageStreamBenchmark)
+    webfront_add_image_stream_benchmark("${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
 # Several applications with no configured port: all start, answer on the port they announce and stop (#617). The first one
 # takes 9002 when it is free, hence the lock.
 add_executable(multi_instance MultiInstance.cpp)
@@ -165,6 +171,27 @@ if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION}
     webfront_provision_registry(_registry_archives "${CMAKE_CURRENT_SOURCE_DIR}/registry-packages.json"
         "${CMAKE_BINARY_DIR}/registry-archives")
 endif()
+# The page of the image stream example (docs/IMAGE_STREAMS.md) draws images in the engine, JPEG and typed array.
+if(_browser_tests_available)
+    webfront_add_test_program(image_stream_example ImageStreamExampleTest.cpp WITH_WEBTEST)
+    include(ImageStreamJpeg)
+    webfront_link_image_stream_jpeg(image_stream_example WEBFRONT_EXAMPLE_JPEG)
+    # Without a display, WebKitGTK and CEF run under the display runner the other browser tests use.
+    webfront_optional_window_test_runner(_image_stream_runner _image_stream_windows)
+    if(_image_stream_windows)
+        foreach(_mode jpeg raw)
+            set(_arguments)
+            if(_mode STREQUAL "raw")
+                set(_arguments --raw)
+            endif()
+            add_test(NAME ImageStreamExample-${_mode}
+                COMMAND ${_image_stream_runner} $<TARGET_FILE:image_stream_example> ${_arguments})
+            webfront_set_browser_test_properties(ImageStreamExample-${_mode} "${CMAKE_CURRENT_SOURCE_DIR}" 90)
+            webfront_use_own_profile(ImageStreamExample-${_mode} image-stream)
+        endforeach()
+    endif()
+endif()
+
 # A copy of the sources that the scripts of the repository run on (#315); the registry and the environment are built in it.
 set(_self_project "${CMAKE_CURRENT_BINARY_DIR}/self-build-project")
 set(_registry "${_self_project}/build-registry")
