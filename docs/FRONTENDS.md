@@ -93,7 +93,8 @@ window is remembered too when the `WindowOptions` given to `openSecondaryWindow(
 `app.windowControl()` gives C++ the window of the embedded view, on its [interface thread](#interface-thread-executor):
 `placement`, `move`, `resize`, `setMaximized`, `setFullscreen`, `minimize`, `setAlwaysOnTop`, `setMinimumSize`, the
 application menu (`setMenu`, with shortcuts such as `CmdOrCtrl+S`), a context menu (`showContextMenu`), a notification
-icon (`setTray`) and `features()`, which tells beforehand what answers `unsupported`. `app.windowControl(page)` is
+icon (`setTray`), global shortcuts that the system delivers whichever program has the keyboard (`setGlobalShortcuts`,
+`failed` when another program holds one) and `features()`, which tells beforehand what answers `unsupported`. `app.windowControl(page)` is
 the control of the secondary window showing `page` (the string given to `openSecondaryWindow()`): `notOpen` until it
 opens, `closed` once it closed, then the next window of that page. The page service controls the first window only.
 
@@ -117,6 +118,7 @@ use the service.
 | context menu | yes | yes | yes | yes |
 | notification icon | `unsupported` (GTK 4 has none) | status item | notification area | `unsupported` |
 | `activate("context", id)` (automation) | yes | yes, while the menu is shown | yes, while the menu is shown | yes |
+| global shortcuts (`setGlobalShortcuts`) | X11 only (keys grabbed on the root window); `unsupported` under Wayland | Carbon hot keys | `RegisterHotKey` | X11 only; `unsupported` under Wayland |
 
 Under Wayland the system neither tells nor accepts where a window is: a placement has no position, and a remembered
 window reopens with its size and state only (tested with a headless weston where it is installed,

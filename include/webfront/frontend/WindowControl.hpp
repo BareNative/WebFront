@@ -98,6 +98,7 @@ struct WindowFeatures {
     bool menu{false};
     bool contextMenu{false};
     bool tray{false};
+    bool globalShortcuts{false};
 
     [[nodiscard]] std::vector<std::string> names() const {
         std::vector<std::string> result;
@@ -115,6 +116,7 @@ struct WindowFeatures {
         add(menu, "menu");
         add(contextMenu, "contextMenu");
         add(tray, "tray");
+        add(globalShortcuts, "globalShortcuts");
         return result;
     }
 };
@@ -124,7 +126,7 @@ using webfront::Menu;
 using webfront::MenuItem;
 
 /// @brief Where a selection comes from.
-enum class MenuSource { application, context, tray };
+enum class MenuSource { application, context, tray, global };
 
 /// @brief An icon in the notification area. The icon file is chosen by C++ only (a page never names a path).
 struct Tray {
@@ -132,6 +134,13 @@ struct Tray {
     std::string           tooltip{};
     std::filesystem::path icon{};   ///< `.ico` on Windows, any image NSImage reads on macOS; empty keeps a default.
     Menu                  menu{};
+};
+
+/// @brief A shortcut that the system delivers to the application whichever program has the keyboard: id is what the
+/// handler of setGlobalShortcuts() receives, shortcut is written as for a menu item.
+struct GlobalShortcut {
+    std::string id{};
+    std::string shortcut{};
 };
 
 /// @brief A keyboard shortcut of a menu item, e.g. "Ctrl+Shift+S", "CmdOrCtrl+Q" or "F5".
@@ -314,6 +323,11 @@ public:
     virtual WindowStatus setTray(const std::optional<Tray>&, Selected) {
         return unsupported();
     }
+    /// Replaces the global shortcuts of the application (an empty list removes them); ailed, with the former ones kept,
+    /// when the system refuses one (another program holds it). selected runs on the interface thread with the id.
+    virtual WindowStatus setGlobalShortcuts(const std::vector<GlobalShortcut>&, Selected) {
+        return unsupported();
+    }
     /// Chooses an item of the application or tray menu as the user would, through the native menu (automation and tests).
     virtual WindowStatus activate(MenuSource, std::string_view) {
         return unsupported();
@@ -340,7 +354,44 @@ protected:
     static WindowStatus unsupported() {
         return std::unexpected(WindowFailure::unsupported);
     }
+
+    // The global shortcuts in force, for the implementations: their order is the index the system reports.
+    std::vector<GlobalShortcut> globals;
+    Selected                    globalSelected;
+    /// Runs the handler of the global shortcut at index.
+    void fireGlobal(std::size_t index) noexcept {
+        if (index >= globals.size() || !globalSelected)
+            return;
+        try {
+            // Copies: the handler may replace the shortcuts.
+            const auto id      = globals[index].id;
+            const auto handler = globalSelected;
+            handler(id);
+        } catch (...) {
+            try {
+                log::error("WebFront: a global shortcut handler failed");
+            } catch (...) { }
+        }
+    }
+    /// activate(MenuSource::global, id): runs the handler as the key would.
+    WindowStatus activateGlobal(std::string_view id) {
+        const auto found = std::ranges::find(globals, id, &GlobalShortcut::id);
+        if (found == globals.end())
+            return std::unexpected(WindowFailure::invalid);
+        fireGlobal(static_cast<std::size_t>(found - globals.begin()));
+        return {};
+    }
 };
+
+/// @brief Whether every toolkit can be given these global shortcuts: at most 64, unique ids, and shortcuts that parse.
+[[nodiscard]] inline bool validGlobalShortcuts(const std::vector<GlobalShortcut>& shortcuts) {
+    std::set<std::string> ids;
+    if (shortcuts.size() > 64)
+        return false;
+    return std::ranges::all_of(shortcuts, [&](const GlobalShortcut& item) {
+        return !item.id.empty() && ids.insert(item.id).second && parseShortcut(item.shortcut).has_value();
+    });
+}
 
 namespace detail {
 class WindowControlShared {

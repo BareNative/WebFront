@@ -15,13 +15,16 @@
 
     #include <algorithm>
     #include <cmath>
+    #include <cstdint>
     #include <cstdlib>
     #include <string>
+    #include <string_view>
     #include <utility>
     #include <vector>
 
     #include <CoreFoundation/CoreFoundation.h>
     #include <CoreGraphics/CGGeometry.h>
+    #include <dlfcn.h>
     #include <objc/message.h>
     #include <objc/runtime.h>
 
@@ -95,6 +98,126 @@ inline std::string keyEquivalent(const Shortcut& shortcut) {
     if (code == 0)
         return key;
     return {static_cast<char>(0xE0 | (code >> 12)), static_cast<char>(0x80 | ((code >> 6) & 0x3F)), static_cast<char>(0x80 | (code & 0x3F))};
+}
+
+/// The hot keys of Carbon (HIToolbox), the only system interface for a shortcut delivered whichever program has the keyboard,
+/// loaded at run time: none of its headers is included.
+struct Carbon {
+    using OSStatus = std::int32_t;
+    struct EventTypeSpec {
+        std::uint32_t eventClass;
+        std::uint32_t eventKind;
+    };
+    struct EventHotKeyID {
+        std::uint32_t signature;
+        std::uint32_t id;
+    };
+    using Handler = OSStatus (*)(void*, void*, void*);
+
+    void* library = dlopen("/System/Library/Frameworks/Carbon.framework/Carbon", RTLD_LAZY | RTLD_LOCAL);
+    template <typename Function>
+    Function symbol(const char* name) const {
+        return library ? reinterpret_cast<Function>(dlsym(library, name)) : nullptr;
+    }
+    void* (*applicationTarget)() = symbol<decltype(applicationTarget)>("GetApplicationEventTarget");
+    OSStatus (*installHandler)(void*, Handler, unsigned long, const EventTypeSpec*, void*, void**) = symbol<decltype(installHandler)>("InstallEventHandler");
+    OSStatus (*removeHandler)(void*)                                                               = symbol<decltype(removeHandler)>("RemoveEventHandler");
+    OSStatus (*registerHotKey)(std::uint32_t, std::uint32_t, EventHotKeyID, void*, std::uint32_t, void**) =
+        symbol<decltype(registerHotKey)>("RegisterEventHotKey");
+    OSStatus (*unregisterHotKey)(void*) = symbol<decltype(unregisterHotKey)>("UnregisterEventHotKey");
+    OSStatus (*parameter)(void*, std::uint32_t, std::uint32_t, std::uint32_t*, unsigned long, unsigned long*, void*) =
+        symbol<decltype(parameter)>("GetEventParameter");
+
+    static constexpr std::uint32_t code(const char (&text)[5]) {
+        return (static_cast<std::uint32_t>(text[0]) << 24) | (static_cast<std::uint32_t>(text[1]) << 16) | (static_cast<std::uint32_t>(text[2]) << 8)
+               | static_cast<std::uint32_t>(text[3]);
+    }
+    [[nodiscard]] bool loaded() const {
+        return applicationTarget && installHandler && removeHandler && registerHotKey && unregisterHotKey && parameter;
+    }
+    static Carbon& instance() {
+        static Carbon api;
+        return api;
+    }
+};
+
+/// The virtual key code (US layout) of a key of parseShortcut(), or -1.
+inline int virtualKeyCode(const std::string& key) {
+    static constexpr std::pair<std::string_view, int> codes[] = {
+        {     "a", 0x00},
+        {     "s", 0x01},
+        {     "d", 0x02},
+        {     "f", 0x03},
+        {     "h", 0x04},
+        {     "g", 0x05},
+        {     "z", 0x06},
+        {     "x", 0x07},
+        {     "c", 0x08},
+        {     "v", 0x09},
+        {     "b", 0x0B},
+        {     "q", 0x0C},
+        {     "w", 0x0D},
+        {     "e", 0x0E},
+        {     "r", 0x0F},
+        {     "y", 0x10},
+        {     "t", 0x11},
+        {     "1", 0x12},
+        {     "2", 0x13},
+        {     "3", 0x14},
+        {     "4", 0x15},
+        {     "6", 0x16},
+        {     "5", 0x17},
+        {     "=", 0x18},
+        {     "9", 0x19},
+        {     "7", 0x1A},
+        {     "-", 0x1B},
+        {     "8", 0x1C},
+        {     "0", 0x1D},
+        {     "]", 0x1E},
+        {     "o", 0x1F},
+        {     "u", 0x20},
+        {     "[", 0x21},
+        {     "i", 0x22},
+        {     "p", 0x23},
+        {     "l", 0x25},
+        {     "j", 0x26},
+        {     "'", 0x27},
+        {     "k", 0x28},
+        {     ";", 0x29},
+        {    "\\", 0x2A},
+        {     ",", 0x2B},
+        {     "/", 0x2C},
+        {     "n", 0x2D},
+        {     "m", 0x2E},
+        {     ".", 0x2F},
+        {     "`", 0x32},
+        { "enter", 0x24},
+        {   "tab", 0x30},
+        { "space", 0x31},
+        {"escape", 0x35},
+        {"delete", 0x75},
+        {  "plus", 0x18},
+        {  "left", 0x7B},
+        { "right", 0x7C},
+        {  "down", 0x7D},
+        {    "up", 0x7E},
+        {    "f1", 0x7A},
+        {    "f2", 0x78},
+        {    "f3", 0x63},
+        {    "f4", 0x76},
+        {    "f5", 0x60},
+        {    "f6", 0x61},
+        {    "f7", 0x62},
+        {    "f8", 0x64},
+        {    "f9", 0x65},
+        {   "f10", 0x6D},
+        {   "f11", 0x67},
+        {   "f12", 0x6F},
+    };
+    for (const auto& [name, code] : codes)
+        if (key == name)
+            return code;
+    return -1;
 }
 
 class CocoaWindowControl : public WindowControl {
@@ -233,6 +356,56 @@ class CocoaWindowControl : public WindowControl {
             work();
     }
 
+    // The hot keys of the global shortcuts, in their order, and the handler that receives them while there are some.
+    std::vector<void*>             hotKeys;
+    void*                          hotKeyHandler   = nullptr;
+    static constexpr std::uint32_t hotKeySignature = Carbon::code("WFgs");
+
+    static Carbon::OSStatus onHotKey(void*, void* event, void* data) noexcept {
+        auto&                 carbon = Carbon::instance();
+        Carbon::EventHotKeyID key{};
+        if (carbon.parameter(event, Carbon::code("----"), Carbon::code("hkid"), nullptr, sizeof(key), nullptr, &key) == 0 && key.signature == hotKeySignature)
+            static_cast<CocoaWindowControl*>(data)->fireGlobal(key.id);
+        return 0;
+    }
+    void removeHotKeys() noexcept {
+        auto& carbon = Carbon::instance();
+        for (const auto key : hotKeys)
+            carbon.unregisterHotKey(key);
+        hotKeys.clear();
+        if (hotKeyHandler)
+            carbon.removeHandler(std::exchange(hotKeyHandler, nullptr));
+    }
+    /// Registers each shortcut with its position as identifier; on a refusal, none stays registered.
+    WindowStatus addHotKeys(const std::vector<GlobalShortcut>& shortcuts) {
+        auto& carbon = Carbon::instance();
+        if (shortcuts.empty())
+            return {};
+        const Carbon::EventTypeSpec pressed{Carbon::code("keyb"), 5 /*kEventHotKeyPressed*/};
+        if (carbon.installHandler(carbon.applicationTarget(), onHotKey, 1, &pressed, this, &hotKeyHandler) != 0)
+            return std::unexpected(WindowFailure::failed);
+        for (std::size_t index = 0; index < shortcuts.size(); ++index) {
+            const auto shortcut  = parseShortcut(shortcuts[index].shortcut);
+            const auto code      = shortcut ? virtualKeyCode(shortcut->key) : -1;
+            const auto modifiers = (shortcut && shortcut->meta ? 0x100u : 0u) | (shortcut && shortcut->shift ? 0x200u : 0u)
+                                   | (shortcut && shortcut->alt ? 0x800u : 0u) | (shortcut && shortcut->control ? 0x1000u : 0u);
+            void*      key       = nullptr;
+            if (code < 0
+                || carbon.registerHotKey(static_cast<std::uint32_t>(code),
+                                         modifiers,
+                                         {hotKeySignature, static_cast<std::uint32_t>(index)},
+                                         carbon.applicationTarget(),
+                                         0,
+                                         &key)
+                       != 0) {
+                removeHotKeys();
+                return std::unexpected(code < 0 ? WindowFailure::invalid : WindowFailure::failed);
+            }
+            hotKeys.push_back(key);
+        }
+        return {};
+    }
+
 public:
     /// What the interface thread runs while a menu is open (WKWebView: the executor's queue).
     std::function<void()> modalPump;
@@ -251,6 +424,9 @@ public:
         try {
             removeTray();
             removeMenu();
+            removeHotKeys();
+            globals.clear();
+            globalSelected = {};
         } catch (...) { }
         window = nullptr;
     }
@@ -298,16 +474,17 @@ public:
     }
 
     [[nodiscard]] WindowFeatures features() override {
-        return {.position    = true,
-                .size        = true,
-                .maximize    = true,
-                .fullscreen  = true,
-                .minimize    = true,
-                .alwaysOnTop = true,
-                .minimumSize = true,
-                .menu        = true,
-                .contextMenu = true,
-                .tray        = true};
+        return {.position        = true,
+                .size            = true,
+                .maximize        = true,
+                .fullscreen      = true,
+                .minimize        = true,
+                .alwaysOnTop     = true,
+                .minimumSize     = true,
+                .menu            = true,
+                .contextMenu     = true,
+                .tray            = true,
+                .globalShortcuts = Carbon::instance().loaded()};
     }
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
         if (!window)
@@ -446,9 +623,29 @@ public:
         return {};
     }
 
+    WindowStatus setGlobalShortcuts(const std::vector<GlobalShortcut>& shortcuts, Selected selected) override {
+        if (!validGlobalShortcuts(shortcuts))
+            return std::unexpected(WindowFailure::invalid);
+        if (!window)
+            return closed();
+        auto& carbon = Carbon::instance();
+        if (!carbon.loaded())
+            return unsupported();
+        removeHotKeys();
+        if (const auto refused = addHotKeys(shortcuts); !refused) {
+            static_cast<void>(addHotKeys(globals));  // the former ones
+            return std::unexpected(refused.error());
+        }
+        globals        = shortcuts;
+        globalSelected = std::move(selected);
+        return {};
+    }
+
     WindowStatus activate(MenuSource source, std::string_view item) override {
         if (!window)
             return closed();
+        if (source == MenuSource::global)
+            return activateGlobal(item);
         if (source == MenuSource::context) {
             // Only while a context menu is shown: the call runs inside its tracking loop, which cancelTracking ends.
             const auto found = std::ranges::find(contextIds, item);

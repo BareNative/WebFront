@@ -78,6 +78,7 @@ class WindowControlWin32 : public WindowControl {
     static constexpr UINT trayBase        = 2000;
     static constexpr UINT contextBase     = 3000;
     static constexpr UINT trayId          = 1;
+    static constexpr int  hotKeyBase      = 0x4000;  // the identifiers of RegisterHotKey, one per global shortcut
 
     struct Accelerator {
         Shortcut    shortcut;
@@ -251,6 +252,25 @@ class WindowControlWin32 : public WindowControl {
             choose(ids, selected, static_cast<std::size_t>(chosen) - trayBase);
     }
 
+    void unregisterHotKeys(std::size_t count) noexcept {
+        for (std::size_t index = 0; index < count; ++index)
+            UnregisterHotKey(window, hotKeyBase + static_cast<int>(index));
+    }
+    /// Registers each shortcut under hotKeyBase plus its position; on a refusal, none stays registered.
+    WindowStatus registerHotKeys(const std::vector<GlobalShortcut>& shortcuts) {
+        for (std::size_t index = 0; index < shortcuts.size(); ++index) {
+            const auto shortcut  = parseShortcut(shortcuts[index].shortcut);
+            const auto key       = shortcut ? virtualKey(*shortcut) : 0u;
+            const UINT modifiers = (shortcut && shortcut->alt ? MOD_ALT : 0u) | (shortcut && shortcut->control ? MOD_CONTROL : 0u)
+                                   | (shortcut && shortcut->shift ? MOD_SHIFT : 0u) | (shortcut && shortcut->meta ? MOD_WIN : 0u) | MOD_NOREPEAT;
+            if (!key || !RegisterHotKey(window, hotKeyBase + static_cast<int>(index), modifiers, key)) {
+                unregisterHotKeys(index);
+                return std::unexpected(key ? WindowFailure::failed : WindowFailure::invalid);
+            }
+        }
+        return {};
+    }
+
     RECT outerRect() const {
         RECT bounds{};
         GetWindowRect(window, &bounds);
@@ -271,6 +291,9 @@ public:
         try {
             removeTray();
             removeMenu();
+            unregisterHotKeys(globals.size());
+            globals.clear();
+            globalSelected = {};
         } catch (...) { }
         window   = nullptr;
         relayout = {};
@@ -287,6 +310,10 @@ public:
                 choose(trayIds, traySelected, id - trayBase);
             else
                 return false;
+            return true;
+        }
+        if (message == WM_HOTKEY && static_cast<int>(wParam) >= hotKeyBase) {
+            fireGlobal(static_cast<std::size_t>(static_cast<int>(wParam) - hotKeyBase));
             return true;
         }
         if (message == trayMessage && wParam == trayId) {
@@ -355,8 +382,9 @@ public:
                 .alwaysOnTop = true,
                 .minimumSize = true,
                 .menu        = true,
-                .contextMenu = true,
-                .tray        = true};
+                .contextMenu     = true,
+                .tray            = true,
+                .globalShortcuts = true};
     }
 
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
@@ -542,9 +570,26 @@ public:
         return {};
     }
 
+    WindowStatus setGlobalShortcuts(const std::vector<GlobalShortcut>& shortcuts, Selected selected) override {
+        if (!validGlobalShortcuts(shortcuts))
+            return std::unexpected(WindowFailure::invalid);
+        if (!alive())
+            return closed();
+        unregisterHotKeys(globals.size());
+        if (const auto refused = registerHotKeys(shortcuts); !refused) {
+            static_cast<void>(registerHotKeys(globals));  // the former ones, which nobody took meanwhile
+            return std::unexpected(refused.error());
+        }
+        globals        = shortcuts;
+        globalSelected = std::move(selected);
+        return {};
+    }
+
     WindowStatus activate(MenuSource source, std::string_view id) override {
         if (!alive())
             return closed();
+        if (source == MenuSource::global)
+            return activateGlobal(id);
         if (source == MenuSource::context) {
             // Only while a context menu is shown: the call runs inside its modal loop, which EndMenu() ends.
             // A menu under another one (of another window) cannot be ended without ending that one: refused.

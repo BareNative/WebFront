@@ -10,12 +10,14 @@
 #pragma once
 
 #include "WindowControl.hpp"
+#include "X11Shortcuts.hpp"
 
 #if defined(WEBFRONT_EMBED_CEF)
 
     #include "cef_menu_model.h"
     #include "cef_menu_model_delegate.h"
     #include "cef_task.h"
+    #include "wrapper/cef_closure_task.h"
     #include "views/cef_display.h"
     #include "views/cef_window.h"
 
@@ -166,6 +168,9 @@ public:
         return remembered;
     }
     void release() noexcept {
+    #if defined(__linux__)
+        grabber.reset();
+    #endif
         if (pending) {
             pending->answer();
             pending = nullptr;
@@ -206,8 +211,13 @@ public:
                 .alwaysOnTop = placed,
                 .minimumSize = true,
                 .menu        = false,
-                .contextMenu = true,
-                .tray        = false};
+                .contextMenu     = true,
+                .tray            = false,
+    #if defined(__linux__)
+                .globalShortcuts = frontend::detail::x11::GlobalShortcuts::available()};
+    #else
+                .globalShortcuts = false};
+    #endif
     }
     [[nodiscard]] std::expected<WindowPlacement, frontend::WindowFailure> placement() override {
         if (!window)
@@ -281,7 +291,39 @@ public:
         window->InvalidateLayout();
         return {};
     }
+    frontend::WindowStatus setGlobalShortcuts(const std::vector<frontend::GlobalShortcut>& list, Selected selected) override {
+        if (!frontend::validGlobalShortcuts(list))
+            return std::unexpected(frontend::WindowFailure::invalid);
+        if (!window)
+            return closed();
+    #if defined(__linux__)
+        if (!frontend::detail::x11::GlobalShortcuts::available())
+            return unsupported();
+        if (!grabber)
+            grabber = std::make_unique<frontend::detail::x11::GlobalShortcuts>(
+                [](std::function<void()> work) {
+                    CefPostTask(TID_UI, base::BindOnce([](std::function<void()> task) { task(); }, std::move(work)));
+                },
+                [this](std::size_t index) {
+                    fireGlobal(index);
+                });
+        std::vector<frontend::Shortcut> keys;
+        for (const auto& item : list)
+            keys.push_back(*frontend::parseShortcut(item.shortcut));
+        if (const auto status = grabber->set(keys); !status)
+            return status;
+        globals        = list;
+        globalSelected = std::move(selected);
+        return {};
+    #else
+        static_cast<void>(selected);
+        return unsupported();
+    #endif
+    }
+
     frontend::WindowStatus activate(frontend::MenuSource source, std::string_view id) override {
+        if (source == frontend::MenuSource::global)
+            return activateGlobal(id);
         if (source != frontend::MenuSource::context)
             return unsupported();
         if (!window)
@@ -345,6 +387,9 @@ private:
     CefRefPtr<CefView>            view;
     CefRefPtr<CefContextMenu>     pending;
     WindowPlacement               remembered{};
+    #if defined(__linux__)
+    std::unique_ptr<frontend::detail::x11::GlobalShortcuts> grabber;  // the global shortcuts, X11 only
+    #endif
     std::function<void(int, int)> minimumSizeChanged;
 };
 

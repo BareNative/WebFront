@@ -9,6 +9,7 @@
 
 #include "../driver/TestFrontend.hpp"
 #include "UiaTree.hpp"
+#include <webfront/frontend/X11Shortcuts.hpp>
 #include <webfront/services/window/WindowService.hpp>
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/UIThread.hpp>
@@ -1315,6 +1316,50 @@ struct ContextAnswering : Base {
 };
 using WindowApp = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS, webfront::testdriver::TestFrontend<ContextAnswering<Frontend>>>;
 
+// Presses Ctrl+Alt+Shift+F9 as the user would, for the system to deliver it to the global shortcut of window-services.html:
+// SendInput on Windows, XTest under X11 when libXtst is there. False where it cannot be pressed (macOS needs a permission).
+bool pressGlobalShortcut() {
+#if defined(_WIN32)
+    std::vector<INPUT> keys;
+    const auto         add = [&](WORD key, bool up) {
+        INPUT input{};
+        input.type       = INPUT_KEYBOARD;
+        input.ki.wVk     = key;
+        input.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+        keys.push_back(input);
+    };
+    for (const auto key : {VK_CONTROL, VK_MENU, VK_SHIFT, VK_F9})
+        add(static_cast<WORD>(key), false);
+    for (const auto key : {VK_F9, VK_SHIFT, VK_MENU, VK_CONTROL})
+        add(static_cast<WORD>(key), true);
+    return SendInput(static_cast<UINT>(keys.size()), keys.data(), sizeof(INPUT)) == keys.size();
+#elif defined(__linux__)
+    if (!webfront::frontend::detail::x11::GlobalShortcuts::available())
+        return false;
+    void* xtest = dlopen("libXtst.so.6", RTLD_NOW | RTLD_LOCAL);
+    if (!xtest)
+        return false;
+    using Display  = void;
+    auto& x        = webfront::frontend::detail::x11::Xlib::instance();
+    auto  fake     = reinterpret_cast<int (*)(Display*, unsigned, int, unsigned long)>(dlsym(xtest, "XTestFakeKeyEvent"));
+    auto* display  = fake ? x.openDisplay(nullptr) : nullptr;
+    if (!display)
+        return false;
+    const auto code = [&](const char* name) {
+        return static_cast<unsigned>(x.keysymToKeycode(display, x.stringToKeysym(name)));
+    };
+    for (const auto* name : {"Control_L", "Alt_L", "Shift_L", "F9"})
+        fake(display, code(name), 1, 0);
+    for (const auto* name : {"F9", "Shift_L", "Alt_L", "Control_L"})
+        fake(display, code(name), 0, 0);
+    x.sync(display, 0);
+    x.closeDisplay(display);
+    return true;
+#else
+    return false;
+#endif
+}
+
 // Shows `page` with the window service and returns what the page reports before the host closes the window.
 std::string windowReport(webfront::WebFrontConfig config, std::string_view page) {
     WindowApp                             app(std::move(config));
@@ -1331,6 +1376,9 @@ std::string windowReport(webfront::WebFrontConfig config, std::string_view page)
     });
     app.cppFunction("contextAnswered", [] {
         return contextMenuAnswered.load();
+    });
+    app.cppFunction("pressGlobalShortcut", [] {
+        return pressGlobalShortcut();
     });
     lifecycleStage         = LifecycleStage::startingInstrumented;
     std::atomic<bool> done = false;

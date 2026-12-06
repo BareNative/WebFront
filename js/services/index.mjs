@@ -31,7 +31,7 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
     // calls are still unanswered. States of a generation: pending (sent, not answered), installed (its call was accepted:
     // the newest of them is the menu on the screen) or gone (refused, or superseded by a newer accepted call; its late
     // selections are dropped).
-    const generations = {application: new Map(), tray: new Map()};
+    const generations = {application: new Map(), tray: new Map(), global: new Map()};
     let disposed = false;
     const live = () => {
         if (disposed) throw new Error('The window service is disposed');
@@ -92,6 +92,9 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
         setTray: ({title = '', tooltip = '', menu = []}, onSelect) =>
             install('tray', onSelect, generation => call('setTray', title, tooltip, list(menuEntries(menu)), generation)),
         removeTray: () => install('tray', null, () => call('removeTray')),
+        /** Replaces the shortcuts the system delivers whichever program has the keyboard; [] removes them. */
+        setGlobalShortcuts: (shortcuts, onPress) =>
+            install('global', onPress, generation => call('setGlobalShortcuts', list(shortcuts.map(({id, shortcut}) => [id, shortcut])), generation)),
         /** Resolves with the id of the chosen item, or null when the menu was dismissed. */
         contextMenu(items, x, y) {
             const number = nextRequest();
@@ -107,7 +110,7 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
                     });
             });
         },
-        /** Chooses an item of a native menu ('application', 'context' or 'tray') as the user would. */
+        /** Chooses an item of a native menu ('application', 'context' or 'tray'), or presses a global shortcut ('global'). */
         activate: (source, id) => guarded('activate', source, id),
         dispose() {
             disposed = true;
