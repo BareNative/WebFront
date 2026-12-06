@@ -357,15 +357,24 @@ class CocoaWindowControl : public WindowControl {
     }
 
     // The hot keys of the global shortcuts, in their order, and the handler that receives them while there are some.
-    std::vector<void*>             hotKeys;
+    std::vector<void*> hotKeys;
+    // Their identifiers, unique in the application: every window's handler sees every hot key, and leaves the others'.
+    std::vector<std::uint32_t>     hotKeyIds;
+    static inline std::uint32_t    nextHotKeyId    = 1;  // main thread only
     void*                          hotKeyHandler   = nullptr;
     static constexpr std::uint32_t hotKeySignature = Carbon::code("WFgs");
 
     static Carbon::OSStatus onHotKey(void*, void* event, void* data) noexcept {
-        auto&                 carbon = Carbon::instance();
-        Carbon::EventHotKeyID key{};
-        if (carbon.parameter(event, Carbon::code("----"), Carbon::code("hkid"), nullptr, sizeof(key), nullptr, &key) == 0 && key.signature == hotKeySignature)
-            static_cast<CocoaWindowControl*>(data)->fireGlobal(key.id);
+        auto&                      carbon = Carbon::instance();
+        Carbon::EventHotKeyID      key{};
+        constexpr Carbon::OSStatus notHandled = -9874;  // eventNotHandledErr: the next handler gets the event
+        if (carbon.parameter(event, Carbon::code("----"), Carbon::code("hkid"), nullptr, sizeof(key), nullptr, &key) != 0 || key.signature != hotKeySignature)
+            return notHandled;
+        auto&      self  = *static_cast<CocoaWindowControl*>(data);
+        const auto found = std::ranges::find(self.hotKeyIds, key.id);
+        if (found == self.hotKeyIds.end())
+            return notHandled;  // another window's, or one replaced since it was pressed
+        self.fireGlobal(static_cast<std::size_t>(found - self.hotKeyIds.begin()));
         return 0;
     }
     void removeHotKeys() noexcept {
@@ -373,10 +382,11 @@ class CocoaWindowControl : public WindowControl {
         for (const auto key : hotKeys)
             carbon.unregisterHotKey(key);
         hotKeys.clear();
+        hotKeyIds.clear();
         if (hotKeyHandler)
             carbon.removeHandler(std::exchange(hotKeyHandler, nullptr));
     }
-    /// Registers each shortcut with its position as identifier; on a refusal, none stays registered.
+    /// Registers each shortcut under a new identifier; on a refusal, none stays registered.
     WindowStatus addHotKeys(const std::vector<GlobalShortcut>& shortcuts) {
         auto& carbon = Carbon::instance();
         if (shortcuts.empty())
@@ -391,17 +401,13 @@ class CocoaWindowControl : public WindowControl {
                                    | (shortcut && shortcut->alt ? 0x800u : 0u) | (shortcut && shortcut->control ? 0x1000u : 0u);
             void*      key       = nullptr;
             if (code < 0
-                || carbon.registerHotKey(static_cast<std::uint32_t>(code),
-                                         modifiers,
-                                         {hotKeySignature, static_cast<std::uint32_t>(index)},
-                                         carbon.applicationTarget(),
-                                         0,
-                                         &key)
+                || carbon.registerHotKey(static_cast<std::uint32_t>(code), modifiers, {hotKeySignature, nextHotKeyId}, carbon.applicationTarget(), 0, &key)
                        != 0) {
                 removeHotKeys();
                 return std::unexpected(code < 0 ? WindowFailure::invalid : WindowFailure::failed);
             }
             hotKeys.push_back(key);
+            hotKeyIds.push_back(nextHotKeyId++);
         }
         return {};
     }

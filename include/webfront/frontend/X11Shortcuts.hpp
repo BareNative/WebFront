@@ -14,6 +14,7 @@
 #if defined(__linux__)
 
     #include <atomic>
+    #include <cstdint>
     #include <cstdlib>
     #include <functional>
     #include <memory>
@@ -176,6 +177,10 @@ public:
             return std::unexpected(WindowFailure::failed);
         }
         shared->grabs = std::move(next);
+        ++shared->generation;  // a press read before this replacement belongs to the former list: it is dropped
+        // XSync may have read a press into Xlib's queue, which the socket no longer tells of: the reader looks at it.
+        const char byte = 1;
+        static_cast<void>(::write(wake[1], &byte, 1));
         return {};
     }
 
@@ -185,16 +190,29 @@ private:
         unsigned modifiers;
     };
     struct Shared {
-        std::mutex        mutex;
-        Xlib::Display*    display = nullptr;
-        std::vector<Grab> grabs;
-        Post              post;
-        Fired             fired;
-        std::atomic<bool> stopping{false};
+        std::mutex                 mutex;
+        Xlib::Display*             display = nullptr;
+        std::vector<Grab>          grabs;
+        Post                       post;
+        Fired                      fired;
+        std::atomic<bool>          stopping{false};
+        std::atomic<std::uint64_t> generation{0};  // of the list of grabs, which set() replaces
     };
     // The locks the user's keyboard may have on: a grab is made for each combination, so Caps Lock or Num Lock do not hide it.
-    static constexpr unsigned       locks[] = {0u, 2u /*Lock*/, 16u /*Mod2, Num Lock*/, 18u};
-    static inline std::atomic<bool> refused{false};
+    static constexpr unsigned locks[] = {0u, 2u /*Lock*/, 16u /*Mod2, Num Lock*/, 18u};
+    // Xlib's error handler is the process's: one grab at a time sets it, takes the errors of its own display and passes the
+    // others to the handler it replaced.
+    static inline std::mutex                  grabbing;
+    static inline std::atomic<Xlib::Display*> grabbingDisplay{nullptr};
+    static inline std::atomic<bool>           refused{false};
+    static inline Xlib::ErrorHandler          previousHandler = nullptr;
+    static int                                onError(Xlib::Display* display, void* error) {
+        if (display == grabbingDisplay.load()) {
+            refused = true;  // BadAccess: another client holds the key
+            return 0;
+        }
+        return previousHandler ? previousHandler(display, error) : 0;
+    }
 
     std::shared_ptr<Shared> shared;
     std::thread             reader;
@@ -237,18 +255,18 @@ private:
 
     // Called with the mutex held.
     bool grab(const std::vector<Grab>& grabs) {
-        auto&      x      = Xlib::instance();
-        const auto root   = x.rootWindow(shared->display);
-        refused           = false;
-        const auto former = x.setErrorHandler(+[](Xlib::Display*, void*) -> int {
-            refused = true;  // BadAccess: another client holds the key
-            return 0;
-        });
+        auto&           x    = Xlib::instance();
+        const auto      root = x.rootWindow(shared->display);
+        std::lock_guard one(grabbing);
+        refused         = false;
+        grabbingDisplay = shared->display;
+        previousHandler = x.setErrorHandler(onError);
         for (const auto& item : grabs)
             for (const auto lock : locks)
                 x.grabKey(shared->display, item.code, item.modifiers | lock, root, 0, 1 /*GrabModeAsync*/, 1);
         x.sync(shared->display, 0);
-        x.setErrorHandler(former);
+        x.setErrorHandler(previousHandler);
+        grabbingDisplay = nullptr;
         return !refused;
     }
     void ungrab(const std::vector<Grab>& grabs) {
@@ -262,18 +280,27 @@ private:
 
     static void run(std::shared_ptr<Shared> state, int connection, int stopFd) noexcept {
         auto& x = Xlib::instance();
-        while (!state->stopping) {
-            pollfd watched[] = {
-                {connection, POLLIN, 0},
-                {    stopFd, POLLIN, 0}
-            };
-            if (::poll(watched, 2, -1) < 0)
-                continue;
+        for (bool first = true; !state->stopping; first = false) {
+            // The queue is read first, then whenever the connection or set() (through the pipe) says there may be more.
+            if (!first) {
+                pollfd watched[] = {
+                    {connection, POLLIN, 0},
+                    {    stopFd, POLLIN, 0}
+                };
+                if (::poll(watched, 2, -1) < 0)
+                    continue;
+                if (watched[1].revents & POLLIN) {
+                    char drained[64];
+                    while (::read(stopFd, drained, sizeof(drained)) > 0) { }
+                }
+            }
             if (state->stopping)
                 return;
             std::vector<std::size_t> pressed;
+            std::uint64_t            generation = 0;
             {
                 std::lock_guard lock(state->mutex);
+                generation = state->generation;
                 while (state->display && x.pending(state->display) > 0) {
                     Xlib::Event event{};
                     x.nextEvent(state->display, &event);
@@ -287,8 +314,8 @@ private:
             }
             for (const auto index : pressed) {
                 try {
-                    state->post([weak = std::weak_ptr<Shared>(state), index] {
-                        if (const auto alive = weak.lock(); alive && !alive->stopping && alive->fired)
+                    state->post([weak = std::weak_ptr<Shared>(state), index, generation] {
+                        if (const auto alive = weak.lock(); alive && !alive->stopping && alive->generation == generation && alive->fired)
                             alive->fired(index);
                     });
                 } catch (...) { }
