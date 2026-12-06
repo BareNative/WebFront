@@ -212,7 +212,8 @@ are retained for investigation; diagnostics alone do not establish a correction.
   WebView2 runs on any thread that is not already MTA (`webfront::UIThread`). Hidden WKWebView tests
   require macOS 14+ and a WindowServer session. Automated CEF coverage is Linux/Xvfb;
   Windows/macOS CEF deployment is not qualified. WebView2 needs its installed Evergreen runtime;
-  fixed-version runtime packaging, application installers and accessibility remain application work.
+  fixed-version runtime packaging, application installers and accessibility remain application work (checks and
+  measured limits: [accessibility](ACCESSIBILITY.md)).
 - `WebView2Frontend::open()` releases the STA it initialized. When a window is closed while the runtime is still
   starting, or by a page that closes it on a load failure, the WebView2 runtime (observed with 157.0.4341.46) can keep a
   COM initialization of its own: the thread is then still in an STA (apartment type 3, qualifier 0) when `open()` returns

@@ -8,6 +8,9 @@ export const testDirectory = '.webfront/developer/test';
 export const testTimeout = {default: 60, bounds: [1, 3600]};
 export const reportLimits = {failures: 100, messages: 8, text: 16 * 1024, pending: 100};
 const jasminePath = 'lib/jasmine-core/jasmine.js';
+const axePath = 'axe.min.js';
+/** The rules toBeAccessible checks: the WCAG 2.0 and 2.1 levels A and AA that a program can decide. */
+export const accessibilityTags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 const usage = 'wf test [--timeout <seconds>] [pattern]';
 
 /** [--timeout <seconds>] [pattern]: the pattern keeps the specs whose full name (suites and spec) contains it. */
@@ -41,6 +44,20 @@ export function jasmineCore(lock) {
     return {id, node, path: jasminePath};
 }
 
+/**
+ * The locked axe-core that toBeAccessible runs, like jasmineCore; null when the project has none, {unavailable: reason}
+ * when what is locked cannot be chosen or run: only the specs that use the matcher then fail.
+ */
+export function axeCore(lock) {
+    let locked;
+    try { locked = lockedPackage(lock, 'axe-core'); }
+    catch (error) { return {unavailable: error.message}; }
+    if (!locked) return null;
+    const [id, node] = locked;
+    if (!node.files.includes(axePath)) return {unavailable: `${id} has no ${axePath}: toBeAccessible needs the browser build of axe-core`};
+    return {id, node, path: axePath};
+}
+
 const encoder = new TextEncoder();
 
 // The runner is a module: it waits for the bridge when there is one, then runs the specs. A spec that needs C++
@@ -64,6 +81,19 @@ try {
     try { await webFront.ready; } catch { /* the specs that need the bridge fail on their own */ }
     post({type: 'stage', stage: 'bridge settled'});
     boot();
+    // expectAsync(documentOrElement).toBeAccessible(): the locked axe-core checks the WCAG 2.1 A and AA rules it can decide.
+    // A project without axe-core fails the specs that use it, rather than passing them unchecked.
+    beforeEach(() => jasmine.addAsyncMatchers({toBeAccessible: () => ({
+        async compare(target, options = {}) {
+            if (!globalThis.axe) throw new Error(globalThis.axeUnavailable ?? 'toBeAccessible needs axe-core: run wf install axe-core, then wf test');
+            const {violations} = await globalThis.axe.run(target,
+                {runOnly: {type: 'tag', values: ${JSON.stringify(accessibilityTags)}}, ...options});
+            const found = violations.map(rule => rule.id + ': ' + rule.help + ' ('
+                + rule.nodes.slice(0, 5).map(node => node.target.join(' ')).join(', ') + ')');
+            return {pass: found.length === 0,
+                message: found.length ? 'Accessibility violations:\\n' + found.join('\\n') : 'Expected an accessibility violation'};
+        },
+    })}));
     const env = jasmine.getEnv();
     env.configure({random: false, specFilter: spec => spec.getFullName().includes(pattern)});
     // The suites entered, innermost last: outside a spec, the run is in the hooks of the innermost one (beforeAll, afterAll).
@@ -103,13 +133,19 @@ try {
 }
 `;
 
-/** The files of a runner: the page, the module that runs the specs, the locked Jasmine and everything the specs built (JS, CSS, assets). */
-export function runnerFiles(compiled, jasmine) {
+/**
+ * The files of a runner: the page, the module that runs the specs, the locked Jasmine, the locked axe-core when the project
+ * has one, and everything the specs built (JS, CSS, assets). `axe` is its bytes, or the reason why it cannot be used.
+ */
+export function runnerFiles(compiled, jasmine, axe = null) {
+    if (typeof axe === 'string') axe = encoder.encode(`globalThis.axeUnavailable = ${JSON.stringify(axe)};`);
     const stylesheet = compiled.has('specs.css') ? '<link rel="stylesheet" href="./specs.css">' : '';
     const page = `<!doctype html>\n<html lang="en"><meta charset="utf-8"><title>WebFront tests</title>${stylesheet}` +
         '<script src="/WebFront.js"></script><script src="./jasmine.js"></script>' +
+        (axe ? '<script src="./axe.js"></script>' : '') +
         '<script type="module" src="./runner.js"></script></html>\n';
-    return new Map([...compiled, ['index.html', encoder.encode(page)], ['runner.js', encoder.encode(runnerSource)], ['jasmine.js', jasmine]]);
+    return new Map([...compiled, ['index.html', encoder.encode(page)], ['runner.js', encoder.encode(runnerSource)], ['jasmine.js', jasmine],
+        ...(axe ? [['axe.js', axe]] : [])]);
 }
 
 const emptyReport = (status, exitCode, extra = {}) => ({status, exitCode, jasmine: '', pattern: '', incomplete: '', total: 0, passed: 0,
@@ -184,8 +220,8 @@ export const stoppedRun = (reason, pattern, stage) => {
     return Object.assign(new ScriptExit(message, exitCode), {report: emptyReport(reason, exitCode, {pattern, error: message, ...(stage ? {stage} : {})})});
 };
 
-/** The files of the runner, in the order the page loads them; specs.css only when the specs built one. */
-export const runnerResources = ['index.html', 'specs.css', 'WebFront.js', 'jasmine.js', 'runner.js', 'specs.js'];
+/** The files of the runner, in the order the page loads them; specs.css only when the specs built one, axe.js when locked. */
+export const runnerResources = ['index.html', 'specs.css', 'WebFront.js', 'jasmine.js', 'axe.js', 'runner.js', 'specs.js'];
 
 /**
  * How far the runner frame got, for a run stopped before its report (#690): `reached` is the last stage the runner
@@ -209,7 +245,8 @@ export function frameStage(frameWindow, {reached = 'page requested', specs = 0, 
         }
         // The page links specs.css only when the specs built one: unknown while the page itself did not load.
         const styled = names.has('specs.css') || Boolean(frameWindow.document.querySelector('link[href="./specs.css"]'));
-        const expected = resources.filter(file => file !== 'specs.css' || styled);
+        const audited = names.has('axe.js') || Boolean(frameWindow.document.querySelector('script[src="./axe.js"]'));
+        const expected = resources.filter(file => (file !== 'specs.css' || styled) && (file !== 'axe.js' || audited));
         loaded = expected.filter(file => names.has(file));
         missing = expected.filter(file => !names.has(file));
     } catch { /* a frame that navigated away or was never attached: only the stage is known */ }

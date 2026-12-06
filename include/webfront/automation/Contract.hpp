@@ -18,7 +18,7 @@ inline constexpr std::string_view contractSource = R"JSON({
  "type":"object","additionalProperties":false,"required":["session","operation"],
  "properties":{
    "session":{"type":"string","minLength":1},
-   "operation":{"type":"string","enum":["check","build","test","preview","inspect","click","fill","call","init","create","install","restore","embed","list","why","info","bindings"]},
+   "operation":{"type":"string","enum":["check","build","test","preview","inspect","accessibility","click","fill","call","init","create","install","restore","embed","list","why","info","bindings"]},
    "arguments":{"type":"object","additionalProperties":false,"properties":{
      "entry":{"type":"string","maxLength":4096,"description":"Project-relative path or manifest entry; no leading option or path traversal."},
      "pattern":{"type":"string","maxLength":4096,"description":"Spec name substring, never a command option."},
@@ -52,6 +52,7 @@ inline constexpr std::string_view contractSource = R"JSON({
    "test":{"permission":"test","arguments":["pattern"],"required":[]},
    "preview":{"permission":"preview","arguments":["entry"],"required":[]},
    "inspect":{"permission":"inspect","arguments":[],"required":[]},
+   "accessibility":{"permission":"inspect","arguments":[],"required":[]},
    "click":{"permission":"interact","arguments":["pageId","elementId"],"required":["pageId","elementId"]},
    "fill":{"permission":"interact","arguments":["pageId","elementId","value"],"required":["pageId","elementId","value"]},
    "call":{"permission":"call","since":"0.6.6","arguments":["callback","value"],"required":["callback"]},

@@ -3,7 +3,7 @@ import {FitAddon} from '@xterm/addon-fit';
 import {LineEditor, tokenize, wordAtEnd, unicodeProvider, clearScreen, historyLimit, inline, attachShortcuts} from './terminal.mjs';
 // The line editor and its interruption key, for a page that drives a command like the terminal (the integration specs).
 export {LineEditor, interruptKey} from './terminal.mjs';
-import {manifestPath, setManifestDirectory} from './manifest.mjs';
+import {manifestPath, setManifestDirectory, validateManifest, serializeManifest} from './manifest.mjs';
 import {discoverCommands, runCommand, reservedNames} from './commands.mjs';
 export {discoverCommands, reservedNames};
 import {validateLock} from './packages.mjs';
@@ -12,10 +12,10 @@ import {isUnsafe} from './paths.mjs';
 import {createStarter, starterNames} from './starter.mjs';
 import {install, initProject} from './installer.mjs';
 import {restore, describeRegistry} from './restore.mjs';
-import {loadProject, syncNotice, resolveEntry, embedTarget, lockPath, packageRoot, noManifest} from './project.mjs';
+import {loadProject, syncNotice, resolveEntry, embedTarget, lockPath, packageRoot, noManifest, publishTogether, textBytes} from './project.mjs';
 import {parseRunOptions, scriptCommand, execTarget, scriptHost, runWorker, runResult, runDeadline, secondsLeft} from './scripts.mjs';
 import {build, dev, showPreview, previewPage} from './development.mjs';
-import {parseTestOptions, specFiles, jasmineCore, runnerFiles, runInFrame, reportResult, fitResult, stoppedRun, abortable, testDirectory} from './testing.mjs';
+import {parseTestOptions, specFiles, jasmineCore, axeCore, runnerFiles, runInFrame, reportResult, fitResult, stoppedRun, abortable, testDirectory} from './testing.mjs';
 import {generateProvider, applicationPage} from './embed.mjs';
 import {typescriptPackage, parseCheckOptions, checkHost} from './typecheck.mjs';
 import {pinnedStarters} from './bootstrap.mjs';
@@ -109,10 +109,52 @@ export async function compile(bridge, entry, signal) {
 
 async function create([starter, directory, ...extra], {bridge, config, signal}) {
     if (!starter || extra.length) throw new Error(`Usage: wf create <starter> [directory]${availableStarters(config)}`);
-    return createStarter(bridge, config, [starter, directory ?? 'ui'], {signal});
+    const destination = directory ?? 'ui';
+    const help = await createStarter(bridge, config, [starter, destination], {signal});
+    // A starter that carries its accessibility spec says how to run it.
+    const spec = `${destination}/${accessibilitySpec}`;
+    if (!await exists(bridge, spec)) return help;
+    const check = `${help}\nAccessibility check: wf install ${accessibilityPackages}, then wf test`;
+    // The destination is published: from here a failure is a warning that says how to finish by hand.
+    try {
+        return await declared(bridge, {check, spec, destination, signal});
+    } catch (error) {
+        signal?.throwIfAborted();
+        return `${check}\nWarning: ${spec} was not declared: ${error.message}\nWhen that is fixed, add "${spec}" to "test.specs" in ${manifestPath}.`;
+    }
 }
 
-const init = (args, {bridge, signal}) => initProject(bridge, args, {signal});
+// What follows the help of a created starter that carries its spec: the spec declared, or what is left to do.
+async function declared(bridge, {check, spec, destination, signal}) {
+    // Without a manifest, wf init declares the spec of ui/; with one it will not run again, so this command does.
+    if (!await exists(bridge, manifestPath))
+        return check + (destination === 'ui' ? '' : ` (after wf init, add "test": {"specs": ["${spec}"]} to ${manifestPath})`);
+    const project = await loadProject(bridge);
+    if (!project.source.test) {
+        await declareSpec(bridge, project, spec, signal);
+        return `${check}. wf test runs ${spec}.`;
+    }
+    return project.source.test.specs?.includes(spec) ? check : `${check} (add "${spec}" to "test.specs" in ${manifestPath})`;
+}
+
+async function declareSpec(bridge, project, spec, signal) {
+    const manifest = {...project.source, test: {specs: [spec]}};
+    validateManifest(manifest);
+    await publishTogether(bridge, new Map([[manifestPath, textBytes(serializeManifest(manifest))]]), project, {signal});
+}
+
+const accessibilitySpec = 'accessibility.spec.mjs';
+const accessibilityPackages = 'jasmine-core@7.0.2 axe-core@4.10.3';
+const exists = (bridge, path) => readProject(bridge, path).then(() => true, () => false);
+
+// wf init, then the accessibility spec of the starter in ui/ is declared in "test.specs": wf test runs it at once.
+async function init(args, {bridge, signal}) {
+    const result = await initProject(bridge, args, {signal});
+    const spec = `ui/${accessibilitySpec}`;
+    if (!await exists(bridge, spec)) return result;
+    await declareSpec(bridge, await loadProject(bridge), spec, signal);
+    return `${result} wf test runs ${spec}.`;
+}
 
 const registryOptions = (config, signal, write) =>
     ({registry: config.registry, registryExplicit: config.registryExplicit === true, signal, progress: text => write(text + '\r\n')});
@@ -258,7 +300,9 @@ async function test(args, {bridge, signal, write = () => {}, createFrame, onRepo
         jasmineVersion = jasmine.node.version;
         const files = await step(buildInWorker(bridge, {type: 'tests', specs, lock}, preparing));
         const jasmineBytes = await step(readProject(bridge, `${packageRoot}/${jasmine.node.key}/${jasmine.path}`));
-        await step(publish(bridge, directory, runnerFiles(files, jasmineBytes), {signal: preparing}));
+        const axe = axeCore(lock);
+        const axeBytes = axe && (axe.unavailable ?? await step(readProject(bridge, `${packageRoot}/${axe.node.key}/${axe.path}`)));
+        await step(publish(bridge, directory, runnerFiles(files, jasmineBytes, axeBytes), {signal: preparing}));
         clearTimeout(timer);
         signal?.removeEventListener('abort', interrupt);
         write(syncNotice(project));
@@ -713,6 +757,9 @@ function stopButton(page, {interrupt, focus}) {
 /** The terminal of each page that had the focus last: the one a click on the page around the terminals gives it back to. */
 const focusedTerminal = new WeakMap();
 
+/** The name of the terminal's input for assistive technologies. */
+export const terminalLabel = 'Terminal input. Tab completes; Shift+Tab leaves the terminal.';
+
 /**
  * Mounts the terminal in `element`. Each page has its own session: its history comes from the project, its C++
  * commands run in this browser's session. `onExit(code)` ends the session after exit (by default, closes the window).
@@ -731,7 +778,8 @@ export async function mount({bridge, config, terminal: element, preview, onExit,
         link.onerror = () => reject(new Error('Cannot load terminal styles'));
         document.head.append(link);
     });
-    const terminal = new Terminal({cursorBlink: true, allowProposedApi: true, theme: {background: '#141821'}});
+    // screenReaderMode: xterm.js keeps the rows and the new output as text for assistive technologies.
+    const terminal = new Terminal({cursorBlink: true, allowProposedApi: true, screenReaderMode: true, theme: {background: '#141821'}});
     terminal.unicode.register(unicodeProvider);
     terminal.unicode.activeVersion = unicodeProvider.version;
     const fit = new FitAddon();
@@ -749,6 +797,7 @@ export async function mount({bridge, config, terminal: element, preview, onExit,
         inspected: () => interfaceTarget(preview),
         inspectorUrl: new URL('./inspector.html', import.meta.url).href});
     terminal.open(element);
+    terminal.textarea.setAttribute('aria-label', terminalLabel);
     fit.fit();
     // Ctrl+C and ⌘C copy, Ctrl+V and ⌘V paste, Ctrl+A and ⌘A select all; Escape or the Stop button interrupts a command.
     attachShortcuts(terminal);

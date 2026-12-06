@@ -154,6 +154,7 @@ The MCP column is the `operation` and `arguments` of the `webfront.start` tool, 
 | `wf build [entry]` | `build`, `{"entry": "ui/main.ts"}` | `build` |
 | `wf embed ui/main.ts --output generated/AppUI.hpp` | `embed`, `{"entry": ..., "output": ...}` | `embed` |
 | look at the page | `inspect` | `inspect` |
+| read roles, names and states of the page | `accessibility` (environment 1.3.2) | `inspect` |
 | click, type | `click` `{"pageId", "elementId"}`, `fill` adds `"value"` | `interact` |
 | call a C++ callback the owner listed | `call`, `{"callback": ..., "value": ...}` | `call` |
 | `wf list --tree` | `list` | `packages` |

@@ -227,6 +227,22 @@ describe('Optional wf React adapter', () => {
             // One direct pre-start probe above, then exactly one accepted UI click.
             expect(page.toggleCalls).toBe(2);
             expect(doc.querySelector('[role="alert"]').textContent).toBe('');
+            // With the keyboard, the live region says the chosen cell and its state, also when a toggle keeps the position.
+            const said = () => doc.querySelector('main > p[role="status"]').textContent;
+            const press = key => canvas.dispatchEvent(new page.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
+            press('ArrowRight');
+            await until(() => said() === 'Row 1, column 2: alive');
+            press(' ');
+            await until(() => said() === 'Row 1, column 2: dead');
+            press('Enter');
+            await until(() => said() === 'Row 1, column 2: alive');
+            // A shortcut of the browser or the system is not the board's: neither consumed nor acted on.
+            for (const modifier of ['ctrlKey', 'altKey', 'metaKey'])
+                for (const key of ['ArrowRight', ' ', 'Enter'])
+                    expect(canvas.dispatchEvent(new page.KeyboardEvent('keydown', {key, [modifier]: true, bubbles: true, cancelable: true})))
+                        .withContext(`${modifier} ${key}`).toBeTrue();
+            await new Promise(resolve => setTimeout(resolve, 100));
+            expect(said()).toBe('Row 1, column 2: alive');
         } finally { frame.remove(); }
     });
 
