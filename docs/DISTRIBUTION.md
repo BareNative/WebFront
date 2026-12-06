@@ -62,7 +62,7 @@ Then `cmake --build <build> --target package` (or `cpack` in it) writes one inst
 
 | System | Format | Installs | Removal |
 | --- | --- | --- | --- |
-| Linux | Debian package | `/usr/bin`, a desktop entry, `/usr/share/doc/<name>` | `apt remove` / `dpkg --purge` |
+| Linux | Debian package | `/usr/bin`, a desktop entry, `/usr/share/<name>` (SBOM, `FILES`), `/usr/share/doc/<name>` (license) | `apt remove` / `dpkg --purge` |
 | macOS | disk image (DragNDrop) | the `.app` bundle, copied by the user | deleting the bundle |
 | Windows | NSIS installer (NSIS 3 required to build it) | `Program Files`, a start-menu entry | its uninstaller, also in Settings |
 
