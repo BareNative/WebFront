@@ -80,7 +80,7 @@ The rows overlap: they cannot be added.
 - **`import webfront;`** (a module whose global module fragment includes `WebFront.hpp`) is not adopted. Tried again with
   the light header: GCC 16.1 still ends with an internal compiler error (`stdexec/__detail/__query.hpp`), and Clang 22
   precompiles a module whose import then fails to compile in stdexec (`no matching function for call` from
-  `__detail/__storage.hpp`). MSVC was not tried.
+  `__detail/__storage.hpp`). MSVC 19.52 fails the same way (section MSVC below).
 
 ## The light header (#766, ADR-029)
 
@@ -103,13 +103,33 @@ on 24 threads).
 - The target of a secondary application unit under 5 s with GCC is met for a unit that calls JavaScript. A unit pays for
   each signature it instantiates: eight registrations are at 5.4 s with optimisation.
 - **`HelloWorld.cpp` does not get cheaper**: the difference above is within the noise. It instantiates the application,
-  which `Bridge.hpp` does not touch. The target of 30 % less on `HelloWorld.cpp` is **not met**, and no MSVC figure was
-  taken (no MSVC on the machine that made these measurements).
+  which `Bridge.hpp` does not touch. The target of 30 % less on `HelloWorld.cpp` is **not met**. The MSVC figures are in
+  the section below.
 - Clang 22 `-ftime-trace` on `HelloWorld.cpp` (38 s): 17.5 s front end and 20.4 s back end. The largest instantiations,
   which overlap, are `webfront::BasicWF` (12.5 s) and `webfront::http::Server` (8.5 s), then the senders of stdexec.
   Reducing it means instantiating less of the server and the application, or compiling them once, which a header-only
   core does not do (ADR-001).
 - `<regex>` is no longer included anywhere under `include/`: nothing is left to rewrite by hand.
+
+## MSVC (#766)
+
+One Windows 11 machine (Intel Core i7-8700, 12 threads, 16 GB), MSVC 19.52, `-std:c++latest /EHsc /MT`, a direct `cl /c` of
+each unit with the include paths of the CMake build, no compiler cache, three runs each, with the machine's usual background
+load. Peak memory was not taken. Compare these figures with each other, not with the GCC ones or the runner figures above.
+
+| What is compiled | `/O2 /DNDEBUG` | `/Od` |
+| --- | --- | --- |
+| `HelloWorld.cpp` | 29.5 to 29.9 s | |
+| `HelloWorld.cpp`, `/Zs` (front end only) | 16.7 to 16.9 s | |
+| A second unit that only calls `ui.jsFunction`, with `WebFront.hpp` | 18.7 to 19.2 s | 15.4 to 15.7 s |
+| `test/unit/BridgeLightPage.cpp` (eight functions, two JavaScript calls), with `Bridge.hpp` | 4.2 to 4.3 s | 3.3 to 4.2 s |
+
+- The unit with the light header, which does more than the heavy one, takes about a quarter of the time with optimisation
+  (GCC: 5.4 s against 17.8 s, a third). The front end is 57 % of `HelloWorld.cpp` on MSVC.
+- **`import webfront;`** is not adopted with MSVC either: a module interface unit whose global module fragment includes
+  `WebFront.hpp` compiles in 14 s, and a unit that imports it and calls `ui.jsFunction` stops with
+  `C1116: unrecoverable error importing module 'webfront'` (specialization of `stdexec::connect_result_t` for `starts_on_t`
+  over `TaskScope::Joined`), the same class of failure as with Clang 22: the sender machinery of stdexec.
 
 ## Run time
 
