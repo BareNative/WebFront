@@ -91,6 +91,8 @@ function statesOf(element, role) {
         const value = element.getAttribute(`aria-${name}`);
         if (value !== null) states.push(`${name}=${value}`);
     }
+    // A native option has no attribute for it: the property is what was chosen.
+    if (element.localName === 'option' && !element.hasAttribute('aria-selected')) states.push(`selected=${element.selected}`);
     if (role === 'heading') states.push(`level=${element.getAttribute('aria-level') ?? (/^h[1-6]$/.test(element.localName) ? element.localName[1] : 2)}`);
     if (element.required || element.getAttribute('aria-required') === 'true') states.push('required');
     if (element.readOnly) states.push('readonly');

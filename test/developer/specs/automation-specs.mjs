@@ -436,6 +436,11 @@ describe('Developer automation', () => {
             expect(controls).toEqual([
                 {depth: 0, role: 'textbox', name: 'Message', id: 'editor', states: ['focusable', 'focused']},
                 {depth: 0, role: 'textbox', name: '', id: 'bare', states: ['focusable']}]);
+            // The selection of a native option is its property, not an attribute: it follows what was chosen.
+            page.body.innerHTML = '<select aria-label="Size"><option>Small</option><option>Large</option></select>';
+            page.querySelector('select').selectedIndex = 1;
+            expect(accessibilityTree(page).nodes.filter(node => node.role === 'option').map(node => [node.name, node.states]))
+                .toEqual([['Small', ['selected=false']], ['Large', ['selected=true']]]);
         } finally { host.remove(); }
     });
 
