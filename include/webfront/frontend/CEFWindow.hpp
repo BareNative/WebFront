@@ -150,53 +150,78 @@ private:
     IMPLEMENT_REFCOUNTING(CefContextMenu);
 };
 
-/// The Windows virtual key that CEF's accelerators take for a parsed shortcut, 0 when there is none.
-inline int acceleratorKey(const frontend::Shortcut& shortcut) {
+/// The key of a parsed shortcut as CEF's accelerators take it (a Windows virtual key) and whether Shift types it on a US
+/// keyboard (plus, !, ?...); a key of 0 when CEF has none.
+struct AcceleratorKey {
+    int  key   = 0;
+    bool shift = false;
+};
+inline AcceleratorKey acceleratorKey(const frontend::Shortcut& shortcut) {
     const auto& key = shortcut.key;
     if (key.size() == 1) {
         const auto character = key[0];
         if (character >= 'a' && character <= 'z')
-            return character - 'a' + 'A';
+            return {character - 'a' + 'A'};
         if (character >= '0' && character <= '9')
-            return character;
-        static constexpr std::pair<char, int> punctuation[] = {
-            { '-', 0xBD},
-            { '=', 0xBB},
-            { ',', 0xBC},
-            { '.', 0xBE},
-            { '/', 0xBF},
-            { ';', 0xBA},
-            {'\'', 0xDE},
-            { '[', 0xDB},
-            { ']', 0xDD},
-            {'\\', 0xDC},
-            { '`', 0xC0},
+            return {character};
+        static constexpr std::pair<char, AcceleratorKey> punctuation[] = {
+            { '-',       {0xBD}},
+            { '=',       {0xBB}},
+            { ',',       {0xBC}},
+            { '.',       {0xBE}},
+            { '/',       {0xBF}},
+            { ';',       {0xBA}},
+            {'\'',       {0xDE}},
+            { '[',       {0xDB}},
+            { ']',       {0xDD}},
+            {'\\',       {0xDC}},
+            { '`',       {0xC0}},
+            { '!',  {'1', true}},
+            { '@',  {'2', true}},
+            { '#',  {'3', true}},
+            { '$',  {'4', true}},
+            { '%',  {'5', true}},
+            { '^',  {'6', true}},
+            { '&',  {'7', true}},
+            { '*',  {'8', true}},
+            { '(',  {'9', true}},
+            { ')',  {'0', true}},
+            { '_', {0xBD, true}},
+            { '+', {0xBB, true}},
+            { '{', {0xDB, true}},
+            { '}', {0xDD, true}},
+            { '|', {0xDC, true}},
+            { ':', {0xBA, true}},
+            { '"', {0xDE, true}},
+            { '<', {0xBC, true}},
+            { '>', {0xBE, true}},
+            { '?', {0xBF, true}},
+            { '~', {0xC0, true}},
         };
         for (const auto& [symbol, code] : punctuation)
             if (character == symbol)
                 return code;
-        return 0;
+        return {};
     }
-    static constexpr std::pair<std::string_view, int> names[] = {
-        { "enter", 0x0D},
-        {"escape", 0x1B},
-        {"delete", 0x2E},
-        { "space", 0x20},
-        {   "tab", 0x09},
-        {    "up", 0x26},
-        {  "down", 0x28},
-        {  "left", 0x25},
-        { "right", 0x27},
-        {  "plus", 0xBB},
+    static constexpr std::pair<std::string_view, AcceleratorKey> names[] = {
+        { "enter",       {0x0D}},
+        {"escape",       {0x1B}},
+        {"delete",       {0x2E}},
+        { "space",       {0x20}},
+        {   "tab",       {0x09}},
+        {    "up",       {0x26}},
+        {  "down",       {0x28}},
+        {  "left",       {0x25}},
+        { "right",       {0x27}},
+        {  "plus", {0xBB, true}},
     };
     for (const auto& [name, code] : names)
         if (key == name)
             return code;
     if (key.size() > 1 && key[0] == 'f')
-        return 0x70 + std::atoi(key.c_str() + 1) - 1;
-    return 0;
+        return {0x70 + std::atoi(key.c_str() + 1) - 1};
+    return {};
 }
-
 /**
  * The application menu of a CEF window: Views has no menu bar, so it is a row of buttons above the page, each opening its
  * submenu (a top-level item without one is chosen by its button), and the shortcuts are accelerators of the window.
@@ -298,12 +323,18 @@ private:
                 build(child, item.items, leaf, submenus);
                 continue;
             }
-            const int command = firstCommand + static_cast<int>(leaf++);
+            const int  command  = firstCommand + static_cast<int>(leaf++);
+            const auto shortcut = frontend::parseShortcut(item.shortcut);
+            const auto key      = shortcut && !shortcut->meta ? acceleratorKey(*shortcut) : AcceleratorKey{};
+            // A shortcut the window cannot take (Meta) is still shown, in the label.
+            const auto label = shortcut && !key.key ? item.label + " (" + item.shortcut + ")" : item.label;
             if (item.checkable) {
-                target->AddCheckItem(command, item.label);
+                target->AddCheckItem(command, label);
                 target->SetChecked(command, item.checked);
             } else
-                target->AddItem(command, item.label);
+                target->AddItem(command, label);
+            if (key.key)
+                target->SetAccelerator(command, key.key, shortcut->shift || key.shift, shortcut->control, shortcut->alt);
             target->SetEnabled(command, item.enabled);
         }
     }
@@ -520,8 +551,8 @@ public:
                 menuEnabled.push_back(leaf->enabled);
                 // Views accelerators have no Meta: such a shortcut stays in the label only.
                 if (const auto shortcut = frontend::parseShortcut(leaf->shortcut); shortcut && leaf->enabled && !shortcut->meta)
-                    if (const auto key = acceleratorKey(*shortcut))
-                        window->SetAccelerator(command, key, shortcut->shift, shortcut->control, shortcut->alt, false);
+                    if (const auto key = acceleratorKey(*shortcut); key.key)
+                        window->SetAccelerator(command, key.key, shortcut->shift || key.shift, shortcut->control, shortcut->alt, false);
             }
             menuSelected = std::move(selected);
         }
