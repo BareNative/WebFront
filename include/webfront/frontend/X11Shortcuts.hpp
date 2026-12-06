@@ -221,6 +221,7 @@ private:
         Fired                      fired;
         std::atomic<bool>          stopping{false};
         std::atomic<std::uint64_t> generation{0};  // of the list of grabs, which set() replaces
+        std::uint16_t              numLock = 16u;  // set before the reader starts
     };
     // The modifiers of the column of the keyboard mapping where a keysym is found: the levels of the first group, then of the
     // third and fourth columns (AltGr, Mod5) as XKB writes the core mapping.
@@ -260,7 +261,8 @@ private:
         shared->root       = static_cast<const Xcb::Screen*>(iterator.data)->root;
         if (const auto mask = modifierOf(0xFF7F /*Num_Lock*/))
             numLock = mask;
-        reader = std::thread([state = shared, fd = x.fileDescriptor(connection), stopFd = wake[0]] {
+        shared->numLock = numLock;
+        reader          = std::thread([state = shared, fd = x.fileDescriptor(connection), stopFd = wake[0]] {
             run(state, fd, stopFd);
         });
         return true;
@@ -380,9 +382,11 @@ private:
                     if (!event)
                         break;
                     if ((event->responseType & 0x7F) == 2 /*KeyPress*/) {
-                        const auto modifiers = static_cast<std::uint16_t>(event->state & (1u | 4u | 8u | 64u | 128u));
+                        // The modifiers a shortcut may hold, without the locks (Caps Lock, and Num Lock where this server puts it).
+                        const auto relevant  = static_cast<std::uint16_t>((1u | 4u | 8u | 64u | 128u) & ~static_cast<unsigned>(state->numLock));
+                        const auto modifiers = static_cast<std::uint16_t>(event->state & relevant);
                         for (std::size_t index = 0; index < state->grabs.size(); ++index)
-                            if (state->grabs[index].code == event->detail && state->grabs[index].modifiers == modifiers)
+                            if (state->grabs[index].code == event->detail && (state->grabs[index].modifiers & relevant) == modifiers)
                                 pressed.push_back(index);
                     }
                     std::free(event);
