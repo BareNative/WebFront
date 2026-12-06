@@ -48,8 +48,9 @@ charge. Une application soumise à des exigences de traçabilité doit énumére
 ## Conséquences
 
 - **Bénéfice :** paquets, installeurs et mise à jour sans clé, serveur ni outil propre à WebFront.
-- **Limite :** sous Windows le remplacement n'est pas atomique (deux renommages) ; une coupure entre les deux demande que
-  `recover()` soit lancé par autre chose que l'exécutable absent.
+- **Limite :** sous Windows le remplacement est un appel `ReplaceFile` (il fonctionne pendant que l'ancien exécutable tourne),
+  pas une primitive atomique : une coupure pendant l'appel demande que `recover()` soit lancé par autre chose que l'exécutable
+  absent.
 - **Limite :** une signature ne protège pas contre le retour à une ancienne version signée : la comparaison des versions
   est à l'application, comme le transport, la rotation et la révocation des clés.
 - **Limite :** l'actualisation d'un bundle macOS entier ou d'une installation système n'est pas couverte.

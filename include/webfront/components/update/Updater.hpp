@@ -32,11 +32,10 @@ namespace webfront::update {
 /// The points of apply() where a test, or a host, may observe the update. An exception thrown there leaves the files as
 /// they are, as a power cut would; recover() then repairs them.
 enum class Step {
-    staged,      ///< the candidate is copied beside the executable, not yet verified
-    verified,    ///< the copy has the expected signature
-    prepared,    ///< the former executable is kept and the swap is announced
-    movedAside,  ///< Windows only: the former executable is moved away and the new one not yet in place
-    swapped      ///< the new executable is in place, not yet recorded as pending
+    staged,    ///< the candidate is copied beside the executable, not yet verified
+    verified,  ///< the copy has the expected signature
+    prepared,  ///< the former executable is kept and the swap is announced
+    swapped    ///< the new executable is in place, not yet recorded as pending
 };
 
 enum class Recovery {
@@ -80,10 +79,11 @@ enum class Recovery {
  *   updater.apply(download, signature, key);  // then restart the application
  *   updater.confirm();                      // in the new version, once it works
  *
- * On Linux and macOS the swap is one atomic rename. Windows cannot replace a running image: the former executable is renamed
- * away and the new one renamed in place; between the two the executable is missing, and recover(), run by whatever starts the
- * application, restores it. One updater at a time works on an executable. Fetching the candidate and its signature, version
- * comparison (a signature says who built a file, not that it is newer) and restarting are the application's.
+ * On Linux and macOS the swap is one atomic rename. Windows swaps with one ReplaceFile call, which also works while the former
+ * executable runs and keeps it under its new name; the call is the system's, not an atomic primitive, so recover(), run by
+ * whatever starts the application, still restores an executable that a power cut during the call left missing. One updater
+ * at a time works on an executable. Fetching the candidate and its signature, version comparison (a signature says who
+ * built a file, not that it is newer) and restarting are the application's.
  */
 class Updater {
 public:
@@ -267,17 +267,14 @@ private:
 
     void swapIn(const std::filesystem::path& staged) {
 #if defined(_WIN32)
-        try {
-            renameFile(target, backupPath());
-        } catch (const UpdateError& error) {
-            abandon(error.what());
-        }
-        notify(Step::movedAside);
-        try {
-            renameFile(staged, target);
-        } catch (const UpdateError& error) {
-            renameFile(backupPath(), target);
-            abandon(error.what());
+        // One call: `target` becomes the candidate and the former executable is kept as `backup`, even while it runs.
+        if (!ReplaceFileW(target.c_str(), staged.c_str(), backupPath().c_str(), REPLACEFILE_WRITE_THROUGH, nullptr, nullptr)) {
+            const DWORD code = GetLastError();
+            // The system renamed the former executable but could not put the candidate in its place: put it back.
+            std::error_code error;
+            if (!std::filesystem::exists(target, error) && std::filesystem::exists(backupPath(), error))
+                renameFile(backupPath(), target);
+            abandon("cannot replace " + target.string() + " (error " + std::to_string(code) + ")");
         }
 #else
         try {

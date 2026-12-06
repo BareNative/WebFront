@@ -115,9 +115,10 @@ openssl dgst -sha256 -sign update-key.pem -out app.sig app
 - The candidate is copied beside the executable and the copy is verified: a refused signature changes nothing.
 - The former executable stays beside it until `confirm()`. `rollback()` restores it; `recover()` restores it too after three
   starts without confirmation (`recover(n)` changes the number), or after an interrupted update that left no executable.
-- Linux and macOS swap with one atomic rename. **Windows is not atomic**: a running image cannot be replaced, so it is
-  renamed away and the new file renamed in place. A power cut between the two leaves no executable under its name; `recover()`
-  restores it, but must then be run by what starts the application (a launcher, a service or the installer).
+- Linux and macOS swap with one atomic rename. Windows swaps with one `ReplaceFile` call, which works while the former
+  executable runs and keeps it as the backup; that call is the system's and not an atomic primitive, so a power cut during it
+  can leave no executable under its name. `recover()` restores it, and must then be run by what starts the application (a
+  launcher, a service or the installer).
 - The signature says who produced the file, not that it is newer: compare versions, from data you trust, before `apply()`.
 - It replaces one file. It does not update a macOS bundle (replacing its executable breaks the bundle's signature), an
   application installed where it cannot write (`/usr/bin`, `Program Files` without elevation), or resources beside it.
