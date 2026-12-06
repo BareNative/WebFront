@@ -13,17 +13,17 @@ describe('The hot module registry', () => {
         const runtime = createHotRuntime({refresh});
         const helper = value => runtime.define('helper', {}, (module, exports) => { ++runs.helper; exports.value = value; });
         const view = () => runtime.define('view', {'./helper': 'helper', './style.css': null, react: 'npm:react'},
-            (module, exports, require, hot) => {
+            (module, exports, imports, hot) => {
                 ++runs.view;
-                require('./style.css');
-                seen.push([require('react').name, require('./helper').value, hot.data.kept]);
+                imports('./style.css');
+                seen.push([imports('react').name, imports('./helper').value, hot.data.kept]);
                 hot.dispose(data => { data.kept = runs.view; });
                 accept(hot);
             });
         runtime.vendor('npm:react', () => ({name: 'react'}));
         helper(1);
         view();
-        runtime.define('main', {'./view': 'view'}, (module, exports, require) => { ++runs.main; require('./view'); });
+        runtime.define('main', {'./view': 'view'}, (module, exports, imports) => { ++runs.main; imports('./view'); });
         runtime.start('main');
         return {runtime, runs, seen, helper, view};
     };
@@ -63,7 +63,7 @@ describe('The hot module registry', () => {
         const runtime = createHotRuntime({refresh});
         const component = extra => runtime.define('view', {}, (module, exports) => { exports.View = () => 1; Object.assign(exports, extra); });
         component({});
-        runtime.define('main', {'./view': 'view'}, (module, exports, require) => { require('./view'); });
+        runtime.define('main', {'./view': 'view'}, (module, exports, imports) => { imports('./view'); });
         runtime.start('main');
         component({});
         expect(runtime.update(['view'], 1).applied).toBe(true);
