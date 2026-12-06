@@ -1118,6 +1118,22 @@ inline void openWindow(std::string                                            ur
     });
     windowControl.answerContextMenu = std::move(answerContextMenu);
     window_delegate->SetControl(&windowControl, saved);
+    // The delegate outlives this function while CEF holds it: whatever leaves the function (an exception included) must
+    // first take the window and view references out of the control and the control out of the delegate.
+    struct Detach {
+        CefWindowControl&        control;
+        SimpleCEFWindowDelegate& delegate;
+        bool                     done{false};
+        void                     run() noexcept {
+            if (std::exchange(done, true))
+                return;
+            control.release();
+            delegate.SetControl(nullptr, std::nullopt);
+        }
+        ~Detach() {
+            run();
+        }
+    } detach{windowControl, *window_delegate};
     window_delegate->SetRevealHook([client](std::function<void()> reveal) {
         client->onInitialLoad = std::move(reveal);
     });
@@ -1147,8 +1163,7 @@ inline void openWindow(std::string                                            ur
         if (const auto placement = windowControl.lastPlacement())
             frontend::savePlacement(resolvedWindow, *placement);
     // The window and view references are released before CEF ends.
-    windowControl.release();
-    window_delegate->SetControl(nullptr, std::nullopt);
+    detach.run();
 
     // Shutdown CEF
     CefShutdown();
