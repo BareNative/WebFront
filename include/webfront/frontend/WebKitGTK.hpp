@@ -509,8 +509,12 @@ struct Session : FailureState {
     /// What needs a mapped window: the saved position, if it is still on a screen, and the level of the window.
     void placeWindow() {
         mapped = true;
-        if (savedPlacement && reachable(*savedPlacement, control->screens()))
+        std::optional<std::pair<int, int>> restored;
+        if (savedPlacement && reachable(*savedPlacement, control->screens())) {
             static_cast<void>(control->move(*savedPlacement->x, *savedPlacement->y));
+            restored = std::pair{*savedPlacement->x, *savedPlacement->y};
+        }
+        control->trackPosition(restored);
         if (windowOptions.alwaysOnTop)
             static_cast<void>(control->setAlwaysOnTop(true));
     }

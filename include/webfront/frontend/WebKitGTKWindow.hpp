@@ -112,6 +112,7 @@ public:
     void (*unref)(Object)                                                                        = symbol<decltype(unref)>("g_object_unref");
     unsigned (*idleAdd)(int, int (*)(void*), void*, void (*)(void*))                             = symbol<decltype(idleAdd)>("g_idle_add_full");
     int (*sourceRemove)(unsigned)                                                                = symbol<decltype(sourceRemove)>("g_source_remove");
+    unsigned (*timeoutAdd)(int, unsigned, int (*)(void*), void*, void (*)(void*))                = symbol<decltype(timeoutAdd)>("g_timeout_add_full");
     // Xlib, absent on a Wayland-only system.
     int (*xMove)(Object, unsigned long, int, int)                                                 = xSymbol<decltype(xMove)>("XMoveWindow");
     int (*xFlush)(Object)                                                                         = xSymbol<decltype(xFlush)>("XFlush");
@@ -231,6 +232,33 @@ class GtkWindowControl : public WindowControl {
     std::vector<std::string> menuIds;
     Selected                 menuSelected;
     std::unique_ptr<Popup>   popup;
+    // Where the window was when last neither maximized nor full screen. GTK 4 tells of no move, so it is sampled; a sample
+    // counts once the next one agrees, as a window manager may move a window before it says that it is maximized.
+    std::optional<std::pair<int, int>> normalPosition;
+    std::optional<std::pair<int, int>> candidatePosition;
+    unsigned                           tracker = 0;
+
+    [[nodiscard]] std::optional<std::pair<int, int>> positionIfNormal() {
+        const auto now = placement();
+        if (!now || now->maximized || now->fullscreen || now->minimized || !now->x || !now->y)
+            return std::nullopt;
+        return std::pair{*now->x, *now->y};
+    }
+    /// Before this program changes the state of the window: its position is known to be the normal one.
+    void rememberPosition() {
+        if (const auto position = positionIfNormal())
+            normalPosition = candidatePosition = position;
+    }
+    static int onSample(void* data) noexcept {
+        auto* self = static_cast<GtkWindowControl*>(data);
+        try {
+            const auto position = self->positionIfNormal();
+            if (position && position == self->candidatePosition)
+                self->normalPosition = position;
+            self->candidatePosition = position;
+        } catch (...) { }
+        return 1;
+    }
 
     struct X11 {
         Object        display;
@@ -383,8 +411,17 @@ class GtkWindowControl : public WindowControl {
 public:
     GtkWindowControl(Object gtkWindow, Object gtkBox, Object webView) : window(gtkWindow), box(gtkBox), view(webView) { }
     ~GtkWindowControl() override {
+        if (tracker)
+            a.sourceRemove(tracker);
         finishPopup();
         removeMenu();
+    }
+
+    /// Once the window is mapped: follows its normal position. `known` is where it was put, should it open maximized.
+    void trackPosition(std::optional<std::pair<int, int>> known) {
+        normalPosition = known;
+        if (!tracker && x11())
+            tracker = a.timeoutAdd(0, 250, onSample, this, nullptr);
     }
 
     /// For tests: the menu items the toolkit still holds a handler for, in the whole process.
@@ -447,6 +484,10 @@ public:
         if (result && (result->maximized || result->fullscreen)) {
             a.defaultSize(window, &result->width, &result->height);  // GTK keeps the size from before
             result->x = result->y = std::nullopt;
+            if (normalPosition && x11()) {
+                result->x = normalPosition->first;
+                result->y = normalPosition->second;
+            }
         }
         return result;
     }
@@ -477,10 +518,12 @@ public:
         return {};
     }
     WindowStatus setMaximized(bool on) override {
+        rememberPosition();
         (on ? a.maximize : a.unmaximize)(window);
         return {};
     }
     WindowStatus setFullscreen(bool on) override {
+        rememberPosition();
         (on ? a.fullscreen : a.unfullscreen)(window);
         return {};
     }
