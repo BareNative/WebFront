@@ -8,6 +8,7 @@
 // LLM: real-browser test; a stage is selected through the bridge by the specs
 
 #include "../driver/TestFrontend.hpp"
+#include <webfront/services/window/WindowService.hpp>
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/UIThread.hpp>
 #include <webfront/utils/Json.hpp>
@@ -20,6 +21,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <iostream>
 #include <list>
@@ -1220,6 +1222,149 @@ int checkStartupTime() {
     return 0;
 }
 
+// The frontend with the test injection of context menus: where the native menu blocks until the user chooses, the choice is
+// made for them.
+inline std::atomic<bool> contextMenuAnswered = false;
+template <typename Base>
+struct ContextAnswering : Base {
+    static auto startingOptions()
+        requires requires { Base::startingOptions(); }
+    {
+        auto options = Base::startingOptions();
+#if defined(_WIN32) || defined(__APPLE__)
+        options.answerContextMenu = [](const webfront::frontend::Menu& menu) {
+            contextMenuAnswered = true;
+            return std::optional<std::string>{menu.back().id};
+        };
+#endif
+        return options;
+    }
+};
+using WindowApp = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS, webfront::testdriver::TestFrontend<ContextAnswering<Frontend>>>;
+
+// Shows `page` with the window service and returns what the page reports before the host closes the window.
+std::string windowReport(webfront::WebFrontConfig config, std::string_view page) {
+    WindowApp                             app(std::move(config));
+    webfront::services::Window<WindowApp> service(app);
+    std::mutex                            mutex;
+    std::string                           report;
+    std::atomic<bool>                     reported = false;
+    app.cppFunction("windowReport", [&](std::string text) {
+        {
+            std::scoped_lock lock{mutex};
+            report = std::move(text);
+        }
+        reported = true;
+    });
+    app.cppFunction("contextAnswered", [] {
+        return contextMenuAnswered.load();
+    });
+    lifecycleStage         = LifecycleStage::startingInstrumented;
+    std::atomic<bool> done = false;
+    std::thread       closer([&] {
+        while (!reported && !done)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        // requestClose() answers false until the window is published: repeat it until show() has returned.
+        while (!done) {
+            app.requestClose();
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    });
+    struct Join {
+        std::atomic<bool>& done;
+        std::thread&       thread;
+        ~Join() {
+            done = true;
+            thread.join();
+        }
+    } join{done, closer};
+    app.show(page);
+    std::scoped_lock lock{mutex};
+    return report;
+}
+
+// A variable that only the Linux cases set (MSVC refuses getenv, and none of them runs there).
+std::string linuxTestVariable([[maybe_unused]] const char* name) {
+#if defined(__linux__)
+    if (const auto* value = std::getenv(name))
+        return value;
+#endif
+    return {};
+}
+
+// The page of the view drives geometry, state, menus and the tray, and what the toolkit cannot do is `unsupported`; a
+// connection that is not the view changes nothing (ADR-020).
+int checkWindowServices() {
+    const auto report = windowReport({.documentRoot = std::filesystem::current_path()}, "window-services.html");
+    std::cout << "window-services: " << report << std::endl;
+    if (!report.starts_with("ok:"))
+        throw std::runtime_error("The window services scenario failed: " + report);
+    // Wayland neither tells nor accepts where a window is: the page is told so (it then checked the `unsupported` errors).
+    if (!linuxTestVariable("WEBFRONT_TEST_WAYLAND").empty() && (report.contains("position") || report.contains("alwaysOnTop")))
+        throw std::runtime_error("A position or an always-on-top is announced under Wayland: " + report);
+    return 0;
+}
+
+// An application reopens its window at the position and size of its previous session; where the system does not tell the
+// position (Wayland), the size only. CEF cannot be initialized twice in a process: there, the first session is that of
+// another one (`window-persistence-first`).
+webfront::WebFrontConfig persistenceConfig(const std::filesystem::path& directory) {
+    webfront::WebFrontConfig config{.documentRoot = std::filesystem::current_path()};
+    config.window = {.width = 800, .height = 600, .rememberAs = "lifecycle", .stateDirectory = directory};
+    return config;
+}
+
+std::string firstPlacement(const std::filesystem::path& directory) {
+    const auto first = windowReport(persistenceConfig(directory), "window-persistence.html?save");
+    std::cout << "window-persistence: saved " << first << std::endl;
+    if (!first.ends_with(" 700x500"))
+        throw std::runtime_error("The window could not be resized: " + first);
+    if (!linuxTestVariable("WEBFRONT_TEST_WAYLAND").empty() && !first.starts_with("unknown "))
+        throw std::runtime_error("A position is told under Wayland: " + first);
+    const auto saved = webfront::frontend::loadPlacement(persistenceConfig(directory).window);
+    if (!saved || saved->width != 700 || saved->height != 500)
+        throw std::runtime_error("The placement of the first session was not saved");
+    return first;
+}
+
+int saveFirstPlacement() {
+    const auto directory = linuxTestVariable("WEBFRONT_TEST_WINDOW_STATE");
+    if (directory.empty())
+        throw std::runtime_error("window-persistence-first is run by window-persistence");
+    const auto first = firstPlacement(directory);
+    std::ofstream(std::filesystem::path(directory) / "first.txt") << first;
+    return 0;
+}
+
+int checkWindowPersistence() {
+    const auto directory = std::filesystem::temp_directory_path()
+                           / ("webfront-window-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    struct Remove {
+        std::filesystem::path path;
+        ~Remove() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } remove{directory};
+    std::string first;
+#if defined(WEBFRONT_EMBED_CEF) && defined(__linux__)
+    if constexpr (std::is_same_v<Frontend, webfront::frontend::CEFFrontend>) {
+        const auto self = std::filesystem::read_symlink("/proc/self/exe").string();
+        ::setenv("WEBFRONT_TEST_WINDOW_STATE", directory.c_str(), 1);
+        if (std::system(("\"" + self + "\" window-persistence-first").c_str()) != 0)
+            throw std::runtime_error("The first session failed");
+        std::getline(std::ifstream(directory / "first.txt"), first);
+    } else
+#endif
+        first = firstPlacement(directory);
+    const auto second = windowReport(persistenceConfig(directory), "window-persistence.html");
+    std::cout << "window-persistence: reopened " << second << std::endl;
+    if (second != first)
+        throw std::runtime_error("The window did not reopen where it was: " + first + " then " + second);
+    return 0;
+}
+
 int run(std::string_view mode) {
     std::map<std::string_view, int (*)()> cases;
     cases.emplace(
@@ -1255,6 +1400,9 @@ int run(std::string_view mode) {
     cases.emplace("navigation-failure", expectNavigationFailure);
     cases.emplace("ui-executor", checkUIExecutor);
     cases.emplace("native-window", checkNativeWindow);
+    cases.emplace("window-services", checkWindowServices);
+    cases.emplace("window-persistence", checkWindowPersistence);
+    cases.emplace("window-persistence-first", saveFirstPlacement);
     cases.emplace("second-open", checkSecondOpen);
     cases.emplace("host-close", checkHostClose);
     cases.emplace("second-window", checkSecondWindow);

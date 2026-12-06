@@ -34,8 +34,10 @@ bool registerLightPage(webfront::BridgeFunctions& functions) {
             value *= 2;
         return values;
     });
-    added     &= functions.cppFunction("light.fail", [](bool) -> bool {
-        throw webfront::BridgeError("light:refused", "the light function refused");
+    added     &= functions.cppFunction("light.fail", [](bool refuse) -> bool {
+        if (refuse)  // MSVC C4702: a callback that always throws leaves the encoding of its value unreachable
+            throw webfront::BridgeError("light:refused", "the light function refused");
+        return refuse;
     });
     added     &= functions.cppFunction("light.notify", [](webfront::BridgeUI browser, const std::string& text) {
         browser.jsFunction("lightPrint")(text, browser.id());

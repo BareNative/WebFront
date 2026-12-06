@@ -333,6 +333,21 @@ if(_browser_tests_available)
         ARGUMENTS --project "${_suite_project}" --registry-dir "${_registry}" --timeout ${_suite_timeout}
                   -- test --timeout ${_suite_timeout})
     webfront_use_own_profile(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_TEST_NAME} jasmine)
+    # The window cases again as a Wayland client, where a window has no position (#764): with a headless weston of their
+    # own, only where weston is installed (the Linux CI image).
+    if(WEBFRONT_WEBTEST_FRONTEND STREQUAL "WebKitGTK" AND TEST WebKitGTKLifecycle-window-services)
+        find_program(WEBFRONT_WESTON_EXECUTABLE weston)
+        if(WEBFRONT_WESTON_EXECUTABLE)
+            foreach(_mode window-services window-persistence)
+                add_test(NAME WebKitGTKWayland-${_mode} COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithWeston.sh"
+                    "${WEBFRONT_WESTON_EXECUTABLE}" "$<TARGET_FILE:frontend_lifecycle>" ${_mode})
+                webfront_set_browser_test_properties(WebKitGTKWayland-${_mode} "${CMAKE_CURRENT_SOURCE_DIR}"
+                    "${WEBFRONT_FRONTEND_WebKitGTK_TEST_TIMEOUT}")
+                webfront_configure_webkitgtk_test(WebKitGTKWayland-${_mode})
+                set_property(TEST WebKitGTKWayland-${_mode} APPEND PROPERTY ENVIRONMENT WEBFRONT_TEST_WAYLAND=1)
+            endforeach()
+        endif()
+    endif()
     if(WEBFRONT_WEBTEST_FRONTEND STREQUAL "CEF" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         webfront_find_xvfb(_tls_xvfb)
         set(_tls_fixture "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tls")
@@ -391,7 +406,7 @@ if(_browser_tests_available)
         set(_developer_xvfb_prefix "${_developer_xvfb}" -a)
     endif()
     # Each part is a process with its own project, origin and visible window; CTest runs them side by side.
-    foreach(_part app scripts typescript jasmine terminal workspace)
+    foreach(_part app scripts typescript jasmine terminal workspace hot)
         set(_name DeveloperBrowserIntegration)
         if(NOT _part STREQUAL "app")
             set(_name DeveloperBrowserIntegration-${_part})
@@ -699,7 +714,7 @@ if(_browser_tests_available)
         if(WEBFRONT_TEST_REPRODUCIBILITY)
             # Reproducible: two builds give the very same bytes.
             set(_self_outputs environment.tgz environment.json provision.json DeveloperReleaseData.hpp runtime.mjs compiler.mjs
-                script-worker.mjs typecheck-worker.mjs esbuild.wasm xterm.css LICENSES.txt package.json app-starter.tgz life-starter.tgz
+                script-worker.mjs typecheck-worker.mjs refresh.mjs hot-preamble.js esbuild.wasm xterm.css LICENSES.txt package.json app-starter.tgz life-starter.tgz
                 store-starter.tgz)
             # A list argument passed through a function would split into separate arguments, and CMake would read only the first
             # file: $<SEMICOLON> keeps it whole until the test runs.

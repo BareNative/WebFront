@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Window persistence</title>
+<script src="WebFront.js"></script>
+<script>
+    // First run (?save): moves and resizes the window. Second run: reports where the window opened.
+    const call = (name, ...values) => webFront.cppFunction("webfront.services.window." + name)(...values);
+    const describe = p => (p[0] ? p[1] + "," + p[2] : "unknown") + " " + p[3] + "x" + p[4];
+
+    webFront.ready.then(async () => {
+        let report;
+        try {
+            const features = await call("features");
+            if (location.search === "?save") {
+                await call("resize", 700, 500);
+                if (features.includes("position"))
+                    await call("move", 70, 90);
+                const wanted = (features.includes("position") ? "70,90" : "unknown") + " 700x500";
+                for (let i = 0; i < 400 && describe(await call("placement")) !== wanted; ++i)
+                    await new Promise(resolve => setTimeout(resolve, 25));
+            } else {
+                // The position is applied to the created window: give the system a moment before reading it.
+                await new Promise(resolve => setTimeout(resolve, 500));
+            }
+            report = describe(await call("placement"));
+        } catch (error) {
+            report = "failed: " + error.message;
+        }
+        await webFront.cppFunction("windowReport")(report);
+    });
+</script>

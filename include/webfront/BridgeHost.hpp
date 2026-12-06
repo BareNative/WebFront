@@ -113,7 +113,7 @@ struct BridgeHost {
         explicit Registrar(App& application) : app(application) { }
 
         bool add(BridgeRegistration registration) override {
-            using UI = typename App::UI;
+            using Browser = typename App::UI;  // not "UI": MSVC C4459, webfront::UI
             App::refuseReservedName(registration.name);
             if (app.cppFunctions.contains(registration.name))
                 return false;
@@ -134,7 +134,7 @@ struct BridgeHost {
                                              [invoke = std::move(registration.invoke), record, application = &app](std::span<const std::byte> data,
                                                                                                                    WebLink<Net, Policy>&      connection,
                                                                                                                    msg::CallId                callId,
-                                                                                                                   UI                         caller) mutable {
+                                                                                                                   Browser                    caller) mutable {
                                            const inspect::CallMeasure measure{record.get()};  // the handler owns the record while it runs
                                            auto answer = invoke(data, std::make_shared<const Target>(*application, caller.id(), caller.generation));
                                            if (answer.failure)

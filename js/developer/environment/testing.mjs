@@ -44,12 +44,17 @@ export function jasmineCore(lock) {
     return {id, node, path: jasminePath};
 }
 
-/** The locked axe-core that toBeAccessible runs, like jasmineCore; null when the project has none. */
+/**
+ * The locked axe-core that toBeAccessible runs, like jasmineCore; null when the project has none, {unavailable: reason}
+ * when what is locked cannot be chosen or run: only the specs that use the matcher then fail.
+ */
 export function axeCore(lock) {
-    const locked = lockedPackage(lock, 'axe-core');
+    let locked;
+    try { locked = lockedPackage(lock, 'axe-core'); }
+    catch (error) { return {unavailable: error.message}; }
     if (!locked) return null;
     const [id, node] = locked;
-    if (!node.files.includes(axePath)) throw new Error(`${id} has no ${axePath}: wf test needs the browser build of axe-core`);
+    if (!node.files.includes(axePath)) return {unavailable: `${id} has no ${axePath}: toBeAccessible needs the browser build of axe-core`};
     return {id, node, path: axePath};
 }
 
@@ -80,7 +85,7 @@ try {
     // A project without axe-core fails the specs that use it, rather than passing them unchecked.
     beforeEach(() => jasmine.addAsyncMatchers({toBeAccessible: () => ({
         async compare(target, options = {}) {
-            if (!globalThis.axe) throw new Error('toBeAccessible needs axe-core: run wf install axe-core, then wf test');
+            if (!globalThis.axe) throw new Error(globalThis.axeUnavailable ?? 'toBeAccessible needs axe-core: run wf install axe-core, then wf test');
             const {violations} = await globalThis.axe.run(target,
                 {runOnly: {type: 'tag', values: ${JSON.stringify(accessibilityTags)}}, ...options});
             const found = violations.map(rule => rule.id + ': ' + rule.help + ' ('
@@ -130,9 +135,10 @@ try {
 
 /**
  * The files of a runner: the page, the module that runs the specs, the locked Jasmine, the locked axe-core when the project
- * has one, and everything the specs built (JS, CSS, assets).
+ * has one, and everything the specs built (JS, CSS, assets). `axe` is its bytes, or the reason why it cannot be used.
  */
 export function runnerFiles(compiled, jasmine, axe = null) {
+    if (typeof axe === 'string') axe = encoder.encode(`globalThis.axeUnavailable = ${JSON.stringify(axe)};`);
     const stylesheet = compiled.has('specs.css') ? '<link rel="stylesheet" href="./specs.css">' : '';
     const page = `<!doctype html>\n<html lang="en"><meta charset="utf-8"><title>WebFront tests</title>${stylesheet}` +
         '<script src="/WebFront.js"></script><script src="./jasmine.js"></script>' +

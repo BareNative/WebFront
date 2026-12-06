@@ -53,10 +53,14 @@ export default async function (context) {
     const readProject = path => project.read(path);
 
     await esbuild.initialize({wasmModule: await WebAssembly.compile(await project.read(lockedFile(lock, 'esbuild-wasm', 'esbuild.wasm'))), worker: false});
-    const bundle = async entry => {
+    // React's refresh transform names Node's crypto to shorten its signatures; refresh.mjs asks for full ones.
+    const noNodeCrypto = {name: 'webfront-no-node-crypto', setup(build) {
+        build.onResolve({filter: /^crypto$/}, () => ({path: 'crypto', namespace: 'empty'}));
+    }};
+    const bundle = async (entry, options = {}) => {
         const result = await esbuild.build({entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser', target: 'es2020',
-            minify: true, legalComments: 'inline', write: false, outfile: '/output/bundle.mjs',
-            plugins: [virtualPlugin(lock, undefined, readProject)]});
+            minify: true, legalComments: 'inline', write: false, outfile: '/output/bundle.mjs', ...options,
+            plugins: [noNodeCrypto, virtualPlugin(lock, undefined, readProject)]});
         return result.outputFiles[0].contents;
     };
     const written = new Map();
@@ -71,6 +75,11 @@ export default async function (context) {
     const files = new Map();
     for (const name of ['runtime', 'compiler', 'script-worker', 'typecheck-worker', 'inspector'])
         files.set(`${name}.mjs`, await write(`${output}/${name}.mjs`, await bundle(`js/developer/environment/${name}.mjs`)));
+    // The hot previews of wf dev: React's development runtime and transform, from this environment's lock.
+    const development = {define: {'process.env.NODE_ENV': '"development"'}};
+    files.set('refresh.mjs', await write(`${output}/refresh.mjs`, await bundle('js/developer/environment/refresh.mjs', development)));
+    files.set('hot-preamble.js', await write(`${output}/hot-preamble.js`,
+        await bundle('js/developer/environment/hot-preamble.mjs', {...development, format: 'iife'})));
     // The page of the inspectors (#680): a window, a tab or the frame of a floating window loads it beside runtime.mjs.
     files.set('inspector.html', await write(`${output}/inspector.html`, await project.read('js/developer/environment/inspector.html')));
     files.set('esbuild.wasm', await write(`${output}/esbuild.wasm`, await project.read(lockedFile(lock, 'esbuild-wasm', 'esbuild.wasm'))));
@@ -87,6 +96,8 @@ export default async function (context) {
         ['xterm', lockedFile(lock, '@xterm/xterm', 'LICENSE')],
         ['xterm Fit addon', lockedFile(lock, '@xterm/addon-fit', 'LICENSE')],
         ['fflate', lockedFile(lock, 'fflate', 'LICENSE')],
+        ['Babel (@babel/standalone)', lockedFile(lock, '@babel/standalone', 'LICENSE')],
+        ['React Refresh', lockedFile(lock, 'react-refresh', 'LICENSE')],
     ];
     const webfrontLicense = await project.readText('LICENSE');
     const notices = [webfrontLicense];
@@ -121,6 +132,7 @@ export default async function (context) {
         description: 'Browser-powered WebFront developer environment', type: 'module',
         license: '(Apache-2.0 OR CECILL-B)',
         files: ['runtime.mjs', 'compiler.mjs', 'script-worker.mjs', 'typecheck-worker.mjs', 'inspector.mjs', 'inspector.html', 'esbuild.wasm',
+            'refresh.mjs', 'hot-preamble.js',
             'xterm.css', 'environment.json', 'LICENSES.txt']}, null, 2) + '\n'));
 
     const bytes = compress(tar(new Map([...files].map(([name, content]) => [`package/${name}`, content]))));

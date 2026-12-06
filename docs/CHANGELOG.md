@@ -19,6 +19,8 @@ these entries stays in the GitHub releases and the Git history.
 - A type that converts to `std::string_view` without being a string is no longer written as text by `info()`, `fail()` and `checkEqual` (it appears as `{?}` without a `Printer`): specialize `webfront::bdd::isString` (or `Printer`) for it (#739, `docs/BDD.md`).
 
 ### Added
+- Window control under every embedded frontend (`app.windowControl()`): position, size, states, application and context menus with shortcuts, and a notification icon, with `unsupported` where the toolkit cannot; `WindowOptions::rememberAs` reopens a window where it was (#764, `docs/FRONTENDS.md`).
+- Optional window service for the page (`webfront::services::Window`, `windowService()` of `@webfront/services`), answering the embedded view only (#764, ADR-020).
 - A unit that only registers C++ functions or calls JavaScript can include the light `webfront/Bridge.hpp` and compiles in about a third of the time: pass it `webfront::bridgeFunctions(app)` or `webfront::bridgeUI(ui)` (#766, ADR-029).
 - Bundle npm packages that use `#` subpath imports (the `imports` of their `package.json`, naming their own files or a dependency), such as Svelte 5, once an environment with it is published (#767).
 - Start an interface without a UI library on a C++ state store with `wf create store`, once an environment with it is published (#767, `docs/STORE.md`).
@@ -31,6 +33,7 @@ these entries stays in the GitHub releases and the Git history.
 - Compare the ways to send images to the page with the manual `image_stream_report` target: bridge, streamed route, shared memory prototype, WebCodecs and host encoders (#769, `docs/IMAGE_STREAMS.md`).
 - Open an embedded window maximized, full screen, without a frame or with a minimum size (`WindowOptions`), on WebKitGTK and CEF (#764, `docs/FRONTENDS.md`).
 - `wf dev` applies a change of the stylesheet alone without reloading the page, once an environment with it is published (#763, ADR-014).
+- `wf dev` replaces modules in place, keeping the page's state and its connection: React Fast Refresh and `import.meta.hot`, with a full reload when neither applies; the Life React component moved to `Life.tsx`. In the sources of environment 1.3.2, not yet published (#763, ADR-014, `docs/DEVELOPER_ENVIRONMENT.md`).
 - Check your pages for accessibility in `wf test` with axe-core: a guide says how, and the forms generated from C++ and the fallback page are checked in CI (#768, `docs/ACCESSIBILITY.md`).
 - Fail a spec on an accessibility violation with `await expectAsync(document).toBeAccessible()` once `axe-core` is locked; the `app` and `life` starters carry such a spec (environment 1.3.2, not yet published, #768, `docs/ACCESSIBILITY.md`).
 - Use the developer terminal and the inspectors with the keyboard alone: Shift+Tab leaves the terminal, Escape closes an inspector window and gives the focus back; the terminal supports screen readers (environment 1.3.2, #768).

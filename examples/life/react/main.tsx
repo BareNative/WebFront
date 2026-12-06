@@ -1,6 +1,8 @@
-import React, {StrictMode, useEffect, useRef, useState} from 'react';
+import React, {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Island, createStore, useStore} from '@webfront/react';
+import {createStore} from '@webfront/react';
+// The component has its own module: `wf dev` replaces it in place (Fast Refresh), keeping the store and the connection.
+import {Life, type Board} from './Life';
 // The optional interpreter is served by WebFront, not bundled into the adapter.
 const interpreterUrl = '/webfront-dom.mjs';
 
@@ -14,56 +16,13 @@ declare const webFront: {
 async function main() {
     const {installDomInterpreter} = await import(interpreterUrl);
     const dom = installDomInterpreter(webFront);
-    const store = createStore<[Uint8Array, number, number]>('life', [new Uint8Array(128), 0, 0]);
+    const store = createStore<Board>('life', [new Uint8Array(128), 0, 0]);
     const toggle = (index: number) => void webFront.cppFunction('life.react.toggle')(index).catch(showError);
-    function Life({started}: {started: boolean}) {
-        const [cells, generation, population] = useStore(store);
-        const [cursor, setCursor] = useState(0);
-        // The live region speaks once the keyboard is used: the chosen cell and its state, again when C++ changes it.
-        const [keyboard, setKeyboard] = useState(false);
-        const alive = (cells[cursor >> 3] & (1 << (cursor & 7))) !== 0;
-        const said = keyboard ? `Row ${(cursor >> 5) + 1}, column ${cursor % 32 + 1}: ${alive ? 'alive' : 'dead'}` : '';
-        const canvas = useRef<HTMLCanvasElement>(null);
-        useEffect(() => {
-            const context = canvas.current!.getContext('2d')!;
-            for (let i = 0; i < 1024; ++i) {
-                context.fillStyle = cells[i >> 3] & (1 << (i & 7)) ? '#81efbd' : '#16362c';
-                context.fillRect((i % 32) * 12, (i >> 5) * 12, 11, 11);
-            }
-            context.strokeStyle = '#ffd27d';
-            context.strokeRect((cursor % 32) * 12 + .5, (cursor >> 5) * 12 + .5, 10, 10);
-        }, [cells, cursor]);
-        return <main style={{fontFamily: 'sans-serif', padding: 24, background: '#091d17', color: '#dcffed'}}>
-            <h1>Game of Life · React + C++ island</h1>
-            <p data-testid="react-status">Generation {generation} · {population} living cells</p>
-            <canvas ref={canvas} width={384} height={384} role="application" tabIndex={0} aria-disabled={!started}
-                aria-label="Game of Life board. Click a cell, or choose it with the arrow keys and toggle it with Space or Enter."
-                onKeyDown={event => {
-                    const steps: Record<string, number[]> = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
-                    if (Object.hasOwn(steps, event.key)) {
-                        const [dx, dy] = steps[event.key];
-                        setCursor(((cursor >> 5) + dy + 32) % 32 * 32 + (cursor % 32 + dx + 32) % 32);
-                    } else if (started && (event.key === ' ' || event.key === 'Enter')) toggle(cursor);
-                    else return;
-                    event.preventDefault();
-                    setKeyboard(true);
-                }}
-                onClick={event => {
-                    if (!started) return;
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    const x = Math.floor((event.clientX - rect.left) * 32 / rect.width);
-                    const y = Math.floor((event.clientY - rect.top) * 32 / rect.height);
-                    toggle(y * 32 + x);
-                }}/>
-            <Island dom={dom} name="life-panel" data-testid="cpp-panel"/>
-            <p role="status">{said}</p>
-            <p id="error" role="alert"/>
-        </main>;
-    }
     function showError(error: unknown) { document.getElementById('error')!.textContent = String(error); }
+    const board = {dom, store, toggle};
     const root = createRoot(document.getElementById('root')!);
     try {
-        root.render(<StrictMode><Life started={false}/></StrictMode>);
+        root.render(<StrictMode><Life {...board} started={false}/></StrictMode>);
         // Wait for the committed Island before lending it to C++; store reception is already installed.
         const deadline = performance.now() + 5000;
         while (!document.querySelector('[data-testid="cpp-panel"]')) {
@@ -73,7 +32,7 @@ async function main() {
         await dom.connect();
         await webFront.cppFunction('life.react.start')();
         // Survive a lost connection: keep what the page showed then, and hand it to the new C++ session.
-        let kept: [Uint8Array, number, number] | null = null;
+        let kept: Board | null = null;
         webFront.reconnect = true;
         webFront.onDisconnect(() => { kept ??= store.getSnapshot(); });
         webFront.onReconnect(() => void (async () => {
@@ -83,7 +42,7 @@ async function main() {
             await webFront.cppFunction('life.react.restore')(cells, generation);
             kept = null;
         })().catch(showError));
-        root.render(<StrictMode><Life started={true}/></StrictMode>);
+        root.render(<StrictMode><Life {...board} started={true}/></StrictMode>);
     } catch (error) {
         root.unmount();
         store.dispose();

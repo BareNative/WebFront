@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-06
+//
+// WebFront — frontend
+// Role: WindowControl of a Win32 window: placement, full screen, menu bar, context menu, accelerators and notification icon.
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: used by WebView2.hpp; every call happens on the interface thread, release() before the window is destroyed
+
+#pragma once
+
+#include "WindowControl.hpp"
+
+#if defined(_WIN32)
+
+    #include "../system/WindowsCompat.hpp"
+
+    #include <algorithm>
+    #include <cstdlib>
+    #include <cwchar>
+    #include <string>
+    #include <utility>
+    #include <vector>
+
+    #include <shellapi.h>
+    #include <windows.h>
+
+namespace webfront::frontend::detail::win32 {
+
+/// The message the notification icon sends to the window.
+inline constexpr UINT trayMessage = WM_APP + 0x4C5;
+
+inline std::wstring wide(std::string_view text) {
+    if (text.empty())
+        return {};
+    const auto   size   = static_cast<int>(text.size());
+    const auto   length = MultiByteToWideChar(CP_UTF8, 0, text.data(), size, nullptr, 0);
+    std::wstring result(static_cast<std::size_t>(length > 0 ? length : 0), L'\0');
+    if (length > 0)
+        MultiByteToWideChar(CP_UTF8, 0, text.data(), size, result.data(), length);
+    return result;
+}
+
+/// The virtual key of a parsed shortcut, 0 when the keyboard has none.
+inline UINT virtualKey(const Shortcut& shortcut) {
+    const auto& key = shortcut.key;
+    if (key.size() == 1) {
+        const auto scan = VkKeyScanW(static_cast<wchar_t>(key[0]));
+        return scan == -1 ? 0u : static_cast<UINT>(scan & 0xFF);
+    }
+    static constexpr std::pair<std::string_view, UINT> names[] = {
+        { "enter",   VK_RETURN},
+        {"escape",   VK_ESCAPE},
+        {"delete",   VK_DELETE},
+        { "space",    VK_SPACE},
+        {   "tab",      VK_TAB},
+        {    "up",       VK_UP},
+        {  "down",     VK_DOWN},
+        {  "left",     VK_LEFT},
+        { "right",    VK_RIGHT},
+        {  "plus", VK_OEM_PLUS}
+    };
+    for (const auto& [name, code] : names)
+        if (key == name)
+            return code;
+    if (key.size() > 1 && key[0] == 'f')
+        return static_cast<UINT>(VK_F1 + std::atoi(key.c_str() + 1) - 1);
+    return 0;
+}
+
+class WindowControlWin32 : public WindowControl {
+    static constexpr UINT applicationBase = 1000;
+    static constexpr UINT trayBase        = 2000;
+    static constexpr UINT contextBase     = 3000;
+    static constexpr UINT trayId          = 1;
+
+    struct Accelerator {
+        Shortcut    shortcut;
+        UINT        key;
+        std::string id;
+    };
+
+    HWND                     window;
+    std::function<void()>    relayout;
+    HMENU                    menuBar = nullptr;
+    std::vector<std::string> menuIds;
+    std::vector<Accelerator> accelerators;
+    Selected                 menuSelected;
+    HMENU                    trayMenu     = nullptr;
+    HICON                    trayIcon     = nullptr;
+    bool                     trayShown    = false;
+    bool                     ownsTrayIcon = false;
+    std::vector<std::string> trayIds;
+    Selected                 traySelected;
+    bool                     full       = false;
+    LONG_PTR                 savedStyle = 0;
+    WINDOWPLACEMENT          savedWindowPlacement{};
+    int                      minimumWidth = 0, minimumHeight = 0;
+
+    [[nodiscard]] bool alive() const {
+        return window && IsWindow(window);
+    }
+    static WindowStatus closed() {
+        return std::unexpected(WindowFailure::closed);
+    }
+    static WindowStatus status(BOOL done) {
+        if (!done)
+            return std::unexpected(WindowFailure::failed);
+        return {};
+    }
+
+    static HMENU build(const Menu& menu, HMENU target, UINT base, std::vector<std::string>& ids, std::vector<Accelerator>* keys) {
+        for (const auto& item : menu) {
+            if (item.separator) {
+                AppendMenuW(target, MF_SEPARATOR, 0, nullptr);
+                continue;
+            }
+            std::wstring label;
+            for (const auto character : wide(item.label)) {
+                label += character;
+                if (character == L'&')
+                    label += L'&';  // not a mnemonic
+            }
+            UINT flags = MF_STRING;
+            if (!item.enabled)
+                flags |= MF_GRAYED;
+            if (!item.items.empty()) {
+                const auto child = build(item.items, CreatePopupMenu(), base, ids, keys);
+                AppendMenuW(target, flags | MF_POPUP, reinterpret_cast<UINT_PTR>(child), label.c_str());
+                continue;
+            }
+            if (item.checked)
+                flags |= MF_CHECKED;
+            if (const auto shortcut = parseShortcut(item.shortcut)) {
+                label += L'\t' + wide(item.shortcut);
+                if (keys && item.enabled)
+                    keys->push_back({*shortcut, virtualKey(*shortcut), item.id});
+            }
+            AppendMenuW(target, flags, base + static_cast<UINT>(ids.size()), label.c_str());
+            ids.push_back(item.id);
+        }
+        return target;
+    }
+
+    static void choose(const std::vector<std::string>& ids, const Selected& selected, std::size_t index) noexcept {
+        if (index >= ids.size() || !selected)
+            return;
+        try {
+            // Copies: the handler may replace the menu it comes from.
+            const auto id      = ids[index];
+            const auto handler = selected;
+            handler(id);
+        } catch (...) {
+            try {
+                log::error("WebView2: a menu handler failed");
+            } catch (...) { }
+        }
+    }
+
+    void removeMenu() {
+        if (menuBar) {
+            if (alive() && GetMenu(window) == menuBar)
+                SetMenu(window, nullptr);
+            DestroyMenu(std::exchange(menuBar, nullptr));
+        }
+        menuIds.clear();
+        accelerators.clear();
+        menuSelected = {};
+    }
+
+    NOTIFYICONDATAW trayData() const {
+        NOTIFYICONDATAW data{};
+        data.cbSize = sizeof(data);
+        data.hWnd   = window;
+        data.uID    = trayId;
+        return data;
+    }
+
+    void removeTray() {
+        if (std::exchange(trayShown, false)) {
+            auto data = trayData();
+            Shell_NotifyIconW(NIM_DELETE, &data);
+        }
+        if (trayMenu)
+            DestroyMenu(std::exchange(trayMenu, nullptr));
+        if (trayIcon && ownsTrayIcon)
+            DestroyIcon(trayIcon);
+        trayIcon     = nullptr;
+        ownsTrayIcon = false;
+        trayIds.clear();
+        traySelected = {};
+    }
+
+    void showTrayMenu() {
+        if (!trayMenu)
+            return;
+        POINT at{};
+        GetCursorPos(&at);
+        SetForegroundWindow(window);  // without it the menu does not close when the user clicks elsewhere
+        const auto chosen = TrackPopupMenu(trayMenu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
+        if (chosen >= static_cast<BOOL>(trayBase))
+            choose(trayIds, traySelected, static_cast<std::size_t>(chosen) - trayBase);
+    }
+
+    RECT outerRect() const {
+        RECT bounds{};
+        GetWindowRect(window, &bounds);
+        return bounds;
+    }
+
+public:
+    WindowControlWin32(HWND handle, std::function<void()> onClientAreaChanged) : window(handle), relayout(std::move(onClientAreaChanged)) { }
+    ~WindowControlWin32() override {
+        release();
+    }
+
+    /// Removes the menu and the notification icon; the control then answers `closed`.
+    void release() noexcept {
+        try {
+            removeTray();
+            removeMenu();
+        } catch (...) { }
+        window   = nullptr;
+        relayout = {};
+    }
+
+    /// The messages of the window that are the control's; true when handled, with `result` as the procedure's answer.
+    bool handleMessage(UINT message, WPARAM wParam, LPARAM lParam, LRESULT& result) {
+        result = 0;
+        if (message == WM_COMMAND && lParam == 0 && HIWORD(wParam) == 0) {
+            const UINT id = LOWORD(wParam);
+            if (id >= applicationBase && id < trayBase)
+                choose(menuIds, menuSelected, id - applicationBase);
+            else if (id >= trayBase && id < contextBase)
+                choose(trayIds, traySelected, id - trayBase);
+            else
+                return false;
+            return true;
+        }
+        if (message == trayMessage && wParam == trayId) {
+            const auto event = static_cast<UINT>(lParam);
+            if (event == WM_LBUTTONUP || event == WM_RBUTTONUP)
+                showTrayMenu();
+            return true;
+        }
+        if (message == WM_GETMINMAXINFO && (minimumWidth > 0 || minimumHeight > 0)) {
+            auto& limits = *reinterpret_cast<MINMAXINFO*>(lParam);
+            if (minimumWidth > 0)
+                limits.ptMinTrackSize.x = minimumWidth;
+            if (minimumHeight > 0)
+                limits.ptMinTrackSize.y = minimumHeight;
+            return true;
+        }
+        return false;
+    }
+
+    /// A key pressed in the page: true when it is a shortcut of the application menu, which then has been chosen.
+    bool handleKey(UINT key) {
+        const auto down = [](int code) {
+            return (GetKeyState(code) & 0x8000) != 0;
+        };
+        for (const auto& accelerator : accelerators) {
+            const auto& shortcut = accelerator.shortcut;
+            if (accelerator.key == key && down(VK_CONTROL) == shortcut.control && down(VK_MENU) == shortcut.alt && down(VK_SHIFT) == shortcut.shift
+                && (down(VK_LWIN) || down(VK_RWIN)) == shortcut.meta) {
+                const auto found = std::ranges::find(menuIds, accelerator.id);
+                if (found != menuIds.end())
+                    choose(menuIds, menuSelected, static_cast<std::size_t>(found - menuIds.begin()));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// The work areas of the monitors.
+    static std::vector<ScreenArea> screens() {
+        std::vector<ScreenArea> areas;
+        EnumDisplayMonitors(
+            nullptr,
+            nullptr,
+            [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL {
+                MONITORINFO info{};
+                info.cbSize = sizeof(info);
+                if (GetMonitorInfoW(monitor, &info)) {
+                    const auto& work = info.rcWork;
+                    reinterpret_cast<std::vector<ScreenArea>*>(data)->push_back({static_cast<int>(work.left),
+                                                                                 static_cast<int>(work.top),
+                                                                                 static_cast<int>(work.right - work.left),
+                                                                                 static_cast<int>(work.bottom - work.top)});
+                }
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(&areas));
+        return areas;
+    }
+
+    [[nodiscard]] WindowFeatures features() override {
+        return {.position    = true,
+                .size        = true,
+                .maximize    = true,
+                .fullscreen  = true,
+                .minimize    = true,
+                .alwaysOnTop = true,
+                .minimumSize = true,
+                .menu        = true,
+                .contextMenu = true,
+                .tray        = true};
+    }
+
+    [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
+        if (!alive())
+            return std::unexpected(WindowFailure::closed);
+        const auto      bounds = outerRect();
+        WindowPlacement result;
+        result.x          = static_cast<int>(bounds.left);
+        result.y          = static_cast<int>(bounds.top);
+        result.width      = static_cast<int>(bounds.right - bounds.left);
+        result.height     = static_cast<int>(bounds.bottom - bounds.top);
+        result.maximized  = IsZoomed(window) != FALSE;
+        result.fullscreen = full;
+        result.minimized  = IsIconic(window) != FALSE;
+        return result;
+    }
+
+    [[nodiscard]] std::expected<WindowPlacement, WindowFailure> restorablePlacement() override {
+        auto result = placement();
+        if (!result || (!result->maximized && !result->minimized && !result->fullscreen))
+            return result;
+        WINDOWPLACEMENT state{};
+        state.length = sizeof(state);
+        if (full)
+            state = savedWindowPlacement;
+        else if (!GetWindowPlacement(window, &state))
+            return std::unexpected(WindowFailure::failed);
+        // rcNormalPosition is in workspace coordinates: shifted by what the taskbar takes at the left or top.
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        GetMonitorInfoW(MonitorFromRect(&state.rcNormalPosition, MONITOR_DEFAULTTONEAREST), &monitor);
+        const auto& normal = state.rcNormalPosition;
+        result->x          = static_cast<int>(normal.left + monitor.rcWork.left - monitor.rcMonitor.left);
+        result->y          = static_cast<int>(normal.top + monitor.rcWork.top - monitor.rcMonitor.top);
+        result->width      = static_cast<int>(normal.right - normal.left);
+        result->height     = static_cast<int>(normal.bottom - normal.top);
+        result->maximized  = result->maximized || state.showCmd == SW_SHOWMAXIMIZED || (state.flags & WPF_RESTORETOMAXIMIZED) != 0;
+        result->minimized  = false;
+        return result;
+    }
+
+    WindowStatus move(int x, int y) override {
+        if (!alive())
+            return closed();
+        return status(SetWindowPos(window, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+    }
+    WindowStatus resize(int width, int height) override {
+        if (width <= 0 || height <= 0)
+            return std::unexpected(WindowFailure::invalid);
+        if (!alive())
+            return closed();
+        return status(SetWindowPos(window, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+    }
+    WindowStatus setMaximized(bool on) override {
+        if (!alive())
+            return closed();
+        if (on != (IsZoomed(window) != FALSE))
+            ShowWindow(window, on ? SW_MAXIMIZE : SW_RESTORE);
+        return {};
+    }
+    WindowStatus minimize() override {
+        if (!alive())
+            return closed();
+        ShowWindow(window, SW_MINIMIZE);
+        return {};
+    }
+    WindowStatus setFullscreen(bool on) override {
+        if (!alive())
+            return closed();
+        if (on == full)
+            return {};
+        if (on) {
+            savedWindowPlacement.length = sizeof(savedWindowPlacement);
+            MONITORINFO monitor{};
+            monitor.cbSize = sizeof(monitor);
+            if (!GetWindowPlacement(window, &savedWindowPlacement) || !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor))
+                return std::unexpected(WindowFailure::failed);
+            full       = true;
+            savedStyle = GetWindowLongPtrW(window, GWL_STYLE);
+            SetMenu(window, nullptr);
+            SetWindowLongPtrW(window, GWL_STYLE, savedStyle & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
+            const auto& area = monitor.rcMonitor;
+            SetWindowPos(window, HWND_TOP, area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        } else {
+            full = false;
+            SetWindowLongPtrW(window, GWL_STYLE, savedStyle);
+            if (menuBar)
+                SetMenu(window, menuBar);
+            SetWindowPlacement(window, &savedWindowPlacement);
+            SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        }
+        if (relayout)
+            relayout();
+        return {};
+    }
+    WindowStatus setAlwaysOnTop(bool on) override {
+        if (!alive())
+            return closed();
+        return status(SetWindowPos(window, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE));
+    }
+    WindowStatus setMinimumSize(int width, int height) override {
+        if (width < 0 || height < 0)
+            return std::unexpected(WindowFailure::invalid);
+        minimumWidth  = width;
+        minimumHeight = height;
+        return {};
+    }
+
+    WindowStatus setMenu(const Menu& menu, Selected selected) override {
+        if (!validMenu(menu))
+            return std::unexpected(WindowFailure::invalid);
+        if (!alive())
+            return closed();
+        removeMenu();
+        if (!menu.empty()) {
+            menuSelected = std::move(selected);
+            menuBar      = build(withInheritedState(menu), CreateMenu(), applicationBase, menuIds, &accelerators);
+            if (!full && !SetMenu(window, menuBar))
+                return std::unexpected(WindowFailure::failed);
+        }
+        DrawMenuBar(window);
+        if (relayout)
+            relayout();
+        return {};
+    }
+
+    WindowStatus setTray(const std::optional<Tray>& tray, Selected selected) override {
+        if (!alive())
+            return closed();
+        if (tray && !validMenu(tray->menu))
+            return std::unexpected(WindowFailure::invalid);
+        removeTray();
+        if (!tray)
+            return {};
+        if (!tray->icon.empty()) {
+            trayIcon = static_cast<HICON>(LoadImageW(nullptr, tray->icon.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE));
+            if (!trayIcon)
+                return std::unexpected(WindowFailure::invalid);
+            ownsTrayIcon = true;
+        } else
+            trayIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));  // IDI_APPLICATION, shared: never destroyed
+        if (!tray->menu.empty())
+            trayMenu = build(withInheritedState(tray->menu), CreatePopupMenu(), trayBase, trayIds, nullptr);
+        traySelected          = std::move(selected);
+        auto data             = trayData();
+        data.uFlags           = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        data.uCallbackMessage = trayMessage;
+        data.hIcon            = trayIcon;
+        const auto tip        = wide(tray->tooltip.empty() ? tray->title : tray->tooltip);
+        wcsncpy_s(data.szTip, tip.c_str(), _TRUNCATE);
+        if (!Shell_NotifyIconW(NIM_ADD, &data)) {
+            removeTray();
+            return std::unexpected(WindowFailure::failed);
+        }
+        trayShown = true;
+        return {};
+    }
+
+    WindowStatus activate(MenuSource source, std::string_view id) override {
+        if (source == MenuSource::context)
+            return unsupported();  // TrackPopupMenu blocks until the user chooses
+        if (!alive())
+            return closed();
+        const bool  fromTray = source == MenuSource::tray;
+        const auto& ids      = fromTray ? trayIds : menuIds;
+        const auto  menu     = fromTray ? trayMenu : menuBar;
+        const auto  found    = std::ranges::find(ids, id);
+        if (found == ids.end())
+            return std::unexpected(WindowFailure::invalid);
+        const auto command = (fromTray ? trayBase : applicationBase) + static_cast<UINT>(found - ids.begin());
+        const auto state   = GetMenuState(menu, command, MF_BYCOMMAND);
+        if (state != static_cast<UINT>(-1) && (state & MF_GRAYED) == 0)
+            SendMessageW(window, WM_COMMAND, command, 0);
+        return {};
+    }
+
+protected:
+    WindowStatus popUp(const Menu& menu, int x, int y, Closed done) override {
+        if (!alive())
+            return closed();
+        std::vector<std::string> ids;
+        const auto               popup   = build(withInheritedState(menu), CreatePopupMenu(), contextBase, ids, nullptr);
+        const auto               context = GetDC(window);
+        const int                dpi     = context ? GetDeviceCaps(context, LOGPIXELSX) : 96;
+        if (context)
+            ReleaseDC(window, context);
+        POINT at{MulDiv(x, dpi, 96), MulDiv(y, dpi, 96)};
+        ClientToScreen(window, &at);
+        SetForegroundWindow(window);
+        const auto chosen = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
+        DestroyMenu(popup);
+        std::optional<std::string> id;
+        if (chosen >= static_cast<BOOL>(contextBase) && static_cast<std::size_t>(chosen) - contextBase < ids.size())
+            id = ids[static_cast<std::size_t>(chosen) - contextBase];
+        done(std::move(id));
+        return {};
+    }
+};
+
+}  // namespace webfront::frontend::detail::win32
+#endif

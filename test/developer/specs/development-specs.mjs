@@ -60,7 +60,7 @@ describe('wf dev', () => {
             return files.get(path);
         }});
         try {
-            const text = async () => new TextDecoder().decode((await context.rebuild()).get('app.js'));
+            const text = async () => new TextDecoder().decode((await context.rebuild()).files.get('app.js'));
             expect(await text()).toMatch(/console.log\(1\)/);
             files.set('value.ts', encode('export const value = 2'));
             expect(await text()).toMatch(/console.log\(2\)/);

@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #if defined(_WIN32)
     #include "../system/WindowsCompat.hpp"
@@ -47,15 +48,35 @@ struct WindowOptions {
     /// nothing is initialized. A page that does touch media in that case terminates its web process (WebKitGTK cannot create
     /// its media elements), so the default stays true. Frontends other than WebKitGTK ignore it.
     bool media{true};
-    /// Initial state and decoration of the window. WebKitGTK and CEF apply them; WebView2 and WKWebView ignore them. The
+    /// Initial state and decoration of the window, applied by every embedded frontend. The
     /// window manager or compositor has the last word (it may refuse to maximize, or draw its own decoration).
     bool maximized{false};
     bool fullscreen{false};  ///< Takes precedence over maximized.
     bool frameless{false};   ///< No title bar nor borders: the page then offers its own way to close.
-    /// The smallest size the user may give the window; 0 leaves it to the toolkit. WebKitGTK and CEF only.
+    /// The smallest size the user may give the window; 0 leaves it to the toolkit.
     int minimumWidth{0};
     int minimumHeight{0};
+    /// Keeps the window above the others, where the system allows it (not under Wayland).
+    bool alwaysOnTop{false};
+    /// Name under which the first window's position, size and state are kept when it closes and applied when it opens again;
+    /// empty (the default) keeps nothing. Letters, digits, `.`, `_` and `-`, not starting with a dot (placementFile()).
+    std::string rememberAs{};
+    /// Folder of that file; empty selects the user's state folder of the platform.
+    std::filesystem::path stateDirectory{};
 };
+
+/// @brief One entry of a native menu (WindowControl.hpp). A submenu has `items` and no `id`.
+struct MenuItem {
+    std::string           id{};
+    std::string           label{};
+    std::string           shortcut{};  ///< "Ctrl+S", "CmdOrCtrl+Shift+O", "F5"; see parseShortcut().
+    bool                  enabled{true};
+    bool                  checkable{false};
+    bool                  checked{false};
+    bool                  separator{false};
+    std::vector<MenuItem> items{};
+};
+using Menu = std::vector<MenuItem>;
 
 namespace frontend::detail {
 
