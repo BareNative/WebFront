@@ -72,6 +72,36 @@ describe('Optional @webfront/services package', () => {
         second.dispose();
     });
 
+    it('keeps the handler of a later call when an earlier one is refused, and the former one when the later is', async () => {
+        const answers = [], target = {}, selected = [];
+        const bridge = {cppFunction: () => () => new Promise((resolve, reject) => answers.push({resolve, reject}))};
+        const view = windowService({bridge, target});
+        for (const source of ['setMenu', 'setTray']) {
+            const set = name => source === 'setMenu' ? view.setMenu([], () => selected.push(name))
+                : view.setTray({}, () => selected.push(name));
+            const fire = () => target.webfrontWindowEvents(source === 'setMenu' ? 'application' : 'tray', 'x', 0);
+            answers.length = 0;
+            selected.length = 0;
+            const first = set('first'), second = set('second');
+            answers[0].reject(new Error('refused'));
+            await expectAsync(first).toBeRejected();
+            fire();
+            answers[1].resolve();
+            await second;
+            const third = set('third'), fourth = set('fourth');
+            answers[3].reject(new Error('refused'));
+            await expectAsync(fourth).toBeRejected();
+            fire();
+            answers[2].reject(new Error('refused'));
+            await expectAsync(third).toBeRejected();
+            fire();
+            expect(selected).toEqual(['second', 'third', 'second']);
+        }
+        view.dispose();
+        await expectAsync(view.setMenu([])).toBeRejectedWithError(/disposed/);
+        await expectAsync(view.contextMenu([{id: 'a', label: 'A'}], 0, 0)).toBeRejectedWithError(/disposed/);
+    });
+
     it('describes the placement, without a position where there is none', async () => {
         const view = windowService({bridge: fakeBridge({placement: [false, 0, 0, 640, 480, false, true, false]}), target: {}});
         expect(await view.placement()).toEqual({width: 640, height: 480, maximized: false, fullscreen: true, minimized: false});
