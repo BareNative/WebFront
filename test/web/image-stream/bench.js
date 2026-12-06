@@ -172,4 +172,5 @@
 })().catch(error => {
     console.error(error);
     document.getElementById('status').textContent = String(error);
+    webFront.cppFunction('benchFailed')(String(error)).catch(failure => console.error(failure));
 });

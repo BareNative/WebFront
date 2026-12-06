@@ -14,6 +14,7 @@
 //   image_stream_bench <page directory> [<report.json>] [--seconds N]
 //   image_stream_bench --dump-frames <directory>     (the frames, for image-stream/host-encoders.sh)
 
+#include "ImageStreamReport.hpp"
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/WebFront.hpp>
 
@@ -239,12 +240,16 @@ struct SharedFrames {
 
     SharedFrames() {
         const int fd = shm_open(name.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
-        if (fd < 0 || ftruncate(fd, static_cast<off_t>(slotSize * sharedSlots)) != 0)
+        if (fd < 0)
             throw std::runtime_error("cannot create the shared memory object");
-        auto* mapped = mmap(nullptr, slotSize * sharedSlots, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        void* mapped = MAP_FAILED;
+        if (ftruncate(fd, static_cast<off_t>(slotSize * sharedSlots)) == 0)
+            mapped = mmap(nullptr, slotSize * sharedSlots, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         close(fd);
-        if (mapped == MAP_FAILED)
+        if (mapped == MAP_FAILED) {
+            shm_unlink(name.c_str());  // the destructor does not run
             throw std::runtime_error("cannot map the shared memory object");
+        }
         data = static_cast<std::uint8_t*>(mapped);
     }
     SharedFrames(const SharedFrames&)            = delete;
@@ -265,6 +270,7 @@ struct Run {
     std::mutex                                                   mutex;
     std::condition_variable                                      changed;
     bool                                                         stopping = false;
+    std::string                                                  producerError;  // set: the case reports it instead of figures
     std::vector<std::vector<std::uint8_t>>                       pool, encoded;  // raw frames; their JPEG when the page supplied it
     std::map<std::uint32_t, Clock::time_point>                   inFlight;
     std::deque<std::shared_ptr<const std::vector<std::uint8_t>>> mailbox;        // the route's next frames, each with its header
@@ -409,6 +415,8 @@ class Bench {
                     ui.jsFunction("bench.frame")(sequence, payload);
             } catch (const std::exception& error) {
                 std::cerr << "image stream bench: " << error.what() << '\n';
+                std::scoped_lock lock(state->mutex);
+                state->producerError = error.what();
                 return;
             }
         }
@@ -454,7 +462,7 @@ class Bench {
 
 public:
     webfront::http::RouteTable::Registration route;
-    bool                                     reported = false;
+    std::string                              failure = "the benchmark page closed without a report";  // empty: reported
 
     Bench(App& application, int duration, std::filesystem::path path) : app(application), seconds(duration), reportPath(std::move(path)) {
         route = app.addRoute("/frames/", [this](const webfront::http::RouteRequest&) {
@@ -543,13 +551,25 @@ public:
                        + "}";
             }
             stopProducer();
+            // Read once the producer is joined: the figures of a case that stopped sending would mislead.
+            if (!state->producerError.empty())
+                throw std::runtime_error("the host stopped sending: " + state->producerError);
             co_return json;
         });
         app.cppFunction("benchReport", [this](const std::string& json) {
-            reported = true;
             std::cout << "IMAGE-STREAMS " << json << std::endl;
-            if (!reportPath.empty())
-                std::ofstream(reportPath, std::ios::binary) << json << '\n';
+            try {
+                if (!reportPath.empty())
+                    image_stream_bench::writeReport(reportPath, json);
+                failure.clear();
+            } catch (const std::exception& error) {
+                failure = error.what();
+            }
+            app.requestClose();
+        });
+        // A page that cannot go on says so, instead of leaving its window open for ever.
+        app.cppFunction("benchFailed", [this](const std::string& message) {
+            failure = "the benchmark page failed: " + message;
             app.requestClose();
         });
     }
@@ -572,6 +592,7 @@ void dumpFrames(const std::filesystem::path& directory) {
             const auto frame = makeFrame(width, height, i);
             output.write(reinterpret_cast<const char*>(frame.data()), static_cast<std::streamsize>(frame.size()));
         }
+        output.close();
         if (!output)
             throw std::runtime_error("cannot write the frames");
     }
@@ -604,15 +625,15 @@ int main(int argc, char** argv) {
         setenv("WEBFRONT_BENCH_SHM_NAME", shared.name.c_str(), 1);
         setenv("WEBFRONT_BENCH_SHM_SIZE", std::to_string(SharedFrames::slotSize).c_str(), 1);
 #endif
-        bool reported = false;
+        std::string failure;
         {
             App   app(webfront::WebFrontConfig{.documentRoot = std::filesystem::absolute(positional[0])});
             Bench bench(app, seconds, positional.size() > 1 ? positional[1] : "");
             app.show("bench.html");
-            reported = bench.reported;
+            failure = bench.failure;
         }
-        if (!reported)
-            throw std::runtime_error("the benchmark page closed without a report");
+        if (!failure.empty())
+            throw std::runtime_error(failure);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
