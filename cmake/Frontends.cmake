@@ -458,21 +458,6 @@ function(webfront_add_browser_tests target frontend assets_directory lifecycle_t
             webfront_set_browser_test_properties("${lifecycle_name}" "${assets_directory}"
                 "${WEBFRONT_FRONTEND_${frontend}_TEST_TIMEOUT}")
         endforeach()
-        # The window cases again as a Wayland client, where a window has no position (#764): with a headless weston of
-        # their own, only where weston is installed (the Linux CI image).
-        if(frontend STREQUAL "WebKitGTK")
-            find_program(WEBFRONT_WESTON_EXECUTABLE weston)
-            if(WEBFRONT_WESTON_EXECUTABLE)
-                foreach(mode window-services window-persistence)
-                    set(wayland_name "${frontend}Wayland-${mode}")
-                    add_test(NAME ${wayland_name} COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithWeston.sh"
-                        "${WEBFRONT_WESTON_EXECUTABLE}" "$<TARGET_FILE:${lifecycle_target}>" ${mode})
-                    list(APPEND shared_tests "${wayland_name}")
-                    webfront_set_browser_test_properties("${wayland_name}" "${assets_directory}" "${WEBFRONT_FRONTEND_${frontend}_TEST_TIMEOUT}")
-                    set_property(TEST ${wayland_name} APPEND PROPERTY ENVIRONMENT WEBFRONT_TEST_WAYLAND=1)
-                endforeach()
-            endif()
-        endif()
         # Start-up time of the native windows, cold and warm (#611), only for a frontend that declared STARTUP_TRACE: the
         # script reads the `WebFront startup: window shown at <ms> ms` milestone that WEBFRONT_STARTUP_TRACE=1 prints.
         if(WEBFRONT_FRONTEND_${frontend}_STARTUP_TRACE)

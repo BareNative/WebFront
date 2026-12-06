@@ -306,6 +306,21 @@ if(_browser_tests_available)
         ARGUMENTS --project "${_suite_project}" --registry-dir "${_registry}" --timeout ${_suite_timeout}
                   -- test --timeout ${_suite_timeout})
     webfront_use_own_profile(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_TEST_NAME} jasmine)
+    # The window cases again as a Wayland client, where a window has no position (#764): with a headless weston of their
+    # own, only where weston is installed (the Linux CI image).
+    if(WEBFRONT_WEBTEST_FRONTEND STREQUAL "WebKitGTK" AND TEST WebKitGTKLifecycle-window-services)
+        find_program(WEBFRONT_WESTON_EXECUTABLE weston)
+        if(WEBFRONT_WESTON_EXECUTABLE)
+            foreach(_mode window-services window-persistence)
+                add_test(NAME WebKitGTKWayland-${_mode} COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithWeston.sh"
+                    "${WEBFRONT_WESTON_EXECUTABLE}" "$<TARGET_FILE:frontend_lifecycle>" ${_mode})
+                webfront_set_browser_test_properties(WebKitGTKWayland-${_mode} "${CMAKE_CURRENT_SOURCE_DIR}"
+                    "${WEBFRONT_FRONTEND_WebKitGTK_TEST_TIMEOUT}")
+                webfront_configure_webkitgtk_test(WebKitGTKWayland-${_mode})
+                set_property(TEST WebKitGTKWayland-${_mode} APPEND PROPERTY ENVIRONMENT WEBFRONT_TEST_WAYLAND=1)
+            endforeach()
+        endif()
+    endif()
     if(WEBFRONT_WEBTEST_FRONTEND STREQUAL "CEF" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         webfront_find_xvfb(_tls_xvfb)
         set(_tls_fixture "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tls")
