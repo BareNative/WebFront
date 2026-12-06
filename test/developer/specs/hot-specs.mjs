@@ -322,9 +322,11 @@ describe('The update channel of wf dev', () => {
         } finally { delete globalThis.hotLater; }
     }, 60000);
 
-    it('reloads when a module that an update loads with import() fails', async () => {
+    it('reloads when a module that an update loads with import() fails unhandled, not when its importer handles it', async () => {
+        // The window's unhandledrejection, which a spec cannot let happen for real: an event target stands in for it.
+        const rejections = new EventTarget();
         let reloads = 0, loading;
-        const runtime = createHotRuntime({invalidate: () => ++reloads});
+        const runtime = createHotRuntime({invalidate: () => ++reloads, rejections});
         runtime.define('later', {}, () => {});
         runtime.define('main', {'./later': 'later'}, (module, exports, require, hot, url, register, signature, load) => {
             hot.accept();
@@ -334,7 +336,12 @@ describe('The update channel of wf dev', () => {
         await loading;
         runtime.define('later', {}, () => { throw new Error('broken'); });
         expect(runtime.update(['later'], 1).applied).toBeTrue();
-        await expectAsync(loading).toBeRejected();
+        const error = await loading.then(() => null, failure => failure);  // handled here, by the spec
+        expect(error?.message).toBe('broken');
+        expect(reloads).toBe(0);
+        // What the window tells of a promise derived from it that nobody handled: the same error.
+        const unhandled = Object.assign(new Event('unhandledrejection'), {promise: loading, reason: error});
+        rejections.dispatchEvent(unhandled);
         expect(reloads).toBe(1);
     });
     it('gives the namespace of a callable CommonJS module loaded by import() its properties', async () => {
