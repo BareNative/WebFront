@@ -55,9 +55,9 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
     cmake --build build-jetson-webkitgtk --target image_stream_bench --parallel 2
     xvfb-run -a build-jetson-webkitgtk/test/web/image_stream_bench "$PWD/test/web/image-stream" \
         build-jetson-webkitgtk/image-streams-results.json
-    mkdir build-jetson-webkitgtk/image-stream-frames
-    test/web/image-stream/host-encoders.sh build-jetson-webkitgtk/test/web/image_stream_bench \
-        "$PWD/build-jetson-webkitgtk/image-stream-frames"
-    rm -rf -- build-jetson-webkitgtk/image-stream-frames
+    # A new directory each time, removed however the script ends. The trap is set only once mktemp has named it.
+    frames=$(mktemp -d "$PWD/build-jetson-webkitgtk/image-stream-frames.XXXXXX")
+    trap 'rm -rf -- "${frames:?}"' EXIT
+    test/web/image-stream/host-encoders.sh build-jetson-webkitgtk/test/web/image_stream_bench "$frames"
 fi
 ccache --show-stats

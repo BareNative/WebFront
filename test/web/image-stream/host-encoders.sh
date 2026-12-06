@@ -11,7 +11,7 @@ if command -v gst-inspect-1.0 >/dev/null; then
 fi
 command -v ffmpeg >/dev/null || { echo "ENCODER ffmpeg: unavailable (not installed)"; exit 0; }
 "$bench" --dump-frames "$work"
-ffmpeg -version | head -1
+ffmpeg -version | sed -n 1p  # reads it all: head would break the pipe under pipefail
 for size in 960x720 1920x1080; do
     for encoder in "mjpeg -q:v 4" "libx264 -preset ultrafast -tune zerolatency" "libvpx -deadline realtime -cpu-used 8 -b:v 4M" \
                    "libvpx-vp9 -deadline realtime -cpu-used 8 -row-mt 1 -b:v 4M" "h264_nvenc -preset p1 -tune ull" "h264_v4l2m2m" \
