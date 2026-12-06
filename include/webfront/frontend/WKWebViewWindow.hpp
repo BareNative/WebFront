@@ -467,18 +467,23 @@ protected:
     WindowStatus popUp(const Menu& menu, int x, int y, Closed done) override {
         if (!window)
             return closed();
-        contextIds.clear();
-        contextLeaves.clear();
-        contextChoice.reset();
+        // A menu shown from inside another one's tracking loop replaces it until it closes; the outer one is then the
+        // menu activate() chooses in again.
+        auto        outerIds    = std::exchange(contextIds, {});
+        auto        outerLeaves = std::exchange(contextLeaves, {});
+        auto        outerChoice = std::exchange(contextChoice, std::nullopt);
+        const auto  outerShown  = shownContext;
         const Owned nativeMenu(msg(classNamed("NSMenu"), "new"));
         build(nativeMenu.value, withInheritedState(menu), contextBase, contextIds, &contextLeaves);
         // WKWebView is flipped: its coordinates are those of the page.
         const CGPoint at{static_cast<CGFloat>(x), static_cast<CGFloat>(y)};
         shownContext = nativeMenu.value;
         msg<BOOL>(nativeMenu.value, "popUpMenuPositioningItem:atLocation:inView:", static_cast<id>(nullptr), at, view);
-        shownContext = nullptr;
-        contextLeaves.clear();
-        done(std::exchange(contextChoice, std::nullopt));
+        auto chosen   = std::exchange(contextChoice, std::move(outerChoice));
+        contextIds    = std::move(outerIds);
+        contextLeaves = std::move(outerLeaves);
+        shownContext  = outerShown;
+        done(std::move(chosen));
         return {};
     }
 };
