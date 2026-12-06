@@ -290,7 +290,7 @@ async function test(args, {bridge, signal, write = () => {}, createFrame, onRepo
         const files = await step(buildInWorker(bridge, {type: 'tests', specs, lock}, preparing));
         const jasmineBytes = await step(readProject(bridge, `${packageRoot}/${jasmine.node.key}/${jasmine.path}`));
         const axe = axeCore(lock);
-        const axeBytes = axe && await step(readProject(bridge, `${packageRoot}/${axe.node.key}/${axe.path}`));
+        const axeBytes = axe && (axe.unavailable ?? await step(readProject(bridge, `${packageRoot}/${axe.node.key}/${axe.path}`)));
         await step(publish(bridge, directory, runnerFiles(files, jasmineBytes, axeBytes), {signal: preparing}));
         clearTimeout(timer);
         signal?.removeEventListener('abort', interrupt);

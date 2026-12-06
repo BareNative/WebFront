@@ -315,7 +315,13 @@ describe('wf test', () => {
         expect(axeCore({format: 1, roots: {}, packages: {}})).toBeNull();
         const node = (files) => ({name: 'axe-core', version: '4.10.3', files});
         expect(axeCore({format: 1, roots: {'axe-core': {id: 'axe-core@4.10.3'}}, packages: {'axe-core@4.10.3': node(['axe.min.js'])}}).path).toBe('axe.min.js');
-        throws(() => axeCore({format: 1, roots: {'axe-core': {id: 'axe-core@4.10.3'}}, packages: {'axe-core@4.10.3': node(['axe.js'])}}), /no axe\.min\.js/);
+        // An axe-core that cannot be used stops only the specs that call toBeAccessible, which then say why.
+        expect(axeCore({format: 1, roots: {'axe-core': {id: 'axe-core@4.10.3'}}, packages: {'axe-core@4.10.3': node(['axe.js'])}}).unavailable)
+            .toMatch(/no axe\.min\.js/);
+        const several = axeCore({format: 1, roots: {}, packages: {'axe-core@4.9.0': node(['axe.min.js']), 'axe-core@4.10.3': node(['axe.min.js'])}});
+        expect(several.unavailable).toMatch(/several versions/);
+        const script = decode(runnerFiles(new Map(), encode('jasmine'), several.unavailable).get('axe.js'));
+        expect(script).toBe(`globalThis.axeUnavailable = ${JSON.stringify(several.unavailable)};`);
     });
 
     it('specs bundle in the manifest order with their imports, TypeScript and locked packages', async () => {
