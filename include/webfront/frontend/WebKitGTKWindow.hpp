@@ -466,7 +466,7 @@ public:
                 .menu            = true,
                 .contextMenu     = true,
                 .tray            = false,  // GTK 4 has no status icon
-                .globalShortcuts = x11::GlobalShortcuts::available()};
+                .globalShortcuts = onX11 && x11::GlobalShortcuts::available()};
     }
 
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
@@ -652,7 +652,8 @@ public:
     WindowStatus setGlobalShortcuts(const std::vector<GlobalShortcut>& list, Selected selected) override {
         if (!validGlobalShortcuts(list))
             return std::unexpected(WindowFailure::invalid);
-        if (!x11::GlobalShortcuts::available())
+        // The display GTK uses, not only the session's variables: grabs on XWayland miss the keys of Wayland windows.
+        if (!x11() || !x11::GlobalShortcuts::available())
             return unsupported();
         if (!grabber)
             grabber = std::make_unique<x11::GlobalShortcuts>(

@@ -68,10 +68,11 @@ struct Xlib {
     int (*nextEvent)(Display*, Event*)                                    = symbol<decltype(nextEvent)>("XNextEvent");
     int (*connection)(Display*)                                           = symbol<decltype(connection)>("XConnectionNumber");
     ErrorHandler (*setErrorHandler)(ErrorHandler)                         = symbol<decltype(setErrorHandler)>("XSetErrorHandler");
+    unsigned long (*keycodeToKeysym)(Display*, unsigned char, int, int)   = symbol<decltype(keycodeToKeysym)>("XkbKeycodeToKeysym");
 
     [[nodiscard]] bool loaded() const {
         return openDisplay && closeDisplay && rootWindow && stringToKeysym && keysymToKeycode && grabKey && ungrabKey && sync && pending && nextEvent
-               && connection && setErrorHandler;
+               && connection && setErrorHandler && keycodeToKeysym;
     }
     static Xlib& instance() {
         static Xlib api;
@@ -168,7 +169,9 @@ public:
             const auto code = sym ? x.keysymToKeycode(shared->display, sym) : 0;
             if (!code)
                 return std::unexpected(WindowFailure::invalid);
-            next.push_back({code, modifierMask(shortcut)});
+            // A character typed with Shift in this layout (plus on a US keyboard) is grabbed with Shift, as it is typed.
+            const bool shifted = x.keycodeToKeysym(shared->display, code, 0, 0) != sym && x.keycodeToKeysym(shared->display, code, 0, 1) == sym;
+            next.push_back({code, modifierMask(shortcut) | (shifted ? 1u : 0u)});
         }
         ungrab(shared->grabs);
         if (!grab(next)) {
