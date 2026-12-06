@@ -28,8 +28,7 @@ it('would catch a button without an accessible name', async () => {
 
 `toBeAccessible` takes a document or an element and, optionally, the options of `axe.run`; by default it runs the rules
 tagged `wcag2a`, `wcag2aa`, `wcag21a` and `wcag21aa`. A failure names each rule, its description and the elements.
-Without axe-core in the lock the matcher fails and says what to install. It needs an environment built from these
-sources (1.3.2); the published 1.3.1 does not have it.
+Without axe-core in the lock the matcher fails and says what to install. It needs environment 1.3.2 or later.
 
 The `app`, `life` and `store` starters carry this spec (`accessibility.spec.mjs`), and `wf init` declares it in `test.specs`.
 `wf create` prints what to install. In a project that already has a manifest, where `wf init` will not run again, it
@@ -38,7 +37,8 @@ another destination than `ui`, it says what to declare.
 
 A passing run is **not** a WCAG conformance statement: such checks find only a part of the problems, and say nothing of
 the order of focus, the sense of a label or a keyboard trap. Rules axe cannot decide (`incomplete`, such as contrast
-over a gradient or a canvas) do not fail the matcher.
+over a gradient or a canvas) do not fail the matcher, unless the spec asks for it with `{incomplete: 'fail'}`: they are
+then listed apart, as to be reviewed (`await expectAsync(document).toBeAccessible({incomplete: 'fail'})`, environment 1.3.3).
 
 ## What WebFront's suite checks
 
@@ -48,8 +48,8 @@ over a gradient or a canvas) do not fail the matcher.
 | Embedded fallback page | axe: no violation |
 | Developer terminal, collapsed and floating, its tab menu, the inspector panels and their window | axe: no violation (`developer_integration`, part `jasmine`) |
 | `app`, `life` and `store` starters | their own spec: no violation (same part) |
-| Host-loop, PTY and `life/react` examples | fixed by review; not checked by axe |
-| DOM islands | not checked: their content is the application's |
+| Host-loop example, the terminal of the PTY example (xterm in screen reader mode) and the running `life/react` example | axe: no violation (browser suite) |
+| DOM islands | the suite checks an island that C++ builds: a named button and a live region pass, a button left without a name fails. What an application puts in its islands is checked by its own specs, as above |
 
 ## Keyboard in the developer environment
 
@@ -82,7 +82,7 @@ with a simplified version of the naming rules: it is not the tree of the engine,
 | Frontend | Platform interface of the engine | Measured with WebFront |
 | --- | --- | --- |
 | WebKitGTK | AT-SPI | the tree of a probe page, once (below) |
-| WebView2 | UI Automation | no |
+| WebView2 | UI Automation | the tree of a probe page, on every Windows run of the suite (below) |
 | WKWebView | NSAccessibility | no |
 | CEF | the platform's; CEF turns accessibility on when a client asks | no |
 | System browser | the browser's own | no |
@@ -92,5 +92,13 @@ tree of a window of `WebKitGTKFrontend` from a private D-Bus session (not part o
 `document web` named by its `title`, `main` as `landmark`, the heading, a labelled field as `entry` with its label, buttons
 with their text or `aria-label`, an unnamed button with an empty name, a checked box as `check box` with its state,
 `role="status"` as `status bar`, a canvas with `role="img"` as `image` with its label, and a button added by a script
-after loading. No screen reader (Orca, NVDA, JAWS, VoiceOver) was run, so nothing is known here of what one reads out. The
+after loading. 
+`WebView2Lifecycle-accessibility-tree` reads the tree of the same kind of probe page through UI Automation, from another
+thread of the process, as the client of a screen reader would (`test/web/UiaTree.hpp`), and fails when an element is
+missing. It shows the page as `document` named by its `title` under the window's panes, `main` as `group`, the heading as
+`text` with heading level 1, a labelled field as `edit` named by its label, buttons named by their text or `aria-label`, an
+unnamed button with an empty name, a checked box as `check box` in the `On` state, `role="status"` as `status bar` with a
+polite live setting, a canvas with `role="img"` as `image` with its label, and a button added after loading.
+
+No screen reader (Orca, NVDA, JAWS, VoiceOver, Narrator) was run, so nothing is known here of what one reads out. The
 other rows are what the engines document. Try your application with the screen reader of each platform you ship.

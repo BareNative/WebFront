@@ -1384,7 +1384,7 @@ int checkAccessibilityTree() {
         // until it is complete or ten seconds have passed.
         const std::vector<std::string> expected = {"document Accessibility probe", "text Probe heading (heading 1)", "edit Your name",
                                                    "button Start", "button Close the dialog", "button ", "check box Wrap [on]",
-                                                   "image Board", "button Added later"};
+                                                   "image Board", "button Added later", "status bar  [polite]", "text Generation 3"};
         std::thread reader([&] {
             while (!ready && !done)
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));

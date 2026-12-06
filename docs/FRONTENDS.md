@@ -237,7 +237,9 @@ Each engine exposes the page through its platform's accessibility interface. Wha
 
 - WebKitGTK (AT-SPI): the tree of a probe page was read once under Xvfb; roles, names, states and later changes of the
   DOM were there. Not part of the tests.
-- WebView2 (UI Automation), WKWebView (NSAccessibility), CEF and the system browser: not measured.
+- WebView2 (UI Automation): the tree of a probe page is read by `WebView2Lifecycle-accessibility-tree` on every Windows run;
+  roles, names, states, the live region and an element added after loading are there.
+- WKWebView (NSAccessibility), CEF and the system browser: not measured.
 
 No screen reader was run on any of them. See [accessibility](ACCESSIBILITY.md#engines-and-assistive-technologies).
 

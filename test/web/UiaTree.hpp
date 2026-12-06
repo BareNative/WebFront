@@ -73,6 +73,14 @@ inline std::string controlType(CONTROLTYPEID type) {
             return "text";
         case UIA_WindowControlTypeId:
             return "window";
+        case UIA_StatusBarControlTypeId:
+            return "status bar";
+        case UIA_TitleBarControlTypeId:
+            return "title bar";
+        case UIA_MenuBarControlTypeId:
+            return "menu bar";
+        case UIA_MenuItemControlTypeId:
+            return "menu item";
         case UIA_CustomControlTypeId:
             return "custom";
         default:

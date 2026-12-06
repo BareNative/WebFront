@@ -19,6 +19,8 @@ these entries stays in the GitHub releases and the Git history.
 - A type that converts to `std::string_view` without being a string is no longer written as text by `info()`, `fail()` and `checkEqual` (it appears as `{?}` without a `Printer`): specialize `webfront::bdd::isString` (or `Printer`) for it (#739, `docs/BDD.md`).
 
 ### Added
+- Fail a spec on what axe cannot decide too, with `toBeAccessible({incomplete: 'fail'})` (environment 1.3.3, #768, `docs/ACCESSIBILITY.md`).
+- The browser suite checks the host-loop, PTY and Life React examples and an island built from C++ with axe, and reads the tree that WebView2 exposes to UI Automation (#768, `docs/ACCESSIBILITY.md`).
 - `wf dev` replaces in place a module loaded by a literal `import()` instead of reloading the page (environment 1.3.3, #763, `docs/DEVELOPER_ENVIRONMENT.md`).
 - Window control under every embedded frontend (`app.windowControl()`): position, size, states, application and context menus with shortcuts, and a notification icon, with `unsupported` where the toolkit cannot; `WindowOptions::rememberAs` reopens a window where it was (#764, `docs/FRONTENDS.md`).
 - Optional window service for the page (`webfront::services::Window`, `windowService()` of `@webfront/services`), answering the embedded view only (#764, ADR-020).
@@ -39,7 +41,7 @@ these entries stays in the GitHub releases and the Git history.
 - `wf dev` applies a change of the stylesheet alone without reloading the page (environment 1.3.2, #763, ADR-014).
 - `wf dev` replaces modules in place, keeping the page's state and its connection: React Fast Refresh and `import.meta.hot`, with a full reload when neither applies; the Life React component moved to `Life.tsx` (environment 1.3.2, #763, ADR-014, `docs/DEVELOPER_ENVIRONMENT.md`).
 - Check your pages for accessibility in `wf test` with axe-core: a guide says how, and the forms generated from C++ and the fallback page are checked in CI (#768, `docs/ACCESSIBILITY.md`).
-- Fail a spec on an accessibility violation with `await expectAsync(document).toBeAccessible()` once `axe-core` is locked; the `app` and `life` starters carry such a spec (environment 1.3.2, not yet published, #768, `docs/ACCESSIBILITY.md`).
+- Fail a spec on an accessibility violation with `await expectAsync(document).toBeAccessible()` once `axe-core` is locked; the `app` and `life` starters carry such a spec (environment 1.3.2, #768, `docs/ACCESSIBILITY.md`).
 - Use the developer terminal and the inspectors with the keyboard alone: Shift+Tab leaves the terminal, Escape closes an inspector window and gives the focus back; the terminal supports screen readers (environment 1.3.2, #768).
 - Toggle the cells of the Game of Life with the keyboard, in the starter and the React example, with more legible text (#768).
 - Give an agent the roles, names and states of the page with the MCP operation `accessibility` (grant `inspect`), computed from the DOM (#768, `docs/AUTOMATION.md`).

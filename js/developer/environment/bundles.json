@@ -22,7 +22,7 @@
   "js/developer/environment/accessibility-tree.mjs": "d3d36f5651ac8c920a77d3d0ae9e989a11a8d3e0fd4a86306be0b9a46854ba3c",
   "js/developer/environment/bindings.mjs": "10e6f3958b84f0efbad23a7da5a751d8654e8c46922da3eb5dc44081ef392677",
   "js/developer/environment/development.mjs": "1118d9c91ae9c0b942458df4e6e21102eb596b1c3cd6b833e6fdf51f06e5a678",
-  "js/developer/environment/testing.mjs": "f70975a1c8a4c8cd9828fc5f8664d91aa2784d315a2487184b724359680db0c2",
+  "js/developer/environment/testing.mjs": "9e9fdcbb4f40785fe0b52836fc0774e982f7b208da5ab30ce1070e3f2ee89f0e",
   "js/developer/environment/terminal.mjs": "26bcc86f2e34a181f3d9e57b8a94a972aeb06cb636e14c7d5a935231c3c64f48",
   "js/developer/environment/workspace.mjs": "3d11d99228593b2b3af95e3537a3e62b9569e5bfac2387403bd51ed621be8f38",
   "js/developer/environment/menu.mjs": "a1703bf927058f8641b82c469335fd430a723880a336e16dfbd3a8296287b7fa",
