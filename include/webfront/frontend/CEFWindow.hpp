@@ -38,7 +38,7 @@ public:
 
     CefContextMenu(const Menu& menu, frontend::WindowControl::Closed whenClosed) : closed(std::move(whenClosed)) {
         model = CefMenuModel::CreateMenuModel(this);
-        build(model, menu);
+        build(model, frontend::withInheritedState(menu));
     }
 
     CefRefPtr<CefMenuModel> nativeModel() const {
@@ -46,6 +46,8 @@ public:
     }
     /// Records the choice of `id`, false when the menu has no such enabled item.
     bool choose(std::string_view id) {
+        if (!closed)
+            return false;  // already answered: the menu is gone
         for (std::size_t i = 0; i < ids.size(); ++i)
             if (ids[i] == id && enabled[i]) {
                 choice = ids[i];

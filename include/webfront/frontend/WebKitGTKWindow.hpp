@@ -95,6 +95,10 @@ public:
     int (*translate)(Object, Object, double, double, double*, double*) = symbol<decltype(translate)>("gtk_widget_translate_coordinates");
     void (*boxPrepend)(Object, Object)                                 = symbol<decltype(boxPrepend)>("gtk_box_prepend");
     void (*boxRemove)(Object, Object)                                  = symbol<decltype(boxRemove)>("gtk_box_remove");
+    Object (*firstChild)(Object)                                       = symbol<decltype(firstChild)>("gtk_widget_get_first_child");
+    Object (*nextSibling)(Object)                                      = symbol<decltype(nextSibling)>("gtk_widget_get_next_sibling");
+    void (*setSensitive)(Object, int)                                  = symbol<decltype(setSensitive)>("gtk_widget_set_sensitive");
+    int (*getSensitive)(Object)                                        = symbol<decltype(getSensitive)>("gtk_widget_get_sensitive");
     Object (*shortcutControllerNew)()                                  = symbol<decltype(shortcutControllerNew)>("gtk_shortcut_controller_new");
     void (*propagationPhase)(Object, int)                              = symbol<decltype(propagationPhase)>("gtk_event_controller_set_propagation_phase");
     Object (*triggerParse)(const char*)                                = symbol<decltype(triggerParse)>("gtk_shortcut_trigger_parse_string");
@@ -194,7 +198,16 @@ class GtkWindowControl : public WindowControl {
     using Object = WindowApi::Object;
 
     struct Choice {
-        std::function<void()> chosen;
+        static inline std::size_t live = 0;  // interface thread only
+        std::function<void()>     chosen;
+        Choice() {
+            ++live;
+        }
+        Choice(const Choice&)            = delete;
+        Choice& operator=(const Choice&) = delete;
+        ~Choice() {
+            --live;
+        }
     };
     struct Popup {
         GtkWindowControl*          owner;
@@ -206,17 +219,17 @@ class GtkWindowControl : public WindowControl {
         unsigned                   source = 0;
     };
 
-    WindowApi&                           a = windowApi();
-    Object                               window;
-    Object                               box;
-    Object                               view;
-    Object                               menuBar   = nullptr;
-    Object                               group     = nullptr;
-    Object                               shortcuts = nullptr;
-    std::vector<std::string>             menuIds;
-    std::vector<std::unique_ptr<Choice>> choices;
-    Selected                             menuSelected;
-    std::unique_ptr<Popup>               popup;
+    WindowApi&               a = windowApi();
+    Object                   window;
+    Object                   box;
+    Object                   view;
+    Object                   menuBar   = nullptr;
+    Object                   group     = nullptr;
+    Object                   shortcuts = nullptr;
+    unsigned                 greyed    = 0;  // names the actions that stand for disabled submenus
+    std::vector<std::string> menuIds;
+    Selected                 menuSelected;
+    std::unique_ptr<Popup>   popup;
 
     struct X11 {
         Object        display;
@@ -250,7 +263,10 @@ class GtkWindowControl : public WindowControl {
         return result;
     }
 
-    static void releaseChoice(void*, void*) noexcept { }
+    // The signal connection owns its Choice: it goes with the action, that is with the menu or popup it was built for.
+    static void releaseChoice(void* choice, void*) noexcept {
+        delete static_cast<Choice*>(choice);
+    }
     static void onActivate(Object, Object, Choice* choice) noexcept {
         try {
             choice->chosen();
@@ -267,7 +283,8 @@ class GtkWindowControl : public WindowControl {
                       const std::string&                                       prefix,
                       std::vector<std::string>&                                ids,
                       std::vector<std::pair<std::string, std::string>>&        accelerators,
-                      const std::function<std::function<void()>(std::string)>& handler) {
+                      const std::function<std::function<void()>(std::string)>& handler,
+                      bool                                                     topLevelOfBar = false) {
         const auto model   = a.menuNew();
         auto       section = a.menuNew();
         const auto flush   = [&] {
@@ -280,7 +297,22 @@ class GtkWindowControl : public WindowControl {
                 section = a.menuNew();
             } else if (!item.items.empty()) {
                 const auto child = buildModel(item.items, actions, prefix, ids, accelerators, handler);
-                a.menuSubmenu(section, item.label.c_str(), child);
+                if (item.enabled)
+                    a.menuSubmenu(section, item.label.c_str(), child);
+                else {
+                    // A submenu cannot be greyed: an item of a disabled action takes its place. (The top level of a menu
+                    // bar must stay submenus: setMenu() makes those insensitive.)
+                    if (topLevelOfBar)
+                        a.menuSubmenu(section, item.label.c_str(), child);
+                    else {
+                        const auto name   = "d" + std::to_string(greyed++);
+                        const auto action = a.actionNew(name.c_str(), nullptr);
+                        a.actionEnabled(action, 0);
+                        a.addAction(actions, action);
+                        a.unref(action);
+                        a.menuAppend(section, item.label.c_str(), (prefix + "." + name).c_str());
+                    }
+                }
                 a.unref(child);
             } else {
                 const auto name   = "i" + std::to_string(ids.size());
@@ -289,10 +321,9 @@ class GtkWindowControl : public WindowControl {
                 a.actionEnabled(action, item.enabled ? 1 : 0);
                 auto choice    = std::make_unique<Choice>();
                 choice->chosen = handler(item.id);
-                a.connect(action, "activate", reinterpret_cast<WindowApi::Callback>(onActivate), choice.get(), releaseChoice, 0);
+                a.connect(action, "activate", reinterpret_cast<WindowApi::Callback>(onActivate), choice.release(), releaseChoice, 0);
                 a.addAction(actions, action);
                 a.unref(action);
-                choices.push_back(std::move(choice));
                 ids.push_back(item.id);
                 const auto detailed = prefix + "." + name;
                 a.menuAppend(section, item.label.c_str(), detailed.c_str());
@@ -315,6 +346,7 @@ class GtkWindowControl : public WindowControl {
         }
         menuIds.clear();
         menuSelected = {};
+        greyed       = 0;
     }
 
     void finishPopup() {
@@ -352,6 +384,18 @@ public:
     ~GtkWindowControl() override {
         finishPopup();
         removeMenu();
+    }
+
+    /// For tests: the menu items the toolkit still holds a handler for, in the whole process.
+    [[nodiscard]] static std::size_t liveChoices() noexcept {
+        return Choice::live;
+    }
+    /// For tests: which titles of the menu bar can be opened.
+    [[nodiscard]] std::vector<bool> barSensitivity() const {
+        std::vector<bool> result;
+        for (auto title = menuBar ? a.firstChild(menuBar) : nullptr; title; title = a.nextSibling(title))
+            result.push_back(a.getSensitive(title) != 0);
+        return result;
     }
 
     [[nodiscard]] WindowFeatures features() override {
@@ -483,22 +527,36 @@ public:
             return std::unexpected(WindowFailure::invalid);
         finishPopup();
         removeMenu();
-        choices.clear();
         if (menu.empty())
             return {};
         menuSelected = std::move(selected);
         group        = a.groupNew();
         std::vector<std::pair<std::string, std::string>> accelerators;
-        const auto                                       model = buildModel(menu, group, "wf", menuIds, accelerators, [this](std::string id) {
-            return std::function<void()>([this, id = std::move(id)] {
-                if (const auto handler = menuSelected)
-                    handler(id);
-            });
-        });
+        const auto                                       inherited = withInheritedState(menu);
+        const auto                                       model     = buildModel(
+            inherited,
+            group,
+            "wf",
+            menuIds,
+            accelerators,
+            [this](std::string id) {
+                return std::function<void()>([this, id = std::move(id)] {
+                    if (const auto handler = menuSelected)
+                        handler(id);
+                });
+            },
+            true);
         a.insertGroup(window, "wf", group);
         menuBar = a.menuBarNew(model);
         a.unref(model);
         a.boxPrepend(box, menuBar);
+        auto title = a.firstChild(menuBar);
+        for (const auto& item : inherited) {
+            if (item.separator || item.items.empty() || !title)
+                continue;
+            a.setSensitive(title, item.enabled ? 1 : 0);
+            title = a.nextSibling(title);
+        }
         shortcuts = a.shortcutControllerNew();
         a.propagationPhase(shortcuts, 1);  // GTK_PHASE_CAPTURE: before the page sees the key
         for (const auto& [accelerator, action] : accelerators)
@@ -539,13 +597,13 @@ protected:
         popup->closed = std::move(closed);
         popup->group  = a.groupNew();
         std::vector<std::pair<std::string, std::string>> accelerators;
-        const auto                                       model = buildModel(menu, popup->group, "wfc", popup->ids, accelerators, [this](std::string id) {
+        const auto model = buildModel(withInheritedState(menu), popup->group, "wfc", popup->ids, accelerators, [this](std::string id) {
             return std::function<void()>([this, id = std::move(id)] {
                 if (popup)
                     popup->chosen = id;
             });
         });
-        popup->popover                                         = a.popoverNew(model);
+        popup->popover   = a.popoverNew(model);
         a.unref(model);
         a.insertGroup(popup->popover, "wfc", popup->group);
         a.setParent(popup->popover, box);

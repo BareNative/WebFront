@@ -421,7 +421,7 @@ public:
         removeMenu();
         if (!menu.empty()) {
             menuSelected = std::move(selected);
-            menuBar      = build(menu, CreateMenu(), applicationBase, menuIds, &accelerators);
+            menuBar      = build(withInheritedState(menu), CreateMenu(), applicationBase, menuIds, &accelerators);
             if (!full && !SetMenu(window, menuBar))
                 return std::unexpected(WindowFailure::failed);
         }
@@ -447,7 +447,7 @@ public:
         } else
             trayIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));  // IDI_APPLICATION, shared: never destroyed
         if (!tray->menu.empty())
-            trayMenu = build(tray->menu, CreatePopupMenu(), trayBase, trayIds, nullptr);
+            trayMenu = build(withInheritedState(tray->menu), CreatePopupMenu(), trayBase, trayIds, nullptr);
         traySelected          = std::move(selected);
         auto data             = trayData();
         data.uFlags           = NIF_MESSAGE | NIF_ICON | NIF_TIP;
@@ -486,7 +486,7 @@ protected:
         if (!alive())
             return closed();
         std::vector<std::string> ids;
-        const auto               popup   = build(menu, CreatePopupMenu(), contextBase, ids, nullptr);
+        const auto               popup   = build(withInheritedState(menu), CreatePopupMenu(), contextBase, ids, nullptr);
         const auto               context = GetDC(window);
         const int                dpi     = context ? GetDeviceCaps(context, LOGPIXELSX) : 96;
         if (context)

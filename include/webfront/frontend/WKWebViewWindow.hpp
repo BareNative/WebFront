@@ -383,7 +383,7 @@ public:
         menuSelected = std::move(selected);
         // Built into a menu of its own, then moved after the Application and Edit menus of the frontend.
         const Owned built(msg(classNamed("NSMenu"), "new"));
-        build(built.value, menu, applicationBase, menuIds, &menuLeaves);
+        build(built.value, withInheritedState(menu), applicationBase, menuIds, &menuLeaves);
         while (msg<long>(built.value, "numberOfItems") > 0) {
             const auto item = msg(msg(built.value, "itemAtIndex:", 0L), "retain");
             msg<void>(built.value, "removeItemAtIndex:", 0L);
@@ -421,7 +421,7 @@ public:
         }
         if (!tray->menu.empty()) {
             const Owned nativeMenu(msg(classNamed("NSMenu"), "new"));
-            build(nativeMenu.value, tray->menu, trayBase, trayIds, &trayLeaves);
+            build(nativeMenu.value, withInheritedState(tray->menu), trayBase, trayIds, &trayLeaves);
             msg<void>(statusItem, "setMenu:", nativeMenu.value);
         }
         traySelected = std::move(selected);
@@ -454,7 +454,7 @@ protected:
         contextIds.clear();
         contextChoice.reset();
         const Owned nativeMenu(msg(classNamed("NSMenu"), "new"));
-        build(nativeMenu.value, menu, contextBase, contextIds, nullptr);
+        build(nativeMenu.value, withInheritedState(menu), contextBase, contextIds, nullptr);
         // WKWebView is flipped: its coordinates are those of the page.
         const CGPoint at{static_cast<CGFloat>(x), static_cast<CGFloat>(y)};
         msg<BOOL>(nativeMenu.value, "popUpMenuPositioningItem:atLocation:inView:", static_cast<id>(nullptr), at, view);

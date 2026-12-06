@@ -577,6 +577,25 @@ void windowMenu() {
         } else if (tick == 25) {
             if (!static_cast<gtk::GtkWindowControl&>(control).dismissContextMenu())
                 throw std::runtime_error("No context menu is shown");
+        } else if (tick == 28) {
+            // The dismissed popup freed its handlers: only the one item of the menu bar remains.
+            if (gtk::GtkWindowControl::liveChoices() != 1)
+                throw std::runtime_error("Menu handlers are retained: " + std::to_string(gtk::GtkWindowControl::liveChoices()));
+            const webfront::Menu greyed{
+                {.label = "Off", .enabled = false, .items = {{.id = "top", .label = "Top"}}},
+                {.label = "On", .items = {{.label = "Sub", .enabled = false, .items = {{.id = "nested", .label = "Nested"}}}}}
+            };
+            const auto record = [&](const std::string& id) {
+                selected.push_back(id);
+            };
+            if (!control.setMenu(greyed, record))
+                throw std::runtime_error("The menu with disabled submenus was refused");
+            if (static_cast<gtk::GtkWindowControl&>(control).barSensitivity() != std::vector<bool>{false, true})
+                throw std::runtime_error("A disabled submenu of the menu bar can be opened");
+            static_cast<void>(control.activate(webfront::frontend::MenuSource::application, "top"));
+            static_cast<void>(control.activate(webfront::frontend::MenuSource::application, "nested"));
+            if (!control.setMenu({}, {}) || gtk::GtkWindowControl::liveChoices() != 0)
+                throw std::runtime_error("A removed menu keeps its handlers");
         } else if (tick == 30) {
             // Stands for a window manager: the requests sent to the root window arrive here.
             manager = openX(nullptr);

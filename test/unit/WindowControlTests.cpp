@@ -64,6 +64,16 @@ const Scenario menus{"menus every toolkit can build", {"window-control"}, [] {
                          check(!validMenu(deep));
                      }};
 
+const Scenario disabledSubmenus{"what is under a disabled submenu is disabled", {"window-control"}, [] {
+                                    const auto menu = withInheritedState({
+                                        {.label = "Off", .enabled = false, .items = {{.label = "Sub", .items = {{.id = "a", .label = "A"}}}}},
+                                        {.label = "On", .items = {{.id = "b", .label = "B"}}}
+                                    });
+                                    check(!menu[0].items[0].enabled);
+                                    check(!menu[0].items[0].items[0].enabled);
+                                    check(menu[1].items[0].enabled);
+                                }};
+
 const Scenario serviceMenus{"the flat menu of the window service", {"window-control"}, [] {
                                 using Service   = webfront::services::Window<webfront::WebFront>;
                                 const auto menu = Service::menuOf({

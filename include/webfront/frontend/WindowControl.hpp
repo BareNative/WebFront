@@ -235,6 +235,16 @@ inline bool validMenuLevel(const Menu& menu, std::set<std::string>& ids, std::si
     return detail::validMenuLevel(menu, ids, count, 1);
 }
 
+/// @brief The menu with everything under a disabled submenu disabled too: no toolkit keeps the items (and their shortcuts)
+/// of a greyed submenu from being chosen by itself.
+[[nodiscard]] inline Menu withInheritedState(Menu menu, bool enabled = true) {
+    for (auto& item : menu) {
+        item.enabled = item.enabled && enabled;
+        item.items   = withInheritedState(std::move(item.items), item.enabled);
+    }
+    return menu;
+}
+
 /// @brief The items that can be chosen, in the order a native menu is built: their position is the native identifier.
 [[nodiscard]] inline std::vector<const MenuItem*> menuLeaves(const Menu& menu) {
     std::vector<const MenuItem*> leaves;
