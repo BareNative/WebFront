@@ -322,11 +322,15 @@ describe('The update channel of wf dev', () => {
         } finally { delete globalThis.hotLater; }
     }, 60000);
 
-    it('keeps the ordinary bundle for an import of a computed specifier, and says why', async () => {
+    it('leaves an import of a computed specifier to the browser, as the bundle does', async () => {
         const {result} = await preview({
-            'main.ts': "(import.meta as any).hot?.accept();\nconst name = './later';\nvoid import(name);\n",
+            'main.ts': "(import.meta as any).hot?.accept();\nconst name = '/elsewhere.js';\nvoid import(name).catch(() => {});\n"
+                + "void import('./later');\n",
             'later.ts': "export const word = 'later';\n",
         });
-        expect(result.reason).toBe('main.ts imports a computed specifier dynamically');
+        expect(result.reason).toBeUndefined();
+        const main = result.hot.modules['project:main.ts'];
+        expect(main).toContain('import(name)');
+        expect(main).toContain('__wfImport("./later")');
     }, 60000);
 });

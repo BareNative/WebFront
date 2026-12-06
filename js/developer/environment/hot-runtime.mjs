@@ -54,9 +54,15 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
             refresh?.register(type, `${id} ${name}`);
         };
         const signature = refresh ? refresh.createSignatureFunctionForTransform : () => type => type;
+        // import() of a module of the build: its namespace, as the bundle gives it (a CommonJS value becomes its default).
+        const dynamicImport = specifier => Promise.resolve().then(() => {
+            const value = requireFrom(id, specifier);
+            return value !== null && typeof value === 'object' && value.__esModule ? value
+                : Object.freeze({__proto__: null, ...(value !== null && typeof value === 'object' ? value : {}), default: value});
+        });
         try {
             definition.factory.call(record.module.exports, record.module, record.module.exports,
-                specifier => requireFrom(id, specifier), hot, url, register, signature);
+                specifier => requireFrom(id, specifier), hot, url, register, signature, dynamicImport);
         } catch (error) {
             cache.delete(id);
             throw error;

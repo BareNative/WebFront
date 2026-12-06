@@ -7,8 +7,7 @@ const decoder = new TextDecoder(), encoder = new TextEncoder();
 const scripts = /\.(tsx?|jsx?|mjs|cjs|json)$/;
 const loaderOf = path => ({mjs: 'js', cjs: 'js'})[path.split('.').pop()] ?? path.split('.').pop();
 const unsupported = reason => Object.assign(new Error(reason), {unsupported: true});
-// What esbuild writes for an import() whose specifier is not a string literal, once dynamic imports are not supported.
-const computedImport = /Promise\.resolve\(\)\.then\(\(\) => (?:__toESM\()?require\((?!"(?:[^"\\\n]|\\.)*"\))/;
+const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The paths of the packages the project imports, as one script that declares each of them lazily. */
 async function vendorScript(esbuild, {targets, lock, packages, readProject}) {
@@ -42,16 +41,19 @@ function publishedAsset(files, id, bytes) {
 function moduleGraph(metafile) {
     const entry = Object.values(metafile.outputs).find(output => output.entryPoint)?.entryPoint;
     if (!entry?.startsWith('project:')) throw unsupported('The entry is not a module of the project');
-    const modules = new Map(), targets = new Set(), queue = [entry];
+    const modules = new Map(), dynamic = new Map(), targets = new Set(), queue = [entry];
     for (let index = 0; index < queue.length; ++index) {
         const id = queue[index];
         if (modules.has(id)) continue;
-        const deps = {};
+        const deps = {}, literal = new Set();
         modules.set(id, deps);
+        dynamic.set(id, literal);
         if (!scripts.test(id)) continue;
-        for (const {path, original, external} of metafile.inputs[id].imports) {
+        for (const {path, original, external, kind} of metafile.inputs[id].imports) {
             if (external || original === undefined) throw unsupported(`${id.slice(8)} imports ${path}, which a hot preview cannot link`);
-            // A literal import() is a dependency like the others: its factory runs when the promise does (see factory()).
+            // A literal import() is a dependency like the others, loaded by the registry (see factory()). An import() of a
+            // computed specifier names no module of the build: it stays the browser's, as in the bundle.
+            if (kind === 'dynamic-import') literal.add(original);
             if (path.startsWith('empty:') || path.endsWith('.css')) deps[original] = null;
             else {
                 deps[original] = path;
@@ -60,7 +62,7 @@ function moduleGraph(metafile) {
             }
         }
     }
-    return {entry, modules, targets: [...targets].sort()};
+    return {entry, modules, dynamic, targets: [...targets].sort()};
 }
 
 /**
@@ -88,7 +90,7 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
         return before !== undefined && bytes !== undefined && before.length === bytes.length && before.every((byte, index) => byte === bytes[index]);
     });
 
-    async function factory(id, source, react) {
+    async function factory(id, source, react, literal) {
         const path = id.slice('project:'.length);
         const register = react && /\.(tsx?|jsx?|mjs)$/.test(path) ? (await refresh()).registerComponents : undefined;
         let code = source;
@@ -96,15 +98,17 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
         try { code = register?.(source, path) ?? source; } catch { code = source; }
         let compiled;
         try {
-            // import() becomes Promise.resolve().then(() => require(...)): the registry links it as the bundle does.
             compiled = (await esbuild.transform(code, {loader: loaderOf(path), format: 'cjs', platform: 'browser', target: 'es2020',
-                supported: {'dynamic-import': false}, jsx: 'automatic', sourcefile: path, legalComments: 'inline',
+                jsx: 'automatic', sourcefile: path, legalComments: 'inline',
                 define: {'process.env.NODE_ENV': '"development"', 'import.meta.hot': '__wfHot', 'import.meta.url': '__wfUrl'}})).code;
         } catch (error) {
             throw unsupported(`${path}: ${error.errors?.[0]?.text ?? error.message}`);
         }
-        // An import() of a computed specifier names no module of the build: the bundle keeps it for the browser to load.
-        if (computedImport.test(compiled)) throw unsupported(`${path} imports a computed specifier dynamically`);
+        // The import() of a module of the build becomes the registry's (__wfImport); esbuild writes its specifier as a JSON
+        // string. The others are left to the browser.
+        for (const specifier of literal)
+            compiled = compiled.replace(new RegExp(`\\bimport\\(\\s*${escaped(JSON.stringify(specifier))}\\s*\\)`, 'g'),
+                `__wfImport(${JSON.stringify(specifier)})`);
         return compiled;
     }
 
@@ -114,7 +118,7 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
             if (!wantsHot(shipped, read)) return {files: ordinary};
             const {files, metafile, sources} = graph ? await graph() : {files: ordinary, metafile: shipped, sources: read};
             try {
-                const {entry, modules, targets} = moduleGraph(metafile);
+                const {entry, modules, dynamic, targets} = moduleGraph(metafile);
                 const react = Object.keys(metafile.inputs).some(id => id.startsWith('npm:react-dom@'));
                 const key = JSON.stringify([targets, lock]), inputs = packageInputs(metafile, sources);
                 if (vendor.key !== key || !sameInputs(vendor.inputs, inputs))
@@ -127,12 +131,13 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
                     else if (!bytes) throw unsupported(`${id.slice(8)} was not read`);
                     else if (!scripts.test(id)) code = `module.exports = ${JSON.stringify(publishedAsset(files, id, bytes))};\n`;
                     else {
-                        const source = decoder.decode(bytes), former = transformed.get(id);
-                        code = former?.source === source && former.react === react ? former.code : await factory(id, source, react);
-                        next.set(id, {source, react, code});
+                        const source = decoder.decode(bytes), former = transformed.get(id), literal = [...dynamic.get(id)].sort();
+                        const same = former?.source === source && former.react === react && JSON.stringify(former.literal) === JSON.stringify(literal);
+                        code = same ? former.code : await factory(id, source, react, literal);
+                        next.set(id, {source, react, literal, code});
                     }
                     definitions[id] = `__webfront_hmr__.define(${JSON.stringify(id)}, ${JSON.stringify(deps)}, `
-                        + `function (module, exports, require, __wfHot, __wfUrl, $RefreshReg$, $RefreshSig$) {\n${code}});\n`;
+                        + `function (module, exports, require, __wfHot, __wfUrl, $RefreshReg$, $RefreshSig$, __wfImport) {\n${code}});\n`;
                 }
                 transformed = next;
                 const base = `${preamble}\n;${vendor.text}\n`;

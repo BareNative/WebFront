@@ -221,12 +221,12 @@ async function hotReplacement(context) {
         assert(page() === shown, 'Replacing a module loaded by import() must not reload the page');
     });
 
-    // What the registry cannot link keeps the ordinary bundle, and says why.
-    await writeFile('computed/main.ts', "(import.meta as any).hot?.accept();\nconst name = './later';\nvoid import(name).then(later => { document.title = later.word; }, () => { document.title = 'not loaded'; });\n");
-    await writeFile('computed/later.js', "export const word = 'computed';\n");
+    // An import of a computed specifier is the browser's, as in the bundle (Life React loads the DOM interpreter so).
+    await writeFile('computed/main.ts', "(import.meta as any).hot?.accept();\nconst name = '/absent-module.js';\n"
+        + "void import(name).then(() => { document.title = 'loaded'; }, () => { document.title = 'refused by the browser'; });\n");
     await dev('computed/main.ts', async () => {
-        await shows(() => /No hot update: computed\/main\.ts imports a computed specifier dynamically/.test(output),
-            'An import of a computed specifier must keep the ordinary bundle');
+        await shows(() => page()?.title === 'refused by the browser', 'An import of a computed specifier must be left to the browser');
+        assert(!/No hot update/.test(output), `A computed import must not prevent a hot preview:\n${output}`);
     });
 
     // Nothing of the hot replacement reaches a build.

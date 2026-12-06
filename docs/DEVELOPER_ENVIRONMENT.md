@@ -815,10 +815,11 @@ runs or calls `invalidate()`, and when the imported packages, the lock, the entr
 thrown later, while React renders, is React's: correct the source and the next update renders again.
 
 A project with neither `react-dom` nor `import.meta.hot` is previewed as `wf build` bundles it and reloads on every
-change other than the stylesheet. So is a project that the module registry cannot link (an `import()` of a computed
-specifier, an import the build leaves external, a top-level `await`): the terminal says `No hot update: <reason>`. An
-`import()` of one of its own modules or of a package by a literal name is linked like a static import (environment
-1.3.3): the module it loads is replaced like the others, and its importers are run again up to one that accepts.
+change other than the stylesheet. So is a project that the module registry cannot link (an import the build leaves
+external, a top-level `await`): the terminal says `No hot update: <reason>`. An `import()` of one of its own modules or
+of a package by a literal name is linked like a static import (environment 1.3.3): the module it loads is replaced like
+the others, and its importers are run again up to one that accepts. An `import()` of a computed specifier (a URL known
+at run time) is left to the browser, as in the bundle.
 
 A hot preview differs from a build: project modules are not minified or tree-shaken, packages and
 `process.env.NODE_ENV` are those of development, and modules run through a registry, not as one ES module. Check
