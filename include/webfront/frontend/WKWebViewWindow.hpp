@@ -20,6 +20,7 @@
     #include <utility>
     #include <vector>
 
+    #include <CoreFoundation/CoreFoundation.h>
     #include <CoreGraphics/CGGeometry.h>
     #include <objc/message.h>
     #include <objc/runtime.h>
@@ -224,7 +225,15 @@ class CocoaWindowControl : public WindowControl {
         }
     }
 
+    static void onModalTimer(CFRunLoopTimerRef, void* pump) {
+        if (const auto& work = *static_cast<const std::function<void()>*>(pump))
+            work();
+    }
+
 public:
+    /// What the interface thread runs while a menu is open (WKWebView: the executor's queue).
+    std::function<void()> modalPump;
+
     CocoaWindowControl(id nsWindow, id webView, id menuTarget) : window(nsWindow), view(webView), target(menuTarget) {
         normal = current();
     }
@@ -478,7 +487,17 @@ protected:
         // WKWebView is flipped: its coordinates are those of the page.
         const CGPoint at{static_cast<CGFloat>(x), static_cast<CGFloat>(y)};
         shownContext = nativeMenu.value;
+        // The menu's tracking loop does not run the blocks that wake the interface thread: a timer of the common modes runs
+        // its work instead while the menu is open (activate("context", id) among it).
+        CFRunLoopTimerContext pumpContext{0, &modalPump, nullptr, nullptr, nullptr};
+        const auto            pump = CFRunLoopTimerCreate(nullptr, CFAbsoluteTimeGetCurrent() + 0.025, 0.025, 0, 0, onModalTimer, &pumpContext);
+        if (pump)
+            CFRunLoopAddTimer(CFRunLoopGetCurrent(), pump, kCFRunLoopCommonModes);
         msg<BOOL>(nativeMenu.value, "popUpMenuPositioningItem:atLocation:inView:", static_cast<id>(nullptr), at, view);
+        if (pump) {
+            CFRunLoopTimerInvalidate(pump);
+            CFRelease(pump);
+        }
         auto chosen   = std::exchange(contextChoice, std::move(outerChoice));
         contextIds    = std::move(outerIds);
         contextLeaves = std::move(outerLeaves);

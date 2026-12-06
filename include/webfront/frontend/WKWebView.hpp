@@ -630,6 +630,10 @@ struct Session {
         send<void>(window, "center");
         control                    = std::make_unique<cocoawindow::CocoaWindowControl>(window, view, delegate);
         control->answerContextMenu = options.answerContextMenu;
+        control->modalPump         = [] {
+            Object pool(send(type("NSAutoreleasePool"), "new"));
+            uiExecutorHostOf<WKWebViewFrontend>().drain();
+        };
         if (windowOptions.frameless)
             control->removeTitleBar();
         static_cast<void>(control->setMinimumSize(windowOptions.minimumWidth, windowOptions.minimumHeight));
