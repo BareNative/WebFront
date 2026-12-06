@@ -124,6 +124,8 @@ CTest limit. This scales the documented unit-test budget without skipping work.
 
 The job builds CEF-off with WebKitGTK disabled and runs the complete CTest suite,
 then builds WebKitGTK 6.0 and runs `web-integration` on the real Tegra stack.
+A manual dispatch then runs the image stream measurement ([IMAGE_STREAMS](IMAGE_STREAMS.md)) with its host encoder
+timings; its figures are the `IMAGE-STREAMS` and `ENCODER` lines of the job log. The scheduled run does not measure.
 CUDA is required (`WEBFRONT_HOST_LOOP_CUDA=ON`, Orin SM 87); its CPU/GPU image
 comparison is also run directly so a missing GPU produces exit 4 instead of a
 successful CTest skip. CEF remains optional and is covered by the separate hosted

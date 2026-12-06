@@ -25,6 +25,10 @@ on:
         description: 'Also run the WebKitGTK aarch64 browser integration (GCC 13)'
         type: boolean
         default: false
+      image_streams:
+        description: 'Record the image stream measurement (docs/IMAGE_STREAMS.md) on WebView2 and WKWebView'
+        type: boolean
+        default: false
       repeat_desktop_tests:
         description: 'Also run the desktop matrix, repeating the complete CTest suite desktop_passes times'
         type: boolean
@@ -353,6 +357,51 @@ jobs:
             build/Testing/Temporary/LastTest*.log
             build/diagnostics/
           if-no-files-found: ignore
+
+  # The image stream measurement of the engines no maintainer machine has (#769, docs/IMAGE_STREAMS.md): on dispatch only,
+  # never on a push or a pull request, and no check of its figures.
+  image-stream-measurement:
+    if: github.event_name == 'workflow_dispatch' && inputs.image_streams
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows-msvc-webview2, macos-clang-wkwebview]
+        include:
+          - platform: windows-msvc-webview2
+            os: windows-2025
+            options: -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2
+          - platform: macos-clang-wkwebview
+            os: macos-26
+            options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - name: Initialize MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Setup Xcode
+        if: runner.os == 'macOS'
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: latest
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_ENABLE_TESTING=ON
+          -DWEBFRONT_BUILD_EXAMPLES=OFF -DWARNINGS_AS_ERRORS=OFF -DENABLE_CACHE=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          ${{ matrix.options }}
+      - name: Measure
+        run: cmake --build build --target image_stream_report --parallel 4
+      - name: Retain the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-streams-${{ matrix.platform }}
+          path: build/image-streams.json
+          if-no-files-found: error
 
   desktop-native:
     if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests

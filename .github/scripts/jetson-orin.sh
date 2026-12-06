@@ -50,4 +50,14 @@ cmake -S . -B build-jetson-webkitgtk "${common[@]}" -DWEBFRONT_EMBED_WEBKITGTK=O
 cmake --build build-jetson-webkitgtk --target webtest developer_integration webfront-wf --parallel 2
 ctest --test-dir build-jetson-webkitgtk -L web-integration --output-on-failure --no-tests=error \
     --parallel 2 --output-junit webkitgtk-results.xml
+# The image stream measurement (docs/IMAGE_STREAMS.md), on a maintainer's dispatch only: figures in the log, no threshold.
+if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+    cmake --build build-jetson-webkitgtk --target image_stream_bench --parallel 2
+    xvfb-run -a build-jetson-webkitgtk/test/web/image_stream_bench "$PWD/test/web/image-stream" \
+        build-jetson-webkitgtk/image-streams-results.json
+    mkdir build-jetson-webkitgtk/image-stream-frames
+    test/web/image-stream/host-encoders.sh build-jetson-webkitgtk/test/web/image_stream_bench \
+        "$PWD/build-jetson-webkitgtk/image-stream-frames"
+    rm -rf -- build-jetson-webkitgtk/image-stream-frames
+fi
 ccache --show-stats
