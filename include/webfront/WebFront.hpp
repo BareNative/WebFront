@@ -17,6 +17,7 @@
 #include "details/SpaceState.hpp"
 #include "dom/Document.hpp"
 #include "frontend/Frontend.hpp"
+#include "frontend/WindowControl.hpp"
 #include "http/HTTPServer.hpp"
 #include "Introspection.hpp"
 #include "JsFunction.hpp"
@@ -1046,6 +1047,17 @@ public:
                           { Frontend::nativeWindow() } -> std::same_as<frontend::NativeWindow>;
                       })
             return Frontend::nativeWindow();
+        else
+            return {};
+    }
+
+    /// Control of the window of the frontend (position, state, menus, tray; docs/FRONTENDS.md), usable on its interface
+    /// thread. `unsupported` for a frontend without one.
+    [[nodiscard]] frontend::WindowControlRef windowControl() const {
+        if constexpr (requires {
+                          { Frontend::windowControl() } -> std::same_as<frontend::WindowControlRef>;
+                      })
+            return Frontend::windowControl();
         else
             return {};
     }

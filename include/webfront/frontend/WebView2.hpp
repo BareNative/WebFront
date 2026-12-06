@@ -43,6 +43,7 @@ using WebView2Options = ViewOptions;
 
 #if defined(WEBFRONT_EMBED_WEBVIEW2) && defined(_WIN32)
     #include "../system/WindowsCompat.hpp"
+    #include "WebView2Window.hpp"
 
     #include <cstdint>
     #include <cstdio>
@@ -308,6 +309,10 @@ public:
     std::function<void()>         closingHook;
     std::shared_ptr<CaptureQueue> captureQueue = std::make_shared<CaptureQueue>();
     CaptureRegistration           captureRegistration;
+    /// The control of the window (position, state, menus, tray), created with it.
+    std::unique_ptr<win32::WindowControlWin32> control;
+    /// Test injection: chooses in a context menu instead of showing it. Set before createWindow().
+    std::function<std::optional<std::string>(const Menu&)> answerContextMenu;
 
     ~Session() {
         close();
@@ -365,7 +370,10 @@ public:
         stopUnloadTimer();
         if (closed)
             return;
-        closed              = true;
+        keepPlacement();
+        closed = true;
+        if (control)
+            control->release();  // after `closed`: removing the menu resizes the window
         captureRegistration = {};
         for (const auto& job : captureQueue->close())
             answer(*job, std::unexpected("the window is closed"));
@@ -385,6 +393,16 @@ public:
                 hook();
             } catch (...) { }
         }
+    }
+
+    /// Keeps the placement of the application's own window for its next one, while the window still exists.
+    void keepPlacement() noexcept {
+        if (secondary || !window || !control || windowOptions.rememberAs.empty())
+            return;
+        try {
+            if (const auto placement = control->restorablePlacement())
+                savePlacement(windowOptions, *placement);
+        } catch (...) { }
     }
 
     void fail() noexcept {
@@ -435,6 +453,11 @@ public:
     void createWindow(bool visible = true, WindowOptions settings = {}) {
         windowOptions = frontend::detail::resolveWindow(std::move(settings));
         visibleWindow = visible;
+        std::optional<WindowPlacement> saved;
+        if (!secondary) {
+            saved         = loadPlacement(windowOptions);
+            windowOptions = restoredOptions(std::move(windowOptions), saved);
+        }
         trace("session creation");
         className = L"WebFront.WebView2." + std::to_wstring(reinterpret_cast<std::uintptr_t>(this));
         WNDCLASSW windowClass{};
@@ -454,20 +477,32 @@ public:
         if (!RegisterClassW(&windowClass))
             throw std::runtime_error("WebView2: cannot register window class");
         registered = true;
-        window     = CreateWindowExW(visible ? WS_EX_LAYERED : 0,
-                                     className.c_str(),
-                                     utf16(windowOptions.title).c_str(),
-                                     WS_OVERLAPPEDWINDOW,
-                                     CW_USEDEFAULT,
-                                     CW_USEDEFAULT,
-                                     windowOptions.width,
-                                     windowOptions.height,
-                                     nullptr,
-                                     nullptr,
-                                     windowClass.hInstance,
-                                     this);
+        window = CreateWindowExW(visible ? WS_EX_LAYERED : 0,
+                                 className.c_str(),
+                                 utf16(windowOptions.title).c_str(),
+                                 windowOptions.frameless ? static_cast<DWORD>(WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX) : static_cast<DWORD>(WS_OVERLAPPEDWINDOW),
+                                 windowOptions.frameless ? 100 : CW_USEDEFAULT,
+                                 windowOptions.frameless ? 100 : CW_USEDEFAULT,
+                                 windowOptions.width,
+                                 windowOptions.height,
+                                 nullptr,
+                                 nullptr,
+                                 windowClass.hInstance,
+                                 this);
         if (!window)
             throw std::runtime_error("WebView2: cannot create window");
+        control                    = std::make_unique<win32::WindowControlWin32>(window, [this] {
+            resize();
+        });
+        control->answerContextMenu = answerContextMenu;
+        static_cast<void>(control->setMinimumSize(windowOptions.minimumWidth, windowOptions.minimumHeight));
+        if (windowOptions.width < windowOptions.minimumWidth || windowOptions.height < windowOptions.minimumHeight)
+            static_cast<void>(
+                control->resize((std::max)(windowOptions.width, windowOptions.minimumWidth), (std::max)(windowOptions.height, windowOptions.minimumHeight)));
+        if (saved && reachable(*saved, win32::WindowControlWin32::screens()))
+            static_cast<void>(control->move(*saved->x, *saved->y));
+        if (windowOptions.alwaysOnTop)
+            static_cast<void>(control->setAlwaysOnTop(true));
         // Bounds initialization errors and an unresponsive runtime must not leave an empty window forever.
         // A secondary window is not pumped by a session of its own: its watchdog belongs to the window, whose procedure runs
         // whichever loop dispatches it.
@@ -483,7 +518,9 @@ public:
             presentTimer = SetTimer(window, presentTimerId, 1000, nullptr);
             if (!presentTimer)
                 throw std::runtime_error("WebView2: cannot start presentation timer");
-            ShowWindow(window, SW_SHOW);
+            ShowWindow(window, windowOptions.maximized && !windowOptions.fullscreen ? SW_SHOWMAXIMIZED : SW_SHOW);
+            if (windowOptions.fullscreen)
+                static_cast<void>(control->setFullscreen(true));
         }
     }
 
@@ -824,6 +861,9 @@ private:
     }
 
     bool handleWindowMessage(HWND handle, UINT message, WPARAM wParam, LPARAM lParam) {
+        LRESULT handled = 0;
+        if (control && control->handleMessage(message, wParam, lParam, handled))
+            return true;
         switch (message) {
             case WM_DPICHANGED:
                 applyDpiBounds(handle, lParam);
@@ -914,9 +954,32 @@ private:
         trace("view requested");
     }
 
+    void acceleratorKeyPressed(ICoreWebView2AcceleratorKeyPressedEventArgs* args) noexcept {
+        try {
+            COREWEBVIEW2_KEY_EVENT_KIND kind{};
+            UINT                        key = 0;
+            check(args->get_KeyEventKind(&kind), "reading a key event");
+            check(args->get_VirtualKey(&key), "reading a key");
+            if ((kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) && control && control->handleKey(key))
+                check(args->put_Handled(TRUE), "handling a shortcut");
+        } catch (...) {
+            fail();
+        }
+    }
+
     void registerLifecycleHandlers() {
         auto                   weak = weak_from_this();
         EventRegistrationToken token{};
+        check(
+            controller->add_AcceleratorKeyPressed(
+                Microsoft::WRL::Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>([weak](ICoreWebView2Controller*,
+                                                                                                ICoreWebView2AcceleratorKeyPressedEventArgs* args) -> HRESULT {
+                    if (const auto self = weak.lock())
+                        self->acceleratorKeyPressed(args);
+                    return S_OK;
+                }).Get(),
+                &token),
+            "registering the shortcut handler");
         check(
             view->add_ProcessFailed(
                 Microsoft::WRL::Callback<ICoreWebView2ProcessFailedEventHandler>([weak](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
@@ -1208,11 +1271,13 @@ inline void open(std::string_view                     address,
     session->viewLaunch         = options.launch;
     session->url                = utf16(frontend::detail::applicationUrl(address, port, file, options.launch.origin));
     session->answerScriptDialog = options.answerScriptDialog;
+    session->answerContextMenu  = options.answerContextMenu;
     if (prepare)
         prepare(*session);
     const auto profile = options.userDataFolder.empty() ? userDataFolder() : std::filesystem::absolute(options.userDataFolder);
     std::filesystem::create_directories(profile);
     session->createWindow(options.visible, options.window);
+    PublishedWindowControl publishedControl(windowControlHostOf<WebView2Frontend>(), *session->control);
     session->start(profile);
     // The wake posts to the window, which the pump of run() dispatches. A post that fails (a full message queue) throws:
     // the host then fails the operations that relied on that notification instead of leaving them waiting. The session

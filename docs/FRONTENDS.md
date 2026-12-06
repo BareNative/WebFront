@@ -66,10 +66,11 @@ on a command line or in a URL.
 
 ## Window title and size
 
-`maximized`, `fullscreen`, `frameless`, `minimumWidth` and `minimumHeight` set the initial state, decoration and
-smallest size of the window. **Only WebKitGTK and CEF apply them**; WebView2 and WKWebView ignore them, and a window
-manager or compositor may not honour them. A frameless window has no close button: the page offers one. Persisted
-geometry, menus and tray icons are not provided; use the [native window](#native-window).
+`maximized`, `fullscreen`, `frameless`, `alwaysOnTop`, `minimumWidth` and `minimumHeight` set the initial state,
+decoration and smallest size of the window. Every embedded frontend applies them; a window manager or compositor may not
+honour them, and always-on-top is not available under Wayland. A frameless window has no close button: the page offers
+one (under WKWebView the title bar becomes transparent and its buttons are hidden). The system browser ignores all of
+this.
 
 `WebFrontConfig::window` (`webfront::WindowOptions`: `title`, `width`, `height`) sets the initial window of the
 embedded frontends (WebKitGTK, CEF, WebView2, WKWebView); the system browser ignores it. An empty title selects the
@@ -80,6 +81,55 @@ them in `WebView2Options::window` and `WKWebViewOptions::window`. The title is f
 frontend shows its window when the first document has loaded or after one second (CEF and WKWebView at the document's load, WebKitGTK
 and WebView2 at their first frame), so that the window does not appear blank; CEF applies the colour to the browser
 and to its window, as an opaque colour whatever non-zero alpha is given (CEF accepts only 0x00 or 0xFF; `#rrggbb00` leaves its default), and `media` concerns WebKitGTK only.
+
+## Window control, persistence and menus
+
+`WindowOptions::rememberAs` names the window: when it closes, an embedded frontend writes its position, size, maximized
+and full screen state to `<name>.window.json`, and the next window of that name opens there. The folder is
+`$XDG_STATE_HOME/webfront` (or `~/.local/state/webfront`), `~/Library/Application Support/webfront` or
+`%LOCALAPPDATA%\webfront`; `stateDirectory` replaces it. A position on a screen that is gone is not applied. Only the
+application's first window is remembered.
+
+`app.windowControl()` gives C++ the window of the embedded view, on its [interface thread](#interface-thread-executor):
+`placement`, `move`, `resize`, `setMaximized`, `setFullscreen`, `minimize`, `setAlwaysOnTop`, `setMinimumSize`, the
+application menu (`setMenu`, with shortcuts such as `CmdOrCtrl+S`), a context menu (`showContextMenu`), a notification
+icon (`setTray`) and `features()`, which tells beforehand what answers `unsupported`. Secondary windows are not
+controlled.
+
+The page reaches the same operations when the application constructs the optional service before `show()`:
+
+```cpp
+#include <webfront/services/window/WindowService.hpp>
+
+webfront::services::Window<decltype(app)> windowService(app);
+```
+
+The page side is `windowService()` of `@webfront/services`. Only the connection of the embedded view is served: any other
+one is rejected with `window.notEmbedded` ([ADR-020](adr/ADR-020-services-systeme.md)). Every script the view admits can
+use the service.
+
+| | WebKitGTK | WKWebView | WebView2 | CEF |
+|---|---|---|---|---|
+| position, always on top | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |
+| size, maximize, full screen, minimize, minimum size | yes | yes | yes | yes |
+| application menu and shortcuts | menu bar in the window | the macOS menu bar | menu bar; shortcuts while the page has the keyboard | `unsupported` |
+| context menu | yes | yes | yes | yes |
+| notification icon | `unsupported` (GTK 4 has none) | status item | notification area | `unsupported` |
+| `activate("context", id)` (automation) | yes | `unsupported` | `unsupported` | yes |
+
+Under Wayland the system neither tells nor accepts where a window is: a placement has no position, and a remembered
+window reopens with its size and state only (tested with a headless weston where it is installed,
+`WebKitGTKWayland-*`). Nor does Wayland
+tell a window that it is minimized: WebKitGTK reports `minimized` under X11 only. Positions and sizes are in the units of the toolkit (pixels of the outer window on Windows,
+points of the frame on macOS) and are meant to be given back on the same machine.
+
+On Linux, maximizing, full screen and minimizing depend on a window manager; the automated tests, which run without one,
+do not verify their effect.
+
+GTK 4 reports no window move, so WebKitGTK samples the position every 100 ms to know where a window was before the window
+manager maximized or full-screened it; a sample counts once the next one agrees. A window moved and then maximized within
+about 200 ms of that move therefore reopens at its previous normal position, never at a wrong one. CEF reports the
+position as unsupported in a Wayland session (`XDG_SESSION_TYPE=wayland`), even though an X server may be reachable.
 
 ## Content policy
 
