@@ -76,7 +76,7 @@ describe('Native PTY page adapter', () => {
                 return async (_generation, offset) => offset === 0 ? [1, btoa('ready\r\n$ '), false, false, 0] : new Promise(() => {});
             },
         };
-        const session = await mount(element, {terminal, fit: {fit() {}}, webFront: bridge, onExit() {}, onError() {}});
+        const session = await mount(element, {terminal, fit: {activate() {}, dispose() {}, fit() {}}, webFront: bridge, onExit() {}, onError() {}});
         try {
             terminal.textarea?.setAttribute('aria-label', 'Terminal input. Shift+Tab leaves the terminal.');
             await new Promise(resolve => terminal.write('', resolve));

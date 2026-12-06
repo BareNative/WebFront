@@ -255,6 +255,9 @@ describe('Optional wf React adapter', () => {
             page.finishStart();
             await until(() => doc.querySelector('canvas').getAttribute('aria-disabled') === 'false'
                 && doc.querySelector('[data-testid="cpp-panel"] button'));
+            // The test page has neither the language nor the title of the page wf builds (embed.mjs): only the example is judged.
+            doc.documentElement.lang = 'en';
+            doc.title = 'Life React';
             expect(await violationsOf(doc)).toEqual([]);
         } finally { frame.remove(); }
     });

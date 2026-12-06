@@ -4,8 +4,8 @@
 //
 // WebFront — tests/web
 // Role: Reads, through UI Automation, the accessible tree that a window of this process exposes (WebView2 lifecycle case).
-// Thread: any thread but the window's (it joins its own COM apartment) | Alloc: unrestricted
-// LLM: test-only Windows probe; it measures what the engine exposes, it is not part of the library
+// Thread: worker-safe | Alloc: unrestricted
+// LLM: test-only Windows probe, called from a thread other than the window's (it joins its own COM apartment)
 
 #pragma once
 
