@@ -26,7 +26,7 @@
   "js/developer/environment/terminal.mjs": "26bcc86f2e34a181f3d9e57b8a94a972aeb06cb636e14c7d5a935231c3c64f48",
   "js/developer/environment/workspace.mjs": "3d11d99228593b2b3af95e3537a3e62b9569e5bfac2387403bd51ed621be8f38",
   "js/developer/environment/menu.mjs": "a1703bf927058f8641b82c469335fd430a723880a336e16dfbd3a8296287b7fa",
-  "js/developer/environment/inspector-host.mjs": "c5c3506e141bea70c7d4230eaf8e014651fa9d4e81713a0dab7234c5ccd2534e",
+  "js/developer/environment/inspector-host.mjs": "26918e6f09c1e35338d90a2116ecae5adcc612d756c419ab049fa8083191790f",
   "js/developer/environment/inspector.mjs": "eaacc50bffa03a955324a9a3634a1d92afd1c7962bae88cb982b15cf047cb2b3",
   "js/developer/environment/inspector-packages.mjs": "04e628cd9260c87867d48b1632b9396d3614b37c142d1abe4706253e50517a6a",
   "js/developer/environment/inspector-registry.mjs": "1f3412a6d3a94d2f271e8caf1555bc4f2c7eebfd9d582bb8fd5ea7bbd28f69c9",

@@ -39,6 +39,7 @@ async function main() {
             <canvas ref={canvas} width={384} height={384} role="application" tabIndex={0} aria-disabled={!started}
                 aria-label="Game of Life board. Click a cell, or choose it with the arrow keys and toggle it with Space or Enter."
                 onKeyDown={event => {
+                    if (event.ctrlKey || event.altKey || event.metaKey) return;
                     const steps: Record<string, number[]> = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
                     if (Object.hasOwn(steps, event.key)) {
                         const [dx, dy] = steps[event.key];
