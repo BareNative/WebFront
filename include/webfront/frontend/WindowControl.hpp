@@ -444,10 +444,12 @@ public:
     auto directory = options.stateDirectory;
     if (directory.empty()) {
 #if defined(_WIN32)
-        wchar_t    buffer[32768];
-        const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, static_cast<DWORD>(std::size(buffer)));
-        if (length > 0 && length < std::size(buffer))
+        std::wstring buffer(32768, L'\0');  // the longest value Windows keeps; too large for the stack
+        const auto   length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (length > 0 && length < buffer.size()) {
+            buffer.resize(length);
             directory = std::filesystem::path(buffer) / "webfront";
+        }
 #elif defined(__APPLE__)
         if (const auto* home = std::getenv("HOME"); home && *home)
             directory = std::filesystem::path(home) / "Library" / "Application Support" / "webfront";

@@ -1283,6 +1283,15 @@ std::string windowReport(webfront::WebFrontConfig config, std::string_view page)
     return report;
 }
 
+// A variable that only the Linux cases set (MSVC refuses getenv, and none of them runs there).
+std::string linuxTestVariable([[maybe_unused]] const char* name) {
+#if defined(__linux__)
+    if (const auto* value = std::getenv(name))
+        return value;
+#endif
+    return {};
+}
+
 // The page of the view drives geometry, state, menus and the tray, and what the toolkit cannot do is `unsupported`; a
 // connection that is not the view changes nothing (ADR-020).
 int checkWindowServices() {
@@ -1291,7 +1300,7 @@ int checkWindowServices() {
     if (!report.starts_with("ok:"))
         throw std::runtime_error("The window services scenario failed: " + report);
     // Wayland neither tells nor accepts where a window is: the page is told so (it then checked the `unsupported` errors).
-    if (std::getenv("WEBFRONT_TEST_WAYLAND") && (report.contains("position") || report.contains("alwaysOnTop")))
+    if (!linuxTestVariable("WEBFRONT_TEST_WAYLAND").empty() && (report.contains("position") || report.contains("alwaysOnTop")))
         throw std::runtime_error("A position or an always-on-top is announced under Wayland: " + report);
     return 0;
 }
@@ -1310,7 +1319,7 @@ std::string firstPlacement(const std::filesystem::path& directory) {
     std::cout << "window-persistence: saved " << first << std::endl;
     if (!first.ends_with(" 700x500"))
         throw std::runtime_error("The window could not be resized: " + first);
-    if (std::getenv("WEBFRONT_TEST_WAYLAND") && !first.starts_with("unknown "))
+    if (!linuxTestVariable("WEBFRONT_TEST_WAYLAND").empty() && !first.starts_with("unknown "))
         throw std::runtime_error("A position is told under Wayland: " + first);
     const auto saved = webfront::frontend::loadPlacement(persistenceConfig(directory).window);
     if (!saved || saved->width != 700 || saved->height != 500)
@@ -1319,8 +1328,8 @@ std::string firstPlacement(const std::filesystem::path& directory) {
 }
 
 int saveFirstPlacement() {
-    const auto* directory = std::getenv("WEBFRONT_TEST_WINDOW_STATE");
-    if (!directory)
+    const auto directory = linuxTestVariable("WEBFRONT_TEST_WINDOW_STATE");
+    if (directory.empty())
         throw std::runtime_error("window-persistence-first is run by window-persistence");
     const auto first = firstPlacement(directory);
     std::ofstream(std::filesystem::path(directory) / "first.txt") << first;
