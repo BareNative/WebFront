@@ -28,7 +28,8 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
     const list = entries => bridge.list ? bridge.list(entries) : entries;
     const handlers = {application: null, tray: null};
     const pending = new Map();
-    let request = 0;
+    // Numbered across the instances of a page: a late answer for a disposed one must not settle a call of the next.
+    const nextRequest = () => (target.webfrontWindowRequests = ((target.webfrontWindowRequests ?? 0) % 0x7fffffff) + 1);
     const receive = (source, id, number) => {
         if (source === 'context') {
             const settle = pending.get(number);
@@ -71,7 +72,7 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
         removeTray: () => install('tray', null, () => call('removeTray')),
         /** Resolves with the id of the chosen item, or null when the menu was dismissed. */
         contextMenu(items, x, y) {
-            const number = ++request;
+            const number = nextRequest();
             return new Promise((resolve, reject) => {
                 pending.set(number, resolve);
                 Promise.resolve()

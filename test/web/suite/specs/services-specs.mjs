@@ -55,6 +55,23 @@ describe('Optional @webfront/services package', () => {
         outsider.dispose();
     });
 
+    it('does not give a later instance the late answer of a disposed one', async () => {
+        const target = {}, bridge = fakeBridge();
+        const first = windowService({bridge, target});
+        first.contextMenu([{id: 'a', label: 'A'}], 0, 0);
+        await Promise.resolve();
+        first.dispose();
+        const second = windowService({bridge, target});
+        const chosen = second.contextMenu([{id: 'b', label: 'B'}], 0, 0);
+        await Promise.resolve();
+        const [older, newer] = bridge.calls.map(call => call.at(-1));
+        expect(newer).not.toBe(older);
+        target.webfrontWindowEvents('context', 'a', older);
+        target.webfrontWindowEvents('context', 'b', newer);
+        expect(await chosen).toBe('b');
+        second.dispose();
+    });
+
     it('describes the placement, without a position where there is none', async () => {
         const view = windowService({bridge: fakeBridge({placement: [false, 0, 0, 640, 480, false, true, false]}), target: {}});
         expect(await view.placement()).toEqual({width: 640, height: 480, maximized: false, fullscreen: true, minimized: false});
