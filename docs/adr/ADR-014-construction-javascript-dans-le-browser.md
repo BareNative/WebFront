@@ -9,6 +9,7 @@
 | 1.0 | 2026-10-24 | Acceptée | Ambroise Leclerc | Qualification multiplateforme du parcours développeur (#316) : la proposition est acceptée. | [#348](https://github.com/ambroise-leclerc/WebFront/pull/348) |
 | 1.1 | 2026-12-05 | Proposée | Ambroise Leclerc | `wf dev` remplace la feuille de style seule sans recharger la page (#763). | [e1bc438](https://github.com/ambroise-leclerc/WebFront/commit/e1bc4381) |
 | 1.2 | 2026-12-06 | Proposée | Ambroise Leclerc | Remplacement à chaud des modules en développement : graphe de modules, canal de mise à jour, React Fast Refresh, `import.meta.hot` et limites (#763). | Branche `763-hmr` |
+| 1.3 | 2026-12-06 | Proposée | Ambroise Leclerc | Un `import()` littéral est lié par le registre de l'aperçu à chaud comme un import statique ; seul un spécificateur calculé garde le bundle ordinaire (#763, environnement 1.3.3). | Branche `763-hot-dynamic-imports` |
 
 ## Statut et date
 
