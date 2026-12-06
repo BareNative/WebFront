@@ -54,9 +54,13 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
             refresh?.register(type, `${id} ${name}`);
         };
         const signature = refresh ? refresh.createSignatureFunctionForTransform : () => type => type;
-        // import() of a module of the build: its namespace, as the bundle gives it (a CommonJS value becomes its default).
-        const dynamicImport = specifier => Promise.resolve().then(() => {
-            const value = requireFrom(id, specifier);
+        // import() of a module of the build: its namespace, as the bundle gives it (a CommonJS value becomes its default). Any
+        // other specifier (computed, a URL known at run time) is the browser's, as in the bundle.
+        const dynamicImport = specifier => {
+            if (!Object.hasOwn(definitions.get(id).deps, specifier)) return import(specifier);
+            return Promise.resolve().then(() => namespaceOf(requireFrom(id, specifier)));
+        };
+        const namespaceOf = value => {
             const properties = value !== null && (typeof value === 'object' || typeof value === 'function');
             if (properties && value.__esModule) return value;
             // Live bindings, as esbuild's interop gives them: every own property, enumerable or not, read when it is read.
@@ -67,7 +71,7 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
                         Object.defineProperty(namespace, key, {enumerable: true, get: () => value[key]});
             Object.defineProperty(namespace, 'default', {enumerable: true, value});
             return Object.freeze(namespace);
-        });
+        };
         try {
             definition.factory.call(record.module.exports, record.module, record.module.exports,
                 specifier => requireFrom(id, specifier), hot, url, register, signature, dynamicImport);

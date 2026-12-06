@@ -2,7 +2,7 @@
 // real browser case, with Life React, is the `hot` part of test/web/developer-specs.mjs.
 import {createHotRuntime} from '../../../js/developer/environment/hot-runtime.mjs';
 import {planUpdate, updateScript} from '../../../js/developer/environment/development.mjs';
-import {wantsHot, hotBuilder, rewriteImports} from '../../../js/developer/environment/hot.mjs';
+import {wantsHot, hotBuilder} from '../../../js/developer/environment/hot.mjs';
 import {bundleContext} from '../../../js/developer/environment/bundler.mjs';
 import {packageRoot} from '../../../js/developer/environment/paths.mjs';
 import {esbuild} from '../support.mjs';
@@ -322,15 +322,6 @@ describe('The update channel of wf dev', () => {
         } finally { delete globalThis.hotLater; }
     }, 60000);
 
-    it('rewrites the import() expressions of the code only, not strings, templates, comments or regular expressions', () => {
-        const code = 'a = `import("./x")` + import("./x"); // import("./x")\nb = /import\\("\\.\\/x"\\)/; c = "import(\\"./x\\")";\n'
-            + 'd = `${import("./x")}`; e = import("./y");';
-        expect(rewriteImports(code, ['./x'])).toBe('a = `import("./x")` + __wfImport("./x"); // import("./x")\nb = /import\\("\\.\\/x"\\)/; c = "import(\\"./x\\")";\n'
-            + 'd = `${__wfImport("./x")}`; e = import("./y");');
-        // A division after an object is no regular expression.
-        expect(rewriteImports('r = {} / 2; s = import("./x");', ['./x'])).toBe('r = {} / 2; s = __wfImport("./x");');
-    });
-
     it('gives the namespace of a callable CommonJS module loaded by import() its properties', async () => {
         const runtime = createHotRuntime();
         const lib = Object.defineProperty(Object.assign(() => 'called', {helper: 'helper'}), 'hidden', {value: 'hidden', enumerable: false});
@@ -346,14 +337,21 @@ describe('The update channel of wf dev', () => {
         expect(namespace.default()).toBe('called');
     });
     it('leaves an import of a computed specifier to the browser, as the bundle does', async () => {
-        const {result} = await preview({
-            'main.ts': "(import.meta as any).hot?.accept();\nconst name = '/elsewhere.js';\nvoid import(name).catch(() => {});\n"
-                + "void import('./later');\n",
+        // Strings that look like an import() are code of no one: only the import() expressions go through the registry.
+        const {result, runtime} = await preview({
+            'main.ts': "(import.meta as any).hot?.accept();\nconst name = '/absent-hot-module.js';\n"
+                + "(globalThis as any).hotComputed = import(name).then(() => 'loaded', error => String(error));\n"
+                + "(globalThis as any).hotText = `import('./later')` + ' / ' + {} / 2;\n"
+                + "(globalThis as any).hotLiteral = import('./later').then(later => later.word);\n",
             'later.ts': "export const word = 'later';\n",
         });
-        expect(result.reason).toBeUndefined();
-        const main = result.hot.modules['project:main.ts'];
-        expect(main).toContain('import(name)');
-        expect(main).toContain('__wfImport("./later")');
+        try {
+            expect(result.reason).toBeUndefined();
+            expect(runtime).toBeDefined();
+            // The browser was asked, and could not find the module: the registry would have refused it as unknown.
+            expect(await globalThis.hotComputed).not.toContain('hot preview');
+            expect(await globalThis.hotLiteral).toBe('later');
+            expect(globalThis.hotText).toBe("import('./later') / NaN");
+        } finally { delete globalThis.hotComputed; delete globalThis.hotLiteral; delete globalThis.hotText; }
     }, 60000);
 });
