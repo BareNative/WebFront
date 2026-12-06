@@ -169,9 +169,13 @@ public:
             const auto code = sym ? x.keysymToKeycode(shared->display, sym) : 0;
             if (!code)
                 return std::unexpected(WindowFailure::invalid);
-            // A character typed with Shift in this layout (plus on a US keyboard) is grabbed with Shift, as it is typed.
-            const bool shifted = x.keycodeToKeysym(shared->display, code, 0, 0) != sym && x.keycodeToKeysym(shared->display, code, 0, 1) == sym;
-            next.push_back({code, modifierMask(shortcut) | (shifted ? 1u : 0u)});
+            // The level of the first group that types the character, and the modifiers it takes: Shift (level 2, plus on a US
+            // keyboard), AltGr (level 3, Mod5) or both; the character is grabbed as it is typed.
+            unsigned level = 0;
+            while (level < 4 && x.keycodeToKeysym(shared->display, code, 0, static_cast<int>(level)) != sym)
+                ++level;
+            static constexpr unsigned levels[] = {0u, 1u /*Shift*/, 128u /*Mod5, AltGr*/, 129u};
+            next.push_back({code, modifierMask(shortcut) | (level < 4 ? levels[level] : 0u)});
         }
         // Two shortcuts on one key would both run on each press: refused, as RegisterHotKey and Carbon refuse them.
         for (std::size_t index = 0; index < next.size(); ++index)
@@ -234,7 +238,9 @@ private:
     bool start() {
         if (shared->display)
             return true;
-        auto& x         = Xlib::instance();
+        auto& x = Xlib::instance();
+        // Only this object uses this connection, under its mutex, whichever of its threads calls: Xlib needs no XInitThreads
+        // for that, which a library could not call before the toolkit's first Xlib call anyway.
         shared->display = x.openDisplay(nullptr);
         if (!shared->display || pipe2(wake, O_CLOEXEC | O_NONBLOCK) != 0) {
             if (shared->display)
@@ -319,7 +325,7 @@ private:
                     x.nextEvent(state->display, &event);
                     if (event.type != 2 /*KeyPress*/)
                         continue;
-                    const auto modifiers = event.key.state & (1u | 4u | 8u | 64u);
+                    const auto modifiers = event.key.state & (1u | 4u | 8u | 64u | 128u);
                     for (std::size_t index = 0; index < state->grabs.size(); ++index)
                         if (static_cast<unsigned>(state->grabs[index].code) == event.key.keycode && state->grabs[index].modifiers == modifiers)
                             pressed.push_back(index);

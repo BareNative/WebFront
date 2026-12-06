@@ -154,25 +154,32 @@ struct Carbon {
     [[nodiscard]] bool loaded() const {
         return applicationTarget && installHandler && removeHandler && registerHotKey && unregisterHotKey && parameter;
     }
-    /// The virtual key that types `character` without modifiers in the current layout, or -1.
-    [[nodiscard]] int keyTyping(char character) const {
+    /// A key and the modifiers (Carbon's shiftKey, optionKey) that type a character in the current layout.
+    struct Typing {
+        int           key       = -1;
+        std::uint32_t modifiers = 0;
+    };
+    /// How character is typed in the current layout: without modifiers if it can be, else with Shift, Option or both; a key
+    /// of -1 when it cannot be typed.
+    [[nodiscard]] Typing keyTyping(char character) const {
         if (!currentLayout || !sourceProperty || !layoutDataKey || !*layoutDataKey || !dataBytes || !release || !keyboardType || !translate)
-            return -1;
+            return {};
         const auto source = currentLayout();
         if (!source)
-            return -1;
-        int        found = -1;
-        const auto data  = sourceProperty(source, *layoutDataKey);
+            return {};
+        Typing     found;
+        const auto data = sourceProperty(source, *layoutDataKey);
         if (const auto* layout = data ? dataBytes(data) : nullptr) {
-            for (std::uint16_t key = 0; key < 128 && found < 0; ++key) {
-                std::uint32_t dead   = 0;
-                unsigned long length = 0;
-                std::uint16_t typed[4]{};
-                // kUCKeyActionDisplay, no modifiers, kUCKeyTranslateNoDeadKeysMask
-                if (translate(layout, key, 3, 0, keyboardType(), 1, &dead, 4, &length, typed) == 0 && length == 1 && typed[0] < 128
-                    && std::tolower(typed[0]) == static_cast<unsigned char>(character))
-                    found = key;
-            }
+            for (const std::uint32_t modifiers : {0u, 0x200u /*shiftKey*/, 0x800u /*optionKey*/, 0xA00u})
+                for (std::uint16_t key = 0; key < 128 && found.key < 0; ++key) {
+                    std::uint32_t dead   = 0;
+                    unsigned long length = 0;
+                    std::uint16_t typed[4]{};
+                    // kUCKeyActionDisplay, the modifiers as UCKeyTranslate takes them, kUCKeyTranslateNoDeadKeysMask
+                    if (translate(layout, key, 3, (modifiers >> 8) & 0xFF, keyboardType(), 1, &dead, 4, &length, typed) == 0 && length == 1 && typed[0] < 128
+                        && (modifiers == 0 ? std::tolower(typed[0]) : typed[0]) == static_cast<unsigned char>(character))
+                        found = {key, modifiers};
+                }
         }
         release(source);
         return found;
@@ -183,11 +190,12 @@ struct Carbon {
     }
 };
 
-/// The virtual key code of a key of parseShortcut(), or -1: the key that types it in the current layout, else its place on a
-/// US keyboard (and always for the keys that type no character).
-inline int virtualKeyCode(const std::string& key) {
-    if (key.size() == 1)
-        if (const auto typed = Carbon::instance().keyTyping(key[0]); typed >= 0)
+/// The virtual key code of a key of parseShortcut() and the modifiers its character needs, a code of -1 when there is none:
+/// the key that types it in the current layout, else its place on a US keyboard (and always for the keys that type no
+/// character).
+inline Carbon::Typing virtualKeyCode(const std::string& key) {
+    if (key.size() == 1 || key == "plus")
+        if (const auto typed = Carbon::instance().keyTyping(key == "plus" ? '+' : key[0]); typed.key >= 0)
             return typed;
     static constexpr std::pair<std::string_view, int> codes[] = {
         {     "a", 0x00},
@@ -262,8 +270,8 @@ inline int virtualKeyCode(const std::string& key) {
     };
     for (const auto& [name, code] : codes)
         if (key == name)
-            return code;
-    return -1;
+            return {code, key == "plus" ? 0x200u : 0u};
+    return {};
 }
 
 class CocoaWindowControl : public WindowControl {
@@ -442,9 +450,10 @@ class CocoaWindowControl : public WindowControl {
             return std::unexpected(WindowFailure::failed);
         for (std::size_t index = 0; index < shortcuts.size(); ++index) {
             const auto shortcut  = parseShortcut(shortcuts[index].shortcut);
-            const auto code      = shortcut ? virtualKeyCode(shortcut->key) : -1;
+            const auto typing    = shortcut ? virtualKeyCode(shortcut->key) : Carbon::Typing{};
+            const auto code      = typing.key;
             const auto modifiers = (shortcut && shortcut->meta ? 0x100u : 0u) | (shortcut && shortcut->shift ? 0x200u : 0u)
-                                   | (shortcut && shortcut->alt ? 0x800u : 0u) | (shortcut && shortcut->control ? 0x1000u : 0u);
+                                   | (shortcut && shortcut->alt ? 0x800u : 0u) | (shortcut && shortcut->control ? 0x1000u : 0u) | typing.modifiers;
             void*      key       = nullptr;
             if (code < 0
                 || carbon.registerHotKey(static_cast<std::uint32_t>(code), modifiers, {hotKeySignature, nextHotKeyId}, carbon.applicationTarget(), 0, &key)
