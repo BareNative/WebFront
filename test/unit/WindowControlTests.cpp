@@ -150,6 +150,12 @@ const Scenario reachableOnSeveralMonitors{"a placement follows the monitors, not
                                               check(!reachable({.x = 100, .y = 100, .width = 400, .height = 300}, std::span<const ScreenArea>{}));
                                           }};
 
+const Scenario waylandSessions{"a Wayland session is recognized from its type", {"window-control"}, [] {
+                                   check(waylandSession("wayland"));
+                                   check(!waylandSession("x11"));
+                                   check(!waylandSession(""));
+                               }};
+
 const Scenario controlDefaults{"what a toolkit does not do is unsupported", {"window-control"}, [] {
                                    BareWindow window;
                                    check(window.move(1, 1).error() == WindowFailure::unsupported);

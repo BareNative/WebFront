@@ -126,6 +126,11 @@ points of the frame on macOS) and are meant to be given back on the same machine
 On Linux, maximizing, full screen and minimizing depend on a window manager; the automated tests, which run without one,
 do not verify their effect.
 
+GTK 4 reports no window move, so WebKitGTK samples the position every 100 ms to know where a window was before the window
+manager maximized or full-screened it; a sample counts once the next one agrees. A window moved and then maximized within
+about 200 ms of that move therefore reopens at its previous normal position, never at a wrong one. CEF reports the
+position as unsupported in a Wayland session (`XDG_SESSION_TYPE=wayland`), even though an X server may be reachable.
+
 ## Content policy
 
 The [shared content policy](CONTENT_POLICY.md) defines bridge-origin authorization, embedded navigation, popup handling, DevTools and context-menu settings, including defaults and opt-outs. The system browser cannot expose embedded navigation/UI hooks; its bridge is protected by the same server check.

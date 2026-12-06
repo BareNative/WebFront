@@ -426,7 +426,7 @@ public:
     void trackPosition(std::optional<std::pair<int, int>> known) {
         normalPosition = known;
         if (!tracker && x11())
-            tracker = a.timeoutAdd(0, 250, onSample, this, nullptr);
+            tracker = a.timeoutAdd(0, 100, onSample, this, nullptr);
     }
 
     /// For tests: the menu items the toolkit still holds a handler for, in the whole process.
