@@ -39,7 +39,7 @@
   "js/developer/environment/dependencies.mjs": "7f536e30584b10822dea6b5642fd584e5935c58f90a271ee70a03d3023e9dd34",
   "js/developer/environment/compiler.mjs": "697e1c9fbb97e27ea8eb1321918e55771abe807588ab5a24bbdc55d7fb645a26",
   "js/developer/environment/bundler.mjs": "694a0fd71f4457f9b9fe408f6a9cc02ad5a1f2f3273835beea95a568359dd7f7",
-  "js/developer/environment/hot.mjs": "c2bc88c5e5513151e29e2da22a110e21ba280dddc230e0ec52f0fd75f9609201",
+  "js/developer/environment/hot.mjs": "5eab5737c728ffc07537266be5cb3031fc92ab4cfcbf8e88958909e8d685249a",
   "js/developer/environment/hot-runtime.mjs": "cd196960642c9e8a57e239b4e1748441a6d80b164fc5bec2e30a30de13b8b5db",
   "js/developer/environment/hot-preamble.mjs": "29f7415fdfe3a6227f87738defec4d8d89a613043d47685d30874e1e90436aa3",
   "js/developer/environment/refresh.mjs": "7e4a25c0dd702ef23159e462d048805ac56daaba94a1a5abcf3828e1e1dbddaf",

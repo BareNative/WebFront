@@ -180,6 +180,38 @@ describe('The update channel of wf dev', () => {
         } finally { await context.dispose(); }
     }, 60000);
 
+    it('gives every import of a file that is not a script the value the ordinary bundle gives', async () => {
+        // A stylesheet, also one named as a CSS module, exports an empty object: there are no CSS Modules. Two files of the
+        // same name and content share one published asset.
+        const files = new Map(Object.entries({
+            'main.ts': "import first from './x/icon.bin'; import second from './y/icon.bin'; import bare from './x/bare';\n"
+                + "import styles from './a.module.css'; import * as sheet from './b.css';\n"
+                + "import data, {word} from './data.json'; import text from './note.txt';\n"
+                + "(globalThis as any).hotValues = JSON.stringify([first, second, bare, styles, sheet.default, data, word, text]);\n"
+                + "(import.meta as any).hot?.accept();\n",
+            'x/icon.bin': 'same', 'y/icon.bin': 'same', 'x/bare': 'bare', 'a.module.css': '.title { color: red; }',
+            'b.css': '.other { color: blue; }', 'data.json': '{"word": "json"}', 'note.txt': 'note',
+        }).map(([path, content]) => [path, encode(content)]));
+        const compiler = await esbuild();
+        const options = {entry: 'main.ts', lock: {format: 1, roots: {}, packages: {}}, readProject: async path => {
+            if (!files.has(path)) throw new Error('missing');
+            return files.get(path);
+        }};
+        const run = async hot => {
+            const context = await bundleContext(compiler, {...options, hot});
+            try {
+                const result = await context.rebuild();
+                expect(result.reason).toBeUndefined();
+                const code = new TextDecoder().decode(result.files.get('app.js'));
+                new Function('__webfront_hmr__', code)(hot && createHotRuntime());
+                return globalThis.hotValues;
+            } finally { delete globalThis.hotValues; await context.dispose(); }
+        };
+        const shipped = await run();
+        expect(shipped).toContain('./assets/icon-');
+        expect(await run(hotBuilder(compiler, {preamble: ''}))).toBe(shipped);
+    }, 60000);
+
     it('previews hot only with React or import.meta.hot, and says why it cannot', async () => {
         const inputs = {'project:main.ts': {imports: []}};
         const sources = text => new Map([['project:main.ts', encode(text)]]);
