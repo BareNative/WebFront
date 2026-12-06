@@ -11,6 +11,9 @@ function(run)
         message(FATAL_ERROR "${ARGN} failed (${result}):\n${output}")
     endif()
 endfunction()
+if(TEST_CXX_COMPILER MATCHES "cl(\\.exe)?$")
+    set(MSVC_COMPILER TRUE)
+endif()
 set(common -G "${TEST_GENERATOR}" "-DCMAKE_CXX_COMPILER=${TEST_CXX_COMPILER}" -DCMAKE_BUILD_TYPE=Release
     -DCMAKE_CXX_SCAN_FOR_MODULES=OFF)
 run("${CMAKE_COMMAND}" -S "${ROOT}" -B "${WORK}/webfront" ${common} -DCMAKE_INSTALL_INCLUDEDIR=headers/wf
@@ -104,9 +107,58 @@ if(COMPONENT)
         message(FATAL_ERROR "${COMPONENT} was set up ${count} times")
     endif()
 endif()
+if(NOT COMMAND webfront_bdd_discover_tests)
+    message(FATAL_ERROR "webfront_bdd_discover_tests() is missing")
+endif()
+if(STANDARD)
+    # The stand-in below gives the standard library senders after C++23 only.
+    get_target_property(links stdnet::stdnet INTERFACE_LINK_LIBRARIES)
+    if(STANDARD GREATER 23 AND "STDEXEC::stdexec" IN_LIST links)
+        message(FATAL_ERROR "The senders of C++${STANDARD} were not seen: stdexec is linked")
+    elseif(STANDARD EQUAL 23 AND NOT "STDEXEC::stdexec" IN_LIST links)
+        message(FATAL_ERROR "stdexec is missing in C++23")
+    endif()
+endif()
 add_executable(app "${CMAKE_CURRENT_BINARY_DIR}/main.cpp")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/main.cpp" "int main() {}\n")
 target_link_libraries(app PRIVATE WebFront::WebFront WebFront::Bdd)
 ]=] @ONLY)
 run("${CMAKE_COMMAND}" -S "${WORK}/consumer" -B "${WORK}/consumer-build" ${common} "-DCMAKE_PREFIX_PATH=${prefix}"
     "-DCOMPONENT=${component}" ${engine_args})
+
+# The probe of std::execution compiles in the consumer's mode, given by CMAKE_CXX_STANDARD or by a flag.
+set(stand_in "${WORK}/senders.hpp")
+file(WRITE "${stand_in}" "#include <version>\n#if defined(_MSVC_LANG)\n#if _MSVC_LANG > 202302L\n#define __cpp_lib_senders 202406L\n#endif\n#elif __cplusplus > 202302L\n#define __cpp_lib_senders 202406L\n#endif\n")
+if(MSVC_COMPILER)
+    set(include_flag "/FI")
+    set(latest "/std:c++latest")
+else()
+    set(include_flag "-include ")
+    set(latest "-std=c++26")
+endif()
+function(consume name)
+    run("${CMAKE_COMMAND}" -S "${WORK}/consumer" -B "${WORK}/${name}" ${common} ${ARGN})
+endfunction()
+if(NOT MSVC_COMPILER)
+    foreach(standard 23 26)
+        consume(standard-${standard} "-DCMAKE_PREFIX_PATH=${prefix}" -DCMAKE_CXX_STANDARD=${standard} -DSTANDARD=${standard}
+            "-DCMAKE_CXX_FLAGS=${include_flag}${stand_in}")
+    endforeach()
+    consume(standard-flag "-DCMAKE_PREFIX_PATH=${prefix}" -DSTANDARD=26 "-DCMAKE_CXX_FLAGS=${latest} ${include_flag}${stand_in}")
+endif()
+
+# The component WebFront alone is a complete package.
+run("${CMAKE_COMMAND}" --install "${WORK}/webfront" --prefix "${WORK}/only" --component WebFront --config Release)
+consume(only-component "-DCMAKE_PREFIX_PATH=${WORK}/only")
+
+# So is the installation of a project that embeds WebFront and asks for its install rules.
+file(CONFIGURE OUTPUT "${WORK}/parent/CMakeLists.txt" CONTENT [=[
+cmake_minimum_required(VERSION 3.31)
+project(Parent LANGUAGES CXX)
+add_subdirectory("@ROOT@" webfront)
+]=] @ONLY)
+run("${CMAKE_COMMAND}" -S "${WORK}/parent" -B "${WORK}/parent-build" ${common} -DWEBFRONT_INSTALL=ON
+    -DCMAKE_INSTALL_INCLUDEDIR=include "-DWEBFRONT_STDNET_SOURCE_DIR=${STDNET_SOURCE}"
+    "-DWEBFRONT_STDEXEC_SOURCE_DIR=${STDEXEC_SOURCE}" -DWEBFRONT_AUTODETECT_NATIVE=OFF -DENABLE_CACHE=OFF)
+run("${CMAKE_COMMAND}" --install "${WORK}/parent-build" --prefix "${WORK}/embedded" --config Release)
+consume(embedded "-DCMAKE_PREFIX_PATH=${WORK}/embedded")
