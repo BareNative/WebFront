@@ -164,9 +164,9 @@ public:
         auto&             x = Xlib::instance();
         std::lock_guard   lock(shared->mutex);
         for (const auto& shortcut : shortcuts) {
-            const auto name = keysymName(shortcut.key);
-            const auto sym  = name.empty() ? 0 : x.stringToKeysym(name.c_str());
-            const auto code = sym ? x.keysymToKeycode(shared->display, sym) : 0;
+            const auto          name = keysymName(shortcut.key);
+            const auto          sym  = name.empty() ? 0 : x.stringToKeysym(name.c_str());
+            const unsigned char code = sym ? x.keysymToKeycode(shared->display, sym) : static_cast<unsigned char>(0);
             if (!code)
                 return std::unexpected(WindowFailure::invalid);
             // The level of the first group that types the character, and the modifiers it takes: Shift (level 2, plus on a US
