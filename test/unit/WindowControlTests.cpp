@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-06
+//
+// WebFront — test/unit
+// Role: Shortcuts, menus, kept placements and the publication of a WindowControl, without a window.
+// Thread: single-thread | Alloc: unrestricted
+// LLM: the engines' behaviour is tested in test/web (window-services, window-persistence, window-menu)
+
+#include "TemporaryDirectory.hpp"
+#include <webfront/frontend/WindowControl.hpp>
+#include <webfront/services/window/WindowService.hpp>
+#include <webfront/testing/Bdd.hpp>
+
+#include <array>
+#include <filesystem>
+#include <string>
+
+using namespace webfront::bdd;
+using namespace webfront::frontend;
+using webfront::WindowOptions;
+
+namespace {
+struct BareWindow : WindowControl {
+    WindowFeatures features() override {
+        return {};
+    }
+    std::expected<WindowPlacement, WindowFailure> placement() override {
+        return WindowPlacement{.width = 10, .height = 10};
+    }
+};
+}  // namespace
+
+const Scenario shortcuts{"menu shortcuts", {"window-control"}, [] {
+                             require(parseShortcut("Ctrl+Shift+S") == Shortcut{.control = true, .shift = true, .key = "s"});
+                             require(parseShortcut("alt+F4") == Shortcut{.alt = true, .key = "f4"});
+                             require(parseShortcut("F5") == Shortcut{.key = "f5"});
+                             require(parseShortcut("Meta+Enter") == Shortcut{.meta = true, .key = "enter"});
+                             require(parseShortcut("CmdOrCtrl+Q").has_value());
+                             for (const auto* refused : {"", "s", "Shift+S", "Ctrl+", "Ctrl+F13", "Hyper+S", "Ctrl+Save", "Enter"})
+                                 check(!parseShortcut(refused));
+                         }};
+
+const Scenario menus{"menus every toolkit can build", {"window-control"}, [] {
+                         require(validMenu({
+                             {.label = "File", .items = {{.id = "save", .label = "Save", .shortcut = "Ctrl+S"}, {.separator = true}}}
+                         }));
+                         check(!validMenu({
+                             {.id = "a",     .label = "A"},
+                             {.id = "a", .label = "Twice"}
+                         }));
+                         check(!validMenu({{.label = "No id"}}));
+                         check(!validMenu({{.id = "a"}}));
+                         check(!validMenu({
+                             {.id = "a", .label = "A", .shortcut = "S"}
+                         }));
+                         webfront::Menu deep{
+                             {.id = "leaf", .label = "Leaf"}
+                         };
+                         for (int level = 0; level < 4; ++level)
+                             deep = {
+                                 {.label = "Level", .items = deep}
+                             };
+                         check(!validMenu(deep));
+                     }};
+
+const Scenario serviceMenus{"the flat menu of the window service", {"window-control"}, [] {
+                                using Service   = webfront::services::Window<webfront::WebFront>;
+                                const auto menu = Service::menuOf({
+                                    {0,     "", "File",       "", 0},
+                                    {1, "save", "Save", "Ctrl+S", 1},
+                                    {1, "wrap", "Wrap",       "", 6},
+                                    {0, "help", "Help",       "", 0}
+                                });
+                                requireEqual(menu.size(), 2u);
+                                requireEqual(menu[0].items.size(), 2u);
+                                check(!menu[0].items[0].enabled);
+                                check(menu[0].items[1].checkable && menu[0].items[1].checked);
+                                for (const auto& entries : {
+                                         Service::Entries{{1, "a", "A", "", 0}},
+                                         Service::Entries{{0, "a", "A", "", 0}, {2, "b", "B", "", 0}}
+                                }) {
+                                    bool refused = false;
+                                    try {
+                                        static_cast<void>(Service::menuOf(entries));
+                                    } catch (const webfront::BridgeError&) {
+                                        refused = true;
+                                    }
+                                    check(refused);
+                                }
+                            }};
+
+const Scenario keptPlacement{"the kept placement of a window", {"window-control"}, [] {
+                                 webfront::test::TemporaryDirectory directory;
+                                 WindowOptions                      options{.rememberAs = "main", .stateDirectory = directory.path()};
+                                 check(!loadPlacement(options));
+                                 savePlacement(options, {.x = -20, .y = 40, .width = 640, .height = 480});
+                                 const auto saved = loadPlacement(options);
+                                 require(saved.has_value());
+                                 check(*saved == WindowPlacement{.x = -20, .y = 40, .width = 640, .height = 480});
+
+                                 // A maximized window that tells no position keeps the former one.
+                                 savePlacement(options, {.width = 600, .height = 400, .maximized = true});
+                                 require(loadPlacement(options) == WindowPlacement{.x = -20, .y = 40, .width = 600, .height = 400, .maximized = true});
+                                 const auto restored = restoredOptions(options, loadPlacement(options));
+                                 check(restored.width == 600 && restored.height == 400 && restored.maximized);
+
+                                 for (const auto* name : {"", "../escape", ".hidden", "a/b"}) {
+                                     options.rememberAs = name;
+                                     check(!placementFile(options));
+                                 }
+                                 for (const auto* text : {"", "{}", "[1]", "{\"width\":-1,\"height\":5}", "{\"width\":10,"})
+                                     check(!decodePlacement(text));
+                             }};
+
+const Scenario reachablePlacement{"a placement on a screen that is gone is not applied", {"window-control"}, [] {
+                                      const std::array screens{
+                                          ScreenArea{0, 0, 1920, 1080}
+                                      };
+                                      check(reachable({.x = 100, .y = 100, .width = 800, .height = 600}, screens));
+                                      check(!reachable({.x = 2500, .y = 100, .width = 800, .height = 600}, screens));
+                                      check(!reachable({.x = 100, .y = -400, .width = 800, .height = 600}, screens));
+                                      check(!reachable({.width = 800, .height = 600}, screens));
+                                  }};
+
+const Scenario controlDefaults{"what a toolkit does not do is unsupported", {"window-control"}, [] {
+                                   BareWindow window;
+                                   check(window.move(1, 1).error() == WindowFailure::unsupported);
+                                   check(window.setMenu({}, {}).error() == WindowFailure::unsupported);
+                                   check(window
+                                             .showContextMenu(
+                                                 {
+                                                     {.id = "a", .label = "A"}
+                                   },
+                                                 0,
+                                                 0,
+                                                 [](auto) { })
+                                             .error()
+                                         == WindowFailure::unsupported);
+                                   check(window.showContextMenu({}, 0, 0, [](auto) { }).error() == WindowFailure::invalid);
+                                   std::string chosen;
+                                   window.answerContextMenu = [](const webfront::Menu& menu) {
+                                       return std::optional<std::string>{menu.back().id};
+                                   };
+                                   require(window
+                                               .showContextMenu(
+                                                   {
+                                                       {.id = "a", .label = "A"}
+                                   },
+                                                   0,
+                                                   0,
+                                                   [&](auto id) {
+                                                       chosen = id.value_or("");
+                                                   })
+                                               .has_value());
+                                   checkEqual(chosen, std::string("a"));
+                                   check(WindowControlRef{}.get().error() == WindowFailure::unsupported);
+                               }};
