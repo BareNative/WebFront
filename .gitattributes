@@ -73,3 +73,6 @@ js/developer/webfront-packages.lock.json    text eol=lf
 
 # The starters of the environment are hashed inputs and starter archives too.
 js/developer/starters/**                    text eol=lf
+
+# The store package's sources are hashed inputs too: the environment build copies them into the store starter.
+js/store/*                                  text eol=lf
