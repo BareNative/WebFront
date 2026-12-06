@@ -235,7 +235,10 @@ public:
         panel->Layout();
     }
     ~CefApplicationMenu() {
+        // The models hold the delegate that holds them: the cycle is broken here.
         shared->chosen = {};
+        shared->models.clear();
+        shared->direct.clear();
         panel->RemoveAllChildViews();
         panel->Layout();
     }

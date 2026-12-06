@@ -73,6 +73,9 @@ struct Gio {
     Variant (*variantInt)(std::int32_t)                   = symbol<decltype(variantInt)>("g_variant_new_int32");
     Variant (*variantVariant)(Variant)                    = symbol<decltype(variantVariant)>("g_variant_new_variant");
     void (*variantGet)(Variant, const char*, ...)         = symbol<decltype(variantGet)>("g_variant_get");
+    unsigned long (*childCount)(Variant)                  = symbol<decltype(childCount)>("g_variant_n_children");
+    Variant (*childValue)(Variant, unsigned long)         = symbol<decltype(childValue)>("g_variant_get_child_value");
+    std::int32_t (*int32Of)(Variant)                      = symbol<decltype(int32Of)>("g_variant_get_int32");
     void (*variantUnref)(Variant)                         = symbol<decltype(variantUnref)>("g_variant_unref");
     Object (*builderNew)(const char*)                     = symbol<decltype(builderNew)>("g_variant_builder_new");
     void (*builderAddValue)(Object, Variant)              = symbol<decltype(builderAddValue)>("g_variant_builder_add_value");
@@ -84,7 +87,7 @@ struct Gio {
     [[nodiscard]] bool loaded() const {
         return busAddress && connectAddress && closeSync && objectUnref && free && nodeInfo && lookupInterface && registerObject && unregisterObject && callSync
                && emitSignal && returnValue && returnError && variant && variantString && variantBoolean && variantInt && variantVariant && variantGet
-               && variantUnref && builderNew && builderAddValue && builderEnd && builderUnref && uniqueName && errorFree;
+               && variantUnref && builderNew && builderAddValue && builderEnd && builderUnref && uniqueName && errorFree && childCount && childValue && int32Of;
     }
     static Gio& instance() {
         static Gio api;
@@ -382,7 +385,23 @@ private:
         } else if (name == "AboutToShow") {
             g.returnValue(invocation, g.variant("(b)", 0));
         } else if (name == "GetGroupProperties") {
-            g.returnValue(invocation, g.variant("(a(ia{sv}))", nullptr));
+            // The properties of each item asked for that exists; 0 is the root.
+            Gio::Variant ids = nullptr;
+            g.variantGet(parameters, "(@ai@as)", &ids, nullptr);
+            const auto answer = g.builderNew("a(ia{sv})");
+            for (unsigned long index = 0, count = ids ? g.childCount(ids) : 0; index < count; ++index) {
+                const auto child = g.childValue(ids, index);
+                const auto id    = g.int32Of(child);
+                g.variantUnref(child);
+                const auto found = id == 0 ? Located{} : self.locate(id);
+                if (id == 0 || found.item)
+                    g.builderAddValue(answer, g.variant("(i@a{sv})", id, properties(found.item)));
+            }
+            if (ids)
+                g.variantUnref(ids);
+            const auto list = g.builderEnd(answer);
+            g.builderUnref(answer);
+            g.returnValue(invocation, g.variant("(@a(ia{sv}))", list));
         } else
             g.returnError(invocation, "org.freedesktop.DBus.Error.UnknownMethod", "Unknown method");
     }
