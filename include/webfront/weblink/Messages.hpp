@@ -402,21 +402,20 @@ template <typename T>
 consteval CodedType numericArrayCode() {
     using Element = std::remove_cv_t<T>;
     static_assert(is_numeric_array_element_v<Element>, "Unsupported WebFront numeric array element type");
-    if (std::is_same_v<Element, float>)
+    // Chosen at compile time: MSVC /analyze reports a switch on sizeof as a comparison of constants (C6326).
+    [[maybe_unused]] constexpr bool isSigned = std::is_signed_v<Element>;
+    if constexpr (std::is_same_v<Element, float>)
         return CodedType::arrayFloat;
-    if (std::is_same_v<Element, double>)
+    else if constexpr (std::is_same_v<Element, double>)
         return CodedType::arrayDouble;
-    const bool isSigned = std::is_signed_v<Element>;
-    switch (sizeof(Element)) {
-        case 1:
-            return isSigned ? CodedType::array8 : CodedType::arrayU8;
-        case 2:
-            return isSigned ? CodedType::array16 : CodedType::arrayU16;
-        case 4:
-            return isSigned ? CodedType::array32 : CodedType::arrayU32;
-        default:
-            return isSigned ? CodedType::array64 : CodedType::arrayU64;
-    }
+    else if constexpr (sizeof(Element) == 1)
+        return isSigned ? CodedType::array8 : CodedType::arrayU8;
+    else if constexpr (sizeof(Element) == 2)
+        return isSigned ? CodedType::array16 : CodedType::arrayU16;
+    else if constexpr (sizeof(Element) == 4)
+        return isSigned ? CodedType::array32 : CodedType::arrayU32;
+    else
+        return isSigned ? CodedType::array64 : CodedType::arrayU64;
 }
 
 template <typename T>

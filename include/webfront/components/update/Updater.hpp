@@ -158,6 +158,7 @@ public:
         if (std::filesystem::exists(target, error))
             renameFile(target, failedPath());
         renameFile(backupPath(), target);
+        removeFile(failedPath());  // refused while it runs: confirm(), recover() or the next apply() removes it
 #else
         renameFile(backupPath(), target);
         syncDirectory();
