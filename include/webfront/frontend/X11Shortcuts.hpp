@@ -4,8 +4,8 @@
 //
 // WebFront — frontend
 // Role: Global shortcuts under X11 (WebKitGTK, CEF): keys grabbed on the root window through a connection of their own.
-// Thread: ui-loop for set(); an internal thread reads the connection | Alloc: unrestricted
-// LLM: Linux only, libX11 loaded at run time; Wayland has no global grab, so available() is false there
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: Linux only, libX11 loaded at run time; set() on the interface thread, an internal thread reads the connection; no grab under Wayland
 
 #pragma once
 
