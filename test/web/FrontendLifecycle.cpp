@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <iostream>
 #include <list>
@@ -1293,10 +1294,38 @@ int checkWindowServices() {
 }
 
 // An application reopens its window at the position and size of its previous session; where the system does not tell the
-// position (Wayland), the size only.
+// position (Wayland), the size only. CEF cannot be initialized twice in a process: there, the first session is that of
+// another one (`window-persistence-first`).
+webfront::WebFrontConfig persistenceConfig(const std::filesystem::path& directory) {
+    webfront::WebFrontConfig config{.documentRoot = std::filesystem::current_path()};
+    config.window = {.width = 800, .height = 600, .rememberAs = "lifecycle", .stateDirectory = directory};
+    return config;
+}
+
+std::string firstPlacement(const std::filesystem::path& directory) {
+    const auto first = windowReport(persistenceConfig(directory), "window-persistence.html?save");
+    std::cout << "window-persistence: saved " << first << std::endl;
+    if (!first.ends_with(" 700x500"))
+        throw std::runtime_error("The window could not be resized: " + first);
+    const auto saved = webfront::frontend::loadPlacement(persistenceConfig(directory).window);
+    if (!saved || saved->width != 700 || saved->height != 500)
+        throw std::runtime_error("The placement of the first session was not saved");
+    return first;
+}
+
+int saveFirstPlacement() {
+    const auto* directory = std::getenv("WEBFRONT_TEST_WINDOW_STATE");
+    if (!directory)
+        throw std::runtime_error("window-persistence-first is run by window-persistence");
+    const auto first = firstPlacement(directory);
+    std::ofstream(std::filesystem::path(directory) / "first.txt") << first;
+    return 0;
+}
+
 int checkWindowPersistence() {
     const auto directory = std::filesystem::temp_directory_path()
                            / ("webfront-window-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
     struct Remove {
         std::filesystem::path path;
         ~Remove() {
@@ -1304,16 +1333,18 @@ int checkWindowPersistence() {
             std::filesystem::remove_all(path, ignored);
         }
     } remove{directory};
-    webfront::WebFrontConfig config{.documentRoot = std::filesystem::current_path()};
-    config.window    = {.width = 800, .height = 600, .rememberAs = "lifecycle", .stateDirectory = directory};
-    const auto first = windowReport(config, "window-persistence.html?save");
-    std::cout << "window-persistence: saved " << first << std::endl;
-    if (!first.ends_with(" 700x500"))
-        throw std::runtime_error("The window could not be resized: " + first);
-    const auto saved = webfront::frontend::loadPlacement(config.window);
-    if (!saved || saved->width != 700 || saved->height != 500)
-        throw std::runtime_error("The placement of the first session was not saved");
-    const auto second = windowReport(config, "window-persistence.html");
+    std::string first;
+#if defined(WEBFRONT_EMBED_CEF) && defined(__linux__)
+    if constexpr (std::is_same_v<Frontend, webfront::frontend::CEFFrontend>) {
+        const auto self = std::filesystem::read_symlink("/proc/self/exe").string();
+        ::setenv("WEBFRONT_TEST_WINDOW_STATE", directory.c_str(), 1);
+        if (std::system(("\"" + self + "\" window-persistence-first").c_str()) != 0)
+            throw std::runtime_error("The first session failed");
+        std::getline(std::ifstream(directory / "first.txt"), first);
+    } else
+#endif
+        first = firstPlacement(directory);
+    const auto second = windowReport(persistenceConfig(directory), "window-persistence.html");
     std::cout << "window-persistence: reopened " << second << std::endl;
     if (second != first)
         throw std::runtime_error("The window did not reopen where it was: " + first + " then " + second);
@@ -1357,6 +1388,7 @@ int run(std::string_view mode) {
     cases.emplace("native-window", checkNativeWindow);
     cases.emplace("window-services", checkWindowServices);
     cases.emplace("window-persistence", checkWindowPersistence);
+    cases.emplace("window-persistence-first", saveFirstPlacement);
     cases.emplace("second-open", checkSecondOpen);
     cases.emplace("host-close", checkHostClose);
     cases.emplace("second-window", checkSecondWindow);

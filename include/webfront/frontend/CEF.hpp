@@ -88,6 +88,7 @@ public:
     // CEF defines macros such as NO_UNIQUE_ADDRESS and ALWAYS_INLINE that break stdexec's preprocessor
     // machinery when it is included afterwards: pull every stdnet and stdexec header WebFront uses in first.
     #include "../networking/SenderHeaders.hpp"
+    #include "CEFWindow.hpp"
 
     #include "cef_app.h"
     #include "cef_browser.h"
@@ -376,6 +377,14 @@ public:
         // Set window properties for a clean application window
         window->SetTitle(windowOptions.title);
         window->CenterWindow(CefSize(windowOptions.width, windowOptions.height));
+        if (control) {
+            control->attach(window);
+            control->setView(browserView);
+            if (restored && restored->x && restored->y && CefWindowControl::positionable() && frontend::reachable(*restored, CefWindowControl::screens()))
+                static_cast<void>(control->move(*restored->x, *restored->y));
+            if (windowOptions.alwaysOnTop)
+                static_cast<void>(control->setAlwaysOnTop(true));
+        }
         if (const auto color = frontend::detail::parseBackground(windowOptions.background))
             window->SetBackgroundColor(backgroundColor(*color));
         // The window is shown when the first document has loaded, or after one second if it has not (#611): the page
@@ -391,7 +400,14 @@ public:
         CefPostDelayedTask(TID_UI, new PresentTask(self, window), presentDelayMilliseconds);
     }
 
+    void OnWindowBoundsChanged(CefRefPtr<CefWindow> /*window*/, const CefRect& /*bounds*/) override {
+        if (control)
+            control->boundsChanged();
+    }
+
     void OnWindowDestroyed(CefRefPtr<CefWindow> /*window*/) override {
+        if (control)
+            control->release();
         browserView = nullptr;
         if (setReveal)
             setReveal(nullptr);
@@ -420,6 +436,17 @@ public:
         if (windowOptions.fullscreen)
             return CEF_SHOW_STATE_FULLSCREEN;
         return windowOptions.maximized ? CEF_SHOW_STATE_MAXIMIZED : CEF_SHOW_STATE_NORMAL;
+    }
+
+    /// The control to attach to the window once created, and the placement kept by an earlier session.
+    void SetControl(CefWindowControl* windowControl, std::optional<WindowPlacement> saved) {
+        control  = windowControl;
+        restored = saved;
+    }
+
+    void SetMinimumSize(int width, int height) {
+        windowOptions.minimumWidth  = width;
+        windowOptions.minimumHeight = height;
     }
 
     void SetBrowserView(CefRefPtr<CefBrowserView> view) {
@@ -464,6 +491,8 @@ private:
     CefRefPtr<CefBrowserView>                  browserView;
     std::function<void(std::function<void()>)> setReveal;
     WindowOptions                              windowOptions;
+    CefWindowControl*                          control = nullptr;  // outlives the window: openWindow() owns it
+    std::optional<WindowPlacement>             restored;
     bool                                       presented = false;
 
     #ifdef __clang__
@@ -994,13 +1023,14 @@ private:
     #endif
 };
 
-inline void openWindow(std::string                          url,
-                       webfront::detail::BoundContentPolicy contentPolicy,
-                       CefRefPtr<SimpleCEFClient>           client                 = nullptr,
-                       const std::filesystem::path&         profile                = {},
-                       WindowOptions                        windowSettings         = {},
-                       bool                                 preserveSignalHandlers = false,
-                       const ViewLaunch&                    launch                 = {}) {
+inline void openWindow(std::string                                            url,
+                       webfront::detail::BoundContentPolicy                   contentPolicy,
+                       CefRefPtr<SimpleCEFClient>                             client                 = nullptr,
+                       const std::filesystem::path&                           profile                = {},
+                       WindowOptions                                          windowSettings         = {},
+                       bool                                                   preserveSignalHandlers = false,
+                       const ViewLaunch&                                      launch                 = {},
+                       std::function<std::optional<std::string>(const Menu&)> answerContextMenu      = {}) {
     // One window per process. Refuse a second open() first, before CefInitialize (which succeeds again when the context
     // exists) and before any view: its browser would reach OnAfterCreated and replace the published window of the running
     // one, before host.attach() could refuse it, and the first connection's dialogs would be parented to the new window.
@@ -1079,8 +1109,15 @@ inline void openWindow(std::string                          url,
     CefRefPtr<CefBrowserView> browser_view = CefBrowserView::CreateBrowserView(client, url, browser_settings, extraInfo, nullptr, nullptr);
 
     // Create a window delegate for controlling the window appearance
-    CefRefPtr<SimpleCEFWindowDelegate> window_delegate(new SimpleCEFWindowDelegate(frontend::detail::resolveWindow(std::move(windowSettings))));
+    const auto                         saved          = frontend::loadPlacement(windowSettings);
+    const auto                         resolvedWindow = frontend::detail::resolveWindow(frontend::restoredOptions(std::move(windowSettings), saved));
+    CefRefPtr<SimpleCEFWindowDelegate> window_delegate(new SimpleCEFWindowDelegate(resolvedWindow));
     window_delegate->SetBrowserView(browser_view);
+    CefWindowControl windowControl([delegate = window_delegate.get()](int width, int height) {
+        delegate->SetMinimumSize(width, height);
+    });
+    windowControl.answerContextMenu = std::move(answerContextMenu);
+    window_delegate->SetControl(&windowControl, saved);
     window_delegate->SetRevealHook([client](std::function<void()> reveal) {
         client->onInitialLoad = std::move(reveal);
     });
@@ -1095,6 +1132,7 @@ inline void openWindow(std::string                          url,
         CefPostTask(TID_UI, new DrainTask);
     });
     {
+        frontend::PublishedWindowControl published(frontend::windowControlHostOf<frontend::CEFFrontend>(), windowControl);
         struct Closing {
             frontend::UIExecutorHost& host;
             ~Closing() {
@@ -1104,6 +1142,13 @@ inline void openWindow(std::string                          url,
         } closing{host};
         CefRunMessageLoop();
     }
+
+    if (!resolvedWindow.rememberAs.empty())
+        if (const auto placement = windowControl.lastPlacement())
+            frontend::savePlacement(resolvedWindow, *placement);
+    // The window and view references are released before CEF ends.
+    windowControl.release();
+    window_delegate->SetControl(nullptr, std::nullopt);
 
     // Shutdown CEF
     CefShutdown();
@@ -1119,19 +1164,21 @@ inline void closeBrowser(void* browser) {
     static_cast<CefBrowser*>(browser)->GetHost()->CloseBrowser(true);
 }
 
-inline void open(std::string_view     address,
-                 std::string_view     port,
-                 std::string_view     file,
-                 const ContentPolicy& policy = {},
-                 const WindowOptions& window = {},
-                 const ViewLaunch&    launch = {}) {
+inline void open(std::string_view                                       address,
+                 std::string_view                                       port,
+                 std::string_view                                       file,
+                 const ContentPolicy&                                   policy            = {},
+                 const WindowOptions&                                   window            = {},
+                 const ViewLaunch&                                      launch            = {},
+                 std::function<std::optional<std::string>(const Menu&)> answerContextMenu = {}) {
     detail::openWindow(frontend::detail::applicationUrl(address, port, file, launch.origin),
                        webfront::detail::BoundContentPolicy{frontend::detail::applicationUrl(address, port, "", launch.origin), policy},
                        nullptr,
                        {},
                        window,
                        false,
-                       launch);
+                       launch,
+                       std::move(answerContextMenu));
 }
 
 }  // namespace webfront::cef
@@ -1152,9 +1199,10 @@ inline void initialize() {
 inline void open(std::string_view /*address*/,
                  std::string_view /*port*/,
                  std::string_view /*file*/,
-                 const ContentPolicy& = {},
-                 const WindowOptions& = {},
-                 const ViewLaunch&    = {}) {
+                 const ContentPolicy&                                   = {},
+                 const WindowOptions&                                   = {},
+                 const ViewLaunch&                                      = {},
+                 std::function<std::optional<std::string>(const Menu&)> = {}) {
     throw std::runtime_error("webfront::frontend::CEFFrontend requires CEF support, but this build was configured with "
                              "WEBFRONT_EMBED_CEF=OFF. Reconfigure with -DWEBFRONT_EMBED_CEF=ON to use the embedded CEF frontend.");
 }
