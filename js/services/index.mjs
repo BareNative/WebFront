@@ -64,19 +64,29 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
         if (index > 0) calls.splice(0, index);
     };
 
+    // Every call of the page goes through the live check: after dispose() it rejects instead of reaching the window.
+    const guarded = (...parts) => {
+        try {
+            live();
+        } catch (error) {
+            return Promise.reject(error);
+        }
+        return call(...parts);
+    };
+
     return Object.freeze({
-        features: async () => [...await call('features')],
+        features: async () => [...await guarded('features')],
         async placement() {
-            const [positioned, x, y, width, height, maximized, fullscreen, minimized] = await call('placement');
+            const [positioned, x, y, width, height, maximized, fullscreen, minimized] = await guarded('placement');
             return {...(positioned ? {x, y} : {}), width, height, maximized, fullscreen, minimized};
         },
-        move: (x, y) => call('move', x, y),
-        resize: (width, height) => call('resize', width, height),
-        maximize: (on = true) => call('maximize', on),
-        fullscreen: (on = true) => call('fullscreen', on),
-        minimize: () => call('minimize'),
-        setAlwaysOnTop: (on = true) => call('alwaysOnTop', on),
-        setMinimumSize: (width, height) => call('minimumSize', width, height),
+        move: (x, y) => guarded('move', x, y),
+        resize: (width, height) => guarded('resize', width, height),
+        maximize: (on = true) => guarded('maximize', on),
+        fullscreen: (on = true) => guarded('fullscreen', on),
+        minimize: () => guarded('minimize'),
+        setAlwaysOnTop: (on = true) => guarded('alwaysOnTop', on),
+        setMinimumSize: (width, height) => guarded('minimumSize', width, height),
         setMenu: (items, onSelect) => install('application', onSelect ?? null, () => call('setMenu', list(menuEntries(items)))),
         setTray: ({title = '', tooltip = '', menu = []}, onSelect) =>
             install('tray', onSelect ?? null, () => call('setTray', title, tooltip, list(menuEntries(menu)))),
@@ -97,7 +107,7 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             });
         },
         /** Chooses an item of a native menu ('application', 'context' or 'tray') as the user would. */
-        activate: (source, id) => call('activate', source, id),
+        activate: (source, id) => guarded('activate', source, id),
         dispose() {
             disposed = true;
             for (const settle of pending.values()) settle(null);

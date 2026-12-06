@@ -100,6 +100,11 @@ describe('Optional @webfront/services package', () => {
         view.dispose();
         await expectAsync(view.setMenu([])).toBeRejectedWithError(/disposed/);
         await expectAsync(view.contextMenu([{id: 'a', label: 'A'}], 0, 0)).toBeRejectedWithError(/disposed/);
+        for (const call of [() => view.features(), () => view.placement(), () => view.move(1, 2), () => view.resize(3, 4),
+                            () => view.maximize(), () => view.fullscreen(), () => view.minimize(), () => view.setAlwaysOnTop(),
+                            () => view.setMinimumSize(1, 2), () => view.activate('application', 'a'), () => view.removeTray(),
+                            () => view.setTray({})])
+            await expectAsync(call()).toBeRejectedWithError(/disposed/);
     });
 
     it('does not send a context menu asked for just before it was disposed', async () => {
