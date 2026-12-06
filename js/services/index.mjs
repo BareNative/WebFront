@@ -26,9 +26,12 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
     if (target[windowEvents]) throw new Error('The window service is already in use in this page');
     const call = (name, ...values) => bridge.cppFunction(windowPrefix + name)(...values);
     const list = entries => bridge.list ? bridge.list(entries) : entries;
-    // For each source, the handler of the last accepted call followed by those of the calls not answered yet, in call
-    // order: the last one is in force.
-    const handlers = {application: [{handler: null}], tray: [{handler: null}]};
+    // The handlers of each menu source, by generation. A generation is the number of the setMenu/setTray call that made the
+    // menu; C++ gives it back with every selection, so a selection reaches the handler of the menu it was made in, whatever
+    // calls are still unanswered. States of a generation: pending (sent, not answered), installed (its call was accepted:
+    // the newest of them is the menu on the screen) or gone (refused, or superseded by a newer accepted call; its late
+    // selections are dropped).
+    const generations = {application: new Map(), tray: new Map()};
     let disposed = false;
     const live = () => {
         if (disposed) throw new Error('The window service is disposed');
@@ -43,25 +46,23 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             settle?.(id === '' ? null : id);
             return;
         }
-        handlers[source]?.at(-1).handler?.(id);
+        generations[source]?.get(number)?.(id);
     };
     target[windowEvents] = receive;
 
-    // The handler is installed before the call, which a selection may precede the answer of. A refused call takes back its
-    // own handler only, whatever other calls were made meanwhile.
+    // The generation is registered before the call, which a selection may precede the answer of. A refused call forgets its
+    // own generation only; an accepted one supersedes every older generation of its source.
     const install = async (source, handler, send) => {
         live();
-        const calls = handlers[source], entry = {handler};
-        calls.push(entry);
+        const known = generations[source], generation = nextRequest();
+        known.set(generation, handler ?? (() => {}));
         try {
-            await send();
+            await send(generation);
         } catch (error) {
-            const index = calls.indexOf(entry);
-            if (index >= 0) calls.splice(index, 1);
+            known.delete(generation);
             throw error;
         }
-        const index = calls.indexOf(entry);
-        if (index > 0) calls.splice(0, index);
+        for (const older of [...known.keys()]) if (older < generation) known.delete(older);
     };
 
     // Every call of the page goes through the live check: after dispose() it rejects instead of reaching the window.
@@ -87,9 +88,9 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
         minimize: () => guarded('minimize'),
         setAlwaysOnTop: (on = true) => guarded('alwaysOnTop', on),
         setMinimumSize: (width, height) => guarded('minimumSize', width, height),
-        setMenu: (items, onSelect) => install('application', onSelect ?? null, () => call('setMenu', list(menuEntries(items)))),
+        setMenu: (items, onSelect) => install('application', onSelect, generation => call('setMenu', list(menuEntries(items)), generation)),
         setTray: ({title = '', tooltip = '', menu = []}, onSelect) =>
-            install('tray', onSelect ?? null, () => call('setTray', title, tooltip, list(menuEntries(menu)))),
+            install('tray', onSelect, generation => call('setTray', title, tooltip, list(menuEntries(menu)), generation)),
         removeTray: () => install('tray', null, () => call('removeTray')),
         /** Resolves with the id of the chosen item, or null when the menu was dismissed. */
         contextMenu(items, x, y) {
@@ -112,7 +113,7 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             disposed = true;
             for (const settle of pending.values()) settle(null);
             pending.clear();
-            for (const calls of Object.values(handlers)) calls.splice(0, calls.length, {handler: null});
+            for (const known of Object.values(generations)) known.clear();
             if (target[windowEvents] === receive) delete target[windowEvents];
         },
     });

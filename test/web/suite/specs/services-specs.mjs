@@ -29,9 +29,11 @@ describe('Optional @webfront/services package', () => {
         const view = windowService({bridge, target});
         await view.setMenu([{label: 'File', items: [{id: 'save', label: 'Save', shortcut: 'Ctrl+S'}, {separator: true},
             {id: 'wrap', label: 'Wrap', checked: true, enabled: false}]}], id => selected.push(id));
+        const generation = bridge.calls[0].at(-1);
+        expect(generation).toBeGreaterThan(0);
         expect(bridge.calls).toEqual([['setMenu', [[0, '', 'File', '', 0], [1, 'save', 'Save', 'Ctrl+S', 0],
-            [1, '', '', '', 8], [1, 'wrap', 'Wrap', '', 7]]]]);
-        target.webfrontWindowEvents('application', 'save', 0);
+            [1, '', '', '', 8], [1, 'wrap', 'Wrap', '', 7]], generation]]);
+        target.webfrontWindowEvents('application', 'save', generation);
         expect(selected).toEqual(['save']);
         expect(() => windowService({bridge, target})).toThrowError(/already in use/);
         view.dispose();
@@ -72,30 +74,53 @@ describe('Optional @webfront/services package', () => {
         second.dispose();
     });
 
-    it('keeps the handler of a later call when an earlier one is refused, and the former one when the later is', async () => {
-        const answers = [], target = {}, selected = [];
-        const bridge = {cppFunction: () => () => new Promise((resolve, reject) => answers.push({resolve, reject}))};
+    it('routes a selection to the menu it was made in, whatever calls are unanswered', async () => {
+        const target = {}, selected = [], sent = [];
+        const bridge = {cppFunction: () => (...values) => new Promise((resolve, reject) => sent.push({generation: values.at(-1), resolve, reject}))};
         const view = windowService({bridge, target});
         for (const source of ['setMenu', 'setTray']) {
             const set = name => source === 'setMenu' ? view.setMenu([], () => selected.push(name))
                 : view.setTray({}, () => selected.push(name));
-            const fire = () => target.webfrontWindowEvents(source === 'setMenu' ? 'application' : 'tray', 'x', 0);
-            answers.length = 0;
+            const fire = (call, id = 'x') => target.webfrontWindowEvents(source === 'setMenu' ? 'application' : 'tray', id, call.generation);
+            const outcome = async (promise, answer) => {
+                answer();
+                await promise.catch(() => {});
+            };
+
+            // A is installed; B is pending: a selection of A reaches A, one of B (C++ already shows it) reaches B.
+            sent.length = 0;
             selected.length = 0;
-            const first = set('first'), second = set('second');
-            answers[0].reject(new Error('refused'));
-            await expectAsync(first).toBeRejected();
-            fire();
-            answers[1].resolve();
-            await second;
-            const third = set('third'), fourth = set('fourth');
-            answers[3].reject(new Error('refused'));
-            await expectAsync(fourth).toBeRejected();
-            fire();
-            answers[2].reject(new Error('refused'));
-            await expectAsync(third).toBeRejected();
-            fire();
-            expect(selected).toEqual(['second', 'third', 'second']);
+            let a = set('A');
+            await outcome(a, () => sent[0].resolve());
+            const b = set('B');
+            fire(sent[0]);
+            fire(sent[1]);
+            // B refused: A stays, B's late selection is dropped.
+            await outcome(b, () => sent[1].reject(new Error('refused')));
+            fire(sent[0]);
+            fire(sent[1]);
+            expect(selected).toEqual(['A', 'B', 'A']);
+
+            // C accepted after A: a late selection of A is dropped, C's is delivered.
+            selected.length = 0;
+            sent.length = 0;
+            a = set('A');
+            await outcome(a, () => sent[0].resolve());
+            const c = set('C');
+            await outcome(c, () => sent[1].resolve());
+            fire(sent[0]);
+            fire(sent[1]);
+            expect(selected).toEqual(['C']);
+
+            // An older call answered after a newer one does not bring its menu back.
+            selected.length = 0;
+            sent.length = 0;
+            const d = set('D'), e = set('E');
+            await outcome(e, () => sent[1].resolve());
+            await outcome(d, () => sent[0].resolve());
+            fire(sent[0]);
+            fire(sent[1]);
+            expect(selected).toEqual(['E']);
         }
         view.dispose();
         await expectAsync(view.setMenu([])).toBeRejectedWithError(/disposed/);

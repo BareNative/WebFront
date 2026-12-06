@@ -48,16 +48,16 @@
             await rejects("window.unsupported", call("alwaysOnTop", true));
         }
 
-        await rejects("window.invalid", call("setMenu", [item(1, "deep", "Too deep")]));
-        await rejects("window.invalid", call("setMenu", [item(0, "a", "A"), item(0, "a", "Twice")]));
+        await rejects("window.invalid", call("setMenu", [item(1, "deep", "Too deep")], 1));
+        await rejects("window.invalid", call("setMenu", [item(0, "a", "A"), item(0, "a", "Twice")], 1));
         if (has("menu")) {
-            await call("setMenu", menu);
+            await call("setMenu", menu, 1);
             await call("activate", "application", "save");
-            await wait("the menu selection", () => events.includes("application:save:0"));
+            await wait("the menu selection", () => events.includes("application:save:1"));
             await rejects("window.invalid", call("activate", "application", "absent"));
-            await call("setMenu", []);
+            await call("setMenu", [], 1);
         } else {
-            await rejects("window.unsupported", call("setMenu", menu));
+            await rejects("window.unsupported", call("setMenu", menu, 1));
         }
         if (has("contextMenu")) {
             await call("contextMenu", [item(0, "copy", "Copy"), item(0, "paste", "Paste")], 20, 30, 7);
@@ -67,15 +67,15 @@
         }
         if (has("tray")) {
             try {
-                await call("setTray", "WF", "WebFront test", [item(0, "quit", "Quit")]);
+                await call("setTray", "WF", "WebFront test", [item(0, "quit", "Quit")], 1);
                 await call("activate", "tray", "quit");
-                await wait("the tray selection", () => events.includes("tray:quit:0"));
+                await wait("the tray selection", () => events.includes("tray:quit:1"));
                 await call("removeTray");
             } catch (error) {
                 if (error.code !== "window.failed") throw error;  // no notification area in this session
             }
         } else {
-            await rejects("window.unsupported", call("setTray", "WF", "WebFront test", []));
+            await rejects("window.unsupported", call("setTray", "WF", "WebFront test", [], 1));
         }
         return features.join(",");
     }
