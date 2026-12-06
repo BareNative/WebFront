@@ -19,7 +19,7 @@
   "js/developer/environment/paths.mjs": "3b6114df78eb193161c5c84499dda084cb7ff91c56a4496371c30295d00880e3",
   "js/developer/environment/runtime.mjs": "bcccc11ddd0437e41056f9cc321ef9d1088c35ff53f7a4567c93117655137b11",
   "js/developer/environment/automation.mjs": "708a6a72925c8f667160e3b76e9da9e96139b281e37844a3467b064ccee2586a",
-  "js/developer/environment/accessibility-tree.mjs": "051e8122a81ef038e7bf9dec7536403c49fcac7a6cd86b00f6a68f4edf43764e",
+  "js/developer/environment/accessibility-tree.mjs": "af4487259737706d9c997ccee13f91c376d0a915eeda25f06b975135e524c192",
   "js/developer/environment/bindings.mjs": "10e6f3958b84f0efbad23a7da5a751d8654e8c46922da3eb5dc44081ef392677",
   "js/developer/environment/development.mjs": "2bbf0970097f412fd08e5c2124c736a2260f8180ad41ae037689f5d3729e1370",
   "js/developer/environment/testing.mjs": "ab830e23a018d4f9ed9cf57071e63341e5dca7720d2ceac9baaba20786f96ffd",
