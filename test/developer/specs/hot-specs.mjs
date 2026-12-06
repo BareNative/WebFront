@@ -327,6 +327,8 @@ describe('The update channel of wf dev', () => {
             + 'd = `${import("./x")}`; e = import("./y");';
         expect(rewriteImports(code, ['./x'])).toBe('a = `import("./x")` + __wfImport("./x"); // import("./x")\nb = /import\\("\\.\\/x"\\)/; c = "import(\\"./x\\")";\n'
             + 'd = `${__wfImport("./x")}`; e = import("./y");');
+        // A division after an object is no regular expression.
+        expect(rewriteImports('r = {} / 2; s = import("./x");', ['./x'])).toBe('r = {} / 2; s = __wfImport("./x");');
     });
 
     it('gives the namespace of a callable CommonJS module loaded by import() its properties', async () => {

@@ -15,7 +15,9 @@ const unsupported = reason => Object.assign(new Error(reason), {unsupported: tru
 export function rewriteImports(code, specifiers) {
     const wanted = new Set(specifiers);
     if (!wanted.size) return code;
-    let out = '', index = 0, previous = '';  // previous: the last significant character of code, for regular expressions
+    // previous: the last significant character of code. A slash after it starts a regular expression, except after ), ] and
+    // } (taken as the end of an expression, as in `{} / 2`; a regular expression right after a block is then not recognized).
+    let out = '', index = 0, previous = '';
     const braces = [];  // for each open `${` of a template, the depth of braces within it
     // After these words a slash starts a regular expression, not a division.
     const keywordBefore = at => /(?:^|[^\w$.])(?:return|typeof|case|do|else|in|of|new|delete|void|throw|yield|await)\s*$/.test(code.slice(Math.max(0, at - 16), at));
@@ -39,7 +41,7 @@ export function rewriteImports(code, specifiers) {
         if (c === '/' && next === '*') { const end = code.indexOf('*/', index + 2); const stop = end < 0 ? code.length : end + 2; out += code.slice(index, stop); index = stop; continue; }
         if (c === '"' || c === "'") { copyQuoted(c); previous = c; continue; }
         if (c === '`') { out += c; ++index; copyTemplate(); previous = '`'; continue; }
-        if (c === '/' && (previous === '' || /[(,=:[!&|?{};+\-*%<>~^]/.test(previous) || keywordBefore(index))) {
+        if (c === '/' && (previous === '' || /[(,=:[!&|?{;+\-*%<>~^]/.test(previous) || keywordBefore(index))) {
             // A regular expression literal: to its closing slash, outside a character class.
             const start = index++;
             for (let inClass = false; index < code.length && (inClass || code[index] !== '/'); ++index) {
