@@ -9,6 +9,7 @@
 
 #include "../../examples/life/Life.hpp"
 #include "../../examples/life/LifeWatches.hpp"
+#include "../../examples/life/react/LifeReact.hpp"
 #include "../driver/RequestLog.hpp"
 #include "../unit/TemporaryDirectory.hpp"
 #include <webfront/Commands.hpp>
@@ -246,7 +247,7 @@ Mode parseMode(std::string_view argument) {
     } else if (argument.starts_with("--part=")) {
         mode.part = std::string(argument.substr(7));
         if (mode.part != "app" && mode.part != "scripts" && mode.part != "typescript" && mode.part != "jasmine" && mode.part != "terminal"
-            && mode.part != "workspace")
+            && mode.part != "workspace" && mode.part != "hot")
             throw std::invalid_argument("Unknown part of the developer test: " + mode.part);
     } else {
         throw std::invalid_argument("Unknown smoke-test mode");
@@ -364,6 +365,11 @@ public:
             reported = true;
         });
         registerCommands(commands, states);
+        // The C++ side of Life React, whose component wf dev replaces in place, and the identity of a connection.
+        lifeReact = webfront::demo::installLifeReact(app);
+        app.cppFunction("test.uiId", [](App::UI ui) {
+            return static_cast<double>(ui.id());
+        });
         app.cppFunction("test.command", [owned = states](std::string tag) {
             return owned->get(tag);
         });
@@ -499,6 +505,7 @@ private:
     std::shared_ptr<CommandStates>                         states;
     webfront::Commands<App>                                commands;
     webfront::UISubscription                               subscription;
+    webfront::UISubscription                               lifeReact;
     std::map<std::string, webfront::inspect::Watch>        watches;       // used on the server thread only
     webfront::demo::LifeObserved                           lifeObserved;  // declared before its watches, destroyed after them
     std::optional<std::array<webfront::inspect::Watch, 2>> lifeWatches;   // used on the server thread only

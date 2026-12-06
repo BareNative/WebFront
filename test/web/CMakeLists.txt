@@ -364,7 +364,7 @@ if(_browser_tests_available)
         set(_developer_xvfb_prefix "${_developer_xvfb}" -a)
     endif()
     # Each part is a process with its own project, origin and visible window; CTest runs them side by side.
-    foreach(_part app scripts typescript jasmine terminal workspace)
+    foreach(_part app scripts typescript jasmine terminal workspace hot)
         set(_name DeveloperBrowserIntegration)
         if(NOT _part STREQUAL "app")
             set(_name DeveloperBrowserIntegration-${_part})
@@ -672,7 +672,7 @@ if(_browser_tests_available)
         if(WEBFRONT_TEST_REPRODUCIBILITY)
             # Reproducible: two builds give the very same bytes.
             set(_self_outputs environment.tgz environment.json provision.json DeveloperReleaseData.hpp runtime.mjs compiler.mjs
-                script-worker.mjs typecheck-worker.mjs esbuild.wasm xterm.css LICENSES.txt package.json app-starter.tgz life-starter.tgz
+                script-worker.mjs typecheck-worker.mjs refresh.mjs hot-preamble.js esbuild.wasm xterm.css LICENSES.txt package.json app-starter.tgz life-starter.tgz
                 store-starter.tgz)
             # A list argument passed through a function would split into separate arguments, and CMake would read only the first
             # file: $<SEMICOLON> keeps it whole until the test runs.

@@ -14,3 +14,5 @@ file(COPY_FILE "${SOURCE}/test/web/developer-specs.mjs" "${OUTPUT}/run.mjs")
 file(COPY_FILE "${SOURCE}/test/web/developer-session.html" "${OUTPUT}/session.html")
 file(COPY_FILE "${SOURCE}/test/web/developer-session.mjs" "${OUTPUT}/session.mjs")
 file(COPY_FILE "${SOURCE}/test/developer/timers.mjs" "${OUTPUT}/timers.mjs")
+# The sources of Life React, whose component the hot replacement spec edits.
+file(COPY "${SOURCE}/examples/life/react/main.tsx" "${SOURCE}/examples/life/react/Life.tsx" DESTINATION "${OUTPUT}/life-react")
