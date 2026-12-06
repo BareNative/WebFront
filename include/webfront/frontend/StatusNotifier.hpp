@@ -4,8 +4,8 @@
 //
 // WebFront — frontend
 // Role: Notification area icon on Linux (WebKitGTK, CEF): a StatusNotifierItem with its com.canonical.dbusmenu menu on the session bus.
-// Thread: ui-loop (the default GLib main context dispatches the bus calls) | Alloc: unrestricted
-// LLM: Linux only, GIO loaded at run time; `failed` when the session has no bus or no StatusNotifierWatcher (no notification area)
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: Linux only, GIO loaded at run time, bus calls dispatched by the default GLib context; `failed` without a notification area
 
 #pragma once
 
