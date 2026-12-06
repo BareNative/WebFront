@@ -91,7 +91,7 @@ struct Gio {
     }
 };
 
-inline constexpr const char* interfaces = R"(<node>
+inline constexpr const char* interfaces = R"xml(<node>
   <interface name="org.kde.StatusNotifierItem">
     <property name="Category" type="s" access="read"/>
     <property name="Id" type="s" access="read"/>
@@ -127,7 +127,7 @@ inline constexpr const char* interfaces = R"(<node>
     <method name="AboutToShow"><arg name="id" type="i" direction="in"/><arg name="needUpdate" type="b" direction="out"/></method>
     <signal name="LayoutUpdated"><arg name="revision" type="u"/><arg name="parent" type="i"/></signal>
   </interface>
-</node>)";
+</node>)xml";
 
 /**
  * One icon in the notification area, its menu served with com.canonical.dbusmenu. The item owns a name of its own on the
