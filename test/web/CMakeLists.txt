@@ -65,6 +65,12 @@ if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION}
     set_tests_properties(FrontendLifecycleWatchdog PROPERTIES TIMEOUT 10 LABELS fast)
 endif()
 
+# Manual measurement of image streams (#769): never built by default nor run by CTest.
+if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION})
+    include(ImageStreamBenchmark)
+    webfront_add_image_stream_benchmark("${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
 # Several applications with no configured port: all start, answer on the port they announce and stop (#617). The first one
 # takes 9002 when it is free, hence the lock.
 add_executable(multi_instance MultiInstance.cpp)
