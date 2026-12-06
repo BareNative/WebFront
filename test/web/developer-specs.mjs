@@ -1033,6 +1033,8 @@ try {
             await until(() => inside()?.querySelector('table.registry tbody tr'), 'The panel must show its content');
             const within = inside().querySelector('button, input, select') ?? inside().body;
             within.focus();
+            within.dispatchEvent(new (inside().defaultView.KeyboardEvent)('keydown', {key: 'Escape', ctrlKey: true, bubbles: true, cancelable: true}));
+            assert(!floating().hidden, 'A modified Escape is not the inspector window\'s');
             within.dispatchEvent(new (inside().defaultView.KeyboardEvent)('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
             assert(floating().hidden && page.activeElement === toggle(), 'Escape in the inspector panel must close it and give the focus back');
             await webFront.cppFunction('test.watchLife')();
