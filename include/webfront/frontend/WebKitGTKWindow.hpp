@@ -5,11 +5,12 @@
 // WebFront — frontend
 // Role: WindowControl of the WebKitGTK window: GTK 4 state and menus, Xlib for what GTK 4 no longer does (position, above).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: used by WebKitGTK.hpp only; Wayland has no position nor always-on-top, and GTK 4 has no notification area
+// LLM: used by WebKitGTK.hpp only; Wayland has no position nor always-on-top; the tray is a StatusNotifierItem (GTK 4 has none)
 
 #pragma once
 
 #include "WindowControl.hpp"
+#include "StatusNotifier.hpp"
 #include "X11Shortcuts.hpp"
 
 #if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
@@ -244,6 +245,7 @@ class GtkWindowControl : public WindowControl {
     std::optional<std::pair<int, int>>    candidatePosition;
     unsigned                              tracker = 0;
     std::unique_ptr<x11::GlobalShortcuts> grabber;  // the global shortcuts, X11 only
+    sni::TrayIcon                         trayIcon;  // GTK 4 has no status icon: a StatusNotifierItem on the session bus
 
     static int runPosted(void* data) noexcept {
         try {
@@ -429,6 +431,7 @@ public:
     GtkWindowControl(Object gtkWindow, Object gtkBox, Object webView) : window(gtkWindow), box(gtkBox), view(webView) { }
     ~GtkWindowControl() override {
         grabber.reset();
+        trayIcon.clear();
         if (tracker)
             a.sourceRemove(tracker);
         finishPopup();
@@ -465,7 +468,7 @@ public:
                 .minimumSize     = true,
                 .menu            = true,
                 .contextMenu     = true,
-                .tray            = false,  // GTK 4 has no status icon
+                .tray            = sni::StatusNotifierItem::available(),
                 .globalShortcuts = onX11 && x11::GlobalShortcuts::available()};
     }
 
@@ -649,6 +652,10 @@ public:
         return {};
     }
 
+    WindowStatus setTray(const std::optional<Tray>& tray, Selected selected) override {
+        return trayIcon.set(tray, std::move(selected));
+    }
+
     WindowStatus setGlobalShortcuts(const std::vector<GlobalShortcut>& list, Selected selected) override {
         if (!validGlobalShortcuts(list))
             return std::unexpected(WindowFailure::invalid);
@@ -677,7 +684,7 @@ public:
         if (source == MenuSource::global)
             return activateGlobal(id);
         if (source == MenuSource::tray)
-            return unsupported();
+            return trayIcon.activate(id);
         const bool  context = source == MenuSource::context;
         const auto& ids     = context ? (popup ? popup->ids : std::vector<std::string>{}) : menuIds;
         const auto  found   = std::ranges::find(ids, id);

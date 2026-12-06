@@ -3,12 +3,13 @@
 // Created: 2026-12-06
 //
 // WebFront — frontend
-// Role: WindowControl of a CEF Views window: placement, state and context menu; no application menu nor tray.
+// Role: WindowControl of a CEF Views window: placement, state, menus (a bar of buttons), context menu, tray (Linux) and global shortcuts.
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: included by CEF.hpp only with WEBFRONT_EMBED_CEF; every call on CEF's UI thread, release() before CefShutdown
 
 #pragma once
 
+#include "StatusNotifier.hpp"
 #include "WindowControl.hpp"
 #include "X11Shortcuts.hpp"
 
@@ -18,13 +19,21 @@
     #include "cef_menu_model_delegate.h"
     #include "cef_task.h"
     #include "views/cef_display.h"
+    #include "views/cef_label_button.h"
+    #include "views/cef_menu_button.h"
+    #include "views/cef_menu_button_delegate.h"
+    #include "views/cef_panel.h"
     #include "views/cef_window.h"
 
     #if defined(__linux__)
         #include "internal/cef_types_linux.h"
     #endif
 
+    #include <cstdlib>
+    #include <map>
+    #include <memory>
     #include <string>
+    #include <string_view>
     #include <utility>
     #include <vector>
 
@@ -141,6 +150,160 @@ private:
     IMPLEMENT_REFCOUNTING(CefContextMenu);
 };
 
+/// The Windows virtual key that CEF's accelerators take for a parsed shortcut, 0 when there is none.
+inline int acceleratorKey(const frontend::Shortcut& shortcut) {
+    const auto& key = shortcut.key;
+    if (key.size() == 1) {
+        const auto character = key[0];
+        if (character >= 'a' && character <= 'z')
+            return character - 'a' + 'A';
+        if (character >= '0' && character <= '9')
+            return character;
+        static constexpr std::pair<char, int> punctuation[] = {
+            { '-', 0xBD},
+            { '=', 0xBB},
+            { ',', 0xBC},
+            { '.', 0xBE},
+            { '/', 0xBF},
+            { ';', 0xBA},
+            {'\'', 0xDE},
+            { '[', 0xDB},
+            { ']', 0xDD},
+            {'\\', 0xDC},
+            { '`', 0xC0},
+        };
+        for (const auto& [symbol, code] : punctuation)
+            if (character == symbol)
+                return code;
+        return 0;
+    }
+    static constexpr std::pair<std::string_view, int> names[] = {
+        { "enter", 0x0D},
+        {"escape", 0x1B},
+        {"delete", 0x2E},
+        { "space", 0x20},
+        {   "tab", 0x09},
+        {    "up", 0x26},
+        {  "down", 0x28},
+        {  "left", 0x25},
+        { "right", 0x27},
+        {  "plus", 0xBB},
+    };
+    for (const auto& [name, code] : names)
+        if (key == name)
+            return code;
+    if (key.size() > 1 && key[0] == 'f')
+        return 0x70 + std::atoi(key.c_str() + 1) - 1;
+    return 0;
+}
+
+/**
+ * The application menu of a CEF window: Views has no menu bar, so it is a row of buttons above the page, each opening its
+ * submenu (a top-level item without one is chosen by its button), and the shortcuts are accelerators of the window.
+ */
+class CefApplicationMenu {
+public:
+    static constexpr int firstCommand = 27500;  // the leaves, in the order of menuLeaves()
+
+    using Chosen = std::function<void(std::size_t)>;
+
+    /// Fills `bar` (emptied first) with the buttons of `menu`.
+    CefApplicationMenu(CefRefPtr<CefPanel> bar, const Menu& menu, Chosen chosen) : panel(std::move(bar)), shared(new Shared(std::move(chosen))) {
+        panel->RemoveAllChildViews();
+        std::size_t leaf = 0;
+        int         top  = 0;
+        for (const auto& item : menu) {
+            if (item.separator)
+                continue;
+            if (item.items.empty()) {
+                auto button = CefLabelButton::CreateLabelButton(shared, item.label);
+                button->SetID(1 + top);
+                button->SetEnabled(item.enabled);
+                shared->direct[1 + top] = leaf++;
+                panel->AddChildView(button);
+            } else {
+                auto model = CefMenuModel::CreateMenuModel(shared);
+                build(model, item.items, leaf);
+                auto button = CefMenuButton::CreateMenuButton(shared, item.label);
+                button->SetID(1 + top);
+                button->SetEnabled(item.enabled);
+                shared->models[1 + top] = model;
+                panel->AddChildView(button);
+            }
+            ++top;
+        }
+        panel->Layout();
+    }
+    ~CefApplicationMenu() {
+        shared->chosen = {};
+        panel->RemoveAllChildViews();
+        panel->Layout();
+    }
+
+private:
+    // Both delegates in one object would derive twice from CefBaseRefCounted: the button and the model each have their own.
+    struct Shared : CefMenuButtonDelegate, CefMenuModelDelegate {
+        explicit Shared(Chosen value) : chosen(std::move(value)) { }
+        void OnButtonPressed(CefRefPtr<CefButton> button) override {
+            if (const auto found = direct.find(button->GetID()); found != direct.end() && chosen)
+                chosen(found->second);
+        }
+        void OnMenuButtonPressed(CefRefPtr<CefMenuButton> button, const CefPoint& at, CefRefPtr<CefMenuButtonPressedLock>) override {
+            if (const auto found = models.find(button->GetID()); found != models.end())
+                button->ShowMenu(found->second, at, CEF_MENU_ANCHOR_TOPLEFT);
+        }
+        void ExecuteCommand(CefRefPtr<CefMenuModel>, int command, cef_event_flags_t) override {
+            if (command >= firstCommand && chosen)
+                chosen(static_cast<std::size_t>(command - firstCommand));
+        }
+        void AddRef() const override {
+            references.AddRef();
+        }
+        bool Release() const override {
+            if (references.Release()) {
+                delete this;
+                return true;
+            }
+            return false;
+        }
+        bool HasOneRef() const override {
+            return references.HasOneRef();
+        }
+        bool HasAtLeastOneRef() const override {
+            return references.HasAtLeastOneRef();
+        }
+
+        Chosen                                 chosen;
+        std::map<int, std::size_t>             direct;
+        std::map<int, CefRefPtr<CefMenuModel>> models;
+        CefRefCount                            references;
+    };
+
+    static void build(CefRefPtr<CefMenuModel> target, const Menu& menu, std::size_t& leaf) {
+        for (const auto& item : menu) {
+            if (item.separator) {
+                target->AddSeparator();
+                continue;
+            }
+            if (!item.items.empty()) {
+                const auto child = target->AddSubMenu(-1, item.label);
+                build(child, item.items, leaf);
+                continue;
+            }
+            const int command = firstCommand + static_cast<int>(leaf++);
+            if (item.checkable) {
+                target->AddCheckItem(command, item.label);
+                target->SetChecked(command, item.checked);
+            } else
+                target->AddItem(command, item.label);
+            target->SetEnabled(command, item.enabled);
+        }
+    }
+
+    CefRefPtr<CefPanel> panel;
+    CefRefPtr<Shared>   shared;
+};
+
 /**
  * @brief The window of the CEF frontend. Position and always-on-top are unsupported where Chromium does not use X11 on
  * Linux (Wayland). The Views toolkit offers neither an application menu bar of its own nor a notification icon.
@@ -153,6 +316,17 @@ public:
     void attach(CefRefPtr<CefWindow> created) {
         window = std::move(created);
         boundsChanged();
+    }
+    /// The panel above the page that holds the buttons of the application menu.
+    void setMenuBar(CefRefPtr<CefPanel> panel) {
+        menuBar = std::move(panel);
+    }
+    /// An accelerator of the window was pressed: true when it is the shortcut of an item of the application menu.
+    bool acceleratorPressed(int command) {
+        if (command < CefApplicationMenu::firstCommand || static_cast<std::size_t>(command - CefApplicationMenu::firstCommand) >= menuIds.size())
+            return false;
+        chooseMenu(static_cast<std::size_t>(command - CefApplicationMenu::firstCommand));
+        return true;
     }
     /// The view of the page, whose top left corner places the context menus.
     void setView(CefRefPtr<CefView> pageView) {
@@ -183,9 +357,17 @@ public:
     void release() noexcept {
     #if defined(__linux__)
         grabber.reset();
+        trayIcon.clear();
     #endif
         globals.clear();
         globalSelected = {};
+        if (window)
+            window->RemoveAllAccelerators();
+        applicationMenu.reset();
+        menuBar = nullptr;
+        menuIds.clear();
+        menuEnabled.clear();
+        menuSelected = {};
         if (pending) {
             pending->answer();
             pending = nullptr;
@@ -225,12 +407,13 @@ public:
                 .minimize    = true,
                 .alwaysOnTop = placed,
                 .minimumSize = true,
-                .menu        = false,
+                .menu        = menuBar != nullptr,
                 .contextMenu = true,
-                .tray        = false,
     #if defined(__linux__)
+                .tray            = frontend::detail::sni::StatusNotifierItem::available(),
                 .globalShortcuts = frontend::detail::x11::GlobalShortcuts::available()};
     #else
+                .tray            = false,
                 .globalShortcuts = false};
     #endif
     }
@@ -306,6 +489,49 @@ public:
         window->InvalidateLayout();
         return {};
     }
+    frontend::WindowStatus setMenu(const Menu& menu, Selected selected) override {
+        if (!frontend::validMenu(menu))
+            return std::unexpected(frontend::WindowFailure::invalid);
+        if (!window)
+            return closed();
+        if (!menuBar)
+            return unsupported();
+        window->RemoveAllAccelerators();
+        applicationMenu.reset();
+        menuIds.clear();
+        menuEnabled.clear();
+        menuSelected = {};
+        if (!menu.empty()) {
+            const auto shown = frontend::withInheritedState(menu);
+            applicationMenu  = std::make_unique<CefApplicationMenu>(menuBar, shown, [this](std::size_t index) {
+                chooseMenu(index);
+            });
+            for (const auto* leaf : frontend::menuLeaves(shown)) {
+                const auto command = CefApplicationMenu::firstCommand + static_cast<int>(menuIds.size());
+                menuIds.push_back(leaf->id);
+                menuEnabled.push_back(leaf->enabled);
+                // Views accelerators have no Meta: such a shortcut stays in the label only.
+                if (const auto shortcut = frontend::parseShortcut(leaf->shortcut); shortcut && leaf->enabled && !shortcut->meta)
+                    if (const auto key = acceleratorKey(*shortcut))
+                        window->SetAccelerator(command, key, shortcut->shift, shortcut->control, shortcut->alt, false);
+            }
+            menuSelected = std::move(selected);
+        }
+        window->InvalidateLayout();
+        return {};
+    }
+    frontend::WindowStatus setTray(const std::optional<frontend::Tray>& tray, Selected selected) override {
+        if (!window)
+            return closed();
+    #if defined(__linux__)
+        return trayIcon.set(tray, std::move(selected));
+    #else
+        static_cast<void>(tray);
+        static_cast<void>(selected);
+        return unsupported();
+    #endif
+    }
+
     frontend::WindowStatus setGlobalShortcuts(const std::vector<frontend::GlobalShortcut>& list, Selected selected) override {
         if (!frontend::validGlobalShortcuts(list))
             return std::unexpected(frontend::WindowFailure::invalid);
@@ -341,8 +567,22 @@ public:
             return closed();
         if (source == frontend::MenuSource::global)
             return activateGlobal(id);
-        if (source != frontend::MenuSource::context)
+        if (source == frontend::MenuSource::application) {
+            const auto found = std::ranges::find(menuIds, id);
+            if (!window)
+                return closed();
+            if (found == menuIds.end())
+                return std::unexpected(frontend::WindowFailure::invalid);
+            chooseMenu(static_cast<std::size_t>(found - menuIds.begin()));
+            return {};
+        }
+        if (source == frontend::MenuSource::tray) {
+    #if defined(__linux__)
+            return trayIcon.activate(id);
+    #else
             return unsupported();
+    #endif
+        }
         if (!window)
             return closed();
         if (!pending || !pending->choose(id))
@@ -400,10 +640,33 @@ private:
         return result;
     }
 
-    CefRefPtr<CefWindow>      window;
-    CefRefPtr<CefView>        view;
-    CefRefPtr<CefContextMenu> pending;
-    WindowPlacement           remembered{};
+    CefRefPtr<CefWindow>                window;
+    CefRefPtr<CefView>                  view;
+    CefRefPtr<CefContextMenu>           pending;
+    WindowPlacement                     remembered{};
+    CefRefPtr<CefPanel>                 menuBar;
+    std::unique_ptr<CefApplicationMenu> applicationMenu;
+    std::vector<std::string>            menuIds;
+    std::vector<bool>                   menuEnabled;
+    Selected                            menuSelected;
+    #if defined(__linux__)
+    frontend::detail::sni::TrayIcon trayIcon;  // a StatusNotifierItem on the session bus
+    #endif
+
+    void chooseMenu(std::size_t index) noexcept {
+        if (index >= menuIds.size() || !menuEnabled[index] || !menuSelected)
+            return;
+        try {
+            // Copies: the handler may replace the menu it comes from.
+            const auto id      = menuIds[index];
+            const auto handler = menuSelected;
+            handler(id);
+        } catch (...) {
+            try {
+                log::error("CEF: a menu handler failed");
+            } catch (...) { }
+        }
+    }
     #if defined(__linux__)
     std::unique_ptr<frontend::detail::x11::GlobalShortcuts> grabber;  // the global shortcuts, X11 only
     #endif

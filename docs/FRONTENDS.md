@@ -114,9 +114,9 @@ use the service.
 |---|---|---|---|---|
 | position, always on top | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |
 | size, maximize, full screen, minimize, minimum size | yes | yes | yes | yes |
-| application menu and shortcuts | menu bar in the window | the macOS menu bar | menu bar; shortcuts while the page has the keyboard | `unsupported` |
+| application menu and shortcuts | menu bar in the window | the macOS menu bar | menu bar; shortcuts while the page has the keyboard | a bar of buttons above the page; shortcuts are accelerators of the window (none with Meta) |
 | context menu | yes | yes | yes | yes |
-| notification icon | `unsupported` (GTK 4 has none) | status item | notification area | `unsupported` |
+| notification icon | StatusNotifierItem on the session bus (GTK 4 has no status icon); `failed` without a notification area | status item | notification area | Linux: as WebKitGTK; elsewhere `unsupported` |
 | `activate("context", id)` (automation) | yes | yes, while the menu is shown | yes, while the menu is shown | yes |
 | global shortcuts (`setGlobalShortcuts`) | X11 only (keys grabbed on the root window); `unsupported` under Wayland | Carbon hot keys | `RegisterHotKey` | X11 only; `unsupported` under Wayland |
 
