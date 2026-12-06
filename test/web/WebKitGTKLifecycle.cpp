@@ -505,6 +505,108 @@ void closeWithScriptDialog() {
         throw std::runtime_error("The script dialog was not opened");
 }
 
+/// The window's menu, driven as a user does: its shortcut by a real key press (XTest), a context menu dismissed without a
+/// choice, and the always-on-top request a window manager receives.
+void windowMenu() {
+    std::vector<std::string>                selected;
+    std::vector<std::optional<std::string>> contextAnswers;
+    const FakeClick                         pointer;
+    if (!pointer.available())
+        throw std::runtime_error("XTest is unavailable: run the scenario under Xvfb with libXtst");
+    using FakeKey               = int (*)(void*, unsigned, int, unsigned long);
+    using Keycode               = unsigned char (*)(void*, unsigned long);
+    using Select                = int (*)(void*, unsigned long, long);
+    using Pending               = int (*)(void*);
+    using Next                  = int (*)(void*, void*);
+    using Open                  = void* (*)(const char*);
+    using Close                 = int (*)(void*);
+    const auto key              = reinterpret_cast<FakeKey>(dlsym(pointer.xtest, "XTestFakeKeyEvent"));
+    const auto keycode          = reinterpret_cast<Keycode>(dlsym(pointer.x11, "XKeysymToKeycode"));
+    const auto select           = reinterpret_cast<Select>(dlsym(pointer.x11, "XSelectInput"));
+    const auto pending          = reinterpret_cast<Pending>(dlsym(pointer.x11, "XPending"));
+    const auto next             = reinterpret_cast<Next>(dlsym(pointer.x11, "XNextEvent"));
+    const auto closeX           = reinterpret_cast<Close>(dlsym(pointer.x11, "XCloseDisplay"));
+    const auto openX            = reinterpret_cast<Open>(dlsym(pointer.x11, "XOpenDisplay"));
+    int        tick             = 0;
+    int        waiting          = 0;
+    bool       above            = false;
+    void*      manager          = nullptr;
+    ScenarioFrontend::configure = [](gtk::Session&) { };
+    ScenarioFrontend::finished  = [&](gtk::Session& session) {
+        const char* title = session.a.viewTitle(session.view);
+        if (!title || std::string_view(title) != "ready" || !pointer.mapped(session.window))
+            return false;
+        auto& control = *session.control;
+        // The key press is repeated until the window takes it (a cold start can map it before it accepts input); the
+        // following steps count from there.
+        if (tick < 8 || !selected.empty() || tick > 300)
+            ++tick;
+        else if (++waiting % 5 == 0) {
+            pointer.click(session.window, 200, 150, 1);
+            const auto control_ = keycode(pointer.display, 0xffe3);  // XK_Control_L
+            const auto s        = keycode(pointer.display, 0x73);    // XK_s
+            key(pointer.display, control_, 1, 0);
+            key(pointer.display, s, 1, 0);
+            key(pointer.display, s, 0, 0);
+            key(pointer.display, control_, 0, 0);
+            pointer.flush(pointer.display);
+            if (waiting > 150)
+                tick = 301;  // give up: the checks below report it
+        }
+        if (tick == 1) {
+            const webfront::Menu menu{
+                {.label = "File", .items = {{.id = "save", .label = "Save", .shortcut = "Ctrl+S"}}}
+            };
+            if (!control.setMenu(menu, [&](const std::string& id) {
+                    selected.push_back(id);
+                }))
+                throw std::runtime_error("The menu was refused");
+        } else if (tick == 5) {
+            pointer.click(session.window, 200, 150, 1);  // without a window manager, keys go to the window under the pointer
+        } else if (tick == 20) {
+            if (!control.showContextMenu(
+                    {
+                        {.id = "copy", .label = "Copy"}
+            },
+                    10,
+                    10,
+                    [&](std::optional<std::string> id) {
+                        contextAnswers.push_back(std::move(id));
+                    }))
+                throw std::runtime_error("The context menu was refused");
+        } else if (tick == 25) {
+            if (!static_cast<gtk::GtkWindowControl&>(control).dismissContextMenu())
+                throw std::runtime_error("No context menu is shown");
+        } else if (tick == 30) {
+            // Stands for a window manager: the requests sent to the root window arrive here.
+            manager = openX(nullptr);
+            select(manager, pointer.root(manager), 1L << 20);  // SubstructureRedirectMask
+            pointer.flush(manager);
+            if (!control.setAlwaysOnTop(true))
+                throw std::runtime_error("Always on top was refused under X11");
+        } else if (tick > 30) {
+            while (pending(manager)) {
+                long event[24]{};
+                next(manager, event);
+                if (static_cast<int>(event[0] & 0xffffffff) == 33)  // ClientMessage
+                    above = true;
+            }
+            return above || tick > 200;
+        }
+        return false;
+    };
+    ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
+    app.show("file-services.html?choose");
+    if (manager)
+        closeX(manager);
+    if (selected != std::vector<std::string>{"save"})
+        throw std::runtime_error("Ctrl+S did not choose the menu item (" + std::to_string(selected.size()) + " selections)");
+    if (contextAnswers.size() != 1 || contextAnswers.front())
+        throw std::runtime_error("The dismissed context menu must answer once, with nothing");
+    if (!above)
+        throw std::runtime_error("No _NET_WM_STATE request reached the root window");
+}
+
 void windowTitle() {
     gtk::initialize();
     const auto titleOf = [](webfront::WindowOptions window) {
@@ -686,6 +788,7 @@ void run(std::string_view mode) {
         {            "poll-failure",           pollFailure},
         {     "profile-permissions",    profilePermissions},
         {            "window-title",           windowTitle},
+        {             "window-menu",            windowMenu},
         {                "download",              download},
         {       "download-user-dir", downloadUserDirectory},
         {       "close-with-dialog",       closeWithDialog},

@@ -25,7 +25,9 @@
 #include "UIExecutor.hpp"
 #include "Url.hpp"
 #include "WebKitGTKPolicy.hpp"
+#include "WebKitGTKWindow.hpp"
 #include "Window.hpp"
+#include "WindowControl.hpp"
 #include "WindowRegistry.hpp"
 
 #include <atomic>
@@ -94,6 +96,9 @@ public:
     const char* (*windowGetTitle)(Object)                                         = symbol<decltype(windowGetTitle)>("gtk_window_get_title");
     void (*windowSize)(Object, int, int)                                          = symbol<decltype(windowSize)>("gtk_window_set_default_size");
     void (*windowChild)(Object, Object)                                           = symbol<decltype(windowChild)>("gtk_window_set_child");
+    Object (*boxNew)(int, int)                                                    = symbol<decltype(boxNew)>("gtk_box_new");
+    void (*boxAppend)(Object, Object)                                             = symbol<decltype(boxAppend)>("gtk_box_append");
+    void (*widgetVexpand)(Object, int)                                            = symbol<decltype(widgetVexpand)>("gtk_widget_set_vexpand");
     void (*windowMaximize)(Object)                                                = symbol<decltype(windowMaximize)>("gtk_window_maximize");
     void (*windowFullscreen)(Object)                                              = symbol<decltype(windowFullscreen)>("gtk_window_fullscreen");
     void (*windowDecorated)(Object, int)                                          = symbol<decltype(windowDecorated)>("gtk_window_set_decorated");
@@ -375,6 +380,7 @@ struct Session : FailureState {
     Api&                                 a       = api();
     Api::Object                          loop    = a.loopNew(nullptr, 0);
     Api::Object                          window  = nullptr;
+    Api::Object                          content = nullptr;  // the vertical box of the window: the menu bar, then the view
     Api::Object                          view    = nullptr;
     Api::Object                          network = nullptr;
     webfront::detail::BoundContentPolicy policy;
@@ -418,8 +424,12 @@ struct Session : FailureState {
     unsigned                       portalTimer      = 0;  // retries the Wayland export until the toplevel can be exported
     int                            portalAttempts   = 0;
     std::uint64_t                  portalGeneration = 0;  // the publication this session's identifier belongs to
-    unsigned long                  windowHandler    = 0;
-    std::vector<unsigned long>     viewHandlers;
+    /// The control of the window (position, state, menus), and the placement saved by an earlier session.
+    std::unique_ptr<GtkWindowControl> control;
+    std::optional<WindowPlacement>    savedPlacement;
+    bool                              mapped        = false;
+    unsigned long                     windowHandler = 0;
+    std::vector<unsigned long>        viewHandlers;
     /// Profile files of the GStreamer opt-out (`WindowOptions::media == false`); empty otherwise.
     std::filesystem::path          mediaPlugins, mediaRegistry;
     unsigned long                  messageHandler = 0;  // on the content manager, not on the view
@@ -432,6 +442,7 @@ struct Session : FailureState {
     Session(const Session&)            = delete;
     Session& operator=(const Session&) = delete;
     ~Session() {
+        control.reset();  // before the widgets it uses
         if (portalTimer)
             a.sourceRemove(std::exchange(portalTimer, 0));
         stopNavigationTimer();
@@ -486,9 +497,29 @@ struct Session : FailureState {
         a.windowDestroy(std::exchange(window, nullptr));
     }
 
+    /// Keeps the placement of the application's own window for its next one, while the window is still on screen.
+    void keepPlacement() noexcept {
+        if (secondary || !mapped || !control || windowOptions.rememberAs.empty())
+            return;
+        try {
+            if (const auto placement = control->restorablePlacement())
+                savePlacement(windowOptions, *placement);
+        } catch (...) { }
+    }
+    /// What needs a mapped window: the saved position, if it is still on a screen, and the level of the window.
+    void placeWindow() {
+        mapped = true;
+        if (savedPlacement && reachable(*savedPlacement, control->screens()))
+            static_cast<void>(control->move(*savedPlacement->x, *savedPlacement->y));
+        if (windowOptions.alwaysOnTop)
+            static_cast<void>(control->setAlwaysOnTop(true));
+    }
+
     void close() noexcept {
         const bool first = !closed;
-        closed           = true;
+        if (first)
+            keepPlacement();
+        closed = true;
         mediaScope.reset();
         a.loopQuit(loop);
         // A secondary window is destroyed later, from an idle callback: it disappears now, so that the close request that
@@ -557,10 +588,18 @@ struct Session : FailureState {
         }
         view = a.refSink(a.objectNew(a.viewType(), "web-context", context, "network-session", network, nullptr));
         a.unref(context);
+        if (!secondary) {
+            savedPlacement = loadPlacement(windowOptions);
+            windowOptions  = restoredOptions(std::move(windowOptions), savedPlacement);
+        }
         window = a.windowNew();
         a.windowTitle(window, windowOptions.title.c_str());
         a.windowSize(window, windowOptions.width, windowOptions.height);
-        a.windowChild(window, view);
+        content = a.boxNew(1 /*GTK_ORIENTATION_VERTICAL*/, 0);
+        a.widgetVexpand(view, 1);
+        a.boxAppend(content, view);
+        a.windowChild(window, content);
+        control = std::make_unique<GtkWindowControl>(window, content, view);
         if (windowOptions.minimumWidth > 0 || windowOptions.minimumHeight > 0)  // -1: no minimum on that side
             a.widgetSizeRequest(window,
                                 windowOptions.minimumWidth > 0 ? windowOptions.minimumWidth : -1,
@@ -596,7 +635,8 @@ struct Session : FailureState {
     void presentHidden() {
         a.widgetOpacity(window, 0.01);  // GTK does not draw a widget at 0, and WebKit would wait for a frame forever
         a.windowPresent(window);
-        if (!secondary)                 // the portal identifier is that of the application's own window
+        placeWindow();
+        if (!secondary)  // the portal identifier is that of the application's own window
             startPortalExport();
     }
     /// Shows the window once the page painted its first frame, or when the delay expired.
@@ -1000,10 +1040,11 @@ struct OpenOptions {
     ViewLaunch                    launch{};
     std::chrono::milliseconds     startupTimeout{30000};  // the initial document must load within this interval
     // The test injections of ViewOptions, for the first window and for the secondary ones.
-    std::function<std::vector<std::string>()> chooseFiles{};
-    std::filesystem::path                     downloadDirectory{};
-    std::function<void(const std::string&)>   downloadFinished{};
-    ScriptDialogHandler                       answerScriptDialog{};
+    std::function<std::vector<std::string>()>              chooseFiles{};
+    std::filesystem::path                                  downloadDirectory{};
+    std::function<void(const std::string&)>                downloadFinished{};
+    ScriptDialogHandler                                    answerScriptDialog{};
+    std::function<std::optional<std::string>(const Menu&)> answerContextMenu{};
 };
 
 /// The options a frontend receives, as the session of a window takes them.
@@ -1015,7 +1056,8 @@ inline OpenOptions openOptionsOf(const ViewOptions& view) {
             .chooseFiles        = view.chooseFiles,
             .downloadDirectory  = view.downloadDirectory,
             .downloadFinished   = view.downloadFinished,
-            .answerScriptDialog = view.answerScriptDialog};
+            .answerScriptDialog = view.answerScriptDialog,
+            .answerContextMenu  = view.answerContextMenu};
 }
 
 /// What the registry of the secondary windows (WindowRegistry.hpp) asks of GTK: reaping is an idle callback.
@@ -1101,6 +1143,8 @@ open(std::string_view address, std::string_view port, std::string_view file, con
     session.downloadFinished   = options.downloadFinished;
     session.answerScriptDialog = options.answerScriptDialog;
     session.create(mode);
+    session.control->answerContextMenu = options.answerContextMenu;
+    PublishedWindowControl publishedControl(windowControlHostOf<WebKitGTKHost>(), *session.control);
     if (options.configure)
         options.configure(session);
     // g_idle_add_full is thread-safe and wakes the main context the loop of run() iterates. GTK realizes the window at

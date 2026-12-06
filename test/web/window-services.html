@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Window services</title>
+<script src="WebFront.js"></script>
+<script>
+    // Drives webfront.services.window.* from the embedded view (ADR-020); the host checks the report.
+    const call = (name, ...values) => webFront.cppFunction("webfront.services.window." + name)(...values);
+    const events = [];
+    window.webfrontWindowEvents = (source, id, request) => events.push(source + ":" + id + ":" + request);
+    const wait = async (what, predicate) => {
+        for (let i = 0; i < 400; ++i) {
+            if (await predicate()) return;
+            await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        throw new Error("timeout waiting for " + what + " (events: " + events.join(" ") + ")");
+    };
+    const rejects = async (code, promise) => {
+        try { await promise; } catch (error) {
+            if (error.code === code) return;
+            throw new Error("expected " + code + ", got " + error.code + " " + error.message);
+        }
+        throw new Error("expected " + code + ", but the call succeeded");
+    };
+    const item = (depth, id, label, shortcut = "", flags = 0) => [depth, id, label, shortcut, flags];
+    const menu = [item(0, "", "File"), item(1, "save", "Save", "Ctrl+S"), item(1, "", "", "", 8), item(1, "wrap", "Wrap", "", 6)];
+
+    async function exercise() {
+        const features = await call("features");
+        const has = name => features.includes(name);
+
+        const placement = () => call("placement");
+        if (has("size")) {
+            await call("resize", 640, 480);
+            await wait("the size", async () => { const p = await placement(); return p[3] === 640 && p[4] === 480; });
+        }
+        if (has("position")) {
+            await call("move", 60, 80);
+            await wait("the position", async () => { const p = await placement(); return p[0] && p[1] === 60 && p[2] === 80; });
+        } else {
+            await rejects("window.unsupported", call("move", 60, 80));
+        }
+        await call("minimumSize", 200, 150);
+        await rejects("window.invalid", call("resize", 0, -1));
+        if (has("alwaysOnTop")) {
+            await call("alwaysOnTop", true);
+            await call("alwaysOnTop", false);
+        } else {
+            await rejects("window.unsupported", call("alwaysOnTop", true));
+        }
+
+        await rejects("window.invalid", call("setMenu", [item(1, "deep", "Too deep")]));
+        await rejects("window.invalid", call("setMenu", [item(0, "a", "A"), item(0, "a", "Twice")]));
+        if (has("menu")) {
+            await call("setMenu", menu);
+            await call("activate", "application", "save");
+            await wait("the menu selection", () => events.includes("application:save:0"));
+            await rejects("window.invalid", call("activate", "application", "absent"));
+            await call("setMenu", []);
+        } else {
+            await rejects("window.unsupported", call("setMenu", menu));
+        }
+        if (has("contextMenu")) {
+            await call("contextMenu", [item(0, "copy", "Copy"), item(0, "paste", "Paste")], 20, 30, 7);
+            if (!(await webFront.cppFunction("contextAnswered")()))
+                await call("activate", "context", "paste");
+            await wait("the context menu selection", () => events.includes("context:paste:7"));
+        }
+        if (has("tray")) {
+            try {
+                await call("setTray", "WF", "WebFront test", [item(0, "quit", "Quit")]);
+                await call("activate", "tray", "quit");
+                await wait("the tray selection", () => events.includes("tray:quit:0"));
+                await call("removeTray");
+            } catch (error) {
+                if (error.code !== "window.failed") throw error;  // no notification area in this session
+            }
+        } else {
+            await rejects("window.unsupported", call("setTray", "WF", "WebFront test", []));
+        }
+        return features.join(",");
+    }
+
+    // A connection that is not the view changes nothing: a second copy of the bridge script, run in a scope of its own
+    // without the launch proof (which the first copy holds in its closure), presents none.
+    async function outsider() {
+        const scope = {location, crypto, WebSocket, setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window)};
+        new Function("globalThis", await (await fetch("WebFront.js")).text())(scope);
+        const other = scope.webFront;
+        await other.ready;
+        const from = name => other.cppFunction("webfront.services.window." + name);
+        await rejects("window.notEmbedded", from("resize")(100, 100));
+        await rejects("window.notEmbedded", from("features")());
+    }
+
+    webFront.ready.then(async () => {
+        let report;
+        try {
+            await outsider();
+            report = "ok:" + await exercise();
+        } catch (error) {
+            report = "failed: " + error.message;
+        }
+        await webFront.cppFunction("windowReport")(report);
+    });
+</script>
