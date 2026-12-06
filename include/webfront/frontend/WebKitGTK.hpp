@@ -443,7 +443,10 @@ struct Session : FailureState {
     Session(const Session&)            = delete;
     Session& operator=(const Session&) = delete;
     ~Session() {
-        // A secondary window destroyed with the first one (the registry's clear) never ran close(): its control goes here.
+        // A secondary window destroyed with the first one (the registry's clear) never ran close(): its placement is kept and
+        // its control withdrawn here.
+        if (!closed)
+            keepPlacement();
         if (secondary && control)
             secondaryWindowControlsOf<WebKitGTKHost>().retract(page, *control);
         control.reset();  // before the widgets it uses

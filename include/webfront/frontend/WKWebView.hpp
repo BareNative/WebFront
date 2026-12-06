@@ -338,6 +338,9 @@ struct Session {
 
     ~Session() {
         *alive = nullptr;
+        // A secondary window destroyed with the first one never ran close(): its placement is kept here.
+        if (!closed)
+            keepPlacement();
         if (secondary && control)
             secondaryWindowControlsOf<WKWebViewFrontend>().retract(page, *control);
         control.reset();  // while the window and the main menu are still those of this session
