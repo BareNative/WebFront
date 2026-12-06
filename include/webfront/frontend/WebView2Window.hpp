@@ -27,6 +27,9 @@
 
 namespace webfront::frontend::detail::win32 {
 
+/// How many menu loops run on this thread: a secondary window is not destroyed under one (its control is in use).
+inline thread_local int modalDepth = 0;
+
 /// The message the notification icon sends to the window.
 inline constexpr UINT trayMessage = WM_APP + 0x4C5;
 
@@ -113,12 +116,14 @@ class WindowControlWin32 : public WindowControl {
     }
     /// Runs menu with TrackPopupMenu, the interface thread's work still running.
     BOOL trackModal(HMENU menu, POINT at) {
-        const auto outer  = std::exchange(activePump, &modalPump);
+        const auto outer = std::exchange(activePump, &modalPump);
+        ++modalDepth;
         const auto timer  = SetTimer(nullptr, 0, 25, onModalTimer);
         const auto chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
         if (timer)
             KillTimer(nullptr, timer);
         activePump = outer;
+        --modalDepth;
         return chosen;
     }
 

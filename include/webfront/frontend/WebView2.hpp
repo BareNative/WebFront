@@ -166,6 +166,13 @@ inline constexpr UINT drainMessage   = WM_APP + 0x4C3;  // UIExecutor: run what 
 inline constexpr UINT reapMessage    = WM_APP + 0x4C4;  // secondary windows (#616): destroy those that closed
 
 inline void reapSecondaryWindows();                     // defined with the registry of the windows, after Session
+/// Reaps the secondary windows that closed, unless a menu's modal loop runs (its window could be one of them): then later.
+inline void reapUnlessModal(HWND primary) {
+    if (win32::modalDepth > 0)
+        SetTimer(primary, 0x5749 /*Session::reapTimerId*/, 100, nullptr);
+    else
+        reapSecondaryWindows();
+}
 
 struct CaptureJob {
     std::promise<CaptureResult> done;
@@ -576,6 +583,7 @@ private:
     static constexpr UINT_PTR presentTimerId = 0x5746;
     static constexpr UINT_PTR startupTimerId = 0x5747;
     static constexpr UINT_PTR unloadTimerId  = 0x5748;
+    static constexpr UINT_PTR reapTimerId    = 0x5749;  // a reap deferred while a menu's modal loop runs
     // The wParam of the WM_CLOSE that finishUnload() posts: the page has ended, the window closes now.
     static constexpr WPARAM unloadedClose = 0x5748;
     // The longest wait for a closing secondary window's page to end, after which it closes all the same.
@@ -887,7 +895,7 @@ private:
                 uiExecutorHostOf<WebView2Frontend>().drain();
                 return true;
             case reapMessage:
-                reapSecondaryWindows();
+                reapUnlessModal(handle);
                 return true;
             case WM_CLOSE:
                 // A secondary window first ends its page (#708); the WM_CLOSE of finishUnload() then closes it. Any
@@ -916,6 +924,11 @@ private:
         }
         if (self && self->secondary && message == WM_TIMER && wParam == startupTimerId && self->startupTimer) {
             self->secondaryStartupTimedOut();
+            return 0;
+        }
+        if (message == WM_TIMER && wParam == reapTimerId) {
+            KillTimer(handle, reapTimerId);
+            reapUnlessModal(handle);
             return 0;
         }
         if (self && message == WM_TIMER && wParam == unloadTimerId && self->unloadTimer) {
