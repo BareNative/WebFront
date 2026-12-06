@@ -29,6 +29,8 @@ namespace webfront::frontend::detail::win32 {
 
 /// How many menu loops run on this thread: a secondary window is not destroyed under one (its control is in use).
 inline thread_local int modalDepth = 0;
+/// The context menu shown last on this thread, whichever window shows it: the one EndMenu() ends.
+inline thread_local const void* topmostContext = nullptr;
 
 /// The message the notification icon sends to the window.
 inline constexpr UINT trayMessage = WM_APP + 0x4C5;
@@ -545,7 +547,8 @@ public:
             return closed();
         if (source == MenuSource::context) {
             // Only while a context menu is shown: the call runs inside its modal loop, which EndMenu() ends.
-            if (!shownContext)
+            // A menu under another one (of another window) cannot be ended without ending that one: refused.
+            if (!shownContext || shownContext != topmostContext)
                 return std::unexpected(WindowFailure::invalid);
             const auto found = std::ranges::find(shownContext->ids, id);
             if (found == shownContext->ids.end())
@@ -585,10 +588,12 @@ protected:
         ClientToScreen(window, &at);
         SetForegroundWindow(window);
         // A menu shown from inside another one's loop replaces it as the one activate() chooses in, until it closes.
-        shown.menu        = popup;
-        const auto outer  = std::exchange(shownContext, &shown);
-        const auto chosen = trackModal(popup, at);
-        shownContext      = outer;
+        shown.menu          = popup;
+        const auto outer    = std::exchange(shownContext, &shown);
+        const auto outerTop = std::exchange(topmostContext, &shown);
+        const auto chosen   = trackModal(popup, at);
+        shownContext        = outer;
+        topmostContext      = outerTop;
         DestroyMenu(popup);
         std::optional<std::string> id;
         if (chosen >= static_cast<BOOL>(contextBase) && static_cast<std::size_t>(chosen) - contextBase < shown.ids.size())
