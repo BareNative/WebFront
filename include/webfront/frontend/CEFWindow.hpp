@@ -19,7 +19,6 @@
     #include "cef_task.h"
     #include "views/cef_display.h"
     #include "views/cef_window.h"
-    #include "wrapper/cef_closure_task.h"
 
     #if defined(__linux__)
         #include "internal/cef_types_linux.h"
@@ -32,6 +31,20 @@
 namespace webfront::cef {
 
 using frontend::WindowPlacement;
+
+/// A function run as a task of CEF's interface thread.
+class FunctionTask : public CefTask {
+public:
+    explicit FunctionTask(std::function<void()> work) : function(std::move(work)) { }
+    void Execute() override {
+        if (function)
+            function();
+    }
+
+private:
+    std::function<void()> function;
+    IMPLEMENT_REFCOUNTING(FunctionTask);
+};
 
 /// One context menu: its ids, what was chosen, and the answer it owes once.
 class CefContextMenu : public CefMenuModelDelegate {
@@ -302,12 +315,7 @@ public:
         if (!grabber)
             grabber = std::make_unique<frontend::detail::x11::GlobalShortcuts>(
                 [](std::function<void()> work) {
-                    CefPostTask(TID_UI,
-                                base::BindOnce(
-                                    [](std::function<void()> task) {
-                                        task();
-                                    },
-                                    std::move(work)));
+                    CefPostTask(TID_UI, new FunctionTask(std::move(work)));
                 },
                 [this](std::size_t index) {
                     fireGlobal(index);
