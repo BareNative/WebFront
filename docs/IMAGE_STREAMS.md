@@ -107,6 +107,39 @@ WebCodecs, same method as below (median / 95th percentile):
 | VP9 | 2.7 / 3.2 ms | 7.3 / 8.3 ms | 27 / 53 ms | 39 / 51 ms |
 | H.264 baseline (Annex B) | 2.3 / 2.8 ms | 6.3 / 7.3 ms | 29 / 39 ms | 37 / 51 ms |
 
+### Jetson Orin Nano
+
+Recorded on 2026-12-06 by a maintainer dispatch of the hardware validation (run 47639415990, WebKitGTK, 6 cores,
+`aarch64`, JPEG encoded on the host with libjpeg, shared memory track present), one run each. **The runner is deliberately
+throttled** ([JETSON_RUNNER](JETSON_RUNNER.md)): `nice 15`, idle I/O priority and a service limit of 1.5 cores, so the
+host CPU column cannot exceed about 1.5 and every figure is that of a board that shares its time. The load of the board
+besides the job is unknown. The figures are not comparable with the PC's.
+
+| Track | 960x720 at 30 fps: fps, latency, CPU | 960x720 max fps | 1920x1080 at 30 fps: fps, latency, CPU | 1920x1080 max fps |
+| --- | --- | ---: | --- | ---: |
+| raw-bridge | 19.4, 69.1 / 114, 0.91 + 0.53 | 21.8 | 11.2, 165 / 186, 0.72 + 0.72 | 12.6 |
+| raw-route | 9.4, 182 / 271, 0.75 + 0.70 | 10.0 | 4.6, 400 / 427, 0.52 + 0.96 | 4.8 |
+| jpeg-bridge | 21.0, 69.7 / 103, 1.10 + 0.34 | 21.3 | 15.6, 99.8 / 156, 1.01 + 0.45 | 15.4 |
+| jpeg-route | 13.6, 107 / 171, 1.16 + 0.29 | 19.0 | 10.0, 182 / 267, 1.05 + 0.42 | 11.1 |
+| raw-shared | 27.4, 9.7 / 67.0, 1.20 + 0.23 | 56.3 | 23.8, 21.8 / 76.4, 1.14 + 0.30 | 36.0 |
+
+libjpeg took 10 to 14 ms per frame at 960 x 720 and 34 ms at 1920 x 1080, on one thread: at 1080p the encoding alone is
+the whole frame period. Drawing a JPEG took the page 30 to 42 ms and 44 to 58 ms. Frames were about the same size as on
+the PC (81 KB and 238 KB). The WebCodecs test failed for VP8, VP9 and H.264 at both sizes (`EncodingError: Decode error`):
+**no decoding figure** for the board.
+
+What the board changes in the conclusions:
+
+- **Holds:** the streamed route is the worst track everywhere, and shared memory the best by a wide margin. JPEG over the
+  bridge is the better of the two portable tracks at 1920 x 1080 (15.6 fps and 100 ms, where raw reaches 11.2 fps and
+  165 ms).
+- **Differs:** at 960 x 720 JPEG and raw pixels are equal here (21.0 and 19.4 fps, 70 and 69 ms), because the host encoding
+  and the page decoding cost what the transfer saves. **Neither portable track holds 30 images a second on the board,
+  even at 960 x 720**, within the CPU limit of this runner; an unthrottled board was not measured. A host that needs 30
+  images a second at 1080p on this class of hardware needs more than a single libjpeg thread.
+- The host used about one core in every case, up against the runner's limit, which may bound the figures; they say how
+  the board behaves under this limit, not what its hardware can do.
+
 ### Encoding on the host
 
 `test/web/image-stream/host-encoders.sh` times ffmpeg 8.0.1 on the same frames (160 per size, RGBA input, conversion
@@ -122,7 +155,10 @@ included), wall / CPU milliseconds per frame and bytes per frame:
 | h264_nvenc, h264_v4l2m2m | unavailable on this machine | unavailable |
 
 The encoders were not tuned to one quality, so sizes are not a comparison of compression. **NVENC was not measured**: this
-machine has no NVIDIA GPU, and NVIDIA lists the Jetson Orin Nano without a hardware video encoder.
+machine has no NVIDIA GPU, and NVIDIA lists the Jetson Orin Nano without a hardware video encoder. **On the Jetson
+runner the probe found** `/dev/dri/renderD128`, `/dev/dri/renderD129` and `/dev/nvidia0`, no `nvv4l2h264enc` GStreamer
+element, and no `ffmpeg`, so no encoder was timed there: NVENC, and any host video encoder on the board, stay
+unmeasured. Install `ffmpeg` or a GStreamer NVIDIA plugin set on the runner to change that.
 
 ### Decoding with WebCodecs
 
@@ -175,6 +211,16 @@ none held back.
 - A GPU-accelerated display, a physical screen, a browser on another machine.
 
 ## Running it again
+
+On the Jetson, the full hardware validation builds for over an hour; to measure alone (about ten minutes once built), dispatch
+a trusted branch with both inputs:
+
+```bash
+gh workflow run BuildAndTest.yml --ref <trusted-branch> -f jetson_orin=true -f jetson_orin_measure_only=true
+```
+
+The figures are the `image stream bench:`, `IMAGE-STREAMS` and `ENCODER` lines of the job log. The same workflow records
+the other engines with `-f image_streams=true`. On a workstation:
 
 ```bash
 cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_ENABLE_TESTING=ON -DWEBFRONT_EMBED_CEF=OFF \

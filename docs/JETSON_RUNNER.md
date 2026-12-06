@@ -26,6 +26,12 @@ it exists on the default branch. Dispatch it with:
 gh workflow run BuildAndTest.yml --ref <trusted-branch> -f jetson_orin=true
 ```
 
+Add `-f jetson_orin_measure_only=true` to run only the image stream measurement ([IMAGE_STREAMS](IMAGE_STREAMS.md)) without building the test suites, which takes over an hour:
+
+```bash
+gh workflow run BuildAndTest.yml --ref <trusted-branch> -f jetson_orin=true -f jetson_orin_measure_only=true
+```
+
 `HardwareWorkflows` in the fast CTest tier fixes the hardware workflow's literal
 control plane and the manual validation job, and rejects hardware labels elsewhere. Its mutation tests
 cover fork PR and PR-target triggers, additional jobs, weakened ref/actor checks
