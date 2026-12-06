@@ -128,7 +128,7 @@
         canvas.width = w;
         canvas.height = h;
         const times = [];
-        let late = 0, bytes = 0;
+        let late = 0, bytes = 0, processed = 0;
         for (const chunk of chunks) {
             const output = new Promise(resolve => { awaited = {timestamp: chunk.timestamp, resolve}; });
             const start = performance.now();
@@ -145,13 +145,14 @@
             } else if (!broken)
                 ++late;
             bytes += chunk.byteLength;
+            ++processed;
             if (broken) throw broken;
             if (late > 5) break;
         }
         decoder.close();
         times.sort((a, b) => a - b);
         const at = p => times.length ? Math.round(times[Math.floor(p * (times.length - 1))] * 100) / 100 : null;
-        return {frames: times.length, heldBack: late, chunkBytes: Math.round(bytes / chunks.length), decodeDrawMs50: at(0.5), decodeDrawMs95: at(0.95)};
+        return {frames: times.length, heldBack: late, chunkBytes: Math.round(bytes / processed), decodeDrawMs50: at(0.5), decodeDrawMs95: at(0.95)};
     }
 
     await webFront.ready;
