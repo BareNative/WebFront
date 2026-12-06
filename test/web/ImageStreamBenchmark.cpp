@@ -332,8 +332,9 @@ using BenchFrontend = WEBFRONT_TEST_FRONTEND;
 
 using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS, webfront::fs::NativeDebugFS>, BenchFrontend>;
 
+/// The callbacks, the route and the producer of the page's cases. It outlives the application whose callbacks refer to it;
+/// ProducerShutdown ends the work that uses the application while that one is still alive.
 class Bench {
-    App&                  app;
     int                   seconds;
     std::mutex            runMutex;
     std::shared_ptr<Run>  run;
@@ -422,16 +423,24 @@ class Bench {
         }
     }
 
-    void stopProducer() {
+public:
+    /// Asks the producer and the route's body to end, without waiting. Thread-safe.
+    void signalStop() {
         if (const auto state = current()) {
             std::scoped_lock lock(state->mutex);
             state->stopping = true;
             state->changed.notify_all();
         }
+    }
+
+    /// signalStop(), then joins the producer. On the server thread, or once the server has stopped.
+    void stopProducer() {
+        signalStop();
         if (producer.joinable())
             producer.join();
     }
 
+private:
     /// The streamed route: the response ends with the case. The body callback runs on a route worker, which it holds.
     webfront::http::RouteReply frames() {
         webfront::http::RouteReply reply;
@@ -461,11 +470,13 @@ class Bench {
     }
 
 public:
-    webfront::http::RouteTable::Registration route;
-    std::string                              failure = "the benchmark page closed without a report";  // empty: reported
+    std::string failure = "the benchmark page closed without a report";  // empty: reported
 
-    Bench(App& application, int duration, std::filesystem::path path) : app(application), seconds(duration), reportPath(std::move(path)) {
-        route = app.addRoute("/frames/", [this](const webfront::http::RouteRequest&) {
+    Bench(int duration, std::filesystem::path path) : seconds(duration), reportPath(std::move(path)) { }
+
+    /// Registers the route and the callbacks. The route is the caller's, to remove before the application is destroyed.
+    [[nodiscard]] webfront::http::RouteTable::Registration attach(App& app) {
+        auto route = app.addRoute("/frames/", [this](const webfront::http::RouteRequest&) {
             return frames();
         });
         app.cppFunction("benchProgress", [](const std::string& text) {
@@ -516,7 +527,7 @@ public:
             state->changed.notify_all();
         });
         // Runs the measured window after one second of warm-up and returns its figures as JSON.
-        app.cppFunction("benchMeasure", [this]() -> webfront::ResultTask<std::string> {
+        app.cppFunction("benchMeasure", [this, &app]() -> webfront::ResultTask<std::string> {
             const auto state = current();
             co_await app.resumeAfter(std::chrono::seconds(1));
             const auto before = cpuTimes();
@@ -556,7 +567,7 @@ public:
                 throw std::runtime_error("the host stopped sending: " + state->producerError);
             co_return json;
         });
-        app.cppFunction("benchReport", [this](const std::string& json) {
+        app.cppFunction("benchReport", [this, &app](const std::string& json) {
             std::cout << "IMAGE-STREAMS " << json << std::endl;
             try {
                 if (!reportPath.empty())
@@ -568,16 +579,37 @@ public:
             app.requestClose();
         });
         // A page that cannot go on says so, instead of leaving its window open for ever.
-        app.cppFunction("benchFailed", [this](const std::string& message) {
+        app.cppFunction("benchFailed", [this, &app](const std::string& message) {
             failure = "the benchmark page failed: " + message;
             app.requestClose();
         });
+        return route;
     }
 
     Bench(const Bench&)            = delete;
     Bench& operator=(const Bench&) = delete;
     ~Bench() {
         stopProducer();
+    }
+};
+
+/// Ends, while the application is alive, what refers to it or to the bench: the producer is told to stop, the server is
+/// stopped and its tasks drained, then the producer is joined (a callback may have started another until then).
+struct ProducerShutdown {
+    App&   app;
+    Bench& bench;
+
+    ProducerShutdown(App& application, Bench& measured) : app(application), bench(measured) { }
+    ProducerShutdown(const ProducerShutdown&)            = delete;
+    ProducerShutdown& operator=(const ProducerShutdown&) = delete;
+    ~ProducerShutdown() {
+        bench.signalStop();
+        try {
+            app.shutdown();
+        } catch (const std::exception& error) {
+            std::cerr << "image stream bench: " << error.what() << '\n';  // the application's destructor drains again
+        }
+        bench.stopProducer();
     }
 };
 
@@ -627,9 +659,13 @@ int main(int argc, char** argv) {
 #endif
         std::string failure;
         {
-            App   app(webfront::WebFrontConfig{.documentRoot = std::filesystem::absolute(positional[0])});
-            Bench bench(app, seconds, positional.size() > 1 ? positional[1] : "");
-            app.show("bench.html");
+            Bench bench(seconds, positional.size() > 1 ? positional[1] : "");  // outlives the application's callbacks
+            {
+                App                    app(webfront::WebFrontConfig{.documentRoot = std::filesystem::absolute(positional[0])});
+                const auto             route = bench.attach(app);
+                const ProducerShutdown shutdown(app, bench);  // last: runs first
+                app.show("bench.html");
+            }
             failure = bench.failure;
         }
         if (!failure.empty())
