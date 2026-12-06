@@ -660,6 +660,66 @@ void windowMenu() {
         throw std::runtime_error("The placement of a minimized window does not say that it is");
 }
 
+// A window maximized by the window manager keeps, for the next session, where it was just before.
+void windowNormalPosition() {
+    const FakeClick x;
+    if (!x.available())
+        throw std::runtime_error("XTest is unavailable: run the scenario under Xvfb with libXtst");
+    using Intern     = unsigned long (*)(void*, const char*, int);
+    using Change     = int (*)(void*, unsigned long, unsigned long, unsigned long, int, int, const unsigned char*, int);
+    using MoveWindow = int (*)(void*, unsigned long, int, int);
+    const auto                                         intern = reinterpret_cast<Intern>(dlsym(x.x11, "XInternAtom"));
+    const auto                                         change = reinterpret_cast<Change>(dlsym(x.x11, "XChangeProperty"));
+    const auto                                         move   = reinterpret_cast<MoveWindow>(dlsym(x.x11, "XMoveWindow"));
+    int                                                tick   = 0;
+    std::optional<webfront::frontend::WindowPlacement> kept;
+    std::vector<webfront::frontend::ScreenArea>        monitors;
+    ScenarioFrontend::configure = [](gtk::Session&) { };
+    ScenarioFrontend::finished  = [&](gtk::Session& session) {
+        const char* title = session.a.viewTitle(session.view);
+        if (!title || std::string_view(title) != "ready" || !x.mapped(session.window))
+            return false;
+        auto& control = *session.control;
+        ++tick;
+        if (tick == 1)
+            monitors = control.screens();
+        if (tick == 2) {
+            if (!control.move(90, 110))
+                throw std::runtime_error("The window could not be moved");
+        } else if (tick == 20) {
+            // What a window manager does when its user maximizes: it marks the window, then moves it.
+            const auto window  = x.xid(x.surface(session.window));
+            const long state[] = {static_cast<long>(intern(x.display, "_NET_WM_STATE_MAXIMIZED_VERT", 0)),
+                                  static_cast<long>(intern(x.display, "_NET_WM_STATE_MAXIMIZED_HORZ", 0))};
+            change(x.display, window, intern(x.display, "_NET_WM_STATE", 0), 4 /*XA_ATOM*/, 32, 0, reinterpret_cast<const unsigned char*>(state), 2);
+            move(x.display, window, 0, 0);
+            x.flush(x.display);
+        } else if (tick > 20) {
+            const auto now = control.placement();
+            if (now && now->maximized && now->x == 0) {
+                if (const auto restorable = control.restorablePlacement())
+                    kept = *restorable;
+                return true;
+            }
+            return tick > 200;
+        }
+        return false;
+    };
+    ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
+    app.show("file-services.html?choose");
+    // The monitors GDK lists, not the root window: a window in the first one is reachable, one far beyond all of them is not.
+    if (monitors.empty() || monitors.front().width <= 0 || monitors.front().height <= 0)
+        throw std::runtime_error("No monitor was reported for the X display");
+    const auto first = monitors.front();
+    if (!webfront::frontend::reachable({.x = first.x + 10, .y = first.y + 10, .width = 200, .height = 100}, monitors)
+        || webfront::frontend::reachable({.x = first.x + 100000, .y = first.y, .width = 200, .height = 100}, monitors))
+        throw std::runtime_error("The reachability of a position does not follow the monitors");
+    if (!kept)
+        throw std::runtime_error("The window did not report that it was maximized");
+    if (!kept->maximized || kept->x != 90 || kept->y != 110)
+        throw std::runtime_error("The position from before maximizing was lost: " + webfront::frontend::encodePlacement(*kept));
+}
+
 void windowTitle() {
     gtk::initialize();
     const auto titleOf = [](webfront::WindowOptions window) {
@@ -842,6 +902,7 @@ void run(std::string_view mode) {
         {     "profile-permissions",    profilePermissions},
         {            "window-title",           windowTitle},
         {             "window-menu",            windowMenu},
+        {  "window-normal-position",  windowNormalPosition},
         {                "download",              download},
         {       "download-user-dir", downloadUserDirectory},
         {       "close-with-dialog",       closeWithDialog},

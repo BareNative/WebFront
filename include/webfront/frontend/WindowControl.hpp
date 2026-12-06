@@ -576,6 +576,12 @@ inline void savePlacement(const WindowOptions& options, const WindowPlacement& p
     return options;
 }
 
+/// Whether a Linux session is a Wayland one, as Chromium decides when it picks its platform (XDG_SESSION_TYPE): there a
+/// program can neither place nor read the position of its windows, even though an X server (XWayland) may be reachable.
+[[nodiscard]] inline bool waylandSession(std::string_view sessionType) noexcept {
+    return sessionType == "wayland";
+}
+
 /// A screen, or the part of it windows may use.
 struct ScreenArea {
     int x{0};

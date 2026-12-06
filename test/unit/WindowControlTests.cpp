@@ -133,6 +133,29 @@ const Scenario reachablePlacement{"a placement on a screen that is gone is not a
                                       check(!reachable({.width = 800, .height = 600}, screens));
                                   }};
 
+const Scenario reachableOnSeveralMonitors{"a placement follows the monitors, not their bounding box", {"window-control"}, [] {
+                                              // A monitor left of the primary one (negative origin) and a smaller one above-right, with a gap.
+                                              const std::array screens{
+                                                  ScreenArea{-1280,    0, 1280, 1024},
+                                                  ScreenArea{    0,    0, 1920, 1080},
+                                                  ScreenArea{ 2200, -300,  800,  600}
+                                              };
+                                              check(reachable({.x = -1200, .y = 50, .width = 800, .height = 600}, screens));
+                                              check(reachable({.x = 2300, .y = -200, .width = 600, .height = 400}, screens));
+                                              // In the gap between the second and third monitors, and under the third one.
+                                              check(!reachable({.x = 1960, .y = 100, .width = 200, .height = 200}, screens));
+                                              check(!reachable({.x = 2300, .y = 500, .width = 600, .height = 400}, screens));
+                                              // Left of every monitor, and no monitor at all.
+                                              check(!reachable({.x = -2000, .y = 100, .width = 400, .height = 300}, screens));
+                                              check(!reachable({.x = 100, .y = 100, .width = 400, .height = 300}, std::span<const ScreenArea>{}));
+                                          }};
+
+const Scenario waylandSessions{"a Wayland session is recognized from its type", {"window-control"}, [] {
+                                   check(waylandSession("wayland"));
+                                   check(!waylandSession("x11"));
+                                   check(!waylandSession(""));
+                               }};
+
 const Scenario controlDefaults{"what a toolkit does not do is unsupported", {"window-control"}, [] {
                                    BareWindow window;
                                    check(window.move(1, 1).error() == WindowFailure::unsupported);

@@ -418,12 +418,22 @@ public:
             return std::unexpected(WindowFailure::invalid);
         if (!alive())
             return closed();
-        removeMenu();
-        if (!menu.empty()) {
-            menuSelected = std::move(selected);
-            menuBar      = build(withInheritedState(menu), CreateMenu(), applicationBase, menuIds, &accelerators);
-            if (!full && !SetMenu(window, menuBar))
+        if (menu.empty()) {
+            removeMenu();
+        } else {
+            // The new bar is complete before the old one goes: a refusal leaves the old menu in place.
+            std::vector<std::string> ids;
+            std::vector<Accelerator> keys;
+            const auto               bar = build(withInheritedState(menu), CreateMenu(), applicationBase, ids, &keys);
+            if (!full && !SetMenu(window, bar)) {
+                DestroyMenu(bar);
                 return std::unexpected(WindowFailure::failed);
+            }
+            if (const auto old = std::exchange(menuBar, bar))
+                DestroyMenu(old);  // already detached by SetMenu, or never attached while full screen
+            menuIds      = std::move(ids);
+            accelerators = std::move(keys);
+            menuSelected = std::move(selected);
         }
         DrawMenuBar(window);
         if (relayout)
@@ -436,30 +446,47 @@ public:
             return closed();
         if (tray && !validMenu(tray->menu))
             return std::unexpected(WindowFailure::invalid);
-        removeTray();
-        if (!tray)
+        if (!tray) {
+            removeTray();
             return {};
+        }
+        // Everything the new tray needs is made before the old one is touched: a refusal leaves the old tray in place.
+        HICON icon     = nullptr;
+        bool  ownsIcon = false;
         if (!tray->icon.empty()) {
-            trayIcon = static_cast<HICON>(LoadImageW(nullptr, tray->icon.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE));
-            if (!trayIcon)
+            icon = static_cast<HICON>(LoadImageW(nullptr, tray->icon.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE));
+            if (!icon)
                 return std::unexpected(WindowFailure::invalid);
-            ownsTrayIcon = true;
+            ownsIcon = true;
         } else
-            trayIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));  // IDI_APPLICATION, shared: never destroyed
+            icon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));  // IDI_APPLICATION, shared: never destroyed
+        std::vector<std::string> ids;
+        HMENU                    menu = nullptr;
         if (!tray->menu.empty())
-            trayMenu = build(withInheritedState(tray->menu), CreatePopupMenu(), trayBase, trayIds, nullptr);
-        traySelected          = std::move(selected);
+            menu = build(withInheritedState(tray->menu), CreatePopupMenu(), trayBase, ids, nullptr);
         auto data             = trayData();
         data.uFlags           = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         data.uCallbackMessage = trayMessage;
-        data.hIcon            = trayIcon;
+        data.hIcon            = icon;
         const auto tip        = wide(tray->tooltip.empty() ? tray->title : tray->tooltip);
         wcsncpy_s(data.szTip, tip.c_str(), _TRUNCATE);
-        if (!Shell_NotifyIconW(NIM_ADD, &data)) {
-            removeTray();
+        if (!Shell_NotifyIconW(trayShown ? NIM_MODIFY : NIM_ADD, &data)) {
+            if (menu)
+                DestroyMenu(menu);
+            if (ownsIcon)
+                DestroyIcon(icon);
             return std::unexpected(WindowFailure::failed);
         }
-        trayShown = true;
+        if (trayMenu)
+            DestroyMenu(trayMenu);
+        if (trayIcon && ownsTrayIcon)
+            DestroyIcon(trayIcon);
+        trayMenu     = menu;
+        trayIcon     = icon;
+        ownsTrayIcon = ownsIcon;
+        trayIds      = std::move(ids);
+        traySelected = std::move(selected);
+        trayShown    = true;
         return {};
     }
 

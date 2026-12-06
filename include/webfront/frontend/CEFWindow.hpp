@@ -188,7 +188,9 @@ public:
     /// Whether the system lets a program place its windows.
     static bool positionable() {
     #if defined(__linux__)
-        return cef_get_xdisplay() != nullptr;
+        // cef_get_xdisplay() is also set on a Wayland desktop (XWayland), where Chromium cannot place its windows.
+        const char* session = std::getenv("XDG_SESSION_TYPE");
+        return cef_get_xdisplay() != nullptr && !frontend::waylandSession(session ? session : "");
     #else
         return true;
     #endif

@@ -44,7 +44,7 @@ public:
     /// hasPosition, x, y, width, height, maximized, fullscreen, minimized.
     using Placement = std::tuple<bool, std::int32_t, std::int32_t, std::int32_t, std::int32_t, bool, bool, bool>;
 
-    /// The JavaScript function that receives the selections: (source, id, request). `source` is "application", "context"
+    /// The JavaScript function that receives the selections: (source, id, number). `number` is the request of a context menu, or the generation (given by the page with setMenu or setTray) of the menu a selection was made in. `source` is "application", "context"
     /// or "tray"; `id` is empty for a dismissed context menu.
     static constexpr const char* eventFunction = "webfrontWindowEvents";
 
@@ -84,13 +84,13 @@ public:
         add<void, std::int32_t, std::int32_t>("minimumSize", [](frontend::WindowControl& window, std::int32_t width, std::int32_t height) {
             check(window.setMinimumSize(width, height));
         });
-        addForCaller<void, Entries>("setMenu", [](frontend::WindowControl& window, UI caller, const Entries& entries) {
-            check(window.setMenu(menuOf(entries), notify(caller, "application")));
+        addForCaller<void, Entries, std::int32_t>("setMenu", [](frontend::WindowControl& window, UI caller, const Entries& entries, std::int32_t generation) {
+            check(window.setMenu(menuOf(entries), notify(caller, "application", generation)));
         });
-        addForCaller<void, std::string, std::string, Entries>(
+        addForCaller<void, std::string, std::string, Entries, std::int32_t>(
             "setTray",
-            [](frontend::WindowControl& window, UI caller, const std::string& title, const std::string& tooltip, const Entries& entries) {
-                check(window.setTray(frontend::Tray{.title = title, .tooltip = tooltip, .menu = menuOf(entries)}, notify(caller, "tray")));
+            [](frontend::WindowControl& window, UI caller, const std::string& title, const std::string& tooltip, const Entries& entries, std::int32_t generation) {
+                check(window.setTray(frontend::Tray{.title = title, .tooltip = tooltip, .menu = menuOf(entries)}, notify(caller, "tray", generation)));
             });
         add<void>("removeTray", [](frontend::WindowControl& window) {
             check(window.setTray(std::nullopt, {}));
@@ -154,9 +154,9 @@ private:
         return *std::move(result);
     }
 
-    static frontend::WindowControl::Selected notify(UI caller, std::string source) {
-        return [caller, source = std::move(source)](const std::string& id) {
-            caller.jsFunction(eventFunction)(source, id, std::int32_t{0});
+    static frontend::WindowControl::Selected notify(UI caller, std::string source, std::int32_t generation) {
+        return [caller, source = std::move(source), generation](const std::string& id) {
+            caller.jsFunction(eventFunction)(source, id, generation);
         };
     }
 

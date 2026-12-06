@@ -374,12 +374,13 @@ public:
             return std::unexpected(WindowFailure::invalid);
         if (!window)
             return closed();
+        // What can be refused is checked before the old menu is taken away.
+        const auto main = msg(application(), "mainMenu");
+        if (!menu.empty() && !main)
+            return std::unexpected(WindowFailure::failed);
         removeMenu();
         if (menu.empty())
             return {};
-        const auto main = msg(application(), "mainMenu");
-        if (!main)
-            return std::unexpected(WindowFailure::failed);
         menuSelected = std::move(selected);
         // Built into a menu of its own, then moved after the Application and Edit menus of the frontend.
         const Owned built(msg(classNamed("NSMenu"), "new"));
@@ -398,9 +399,11 @@ public:
             return closed();
         if (tray && !validMenu(tray->menu))
             return std::unexpected(WindowFailure::invalid);
-        removeTray();
-        if (!tray)
+        if (!tray) {
+            removeTray();
             return {};
+        }
+        // The icon is read before the old tray is taken away: an unreadable one leaves it in place.
         id image = nullptr;
         if (!tray->icon.empty()) {
             const Owned path(string(tray->icon.string()));
@@ -409,6 +412,7 @@ public:
                 return std::unexpected(WindowFailure::invalid);
             msg<void>(image, "setSize:", CGSize{18, 18});
         }
+        removeTray();
         statusItem         = msg(msg(msg(classNamed("NSStatusBar"), "systemStatusBar"), "statusItemWithLength:", static_cast<CGFloat>(-1)), "retain");
         const auto  button = msg(statusItem, "button");
         const Owned title(string(tray->title.empty() && !image ? std::string("\xE2\x97\x8F") : tray->title));
