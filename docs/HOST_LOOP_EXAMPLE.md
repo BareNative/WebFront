@@ -37,7 +37,7 @@ build/examples/WebFrontHostLoop
 | `--quality 0-3` | 0: 320 x 240; 1: 640 x 480; 2: 640 x 480 with 4 rays per pixel; 3: 960 x 720 with 4 rays per pixel (default). |
 | `--glass` | Start with the glass ball and its beams. |
 | `--browser` | Open the system browser even when the native window is built. |
-| `--stats` | Print the timings of an image every second. |
+| `--stats` | Print the transport and timings of an image every second. |
 | `--no-video` | Send pixels even when the machine has a video or JPEG encoder. |
 | `--capture-frames <1-600>` | With `--capture`, save numbered PNGs (`file-0000.png`, …) with a fixed 25 fps simulation clock. Each step waits for drawing and capture before advancing; rendering or PNG overhead never skips scene time. Default: one PNG at the exact `--capture` path. Failed frames return nonzero; earlier files remain. |
 | `--capture-demo` | With `--capture`, capture one continuous sequence, switch to glass after two thirds through the UI's settings handler, hide the statistics panel and use a 640 × 480 CSS-pixel window. Default: 300 frames (12 seconds at 25 fps); an explicit count must be a multiple of three. Combine with `--quality 0` for a 320 × 240 scene. |

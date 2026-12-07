@@ -38,6 +38,9 @@ Function load(const std::string& library, const char* name) {
 /// The functions used, from the libraries of the version of the headers this was compiled with.
 struct Library {
     decltype(&::cudaGetDeviceCount)                    deviceCount;
+    decltype(&::cudaGetDevice)                         getDevice;
+    decltype(&::cudaSetDevice)                         setDevice;
+    decltype(&::cudaStreamSynchronize)                 synchronize;
     decltype(&::cudaMalloc)                            allocate;
     decltype(&::cudaFree)                              release;
     decltype(&::cudaMemcpy)                            copy;
@@ -60,7 +63,9 @@ struct Library {
 
 private:
     static std::string cuda() {
-        return "libcudart.so." + std::to_string(CUDART_VERSION / 1000);
+        // The SONAME of the runtime carries the minor version up to CUDA 11, the major one alone afterwards.
+        return CUDART_VERSION < 12000 ? "libcudart.so." + std::to_string(CUDART_VERSION / 1000) + ".0"
+                                      : "libcudart.so." + std::to_string(CUDART_VERSION / 1000);
     }
     static std::string jpeg() {
         return "libnvjpeg.so." + std::to_string(NVJPEG_VER_MAJOR);
@@ -68,6 +73,9 @@ private:
 
     Library()
         : deviceCount(load<decltype(deviceCount)>(cuda(), "cudaGetDeviceCount")),
+          getDevice(load<decltype(getDevice)>(cuda(), "cudaGetDevice")),
+          setDevice(load<decltype(setDevice)>(cuda(), "cudaSetDevice")),
+          synchronize(load<decltype(synchronize)>(cuda(), "cudaStreamSynchronize")),
           allocate(load<decltype(allocate)>(cuda(), "cudaMalloc")),
           release(load<decltype(release)>(cuda(), "cudaFree")),
           copy(load<decltype(copy)>(cuda(), "cudaMemcpy")),
@@ -83,12 +91,34 @@ private:
           retrieve(load<decltype(retrieve)>(jpeg(), "nvjpegEncodeRetrieveBitstream")) { }
 };
 
-/// Baseline JPEG, 4:2:0. The image is turned into RGB on the processor, then compressed on the GPU.
+/// Makes `device` the one of the calling thread while it lives, and gives the thread its own back.
+class OnDevice {
+public:
+    OnDevice(const Library& library, int device) : api(library) {
+        if (api.getDevice(&previous) != cudaSuccess || (previous != device && api.setDevice(device) != cudaSuccess))
+            throw std::runtime_error("nvJPEG: cannot use the GPU " + std::to_string(device));
+        changed = previous != device;
+    }
+    OnDevice(const OnDevice&)            = delete;
+    OnDevice& operator=(const OnDevice&) = delete;
+    ~OnDevice() {
+        if (changed)
+            api.setDevice(previous);
+    }
+
+private:
+    const Library& api;
+    int            previous = 0;
+    bool           changed  = false;
+};
+
+/// Baseline JPEG, 4:2:0, on the GPU current when it was made, whichever thread uses it. The image is turned into RGB on the processor, then compressed on the
+/// GPU.
 class Compressor final : public JpegEncoder {
 public:
     explicit Compressor(int quality) : api(Library::instance()) {
         int devices = 0;
-        if (api.deviceCount(&devices) != cudaSuccess || devices == 0)
+        if (api.deviceCount(&devices) != cudaSuccess || devices == 0 || api.getDevice(&device) != cudaSuccess)
             throw Unavailable("nvJPEG: no usable NVIDIA GPU");
         try {
             if (const auto status = api.create(&handle); status != NVJPEG_STATUS_SUCCESS)
@@ -119,6 +149,7 @@ public:
             rgb[at * 3 + 1] = rgba[at * 4 + 1];
             rgb[at * 3 + 2] = rgba[at * 4 + 2];
         }
+        const OnDevice used{api, device};
         reserve(rgb.size());
         if (api.copy(memory, rgb.data(), rgb.size(), cudaMemcpyHostToDevice) != cudaSuccess)
             throw std::runtime_error("nvJPEG: cannot copy the image to the GPU");
@@ -127,16 +158,20 @@ public:
         image.channel[0] = static_cast<unsigned char*>(memory);
         image.pitch[0]   = static_cast<std::size_t>(width) * 3;
         check(api.encode(handle, state, parameters, &image, NVJPEG_INPUT_RGBI, width, height, nullptr), "nvjpegEncodeImage");
+        // nvJPEG works on the stream it is given, here the default one: wait before reading what it wrote.
+        wait();
         std::size_t length = 0;
         check(api.retrieve(handle, state, nullptr, &length, nullptr), "nvjpegEncodeRetrieveBitstream");
         std::vector<std::uint8_t> bytes(length);
         check(api.retrieve(handle, state, bytes.data(), &length, nullptr), "nvjpegEncodeRetrieveBitstream");
+        wait();
         bytes.resize(length);
         return bytes;
     }
 
 private:
     const Library&            api;
+    int                       device     = 0;
     nvjpegHandle_t            handle     = nullptr;
     nvjpegEncoderState_t      state      = nullptr;
     nvjpegEncoderParams_t     parameters = nullptr;
@@ -147,6 +182,11 @@ private:
     static void check(nvjpegStatus_t status, const char* call) {
         if (status != NVJPEG_STATUS_SUCCESS)
             throw std::runtime_error(std::string("nvJPEG: ") + call + " failed with status " + std::to_string(status));
+    }
+
+    void wait() const {
+        if (api.synchronize(nullptr) != cudaSuccess)
+            throw std::runtime_error("nvJPEG: the GPU failed to compress the image");
     }
 
     void reserve(std::size_t size) {
@@ -162,6 +202,7 @@ private:
     }
 
     void close() noexcept {
+        api.setDevice(device);  // destruction cannot report: what follows belongs to that GPU
         if (memory)
             api.release(memory);
         if (parameters)
@@ -175,7 +216,7 @@ private:
 
 }  // namespace nvjpeg
 
-/// A JPEG encoder on the first NVIDIA GPU, quality 1 to 100. Throws Unavailable when the machine cannot.
+/// A JPEG encoder on the current NVIDIA GPU of the calling thread, quality 1 to 100. Throws Unavailable when the machine cannot.
 inline std::unique_ptr<JpegEncoder> makeNvJpegEncoder(int quality = 85) {
     return std::make_unique<nvjpeg::Compressor>(quality);
 }

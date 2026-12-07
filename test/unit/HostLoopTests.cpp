@@ -19,6 +19,7 @@
 #include <fstream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -516,6 +517,32 @@ const Scenario hostLoopPublication{"Host loop: a consumer receives one image per
                                            require(first.last.pixels != still.pixels);
                                        });
                                    }};
+
+const Scenario hostLoopTransport{"Host loop: an image says how it left", [] {
+                                     Host host{
+                                         {Engine::cpu, false, false, 0},
+                                         1
+                                     };
+                                     std::vector<std::string> seen;
+                                     const auto               take = [&](const Frame& frame) {
+                                         seen.emplace_back(frame.transport);
+                                     };
+                                     const auto encode = [&](const Frame& frame) {
+                                         host.sentAs("JPEG", 2.0);
+                                         take(frame);
+                                     };
+                                     then("runs for the opaque ball, pixels for the glass one, and what a delivery says of its encoder, for that image only",
+                                          [&] {
+                                              host.request(1, take);
+                                              host.iterate(0);
+                                              host.request(1, encode);
+                                              host.iterate(0);
+                                              host.set({Engine::cpu, false, true, 0});
+                                              host.request(1, take);
+                                              host.iterate(0);
+                                              requireEqual(seen, std::vector<std::string>{"runs", "JPEG", "pixels"});
+                                          });
+                                 }};
 
 const Scenario hostLoopRun{"Host loop: the loop answers from its own thread and releases its consumers when it ends", [] {
                                Host host{

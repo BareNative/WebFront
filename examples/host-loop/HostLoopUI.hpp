@@ -298,7 +298,7 @@ void install(App&                            app,
     app.cppFunction(
         "host.nextFrame",
         [&host, videos, jpegs](BrowserUI ui, double framesPerSecond, double drawMs, double bridgeMs, bool decodesVideo, bool decodesJpeg) {
-            const auto send = [ui, videos, jpegs, decodesVideo, decodesJpeg](const Frame& frame) {
+            const auto send = [&host, ui, videos, jpegs, decodesVideo, decodesJpeg](const Frame& frame) {
                 if (!decodesVideo)
                     videos->release(ui);  // the page gave up on video: free its encoder
                 const auto& [engine, paused, glass, quality] = frame.settings;
@@ -307,6 +307,7 @@ void install(App&                            app,
                     const std::span<const std::uint8_t> rgba{reinterpret_cast<const std::uint8_t*>(frame.pixels.data()), frame.pixels.size() * 4};
                     if (const auto video = videos->encode(ui, rgba, frame.scene.width, frame.scene.height)) {
                         const double encodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                        host.sentAs("H.264", encodeMs);
                         ui.jsFunction("hostLoop.onVideo")(std::span<const std::uint8_t>{video->packet.bytes},
                                                           std::tuple{frame.sequence,
                                                                      frame.scene.width,
@@ -326,6 +327,7 @@ void install(App&                            app,
                     const std::span<const std::uint8_t> rgba{reinterpret_cast<const std::uint8_t*>(frame.pixels.data()), frame.pixels.size() * 4};
                     if (const auto jpeg = jpegs->encode(rgba, frame.scene.width, frame.scene.height)) {
                         const double encodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                        host.sentAs("JPEG", encodeMs);
                         ui.jsFunction("hostLoop.onJpeg")(std::span<const std::uint8_t>{jpeg->first},
                                                          std::tuple{frame.sequence,
                                                                     frame.scene.width,

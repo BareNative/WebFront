@@ -58,15 +58,19 @@ struct Options {
 const std::string ownPage = "document.body.replaceChildren();" + std::string{boing::page};
 
 void printStats(const boing::Frame& frame, const boing::Displayed& displayed) {
-    std::printf("%s %dx%d rays/pixel %d %s | compute %.1f ms, copy %.1f ms, pack %.1f ms, bridge %.1f ms, draw %.1f ms | displayed %.0f images/s\n",
+    const bool encoded = frame.encodeMs > 0;
+    std::printf("%s %dx%d rays/pixel %d %s, %.*s | compute %.1f ms, copy %.1f ms, %s %.1f ms, bridge %.1f ms, draw %.1f ms | displayed %.0f images/s\n",
                 frame.settings.engine == boing::Engine::cuda ? "CUDA" : "CPU",
                 frame.scene.width,
                 frame.scene.height,
                 frame.scene.samples * frame.scene.samples,
-                frame.settings.glass ? "glass, pixels" : "opaque, runs",
+                frame.settings.glass ? "glass" : "opaque",
+                static_cast<int>(frame.transport.size()),
+                frame.transport.data(),
                 frame.computeMs,
                 frame.copyMs,
-                frame.packMs,
+                encoded ? "encode" : "pack",
+                encoded ? frame.encodeMs : frame.packMs,
                 displayed.bridgeMs,
                 displayed.drawMs,
                 displayed.framesPerSecond);
