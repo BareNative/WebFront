@@ -14,6 +14,10 @@
 #ifdef WEBFRONT_VIDEO_NVENC
     #include "Nvenc.hpp"
 #endif
+// Windows offers the encoder of any GPU: nothing to install, and nothing to ask the build for.
+#if defined(_WIN32) && defined(_MSC_VER)
+    #include "MediaFoundation.hpp"
+#endif
 
 #include <span>
 #include <string>
@@ -30,7 +34,10 @@ struct Backend {
 inline std::span<const Backend> backends() {
     static const std::vector<Backend> built{
 #ifdef WEBFRONT_VIDEO_NVENC
-        {"NVENC", &makeNvencEncoder},
+        {           "NVENC",           &makeNvencEncoder},
+#endif
+#if defined(_WIN32) && defined(_MSC_VER)
+        {"Media Foundation", &makeMediaFoundationEncoder},
 #endif
     };
     return built;

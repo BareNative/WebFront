@@ -54,6 +54,10 @@ webfront_link_video(my_application)   # after find_package(WebFront) or add_subd
 | Backend | Where | What the build needs | What the machine needs |
 | --- | --- | --- | --- |
 | NVENC | Windows, Linux, WSL 2 | MIT interface headers (see below) | an NVIDIA GPU with a video encoder and its driver |
+| Media Foundation | Windows (MSVC) | nothing | a GPU whose driver brings an H.264 encoder: AMD, Intel, NVIDIA and others |
+
+The backends are tried in that order. **Media Foundation needs nothing to install**: it is part of Windows (an N edition
+wants the Media Feature Pack) and is loaded when the program runs.
 
 **NVENC needs no NVIDIA SDK and no CUDA toolkit.** The build uses the interface headers of the FFmpeg project
 (`nv-codec-headers` 12.2.72.0, pinned by its SHA-256), and the program loads `nvEncodeAPI64.dll` and `nvcuda.dll` (Linux:
@@ -69,9 +73,11 @@ installed package downloads nothing: give it the headers with `WEBFRONT_NVCODEC_
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_ENABLE_TESTING=ON
 cmake --build build --target video_encoder_test --parallel 2
-build/test/unit/video_encoder_test --require NVENC   # without --require, a machine without an encoder is skipped
+build/test/unit/video_encoder_test --require NVENC   # or "Media Foundation"; without --require, no encoder means skipped
 ```
 
 NVENC was run this way on Windows 11 (MSVC) and under WSL 2 (Ubuntu 26.10, GCC 15), with a GeForce RTX 4060 Ti and driver
 617.42. The hosted CI runners have no GPU: they compile it and test that it says it is unavailable. The Jetson Orin Nano
-has no video encoder.
+has no video encoder. Media Foundation was run on the same Windows machine, where it reaches the NVIDIA encoder, and its
+stream decoded in WebView2; no AMD or Intel GPU was available. Mean time to encode an image there, 100 images, 960 x 720
+and 1920 x 1080: NVENC 1.7 and 4.6 ms, Media Foundation 2.7 and 7.3 ms.

@@ -98,23 +98,35 @@ constexpr std::string_view probe = R"js(
 }  // namespace
 
 // Modes: `replay <file> h264|any` sends the recorded stream and expects it drawn (any: or the fallback), `broken <file>`
-// damages it and expects pixels, `hardware h264|any` uses the encoder of the machine (77 without one).
+// damages it and expects pixels, `hardware h264|any [backend]` uses the encoder of the machine, or of that backend
+// (77 without one).
 int main(int argc, char** argv) {
     try {
         WEBFRONT_TEST_FRONTEND::initialize();  // CEF: a child process runs and ends here
         const std::string_view mode = argc > 1 ? argv[1] : "";
         video::EncoderFactory  encoders;
         std::atomic<int>       encodersMade{0};
-        if (mode == "hardware" && argc == 3) {
+        if (mode == "hardware" && (argc == 3 || argc == 4)) {
+            auto make = &video::makeHardwareEncoder;
+            if (argc == 4) {
+                make = nullptr;
+                for (const auto& backend : video::backends())
+                    if (backend.name == argv[3])
+                        make = backend.make;
+                if (!make) {
+                    std::cout << "this build has no " << argv[3] << " encoder" << std::endl;
+                    return 77;
+                }
+            }
             try {
-                static_cast<void>(video::makeHardwareEncoder(320, 240));
+                static_cast<void>(make(320, 240));
             } catch (const video::Unavailable& error) {
                 std::cout << error.what() << '\n';
                 return 77;
             }
-            encoders = [&](int width, int height) {
+            encoders = [&encodersMade, make](int width, int height) {
                 ++encodersMade;
-                return video::makeHardwareEncoder(width, height);
+                return make(width, height);
             };
         } else if ((mode == "replay" && argc == 4) || (mode == "broken" && argc == 3)) {
             std::ifstream                   file(argv[2], std::ios::binary);

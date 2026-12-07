@@ -215,6 +215,14 @@ if(_browser_tests_available)
             webfront_use_own_profile(HostLoopVideo-${_mode} host-loop-video)
         endforeach()
         set_tests_properties(HostLoopVideo-hardware PROPERTIES SKIP_RETURN_CODE 77)
+        # NVENC comes first where there is an NVIDIA GPU: the encoder of Windows has its own case.
+        if(MSVC)
+            add_test(NAME HostLoopVideo-media-foundation
+                COMMAND ${_host_loop_video_runner} $<TARGET_FILE:host_loop_video> hardware ${_expected} "Media Foundation")
+            webfront_set_browser_test_properties(HostLoopVideo-media-foundation "${CMAKE_CURRENT_SOURCE_DIR}" 90)
+            webfront_use_own_profile(HostLoopVideo-media-foundation host-loop-video)
+            set_tests_properties(HostLoopVideo-media-foundation PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
     endif()
 endif()
 
