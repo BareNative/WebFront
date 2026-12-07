@@ -3,7 +3,7 @@
 // Created: 2026-11-16
 //
 // WebFront — examples
-// Role: The page of the host-loop example and the callbacks that connect it to the host, which sends video where it can.
+// Role: The page of the host-loop example and the callbacks that connect it to the host, which sends video or JPEG where it can.
 // Thread: bridge-io | Alloc: unrestricted
 // LLM: example UI; the host must outlive the application that registers its callbacks
 
@@ -14,7 +14,7 @@
 //
 //   host.info()                                    -> [CUDA device or "", CPU threads]
 //   host.settings(engine, paused, glass, quality)  -> revision; engine 0 CPU, 1 CUDA; rejects what the host cannot honour
-//   host.nextFrame(framesPerSecond, drawMs, bridgeMs, decodesVideo)  the calling browser showed its image and wants the next one
+//   host.nextFrame(framesPerSecond, drawMs, bridgeMs, decodesVideo, decodesJpeg)  the calling browser showed its image and wants the next one
 //   host.stop()                                    ends the host's loop
 //   hostLoop.onFrame(data, [sequence, width, height, raysPerPixel, revision, packed], [engine, paused, glass, quality],
 //                    [computeMs, copyMs, packMs])
@@ -23,18 +23,26 @@
 //   hostLoop.onVideo(packet, [sequence, width, height, raysPerPixel, revision, keyframe, encoder], [engine, paused, glass, quality],
 //                    [computeMs, copyMs, encodeMs])
 //       instead of onFrame when the host has a video encoder and the page decodes H.264 (webfront/components/video).
+//   hostLoop.onJpeg(file, [sequence, width, height, raysPerPixel, revision, encoder], [engine, paused, glass, quality],
+//                   [computeMs, copyMs, encodeMs])
+//       instead of onFrame, without video, for an image that runs do not shrink, when the host encodes JPEG on hardware.
 
 #include "BoingHost.hpp"
 #include <webfront/components/video/BrowserVideo.hpp>
+#include <webfront/tooling/Logger.hpp>
 #include <webfront/WebFront.hpp>
 
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace boing {
 
@@ -107,7 +115,7 @@ inline const std::string page = std::string{webfront::video::pageScript} + R"js(
     const painter = webFrontVideo.painter(canvas);
 
     let device = "", cpuThreads = 0, wantCuda = false, stopping = false, sending = 0, settled = 0, requestedAt = 0;
-    let framesPerSecond = 0, drawMs = 0, bridgeMs = 0;
+    let framesPerSecond = 0, drawMs = 0, bridgeMs = 0, jpegBroken = false;
     const shownAt = [];
     const captureMode = Boolean(globalThis.hostLoopCapture);
     let captureResolve = null;
@@ -120,7 +128,8 @@ inline const std::string page = std::string{webfront::video::pageScript} + R"js(
     const fail = error => { if (!stopping) status.textContent = error.message; };
     const next = () => {
         requestedAt = performance.now();
-        painter.accepts().then(video => call("host.nextFrame", framesPerSecond, drawMs, bridgeMs, video)).catch(fail);
+        const decodesJpeg = !jpegBroken && typeof createImageBitmap === "function";
+        painter.accepts().then(video => call("host.nextFrame", framesPerSecond, drawMs, bridgeMs, video, decodesJpeg)).catch(fail);
     };
     // A refused choice (CUDA where there is none) is said, and the next image puts the controls back. An image computed
     // before the host took a choice must not: the controls follow only the images of that revision of the settings.
@@ -164,6 +173,27 @@ inline const std::string page = std::string{webfront::video::pageScript} + R"js(
                 context.putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width, height), 0, 0);
                 shown(now, start, meta, settings, times,
                     packed ? `sent as runs (${(100 * data.length / pixels.length).toFixed(0)} % of the pixels)` : "sent as pixels", "pack");
+            });
+        },
+        onJpeg(file, meta, settings, times) {
+            const [, width, height, , , encoder] = meta;
+            arrived(times);
+            requestAnimationFrame(async now => {
+                const start = performance.now();
+                try {
+                    const bitmap = await createImageBitmap(new Blob([file], {type: "image/jpeg"}));
+                    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, {width, height});
+                    context.drawImage(bitmap, 0, 0);
+                    bitmap.close();
+                } catch (error) {
+                    // As for video: ask again, now saying so, and the host sends pixels.
+                    console.warn("JPEG decoding failed, asking for pixels:", error);
+                    jpegBroken = true;
+                    if (!stopping && (!captureMode || captureResolve)) next();
+                    return;
+                }
+                shown(now, start, meta, settings, times,
+                    `sent as JPEG by ${encoder} (${(file.length / 1024).toFixed(1)} KB)`, "encode");
             });
         },
         onVideo(packet, meta, settings, times) {
@@ -220,11 +250,42 @@ inline const std::string page = std::string{webfront::video::pageScript} + R"js(
 })();
 )js";
 
+/// The JPEG encoder of the host, made at the first image that needs one and dropped for good if it fails. Used by the
+/// host's loop only.
+class Jpegs {
+public:
+    explicit Jpegs(webfront::video::JpegFactory factory) : make(std::move(factory)) { }
+
+    /// The JPEG of the image and what encoded it, or nothing: the pixels are sent.
+    std::optional<std::pair<std::vector<std::uint8_t>, std::string>> encode(std::span<const std::uint8_t> rgba, int width, int height) {
+        if (!make)
+            return std::nullopt;
+        try {
+            if (!encoder)
+                encoder = make();
+            return std::pair{encoder->encode(rgba, width, height), std::string{encoder->name()}};
+        } catch (const std::exception& error) {
+            webfront::log::warn("JPEG encoding stopped, the browsers receive pixels: {}", error.what());
+            encoder.reset();
+            make = {};
+            return std::nullopt;
+        }
+    }
+
+private:
+    webfront::video::JpegFactory                  make;
+    std::unique_ptr<webfront::video::JpegEncoder> encoder;
+};
+
 /// Registers the callbacks; the application adds `page` to the browsers it opens. `host` must outlive `app`, and its
 /// loop must have returned before `app` is destroyed (a request holds the browser it will answer). A browser that decodes
-/// video receives it from `encoders`, by default the hardware encoder of the machine, if any; the others receive pixels.
+/// video receives it from `encoders`, by default the hardware encoder of the machine, if any. Without video, an image that
+/// runs do not shrink goes as JPEG from `jpegEncoder`, when one is given; the rest goes as pixels.
 template <typename App>
-void install(App& app, Host& host, webfront::video::EncoderFactory encoders = &webfront::video::makeHardwareEncoder) {
+void install(App&                            app,
+             Host&                           host,
+             webfront::video::EncoderFactory encoders    = &webfront::video::makeHardwareEncoder,
+             webfront::video::JpegFactory    jpegEncoder = {}) {
     using BrowserUI = typename App::UI;
     app.cppFunction("host.info", [&host] {
         return std::tuple{host.device(), host.threads()};
@@ -233,38 +294,58 @@ void install(App& app, Host& host, webfront::video::EncoderFactory encoders = &w
         return host.set({static_cast<Engine>(engine), paused, glass, quality});
     });
     const auto videos = std::make_shared<webfront::video::BrowserVideo<App>>(app, std::move(encoders));
-    app.cppFunction("host.nextFrame", [&host, videos](BrowserUI ui, double framesPerSecond, double drawMs, double bridgeMs, bool decodesVideo) {
-        const auto send = [ui, videos, decodesVideo](const Frame& frame) {
-            if (!decodesVideo)
-                videos->release(ui);  // the page gave up on video: free its encoder
-            const auto& [engine, paused, glass, quality] = frame.settings;
-            if (decodesVideo) {
-                const auto                          start = std::chrono::steady_clock::now();
-                const std::span<const std::uint8_t> rgba{reinterpret_cast<const std::uint8_t*>(frame.pixels.data()), frame.pixels.size() * 4};
-                if (const auto video = videos->encode(ui, rgba, frame.scene.width, frame.scene.height)) {
-                    const double encodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-                    ui.jsFunction("hostLoop.onVideo")(std::span<const std::uint8_t>{video->packet.bytes},
-                                                      std::tuple{frame.sequence,
-                                                                 frame.scene.width,
-                                                                 frame.scene.height,
-                                                                 frame.scene.samples * frame.scene.samples,
-                                                                 frame.revision,
-                                                                 video->packet.keyframe,
-                                                                 std::string{video->encoder}},
-                                                      std::tuple{static_cast<std::uint32_t>(engine), paused, glass, quality},
-                                                      std::tuple{frame.computeMs, frame.copyMs, encodeMs});
-                    return;
+    const auto jpegs  = std::make_shared<Jpegs>(std::move(jpegEncoder));
+    app.cppFunction(
+        "host.nextFrame",
+        [&host, videos, jpegs](BrowserUI ui, double framesPerSecond, double drawMs, double bridgeMs, bool decodesVideo, bool decodesJpeg) {
+            const auto send = [ui, videos, jpegs, decodesVideo, decodesJpeg](const Frame& frame) {
+                if (!decodesVideo)
+                    videos->release(ui);  // the page gave up on video: free its encoder
+                const auto& [engine, paused, glass, quality] = frame.settings;
+                if (decodesVideo) {
+                    const auto                          start = std::chrono::steady_clock::now();
+                    const std::span<const std::uint8_t> rgba{reinterpret_cast<const std::uint8_t*>(frame.pixels.data()), frame.pixels.size() * 4};
+                    if (const auto video = videos->encode(ui, rgba, frame.scene.width, frame.scene.height)) {
+                        const double encodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                        ui.jsFunction("hostLoop.onVideo")(std::span<const std::uint8_t>{video->packet.bytes},
+                                                          std::tuple{frame.sequence,
+                                                                     frame.scene.width,
+                                                                     frame.scene.height,
+                                                                     frame.scene.samples * frame.scene.samples,
+                                                                     frame.revision,
+                                                                     video->packet.keyframe,
+                                                                     std::string{video->encoder}},
+                                                          std::tuple{static_cast<std::uint32_t>(engine), paused, glass, quality},
+                                                          std::tuple{frame.computeMs, frame.copyMs, encodeMs});
+                        return;
+                    }
                 }
-            }
-            const bool packed = !frame.packed.empty();
-            ui.jsFunction("hostLoop.onFrame")(
-                std::span<const std::uint32_t>{packed ? frame.packed : frame.pixels},
-                std::tuple{frame.sequence, frame.scene.width, frame.scene.height, frame.scene.samples * frame.scene.samples, frame.revision, packed},
-                std::tuple{static_cast<std::uint32_t>(engine), paused, glass, quality},
-                std::tuple{frame.computeMs, frame.copyMs, frame.packMs});
-        };
-        host.request(ui.id(), send, {framesPerSecond, drawMs, bridgeMs});
-    });
+                const bool packed = !frame.packed.empty();
+                if (decodesJpeg && !packed) {
+                    const auto                          start = std::chrono::steady_clock::now();
+                    const std::span<const std::uint8_t> rgba{reinterpret_cast<const std::uint8_t*>(frame.pixels.data()), frame.pixels.size() * 4};
+                    if (const auto jpeg = jpegs->encode(rgba, frame.scene.width, frame.scene.height)) {
+                        const double encodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                        ui.jsFunction("hostLoop.onJpeg")(std::span<const std::uint8_t>{jpeg->first},
+                                                         std::tuple{frame.sequence,
+                                                                    frame.scene.width,
+                                                                    frame.scene.height,
+                                                                    frame.scene.samples * frame.scene.samples,
+                                                                    frame.revision,
+                                                                    std::string{jpeg->second}},
+                                                         std::tuple{static_cast<std::uint32_t>(engine), paused, glass, quality},
+                                                         std::tuple{frame.computeMs, frame.copyMs, encodeMs});
+                        return;
+                    }
+                }
+                ui.jsFunction("hostLoop.onFrame")(
+                    std::span<const std::uint32_t>{packed ? frame.packed : frame.pixels},
+                    std::tuple{frame.sequence, frame.scene.width, frame.scene.height, frame.scene.samples * frame.scene.samples, frame.revision, packed},
+                    std::tuple{static_cast<std::uint32_t>(engine), paused, glass, quality},
+                    std::tuple{frame.computeMs, frame.copyMs, frame.packMs});
+            };
+            host.request(ui.id(), send, {framesPerSecond, drawMs, bridgeMs});
+        });
     // One 640 x 480 still of the scene, computed on the server context a few rows at a time. Its window of 0 waits for each
     // percentage to leave, which also lets the server serve everything else between two bands.
     app.cppFunction("host.still", [] {

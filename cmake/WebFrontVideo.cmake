@@ -6,6 +6,10 @@
 #   WEBFRONT_VIDEO_NVENC          AUTO (default): when this machine has the driver's encode library; ON; OFF
 #   WEBFRONT_NVCODEC_HEADERS_DIR  the `include` directory of an nv-codec-headers copy, instead of downloading the pinned one
 #
+# nvJPEG (Linux): the GPU library of the CUDA toolkit. Its headers are needed to build, its libraries and those of the CUDA
+# runtime are loaded when the program runs.
+#   WEBFRONT_VIDEO_NVJPEG         AUTO (default): when the headers of the toolkit are installed; ON; OFF
+#
 # VA-API (Linux):
 #   WEBFRONT_VIDEO_VAAPI          AUTO (default): when the headers of libva are installed; ON; OFF
 include_guard(GLOBAL)
@@ -34,7 +38,8 @@ function(_webfront_video_nvenc result)
             return()
         endif()
         find_file(WEBFRONT_NVENC_DRIVER_LIBRARY NAMES nvEncodeAPI64.dll libnvidia-encode.so.1
-            PATHS "$ENV{SystemRoot}/System32" /usr/lib/wsl/lib /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu /usr/lib64
+            PATHS "$ENV{SystemRoot}/System32" /usr/lib/wsl/lib /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu
+                  /usr/lib/aarch64-linux-gnu/nvidia /usr/lib64  # the nvidia directory is that of a Jetson
             NO_DEFAULT_PATH DOC "The NVIDIA encode library of this machine's driver")
         mark_as_advanced(WEBFRONT_NVENC_DRIVER_LIBRARY)
         if(NOT WEBFRONT_NVENC_DRIVER_LIBRARY)
@@ -93,6 +98,37 @@ function(_webfront_video_vaapi result)
     set(${result} TRUE PARENT_SCOPE)
 endfunction()
 
+# _webfront_video_nvjpeg(<result>): whether nvJPEG is built in. Only its headers are needed to build.
+function(_webfront_video_nvjpeg result)
+    set(${result} FALSE PARENT_SCOPE)
+    set(mode "${WEBFRONT_VIDEO_NVJPEG}")
+    if(mode STREQUAL "")
+        set(mode AUTO)
+    endif()
+    if(NOT mode MATCHES "^(AUTO|ON|OFF)$")
+        message(FATAL_ERROR "WEBFRONT_VIDEO_NVJPEG must be AUTO, ON or OFF, not '${mode}'")
+    endif()
+    if(mode STREQUAL "OFF")
+        return()
+    endif()
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        if(mode STREQUAL "ON")
+            message(FATAL_ERROR "WEBFRONT_VIDEO_NVJPEG needs Linux")
+        endif()
+        return()
+    endif()
+    find_path(WEBFRONT_NVJPEG_INCLUDE_DIR nvjpeg.h HINTS "$ENV{CUDA_PATH}/include" /usr/local/cuda/include
+        DOC "The headers of nvJPEG (CUDA toolkit)")
+    mark_as_advanced(WEBFRONT_NVJPEG_INCLUDE_DIR)
+    if(NOT WEBFRONT_NVJPEG_INCLUDE_DIR OR NOT EXISTS "${WEBFRONT_NVJPEG_INCLUDE_DIR}/cuda_runtime_api.h")
+        if(mode STREQUAL "ON")
+            message(FATAL_ERROR "WEBFRONT_VIDEO_NVJPEG: no nvjpeg.h and cuda_runtime_api.h; install the CUDA toolkit")
+        endif()
+        return()
+    endif()
+    set(${result} TRUE PARENT_SCOPE)
+endfunction()
+
 # webfront_link_video(<target>): what the encoders of this machine's platform need, and the macros that build them in.
 function(webfront_link_video target)
     _webfront_video_nvenc(headers)
@@ -106,6 +142,15 @@ function(webfront_link_video target)
         target_include_directories(${target} SYSTEM PRIVATE "${WEBFRONT_VAAPI_INCLUDE_DIR}")
         target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
         target_compile_definitions(${target} PRIVATE WEBFRONT_VIDEO_VAAPI)
+    endif()
+    _webfront_video_nvjpeg(nvjpeg)
+    if(nvjpeg)
+        # A system directory the compiler already searches must not be named again: it would change the search order.
+        if(NOT WEBFRONT_NVJPEG_INCLUDE_DIR IN_LIST CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES)
+            target_include_directories(${target} SYSTEM PRIVATE "${WEBFRONT_NVJPEG_INCLUDE_DIR}")
+        endif()
+        target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
+        target_compile_definitions(${target} PRIVATE WEBFRONT_VIDEO_NVJPEG)
     endif()
     # VideoToolbox is part of macOS: nothing to download.
     if(APPLE)

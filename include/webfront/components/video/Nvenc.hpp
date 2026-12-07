@@ -43,8 +43,15 @@ inline void* function(const char* library, const char* name) {
     void* module = dlopen(library, RTLD_NOW | RTLD_LOCAL);
     void* found  = module ? dlsym(module, name) : nullptr;
 #endif
-    if (!module)
+    if (!module) {
+#ifdef _WIN32
         throw Unavailable(std::string("NVENC: no ") + library + " (is an NVIDIA driver installed?)");
+#else
+        // The loader's reason names what is missing, which may be a library that this one needs.
+        const char* reason = dlerror();
+        throw Unavailable(std::string("NVENC: cannot load ") + library + ": " + (reason ? reason : "unknown reason"));
+#endif
+    }
     if (!found)
         throw std::runtime_error(std::string("NVENC: no ") + name + " in " + library);
     return found;
