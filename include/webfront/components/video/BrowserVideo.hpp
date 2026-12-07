@@ -115,8 +115,9 @@ public:
             found = streams.emplace(id, Stream{}).first;
         }
         auto& stream = found->second;
-        if (stream.width != width || stream.height != height)
-            stream = Stream{nullptr, width, height, false};
+        // An identifier is used again long after its browser left: the value tells the connections apart.
+        if (stream.owner != ui || stream.width != width || stream.height != height)
+            stream = Stream{ui, nullptr, width, height, false};
         if (stream.failed)
             return std::nullopt;
         try {
@@ -139,6 +140,7 @@ public:
 
 private:
     struct Stream {
+        std::optional<UI>        owner;
         std::unique_ptr<Encoder> encoder;
         int                      width  = 0;
         int                      height = 0;

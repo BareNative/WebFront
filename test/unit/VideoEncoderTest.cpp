@@ -9,6 +9,7 @@
 
 // clang-format off
 #include <webfront/WebFront.hpp>  // first: the encoders must compile beside it, warnings included
+#include <webfront/components/video/BrowserVideo.hpp>
 #include <webfront/components/video/HardwareEncoder.hpp>
 // clang-format on
 
@@ -91,6 +92,54 @@ void checkBackend(const video::Backend& backend) {
     check(second->encode(image(640, 480, 0)).keyframe, std::string(backend.name) + ": the first packet of a second encoder is a keyframe");
 }
 
+/// The connections BrowserVideo sees: an identifier, and the generation that makes two of its connections differ.
+struct Connections {
+    struct UI {
+        int               number     = 0;
+        int               generation = 0;
+        [[nodiscard]] int id() const noexcept {
+            return number;
+        }
+        friend bool operator==(const UI&, const UI&) = default;
+    };
+    std::vector<UI> open;
+    void            forEachUI(const auto& visit) const {
+        for (const auto& ui : open)
+            visit(ui);
+    }
+};
+
+struct Counting final : video::Encoder {
+    int              packets = 0;
+    std::string_view name() const noexcept override {
+        return "counting";
+    }
+    video::Packet encode(std::span<const std::uint8_t>) override {
+        const bool first = packets++ == 0;
+        return {{static_cast<std::uint8_t>(packets)}, first};
+    }
+};
+
+void streamsFollowConnections() {
+    Connections         app{{{1, 1}}};
+    video::BrowserVideo videos{app, [](int, int) -> std::unique_ptr<video::Encoder> {
+                                   return std::make_unique<Counting>();
+                               }};
+    const auto          pixels = image(4, 4, 0);
+    const auto          next   = [&](Connections::UI ui) {
+        return videos.encode(ui, pixels, 4, 4).value().packet.keyframe;
+    };
+    check(next({1, 1}) && !next({1, 1}), "a browser keeps its stream");
+    app.open = {
+        {1, 2}
+    };
+    check(next({1, 2}), "a new connection with a used identifier starts its own stream");
+    app.open = {
+        {2, 3}
+    };
+    check(next({2, 3}) && videos.size() == 1, "the stream of a browser that left is dropped");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -106,6 +155,7 @@ int main(int argc, char** argv) {
         std::cerr << error.what() << '\n';
     }
     check(refused, "an odd size is refused, with or without a GPU");
+    streamsFollowConnections();
 
     std::size_t usable = 0;
     bool        found  = wanted.empty();
