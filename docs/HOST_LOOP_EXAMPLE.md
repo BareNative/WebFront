@@ -288,7 +288,8 @@ initialization limitation above. Neither result is a general browser or sandbox 
 
 Same board, L4T R39.2.2, Ubuntu 24.04.5, power mode `MAXN_SUPER` (not the 25 W of the series above, so do not compare
 them one to one); CUDA 13.2.86, GCC 13.3.0, Release (`-O3`), six CPU threads. Scene 960 x 720 with four rays per pixel,
-800 x 600 CSS pixels of content at a device scale factor of 2 on the real X11 desktop. WebKitGTK 2.52.6 window in
+800 x 600 CSS pixels of content at a device scale factor of 2 on the real X11 desktop, on a screen refreshing at 30 Hz,
+the ceiling of every rate here. WebKitGTK 2.52.6 window in
 development mode (sandbox disabled); Brave 158.1.100.62 with a temporary profile, opened by `--browser`. Each
 configuration warms up for 15 s and is observed for 20 s: medians of the `--stats` lines. `--stats` writes at most one
 line a second and counts whole images; an image of the CPU glass ball takes more than a second and gives a line of its
@@ -327,6 +328,39 @@ encoding not counted)
 and sends about a fortieth of the bytes (some 70 KB instead of 2.7 MB), which matters more to a browser on another machine than over loopback.
 The rate gains little: one or two images per second in the window, nothing in Brave. Trying it for the opaque ball too, in
 a prototype, raised no rate and made drawing slower, so that image stays as runs.
+
+### Why the window trails the browser
+
+A native window has no reason to be slower than a browser. Two things make it so on this board, both measured on
+2026-12-07.
+
+**Each frame goes through main memory.** WebKit's own report (`webkit://gpu`) shows `Renderer: DMABuf (Supported
+buffers: Shared Memory)`: the page is drawn on the GPU, read back, and uploaded again by the window. With
+`WEBKIT_FORCE_DMABUF_RENDERER=1` it reports `Hardware, Shared Memory`. WebKit does not offer this by default on this
+driver, so WebFront does not set it; the window displayed correctly with it in the captures taken here, which says
+nothing of other drivers or of long runs. Try it with:
+
+```sh
+WEBKIT_FORCE_DMABUF_RENDERER=1 build/examples/WebFrontHostLoop --engine cuda
+```
+
+**Raw pixels cross two processes.** In the window, a WebSocket message goes through WebKit's network process before it
+reaches the page: 2.7 MB take about 35 ms there, 16 ms in Brave. Shared memory read by a web process extension avoids
+it. This was tried with the [prototype of the image streams](IMAGE_STREAMS.md#what-it-says-per-track), outside the
+example: every image, opaque included, sent as pixels through it.
+
+CUDA engine, two passes of each, images per second:
+
+| Interface | Opaque ball | Glass ball |
+| --- | ---: | ---: |
+| window, as it is (runs, JPEG) | 24, 24 | 13, 14 |
+| window, hardware buffers | 30, 30 | 14, 14 |
+| window, hardware buffers and shared memory (prototype) | 30, 30 | 18, 18 |
+| Brave (runs, JPEG) | 30, 30 | 15, 15 |
+
+With both, the window passes the browser on the glass ball, where the rate is not capped by the screen. Shared memory is
+not part of the example: the prototype needs WebKitGTK's sandbox disabled, filters neither origin nor frame, and would
+need what [ADR-017](adr/ADR-017-acces-direct-aux-frontends.md) asks of a direct transport.
 
 ## Limits
 
