@@ -52,8 +52,14 @@ public:
         if (imageBytes == 0 || imageBytes > maximumImageBytes)
             throw std::invalid_argument("SharedImages: an image holds from 1 byte to 256 MiB");
 #ifdef __linux__
-        auto images = std::shared_ptr<SharedImages>(new SharedImages(imageBytes, std::move(extensionDirectory)));
-        return images->sealed ? images : nullptr;
+        try {
+            auto images = std::shared_ptr<SharedImages>(new SharedImages(imageBytes, std::move(extensionDirectory)));
+            return images->sealed ? images : nullptr;
+        } catch (const std::system_error& error) {
+            if (error.code().value() != ENOSYS)  // a kernel without memfd_create() lacks the path, as one without seals
+                throw;
+            return {};
+        }
 #else
         static_cast<void>(extensionDirectory);
         return {};
