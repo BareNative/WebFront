@@ -77,6 +77,35 @@ private:
     bool                       damaged;
 };
 
+/// The encoder of the machine, saying what it gave: a failure on a machine without a debugger is read from this.
+class Reported final : public video::Encoder {
+public:
+    explicit Reported(std::unique_ptr<video::Encoder> wrapped) : encoder(std::move(wrapped)) { }
+
+    std::string_view name() const noexcept override {
+        return encoder->name();
+    }
+
+    video::Packet encode(std::span<const std::uint8_t> rgba) override {
+        try {
+            auto packet = encoder->encode(rgba);
+            if (packet.keyframe) {
+                std::cout << "keyframe of " << packet.bytes.size() << " bytes:" << std::hex;
+                for (std::size_t at = 0; at < std::min<std::size_t>(packet.bytes.size(), 64); ++at)
+                    std::cout << ' ' << static_cast<int>(packet.bytes[at]);
+                std::cout << std::dec << std::endl;
+            }
+            return packet;
+        } catch (const std::exception& error) {
+            std::cout << "encoding failed: " << error.what() << std::endl;
+            throw;
+        }
+    }
+
+private:
+    std::unique_ptr<video::Encoder> encoder;
+};
+
 // Waits for five images, then says how they came and what colour the canvas holds at (4, 4) and at the top middle.
 constexpr std::string_view probe = R"js(
 (async () => {
@@ -85,13 +114,15 @@ constexpr std::string_view probe = R"js(
     while (!(root = document.querySelector("#host-loop"))) await wait();
     const stats = root.querySelector(".stats"), canvas = root.querySelector("canvas");
     const quality = root.querySelector("[name=quality]");
+    const warnings = [];
+    console.warn = (...said) => warnings.push(said.map(String).join(" "));
     for (;;) {
         const image = /image (\d+): 320 x 240/.exec(stats.textContent);
         if (image && Number(image[1]) >= 8) break;
         await wait();
     }
     const colour = (x, y) => { const [r, g, b] = canvas.getContext("2d").getImageData(x, y, 1, 1).data; return (r << 16) | (g << 8) | b; };
-    await webFront.cppFunction("probe.done")(stats.textContent, colour(4, 4), colour(160, 4), quality.value);
+    await webFront.cppFunction("probe.done")([stats.textContent, ...warnings].join(String.fromCharCode(10)), colour(4, 4), colour(160, 4), quality.value);
 })().catch(error => webFront.cppFunction("probe.done")(`probe failed: ${error.message}`, 0, 0, ""));
 )js";
 
@@ -128,9 +159,9 @@ int main(int argc, char** argv) {
                 std::cout << error.what() << '\n';
                 return 77;
             }
-            encoders = [&encodersMade, make](int width, int height) {
+            encoders = [&encodersMade, make](int width, int height) -> std::unique_ptr<video::Encoder> {
                 ++encodersMade;
-                return make(width, height);
+                return std::make_unique<Reported>(make(width, height));
             };
         } else if ((mode == "replay" && argc == 4) || (mode == "broken" && argc == 3)) {
             std::ifstream                   file(argv[2], std::ios::binary);
@@ -176,7 +207,7 @@ int main(int argc, char** argv) {
             loop.request_stop();
             loop.join();
         }
-        const bool video = shown.find("H.264") != std::string::npos;
+        const bool video = shown.find("sent as H.264") != std::string::npos;
         std::cout << shown << '\n' << "corner " << std::hex << corner << ", top " << sky << std::dec << ", encoders " << encodersMade << '\n';
         const auto red = [](std::uint32_t colour) {
             return (colour >> 16) > 200 && ((colour >> 8) & 0xff) < 60 && (colour & 0xff) < 60;
