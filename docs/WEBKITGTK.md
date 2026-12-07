@@ -224,11 +224,12 @@ session fails with "web process terminated"), which is why the default is `true`
 ### GPU buffers
 
 WebKit's web process draws the page and hands each frame to the window. On some drivers WebKit does so through main
-memory: `webkit://gpu` then says `Renderer: DMABuf (Supported buffers: Shared Memory)`, which implies a read back and an
-upload per frame. `WebFrontConfig::window.hardwareBuffers = true` sets `WEBKIT_FORCE_DMABUF_RENDERER=1` while WebKit's
+memory: `webkit://gpu` then says `Renderer: DMABuf (Supported buffers: Shared Memory)`, from which we infer a read back
+and an upload per frame. `WebFrontConfig::window.hardwareBuffers = true` sets `WEBKIT_FORCE_DMABUF_RENDERER=1` while WebKit's
 processes are launched, with the same process-wide window as above; a value the user already gave to that variable is
 kept. It is off by default: WebKit's own choice protects drivers on which the window stays blank or the web process
-ends. On a Jetson Orin Nano it [raises the rate of the host loop example](HOST_LOOP_EXAMPLE.md#why-the-window-trails-the-browser);
+ends. Only the first window's value is used; a secondary window's is ignored, and whether the web process of a
+secondary window then uses GPU buffers was not checked. On a Jetson Orin Nano it [raises the rate of the host loop example](HOST_LOOP_EXAMPLE.md#why-the-window-trails-the-browser);
 no other machine was tried. Other frontends ignore the option.
 
 The cost of the first layout depends on the fonts of the page: fontconfig walks every installed font for each family it
