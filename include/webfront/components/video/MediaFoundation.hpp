@@ -168,10 +168,12 @@ public:
         const auto packetReady = [this] {
             return ready > 0;
         };
-        for (int again = 0; again < 8 && !await(packetReady, std::chrono::milliseconds{200}); ++again)
+        for (int again = 0; !started && again < 8 && !await(packetReady, std::chrono::milliseconds{200}); ++again)
             if (wanted > 0)
                 submit(rgba);
-        return take();
+        auto packet = take();
+        started     = true;  // a later delay is only waited for: another duplicate would stay in the stream
+        return packet;
     }
 
 private:
@@ -182,9 +184,10 @@ private:
     ComPtr<IMFMediaEventGenerator> events;
     DWORD                          inputStream  = 0;
     DWORD                          outputStream = 0;
-    int                            wanted       = 0;  // images the encoder asked for and was not given
-    int                            ready        = 0;  // packets it announced and were not taken
+    int                            wanted       = 0;      // images the encoder asked for and was not given
+    int                            ready        = 0;      // packets it announced and were not taken
     LONGLONG                       frames       = 0;
+    bool                           started      = false;  // the first packet came
 
     void configure() {
         ComPtr<IMFAttributes> attributes;
