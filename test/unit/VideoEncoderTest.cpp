@@ -103,8 +103,8 @@ struct Connections {
         }
         friend bool operator==(const UI&, const UI&) = default;
     };
-    std::vector<UI>         open;
-    std::function<void(UI)> closing;
+    std::vector<UI>         open{};
+    std::function<void(UI)> closing{};
     int                     subscribeUIClosed(std::function<void(UI)> handler) {
         closing = std::move(handler);
         return 0;
