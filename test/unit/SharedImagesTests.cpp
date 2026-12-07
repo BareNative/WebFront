@@ -17,6 +17,7 @@
 #ifdef __linux__
     #include <fcntl.h>
     #include <sys/mman.h>
+    #include <sys/syscall.h>
     #include <unistd.h>
 #endif
 
@@ -44,8 +45,24 @@ const Scenario sharedImagesSizes{"Shared images: a size is refused, and a system
                                  }};
 
 #ifdef __linux__
+/// Whether the kernel can forbid later writes (Linux 5.1), probed apart from the class under test.
+bool kernelSealsWriting() {
+    const auto probe = static_cast<int>(syscall(SYS_memfd_create, "webfront-probe", 3U));  // close on exec, sealing
+    if (probe < 0)
+        return false;
+    const bool seals = fcntl(probe, F_ADD_SEALS, 0x0010 /* F_SEAL_FUTURE_WRITE */) == 0;
+    close(probe);
+    return seals;
+}
+
 const Scenario sharedImagesSlots{"Shared images: a reader of the memory finds each image under its sequence number", [] {
                                      const auto images = SharedImages::create(5000, "/some/extensions");
+                                     if (!kernelSealsWriting()) {
+                                         then("a kernel that cannot forbid writing is given nothing", [&] {
+                                             require(images == nullptr);
+                                         });
+                                         return;
+                                     }
                                      require(images != nullptr);
                                      requireEqual(images->capacity(), std::size_t{8192});  // whole pages
                                      requireEqual(images->directory(), std::filesystem::path{"/some/extensions"});

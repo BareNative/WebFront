@@ -246,14 +246,17 @@ webfront_add_shared_images(my_app)   # builds the extension beside my_app
 auto images = webfront::images::SharedImages::create(1920 * 1080 * 4);   // null on a system without this path
 webfront::WebFrontWithFrontend<webfront::frontend::NativeWebViewFrontend> app{
     webfront::WebFrontConfig{.window = {.sharedImages = images}}};
-// Write the image, then say its number over the bridge.
-if (const auto sequence = images->write(bytes))
-    ui.jsFunction("show")(*sequence);
+// `reads` is what this browser's page answered: Boolean(window.webfrontSharedImages?.available()).
+if (const auto sequence = images && reads ? images->write(bytes) : std::nullopt)
+    ui.jsFunction("showShared")(*sequence);   // write the image, then say its number over the bridge
+else
+    ui.jsFunction("show")(bytes);             // every other case: the bytes themselves
 ```
 
 ```js
-function show(sequence) {
-    const bytes = window.webfrontSharedImages?.read(sequence);   // a Uint8Array copy, or null
+function showShared(sequence) {
+    const bytes = window.webfrontSharedImages.read(sequence);   // a Uint8Array copy, or null
+    if (bytes) show(bytes);
 }
 ```
 
