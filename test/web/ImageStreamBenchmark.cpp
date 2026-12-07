@@ -476,7 +476,7 @@ private:
 public:
     std::string failure = "the benchmark page closed without a report";  // empty: reported
 
-    Bench(int duration, std::filesystem::path path) : seconds(duration), reportPath(std::move(path)) {}
+    Bench(int duration, std::filesystem::path path) : seconds(duration), reportPath(std::move(path)) { }
 
     /// Registers the route and the callbacks. The route is the caller's, to remove before the application is destroyed.
     [[nodiscard]] webfront::http::RouteTable::Registration attach(App& app) {
@@ -603,7 +603,7 @@ struct ProducerShutdown {
     App&   app;
     Bench& bench;
 
-    ProducerShutdown(App& application, Bench& measured) : app(application), bench(measured) {}
+    ProducerShutdown(App& application, Bench& measured) : app(application), bench(measured) { }
     ProducerShutdown(const ProducerShutdown&)            = delete;
     ProducerShutdown& operator=(const ProducerShutdown&) = delete;
     ~ProducerShutdown() {
