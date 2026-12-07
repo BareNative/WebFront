@@ -63,6 +63,10 @@ A JPEG stands alone: one encoder serves every browser and any size, and an image
 page draws it with `createImageBitmap`, which needs no secure context. It is lossy, and not worth it for an image that
 run lengths already shrink well.
 
+The encoder may be used from another thread than the one that made it, and stays on the GPU that was current then. It
+selects that GPU, not a CUDA context: a program that makes contexts of its own current (Driver API) keeps the same one
+current to make, use and destroy it.
+
 ## Building
 
 ```cmake

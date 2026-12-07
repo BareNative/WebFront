@@ -230,7 +230,9 @@ private:
 }  // namespace nvjpeg
 
 /// A JPEG encoder on the current NVIDIA GPU of the calling thread, quality 1 to 100. Throws Unavailable when the machine
-/// cannot, and encode() std::runtime_error when an encoder that was set up fails.
+/// cannot, and encode() std::runtime_error when an encoder that was set up fails. It follows the CUDA runtime: it selects
+/// its GPU, not a context. A program that makes contexts of its own current (CUDA Driver API) keeps the same one current
+/// to make, use and destroy the encoder.
 inline std::unique_ptr<JpegEncoder> makeNvJpegEncoder(int quality = 85) {
     return std::make_unique<nvjpeg::Compressor>(quality);
 }
