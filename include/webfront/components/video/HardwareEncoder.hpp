@@ -17,6 +17,9 @@
 #ifdef WEBFRONT_VIDEO_VIDEOTOOLBOX
     #include "VideoToolbox.hpp"
 #endif
+#ifdef WEBFRONT_VIDEO_VAAPI
+    #include "Vaapi.hpp"
+#endif
 // Windows offers the encoder of any GPU: nothing to install, and nothing to ask the build for.
 #if defined(_WIN32) && defined(_MSC_VER)
     #include "MediaFoundation.hpp"
@@ -44,6 +47,9 @@ inline std::span<const Backend> backends() {
 #endif
 #ifdef WEBFRONT_VIDEO_VIDEOTOOLBOX
         {    "VideoToolbox",    &makeVideoToolboxEncoder},
+#endif
+#ifdef WEBFRONT_VIDEO_VAAPI
+        {          "VA-API",           &makeVaapiEncoder},
 #endif
     };
     return built;

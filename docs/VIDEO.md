@@ -60,6 +60,7 @@ webfront_link_video(my_application)   # after find_package(WebFront) or add_subd
 | NVENC | Windows, Linux, WSL 2 | MIT interface headers (see below) | an NVIDIA GPU with a video encoder and its driver |
 | Media Foundation | Windows (MSVC) | nothing | a GPU whose driver brings an H.264 encoder: AMD, Intel, NVIDIA and others |
 | VideoToolbox | macOS | nothing | the video encoder of the Mac |
+| VA-API | Linux | the headers of libva (`libva-dev`) | `libva2`, `libva-drm2`, a driver that encodes H.264 and access to `/dev/dri/renderD*` |
 
 The backends are tried in that order. **Media Foundation needs nothing to install**: it is part of Windows (an N edition
 wants the Media Feature Pack) and is loaded when the program runs.
@@ -73,6 +74,13 @@ Linux. Under **WSL 2**, install the driver on Windows only, never a Linux driver
 first configuration downloads the headers. `ON` builds it anywhere (a build server without a GPU), `OFF` never. The
 installed package downloads nothing: give it the headers with `WEBFRONT_NVCODEC_HEADERS_DIR`.
 
+**VA-API** is what AMD and Intel GPUs offer on Linux: install the driver of the GPU (`mesa-va-drivers` for AMD,
+`intel-media-va-driver` for Intel) and put the user that runs the program in the group of the render node, usually
+`render`. `vainfo` lists `VAEntrypointEncSlice` for a profile the GPU encodes. libva is loaded when the program runs, so a
+program built with it still starts without it. `WEBFRONT_VIDEO_VAAPI` is `AUTO` by default (built when the headers are
+there), `ON` or `OFF`. Under WSL 2, VA-API reaches the Windows GPU through Mesa: run the program with
+`LIBVA_DRIVER_NAME=d3d12 GALLIUM_DRIVER=d3d12` (NVENC needs neither and comes first on an NVIDIA GPU).
+
 ## Testing
 
 ```bash
@@ -85,4 +93,6 @@ NVENC was run this way on Windows 11 (MSVC) and under WSL 2 (Ubuntu 26.10, GCC 1
 617.42. The hosted CI runners have no GPU: they compile it and test that it says it is unavailable. The Jetson Orin Nano
 has no video encoder. Media Foundation was run on the same Windows machine, where it reaches the NVIDIA encoder, and its
 stream decoded in WebView2; no AMD or Intel GPU was available. Mean time to encode an image there, 100 images, 960 x 720
-and 1920 x 1080: NVENC 1.7 and 4.6 ms, Media Foundation 2.7 and 7.3 ms.
+and 1920 x 1080: NVENC 1.7 and 4.6 ms, Media Foundation 2.7 and 7.3 ms; VA-API under WSL 2, 4.5 and 9.8 ms. VA-API was
+run there only, on that NVIDIA GPU through Mesa's D3D12 driver, and its stream decoded in WebView2: no AMD or Intel driver
+was tried.

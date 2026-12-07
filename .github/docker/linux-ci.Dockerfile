@@ -15,11 +15,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 # libssl-dev: the signature verification of the updater tests (OpenSSL libcrypto).
 # file: CPackDeb needs it to list the dependencies of the package ApplicationPackageConfiguration builds.
 # libjson-xs-perl: a recommendation of lcov, which falls back to a pure-Perl parser about eight times slower without it.
+# libva-dev: the headers of the optional VA-API video encoder (docs/VIDEO.md).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
         ca-certificates curl git sudo tar xz-utils build-essential \
         ninja-build pkg-config python3 \
-        gcc-16 g++-16 libwebkitgtk-6.0-dev libssl-dev lcov libjson-xs-perl \
+        gcc-16 g++-16 libwebkitgtk-6.0-dev libssl-dev lcov libjson-xs-perl libva-dev \
         xvfb xauth weston time file \
     && rm -rf /var/lib/apt/lists/*
 
