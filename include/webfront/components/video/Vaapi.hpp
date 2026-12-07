@@ -489,23 +489,26 @@ private:
         int major = 0, minor = 0;
         check(va.initialize(display, &major, &minor), "vaInitialize");
 
-        VAProfile    profile    = VAProfileH264ConstrainedBaseline;
-        VAEntrypoint entrypoint = entrypointOf(profile);
-        stream.profile          = 66;
-        if (entrypoint == VAEntrypoint{}) {
-            profile        = VAProfileH264Main;
-            entrypoint     = entrypointOf(profile);
-            stream.profile = 77;
-        }
-        if (entrypoint == VAEntrypoint{})
-            throw std::runtime_error("its driver has no H.264 encoder");
+        // The first way to encode that takes these images at a constant quality, baseline before main.
+        VAProfile                     profile    = VAProfileNone;
+        VAEntrypoint                  entrypoint = {};
+        std::array<VAConfigAttrib, 3> wanted{};
+        for (const auto candidate : {VAProfileH264ConstrainedBaseline, VAProfileH264Main})
+            for (const auto way : entrypointsOf(candidate)) {
+                std::array<VAConfigAttrib, 3> offered{
+                    {{VAConfigAttribRTFormat, 0}, {VAConfigAttribRateControl, 0}, {VAConfigAttribEncPackedHeaders, 0}}
+                };
+                if (profile == VAProfileNone && va.getAttributes(display, candidate, way, offered.data(), static_cast<int>(offered.size())) == VA_STATUS_SUCCESS
+                    && (offered[0].value & VA_RT_FORMAT_YUV420) && (offered[1].value & VA_RC_CQP)) {
+                    profile    = candidate;
+                    entrypoint = way;
+                    wanted     = offered;
+                }
+            }
+        if (profile == VAProfileNone)
+            throw std::runtime_error("its driver has no H.264 encoder of YUV 4:2:0 at a constant quality");
+        stream.profile = profile == VAProfileH264Main ? 77 : 66;
 
-        std::array<VAConfigAttrib, 3> wanted{
-            {{VAConfigAttribRTFormat, 0}, {VAConfigAttribRateControl, 0}, {VAConfigAttribEncPackedHeaders, 0}}
-        };
-        check(va.getAttributes(display, profile, entrypoint, wanted.data(), static_cast<int>(wanted.size())), "vaGetConfigAttributes");
-        if (!(wanted[0].value & VA_RT_FORMAT_YUV420) || !(wanted[1].value & VA_RC_CQP))
-            throw std::runtime_error("its encoder takes no YUV 4:2:0 at a constant quality");
         packed          = wanted[2].value == VA_ATTRIB_NOT_SUPPORTED ? 0 : wanted[2].value & (VA_ENC_PACKED_HEADER_SEQUENCE | VA_ENC_PACKED_HEADER_PICTURE);
         wanted[0].value = VA_RT_FORMAT_YUV420;
         wanted[1].value = VA_RC_CQP;
@@ -533,17 +536,18 @@ private:
         check(va.createImage(display, &format, static_cast<int>(width), static_cast<int>(height), &image), "vaCreateImage");
     }
 
-    /// How the driver encodes that profile, or nothing.
-    VAEntrypoint entrypointOf(VAProfile profile) const {
+    /// The ways the driver encodes that profile, the full one before the low power one.
+    std::vector<VAEntrypoint> entrypointsOf(VAProfile profile) const {
         std::vector<VAEntrypoint> points(static_cast<std::size_t>(std::max(va.maxEntrypoints(display), 1)));
         int                       count = 0;
         if (va.queryEntrypoints(display, profile, points.data(), &count) != VA_STATUS_SUCCESS)
-            return VAEntrypoint{};
+            return {};
         points.resize(static_cast<std::size_t>(count));
+        std::vector<VAEntrypoint> encoding;
         for (const auto wanted : {VAEntrypointEncSlice, VAEntrypointEncSliceLP})
             if (std::ranges::find(points, wanted) != points.end())
-                return wanted;
-        return VAEntrypoint{};
+                encoding.push_back(wanted);
+        return encoding;
     }
 
     /// Into the input surface itself when the driver shows it as NV12, through an image otherwise. The D3D12 driver of
