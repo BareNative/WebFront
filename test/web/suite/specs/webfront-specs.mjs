@@ -593,7 +593,7 @@ describe('WebFront browser integration', () => {
         } finally {
             bridge.socket.close();
         }
-    });
+    }, 30000);  // 70,000 timers take more than the default 5 s on a slow ARM board
 
     it('rejects an abandoned call even when its connection is already closing', async () => {
         const bridge = new WebFrontBridge();

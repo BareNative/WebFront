@@ -22,7 +22,7 @@ public:
     using Duration  = typename Clock::duration;
     using TimePoint = typename Clock::time_point;
 
-    Pacer(TimePoint start, Duration period) : tick_(start), period_(period) {}
+    Pacer(TimePoint start, Duration period) : tick_(start), period_(period) { }
 
     /// Moves to the next tick, given the time `now` at which the previous work ended. Returns how many ticks had already
     /// passed (and are lost); `tick()` is then strictly after `now` when missed, or the regular next tick otherwise.

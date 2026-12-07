@@ -198,12 +198,13 @@ webfront_register_frontend(WKWebView
     PLATFORMS Darwin SUPPORT WKWebViewSupport
     TEST_PLATFORMS Darwin TEST_NAME WebFrontWKWebViewIntegration TEST_TIMEOUT 90
     TEST_SETUP webfront_add_wkwebview_tests)
-# The Jasmine suite takes close to 80 s on the hosted runner: the timeout leaves a margin over that run, not over a local one.
+# The Jasmine suite takes close to 90 s on the hosted runner (Debug, coverage) and more than 140 s in the weekly tier, beside
+# the developer environment's browser tests: the timeout leaves a margin over that run, not over a local one.
 webfront_register_frontend(WebKitGTK
     NATIVE STARTUP_TRACE OPTION WEBFRONT_EMBED_WEBKITGTK POLICY strict
     DESCRIPTION "Enable the system WebKitGTK 6.0 embedded frontend (Linux only)"
     PLATFORMS Linux SUPPORT WebKitGTKSupport
-    TEST_PLATFORMS Linux TEST_NAME WebFrontWebKitGTKIntegration TEST_TIMEOUT 150 XVFB_LINUX
+    TEST_PLATFORMS Linux TEST_NAME WebFrontWebKitGTKIntegration TEST_TIMEOUT 240 XVFB_LINUX
     TEST_SETUP webfront_add_webkitgtk_tests)
 webfront_register_frontend(CEF
     OPTION WEBFRONT_EMBED_CEF POLICY lenient
