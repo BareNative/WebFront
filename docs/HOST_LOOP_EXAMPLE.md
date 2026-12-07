@@ -334,9 +334,10 @@ a prototype, raised no rate and made drawing slower, so that image stays as runs
 A native window has no reason to be slower than a browser. Two things make it so on this board, both measured on
 2026-12-07.
 
-**Each frame goes through main memory.** WebKit's own report (`webkit://gpu`) shows `Renderer: DMABuf (Supported
-buffers: Shared Memory)`: the page is drawn on the GPU, read back, and uploaded again by the window. With
-`WEBKIT_FORCE_DMABUF_RENDERER=1` it reports `Hardware, Shared Memory`. WebKit does not offer this by default on this
+**WebKit does not use GPU buffers.** WebKit's own report (`webkit://gpu`) shows `Renderer: DMABuf (Supported buffers:
+Shared Memory)`, from which we infer that each frame is drawn on the GPU, read back, and uploaded again by the window;
+no trace of the buffers was taken. With `WEBKIT_FORCE_DMABUF_RENDERER=1` it reports `Hardware, Shared Memory`, and the
+rates below rise. WebKit does not offer this by default on this
 driver, so WebFront leaves it off unless the application asks with
 [`WindowOptions::hardwareBuffers`](WEBKITGTK.md#gpu-buffers); the window displayed correctly with it in the captures
 taken here, which says nothing of other drivers or of long runs. The example asks with:

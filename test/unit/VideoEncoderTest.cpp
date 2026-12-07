@@ -17,7 +17,15 @@
     #include <objbase.h>
 #endif
 
+#ifdef WEBFRONT_TEST_JPEG_DECODER
+    #include <cstdio>  // jpeglib.h needs FILE and size_t
+// clang-format off
+    #include <jpeglib.h>
+// clang-format on
+#endif
+
 #include <algorithm>
+#include <cstdlib>
 #include <exception>
 #include <functional>
 #include <initializer_list>
@@ -91,6 +99,45 @@ void encodes(const video::Backend& backend, int width, int height) {
     check(refused, size + "an image of another size is refused");
 }
 
+#ifdef WEBFRONT_TEST_JPEG_DECODER
+/// Decodes a file of image(width, height, 0) with libjpeg: the data is sound and the colours are where they were. The
+/// default error handler of libjpeg ends the test on a file it cannot read.
+void decodes(const std::vector<std::uint8_t>& bytes, int width, int height, const std::string& size) {
+    jpeg_decompress_struct decoder{};
+    jpeg_error_mgr         errors{};
+    decoder.err = jpeg_std_error(&errors);
+    jpeg_create_decompress(&decoder);
+    jpeg_mem_src(&decoder, bytes.data(), static_cast<unsigned long>(bytes.size()));
+    jpeg_read_header(&decoder, TRUE);
+    decoder.out_color_space = JCS_RGB;
+    jpeg_start_decompress(&decoder);
+    const auto                rowBytes = static_cast<std::size_t>(decoder.output_width) * 3;
+    std::vector<std::uint8_t> pixels(rowBytes * decoder.output_height);
+    while (decoder.output_scanline < decoder.output_height) {
+        JSAMPROW row = pixels.data() + rowBytes * decoder.output_scanline;
+        jpeg_read_scanlines(&decoder, &row, 1);
+    }
+    jpeg_finish_decompress(&decoder);
+    const bool whole = static_cast<int>(decoder.output_width) == width && static_cast<int>(decoder.output_height) == height && errors.num_warnings == 0;
+    jpeg_destroy_decompress(&decoder);
+    check(whole, size + "libjpeg decodes the whole image without a warning");
+    if (!whole)
+        return;
+    // Away from where the gradient wraps; red and blue exchanged would be off by dozens of levels.
+    for (const auto& [x, y] : {
+             std::pair{ 40,  40},
+             std::pair{200, 100},
+             std::pair{100, 200}
+    }) {
+        const auto at   = static_cast<std::size_t>(y) * rowBytes + static_cast<std::size_t>(x) * 3;
+        const auto near = [&](std::size_t channel, int expected) {
+            return std::abs(int{pixels[at + channel]} - expected) <= 12;
+        };
+        check(near(0, x) && near(1, y) && near(2, 96), size + "the colour at " + std::to_string(x) + "," + std::to_string(y));
+    }
+}
+#endif
+
 /// Whether the JPEG encoder of the machine works here; what it gives is checked.
 bool checkJpeg() {
     std::unique_ptr<video::JpegEncoder> encoder;
@@ -115,6 +162,9 @@ bool checkJpeg() {
             sized = bytes[at] == 0xff && bytes[at + 1] == 0xc0 && (bytes[at + 5] << 8 | bytes[at + 6]) == height
                     && (bytes[at + 7] << 8 | bytes[at + 8]) == width;
         check(sized, size + "a baseline frame of the size of the image");
+#ifdef WEBFRONT_TEST_JPEG_DECODER
+        decodes(bytes, width, height, size);
+#endif
     }
     bool refused = false;
     try {

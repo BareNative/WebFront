@@ -224,7 +224,7 @@ session fails with "web process terminated"), which is why the default is `true`
 ### GPU buffers
 
 WebKit's web process draws the page and hands each frame to the window. On some drivers WebKit does so through main
-memory (`webkit://gpu` then says `Renderer: DMABuf (Supported buffers: Shared Memory)`), which costs a read back and an
+memory: `webkit://gpu` then says `Renderer: DMABuf (Supported buffers: Shared Memory)`, which implies a read back and an
 upload per frame. `WebFrontConfig::window.hardwareBuffers = true` sets `WEBKIT_FORCE_DMABUF_RENDERER=1` while WebKit's
 processes are launched, with the same process-wide window as above; a value the user already gave to that variable is
 kept. It is off by default: WebKit's own choice protects drivers on which the window stays blank or the web process

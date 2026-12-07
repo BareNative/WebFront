@@ -846,7 +846,7 @@ void hardwareBuffersAreScoped() {
             throw std::runtime_error("The user's own value was replaced");
     }
     unsetenv(variable);
-    bool shown = false, exposedAtStart = false, withdrawn = false;
+    bool shown = false, exposedAtStart = false, withdrawn = false, received = false;
     ScenarioFrontend::configure = [&](gtk::Session& session) {
         const auto during                = std::getenv(variable);
         exposedAtStart                   = during && std::string_view(during) == "1";
@@ -857,7 +857,9 @@ void hardwareBuffersAreScoped() {
     ScenarioFrontend::finished = [&](gtk::Session& session) {
         if (!shown || session.launchScope)
             return false;
-        withdrawn = !std::getenv(variable);
+        withdrawn      = !std::getenv(variable);
+        const auto web = childNamed("WebKitWebProces");
+        received       = web != 0 && environmentOf(web).find(std::string(variable) + "=1") != std::string::npos;
         return true;
     };
     ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path(), .window = {.hardwareBuffers = true}});
@@ -866,6 +868,8 @@ void hardwareBuffersAreScoped() {
         throw std::runtime_error("GPU buffers were not asked for while WebKit's processes were launched");
     if (!withdrawn)
         throw std::runtime_error("The application's environment was not restored once the page was loading");
+    if (!received)
+        throw std::runtime_error("WebKit's web process did not receive the request for GPU buffers");
 }
 
 /// The window becomes opaque at the page's first frame; a page that never reports one is shown by the delay. The first
