@@ -7,7 +7,8 @@ loop ray-traces a red and white checkered ball that bounces and rolls above a gr
 sharp shadow and a reflection on the floor. On request the ball turns into tinted glass that reflects and refracts, and
 sends a coloured beam through each of its red squares: the beams show in a haze and light the floor. Every pixel is
 computed in C++, on the CPU or with CUDA; the page only draws on a canvas what the host sends: H.264 from the video
-encoder of the machine ([VIDEO](VIDEO.md)) when it has one and the page decodes it, a typed array of pixels otherwise. No WebGL, no
+encoder of the machine ([VIDEO](VIDEO.md)) when it has one and the page decodes it, otherwise a JPEG from its GPU or a
+typed array of pixels. No WebGL, no
 JavaScript renderer: the page is a string in the executable and loads no local file or remote resource. WebFront
 serves it over loopback HTTP and carries calls over WebSocket.
 
@@ -37,7 +38,7 @@ build/examples/WebFrontHostLoop
 | `--glass` | Start with the glass ball and its beams. |
 | `--browser` | Open the system browser even when the native window is built. |
 | `--stats` | Print the timings of an image every second. |
-| `--no-video` | Send pixels even when the machine has a video encoder. |
+| `--no-video` | Send pixels even when the machine has a video or JPEG encoder. |
 | `--capture-frames <1-600>` | With `--capture`, save numbered PNGs (`file-0000.png`, …) with a fixed 25 fps simulation clock. Each step waits for drawing and capture before advancing; rendering or PNG overhead never skips scene time. Default: one PNG at the exact `--capture` path. Failed frames return nonzero; earlier files remain. |
 | `--capture-demo` | With `--capture`, capture one continuous sequence, switch to glass after two thirds through the UI's settings handler, hide the statistics panel and use a 640 × 480 CSS-pixel window. Default: 300 frames (12 seconds at 25 fps); an explicit count must be a multiple of three. Combine with `--quality 0` for a 320 × 240 scene. |
 | `--capture <file.png>` | Write a PNG of what the native window shows after six seconds (`frontend::capturePng`), then stop the host. Requires a native frontend; incompatible with `--browser` and `--benchmark`. An unsuccessful capture or write, or closing before capture, returns a nonzero status. |
@@ -131,13 +132,15 @@ nothing still refers to a browser when the application is destroyed.
 ([VIDEO](VIDEO.md)) and the page decodes H.264 (`VideoDecoder`: WebView2, WKWebView, Chrome, Edge), the images travel as
 video, encoded on the host loop's thread; the panel names the encoder and the size of the packet. A page that cannot
 decode, or whose decoder fails, says so in its next request and receives pixels. CUDA, the renderer, and NVENC, the
-encoder, are independent. The measurements below were taken before this, with pixels.
+encoder, are independent.
 
-**Without video, the opaque image travels as runs, the glass one as pixels.** Carrying the pixels is what costs most once CUDA
+**Without video, the opaque image travels as runs, the glass one as JPEG or pixels.** Carrying the pixels is what costs most once CUDA
 computes them (see the measurements). The opaque ball stands before flat colours, so the host packs its image by run
 length: each run of equal pixels becomes its length and the pixel, and the page expands them. The beams of the glass
 ball leave hardly two neighbours alike: its runs would take more room than its pixels (144 % at 640 x 480 with 4 rays),
-so that image is sent as it is. The choice follows the ball; it is not a setting.
+so that image goes as a JPEG encoded on the GPU where the build and the machine have nvJPEG
+([VIDEO](VIDEO.md#jpeg-where-there-is-no-video)), such as a Jetson Orin Nano, and as it is elsewhere, or for a page that
+fails to decode it. The choice follows the ball and the machine; only `--no-video` asks for pixels.
 
 ### The bridge
 
@@ -145,9 +148,10 @@ so that image is sent as it is. The choice follows the ball; it is not a setting
 | --- | --- | --- |
 | `host.info()` → `[device, threads]` | page → C++ | The CUDA device (`""` when there is none) and the number of CPU threads. |
 | `host.settings(engine, paused, glass, quality)` → `revision` | page → C++ | `engine` 0 (CPU) or 1 (CUDA), `quality` 0 to 3. Rejects what the host cannot honour. Images computed with these settings carry at least this revision. |
-| `host.nextFrame(framesPerSecond, drawMs, bridgeMs, decodesVideo)` | page → C++ | The calling browser has shown its image, measured this, says whether it decodes H.264, and wants the next one. |
+| `host.nextFrame(framesPerSecond, drawMs, bridgeMs, decodesVideo, decodesJpeg)` | page → C++ | The calling browser has shown its image, measured this, says whether it decodes H.264 and JPEG, and wants the next one. |
 | `host.stop()` | page → C++ | Ends the host's loop. |
 | `hostLoop.onVideo(packet, [sequence, width, height, raysPerPixel, revision, keyframe, encoder], [engine, paused, glass, quality], [computeMs, copyMs, encodeMs])` | C++ → page | Instead of `onFrame`: one H.264 packet (Annex B) of this browser's stream. |
+| `hostLoop.onJpeg(file, [sequence, width, height, raysPerPixel, revision, encoder], [engine, paused, glass, quality], [computeMs, copyMs, encodeMs])` | C++ → page | Instead of `onFrame`, without video, for an image that is not packed: a whole JPEG file. |
 | `hostLoop.onFrame(data, [sequence, width, height, raysPerPixel, revision, packed], [engine, paused, glass, quality], [computeMs, copyMs, packMs])` | C++ → page | `data` is a `Uint32Array`: the `width * height` pixels, whose bytes are R, G, B, A (the page wraps the buffer in an `ImageData`), or, when `packed`, their runs (a length, then the pixel). |
 
 Every image carries the settings it was computed with, so several browsers show the same state and a refused choice
@@ -161,9 +165,9 @@ returns to the real one. The page lets an image set its controls only if its rev
 | compute | the host | The whole computation of the image. For CUDA it ends when the device has finished (`cudaDeviceSynchronize`), not when the kernel is launched. |
 | copy | the host | Bringing the pixels back from device memory. Zero on the CPU, which computes in place. |
 | pack | the host | The run-length encoding of the opaque image. Zero for the glass one. |
-| encode | the host | In place of pack when the image travels as video: the video encoder. |
+| encode | the host | In place of pack when the image travels as video or JPEG: the encoder. |
 | bridge | the page | The time between its request and the image, less compute, copy and pack: the request, the wait for the loop, the encoding, the WebSocket, and the decoding of the typed array in JavaScript. |
-| draw | the page | Expanding the runs, if any, and `putImageData` on the canvas. |
+| draw | the page | Expanding the runs, if any, and `putImageData` on the canvas; for a JPEG, decoding it and `drawImage`. |
 | displayed | the page | The images it really drew in animation frames during the last second: the rate seen, not the rate computed. |
 
 The clock of a WebKitGTK page has a resolution of 1 ms, so `draw` below that reads 0 or 1.
@@ -172,6 +176,9 @@ When the display is what limits the rate, the page is busy painting when the nex
 counted in `bridge`: read `bridge` as "everything between the host and the canvas", not as the cost of the WebSocket alone.
 
 ## Measurements on a Jetson Orin Nano
+
+The [last ones](#measurements-of-2026-12-07) are of the current example; the two series before them, with pixels only, are
+kept as recorded.
 
 Conditions, 2026-11-16: Jetson Orin Nano Super developer kit (8 GB), L4T R39.2.1, Ubuntu 24.04, power mode 25 W;
 CUDA 13.2.86 with GCC 13.3.0 as host compiler, WebFront built in Release (`-O3`) by GCC 13.3.0; the CPU renderer on the
@@ -272,6 +279,43 @@ were inspected after each interval. All four hosts stopped with status 0.
 Brave lifts the opaque CUDA case from about 20 to 30 images/s, while the CPU glass case stays limited by computation.
 The sandboxed native window remains close to the earlier development measurements on this board, with the NVIDIA
 initialization limitation above. Neither result is a general browser or sandbox performance guarantee.
+
+### Measurements of 2026-12-07
+
+Same board, L4T R39.2.2, Ubuntu 24.04.5, power mode `MAXN_SUPER` (not the 25 W of the series above, so do not compare
+them one to one); CUDA 13.2.86, GCC 13.3.0, Release (`-O3`), six CPU threads. Scene 960 x 720 with four rays per pixel,
+800 x 600 CSS pixels of content at a device scale factor of 2 on the real X11 desktop. WebKitGTK 2.52.6 window in
+development mode (sandbox disabled); Brave 158.1.100.62 with a temporary profile, opened by `--browser`. Each
+configuration warms up for 15 s and is observed for 20 s: medians of the `--stats` lines.
+
+**The computation alone** (`--benchmark`), 960 x 720 with 4 rays: opaque 44.0 ms on the CPU and 2.2 ms with CUDA (0.7 ms
+of copy), glass 1119 ms and 33.6 ms (0.7 ms).
+
+The board has no video encoder ([Jetson Orin](VIDEO.md#jetson-orin)): the page receives runs for the opaque ball, and for
+the glass one JPEG, or pixels with `--no-video`. `bridge` leaves out the encoding.
+
+| Ball, transport | Interface | Engine | compute | copy | pack | bridge | draw | displayed |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| opaque, runs | window | CPU | 45.8 ms | 0 | 1.1 ms | 4.7 ms | 5 ms | 15 images/s |
+| opaque, runs | window | CUDA | 2.0 ms | 0.7 ms | 1.1 ms | 6.6 ms | 9 ms | 17 images/s |
+| glass, pixels | window | CPU | 1184 ms | 0 | 0 | 23.6 ms | 1 ms | about 0.85 images/s |
+| glass, pixels | window | CUDA | 48.0 ms | 0.8 ms | 0 | 35.0 ms | 1 ms | 11 images/s |
+| glass, JPEG | window | CPU | 1123 ms | 0 | 0 | 3.7 ms | 12 ms | about 0.85 images/s |
+| glass, JPEG | window | CUDA | 46.4 ms | 0.8 ms | 0 | 3.7 ms | 15 ms | 13 images/s |
+| opaque, runs | Brave | CPU | 44.4 ms | 0 | 1.0 ms | 3.3 ms | 7.3 ms | 16 images/s |
+| opaque, runs | Brave | CUDA | 2.3 ms | 0.8 ms | 1.6 ms | 3.7 ms | 10.6 ms | 30 images/s |
+| glass, pixels | Brave | CPU | 1134 ms | 0 | 0 | 16.9 ms | 0.6 ms | about 0.85 images/s |
+| glass, pixels | Brave | CUDA | 43.6 ms | 0.7 ms | 0 | 16.3 ms | 0.6 ms | 15 images/s |
+| glass, JPEG | Brave | CPU | 1127 ms | 0 | 0 | 3.5 ms | 6.7 ms | about 0.85 images/s |
+| glass, JPEG | Brave | CUDA | 44.3 ms | 0.8 ms | 0 | 2.8 ms | 13.5 ms | 15 images/s |
+
+The JPEG rows were measured with the prototype of this path, which encodes with the same nvJPEG calls; the others with
+the example as it was before it, which sends runs and pixels the same way.
+
+JPEG shortens what lies between the host and the canvas (36 ms to 19 ms in the window with CUDA, transport and drawing)
+and sends about a twentieth of the bytes or less, which matters more to a browser on another machine than over loopback.
+It raises the rate only where that was the limit: in the window, not in Brave. Trying it for the opaque ball too changed
+no rate and made drawing slower, so that image stays as runs.
 
 ## Limits
 

@@ -189,7 +189,8 @@ The encoders were not tuned to one quality, so sizes are not a comparison of com
 machine has no NVIDIA GPU, and NVIDIA lists the Jetson Orin Nano without a hardware video encoder. **On the Jetson
 runner the probe found** `/dev/dri/renderD128`, `/dev/dri/renderD129` and `/dev/nvidia0`, no `nvv4l2h264enc` GStreamer
 element, and no `ffmpeg`, so no encoder was timed there: NVENC, and any host video encoder on the board, stay
-unmeasured. Install `ffmpeg` or a GStreamer NVIDIA plugin set on the runner to change that.
+unmeasured. Install `ffmpeg` or a GStreamer NVIDIA plugin set on the runner to change that. A later look at the board
+itself settled it: it has no video encoder, and JPEG on its GPU is what it offers instead ([Jetson Orin](VIDEO.md#jetson-orin)).
 
 ### Decoding with WebCodecs
 
@@ -234,8 +235,7 @@ back. The WebView2 and WKWebView figures above were recorded with the matching.
 
 ## Not measured
 
-- **Video encoders on the Jetson** (see above), WebCodecs decoding on the Jetson, and the board without the runner's
-  CPU limit.
+- WebCodecs decoding on the Jetson, and the board without the runner's CPU limit.
 - Host-side JPEG encoding on Windows and macOS (the page encoded there), and the engine's CPU on macOS.
 - A GPU-accelerated display, a physical screen, a browser on another machine.
 
