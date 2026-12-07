@@ -12,7 +12,8 @@ auto packet  = encoder->encode(rgba);                              // width * he
 
 - `makeHardwareEncoder` returns the first encoder of the build that opens on this machine; `encoder->name()` says which.
 - One encoder is one stream for one viewer. The first packet is a keyframe (SPS, PPS, IDR, Annex B); every later one
-  needs all those before it, so a packet that was encoded is never dropped. No B pictures: one image in, one packet out.
+  needs all those before it, so a packet that was encoded is never dropped. No B pictures: one image in, one packet out (an encoder of
+  Windows that keeps images back shows them that many images late).
 - `Unavailable` says that this machine cannot encode that way (no driver, no encoder, no session left). An application
   keeps another way to show its images.
 - Both sides of an image are even. Use one encoder from one thread at a time.

@@ -162,25 +162,15 @@ public:
         if (rgba.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4)
             throw std::invalid_argument("Media Foundation: the image does not have the size of the encoder");
 
-        const auto             size = static_cast<DWORD>(width * height * 3 / 2);
-        ComPtr<IMFMediaBuffer> buffer;
-        check(platform.memoryBuffer(size, &buffer), "MFCreateMemoryBuffer");
-        BYTE* memory = nullptr;
-        check(buffer->Lock(&memory, nullptr, nullptr), "IMFMediaBuffer::Lock");
-        toNv12(rgba, width, height, memory);
-        check(buffer->Unlock(), "IMFMediaBuffer::Unlock");
-        check(buffer->SetCurrentLength(size), "SetCurrentLength");
-        ComPtr<IMFSample> sample;
-        check(platform.sample(&sample), "MFCreateSample");
-        check(sample->AddBuffer(buffer.Get()), "AddBuffer");
-        constexpr LONGLONG period = 10'000'000 / 30;  // in units of 100 ns
-        check(sample->SetSampleTime(frames * period), "SetSampleTime");
-        check(sample->SetSampleDuration(period), "SetSampleDuration");
-
-        await(wanted);
-        --wanted;
-        check(transform->ProcessInput(inputStream, sample.Get(), 0), "ProcessInput");
-        ++frames;
+        submit(rgba);
+        // An encoder that keeps images back before its first packet is given this one again until it gives it: the stream
+        // then runs that many images behind, and still has one packet for each call.
+        const auto packetReady = [this] {
+            return ready > 0;
+        };
+        for (int again = 0; again < 8 && !await(packetReady, std::chrono::milliseconds{200}); ++again)
+            if (wanted > 0)
+                submit(rgba);
         return take();
     }
 
@@ -250,16 +240,17 @@ private:
         return type;
     }
 
-    /// Reads the encoder's events until `count` is positive; an encoder that stays silent is a failure, not a wait.
-    void await(const int& count) {
+    /// Reads the encoder's events until `done()`, or returns false once `patience` is over.
+    template <typename Done>
+    bool await(Done done, std::chrono::milliseconds patience) {
         const auto start = std::chrono::steady_clock::now();
-        while (count == 0) {
+        while (!done()) {
             ComPtr<IMFMediaEvent> event;
             const auto            result = events->GetEvent(MF_EVENT_FLAG_NO_WAIT, &event);
             if (result == MF_E_NO_EVENTS_AVAILABLE) {
                 const auto waited = std::chrono::steady_clock::now() - start;
-                if (waited > std::chrono::seconds{2})
-                    throw std::runtime_error("Media Foundation: the encoder does not answer");
+                if (waited > patience)
+                    return false;
                 // A packet takes a few milliseconds, and a Windows sleep lasts a timer period (15 ms): yield first.
                 if (waited < std::chrono::milliseconds{30})
                     std::this_thread::yield();
@@ -277,15 +268,51 @@ private:
             else if (type == MEError)
                 throw std::runtime_error("Media Foundation: the encoder reported an error");
         }
+        return true;
+    }
+
+    /// As await(), for what must come: an encoder that stays silent is a failure.
+    void require(const int& count) {
+        if (!await(
+                [&count] {
+                    return count > 0;
+                },
+                std::chrono::seconds{2}))
+            throw std::runtime_error("Media Foundation: the encoder does not answer");
+    }
+
+    void submit(std::span<const std::uint8_t> rgba) {
+        const auto             size = static_cast<DWORD>(width * height * 3 / 2);
+        ComPtr<IMFMediaBuffer> buffer;
+        check(platform.memoryBuffer(size, &buffer), "MFCreateMemoryBuffer");
+        BYTE* memory = nullptr;
+        check(buffer->Lock(&memory, nullptr, nullptr), "IMFMediaBuffer::Lock");
+        if (!memory)
+            throw std::runtime_error("Media Foundation: the input buffer has no memory");
+        toNv12(rgba, width, height, memory);
+        check(buffer->Unlock(), "IMFMediaBuffer::Unlock");
+        check(buffer->SetCurrentLength(size), "SetCurrentLength");
+        ComPtr<IMFSample> sample;
+        check(platform.sample(&sample), "MFCreateSample");
+        check(sample->AddBuffer(buffer.Get()), "AddBuffer");
+        constexpr LONGLONG period = 10'000'000 / 30;  // in units of 100 ns
+        check(sample->SetSampleTime(frames * period), "SetSampleTime");
+        check(sample->SetSampleDuration(period), "SetSampleDuration");
+
+        require(wanted);
+        --wanted;
+        check(transform->ProcessInput(inputStream, sample.Get(), 0), "ProcessInput");
+        ++frames;
     }
 
     Packet take() {
-        MFT_OUTPUT_STREAM_INFO info{};
-        check(transform->GetOutputStreamInfo(outputStream, &info), "GetOutputStreamInfo");
-        const bool provided = (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
         for (;;) {
-            await(ready);
+            require(ready);
             --ready;
+            // Read for each packet: a change of the output type may change them.
+            MFT_OUTPUT_STREAM_INFO info{};
+            check(transform->GetOutputStreamInfo(outputStream, &info), "GetOutputStreamInfo");
+            const bool             provided = (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
             MFT_OUTPUT_DATA_BUFFER output{};
             output.dwStreamID = outputStream;
             ComPtr<IMFSample> own;
@@ -313,6 +340,8 @@ private:
                 continue;
             }
             check(result, "ProcessOutput");
+            if (!sample)
+                throw std::runtime_error("Media Foundation: the encoder gave no packet");
             return packetOf(*sample.Get());
         }
     }
@@ -323,6 +352,8 @@ private:
         BYTE* memory = nullptr;
         DWORD length = 0;
         check(buffer->Lock(&memory, nullptr, &length), "IMFMediaBuffer::Lock");
+        if (!memory)
+            throw std::runtime_error("Media Foundation: the packet has no memory");
         Packet packet{
             {memory, memory + length},
             false
