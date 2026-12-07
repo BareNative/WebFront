@@ -104,7 +104,9 @@ public:
     #include "cef_parser.h"
     #include "cef_request_handler.h"
     #include "cef_task.h"
+    #include "views/cef_box_layout.h"
     #include "views/cef_browser_view.h"
+    #include "views/cef_panel.h"
     #include "views/cef_window.h"
     #include "views/cef_window_delegate.h"
     #ifdef __APPLE__
@@ -371,8 +373,17 @@ public:
 
     // CefWindowDelegate methods
     void OnWindowCreated(CefRefPtr<CefWindow> window) override {
-        // Add the browser view to the window
+        // The bar of the application menu (empty until setMenu()) above the browser view, which takes the rest.
+        auto                 menuBar = CefPanel::CreatePanel(nullptr);
+        CefBoxLayoutSettings row;
+        row.horizontal = true;
+        menuBar->SetToBoxLayout(row);
+        CefBoxLayoutSettings column;
+        column.horizontal = false;
+        const auto layout = window->SetToBoxLayout(column);
+        window->AddChildView(menuBar);
         window->AddChildView(browserView);
+        layout->SetFlexForView(browserView, 1);
 
         // Set window properties for a clean application window
         window->SetTitle(windowOptions.title);
@@ -380,6 +391,7 @@ public:
         if (control) {
             control->attach(window);
             control->setView(browserView);
+            control->setMenuBar(menuBar);
             if (restored && restored->x && restored->y && CefWindowControl::positionable() && frontend::reachable(*restored, CefWindowControl::screens()))
                 static_cast<void>(control->move(*restored->x, *restored->y));
             if (windowOptions.alwaysOnTop)
@@ -413,6 +425,10 @@ public:
             setReveal(nullptr);
         // Quit the CEF message loop when the window is destroyed
         CefQuitMessageLoop();
+    }
+
+    bool OnAccelerator(CefRefPtr<CefWindow> /*window*/, int command) override {
+        return control && control->acceleratorPressed(command);
     }
 
     bool CanClose(CefRefPtr<CefWindow> /*window*/) override {

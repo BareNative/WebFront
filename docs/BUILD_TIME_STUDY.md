@@ -131,6 +131,32 @@ load. The peak is the largest working set of the compiler's processes, sampled e
   `C1116: unrecoverable error importing module 'webfront'` (specialization of `stdexec::connect_result_t` for `starts_on_t`
   over `TaskScope::Joined`), the same class of failure as with Clang 22: the sender machinery of stdexec.
 
+### Where `HelloWorld.cpp` goes, and why 30 % is not reached
+
+Measured on 2026-12-06 on the same machine, with the sources of the window, accessibility and hot-replacement work of #763,
+#764 and #768 (whose headers `HelloWorld.cpp` includes): MSVC 19.52 29.8 s (`/Zs` 16.2 s), as before. `clang-cl` 23 with
+`-ftime-trace` takes 27.3 s:
+
+| Part of the compile | Time |
+| --- | --- |
+| Front end | 17.0 s |
+| of which reading and parsing the headers (`Source`) | 11.8 s |
+| of which checking constraints (concepts, mostly stdexec's) | 5.2 s |
+| of which instantiating functions | 7.6 s |
+| Back end (optimisation and code generation of 2 789 functions) | 10.3 s |
+
+Grouped by what they instantiate or generate (events of 100 µs or more, self time): stdexec 2.7 s, the HTTP server 1.0 s,
+the inspectors' registries and watches 1.1 s, the developer store 0.2 s, the bridge 0.4 s, the DOM 0.1 s; the back end
+spreads over its 2 789 functions, none above 0.1 s.
+
+No part reaches the 9 s a 30 % cut needs, and the largest ones are what the unit is for: parsing the headers of the
+standard library and of stdexec, checking the concepts of stdexec, and the server with its senders. Leaving out the
+inspectors and the developer machinery (an opt-out macro) would save about 1.5 s, 5 %, and change what the application's
+`WebFront.hpp` provides. **The target of 30 % on `HelloWorld.cpp` is therefore not met**, and is not reachable without one of:
+replacing the stdexec senders of the server and of the bridge by plain coroutines (a rewrite of ADR-006's execution model),
+or compiling the application once in a library (excluded by ADR-001). What #766 delivered is the light header of ADR-029: a
+secondary unit at 2.3 s with GCC and 4.2 s with MSVC, under the 5 s of the issue.
+
 ## Run time
 
 The suite took 256 s (Linux) and 271 s (Windows). Its chain of dependent cases is `SelfBuildSession` -> `DeveloperFixtures`

@@ -82,16 +82,22 @@ try {
     post({type: 'stage', stage: 'bridge settled'});
     boot();
     // expectAsync(documentOrElement).toBeAccessible(): the locked axe-core checks the WCAG 2.1 A and AA rules it can decide.
-    // A project without axe-core fails the specs that use it, rather than passing them unchecked.
+    // A project without axe-core fails the specs that use it, rather than passing them unchecked. With {incomplete: 'fail'},
+    // what axe could not decide (to be reviewed by a person) fails too.
     beforeEach(() => jasmine.addAsyncMatchers({toBeAccessible: () => ({
         async compare(target, options = {}) {
             if (!globalThis.axe) throw new Error(globalThis.axeUnavailable ?? 'toBeAccessible needs axe-core: run wf install axe-core, then wf test');
-            const {violations} = await globalThis.axe.run(target,
-                {runOnly: {type: 'tag', values: ${JSON.stringify(accessibilityTags)}}, ...options});
-            const found = violations.map(rule => rule.id + ': ' + rule.help + ' ('
+            const {incomplete: undecided, ...axeOptions} = options;
+            if (undecided !== undefined && undecided !== 'fail' && undecided !== 'pass')
+                throw new Error("toBeAccessible: incomplete is 'fail' or 'pass'");
+            const {violations, incomplete} = await globalThis.axe.run(target,
+                {runOnly: {type: 'tag', values: ${JSON.stringify(accessibilityTags)}}, ...axeOptions});
+            const lines = rules => rules.map(rule => rule.id + ': ' + rule.help + ' ('
                 + rule.nodes.slice(0, 5).map(node => node.target.join(' ')).join(', ') + ')');
-            return {pass: found.length === 0,
-                message: found.length ? 'Accessibility violations:\\n' + found.join('\\n') : 'Expected an accessibility violation'};
+            const found = lines(violations), unsure = undecided === 'fail' ? lines(incomplete) : [];
+            const message = [...(found.length ? ['Accessibility violations:', ...found] : []),
+                ...(unsure.length ? ['Not decided by axe (to review):', ...unsure] : [])];
+            return {pass: message.length === 0, message: message.length ? message.join('\\n') : 'Expected an accessibility violation'};
         },
     })}));
     const env = jasmine.getEnv();

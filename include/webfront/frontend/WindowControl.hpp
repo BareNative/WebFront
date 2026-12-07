@@ -23,6 +23,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -97,6 +98,7 @@ struct WindowFeatures {
     bool menu{false};
     bool contextMenu{false};
     bool tray{false};
+    bool globalShortcuts{false};
 
     [[nodiscard]] std::vector<std::string> names() const {
         std::vector<std::string> result;
@@ -114,6 +116,7 @@ struct WindowFeatures {
         add(menu, "menu");
         add(contextMenu, "contextMenu");
         add(tray, "tray");
+        add(globalShortcuts, "globalShortcuts");
         return result;
     }
 };
@@ -123,7 +126,7 @@ using webfront::Menu;
 using webfront::MenuItem;
 
 /// @brief Where a selection comes from.
-enum class MenuSource { application, context, tray };
+enum class MenuSource { application, context, tray, global };
 
 /// @brief An icon in the notification area. The icon file is chosen by C++ only (a page never names a path).
 struct Tray {
@@ -131,6 +134,13 @@ struct Tray {
     std::string           tooltip{};
     std::filesystem::path icon{};   ///< `.ico` on Windows, any image NSImage reads on macOS; empty keeps a default.
     Menu                  menu{};
+};
+
+/// @brief A shortcut that the system delivers to the application whichever program has the keyboard: id is what the
+/// handler of setGlobalShortcuts() receives, shortcut is written as for a menu item.
+struct GlobalShortcut {
+    std::string id{};
+    std::string shortcut{};
 };
 
 /// @brief A keyboard shortcut of a menu item, e.g. "Ctrl+Shift+S", "CmdOrCtrl+Q" or "F5".
@@ -313,6 +323,11 @@ public:
     virtual WindowStatus setTray(const std::optional<Tray>&, Selected) {
         return unsupported();
     }
+    /// Replaces the global shortcuts of the application (an empty list removes them); ailed, with the former ones kept,
+    /// when the system refuses one (another program holds it). selected runs on the interface thread with the id.
+    virtual WindowStatus setGlobalShortcuts(const std::vector<GlobalShortcut>&, Selected) {
+        return unsupported();
+    }
     /// Chooses an item of the application or tray menu as the user would, through the native menu (automation and tests).
     virtual WindowStatus activate(MenuSource, std::string_view) {
         return unsupported();
@@ -339,7 +354,50 @@ protected:
     static WindowStatus unsupported() {
         return std::unexpected(WindowFailure::unsupported);
     }
+
+    // The global shortcuts in force, for the implementations: their order is the index the system reports.
+    std::vector<GlobalShortcut> globals;
+    Selected                    globalSelected;
+    /// Runs the handler of the global shortcut at index.
+    void fireGlobal(std::size_t index) noexcept {
+        if (index >= globals.size() || !globalSelected)
+            return;
+        try {
+            // Copies: the handler may replace the shortcuts.
+            const auto id      = globals[index].id;
+            const auto handler = globalSelected;
+            handler(id);
+        } catch (...) {
+            try {
+                log::error("WebFront: a global shortcut handler failed");
+            } catch (...) { }
+        }
+    }
+    /// activate(MenuSource::global, id): runs the handler as the key would.
+    WindowStatus activateGlobal(std::string_view id) {
+        const auto found = std::ranges::find(globals, id, &GlobalShortcut::id);
+        if (found == globals.end())
+            return std::unexpected(WindowFailure::invalid);
+        fireGlobal(static_cast<std::size_t>(found - globals.begin()));
+        return {};
+    }
 };
+
+/// @brief Whether every toolkit can be given these global shortcuts: at most 64, unique ids, and shortcuts that parse, each
+/// combination once (two ids on one key would both run on every press under X11, and be refused elsewhere).
+[[nodiscard]] inline bool validGlobalShortcuts(const std::vector<GlobalShortcut>& shortcuts) {
+    std::set<std::string> ids;
+    std::vector<Shortcut> keys;
+    if (shortcuts.size() > 64)
+        return false;
+    return std::ranges::all_of(shortcuts, [&](const GlobalShortcut& item) {
+        const auto key = parseShortcut(item.shortcut);
+        if (item.id.empty() || !ids.insert(item.id).second || !key || std::ranges::find(keys, *key) != keys.end())
+            return false;
+        keys.push_back(*key);
+        return true;
+    });
+}
 
 namespace detail {
 class WindowControlShared {
@@ -414,6 +472,53 @@ template <typename Tag>
 [[nodiscard]] WindowControlHost& windowControlHostOf() {
     static WindowControlHost host{uiExecutorHostOf<Tag>().executor()};
     return host;
+}
+
+/// @brief The controls of the secondary windows of a frontend, by the page they show (the string given to
+/// openSecondaryWindow()). A reference follows the page: it answers `notOpen` before its window first opens, `closed` once it
+/// closed, and the next window of that page again.
+class SecondaryWindowControls {
+    mutable std::mutex                                                               mutex;
+    std::map<std::string, std::shared_ptr<detail::WindowControlShared>, std::less<>> windows;
+    std::map<std::string, const WindowControl*, std::less<>>                         owners;
+    UIExecutor                                                                       executor;
+
+    std::shared_ptr<detail::WindowControlShared> entry(std::string_view page) {
+        auto found = windows.find(page);
+        if (found == windows.end())
+            found = windows.emplace(std::string(page), std::make_shared<detail::WindowControlShared>()).first;
+        return found->second;
+    }
+
+public:
+    explicit SecondaryWindowControls(UIExecutor uiExecutor) : executor(std::move(uiExecutor)) { }
+
+    [[nodiscard]] WindowControlRef control(std::string_view page) {
+        std::lock_guard lock(mutex);
+        return WindowControlRef{entry(page), executor};
+    }
+    /// The window of `page` was created with `control`.
+    void publish(std::string_view page, WindowControl& control) {
+        std::lock_guard lock(mutex);
+        entry(page)->publish(control);
+        owners.insert_or_assign(std::string(page), &control);
+    }
+    /// The window of `page` that had `control` is closing; a newer window of that page, opened meanwhile, stays published.
+    void retract(std::string_view page, const WindowControl& control) noexcept {
+        std::lock_guard lock(mutex);
+        const auto      owner = owners.find(page);
+        if (owner == owners.end() || owner->second != &control)
+            return;
+        owners.erase(owner);
+        if (const auto found = windows.find(page); found != windows.end())
+            found->second->retract();
+    }
+};
+
+template <typename Tag>
+[[nodiscard]] SecondaryWindowControls& secondaryWindowControlsOf() {
+    static SecondaryWindowControls controls{uiExecutorHostOf<Tag>().executor()};
+    return controls;
 }
 
 /// @brief Publishes a control for the time of a scope.

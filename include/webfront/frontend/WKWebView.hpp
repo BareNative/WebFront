@@ -325,7 +325,8 @@ struct Session {
     id                             previousDelegate = nullptr, previousMenu = nullptr;
     long                           previousActivationPolicy = 0;
     bool                           installed = false, running = false, closed = false, loaded = false;
-    bool                           secondary       = false;
+    bool                           secondary = false;
+    std::string                    page;  // the page of a secondary window: its control is published under it
     id                             sharedDataStore = nullptr;
     std::function<void()>          closedHook;
     bool                           receivedResponse = false, committed = false;
@@ -337,6 +338,11 @@ struct Session {
 
     ~Session() {
         *alive = nullptr;
+        // A secondary window destroyed with the first one never ran close(): its placement is kept here.
+        if (!closed)
+            keepPlacement();
+        if (secondary && control)
+            secondaryWindowControlsOf<WKWebViewFrontend>().retract(page, *control);
         control.reset();  // while the window and the main menu are still those of this session
         endSheets();      // Each open panel answers "cancel" now, while the view still exists to receive it.
         abandonDownloads();
@@ -435,9 +441,9 @@ struct Session {
         }
     }
 
-    /// Keeps the placement of the application's own window for its next one, while the window is still on screen.
+    /// Keeps the placement of a window with `rememberAs` for its next one, while the window is still on screen.
     void keepPlacement() noexcept {
-        if (secondary || !control || options.window.rememberAs.empty())
+        if (!control || options.window.rememberAs.empty())
             return;
         try {
             if (const auto placement = control->restorablePlacement())
@@ -448,8 +454,11 @@ struct Session {
     void close() noexcept {
         if (secondary && closed)
             return;  // the primary window repeats its stop request: the loop may have started since the first call
-        if (!closed)
+        if (!closed) {
             keepPlacement();
+            if (secondary && control)
+                secondaryWindowControlsOf<WKWebViewFrontend>().retract(page, *control);
+        }
         closed = true;
         if (secondary) {
             if (window)
@@ -577,7 +586,7 @@ struct Session {
         }
         // Deliver script-created popup attempts to the delegates, which always cancel unmanaged views.
         send<void>(send(configuration.get(), "preferences"), "setJavaScriptCanOpenWindowsAutomatically:", static_cast<BOOL>(true));
-        const auto   saved         = secondary ? std::nullopt : loadPlacement(options.window);
+        const auto   saved         = loadPlacement(options.window);
         const auto   windowOptions = frontend::detail::resolveWindow(restoredOptions(options.window, saved));
         const CGRect bounds{
             {                                        0,                                          0},
@@ -630,6 +639,10 @@ struct Session {
         send<void>(window, "center");
         control                    = std::make_unique<cocoawindow::CocoaWindowControl>(window, view, delegate);
         control->answerContextMenu = options.answerContextMenu;
+        control->modalPump         = [] {
+            Object pool(send(type("NSAutoreleasePool"), "new"));
+            uiExecutorHostOf<WKWebViewFrontend>().drain();
+        };
         if (windowOptions.frameless)
             control->removeTitleBar();
         static_cast<void>(control->setMinimumSize(windowOptions.minimumWidth, windowOptions.minimumHeight));
@@ -1269,7 +1282,22 @@ struct WindowHooks {
                 // drained, and what the window's closure autoreleased would keep its view, hence its page and its
                 // connection, until the next event of the application.
                 Object pool(send(type("NSAutoreleasePool"), "new"));
-                reapSecondaryWindows();
+                reapUnlessModal();
+            });
+    }
+    // A menu's tracking loop runs on this thread (its window could be one of those to destroy): the reap comes later.
+    static void reapUnlessModal() {
+        if (cocoawindow::modalDepth == 0) {
+            reapSecondaryWindows();
+            return;
+        }
+        dispatch_after_f(
+            dispatch_time(DISPATCH_TIME_NOW, 100 * 1000 * 1000),
+            dispatch_get_main_queue(),
+            nullptr,
+            +[](void*) {
+                Object pool(send(type("NSAutoreleasePool"), "new"));
+                reapUnlessModal();
             });
     }
     void cancelReap() { }  // nothing is pending that clear() must withdraw: a late reap() finds the registry empty
@@ -1304,9 +1332,11 @@ inline void openSecondary(std::string_view address, std::string_view port, std::
             options.inherit(primary.options);
             auto child             = std::make_shared<Session>(applicationUrl(address, port, page, options.launch.origin), std::move(options));
             child->secondary       = true;
+            child->page            = std::string(page);
             child->trace.label     = std::string(page);  // its milestones are told from the first window's (#716)
             child->sharedDataStore = send(send(primary.view, "configuration"), "websiteDataStore");
             child->create();
+            secondaryWindowControlsOf<WKWebViewFrontend>().publish(page, *child->control);
             return child;
         },
         [](Session& session, Session&) {

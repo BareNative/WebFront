@@ -3,10 +3,10 @@
 // to those that accept it, and answers {applied: false, reason} when none does: the page is then reloaded.
 
 /**
- * `refresh` is react-refresh/runtime (or absent), `url` what import.meta.url gives and `invalidate` what
- * import.meta.hot.invalidate() does outside an update.
+ * `refresh` is react-refresh/runtime (or absent), `url` what import.meta.url gives, `invalidate` what
+ * import.meta.hot.invalidate() does outside an update and `rejections` where unhandled rejections are told (the window).
  */
-export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}) {
+export function createHotRuntime({refresh, url = '', invalidate = () => {}, rejections = globalThis} = {}) {
     const definitions = new Map(), cache = new Map(), vendors = new Map(), loadedVendors = new Map();
     const left = new Map();  // what dispose() kept for the next version of a module
     let entry;
@@ -54,9 +54,48 @@ export function createHotRuntime({refresh, url = '', invalidate = () => {}} = {}
             refresh?.register(type, `${id} ${name}`);
         };
         const signature = refresh ? refresh.createSignatureFunctionForTransform : () => type => type;
+        // import() of a module of the build (a string literal): its namespace, as the bundle gives it (a CommonJS value becomes
+        // its default). An import() of a computed specifier is the browser's, as in the bundle, whatever its value.
+        // A module that an update loads this way runs after the update has answered: should it fail and its importer not handle
+        // the failure (no handler: the window tells an unhandled rejection), the page is reloaded, as the update would have been.
+        // A handled failure is the importer's, as at the first load. No handler is attached here, which would handle it.
+        const dynamicImport = specifier => {
+            let failure;  // the error of the module, which every promise derived from this one rejects with
+            const loading = Promise.resolve().then(() => {
+                try {
+                    return namespaceOf(requireFrom(id, specifier));
+                } catch (error) {
+                    failure = {error};
+                    throw error;
+                }
+            });
+            if (updating && rejections?.addEventListener) {
+                const unhandled = event => {
+                    if (!failure || event.reason !== failure.error) return;
+                    rejections.removeEventListener('unhandledrejection', unhandled);
+                    invalidate();
+                };
+                rejections.addEventListener('unhandledrejection', unhandled);
+                setTimeout(() => rejections.removeEventListener('unhandledrejection', unhandled), 60000);
+            }
+            return loading;
+        };
+        const nativeImport = specifier => import(specifier);
+        const namespaceOf = value => {
+            const properties = value !== null && (typeof value === 'object' || typeof value === 'function');
+            if (properties && value.__esModule) return value;
+            // Live bindings, as esbuild's interop gives them: every own property, enumerable or not, read when it is read.
+            const namespace = Object.create(null);
+            if (properties)
+                for (const key of Object.getOwnPropertyNames(value))
+                    if (key !== 'default' && !(typeof value === 'function' && ['length', 'name', 'prototype', 'arguments', 'caller'].includes(key)))
+                        Object.defineProperty(namespace, key, {enumerable: true, get: () => value[key]});
+            Object.defineProperty(namespace, 'default', {enumerable: true, value});
+            return Object.freeze(namespace);
+        };
         try {
             definition.factory.call(record.module.exports, record.module, record.module.exports,
-                specifier => requireFrom(id, specifier), hot, url, register, signature);
+                specifier => requireFrom(id, specifier), hot, url, register, signature, dynamicImport, nativeImport);
         } catch (error) {
             cache.delete(id);
             throw error;

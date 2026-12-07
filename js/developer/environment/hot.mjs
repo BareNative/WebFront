@@ -8,6 +8,14 @@ const scripts = /\.(tsx?|jsx?|mjs|cjs|json)$/;
 const loaderOf = path => ({mjs: 'js', cjs: 'js'})[path.split('.').pop()] ?? path.split('.').pop();
 const unsupported = reason => Object.assign(new Error(reason), {unsupported: true});
 
+// What esbuild writes for an import() once dynamic imports are lowered (format cjs, `dynamic-import` unsupported), with and
+// without its interop helper. A string literal specifier is a module of the build: it becomes the registry's __wfImport; any
+// other is the browser's: __wfNative. Each keeps as many opening parentheses, so that the closing ones esbuild wrote after
+// the specifier still balance: __wfImport((("./module"))).
+const loweredImport = /Promise\.resolve\(\)\.then\(\(\) => (__toESM\()?require\((?=(["']?))/g;
+const registryImports = code => code.replace(loweredImport, (match, helper, quote) =>
+    (quote ? '__wfImport' : '__wfNative') + (helper ? '(((' : '(('));
+const occurrences = text => text.match(loweredImport)?.length ?? 0;
 /** The paths of the packages the project imports, as one script that declares each of them lazily. */
 async function vendorScript(esbuild, {targets, lock, packages, readProject}) {
     const contents = targets.map(id => `__webfront_hmr__.vendor(${JSON.stringify(id)}, () => require(${JSON.stringify(`webfront-vendor:${id}`)}));`).join('\n');
@@ -47,9 +55,10 @@ function moduleGraph(metafile) {
         const deps = {};
         modules.set(id, deps);
         if (!scripts.test(id)) continue;
-        for (const {path, original, external, kind} of metafile.inputs[id].imports) {
+        for (const {path, original, external} of metafile.inputs[id].imports) {
             if (external || original === undefined) throw unsupported(`${id.slice(8)} imports ${path}, which a hot preview cannot link`);
-            if (kind === 'dynamic-import') throw unsupported(`${id.slice(8)} imports ${original} dynamically`);
+            // A literal import() is a dependency like the others, loaded by the registry (see factory()). An import() of a
+            // computed specifier names no module of the build: the registry leaves it to the browser, as in the bundle.
             if (path.startsWith('empty:') || path.endsWith('.css')) deps[original] = null;
             else {
                 deps[original] = path;
@@ -92,13 +101,23 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
         let code = source;
         // A source Babel refuses is compiled as written: it is then not a refresh boundary, and the page reloads.
         try { code = register?.(source, path) ?? source; } catch { code = source; }
+        let compiled;
         try {
-            return (await esbuild.transform(code, {loader: loaderOf(path), format: 'cjs', platform: 'browser', target: 'es2020',
-                jsx: 'automatic', sourcefile: path, legalComments: 'inline',
+            compiled = (await esbuild.transform(code, {loader: loaderOf(path), format: 'cjs', platform: 'browser', target: 'es2020',
+                supported: {'dynamic-import': false}, jsx: 'automatic', sourcefile: path, legalComments: 'inline',
                 define: {'process.env.NODE_ENV': '"development"', 'import.meta.hot': '__wfHot', 'import.meta.url': '__wfUrl'}})).code;
         } catch (error) {
             throw unsupported(`${path}: ${error.errors?.[0]?.text ?? error.message}`);
         }
+        // The lowered text may also be in the module's own strings, comments or code: it is the same in a transform that
+        // keeps import() as it is, so only then is a rewrite ambiguous, and the ordinary bundle is kept.
+        if (occurrences(compiled)) {
+            const kept = (await esbuild.transform(code, {loader: loaderOf(path), format: 'cjs', platform: 'browser', target: 'es2020',
+                jsx: 'automatic', sourcefile: path, legalComments: 'inline',
+                define: {'process.env.NODE_ENV': '"development"', 'import.meta.hot': '__wfHot', 'import.meta.url': '__wfUrl'}})).code;
+            if (occurrences(kept)) throw unsupported(`${path} contains the text esbuild writes for import()`);
+        }
+        return registryImports(compiled);
     }
 
     return {
@@ -125,7 +144,7 @@ export function hotBuilder(esbuild, {preamble, refresh}) {
                         next.set(id, {source, react, code});
                     }
                     definitions[id] = `__webfront_hmr__.define(${JSON.stringify(id)}, ${JSON.stringify(deps)}, `
-                        + `function (module, exports, require, __wfHot, __wfUrl, $RefreshReg$, $RefreshSig$) {\n${code}});\n`;
+                        + `function (module, exports, require, __wfHot, __wfUrl, $RefreshReg$, $RefreshSig$, __wfImport, __wfNative) {\n${code}});\n`;
                 }
                 transformed = next;
                 const base = `${preamble}\n;${vendor.text}\n`;

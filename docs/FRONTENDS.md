@@ -87,14 +87,16 @@ and to its window, as an opaque colour whatever non-zero alpha is given (CEF acc
 `WindowOptions::rememberAs` names the window: when it closes, an embedded frontend writes its position, size, maximized
 and full screen state to `<name>.window.json`, and the next window of that name opens there. The folder is
 `$XDG_STATE_HOME/webfront` (or `~/.local/state/webfront`), `~/Library/Application Support/webfront` or
-`%LOCALAPPDATA%\webfront`; `stateDirectory` replaces it. A position on a screen that is gone is not applied. Only the
-application's first window is remembered.
+`%LOCALAPPDATA%\webfront`; `stateDirectory` replaces it. A position on a screen that is gone is not applied. A secondary
+window is remembered too when the `WindowOptions` given to `openSecondaryWindow()` name it: give each window its own name.
 
 `app.windowControl()` gives C++ the window of the embedded view, on its [interface thread](#interface-thread-executor):
 `placement`, `move`, `resize`, `setMaximized`, `setFullscreen`, `minimize`, `setAlwaysOnTop`, `setMinimumSize`, the
 application menu (`setMenu`, with shortcuts such as `CmdOrCtrl+S`), a context menu (`showContextMenu`), a notification
-icon (`setTray`) and `features()`, which tells beforehand what answers `unsupported`. Secondary windows are not
-controlled.
+icon (`setTray`), global shortcuts that the system delivers whichever program has the keyboard (`setGlobalShortcuts`,
+`failed` when another program holds one) and `features()`, which tells beforehand what answers `unsupported`. `app.windowControl(page)` is
+the control of the secondary window showing `page` (the string given to `openSecondaryWindow()`): `notOpen` until it
+opens, `closed` once it closed, then the next window of that page. The page service controls the first window only.
 
 The page reaches the same operations when the application constructs the optional service before `show()`:
 
@@ -112,10 +114,11 @@ use the service.
 |---|---|---|---|---|
 | position, always on top | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |
 | size, maximize, full screen, minimize, minimum size | yes | yes | yes | yes |
-| application menu and shortcuts | menu bar in the window | the macOS menu bar | menu bar; shortcuts while the page has the keyboard | `unsupported` |
+| application menu and shortcuts | menu bar in the window | the macOS menu bar | menu bar; shortcuts while the page has the keyboard | a bar of buttons above the page; shortcuts are accelerators of the window (none with Meta) |
 | context menu | yes | yes | yes | yes |
-| notification icon | `unsupported` (GTK 4 has none) | status item | notification area | `unsupported` |
-| `activate("context", id)` (automation) | yes | `unsupported` | `unsupported` | yes |
+| notification icon | StatusNotifierItem on the session bus (GTK 4 has no status icon); `failed` without a notification area | status item | notification area | Linux: as WebKitGTK; elsewhere `unsupported` |
+| `activate("context", id)` (automation) | yes | yes, while the menu is shown | yes, while the menu is shown | yes |
+| global shortcuts (`setGlobalShortcuts`) | X11 only (keys grabbed on the root window); `unsupported` under Wayland | Carbon hot keys | `RegisterHotKey` | X11 only; `unsupported` under Wayland |
 
 Under Wayland the system neither tells nor accepts where a window is: a placement has no position, and a remembered
 window reopens with its size and state only (tested with a headless weston where it is installed,
@@ -237,7 +240,9 @@ Each engine exposes the page through its platform's accessibility interface. Wha
 
 - WebKitGTK (AT-SPI): the tree of a probe page was read once under Xvfb; roles, names, states and later changes of the
   DOM were there. Not part of the tests.
-- WebView2 (UI Automation), WKWebView (NSAccessibility), CEF and the system browser: not measured.
+- WebView2 (UI Automation): the tree of a probe page is read by `WebView2Lifecycle-accessibility-tree` on every Windows run;
+  roles, names, states, the live region and an element added after loading are there.
+- WKWebView (NSAccessibility), CEF and the system browser: not measured.
 
 No screen reader was run on any of them. See [accessibility](ACCESSIBILITY.md#engines-and-assistive-technologies).
 

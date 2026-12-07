@@ -1517,6 +1517,11 @@ struct NotReadyFrontend : ContractFrontend<frontend::Action::closeServerAfterOpe
     static bool closeSecondaryWindow(std::string_view) {
         return false;
     }
+    // The control of a secondary window that never opened.
+    static frontend::WindowControlRef windowControl(std::string_view page) {
+        static frontend::SecondaryWindowControls controls{frontend::UIExecutor{}};
+        return controls.control(page);
+    }
 };
 }  // namespace
 
@@ -1629,6 +1634,9 @@ const Scenario secondaryAvailability{
                     Fallback::openSecondaryWindow("127.0.0.1", "9002", "other.html", ContentPolicy{}, WindowOptions{}, ViewLaunch{});
                 });
                 check(!Fallback::closeSecondaryWindow("other.html"));
+                // The control of a secondary window is the native frontend's, and none once it fell back.
+                check(Native::windowControl("other.html").get().error() == frontend::WindowFailure::notOpen);
+                check(Fallback::windowControl("other.html").get().error() == frontend::WindowFailure::unsupported);
             });
         });
         given("frontends without a choice at run time", [&] {

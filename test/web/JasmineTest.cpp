@@ -262,7 +262,7 @@ private:
     // Accessed only by callbacks on the server context. finish() runs after WfDriver joins app.shutdown().
     std::map<std::uint32_t, std::string> domRejections;
     std::array<std::uint32_t, 6>         domEventCounts{};
-    std::map<WebLinkId, dom::Node>       documentTexts, documentInputs;
+    std::map<WebLinkId, dom::Node>       documentTexts, documentInputs, accessibilitySections;
     std::map<WebLinkId, TaskHandle>      documentReads;
     // What inspector-specs.mjs watches (#682). The handles are declared last: destroyed before what their sources read.
     struct WatchedFixture {
@@ -962,6 +962,28 @@ private:
             documentTexts[ui.id()]  = text;
             documentInputs[ui.id()] = input;
             return static_cast<uint32_t>(ui.id());
+        });
+        // A section of controls in an island (docs/ACCESSIBILITY.md): a named button and a live region, or a button left
+        // without a name, which the accessibility check must find. Each call replaces the previous section.
+        webFront->cppFunction("accessibilityIsland", [this](TestWF::UI ui, bool named) {
+            auto doc = ui.document();
+            if (const auto previous = accessibilitySections.find(ui.id()); previous != accessibilitySections.end()) {
+                previous->second.remove();
+                accessibilitySections.erase(previous);
+            }
+            auto section = doc.element("section");
+            section.attribute("aria-label", "Simulation");
+            auto button = doc.element("button");
+            if (named)
+                button.attribute("aria-label", "Start the simulation");
+            section.append(button);
+            auto status = doc.element("p");
+            status.attribute("role", "status");
+            status.append(doc.text("Stopped"));
+            section.append(status);
+            doc.island().append(section);
+            doc.flush();
+            accessibilitySections.emplace(ui.id(), section);
         });
         webFront->cppFunction("formsBuild", [this](TestWF::UI ui) {
             auto doc    = ui.document();

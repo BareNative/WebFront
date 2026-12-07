@@ -21,8 +21,13 @@ export interface WindowPlacement {
     minimized: boolean;
 }
 export type WindowFeature =
-    | 'position' | 'size' | 'maximize' | 'fullscreen' | 'minimize' | 'alwaysOnTop' | 'minimumSize' | 'menu' | 'contextMenu' | 'tray';
-export type MenuSource = 'application' | 'context' | 'tray';
+    | 'position' | 'size' | 'maximize' | 'fullscreen' | 'minimize' | 'alwaysOnTop' | 'minimumSize' | 'menu' | 'contextMenu' | 'tray' | 'globalShortcuts';
+export type MenuSource = 'application' | 'context' | 'tray' | 'global';
+/** A shortcut delivered whichever program has the keyboard, written as a menu shortcut ("CmdOrCtrl+Shift+K"). */
+export interface GlobalShortcut {
+    id: string;
+    shortcut: string;
+}
 /** Every call rejects with a `window.*` error code: `window.unsupported`, `window.notEmbedded`, `window.invalid`... */
 export interface WindowService {
     features(): Promise<WindowFeature[]>;
@@ -38,6 +43,8 @@ export interface WindowService {
     setMenu(items: readonly MenuItem[], onSelect?: (id: string) => void): Promise<void>;
     setTray(tray: {title?: string; tooltip?: string; menu?: readonly MenuItem[]}, onSelect?: (id: string) => void): Promise<void>;
     removeTray(): Promise<void>;
+    /** `window.unsupported` under Wayland; `window.failed` when another program holds a shortcut. */
+    setGlobalShortcuts(shortcuts: readonly GlobalShortcut[], onPress?: (id: string) => void): Promise<void>;
     contextMenu(items: readonly MenuItem[], x: number, y: number): Promise<string | null>;
     activate(source: MenuSource, id: string): Promise<void>;
     dispose(): void;

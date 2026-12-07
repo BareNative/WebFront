@@ -77,6 +77,19 @@
         } else {
             await rejects("window.unsupported", call("setTray", "WF", "WebFront test", [], 1));
         }
+        if (has("globalShortcuts")) {
+            await rejects("window.invalid", call("setGlobalShortcuts", [["a", "Ctrl+Alt+Shift+F9"], ["a", "F8"]], 3));
+            await call("setGlobalShortcuts", [["toggle", "Ctrl+Alt+Shift+F9"]], 3);
+            await call("activate", "global", "toggle");
+            await wait("the global shortcut", () => events.includes("global:toggle:3"));
+            // The key itself, where the host can press it (Windows; X11 with XTest): the system delivers it.
+            if (await webFront.cppFunction("pressGlobalShortcut")())
+                await wait("the global shortcut pressed", () => events.filter(event => event === "global:toggle:3").length === 2);
+            await rejects("window.invalid", call("activate", "global", "absent"));
+            await call("setGlobalShortcuts", [], 3);
+        } else {
+            await rejects("window.unsupported", call("setGlobalShortcuts", [["toggle", "Ctrl+Alt+Shift+F9"]], 3));
+        }
         return features.join(",");
     }
 
@@ -92,9 +105,35 @@
         await rejects("window.notEmbedded", from("features")());
     }
 
+    // A context menu really shown (no test injection): activate("context", id) chooses in it while it is open, a
+    // disabled item leaves it open, and nothing is chosen once it has closed.
+    async function context() {
+        await rejects("window.invalid", call("activate", "context", "paste"));
+        const shown = call("contextMenu", [item(0, "cut", "Cut", "", 1), item(0, "copy", "Copy"), item(0, "paste", "Paste")], 20, 30, 9);
+        // The call that shows the menu completes once it closes: until it is open, there is nothing to choose in.
+        for (let attempt = 0; ; ++attempt) {
+            try { await call("activate", "context", "cut"); break; } catch (error) {
+                if (error.code !== "window.invalid" || attempt > 200) throw error;
+                await new Promise(resolve => setTimeout(resolve, 25));
+            }
+        }
+        await call("activate", "context", "paste");
+        await shown;
+        await wait("the context menu selection", () => events.includes("context:paste:9"));
+        if (events.some(event => event.startsWith("context:cut")))
+            throw new Error("a disabled item was chosen: " + events.join(" "));
+        await rejects("window.invalid", call("activate", "context", "paste"));
+        return "context";
+    }
+
     webFront.ready.then(async () => {
         let report;
         try {
+            if (location.search === "?context") {
+                report = "ok:" + await context();
+                await webFront.cppFunction("windowReport")(report);
+                return;
+            }
             await outsider();
             report = "ok:" + await exercise();
         } catch (error) {

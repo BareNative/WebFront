@@ -1061,6 +1061,17 @@ public:
         else
             return {};
     }
+    /// Control of the secondary window showing `page`, the string given to openSecondaryWindow() (docs/FRONTENDS.md), on the
+    /// interface thread: `notOpen` until that window opens, `closed` once it closed. `unsupported` for a frontend without
+    /// secondary windows.
+    [[nodiscard]] frontend::WindowControlRef windowControl(std::string_view page) const {
+        if constexpr (requires {
+                          { Frontend::windowControl(page) } -> std::same_as<frontend::WindowControlRef>;
+                      })
+            return Frontend::windowControl(page);
+        else
+            return {};
+    }
 
     /// Adds a handler for each browser that connects from now on, called after the onUIStarted
     /// handler and the earlier subscribers. It stays registered while the returned subscription

@@ -9,6 +9,7 @@
 | 1.0 | 2026-10-24 | Acceptée | Ambroise Leclerc | Qualification multiplateforme du parcours développeur (#316) : la proposition est acceptée. | [#348](https://github.com/ambroise-leclerc/WebFront/pull/348) |
 | 1.1 | 2026-12-05 | Proposée | Ambroise Leclerc | `wf dev` remplace la feuille de style seule sans recharger la page (#763). | [e1bc438](https://github.com/ambroise-leclerc/WebFront/commit/e1bc4381) |
 | 1.2 | 2026-12-06 | Proposée | Ambroise Leclerc | Remplacement à chaud des modules en développement : graphe de modules, canal de mise à jour, React Fast Refresh, `import.meta.hot` et limites (#763). | Branche `763-hmr` |
+| 1.3 | 2026-12-06 | Proposée | Ambroise Leclerc | Un `import()` littéral est lié par le registre de l'aperçu à chaud comme un import statique ; un spécificateur calculé reste au navigateur (#763, environnement 1.3.3). | Branche `763-hot-dynamic-imports` |
 
 ## Statut et date
 
@@ -69,8 +70,11 @@ trajectoire de retrait de l'ADR-016.
 - **React Fast Refresh.** `react-refresh` et la transformation Babel (`@babel/standalone`) sont verrouillés dans le
   lock de l'environnement, servis par lui, la transformation n'étant téléchargée que pour un projet React.
   `build`, `preview`, `test` et `embed` ne les incluent pas et définissent `import.meta.hot` comme `undefined`.
-- **Limites.** Aperçu en mode développement, modules du projet non minifiés ; pas d'`import()` littéral d'un module
-  groupé ni d'`await` de premier niveau (bundle ordinaire dans ce cas) ; pas d'`accept` des dépendances ni de liaisons
+- **Imports dynamiques.** Un `import()` littéral est une dépendance du registre comme un import statique : il devient
+  `__wfImport(...)`, qui charge le module par le registre, et le module chargé se remplace comme les autres
+  (environnement 1.3.3). Un `import()` d'un spécificateur calculé reste au navigateur, comme dans le bundle.
+- **Limites.** Aperçu en mode développement, modules du projet non minifiés ; pas d'`await` de premier niveau
+  (bundle ordinaire dans ce cas) ; pas d'`accept` des dépendances ni de liaisons
   ES vivantes vers les anciens importateurs. Ce n'est pas la sémantique d'un build : `wf preview` reste la référence.
 - **Alternatives écartées.** Une transformation Refresh écrite à la main ou par expressions régulières (signatures des
   hooks incertaines) ; un serveur de modules ES natifs (une requête par module et une seconde résolution des paquets) ;

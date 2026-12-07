@@ -187,7 +187,7 @@ are retained for investigation; diagnostics alone do not establish a correction.
   encoding; the first request of a connection has no read timeout. WebSocket connections remain open. Accepted stdnet sockets
   enable `TCP_NODELAY`. Gzip fallback has bounded decoding, cache retention and worker admission;
   reads from filesystem providers remain synchronous on the I/O context. See [HTTP assets](HTTP_ASSETS.md).
-- Hot replacement in `wf dev` (React Fast Refresh, `import.meta.hot`) is exercised under CEF by the browser suite with React 19.3.1; it is in the sources of environment 1.3.2, not yet published. A hot preview is a development build run through a module registry, not the bundle `wf build` makes; literal dynamic imports of bundled modules and top-level `await` are previewed with a full reload.
+- Hot replacement in `wf dev` (React Fast Refresh, `import.meta.hot`) is in environment 1.3.2 and later, exercised by the browser suite under WebView2, WKWebView, WebKitGTK and CEF with React 19.3.1. A hot preview is a development build run through a module registry, not the bundle `wf build` makes. Literal dynamic imports are replaced in place from environment 1.3.3 (sources), and an `import()` of a computed specifier is left to the browser; a top-level `await` is previewed with a full reload, and stylesheets are plain CSS (no CSS Modules).
 - The developer environment and `NativeDebugFS` are trusted development facilities, not sandboxes.
   Manifest permissions bound only the scripts' `context` API. Only browser packages install;
   installation scripts and native add-ons do not run. The [content policy](CONTENT_POLICY.md)
@@ -241,7 +241,7 @@ are retained for investigation; diagnostics alone do not establish a correction.
   [DOM from C++](DOM.md). A direct engine transport remains future work.
   The optional [React adapter](REACT.md) provides a coalesced C++ store and a StrictMode-safe
   `Island`, demonstrated in the Life variant. Its npm archive is prepared locally; public
-  registry publication is a separate action. `@webfront/store` carries the same C++ snapshots to any library; Solid 1.9.9, Preact 10.27.2, Vue 3.5.45 (`@vue/runtime-dom`, not `.vue` files), Lit 3.3.3 and Svelte 5.60.2 (`svelte/store`, not `.svelte` components) are tested beside React 19.3.1 against the same C++ store, each at that version only. The `store` starter uses a copy of the package without a UI library; it reaches `wf create` with the next published developer environment, and depending on the package instead waits for its publication.
+  registry publication is a separate action. `@webfront/store` carries the same C++ snapshots to any library; Solid 1.9.9, Preact 10.27.2, Vue 3.5.45 (`@vue/runtime-dom`, not `.vue` files), Lit 3.3.3 and Svelte 5.60.2 (`svelte/store`, not `.svelte` components) are tested beside React 19.3.1 against the same C++ store, each at that version only. The `store` starter (environment 1.3.2 and later) uses a copy of the package without a UI library; depending on the package instead waits for its registry publication.
   Optional [forms and inspectors](FORMS.md) are generated from C++23 type descriptors, which also
   produce TypeScript declarations for `wf check`; an optional C++26 layer reflects the descriptors
   from annotations and is compiled and tested only with GCC 16 (`-std=c++26 -freflection`).

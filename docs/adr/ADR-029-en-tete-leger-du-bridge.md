@@ -5,10 +5,11 @@
 | Version | Date | État | Auteur | Évolution | Révision Git |
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2026-12-05 | Proposée | Ambroise Leclerc | `webfront/Bridge.hpp` : frontière à effacement de type entre l'unité qui instancie l'application et les autres (#766). | Branche `766-light-header` |
+| 1.1 | 2026-12-06 | Acceptée | Ambroise Leclerc | Acceptation. Mesures de l'unité qui instancie l'application (`HelloWorld.cpp`) : le gain de 30 % n'y est pas atteignable sans remplacer les senders de stdexec ou compiler l'application une fois (ADR-001), `docs/BUILD_TIME_STUDY.md` (#766). | Branche `766-helloworld-breakdown` |
 
 ## État et chronologie
 
-**Proposée.** Décision initiale : **2026-12-05** (version 1.0).
+**Acceptée** le **2026-12-06** (version 1.1). Décision initiale : **2026-12-05** (version 1.0).
 
 ## Contexte
 

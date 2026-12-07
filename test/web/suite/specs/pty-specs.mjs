@@ -1,4 +1,7 @@
 import { mount } from '@webfront/pty';
+import { Terminal } from '@xterm/xterm';
+import '@xterm/xterm/css/xterm.css';
+import { violationsOf } from './axe-check.mjs';
 
 describe('Native PTY page adapter', () => {
     const call = operation => webFront.cppFunction('webfront.pty.' + operation);
@@ -51,6 +54,37 @@ describe('Native PTY page adapter', () => {
             expect(terminal.text).toBe('€');
         } finally {
             session.dispose();
+        }
+    });
+
+    // The page of examples/pty: xterm in screen reader mode, its input labelled, a button and a live region.
+    it('gives the terminal of the example no accessibility violation', async () => {
+        const page = document.createElement('div');
+        const element = document.createElement('div');
+        element.style.height = '200px';
+        const close = document.createElement('button');
+        close.textContent = 'Hang up';
+        const status = document.createElement('output');
+        status.setAttribute('aria-live', 'polite');
+        page.append(element, close, status);
+        document.body.append(page);
+        const terminal = new Terminal({screenReaderMode: true});
+        const bridge = {
+            ready: Promise.resolve(),
+            cppFunction(name) {
+                if (!name.endsWith('.read')) return async () => {};
+                return async (_generation, offset) => offset === 0 ? [1, btoa('ready\r\n$ '), false, false, 0] : new Promise(() => {});
+            },
+        };
+        const session = await mount(element, {terminal, fit: {activate() {}, dispose() {}, fit() {}}, webFront: bridge, onExit() {}, onError() {}});
+        try {
+            terminal.textarea?.setAttribute('aria-label', 'Terminal input. Shift+Tab leaves the terminal.');
+            await new Promise(resolve => terminal.write('', resolve));
+            expect(await violationsOf(page)).toEqual([]);
+        } finally {
+            session.dispose();
+            terminal.dispose();
+            page.remove();
         }
     });
 

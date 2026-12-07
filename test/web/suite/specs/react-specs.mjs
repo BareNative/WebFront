@@ -3,6 +3,7 @@ import React, {StrictMode, createElement, useLayoutEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {Island, createStore, useStore} from '@webfront/react';
+import {violationsOf} from './axe-check.mjs';
 
 const until = async predicate => {
     const deadline = performance.now() + 5000;
@@ -243,6 +244,21 @@ describe('Optional wf React adapter', () => {
                         .withContext(`${modifier} ${key}`).toBeTrue();
             await new Promise(resolve => setTimeout(resolve, 100));
             expect(said()).toBe('Row 1, column 2: alive');
+        } finally { frame.remove(); }
+    });
+
+    it('finds no accessibility violation in the maintained example once it runs', async () => {
+        const frame = await exampleFrame();
+        try {
+            const doc = frame.contentDocument, page = frame.contentWindow;
+            await until(() => page.finishStart && doc.querySelector('canvas'));
+            page.finishStart();
+            await until(() => doc.querySelector('canvas').getAttribute('aria-disabled') === 'false'
+                && doc.querySelector('[data-testid="cpp-panel"] button'));
+            // The test page has neither the language nor the title of the page wf builds (embed.mjs): only the example is judged.
+            doc.documentElement.lang = 'en';
+            doc.title = 'Life React';
+            expect(await violationsOf(doc)).toEqual([]);
         } finally { frame.remove(); }
     });
 

@@ -27,6 +27,11 @@
 
 namespace webfront::frontend::detail::win32 {
 
+/// How many menu loops run on this thread: a secondary window is not destroyed under one (its control is in use).
+inline thread_local int modalDepth = 0;
+/// The context menu shown last on this thread, whichever window shows it: the one EndMenu() ends.
+inline thread_local const void* topmostContext = nullptr;
+
 /// The message the notification icon sends to the window.
 inline constexpr UINT trayMessage = WM_APP + 0x4C5;
 
@@ -44,8 +49,9 @@ inline std::wstring wide(std::string_view text) {
 /// The virtual key of a parsed shortcut, 0 when the keyboard has none.
 inline UINT virtualKey(const Shortcut& shortcut) {
     const auto& key = shortcut.key;
-    if (key.size() == 1) {
-        const auto scan = VkKeyScanW(static_cast<wchar_t>(key[0]));
+    if (key.size() == 1 || key == "plus") {
+        // The key that types the character in the current layout (its modifiers: layoutModifiers()).
+        const auto scan = VkKeyScanW(key == "plus" ? L'+' : static_cast<wchar_t>(key[0]));
         return scan == -1 ? 0u : static_cast<UINT>(scan & 0xFF);
     }
     static constexpr std::pair<std::string_view, UINT> names[] = {
@@ -68,11 +74,25 @@ inline UINT virtualKey(const Shortcut& shortcut) {
     return 0;
 }
 
+/// The modifiers the keyboard layout needs to type the character of a shortcut (Shift for plus on a US keyboard, AltGr
+/// elsewhere), as RegisterHotKey flags; none for a key that types no character.
+inline UINT layoutModifiers(const Shortcut& shortcut) {
+    const auto& key = shortcut.key;
+    if (key.size() != 1 && key != "plus")
+        return 0;
+    const auto scan = VkKeyScanW(key == "plus" ? L'+' : static_cast<wchar_t>(key[0]));
+    if (scan == -1)
+        return 0;
+    const auto shifts = (scan >> 8) & 0xFF;
+    return ((shifts & 1) ? MOD_SHIFT : 0u) | ((shifts & 2) ? MOD_CONTROL : 0u) | ((shifts & 4) ? MOD_ALT : 0u);
+}
+
 class WindowControlWin32 : public WindowControl {
     static constexpr UINT applicationBase = 1000;
     static constexpr UINT trayBase        = 2000;
     static constexpr UINT contextBase     = 3000;
     static constexpr UINT trayId          = 1;
+    static constexpr int  hotKeyBase      = 0x4000;  // the identifiers of RegisterHotKey: 0x4000 to 0xBFFF, renewed on each list
 
     struct Accelerator {
         Shortcut    shortcut;
@@ -96,6 +116,33 @@ class WindowControlWin32 : public WindowControl {
     LONG_PTR                 savedStyle = 0;
     WINDOWPLACEMENT          savedWindowPlacement{};
     int                      minimumWidth = 0, minimumHeight = 0;
+    // The context menu being shown: TrackPopupMenu runs a modal loop, which still dispatches the interface thread's work, so
+    // activate("context", id) can choose in it and end that loop.
+    struct ShownContext {
+        HMENU                      menu = nullptr;
+        std::vector<std::string>   ids;
+        std::optional<std::size_t> chosen;
+    };
+    ShownContext* shownContext = nullptr;
+    // The modal loop of a menu dispatches timers but not the messages posted to wake the interface thread: while a menu is
+    // open, a timer runs modalPump (the executor's queue) instead.
+    static inline thread_local const std::function<void()>* activePump = nullptr;
+    static void CALLBACK                                    onModalTimer(HWND, UINT, UINT_PTR, DWORD) {
+        if (activePump && *activePump)
+            (*activePump)();
+    }
+    /// Runs menu with TrackPopupMenu, the interface thread's work still running.
+    BOOL trackModal(HMENU menu, POINT at) {
+        const auto outer = std::exchange(activePump, &modalPump);
+        ++modalDepth;
+        const auto timer  = SetTimer(nullptr, 0, 25, onModalTimer);
+        const auto chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
+        if (timer)
+            KillTimer(nullptr, timer);
+        activePump = outer;
+        --modalDepth;
+        return chosen;
+    }
 
     [[nodiscard]] bool alive() const {
         return window && IsWindow(window);
@@ -182,7 +229,7 @@ class WindowControlWin32 : public WindowControl {
             Shell_NotifyIconW(NIM_DELETE, &data);
         }
         if (trayMenu)
-            DestroyMenu(std::exchange(trayMenu, nullptr));
+            releaseTrayMenu(std::exchange(trayMenu, nullptr));
         if (trayIcon && ownsTrayIcon)
             DestroyIcon(trayIcon);
         trayIcon     = nullptr;
@@ -191,15 +238,59 @@ class WindowControlWin32 : public WindowControl {
         traySelected = {};
     }
 
+    // The tray menu being shown: the application may replace the tray from inside its modal loop (the pump runs its work),
+    // so the menu shown is destroyed only once the loop is over, and its own items and handler answer the choice.
+    HMENU trackedTray  = nullptr;
+    HMENU deferredTray = nullptr;
+    void  releaseTrayMenu(HMENU menu) {
+        if (menu == trackedTray)
+            deferredTray = menu;
+        else
+            DestroyMenu(menu);
+    }
+
     void showTrayMenu() {
         if (!trayMenu)
             return;
         POINT at{};
         GetCursorPos(&at);
         SetForegroundWindow(window);  // without it the menu does not close when the user clicks elsewhere
-        const auto chosen = TrackPopupMenu(trayMenu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
+        const auto ids      = trayIds;
+        const auto selected = traySelected;
+        trackedTray         = trayMenu;
+        const auto chosen   = trackModal(trayMenu, at);
+        trackedTray         = nullptr;
+        if (deferredTray)
+            DestroyMenu(std::exchange(deferredTray, nullptr));
         if (chosen >= static_cast<BOOL>(trayBase))
-            choose(trayIds, traySelected, static_cast<std::size_t>(chosen) - trayBase);
+            choose(ids, selected, static_cast<std::size_t>(chosen) - trayBase);
+    }
+
+    // The identifier of each global shortcut, in its order: a WM_HOTKEY of a former list, still queued, matches none.
+    std::vector<int> hotKeyIds;
+    int              nextHotKey = hotKeyBase;
+    void             unregisterHotKeys(const std::vector<int>& ids) noexcept {
+        for (const auto id : ids)
+            UnregisterHotKey(window, id);
+    }
+    /// Registers each shortcut under a new identifier; on a refusal, none stays registered.
+    std::expected<std::vector<int>, WindowFailure> registerHotKeys(const std::vector<GlobalShortcut>& shortcuts) {
+        std::vector<int> ids;
+        for (std::size_t index = 0; index < shortcuts.size(); ++index) {
+            const auto shortcut  = parseShortcut(shortcuts[index].shortcut);
+            const auto key       = shortcut ? virtualKey(*shortcut) : 0u;
+            const UINT modifiers = (shortcut && shortcut->alt ? MOD_ALT : 0u) | (shortcut && shortcut->control ? MOD_CONTROL : 0u)
+                                   | (shortcut && shortcut->shift ? MOD_SHIFT : 0u) | (shortcut && shortcut->meta ? MOD_WIN : 0u)
+                                   | (shortcut ? layoutModifiers(*shortcut) : 0u) | MOD_NOREPEAT;
+            const int  id        = nextHotKey;
+            nextHotKey           = nextHotKey == 0xBFFF ? hotKeyBase : nextHotKey + 1;
+            if (!key || !RegisterHotKey(window, id, modifiers, key)) {
+                unregisterHotKeys(ids);
+                return std::unexpected(key ? WindowFailure::failed : WindowFailure::invalid);
+            }
+            ids.push_back(id);
+        }
+        return ids;
     }
 
     RECT outerRect() const {
@@ -209,6 +300,9 @@ class WindowControlWin32 : public WindowControl {
     }
 
 public:
+    /// What the interface thread runs while a menu is open (WebView2: the executor's queue).
+    std::function<void()> modalPump;
+
     WindowControlWin32(HWND handle, std::function<void()> onClientAreaChanged) : window(handle), relayout(std::move(onClientAreaChanged)) { }
     ~WindowControlWin32() override {
         release();
@@ -219,6 +313,10 @@ public:
         try {
             removeTray();
             removeMenu();
+            unregisterHotKeys(hotKeyIds);
+            hotKeyIds.clear();
+            globals.clear();
+            globalSelected = {};
         } catch (...) { }
         window   = nullptr;
         relayout = {};
@@ -235,6 +333,11 @@ public:
                 choose(trayIds, traySelected, id - trayBase);
             else
                 return false;
+            return true;
+        }
+        if (message == WM_HOTKEY && static_cast<int>(wParam) >= hotKeyBase) {
+            if (const auto found = std::ranges::find(hotKeyIds, static_cast<int>(wParam)); found != hotKeyIds.end())
+                fireGlobal(static_cast<std::size_t>(found - hotKeyIds.begin()));
             return true;
         }
         if (message == trayMessage && wParam == trayId) {
@@ -295,16 +398,17 @@ public:
     }
 
     [[nodiscard]] WindowFeatures features() override {
-        return {.position    = true,
-                .size        = true,
-                .maximize    = true,
-                .fullscreen  = true,
-                .minimize    = true,
-                .alwaysOnTop = true,
-                .minimumSize = true,
-                .menu        = true,
-                .contextMenu = true,
-                .tray        = true};
+        return {.position        = true,
+                .size            = true,
+                .maximize        = true,
+                .fullscreen      = true,
+                .minimize        = true,
+                .alwaysOnTop     = true,
+                .minimumSize     = true,
+                .menu            = true,
+                .contextMenu     = true,
+                .tray            = true,
+                .globalShortcuts = true};
     }
 
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
@@ -478,7 +582,7 @@ public:
             return std::unexpected(WindowFailure::failed);
         }
         if (trayMenu)
-            DestroyMenu(trayMenu);
+            releaseTrayMenu(trayMenu);
         if (trayIcon && ownsTrayIcon)
             DestroyIcon(trayIcon);
         trayMenu     = menu;
@@ -490,11 +594,44 @@ public:
         return {};
     }
 
-    WindowStatus activate(MenuSource source, std::string_view id) override {
-        if (source == MenuSource::context)
-            return unsupported();  // TrackPopupMenu blocks until the user chooses
+    WindowStatus setGlobalShortcuts(const std::vector<GlobalShortcut>& shortcuts, Selected selected) override {
+        if (!validGlobalShortcuts(shortcuts))
+            return std::unexpected(WindowFailure::invalid);
         if (!alive())
             return closed();
+        unregisterHotKeys(hotKeyIds);
+        auto ids = registerHotKeys(shortcuts);
+        if (!ids) {
+            hotKeyIds = registerHotKeys(globals).value_or(std::vector<int>{});  // the former ones, which nobody took meanwhile
+            return std::unexpected(ids.error());
+        }
+        hotKeyIds      = std::move(*ids);
+        globals        = shortcuts;
+        globalSelected = std::move(selected);
+        return {};
+    }
+
+    WindowStatus activate(MenuSource source, std::string_view id) override {
+        if (!alive())
+            return closed();
+        if (source == MenuSource::global)
+            return activateGlobal(id);
+        if (source == MenuSource::context) {
+            // Only while a context menu is shown: the call runs inside its modal loop, which EndMenu() ends.
+            // A menu under another one (of another window) cannot be ended without ending that one: refused.
+            if (!shownContext || shownContext != topmostContext)
+                return std::unexpected(WindowFailure::invalid);
+            const auto found = std::ranges::find(shownContext->ids, id);
+            if (found == shownContext->ids.end())
+                return std::unexpected(WindowFailure::invalid);
+            const auto index = static_cast<std::size_t>(found - shownContext->ids.begin());
+            const auto state = GetMenuState(shownContext->menu, contextBase + static_cast<UINT>(index), MF_BYCOMMAND);
+            if (state == static_cast<UINT>(-1) || (state & MF_GRAYED) != 0)
+                return {};  // a disabled item, as a click on it: the menu stays
+            shownContext->chosen = index;
+            EndMenu();
+            return {};
+        }
         const bool  fromTray = source == MenuSource::tray;
         const auto& ids      = fromTray ? trayIds : menuIds;
         const auto  menu     = fromTray ? trayMenu : menuBar;
@@ -512,20 +649,28 @@ protected:
     WindowStatus popUp(const Menu& menu, int x, int y, Closed done) override {
         if (!alive())
             return closed();
-        std::vector<std::string> ids;
-        const auto               popup   = build(withInheritedState(menu), CreatePopupMenu(), contextBase, ids, nullptr);
-        const auto               context = GetDC(window);
-        const int                dpi     = context ? GetDeviceCaps(context, LOGPIXELSX) : 96;
+        ShownContext shown;
+        const auto   popup   = build(withInheritedState(menu), CreatePopupMenu(), contextBase, shown.ids, nullptr);
+        const auto   context = GetDC(window);
+        const int    dpi     = context ? GetDeviceCaps(context, LOGPIXELSX) : 96;
         if (context)
             ReleaseDC(window, context);
         POINT at{MulDiv(x, dpi, 96), MulDiv(y, dpi, 96)};
         ClientToScreen(window, &at);
         SetForegroundWindow(window);
-        const auto chosen = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
+        // A menu shown from inside another one's loop replaces it as the one activate() chooses in, until it closes.
+        shown.menu          = popup;
+        const auto outer    = std::exchange(shownContext, &shown);
+        const auto outerTop = std::exchange(topmostContext, &shown);
+        const auto chosen   = trackModal(popup, at);
+        shownContext        = outer;
+        topmostContext      = outerTop;
         DestroyMenu(popup);
         std::optional<std::string> id;
-        if (chosen >= static_cast<BOOL>(contextBase) && static_cast<std::size_t>(chosen) - contextBase < ids.size())
-            id = ids[static_cast<std::size_t>(chosen) - contextBase];
+        if (chosen >= static_cast<BOOL>(contextBase) && static_cast<std::size_t>(chosen) - contextBase < shown.ids.size())
+            id = shown.ids[static_cast<std::size_t>(chosen) - contextBase];
+        else if (shown.chosen)
+            id = shown.ids[*shown.chosen];
         done(std::move(id));
         return {};
     }

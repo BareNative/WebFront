@@ -44,8 +44,9 @@ public:
     /// hasPosition, x, y, width, height, maximized, fullscreen, minimized.
     using Placement = std::tuple<bool, std::int32_t, std::int32_t, std::int32_t, std::int32_t, bool, bool, bool>;
 
-    /// The JavaScript function that receives the selections: (source, id, number). `number` is the request of a context menu, or the generation (given by the page with setMenu or setTray) of the menu a selection was made in. `source` is "application", "context"
-    /// or "tray"; `id` is empty for a dismissed context menu.
+    /// The JavaScript function that receives the selections: (source, id, number). `number` is the request of a context menu, or the generation (given by the
+    /// page with setMenu or setTray) of the menu a selection was made in. `source` is "application", "context", "tray" or "global"; `id` is empty for a
+    /// dismissed context menu.
     static constexpr const char* eventFunction = "webfrontWindowEvents";
 
     explicit Window(App& app) : application(app) {
@@ -89,7 +90,12 @@ public:
         });
         addForCaller<void, std::string, std::string, Entries, std::int32_t>(
             "setTray",
-            [](frontend::WindowControl& window, UI caller, const std::string& title, const std::string& tooltip, const Entries& entries, std::int32_t generation) {
+            [](frontend::WindowControl& window,
+               UI                       caller,
+               const std::string&       title,
+               const std::string&       tooltip,
+               const Entries&           entries,
+               std::int32_t             generation) {
                 check(window.setTray(frontend::Tray{.title = title, .tooltip = tooltip, .menu = menuOf(entries)}, notify(caller, "tray", generation)));
             });
         add<void>("removeTray", [](frontend::WindowControl& window) {
@@ -102,11 +108,24 @@ public:
                     caller.jsFunction(eventFunction)("context", id.value_or(std::string{}), request);
                 }));
             });
+        // Each shortcut as [id, shortcut]; a selection reaches the page as ("global", id, generation).
+        addForCaller<void, std::vector<std::tuple<std::string, std::string>>, std::int32_t>(
+            "setGlobalShortcuts",
+            [](frontend::WindowControl& window, UI caller, const std::vector<std::tuple<std::string, std::string>>& entries, std::int32_t generation) {
+                std::vector<frontend::GlobalShortcut> shortcuts;
+                for (const auto& [id, shortcut] : entries)
+                    shortcuts.push_back({.id = id, .shortcut = shortcut});
+                check(window.setGlobalShortcuts(shortcuts, notify(caller, "global", generation)));
+            });
         add<void, std::string, std::string>("activate", [](frontend::WindowControl& window, const std::string& source, const std::string& id) {
             using Source = frontend::MenuSource;
-            if (source != "application" && source != "context" && source != "tray")
+            if (source != "application" && source != "context" && source != "tray" && source != "global")
                 fail(frontend::WindowFailure::invalid);
-            check(window.activate(source == "tray" ? Source::tray : source == "context" ? Source::context : Source::application, id));
+            check(window.activate(source == "tray"      ? Source::tray
+                                  : source == "context" ? Source::context
+                                  : source == "global"  ? Source::global
+                                                        : Source::application,
+                                  id));
         });
     }
 

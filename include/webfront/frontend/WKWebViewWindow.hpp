@@ -14,17 +14,25 @@
 #if defined(__APPLE__)
 
     #include <algorithm>
+    #include <cctype>
     #include <cmath>
+    #include <cstdint>
     #include <cstdlib>
     #include <string>
+    #include <string_view>
     #include <utility>
     #include <vector>
 
+    #include <CoreFoundation/CoreFoundation.h>
     #include <CoreGraphics/CGGeometry.h>
+    #include <dlfcn.h>
     #include <objc/message.h>
     #include <objc/runtime.h>
 
 namespace webfront::frontend::detail::cocoawindow {
+
+/// How many menu tracking loops run on the main thread: a secondary window is not destroyed under one (its control is in use).
+inline int modalDepth = 0;
 
 template <typename Result = id, typename... Args>
 Result msg(id object, const char* selector, Args... args) {
@@ -93,6 +101,179 @@ inline std::string keyEquivalent(const Shortcut& shortcut) {
     return {static_cast<char>(0xE0 | (code >> 12)), static_cast<char>(0x80 | ((code >> 6) & 0x3F)), static_cast<char>(0x80 | (code & 0x3F))};
 }
 
+/// The hot keys of Carbon (HIToolbox), the only system interface for a shortcut delivered whichever program has the keyboard,
+/// loaded at run time: none of its headers is included.
+struct Carbon {
+    using OSStatus = std::int32_t;
+    struct EventTypeSpec {
+        std::uint32_t eventClass;
+        std::uint32_t eventKind;
+    };
+    struct EventHotKeyID {
+        std::uint32_t signature;
+        std::uint32_t id;
+    };
+    using Handler = OSStatus (*)(void*, void*, void*);
+
+    void* library = dlopen("/System/Library/Frameworks/Carbon.framework/Carbon", RTLD_LAZY | RTLD_LOCAL);
+    template <typename Function>
+    Function symbol(const char* name) const {
+        return library ? reinterpret_cast<Function>(dlsym(library, name)) : nullptr;
+    }
+    void* (*applicationTarget)() = symbol<decltype(applicationTarget)>("GetApplicationEventTarget");
+    OSStatus (*installHandler)(void*, Handler, unsigned long, const EventTypeSpec*, void*, void**) = symbol<decltype(installHandler)>("InstallEventHandler");
+    OSStatus (*removeHandler)(void*)                                                               = symbol<decltype(removeHandler)>("RemoveEventHandler");
+    OSStatus (*registerHotKey)(std::uint32_t, std::uint32_t, EventHotKeyID, void*, std::uint32_t, void**) =
+        symbol<decltype(registerHotKey)>("RegisterEventHotKey");
+    OSStatus (*unregisterHotKey)(void*) = symbol<decltype(unregisterHotKey)>("UnregisterEventHotKey");
+    OSStatus (*parameter)(void*, std::uint32_t, std::uint32_t, std::uint32_t*, unsigned long, unsigned long*, void*) =
+        symbol<decltype(parameter)>("GetEventParameter");
+
+    static constexpr std::uint32_t code(const char (&text)[5]) {
+        return (static_cast<std::uint32_t>(text[0]) << 24) | (static_cast<std::uint32_t>(text[1]) << 16) | (static_cast<std::uint32_t>(text[2]) << 8)
+               | static_cast<std::uint32_t>(text[3]);
+    }
+    // The keyboard layout in use, to find the key that types a character (HIToolbox, CoreFoundation).
+    void* (*currentLayout)()                      = symbol<decltype(currentLayout)>("TISCopyCurrentKeyboardLayoutInputSource");
+    void* (*sourceProperty)(void*, const void*)   = symbol<decltype(sourceProperty)>("TISGetInputSourceProperty");
+    const void* const* layoutDataKey              = symbol<const void* const*>("kTISPropertyUnicodeKeyLayoutData");
+    const std::uint8_t* (*dataBytes)(const void*) = symbol<decltype(dataBytes)>("CFDataGetBytePtr");
+    void (*release)(const void*)                  = symbol<decltype(release)>("CFRelease");
+    std::uint8_t (*keyboardType)()                = symbol<decltype(keyboardType)>("LMGetKbdType");
+    OSStatus (*translate)(const void*,
+                          std::uint16_t,
+                          std::uint16_t,
+                          std::uint32_t,
+                          std::uint32_t,
+                          std::uint32_t,
+                          std::uint32_t*,
+                          unsigned long,
+                          unsigned long*,
+                          std::uint16_t*)         = symbol<decltype(translate)>("UCKeyTranslate");
+
+    [[nodiscard]] bool loaded() const {
+        return applicationTarget && installHandler && removeHandler && registerHotKey && unregisterHotKey && parameter;
+    }
+    /// A key and the modifiers (Carbon's shiftKey, optionKey) that type a character in the current layout.
+    struct Typing {
+        int           key       = -1;
+        std::uint32_t modifiers = 0;
+    };
+    /// How character is typed in the current layout: without modifiers if it can be, else with Shift, Option or both; a key
+    /// of -1 when it cannot be typed.
+    [[nodiscard]] Typing keyTyping(char character) const {
+        if (!currentLayout || !sourceProperty || !layoutDataKey || !*layoutDataKey || !dataBytes || !release || !keyboardType || !translate)
+            return {};
+        const auto source = currentLayout();
+        if (!source)
+            return {};
+        Typing     found;
+        const auto data = sourceProperty(source, *layoutDataKey);
+        if (const auto* layout = data ? dataBytes(data) : nullptr) {
+            for (const std::uint32_t modifiers : {0u, 0x200u /*shiftKey*/, 0x800u /*optionKey*/, 0xA00u})
+                for (std::uint16_t key = 0; key < 128 && found.key < 0; ++key) {
+                    std::uint32_t dead   = 0;
+                    unsigned long length = 0;
+                    std::uint16_t typed[4]{};
+                    // kUCKeyActionDisplay, the modifiers as UCKeyTranslate takes them, kUCKeyTranslateNoDeadKeysMask
+                    if (translate(layout, key, 3, (modifiers >> 8) & 0xFF, keyboardType(), 1, &dead, 4, &length, typed) == 0 && length == 1 && typed[0] < 128
+                        && (modifiers == 0 ? std::tolower(typed[0]) : typed[0]) == static_cast<unsigned char>(character))
+                        found = {key, modifiers};
+                }
+        }
+        release(source);
+        return found;
+    }
+    static Carbon& instance() {
+        static Carbon api;
+        return api;
+    }
+};
+
+/// The virtual key code of a key of parseShortcut() and the modifiers its character needs, a code of -1 when there is none:
+/// the key that types it in the current layout, else its place on a US keyboard (and always for the keys that type no
+/// character).
+inline Carbon::Typing virtualKeyCode(const std::string& key) {
+    if (key.size() == 1 || key == "plus")
+        if (const auto typed = Carbon::instance().keyTyping(key == "plus" ? '+' : key[0]); typed.key >= 0)
+            return typed;
+    static constexpr std::pair<std::string_view, int> codes[] = {
+        {     "a", 0x00},
+        {     "s", 0x01},
+        {     "d", 0x02},
+        {     "f", 0x03},
+        {     "h", 0x04},
+        {     "g", 0x05},
+        {     "z", 0x06},
+        {     "x", 0x07},
+        {     "c", 0x08},
+        {     "v", 0x09},
+        {     "b", 0x0B},
+        {     "q", 0x0C},
+        {     "w", 0x0D},
+        {     "e", 0x0E},
+        {     "r", 0x0F},
+        {     "y", 0x10},
+        {     "t", 0x11},
+        {     "1", 0x12},
+        {     "2", 0x13},
+        {     "3", 0x14},
+        {     "4", 0x15},
+        {     "6", 0x16},
+        {     "5", 0x17},
+        {     "=", 0x18},
+        {     "9", 0x19},
+        {     "7", 0x1A},
+        {     "-", 0x1B},
+        {     "8", 0x1C},
+        {     "0", 0x1D},
+        {     "]", 0x1E},
+        {     "o", 0x1F},
+        {     "u", 0x20},
+        {     "[", 0x21},
+        {     "i", 0x22},
+        {     "p", 0x23},
+        {     "l", 0x25},
+        {     "j", 0x26},
+        {     "'", 0x27},
+        {     "k", 0x28},
+        {     ";", 0x29},
+        {    "\\", 0x2A},
+        {     ",", 0x2B},
+        {     "/", 0x2C},
+        {     "n", 0x2D},
+        {     "m", 0x2E},
+        {     ".", 0x2F},
+        {     "`", 0x32},
+        { "enter", 0x24},
+        {   "tab", 0x30},
+        { "space", 0x31},
+        {"escape", 0x35},
+        {"delete", 0x75},
+        {  "plus", 0x18},
+        {  "left", 0x7B},
+        { "right", 0x7C},
+        {  "down", 0x7D},
+        {    "up", 0x7E},
+        {    "f1", 0x7A},
+        {    "f2", 0x78},
+        {    "f3", 0x63},
+        {    "f4", 0x76},
+        {    "f5", 0x60},
+        {    "f6", 0x61},
+        {    "f7", 0x62},
+        {    "f8", 0x64},
+        {    "f9", 0x65},
+        {   "f10", 0x6D},
+        {   "f11", 0x67},
+        {   "f12", 0x6F},
+    };
+    for (const auto& [name, code] : codes)
+        if (key == name)
+            return {code, key == "plus" ? 0x200u : 0u};
+    return {};
+}
+
 class CocoaWindowControl : public WindowControl {
     static constexpr long applicationBase = 1000;
     static constexpr long trayBase        = 2000;
@@ -104,11 +285,13 @@ class CocoaWindowControl : public WindowControl {
 
     std::vector<std::string>   menuIds, trayIds, contextIds;
     std::vector<id>            menuItems;  // the entries added to the main menu, retained
-    std::vector<id>            menuLeaves, trayLeaves;
+    std::vector<id>            menuLeaves, trayLeaves, contextLeaves;
     Selected                   menuSelected, traySelected;
     std::optional<std::string> contextChoice;
-    id                         statusItem = nullptr;
-    WindowPlacement            normal{};  // the geometry when neither zoomed, full screen nor miniaturized
+    // The context menu being shown: its tracking loop still runs the main queue, so activate("context", id) chooses in it.
+    id              shownContext = nullptr;
+    id              statusItem   = nullptr;
+    WindowPlacement normal{};  // the geometry when neither zoomed, full screen nor miniaturized
 
     static WindowStatus closed() {
         return std::unexpected(WindowFailure::closed);
@@ -222,7 +405,72 @@ class CocoaWindowControl : public WindowControl {
         }
     }
 
+    static void onModalTimer(CFRunLoopTimerRef, void* pump) {
+        if (const auto& work = *static_cast<const std::function<void()>*>(pump))
+            work();
+    }
+
+    // The hot keys of the global shortcuts, in their order, and the handler that receives them while there are some.
+    std::vector<void*> hotKeys;
+    // Their identifiers, unique in the application: every window's handler sees every hot key, and leaves the others'.
+    std::vector<std::uint32_t>     hotKeyIds;
+    static inline std::uint32_t    nextHotKeyId    = 1;  // main thread only
+    void*                          hotKeyHandler   = nullptr;
+    static constexpr std::uint32_t hotKeySignature = Carbon::code("WFgs");
+
+    static Carbon::OSStatus onHotKey(void*, void* event, void* data) noexcept {
+        auto&                      carbon = Carbon::instance();
+        Carbon::EventHotKeyID      key{};
+        constexpr Carbon::OSStatus notHandled = -9874;  // eventNotHandledErr: the next handler gets the event
+        if (carbon.parameter(event, Carbon::code("----"), Carbon::code("hkid"), nullptr, sizeof(key), nullptr, &key) != 0 || key.signature != hotKeySignature)
+            return notHandled;
+        auto&      self  = *static_cast<CocoaWindowControl*>(data);
+        const auto found = std::ranges::find(self.hotKeyIds, key.id);
+        if (found == self.hotKeyIds.end())
+            return notHandled;  // another window's, or one replaced since it was pressed
+        self.fireGlobal(static_cast<std::size_t>(found - self.hotKeyIds.begin()));
+        return 0;
+    }
+    void removeHotKeys() noexcept {
+        auto& carbon = Carbon::instance();
+        for (const auto key : hotKeys)
+            carbon.unregisterHotKey(key);
+        hotKeys.clear();
+        hotKeyIds.clear();
+        if (hotKeyHandler)
+            carbon.removeHandler(std::exchange(hotKeyHandler, nullptr));
+    }
+    /// Registers each shortcut under a new identifier; on a refusal, none stays registered.
+    WindowStatus addHotKeys(const std::vector<GlobalShortcut>& shortcuts) {
+        auto& carbon = Carbon::instance();
+        if (shortcuts.empty())
+            return {};
+        const Carbon::EventTypeSpec pressed{Carbon::code("keyb"), 5 /*kEventHotKeyPressed*/};
+        if (carbon.installHandler(carbon.applicationTarget(), onHotKey, 1, &pressed, this, &hotKeyHandler) != 0)
+            return std::unexpected(WindowFailure::failed);
+        for (std::size_t index = 0; index < shortcuts.size(); ++index) {
+            const auto shortcut  = parseShortcut(shortcuts[index].shortcut);
+            const auto typing    = shortcut ? virtualKeyCode(shortcut->key) : Carbon::Typing{};
+            const auto code      = typing.key;
+            const auto modifiers = (shortcut && shortcut->meta ? 0x100u : 0u) | (shortcut && shortcut->shift ? 0x200u : 0u)
+                                   | (shortcut && shortcut->alt ? 0x800u : 0u) | (shortcut && shortcut->control ? 0x1000u : 0u) | typing.modifiers;
+            void*      key       = nullptr;
+            if (code < 0
+                || carbon.registerHotKey(static_cast<std::uint32_t>(code), modifiers, {hotKeySignature, nextHotKeyId}, carbon.applicationTarget(), 0, &key)
+                       != 0) {
+                removeHotKeys();
+                return std::unexpected(code < 0 ? WindowFailure::invalid : WindowFailure::failed);
+            }
+            hotKeys.push_back(key);
+            hotKeyIds.push_back(nextHotKeyId++);
+        }
+        return {};
+    }
+
 public:
+    /// What the interface thread runs while a menu is open (WKWebView: the executor's queue).
+    std::function<void()> modalPump;
+
     CocoaWindowControl(id nsWindow, id webView, id menuTarget) : window(nsWindow), view(webView), target(menuTarget) {
         normal = current();
     }
@@ -237,6 +485,9 @@ public:
         try {
             removeTray();
             removeMenu();
+            removeHotKeys();
+            globals.clear();
+            globalSelected = {};
         } catch (...) { }
         window = nullptr;
     }
@@ -284,16 +535,17 @@ public:
     }
 
     [[nodiscard]] WindowFeatures features() override {
-        return {.position    = true,
-                .size        = true,
-                .maximize    = true,
-                .fullscreen  = true,
-                .minimize    = true,
-                .alwaysOnTop = true,
-                .minimumSize = true,
-                .menu        = true,
-                .contextMenu = true,
-                .tray        = true};
+        return {.position        = true,
+                .size            = true,
+                .maximize        = true,
+                .fullscreen      = true,
+                .minimize        = true,
+                .alwaysOnTop     = true,
+                .minimumSize     = true,
+                .menu            = true,
+                .contextMenu     = true,
+                .tray            = true,
+                .globalShortcuts = Carbon::instance().loaded()};
     }
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
         if (!window)
@@ -432,11 +684,41 @@ public:
         return {};
     }
 
-    WindowStatus activate(MenuSource source, std::string_view item) override {
-        if (source == MenuSource::context)
-            return unsupported();  // popUpMenuPositioningItem: blocks until the user chooses
+    WindowStatus setGlobalShortcuts(const std::vector<GlobalShortcut>& shortcuts, Selected selected) override {
+        if (!validGlobalShortcuts(shortcuts))
+            return std::unexpected(WindowFailure::invalid);
         if (!window)
             return closed();
+        auto& carbon = Carbon::instance();
+        if (!carbon.loaded())
+            return unsupported();
+        removeHotKeys();
+        if (const auto refused = addHotKeys(shortcuts); !refused) {
+            static_cast<void>(addHotKeys(globals));  // the former ones
+            return std::unexpected(refused.error());
+        }
+        globals        = shortcuts;
+        globalSelected = std::move(selected);
+        return {};
+    }
+
+    WindowStatus activate(MenuSource source, std::string_view item) override {
+        if (!window)
+            return closed();
+        if (source == MenuSource::global)
+            return activateGlobal(item);
+        if (source == MenuSource::context) {
+            // Only while a context menu is shown: the call runs inside its tracking loop, which cancelTracking ends.
+            const auto found = std::ranges::find(contextIds, item);
+            if (!shownContext || found == contextIds.end())
+                return std::unexpected(WindowFailure::invalid);
+            const auto entry = contextLeaves[static_cast<std::size_t>(found - contextIds.begin())];
+            if (!msg<BOOL>(entry, "isEnabled"))
+                return {};  // a disabled item, as a click on it: the menu stays
+            contextChoice = *found;
+            msg<void>(shownContext, "cancelTracking");
+            return {};
+        }
         const bool  fromTray = source == MenuSource::tray;
         const auto& ids      = fromTray ? trayIds : menuIds;
         const auto& leaves   = fromTray ? trayLeaves : menuLeaves;
@@ -455,14 +737,35 @@ protected:
     WindowStatus popUp(const Menu& menu, int x, int y, Closed done) override {
         if (!window)
             return closed();
-        contextIds.clear();
-        contextChoice.reset();
+        // A menu shown from inside another one's tracking loop replaces it until it closes; the outer one is then the
+        // menu activate() chooses in again.
+        auto        outerIds    = std::exchange(contextIds, {});
+        auto        outerLeaves = std::exchange(contextLeaves, {});
+        auto        outerChoice = std::exchange(contextChoice, std::nullopt);
+        const auto  outerShown  = shownContext;
         const Owned nativeMenu(msg(classNamed("NSMenu"), "new"));
-        build(nativeMenu.value, withInheritedState(menu), contextBase, contextIds, nullptr);
+        build(nativeMenu.value, withInheritedState(menu), contextBase, contextIds, &contextLeaves);
         // WKWebView is flipped: its coordinates are those of the page.
         const CGPoint at{static_cast<CGFloat>(x), static_cast<CGFloat>(y)};
+        shownContext = nativeMenu.value;
+        // The menu's tracking loop does not run the blocks that wake the interface thread: a timer of the common modes runs
+        // its work instead while the menu is open (activate("context", id) among it).
+        CFRunLoopTimerContext pumpContext{0, &modalPump, nullptr, nullptr, nullptr};
+        const auto            pump = CFRunLoopTimerCreate(nullptr, CFAbsoluteTimeGetCurrent() + 0.025, 0.025, 0, 0, onModalTimer, &pumpContext);
+        if (pump)
+            CFRunLoopAddTimer(CFRunLoopGetCurrent(), pump, kCFRunLoopCommonModes);
+        ++modalDepth;
         msg<BOOL>(nativeMenu.value, "popUpMenuPositioningItem:atLocation:inView:", static_cast<id>(nullptr), at, view);
-        done(std::exchange(contextChoice, std::nullopt));
+        --modalDepth;
+        if (pump) {
+            CFRunLoopTimerInvalidate(pump);
+            CFRelease(pump);
+        }
+        auto chosen   = std::exchange(contextChoice, std::move(outerChoice));
+        contextIds    = std::move(outerIds);
+        contextLeaves = std::move(outerLeaves);
+        shownContext  = outerShown;
+        done(std::move(chosen));
         return {};
     }
 };

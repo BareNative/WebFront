@@ -5,11 +5,13 @@
 // WebFront — frontend
 // Role: WindowControl of the WebKitGTK window: GTK 4 state and menus, Xlib for what GTK 4 no longer does (position, above).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: used by WebKitGTK.hpp only; Wayland has no position nor always-on-top, and GTK 4 has no notification area
+// LLM: used by WebKitGTK.hpp only; Wayland has no position nor always-on-top; the tray is a StatusNotifierItem (GTK 4 has none)
 
 #pragma once
 
+#include "StatusNotifier.hpp"
 #include "WindowControl.hpp"
+#include "X11Shortcuts.hpp"
 
 #if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
 
@@ -239,9 +241,21 @@ class GtkWindowControl : public WindowControl {
     std::unique_ptr<Popup>   popup;
     // Where the window was when last neither maximized nor full screen. GTK 4 tells of no move, so it is sampled; a sample
     // counts once the next one agrees, as a window manager may move a window before it says that it is maximized.
-    std::optional<std::pair<int, int>> normalPosition;
-    std::optional<std::pair<int, int>> candidatePosition;
-    unsigned                           tracker = 0;
+    std::optional<std::pair<int, int>>    normalPosition;
+    std::optional<std::pair<int, int>>    candidatePosition;
+    unsigned                              tracker = 0;
+    std::unique_ptr<x11::GlobalShortcuts> grabber;   // the global shortcuts, X11 only
+    sni::TrayIcon                         trayIcon;  // GTK 4 has no status icon: a StatusNotifierItem on the session bus
+
+    static int runPosted(void* data) noexcept {
+        try {
+            (*static_cast<std::function<void()>*>(data))();
+        } catch (...) { }
+        return 0;
+    }
+    static void freePosted(void* data) noexcept {
+        delete static_cast<std::function<void()>*>(data);
+    }
 
     [[nodiscard]] std::optional<std::pair<int, int>> positionIfNormal() {
         const auto now = placement();
@@ -416,6 +430,8 @@ class GtkWindowControl : public WindowControl {
 public:
     GtkWindowControl(Object gtkWindow, Object gtkBox, Object webView) : window(gtkWindow), box(gtkBox), view(webView) { }
     ~GtkWindowControl() override {
+        grabber.reset();
+        trayIcon.clear();
         if (tracker)
             a.sourceRemove(tracker);
         finishPopup();
@@ -443,16 +459,17 @@ public:
 
     [[nodiscard]] WindowFeatures features() override {
         const bool onX11 = x11().has_value();
-        return {.position    = onX11,
-                .size        = true,
-                .maximize    = true,
-                .fullscreen  = true,
-                .minimize    = true,
-                .alwaysOnTop = onX11,
-                .minimumSize = true,
-                .menu        = true,
-                .contextMenu = true,
-                .tray        = false};  // GTK 4 has no status icon
+        return {.position        = onX11,
+                .size            = true,
+                .maximize        = true,
+                .fullscreen      = true,
+                .minimize        = true,
+                .alwaysOnTop     = onX11,
+                .minimumSize     = true,
+                .menu            = true,
+                .contextMenu     = true,
+                .tray            = sni::StatusNotifierItem::available(),
+                .globalShortcuts = onX11 && x11::GlobalShortcuts::available()};
     }
 
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
@@ -635,9 +652,39 @@ public:
         return {};
     }
 
-    WindowStatus activate(MenuSource source, std::string_view id) override {
-        if (source == MenuSource::tray)
+    WindowStatus setTray(const std::optional<Tray>& tray, Selected selected) override {
+        return trayIcon.set(tray, std::move(selected));
+    }
+
+    WindowStatus setGlobalShortcuts(const std::vector<GlobalShortcut>& list, Selected selected) override {
+        if (!validGlobalShortcuts(list))
+            return std::unexpected(WindowFailure::invalid);
+        // The display GTK uses, not only the session's variables: grabs on XWayland miss the keys of Wayland windows.
+        if (!x11() || !x11::GlobalShortcuts::available())
             return unsupported();
+        if (!grabber)
+            grabber = std::make_unique<x11::GlobalShortcuts>(
+                [&api = a](std::function<void()> work) {
+                    api.idleAdd(0, runPosted, new std::function<void()>(std::move(work)), freePosted);
+                },
+                [this](std::size_t index) {
+                    fireGlobal(index);
+                });
+        std::vector<Shortcut> keys;
+        for (const auto& item : list)
+            keys.push_back(*parseShortcut(item.shortcut));
+        if (const auto status = grabber->set(keys); !status)
+            return status;
+        globals        = list;
+        globalSelected = std::move(selected);
+        return {};
+    }
+
+    WindowStatus activate(MenuSource source, std::string_view id) override {
+        if (source == MenuSource::global)
+            return activateGlobal(id);
+        if (source == MenuSource::tray)
+            return trayIcon.activate(id);
         const bool  context = source == MenuSource::context;
         const auto& ids     = context ? (popup ? popup->ids : std::vector<std::string>{}) : menuIds;
         const auto  found   = std::ranges::find(ids, id);

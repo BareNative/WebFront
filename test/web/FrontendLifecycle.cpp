@@ -8,12 +8,15 @@
 // LLM: real-browser test; a stage is selected through the bridge by the specs
 
 #include "../driver/TestFrontend.hpp"
+#include "UiaTree.hpp"
+#include <webfront/frontend/X11Shortcuts.hpp>
 #include <webfront/services/window/WindowService.hpp>
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/UIThread.hpp>
 #include <webfront/utils/Json.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <concepts>
@@ -32,6 +35,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -858,6 +862,42 @@ public:
     }
 };
 
+// Runs `function` on the interface thread and waits for it; what it throws is thrown here.
+template <typename AppType, typename Function>
+void onInterface(AppType& app, Function function) {
+    std::exception_ptr failure;
+    OnInterfaceThread  operation(app.uiExecutor(), [&]() noexcept {
+        try {
+            function();
+        } catch (...) {
+            failure = std::current_exception();
+        }
+    });
+    auto               outcome = operation.outcome();
+    operation.start();
+    if (outcome.wait_for(std::chrono::seconds(20)) != std::future_status::ready || outcome.get() != Outcome::ran)
+        throw std::runtime_error("An operation of the interface thread did not run");
+    if (failure)
+        std::rethrow_exception(failure);
+}
+
+// The placement of the secondary window showing `page`, read through its control; or the failure, by name.
+template <typename AppType>
+std::string secondaryPlacement(AppType& app, std::string_view page) {
+    std::string text;
+    onInterface(app, [&] {
+        const auto control = app.windowControl(page).get();
+        if (!control) {
+            text = std::string(webfront::frontend::describe(control.error()));
+            return;
+        }
+        const auto placement = (*control)->placement();
+        text                 = placement ? std::to_string(placement->width) + "x" + std::to_string(placement->height)
+                                         : std::string(webfront::frontend::describe(placement.error()));
+    });
+    return text;
+}
+
 // The milestones of each window's start (WEBFRONT_STARTUP_TRACE), on standard error: CTest keeps them with a failure.
 void traceStartup() {
 #if defined(_WIN32)
@@ -885,7 +925,16 @@ int checkSecondWindow() {
     windows.setup(app);
     std::string       failure;
     std::atomic<bool> earlyOpened = false;
-    std::thread       host([&] {
+    const auto        placements  = std::filesystem::temp_directory_path()
+                                    / ("webfront-secondary-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Remove {
+        std::filesystem::path path;
+        ~Remove() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } removePlacements{placements};
+    std::thread host([&] {
         try {
             const auto check = [&](bool condition, const char* message) {
                 if (!condition)
@@ -926,12 +975,30 @@ int checkSecondWindow() {
                 // The round trip orders the fire-and-forget write before creating the second view.
                 check(windows.window("main").template jsFunction<std::string>("windowTests.getStorage")().get() == "from-main",
                       "The first window could not write storage");
+                // The second window is controlled from C++ and remembered under its own name (#764).
                 webfront::WindowOptions options;
-                options.title  = "Second window";
-                options.width  = 640;
-                options.height = 480;
+                options.title          = "Second window";
+                options.width          = 640;
+                options.height         = 480;
+                options.rememberAs     = "lifecycle-secondary";
+                options.stateDirectory = placements;
+                check(secondaryPlacement(app, secondPage) == "notOpen", "The control of a window not yet opened did not say so");
                 app.openSecondaryWindow(secondPage, options);
                 check(windows.ready("editor"), "The second window did not connect");
+                onInterface(app, [&] {
+                    const auto control = app.windowControl(secondPage).get();
+                    if (!control || !(*control)->resize(520, 410))
+                        throw std::runtime_error("The second window could not be resized through its control");
+                });
+                const auto resized = [&] {
+                    for (int attempt = 0; attempt < 200; ++attempt) {
+                        if (secondaryPlacement(app, secondPage) == "520x410")
+                            return true;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                    }
+                    return false;
+                };
+                check(resized(), "The second window did not take the size given through its control");
                 check(windows.isEmbedded("main") && windows.isEmbedded("editor"), "A window of the application lacks the proof of an embedded view");
                 check(windows.window("editor").template jsFunction<std::string>("windowTests.getStorage")().get() == "from-main",
                       "The second window does not share storage");
@@ -947,12 +1014,16 @@ int checkSecondWindow() {
                 for (int attempt = 0; attempt < 200 && app.requestClose(secondPage); ++attempt)
                     std::this_thread::sleep_for(std::chrono::milliseconds(25));
                 check(!app.requestClose(secondPage), "The second window did not close");
+                check(secondaryPlacement(app, secondPage) == "closed", "The control of a closed window did not say so");
+                const auto kept = webfront::frontend::loadPlacement(options);
+                check(kept && kept->width == 520 && kept->height == 410, "The placement of the second window was not kept");
                 check(windows.window("main").template jsFunction<std::string>("windowTests.name")().get() == "main",
                       "The first window is not usable after the second closed");
-                // Opened again, it shares the state again.
+                // Opened again, it shares the state again, and reopens with its kept size.
                 windows.forget("editor");
                 app.openSecondaryWindow(secondPage, options);
                 check(windows.ready("editor"), "The second window did not reopen");
+                check(resized(), "The reopened second window did not take its kept size");
                 windows.window("main").jsFunction("windowTests.bump")();
                 check(windows.saw("editor", 2) && windows.saw("main", 2), "The reopened window does not share the state");
                 // A request that the loop runs after the first window closed, in the same pass, is refused: the window it
@@ -1225,6 +1296,8 @@ int checkStartupTime() {
 // The frontend with the test injection of context menus: where the native menu blocks until the user chooses, the choice is
 // made for them.
 inline std::atomic<bool> contextMenuAnswered = false;
+// False when a case shows the native menu and chooses in it with activate("context", id) (window-context).
+inline std::atomic<bool> answerContextMenus = true;
 template <typename Base>
 struct ContextAnswering : Base {
     static auto startingOptions()
@@ -1232,15 +1305,66 @@ struct ContextAnswering : Base {
     {
         auto options = Base::startingOptions();
 #if defined(_WIN32) || defined(__APPLE__)
-        options.answerContextMenu = [](const webfront::frontend::Menu& menu) {
-            contextMenuAnswered = true;
-            return std::optional<std::string>{menu.back().id};
-        };
+        if (answerContextMenus)
+            options.answerContextMenu = [](const webfront::frontend::Menu& menu) {
+                contextMenuAnswered = true;
+                return std::optional<std::string>{menu.back().id};
+            };
 #endif
         return options;
     }
 };
 using WindowApp = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS, webfront::testdriver::TestFrontend<ContextAnswering<Frontend>>>;
+
+// Presses Ctrl+Alt+Shift+F9 as the user would, for the system to deliver it to the global shortcut of window-services.html:
+// SendInput on Windows, XTest under X11 when libXtst is there. False where it cannot be pressed (macOS needs a permission).
+bool pressGlobalShortcut() {
+#if defined(_WIN32)
+    std::vector<INPUT> keys;
+    const auto         add = [&](WORD key, bool up) {
+        INPUT input{};
+        input.type       = INPUT_KEYBOARD;
+        input.ki.wVk     = key;
+        input.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+        keys.push_back(input);
+    };
+    for (const auto key : {VK_CONTROL, VK_MENU, VK_SHIFT, VK_F9})
+        add(static_cast<WORD>(key), false);
+    for (const auto key : {VK_F9, VK_SHIFT, VK_MENU, VK_CONTROL})
+        add(static_cast<WORD>(key), true);
+    return SendInput(static_cast<UINT>(keys.size()), keys.data(), sizeof(INPUT)) == keys.size();
+#elif defined(__linux__)
+    if (!webfront::frontend::detail::x11::GlobalShortcuts::available())
+        return false;
+    void* xtest = dlopen("libXtst.so.6", RTLD_NOW | RTLD_LOCAL);
+    if (!xtest)
+        return false;
+    // Xlib, which XTest needs, is the test's own: the library's grabs go through XCB.
+    using Display      = void;
+    void* xlib         = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+    auto  fake         = reinterpret_cast<int (*)(Display*, unsigned, int, unsigned long)>(dlsym(xtest, "XTestFakeKeyEvent"));
+    auto  openDisplay  = xlib ? reinterpret_cast<Display* (*)(const char*)>(dlsym(xlib, "XOpenDisplay")) : nullptr;
+    auto  closeDisplay = xlib ? reinterpret_cast<int (*)(Display*)>(dlsym(xlib, "XCloseDisplay")) : nullptr;
+    auto  sync         = xlib ? reinterpret_cast<int (*)(Display*, int)>(dlsym(xlib, "XSync")) : nullptr;
+    auto  toKeysym     = xlib ? reinterpret_cast<unsigned long (*)(const char*)>(dlsym(xlib, "XStringToKeysym")) : nullptr;
+    auto  toKeycode    = xlib ? reinterpret_cast<unsigned char (*)(Display*, unsigned long)>(dlsym(xlib, "XKeysymToKeycode")) : nullptr;
+    auto* display      = fake && openDisplay && closeDisplay && sync && toKeysym && toKeycode ? openDisplay(nullptr) : nullptr;
+    if (!display)
+        return false;
+    const auto code = [&](const char* name) {
+        return static_cast<unsigned>(toKeycode(display, toKeysym(name)));
+    };
+    for (const auto* name : {"Control_L", "Alt_L", "Shift_L", "F9"})
+        fake(display, code(name), 1, 0);
+    for (const auto* name : {"F9", "Shift_L", "Alt_L", "Control_L"})
+        fake(display, code(name), 0, 0);
+    sync(display, 0);
+    closeDisplay(display);
+    return true;
+#else
+    return false;
+#endif
+}
 
 // Shows `page` with the window service and returns what the page reports before the host closes the window.
 std::string windowReport(webfront::WebFrontConfig config, std::string_view page) {
@@ -1258,6 +1382,9 @@ std::string windowReport(webfront::WebFrontConfig config, std::string_view page)
     });
     app.cppFunction("contextAnswered", [] {
         return contextMenuAnswered.load();
+    });
+    app.cppFunction("pressGlobalShortcut", [] {
+        return pressGlobalShortcut();
     });
     lifecycleStage         = LifecycleStage::startingInstrumented;
     std::atomic<bool> done = false;
@@ -1302,6 +1429,17 @@ int checkWindowServices() {
     // Wayland neither tells nor accepts where a window is: the page is told so (it then checked the `unsupported` errors).
     if (!linuxTestVariable("WEBFRONT_TEST_WAYLAND").empty() && (report.contains("position") || report.contains("alwaysOnTop")))
         throw std::runtime_error("A position or an always-on-top is announced under Wayland: " + report);
+    return 0;
+}
+
+// A context menu shown for real, without the test injection: the page chooses in it with activate("context", id) while
+// it is open (WebView2's TrackPopupMenu and AppKit's tracking loop run the interface thread's work).
+int checkWindowContext() {
+    answerContextMenus = false;
+    const auto report  = windowReport({.documentRoot = std::filesystem::current_path()}, "window-services.html?context");
+    std::cout << "window-context: " << report << std::endl;
+    if (report != "ok:context")
+        throw std::runtime_error("The context menu scenario failed: " + report);
     return 0;
 }
 
@@ -1365,6 +1503,81 @@ int checkWindowPersistence() {
     return 0;
 }
 
+#if defined(_WIN32) && defined(WEBFRONT_EMBED_WEBVIEW2)
+// What WebView2 exposes to UI Automation (docs/ACCESSIBILITY.md): once the probe page is ready, another thread of the
+// process reads the tree of the window as a screen reader's client would, and the window is closed.
+int checkAccessibilityTree() {
+    if constexpr (!std::is_same_v<Frontend, webfront::frontend::WebView2Frontend>) {
+        throw std::runtime_error("accessibility-tree reads UI Automation, which only the WebView2 case uses");
+    } else {
+        App                      app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
+        std::atomic<bool>        ready = false, done = false;
+        std::vector<std::string> tree, missing;
+        app.cppFunction("windowReport", [&](std::string) {
+            ready = true;
+        });
+        lifecycleStage = LifecycleStage::startingInstrumented;
+        // Each line read must be in the tree: the engine builds it on the first request of a client, so it is read again
+        // until it is complete or ten seconds have passed.
+        const std::vector<std::string> expected = {"document Accessibility probe",
+                                                   "text Probe heading (heading 1)",
+                                                   "edit Your name",
+                                                   "button Start",
+                                                   "button Close the dialog",
+                                                   "button ",
+                                                   "check box Wrap [on]",
+                                                   "image Board",
+                                                   "button Added later",
+                                                   "status bar  [polite]",
+                                                   "text Generation 3"};
+        std::thread                    reader([&] {
+            while (!ready && !done)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            for (auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10); !done;) {
+                tree = webfront::testing::uia::tree(webfront::testing::uia::processWindow());
+                missing.clear();
+                for (const auto& line : expected)
+                    if (std::ranges::find(tree, line) == tree.end())
+                        missing.push_back(line);
+                if (missing.empty() || std::chrono::steady_clock::now() > deadline)
+                    break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            }
+            while (!done) {
+                app.requestClose();
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        });
+        {
+            struct Join {
+                std::atomic<bool>& done;
+                std::thread&       thread;
+                ~Join() {
+                    done = true;
+                    thread.join();
+                }
+            } join{done, reader};
+            app.show("accessibility-probe.html");
+        }
+        for (const auto& line : tree)
+            std::cout << "accessibility-tree: " << line << '\n';
+        const bool live = std::ranges::any_of(tree, [](const std::string& line) {
+            return line.ends_with(" [polite]");
+        });
+        if (!ready)
+            throw std::runtime_error("The probe page did not report");
+        if (!missing.empty() || !live) {
+            std::string text;
+            for (const auto& line : missing)
+                text += "\n  " + line;
+            throw std::runtime_error("UI Automation does not expose:" + text + (live ? "" : "\n  a polite live region"));
+        }
+        std::cout << "accessibility-tree: " << tree.size() << " elements read through UI Automation" << std::endl;
+        return 0;
+    }
+}
+#endif
+
 int run(std::string_view mode) {
     std::map<std::string_view, int (*)()> cases;
     cases.emplace(
@@ -1401,8 +1614,12 @@ int run(std::string_view mode) {
     cases.emplace("ui-executor", checkUIExecutor);
     cases.emplace("native-window", checkNativeWindow);
     cases.emplace("window-services", checkWindowServices);
+    cases.emplace("window-context", checkWindowContext);
     cases.emplace("window-persistence", checkWindowPersistence);
     cases.emplace("window-persistence-first", saveFirstPlacement);
+#if defined(_WIN32) && defined(WEBFRONT_EMBED_WEBVIEW2)
+    cases.emplace("accessibility-tree", checkAccessibilityTree);
+#endif
     cases.emplace("second-open", checkSecondOpen);
     cases.emplace("host-close", checkHostClose);
     cases.emplace("second-window", checkSecondWindow);

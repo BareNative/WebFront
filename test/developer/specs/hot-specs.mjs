@@ -279,11 +279,111 @@ describe('The update channel of wf dev', () => {
         expect(wantsHot({inputs}, sources('import.meta.hot?.accept();'))).toBeTrue();
         expect(wantsHot({inputs}, sources('(import.meta as any).hot?.accept();'))).toBeTrue();
         expect(wantsHot({inputs: {'npm:react-dom@19.3.1/index.js': {}}}, new Map())).toBeTrue();
-        const metafile = {inputs: {'project:main.ts': {imports: [{path: 'project:later.ts', original: './later', kind: 'dynamic-import'}]}},
+        const metafile = {inputs: {'project:main.ts': {imports: [{path: 'https://example.com/x.js', external: true}]}},
             outputs: {'output/app.js': {entryPoint: 'project:main.ts', inputs: {}}}};
         const files = new Map([['app.js', encode('bundle')]]);
         const result = await hotBuilder({}, {preamble: ''}).build({files, metafile, sources: sources('import.meta.hot'), lock: {packages: {}}});
-        expect(result.reason).toBe('main.ts imports ./later dynamically');
+        expect(result.reason).toBe('main.ts imports https://example.com/x.js, which a hot preview cannot link');
         expect(result.files).toBe(files);
     });
+
+    // The project's files as a hot preview: its result, and what running its app.js in a registry gave.
+    const preview = async (sources, entry = 'main.ts') => {
+        const files = new Map(Object.entries(sources).map(([path, text]) => [path, encode(text)]));
+        const compiler = await esbuild();
+        const context = await bundleContext(compiler, {entry, lock: {format: 1, roots: {}, packages: {}},
+            hot: hotBuilder(compiler, {preamble: ''}), readProject: async path => {
+                if (!files.has(path)) throw new Error('missing');
+                return files.get(path);
+            }});
+        try {
+            const result = await context.rebuild();
+            if (result.reason !== undefined) return {result};
+            const runtime = createHotRuntime();
+            new Function('__webfront_hmr__', new TextDecoder().decode(result.files.get('app.js')))(runtime);
+            return {result, runtime};
+        } finally { await context.dispose(); }
+    };
+
+    it('links a literal dynamic import and replaces the module it loads', async () => {
+        const {result, runtime} = await preview({
+            'main.ts': "(import.meta as any).hot?.accept();\n"
+                + "(globalThis as any).hotLater = import('./later').then(later => later.word);\n",
+            'later.ts': "export const word = 'later';\n",
+        });
+        try {
+            expect(result.reason).toBeUndefined();
+            expect(result.hot.modules['project:main.ts']).toContain('"./later":"project:later.ts"');
+            expect(await globalThis.hotLater).toBe('later');
+            // The module loaded by import() is replaced, and its importer, which accepts, imports it again.
+            runtime.define('project:later.ts', {}, (module, exports) => { exports.word = 'edited'; });
+            expect(runtime.update(['project:later.ts'], 1).applied).toBeTrue();
+            expect(await globalThis.hotLater).toBe('edited');
+        } finally { delete globalThis.hotLater; }
+    }, 60000);
+
+    it('reloads when a module that an update loads with import() fails unhandled, not when its importer handles it', async () => {
+        // The window's unhandledrejection, which a spec cannot let happen for real: an event target stands in for it.
+        const rejections = new EventTarget();
+        let reloads = 0, loading;
+        const runtime = createHotRuntime({invalidate: () => ++reloads, rejections});
+        runtime.define('later', {}, () => {});
+        runtime.define('main', {'./later': 'later'}, (module, exports, require, hot, url, register, signature, load) => {
+            hot.accept();
+            loading = load('./later');
+        });
+        runtime.start('main');
+        await loading;
+        runtime.define('later', {}, () => { throw new Error('broken'); });
+        expect(runtime.update(['later'], 1).applied).toBeTrue();
+        const error = await loading.then(() => null, failure => failure);  // handled here, by the spec
+        expect(error?.message).toBe('broken');
+        expect(reloads).toBe(0);
+        // What the window tells of a promise derived from it that nobody handled: the same error.
+        const unhandled = Object.assign(new Event('unhandledrejection'), {promise: loading, reason: error});
+        rejections.dispatchEvent(unhandled);
+        expect(reloads).toBe(1);
+    });
+    it('gives the namespace of a callable CommonJS module loaded by import() its properties', async () => {
+        const runtime = createHotRuntime();
+        const lib = Object.defineProperty(Object.assign(() => 'called', {helper: 'helper'}), 'hidden', {value: 'hidden', enumerable: false});
+        runtime.vendor('npm:lib', () => lib);
+        let loaded;
+        runtime.define('main', {lib: 'npm:lib'}, (module, exports, require, hot, url, register, signature, load) => { loaded = load('lib'); });
+        runtime.start('main');
+        const namespace = await loaded;
+        expect(namespace.helper).toBe('helper');
+        expect(namespace.hidden).toBe('hidden');
+        lib.helper = 'changed';  // a live binding, as in the bundle
+        expect(namespace.helper).toBe('changed');
+        expect(namespace.default()).toBe('called');
+    });
+    it('leaves an import of a computed specifier to the browser, as the bundle does, whatever its value', async () => {
+        // The computed specifier names a module of the build: still the browser's, which cannot find the source file.
+        const {result, runtime} = await preview({
+            'main.ts': "(import.meta as any).hot?.accept();\nconst name = './later';\n"
+                + "(globalThis as any).hotComputed = import(name).then(module => module.word, error => String(error));\n"
+                + "(globalThis as any).hotText = `import('./later')` + ' / ' + {} / 2;\n"
+                + "(globalThis as any).hotLiteral = import('./later').then(later => later.word);\n",
+            'later.ts': "export const word = 'later';\n",
+        });
+        try {
+            expect(result.reason).toBeUndefined();
+            expect(runtime).toBeDefined();
+            expect(await globalThis.hotComputed).not.toBe('later');
+            expect(await globalThis.hotComputed).not.toContain('hot preview');
+            expect(await globalThis.hotLiteral).toBe('later');
+            expect(globalThis.hotText).toBe("import('./later') / NaN");
+        } finally { delete globalThis.hotComputed; delete globalThis.hotLiteral; delete globalThis.hotText; }
+    }, 60000);
+
+    it('keeps the ordinary bundle for a module whose text looks like a lowered import()', async () => {
+        const {result} = await preview({
+            'main.ts': "(import.meta as any).hot?.accept();\nconst text = 'Promise.resolve().then(() => ' + 'req' + 'uire(';\n"
+                + "void import('./later');\n(globalThis as any).hotText = text;\n",
+            'later.ts': "export const word = 'later';\n",
+        });
+        delete globalThis.hotText;
+        expect(result.reason).toBe('main.ts contains the text esbuild writes for import()');
+    }, 60000);
 });

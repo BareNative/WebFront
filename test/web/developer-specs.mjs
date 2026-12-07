@@ -209,12 +209,24 @@ async function hotReplacement(context) {
         await shows(() => page() !== shown && page()?.title === 'second' && text('#root') === 'two 1', 'A module that does not accept must reload');
     });
 
-    // What the registry cannot link keeps the ordinary bundle, and says why.
+    // A literal dynamic import is linked by the registry: the module it loads is replaced in place.
     await writeFile('lazy/main.ts', "(import.meta as any).hot?.accept();\nvoid import('./later').then(later => { document.title = later.word; });\n");
     await writeFile('lazy/later.ts', "export const word = 'later';\n");
     await dev('lazy/main.ts', async () => {
-        await shows(() => page()?.title === 'later' && /No hot update: lazy\/main\.ts imports \.\/later dynamically/.test(output),
-            'A dynamic import must keep the ordinary bundle');
+        await shows(() => page()?.title === 'later', 'A dynamic import must load its module');
+        assert(!/No hot update/.test(output), `A literal dynamic import must be previewed hot:\n${output}`);
+        const shown = page();
+        await edit('lazy/later.ts', "export const word = 'edited';\n", 'Hot update: lazy/later.ts');
+        await shows(() => page()?.title === 'edited', 'The module loaded by import() must be replaced');
+        assert(page() === shown, 'Replacing a module loaded by import() must not reload the page');
+    });
+
+    // An import of a computed specifier is the browser's, as in the bundle (Life React loads the DOM interpreter so).
+    await writeFile('computed/main.ts', "(import.meta as any).hot?.accept();\nconst name = '/absent-module.js';\n"
+        + "void import(name).then(() => { document.title = 'loaded'; }, () => { document.title = 'refused by the browser'; });\n");
+    await dev('computed/main.ts', async () => {
+        await shows(() => page()?.title === 'refused by the browser', 'An import of a computed specifier must be left to the browser');
+        assert(!/No hot update/.test(output), `A computed import must not prevent a hot preview:\n${output}`);
     });
 
     // Nothing of the hot replacement reaches a build.
@@ -1062,6 +1074,16 @@ try {
         await execute(['install', 'axe-core@4.10.3'], context);
         const unnamed = await tested();
         assert(unnamed.error?.exitCode === 1 && /button-name/.test(unnamed.error.message), `A button without a name must fail: ${unnamed.error?.message ?? unnamed.text}`);
+        // What axe cannot decide (text over a gradient) passes, unless the spec asks for it to fail.
+        await writeFile('tests/undecided.spec.js', "describe('text over a gradient', () => {\n"
+            + "    const shown = () => Object.assign(document.body.appendChild(document.createElement('p')), {textContent: 'Over a gradient'});\n"
+            + "    const styled = p => { p.style.cssText = 'background: linear-gradient(#fff, #000); color: #777'; return p; };\n"
+            + "    it('passes by default', async () => { const p = styled(shown()); try { await expectAsync(p).toBeAccessible(); } finally { p.remove(); } });\n"
+            + "    it('fails when asked', async () => { const p = styled(shown()); try { await expectAsync(p).not.toBeAccessible({incomplete: 'fail'}); } finally { p.remove(); } });\n"
+            + "});\n");
+        await specsOf(['tests/undecided.spec.js']);
+        const undecided = await tested();
+        assert(undecided.report?.status === 'passed' && undecided.report.total === 2, `incomplete: 'fail' must fail what axe cannot decide: ${undecided.error?.message ?? JSON.stringify(undecided.report)}`);
         // The starters' own specs pass: no violation in the interface of either.
         await execute(['install', 'react@19.3.1', 'react-dom@19.3.1'], context);
         await specsOf(['ui/accessibility.spec.mjs']);
