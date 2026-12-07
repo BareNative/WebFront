@@ -663,7 +663,11 @@ struct Session : FailureState {
         std::error_code error;
         if (directory.empty()) {
             const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
-            directory             = (error ? std::filesystem::path{} : executable.parent_path()) / "webfront-web-extensions";
+            if (error) {  // never the current directory: a module found there would run with the application's rights
+                log::warn("WebKitGTK: no shared images, the executable's directory is unknown; the page uses the bridge");
+                return;
+            }
+            directory = executable.parent_path() / "webfront-web-extensions";
         }
         directory = std::filesystem::absolute(directory, error);
         if (error || !std::filesystem::is_regular_file(directory / sharedImagesModule, error)) {
