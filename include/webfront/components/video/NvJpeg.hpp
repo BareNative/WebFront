@@ -117,16 +117,18 @@ private:
 class Compressor final : public JpegEncoder {
 public:
     explicit Compressor(int quality) : api(Library::instance()) {
+        if (quality < 1 || quality > 100)
+            throw std::invalid_argument("nvJPEG: the quality is from 1 to 100");
         int devices = 0;
         if (api.deviceCount(&devices) != cudaSuccess || devices == 0 || api.getDevice(&device) != cudaSuccess)
             throw Unavailable("nvJPEG: no usable NVIDIA GPU");
         try {
             if (const auto status = api.create(&handle); status != NVJPEG_STATUS_SUCCESS)
                 throw Unavailable("nvJPEG: cannot start, status " + std::to_string(status));
-            check(api.createState(handle, &state, nullptr), "nvjpegEncoderStateCreate");
-            check(api.createParameters(handle, &parameters, nullptr), "nvjpegEncoderParamsCreate");
-            check(api.setQuality(parameters, quality, nullptr), "nvjpegEncoderParamsSetQuality");
-            check(api.setSampling(parameters, NVJPEG_CSS_420, nullptr), "nvjpegEncoderParamsSetSamplingFactors");
+            started(api.createState(handle, &state, nullptr), "nvjpegEncoderStateCreate");
+            started(api.createParameters(handle, &parameters, nullptr), "nvjpegEncoderParamsCreate");
+            started(api.setQuality(parameters, quality, nullptr), "nvjpegEncoderParamsSetQuality");
+            started(api.setSampling(parameters, NVJPEG_CSS_420, nullptr), "nvjpegEncoderParamsSetSamplingFactors");
         } catch (...) {
             close();
             throw;
@@ -184,6 +186,12 @@ private:
             throw std::runtime_error(std::string("nvJPEG: ") + call + " failed with status " + std::to_string(status));
     }
 
+    /// A machine on which an encoder cannot be set up cannot encode that way.
+    static void started(nvjpegStatus_t status, const char* call) {
+        if (status != NVJPEG_STATUS_SUCCESS)
+            throw Unavailable(std::string("nvJPEG: ") + call + " failed with status " + std::to_string(status));
+    }
+
     void wait() const {
         if (api.synchronize(nullptr) != cudaSuccess)
             throw std::runtime_error("nvJPEG: the GPU failed to compress the image");
@@ -202,7 +210,10 @@ private:
     }
 
     void close() noexcept {
-        api.setDevice(device);  // destruction cannot report: what follows belongs to that GPU
+        // Destruction cannot report: what follows belongs to the GPU of the encoder, and the thread gets its own back.
+        int previous = device;
+        api.getDevice(&previous);
+        api.setDevice(device);
         if (memory)
             api.release(memory);
         if (parameters)
@@ -211,12 +222,15 @@ private:
             api.destroyState(state);
         if (handle)
             api.destroy(handle);
+        if (previous != device)
+            api.setDevice(previous);
     }
 };
 
 }  // namespace nvjpeg
 
-/// A JPEG encoder on the current NVIDIA GPU of the calling thread, quality 1 to 100. Throws Unavailable when the machine cannot.
+/// A JPEG encoder on the current NVIDIA GPU of the calling thread, quality 1 to 100. Throws Unavailable when the machine
+/// cannot, and encode() std::runtime_error when an encoder that was set up fails.
 inline std::unique_ptr<JpegEncoder> makeNvJpegEncoder(int quality = 85) {
     return std::make_unique<nvjpeg::Compressor>(quality);
 }

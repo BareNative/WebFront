@@ -222,14 +222,14 @@ public:
         frame.packed.clear();
         if (!frame.settings.glass)
             pack(frame.pixels, frame.packed);
-        frame.packMs    = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        frame.transport = frame.packed.empty() ? "pixels" : "runs";
-        frame.encodeMs  = 0;
+        frame.packMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         for (const auto& [consumer, deliver] : consumers) {
             {
                 const std::scoped_lock lock{mutex};
-                inFlight.erase(consumer);  // delivery may immediately request the consumer's next image
+                inFlight.erase(consumer);                                // delivery may immediately request the consumer's next image
             }
+            frame.transport = frame.packed.empty() ? "pixels" : "runs";  // unless this delivery says otherwise
+            frame.encodeMs  = 0;
             deliver(frame);
         }
         return true;

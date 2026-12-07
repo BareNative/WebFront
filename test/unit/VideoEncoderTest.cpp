@@ -266,7 +266,8 @@ void keyframesAreCompleted() {
 #endif
 
 #if defined(WEBFRONT_VIDEO_NVENC) && !defined(_WIN32)
-/// A driver library may be there and not load, for a library it needs itself (Jetson): the reason must say which.
+/// A library that does not load is reported in the loader's words, which name what it could not open: on a Jetson, a
+/// library that the driver's one needs.
 void loadingSaysWhy() {
     std::string reason;
     try {
@@ -274,7 +275,7 @@ void loadingSaysWhy() {
     } catch (const video::Unavailable& error) {
         reason = error.what();
     }
-    check(reason.starts_with("NVENC: cannot load libwebfront-absent.so.1: ") && reason.find("No such file") != std::string::npos,
+    check(reason.starts_with("NVENC: cannot load libwebfront-absent.so.1: libwebfront-absent.so.1: "),
           "a library that does not load is unavailable, with the loader's reason: " + reason);
 }
 #endif

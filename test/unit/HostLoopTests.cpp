@@ -541,6 +541,12 @@ const Scenario hostLoopTransport{"Host loop: an image says how it left", [] {
                                               host.request(1, take);
                                               host.iterate(0);
                                               requireEqual(seen, std::vector<std::string>{"runs", "JPEG", "pixels"});
+                                              // Two browsers share an image: what one received says nothing of the other.
+                                              seen.clear();
+                                              host.request(1, encode);
+                                              host.request(2, take);
+                                              host.iterate(0);
+                                              requireEqual(seen, std::vector<std::string>{"JPEG", "pixels"});
                                           });
                                  }};
 

@@ -286,7 +286,9 @@ Same board, L4T R39.2.2, Ubuntu 24.04.5, power mode `MAXN_SUPER` (not the 25 W o
 them one to one); CUDA 13.2.86, GCC 13.3.0, Release (`-O3`), six CPU threads. Scene 960 x 720 with four rays per pixel,
 800 x 600 CSS pixels of content at a device scale factor of 2 on the real X11 desktop. WebKitGTK 2.52.6 window in
 development mode (sandbox disabled); Brave 158.1.100.62 with a temporary profile, opened by `--browser`. Each
-configuration warms up for 15 s and is observed for 20 s: medians of the `--stats` lines.
+configuration warms up for 15 s and is observed for 20 s: medians of the `--stats` lines. `--stats` writes at most one
+line a second and counts whole images; an image of the CPU glass ball takes more than a second and gives a line of its
+own, so its rate is the 17 or 18 lines of the 20 s, about 0.85 images/s.
 
 **The computation alone** (`--benchmark`), 960 x 720 with 4 rays: opaque 44.0 ms on the CPU and 2.2 ms with CUDA (0.7 ms
 of copy), glass 1119 ms and 33.6 ms (0.7 ms).
