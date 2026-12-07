@@ -19,6 +19,7 @@
 #endif
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <string>
 #include <thread>
 
@@ -126,28 +127,18 @@ inline bool holds(std::span<const std::uint8_t> bytes, int type) {
 class Session final : public Encoder {
 public:
     Session(int imageWidth, int imageHeight) : width(detail::evenSize(imageWidth)), height(detail::evenSize(imageHeight)), platform(Platform::instance()) {
-        MFT_REGISTER_TYPE_INFO produced{MFMediaType_Video, MFVideoFormat_H264};
-        IMFActivate**          found = nullptr;
-        UINT32                 count = 0;
-        check(platform.enumerate(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, nullptr, &produced, &found, &count),
-              "MFTEnumEx");
-        // The first encoder that takes these images; one made for a GPU that is not there refuses.
-        std::string reasons = "Media Foundation: no hardware H.264 encoder";
-        for (UINT32 index = 0; index < count; ++index) {
-            if (!transform) {
-                try {
-                    check(found[index]->ActivateObject(IID_PPV_ARGS(&transform)), "ActivateObject");
-                    configure();
-                } catch (const std::runtime_error& error) {
-                    reasons += std::string("; ") + error.what();
-                    close();
-                }
+        // The transform is activated on a thread of the multithreaded apartment, which lasts as long as the process: the
+        // caller may be an interface thread, whose own apartment ends with it.
+        std::exception_ptr failure;
+        std::thread([this, &failure] {
+            try {
+                activate();
+            } catch (...) {
+                failure = std::current_exception();
             }
-            found[index]->Release();
-        }
-        CoTaskMemFree(found);
-        if (!transform)
-            throw Unavailable(reasons);
+        }).join();
+        if (failure)
+            std::rethrow_exception(failure);
     }
 
     ~Session() override {
@@ -188,6 +179,31 @@ private:
     int                            ready        = 0;      // packets it announced and were not taken
     LONGLONG                       frames       = 0;
     bool                           started      = false;  // the first packet came
+
+    void activate() {
+        MFT_REGISTER_TYPE_INFO produced{MFMediaType_Video, MFVideoFormat_H264};
+        IMFActivate**          found = nullptr;
+        UINT32                 count = 0;
+        check(platform.enumerate(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, nullptr, &produced, &found, &count),
+              "MFTEnumEx");
+        // The first encoder that takes these images; one made for a GPU that is not there refuses.
+        std::string reasons = "Media Foundation: no hardware H.264 encoder";
+        for (UINT32 index = 0; index < count; ++index) {
+            if (!transform) {
+                try {
+                    check(found[index]->ActivateObject(IID_PPV_ARGS(&transform)), "ActivateObject");
+                    configure();
+                } catch (const std::runtime_error& error) {
+                    reasons += std::string("; ") + error.what();
+                    close();
+                }
+            }
+            found[index]->Release();
+        }
+        CoTaskMemFree(found);
+        if (!transform)
+            throw Unavailable(reasons);
+    }
 
     void configure() {
         ComPtr<IMFAttributes> attributes;
