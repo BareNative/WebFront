@@ -13,12 +13,18 @@
 #include <webfront/components/video/HardwareEncoder.hpp>
 // clang-format on
 
+#ifdef _MSC_VER
+    #include <objbase.h>
+#endif
+
 #include <algorithm>
+#include <exception>
 #include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -83,9 +89,35 @@ void encodes(const video::Backend& backend, int width, int height) {
     check(refused, size + "an image of another size is refused");
 }
 
+#ifdef _MSC_VER
+/// A Windows interface thread is a single-threaded apartment: an encoder made there is used, and destroyed, elsewhere.
+void leavesItsThread(const video::Backend& backend) {
+    std::unique_ptr<video::Encoder> encoder;
+    std::exception_ptr              failure;
+    std::thread([&] {
+        const auto initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        try {
+            encoder = backend.make(640, 480);
+            static_cast<void>(encoder->encode(image(640, 480, 0)));
+        } catch (...) {
+            failure = std::current_exception();
+        }
+        if (SUCCEEDED(initialized))
+            CoUninitialize();
+    }).join();
+    if (failure)
+        std::rethrow_exception(failure);
+    const auto packet = encoder->encode(image(640, 480, 8));
+    check(!packet.keyframe && !packet.bytes.empty(), std::string(backend.name) + ": the stream goes on after the apartment that made it ended");
+}
+#endif
+
 void checkBackend(const video::Backend& backend) {
     encodes(backend, 960, 720);
     encodes(backend, 1920, 1080);
+#ifdef _MSC_VER
+    leavesItsThread(backend);
+#endif
     // Two viewers have two independent streams.
     const auto first  = backend.make(640, 480);
     const auto second = backend.make(640, 480);
@@ -170,6 +202,13 @@ int main(int argc, char** argv) {
         std::cerr << error.what() << '\n';
     }
     check(refused, "an odd size is refused, with or without a GPU");
+    refused = false;
+    try {
+        static_cast<void>(video::makeHardwareEncoder(32768, 32768));
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    check(refused, "a size beyond what H.264 holds is refused");
     streamsFollowConnections();
 
     std::size_t usable = 0;

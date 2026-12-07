@@ -53,10 +53,11 @@ public:
 using EncoderFactory = std::function<std::unique_ptr<Encoder>(int width, int height)>;
 
 namespace detail {
-/// H.264 here is 4:2:0: both sides are positive and even.
+/// H.264 here is 4:2:0: both sides are positive and even. The bound is beyond any H.264 level, and keeps the byte counts
+/// of an image within an int.
 inline int evenSize(int size) {
-    if (size <= 0 || size % 2 != 0)
-        throw std::invalid_argument("video encoder: the image width and height must be positive and even");
+    if (size <= 0 || size > 16384 || size % 2 != 0)
+        throw std::invalid_argument("video encoder: the image width and height must be even, from 2 to 16384");
     return size;
 }
 }  // namespace detail

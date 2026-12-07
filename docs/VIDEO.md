@@ -16,7 +16,7 @@ auto packet  = encoder->encode(rgba);                              // width * he
   Windows that keeps images back shows them that many images late).
 - `Unavailable` says that this machine cannot encode that way (no driver, no encoder, no session left). An application
   keeps another way to show its images.
-- Both sides of an image are even. Use one encoder from one thread at a time.
+- Both sides of an image are even, at most 16384. Use one encoder from one thread at a time.
 
 ## Showing it in the page
 
