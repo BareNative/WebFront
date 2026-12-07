@@ -235,6 +235,8 @@ void install(App& app, Host& host, webfront::video::EncoderFactory encoders = &w
     const auto videos = std::make_shared<webfront::video::BrowserVideo<App>>(app, std::move(encoders));
     app.cppFunction("host.nextFrame", [&host, videos](BrowserUI ui, double framesPerSecond, double drawMs, double bridgeMs, bool decodesVideo) {
         const auto send = [ui, videos, decodesVideo](const Frame& frame) {
+            if (!decodesVideo)
+                videos->release(ui);  // the page gave up on video: free its encoder
             const auto& [engine, paused, glass, quality] = frame.settings;
             if (decodesVideo) {
                 const auto                          start = std::chrono::steady_clock::now();

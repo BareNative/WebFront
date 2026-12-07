@@ -20,7 +20,8 @@ auto packet  = encoder->encode(rgba);                              // width * he
 ## Showing it in the page
 
 `BrowserVideo.hpp` keeps one stream per browser and holds the page script that decodes and draws it with WebCodecs.
-The application keeps its own way to send pixels, used whenever video is not possible:
+The application keeps its own way to send pixels, used whenever video is not possible. A stream, and its encoder, ends
+when its browser leaves; call `videos.release(ui)` for one that now wants pixels:
 
 ```cpp
 webfront::video::BrowserVideo videos{app};               // the machine's hardware encoder

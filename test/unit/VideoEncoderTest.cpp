@@ -14,6 +14,7 @@
 // clang-format on
 
 #include <algorithm>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -102,8 +103,17 @@ struct Connections {
         }
         friend bool operator==(const UI&, const UI&) = default;
     };
-    std::vector<UI> open;
-    void            forEachUI(const auto& visit) const {
+    std::vector<UI>         open;
+    std::function<void(UI)> closing;
+    int                     subscribeUIClosed(std::function<void(UI)> handler) {
+        closing = std::move(handler);
+        return 0;
+    }
+    void close(UI ui) {
+        std::erase(open, ui);
+        closing(ui);
+    }
+    void forEachUI(const auto& visit) const {
         for (const auto& ui : open)
             visit(ui);
     }
@@ -137,7 +147,12 @@ void streamsFollowConnections() {
     app.open = {
         {2, 3}
     };
-    check(next({2, 3}) && videos.size() == 1, "the stream of a browser that left is dropped");
+    check(next({2, 3}), "another browser has its own stream");
+    app.close({1, 2});
+    check(videos.size() == 1, "the stream of a browser that leaves ends at once");
+    check(!videos.encode({1, 2}, pixels, 4, 4) && videos.size() == 1, "a browser that left gets no stream");
+    videos.release({2, 3});
+    check(videos.size() == 0 && next({2, 3}), "a released stream starts again with a keyframe");
 }
 
 }  // namespace

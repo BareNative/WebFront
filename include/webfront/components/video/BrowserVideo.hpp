@@ -15,7 +15,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
-#include <set>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -88,42 +88,52 @@ inline constexpr std::string_view pageScript = R"js(
 
 /// A packet and what encoded it.
 struct Encoded {
-    Packet           packet;
-    std::string_view encoder;
+    Packet      packet;
+    std::string encoder;
 };
 
 /** @brief The video streams of the browsers of an application: one encoder each, made at its first image and remade when
- * the size of its images changes. Streams of browsers that left are dropped when another one appears. */
+ * the size of its images changes. A stream ends, and frees its encoder, when its browser leaves or with release(). */
 template <typename App>
 class BrowserVideo {
 public:
     using UI = typename App::UI;
 
     /// `app` must outlive every call to encode(). Without an argument, the hardware encoder of the machine.
-    explicit BrowserVideo(App& app, EncoderFactory factory = &makeHardwareEncoder) : application(app), encoders(std::move(factory)) { }
+    explicit BrowserVideo(App& app, EncoderFactory factory = &makeHardwareEncoder)
+        : application(app),
+          encoders(std::move(factory)),
+          state(std::make_shared<State>()),
+          closed(app.subscribeUIClosed([weak = std::weak_ptr<State>{state}](UI ui) {
+              if (const auto streams = weak.lock())
+                  streams->forget(ui);
+          })) { }
 
     /** @brief The next packet of the stream of `ui`, from width * height pixels of 4 bytes, R, G, B, A; or nothing, and
-     * the application sends the pixels: no encoder here, a size no encoder takes, or an encoder that failed. */
+     * the application sends the pixels: no encoder here, a size no encoder takes, an encoder that failed, or a browser
+     * that left. */
     [[nodiscard]] std::optional<Encoded> encode(const UI& ui, std::span<const std::uint8_t> rgba, int width, int height) {
-        const std::scoped_lock lock{mutex};
+        const std::scoped_lock lock{state->mutex};
         if (!encoders || width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0)
             return std::nullopt;
         const auto id    = ui.id();
-        auto       found = streams.find(id);
-        if (found == streams.end()) {
-            forgetClosed();
-            found = streams.emplace(id, Stream{}).first;
+        auto       found = state->streams.find(id);
+        // An identifier is used again long after its browser left: the value tells the connections apart.
+        if (found == state->streams.end() || found->second.owner != ui) {
+            // A browser that left gets no stream: nothing would end it.
+            if (!isOpen(ui))
+                return std::nullopt;
+            found = state->streams.insert_or_assign(id, Stream{ui, nullptr, width, height, false}).first;
         }
         auto& stream = found->second;
-        // An identifier is used again long after its browser left: the value tells the connections apart.
-        if (stream.owner != ui || stream.width != width || stream.height != height)
+        if (stream.width != width || stream.height != height)
             stream = Stream{ui, nullptr, width, height, false};
         if (stream.failed)
             return std::nullopt;
         try {
             if (!stream.encoder)
                 stream.encoder = encoders(width, height);
-            return Encoded{stream.encoder->encode(rgba), stream.encoder->name()};
+            return Encoded{stream.encoder->encode(rgba), std::string{stream.encoder->name()}};
         } catch (const std::exception& error) {
             log::warn("Video encoding stopped for a browser, which receives pixels: {}", error.what());
             stream.encoder.reset();
@@ -132,10 +142,15 @@ public:
         }
     }
 
+    /// Ends the stream of `ui`, for a browser that now wants pixels: its next packet starts a new one.
+    void release(const UI& ui) {
+        state->forget(ui);
+    }
+
     /// How many browsers have a stream.
     [[nodiscard]] std::size_t size() const {
-        const std::scoped_lock lock{mutex};
-        return streams.size();
+        const std::scoped_lock lock{state->mutex};
+        return state->streams.size();
     }
 
 private:
@@ -147,19 +162,32 @@ private:
         bool                     failed = false;
     };
 
-    App&                                                       application;
-    EncoderFactory                                             encoders;
-    mutable std::mutex                                         mutex;
-    std::map<decltype(std::declval<const UI&>().id()), Stream> streams;
+    // Shared with the closing handler, which may run while this object is destroyed.
+    struct State {
+        std::mutex                                                 mutex;
+        std::map<decltype(std::declval<const UI&>().id()), Stream> streams;
 
-    void forgetClosed() {
-        std::set<decltype(std::declval<const UI&>().id())> open;
-        application.forEachUI([&open](UI other) {
-            open.insert(other.id());
+        void forget(const UI& ui) {
+            const std::scoped_lock lock{mutex};
+            const auto             found = streams.find(ui.id());
+            if (found != streams.end() && found->second.owner == ui)
+                streams.erase(found);
+        }
+    };
+
+    using Subscription = decltype(std::declval<App&>().subscribeUIClosed(std::function<void(UI)>{}));
+
+    App&                   application;
+    EncoderFactory         encoders;
+    std::shared_ptr<State> state;
+    Subscription           closed;
+
+    bool isOpen(const UI& ui) {
+        bool open = false;
+        application.forEachUI([&](const UI& other) {
+            open = open || other == ui;
         });
-        std::erase_if(streams, [&open](const auto& stream) {
-            return !open.contains(stream.first);
-        });
+        return open;
     }
 };
 
