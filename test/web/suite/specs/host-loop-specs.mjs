@@ -85,7 +85,7 @@ describe('Host-loop example', () => {
             expect(status.textContent).toContain('Stop requested');
             await until(() => call('hostLoopTest.ended'), 'the end of the host loop');
             const received = frames.length;
-            await call('host.nextFrame', 0, 0, 0);
+            await call('host.nextFrame', 0, 0, 0, false);
             await new Promise(resolve => setTimeout(resolve, 300));
             expect(frames.length).toBe(received);
         } finally {

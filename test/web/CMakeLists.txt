@@ -192,6 +192,32 @@ if(_browser_tests_available)
     endif()
 endif()
 
+# The Boing Ball page with a video encoder (docs/VIDEO.md): a recorded H.264 stream, a damaged one, and the encoder of the
+# machine. WebView2 and WKWebView must draw H.264; the other engines may fall back to pixels.
+if(_browser_tests_available)
+    webfront_add_test_program(host_loop_video HostLoopVideoTest.cpp WITH_WEBTEST)
+    target_link_libraries(host_loop_video PRIVATE WebFront_boing)
+    webfront_link_video(host_loop_video)
+    webfront_optional_window_test_runner(_host_loop_video_runner _host_loop_video_windows)
+    if(_host_loop_video_windows)
+        set(_expected any)
+        if(WEBFRONT_WEBTEST_FRONTEND MATCHES "^(WebView2|WKWebView)$")
+            set(_expected h264)
+        endif()
+        set(_recording "${PROJECT_SOURCE_DIR}/test/fixtures/video/red-corner.h264")
+        set(_replay replay "${_recording}" ${_expected})
+        set(_broken broken "${_recording}")
+        set(_hardware hardware ${_expected})
+        foreach(_mode replay broken hardware)
+            add_test(NAME HostLoopVideo-${_mode}
+                COMMAND ${_host_loop_video_runner} $<TARGET_FILE:host_loop_video> ${_${_mode}})
+            webfront_set_browser_test_properties(HostLoopVideo-${_mode} "${CMAKE_CURRENT_SOURCE_DIR}" 90)
+            webfront_use_own_profile(HostLoopVideo-${_mode} host-loop-video)
+        endforeach()
+        set_tests_properties(HostLoopVideo-hardware PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+endif()
+
 # A copy of the sources that the scripts of the repository run on (#315); the registry and the environment are built in it.
 set(_self_project "${CMAKE_CURRENT_BINARY_DIR}/self-build-project")
 set(_registry "${_self_project}/build-registry")

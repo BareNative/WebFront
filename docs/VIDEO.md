@@ -17,6 +17,33 @@ auto packet  = encoder->encode(rgba);                              // width * he
   keeps another way to show its images.
 - Both sides of an image are even. Use one encoder from one thread at a time.
 
+## Showing it in the page
+
+`BrowserVideo.hpp` keeps one stream per browser and holds the page script that decodes and draws it with WebCodecs.
+The application keeps its own way to send pixels, used whenever video is not possible:
+
+```cpp
+webfront::video::BrowserVideo videos{app};               // the machine's hardware encoder
+// the page, before its own script:
+ui.addScript(webfront::video::pageScript);
+// for each image of a browser that said it decodes video:
+if (const auto video = videos.encode(ui, rgba, width, height))
+    ui.jsFunction("show")(std::span<const std::uint8_t>{video->packet.bytes}, video->packet.keyframe);
+else
+    ui.jsFunction("showPixels")(pixels);
+```
+
+```js
+const painter = webFrontVideo.painter(canvas);
+const decodesVideo = await painter.accepts();             // tell the host with each request
+const drawn = await painter.draw(packet, keyframe);       // false: ask again, accepts() is now false
+```
+
+Ask for the next image only once the previous one is drawn: a packet that was encoded cannot be skipped. `VideoDecoder`
+needs a secure context, so a browser on another machine over plain HTTP receives pixels. WebView2 and WKWebView decode
+the stream; the CEF build has no H.264 decoder, and under WebKitGTK it depends on the machine: both fall back.
+The [Boing Ball example](HOST_LOOP_EXAMPLE.md) works this way.
+
 ## Building
 
 ```cmake

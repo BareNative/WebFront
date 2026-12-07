@@ -306,7 +306,7 @@ private:
     jthread hostLoopThread;
 
     void registerHostLoop(TestWF& app) {
-        boing::install(app, hostLoop);
+        boing::install(app, hostLoop, {});  // pixels whatever the machine: HostLoopVideoTest.cpp covers the video path
         app.cppFunction("hostLoopTest.mount", [](TestWF::UI ui) {
             ui.addScript(boing::page);
         });

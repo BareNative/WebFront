@@ -6,7 +6,8 @@
 loop ray-traces a red and white checkered ball that bounces and rolls above a gridded floor, with a moving light, a
 sharp shadow and a reflection on the floor. On request the ball turns into tinted glass that reflects and refracts, and
 sends a coloured beam through each of its red squares: the beams show in a haze and light the floor. Every pixel is
-computed in C++, on the CPU or with CUDA; the page only draws a typed array of pixels on a canvas. No WebGL, no
+computed in C++, on the CPU or with CUDA; the page only draws on a canvas what the host sends: H.264 from the video
+encoder of the machine ([VIDEO](VIDEO.md)) when it has one and the page decodes it, a typed array of pixels otherwise. No WebGL, no
 JavaScript renderer: the page is a string in the executable and loads no local file or remote resource. WebFront
 serves it over loopback HTTP and carries calls over WebSocket.
 
@@ -36,6 +37,7 @@ build/examples/WebFrontHostLoop
 | `--glass` | Start with the glass ball and its beams. |
 | `--browser` | Open the system browser even when the native window is built. |
 | `--stats` | Print the timings of an image every second. |
+| `--no-video` | Send pixels even when the machine has a video encoder. |
 | `--capture-frames <1-600>` | With `--capture`, save numbered PNGs (`file-0000.png`, …) with a fixed 25 fps simulation clock. Each step waits for drawing and capture before advancing; rendering or PNG overhead never skips scene time. Default: one PNG at the exact `--capture` path. Failed frames return nonzero; earlier files remain. |
 | `--capture-demo` | With `--capture`, capture one continuous sequence, switch to glass after two thirds through the UI's settings handler, hide the statistics panel and use a 640 × 480 CSS-pixel window. Default: 300 frames (12 seconds at 25 fps); an explicit count must be a multiple of three. Combine with `--quality 0` for a 320 × 240 scene. |
 | `--capture <file.png>` | Write a PNG of what the native window shows after six seconds (`frontend::capturePng`), then stop the host. Requires a native frontend; incompatible with `--browser` and `--benchmark`. An unsuccessful capture or write, or closing before capture, returns a nonzero status. |
@@ -125,7 +127,13 @@ sent from its own thread with `ui.jsFunction`. Nothing is queued: a slow page ma
 hidden page none, and a disconnected browser's image is dropped. When the loop ends it drops the pending requests, so
 nothing still refers to a browser when the application is destroyed.
 
-**The opaque image travels as runs, the glass one as pixels.** Carrying the pixels is what costs most once CUDA
+**Video where it can, with nothing to choose.** Where the build has a video encoder that the machine runs
+([VIDEO](VIDEO.md)) and the page decodes H.264 (`VideoDecoder`: WebView2, WKWebView, Chrome, Edge), the images travel as
+video, encoded on the host loop's thread; the panel names the encoder and the size of the packet. A page that cannot
+decode, or whose decoder fails, says so in its next request and receives pixels. CUDA, the renderer, and NVENC, the
+encoder, are independent. The measurements below were taken before this, with pixels.
+
+**Without video, the opaque image travels as runs, the glass one as pixels.** Carrying the pixels is what costs most once CUDA
 computes them (see the measurements). The opaque ball stands before flat colours, so the host packs its image by run
 length: each run of equal pixels becomes its length and the pixel, and the page expands them. The beams of the glass
 ball leave hardly two neighbours alike: its runs would take more room than its pixels (144 % at 640 x 480 with 4 rays),
@@ -137,8 +145,9 @@ so that image is sent as it is. The choice follows the ball; it is not a setting
 | --- | --- | --- |
 | `host.info()` → `[device, threads]` | page → C++ | The CUDA device (`""` when there is none) and the number of CPU threads. |
 | `host.settings(engine, paused, glass, quality)` → `revision` | page → C++ | `engine` 0 (CPU) or 1 (CUDA), `quality` 0 to 3. Rejects what the host cannot honour. Images computed with these settings carry at least this revision. |
-| `host.nextFrame(framesPerSecond, drawMs, bridgeMs)` | page → C++ | The calling browser has shown its image, measured this, and wants the next one. |
+| `host.nextFrame(framesPerSecond, drawMs, bridgeMs, decodesVideo)` | page → C++ | The calling browser has shown its image, measured this, says whether it decodes H.264, and wants the next one. |
 | `host.stop()` | page → C++ | Ends the host's loop. |
+| `hostLoop.onVideo(packet, [sequence, width, height, raysPerPixel, revision, keyframe, encoder], [engine, paused, glass, quality], [computeMs, copyMs, encodeMs])` | C++ → page | Instead of `onFrame`: one H.264 packet (Annex B) of this browser's stream. |
 | `hostLoop.onFrame(data, [sequence, width, height, raysPerPixel, revision, packed], [engine, paused, glass, quality], [computeMs, copyMs, packMs])` | C++ → page | `data` is a `Uint32Array`: the `width * height` pixels, whose bytes are R, G, B, A (the page wraps the buffer in an `ImageData`), or, when `packed`, their runs (a length, then the pixel). |
 
 Every image carries the settings it was computed with, so several browsers show the same state and a refused choice
@@ -152,6 +161,7 @@ returns to the real one. The page lets an image set its controls only if its rev
 | compute | the host | The whole computation of the image. For CUDA it ends when the device has finished (`cudaDeviceSynchronize`), not when the kernel is launched. |
 | copy | the host | Bringing the pixels back from device memory. Zero on the CPU, which computes in place. |
 | pack | the host | The run-length encoding of the opaque image. Zero for the glass one. |
+| encode | the host | In place of pack when the image travels as video: the video encoder. |
 | bridge | the page | The time between its request and the image, less compute, copy and pack: the request, the wait for the loop, the encoding, the WebSocket, and the decoding of the typed array in JavaScript. |
 | draw | the page | Expanding the runs, if any, and `putImageData` on the canvas. |
 | displayed | the page | The images it really drew in animation frames during the last second: the rate seen, not the rate computed. |
