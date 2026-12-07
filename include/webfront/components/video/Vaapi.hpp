@@ -10,6 +10,7 @@
 #pragma once
 
 #include "Encoder.hpp"
+#include "SequenceParameters.hpp"
 
 #include <algorithm>
 #include <array>
@@ -110,57 +111,6 @@ private:
     }
 };
 
-/// Writes the bits of a parameter set, then the NAL unit that carries them.
-class BitWriter {
-public:
-    void bits(std::uint32_t value, int count) {
-        for (int bit = count - 1; bit >= 0; --bit) {
-            if (used % 8 == 0)
-                bytes.push_back(0);
-            bytes.back() = static_cast<std::uint8_t>(bytes.back() | (((value >> bit) & 1U) << (7 - used % 8)));
-            ++used;
-        }
-    }
-
-    void flag(bool value) {
-        bits(value ? 1U : 0U, 1);
-    }
-
-    /// Exp-Golomb.
-    void unsignedCode(std::uint32_t value) {
-        const auto coded  = value + 1;
-        int        length = 0;
-        while (coded >> length)
-            ++length;
-        bits(0, length - 1);
-        bits(coded, length);
-    }
-
-    void signedCode(int value) {
-        unsignedCode(static_cast<std::uint32_t>(value <= 0 ? -2 * value : 2 * value - 1));
-    }
-
-    /// The NAL unit with its start code: stop bit added, and a 3 wherever the payload would look like a start code.
-    std::vector<std::uint8_t> unit(std::uint8_t header) {
-        flag(true);
-        std::vector<std::uint8_t> result{0, 0, 0, 1, header};
-        int                       zeros = 0;
-        for (const auto byte : bytes) {
-            if (zeros >= 2 && byte <= 3) {
-                result.push_back(3);
-                zeros = 0;
-            }
-            result.push_back(byte);
-            zeros = byte == 0 ? zeros + 1 : 0;
-        }
-        return result;
-    }
-
-private:
-    std::vector<std::uint8_t> bytes;
-    int                       used = 0;
-};
-
 /// What the two parameter sets of a stream say.
 struct Stream {
     int width   = 0;
@@ -203,7 +153,7 @@ inline int levelFor(int width, int height) {
 }
 
 inline std::vector<std::uint8_t> sequenceParameters(const Stream& stream) {
-    BitWriter set;
+    detail::BitWriter set;
     set.bits(static_cast<std::uint32_t>(stream.profile), 8);
     set.bits(stream.profile == 66 ? 0xc0U : 0x40U, 8);  // constraint flags
     set.bits(static_cast<std::uint32_t>(stream.level), 8);
@@ -253,7 +203,7 @@ inline std::vector<std::uint8_t> sequenceParameters(const Stream& stream) {
 }
 
 inline std::vector<std::uint8_t> pictureParameters(const Stream& stream) {
-    BitWriter set;
+    detail::BitWriter set;
     set.unsignedCode(0);  // pic_parameter_set_id
     set.unsignedCode(0);  // seq_parameter_set_id
     set.flag(false);      // entropy_coding_mode: CAVLC
