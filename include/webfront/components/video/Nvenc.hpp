@@ -2,14 +2,14 @@
 // Author: Ambroise Leclerc
 // Created: 2026-12-07
 //
-// WebFront — examples
+// WebFront — components/video
 // Role: H.264 on the video encoder of an NVIDIA GPU (NVENC), with the libraries of the driver loaded at run time.
 // Thread: worker-safe | Alloc: unrestricted
-// LLM: example; needs ffnvcodec headers to compile and an NVIDIA driver to run, no NVIDIA SDK (cmake/ImageStreamNvenc.cmake)
+// LLM: needs ffnvcodec headers to compile and an NVIDIA driver to run, no NVIDIA SDK (cmake/WebFrontVideo.cmake)
 
 #pragma once
 
-#include "VideoEncoder.hpp"
+#include "Encoder.hpp"
 
 #ifdef _WIN32
     #ifndef WIN32_LEAN_AND_MEAN
@@ -31,15 +31,7 @@
 #include <ffnvcodec/dynlink_cuda.h>
 #include <ffnvcodec/nvEncodeAPI.h>
 
-namespace imagestream {
-
-/// This machine cannot encode: no NVIDIA library, a driver too old, no GPU with a video encoder, or no session left. Any
-/// other failure of the encoder is a std::runtime_error.
-class NvencUnavailable : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
-};
-
+namespace webfront::video {
 namespace nvenc {
 
 /// A library of the NVIDIA driver, kept loaded for the life of the process. On Windows only System32 is searched.
@@ -52,7 +44,7 @@ inline void* function(const char* library, const char* name) {
     void* found  = module ? dlsym(module, name) : nullptr;
 #endif
     if (!module)
-        throw NvencUnavailable(std::string("NVENC: no ") + library + " (is an NVIDIA driver installed?)");
+        throw Unavailable(std::string("NVENC: no ") + library + " (is an NVIDIA driver installed?)");
     if (!found)
         throw std::runtime_error(std::string("NVENC: no ") + name + " in " + library);
     return found;
@@ -87,7 +79,7 @@ private:
         std::uint32_t supported = 0;
         auto*         version   = load<NVENCSTATUS NVENCAPI(std::uint32_t*)>(encode, "NvEncodeAPIGetMaxSupportedVersion");
         if (version(&supported) != NV_ENC_SUCCESS || supported < ((NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION))
-            throw NvencUnavailable("NVENC: the NVIDIA driver is older than this build's NVENC interface, update it");
+            throw Unavailable("NVENC: the NVIDIA driver is older than this build's NVENC interface, update it");
         api.version  = NV_ENCODE_API_FUNCTION_LIST_VER;
         auto* create = load<NVENCSTATUS NVENCAPI(NV_ENCODE_API_FUNCTION_LIST*)>(encode, "NvEncodeAPICreateInstance");
         if (create(&api) != NV_ENC_SUCCESS)
@@ -99,7 +91,7 @@ private:
         auto*    pop        = load<tcuCtxPopCurrent_v2>(cuda, "cuCtxPopCurrent_v2");
         CUdevice first      = 0;
         if (init(0) != CUDA_SUCCESS || device(&first, 0) != CUDA_SUCCESS)
-            throw NvencUnavailable("NVENC: no usable NVIDIA GPU");
+            throw Unavailable("NVENC: no usable NVIDIA GPU");
         if (newContext(&context, 0, first) != CUDA_SUCCESS)
             throw std::runtime_error("NVENC: cuCtxCreate_v2 failed");
         CUcontext popped = nullptr;
@@ -109,9 +101,10 @@ private:
 
 /// Low latency H.264: no B frames, one keyframe at the start, constant quantization, a decoder that need not wait for a
 /// later picture to give one out.
-class Encoder final : public VideoEncoder {
+class Session final : public Encoder {
 public:
-    Encoder(int imageWidth, int imageHeight) : width(evenSize(imageWidth)), height(evenSize(imageHeight)), driver(Driver::instance()) {
+    Session(int imageWidth, int imageHeight)
+        : width(webfront::video::detail::evenSize(imageWidth)), height(webfront::video::detail::evenSize(imageHeight)), driver(Driver::instance()) {
         try {
             open();
         } catch (...) {
@@ -120,11 +113,15 @@ public:
         }
     }
 
-    ~Encoder() override {
+    ~Session() override {
         close();
     }
 
-    VideoPacket encode(std::span<const std::uint8_t> rgba) override {
+    std::string_view name() const noexcept override {
+        return "NVENC";
+    }
+
+    Packet encode(std::span<const std::uint8_t> rgba) override {
         const auto rowBytes = static_cast<std::size_t>(width) * 4;
         if (rgba.size() != rowBytes * static_cast<std::size_t>(height))
             throw std::invalid_argument("NVENC: the image does not have the size of the encoder");
@@ -159,7 +156,7 @@ public:
         stream.outputBitstream = output;
         check(driver.api.nvEncLockBitstream(session, &stream), "nvEncLockBitstream");
         const auto* bytes = static_cast<const std::uint8_t*>(stream.bitstreamBufferPtr);
-        VideoPacket packet{
+        Packet      packet{
             {bytes, bytes + stream.bitstreamSizeInBytes},
             stream.pictureType == NV_ENC_PIC_TYPE_IDR
         };
@@ -176,11 +173,6 @@ private:
     NV_ENC_OUTPUT_PTR output  = nullptr;
     std::uint32_t     frames  = 0;
 
-    static int evenSize(int size) {
-        if (size <= 0 || size % 2 != 0)
-            throw std::invalid_argument("NVENC: the image width and height must be positive and even");
-        return size;
-    }
 
     void check(NVENCSTATUS status, const char* call) const {
         if (status == NV_ENC_SUCCESS)
@@ -202,7 +194,7 @@ private:
         const auto opened = driver.api.nvEncOpenEncodeSessionEx(&opening, &session);
         if (opened == NV_ENC_ERR_NO_ENCODE_DEVICE || opened == NV_ENC_ERR_UNSUPPORTED_DEVICE || opened == NV_ENC_ERR_OUT_OF_MEMORY
             || opened == NV_ENC_ERR_INCOMPATIBLE_CLIENT_KEY)
-            throw NvencUnavailable("NVENC: no encode session on this GPU, status " + std::to_string(opened));
+            throw Unavailable("NVENC: no encode session on this GPU, status " + std::to_string(opened));
         check(opened, "nvEncOpenEncodeSessionEx");
 
         NV_ENC_PRESET_CONFIG preset{};
@@ -271,10 +263,10 @@ private:
 
 }  // namespace nvenc
 
-/// An H.264 encoder on the first NVIDIA GPU. Throws NvencUnavailable when the machine has none, its driver is too old
+/// An H.264 encoder on the first NVIDIA GPU. Throws Unavailable when the machine has none, its driver is too old
 /// or no further session can be opened, and std::runtime_error when the encoder fails.
-inline std::unique_ptr<VideoEncoder> makeNvencEncoder(int width, int height) {
-    return std::make_unique<nvenc::Encoder>(width, height);
+inline std::unique_ptr<Encoder> makeNvencEncoder(int width, int height) {
+    return std::make_unique<nvenc::Session>(width, height);
 }
 
-}  // namespace imagestream
+}  // namespace webfront::video

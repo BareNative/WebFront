@@ -25,29 +25,6 @@ build/examples/WebFrontImageStream --raw    # the typed-array fallback
 The example asks for one image at a time. The benchmark keeps two in flight, so its throughput figures are higher than
 the example's would be; its latencies at 30 images a second are the relevant comparison.
 
-## Hardware encoding with NVENC
-
-`examples/image-stream/NvencEncoder.hpp` encodes the images in H.264 on the video encoder of an NVIDIA GPU: one encoder
-per viewer, no B pictures, one keyframe at the start, constant quantization. It is built only when asked for:
-
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_ENABLE_TESTING=ON -DWEBFRONT_IMAGE_STREAM_NVENC=ON
-cmake --build build --target nvenc_encoder_test --parallel 2
-build/test/unit/nvenc_encoder_test --require   # without --require, a machine without NVENC is skipped
-```
-
-**Prerequisites: an NVIDIA GPU with a video encoder and its driver, nothing else** (551.76 or newer on Windows, 550.54 or
-newer on Linux). Neither the NVIDIA Video Codec SDK nor the CUDA toolkit is installed: the build downloads the MIT
-licensed interface headers of the FFmpeg project (`nv-codec-headers`, pinned by its SHA-256), and the program loads
-`nvEncodeAPI64.dll` and `nvcuda.dll` (Linux: `libnvidia-encode.so.1` and `libcuda.so.1`) from the driver when it runs.
-
-Under **WSL 2**, install the driver on Windows only, never a Linux driver inside WSL: the libraries come from
-`/usr/lib/wsl/lib`. The test above was run this way (Ubuntu 26.10, GCC 15) and on Windows 11 (MSVC), with a GeForce RTX
-4060 Ti and driver 617.42.
-
-A machine without NVENC (no NVIDIA GPU, a GPU without a video encoder such as the Jetson Orin Nano, all the sessions of a
-consumer GPU in use) gets an exception when the encoder is made. macOS has no NVENC: the option fails to configure there.
-
 ## What was measured
 
 > **Pacing of the source.** The source ticks every 1/30 s. When preparing a frame takes longer than the period, the ticks

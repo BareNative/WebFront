@@ -3,11 +3,11 @@
 // Created: 2026-12-07
 //
 // WebFront — tests/unit
-// Role: Encodes images on the NVIDIA GPU of the machine and checks the H.264 packets the image stream example sends.
+// Role: Encodes images with each hardware encoder of the build and checks the H.264 packets it gives.
 // Thread: worker-safe | Alloc: unrestricted
-// LLM: hardware test; exits 77 (skipped) only where NVENC is unavailable, never on another failure; --require forbids the skip
+// LLM: hardware test; exits 77 (skipped) only when every backend is Unavailable; --require [name] forbids the skip
 
-#include "../../examples/image-stream/NvencEncoder.hpp"
+#include <webfront/components/video/HardwareEncoder.hpp>
 
 #include <algorithm>
 #include <iostream>
@@ -17,6 +17,8 @@
 #include <vector>
 
 namespace {
+
+namespace video = webfront::video;
 
 int failures = 0;
 
@@ -54,9 +56,10 @@ std::vector<std::uint8_t> image(int width, int height, int step) {
     return pixels;
 }
 
-void encodes(int width, int height) {
-    const auto encoder = imagestream::makeNvencEncoder(width, height);
-    const auto size    = std::to_string(width) + "x" + std::to_string(height) + ' ';
+void encodes(const video::Backend& backend, int width, int height) {
+    const auto encoder = backend.make(width, height);
+    const auto size    = std::string(backend.name) + ' ' + std::to_string(width) + "x" + std::to_string(height) + ": ";
+    check(encoder->name() == backend.name, size + "the encoder has the name of its backend");
     for (int step = 0; step < 4; ++step) {
         const auto packet = encoder->encode(image(width, height, step * 8));
         const auto types  = nalTypes(packet.bytes);
@@ -75,13 +78,25 @@ void encodes(int width, int height) {
     check(refused, size + "an image of another size is refused");
 }
 
+void checkBackend(const video::Backend& backend) {
+    encodes(backend, 960, 720);
+    encodes(backend, 1920, 1080);
+    // Two viewers have two independent streams.
+    const auto first  = backend.make(640, 480);
+    const auto second = backend.make(640, 480);
+    static_cast<void>(first->encode(image(640, 480, 0)));
+    check(second->encode(image(640, 480, 0)).keyframe, std::string(backend.name) + ": the first packet of a second encoder is a keyframe");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    const bool required = argc == 2 && std::string_view(argv[1]) == "--require";
-    bool       refused  = false;
+    const bool             required = argc >= 2 && std::string_view(argv[1]) == "--require";
+    const std::string_view wanted   = required && argc == 3 ? argv[2] : "";
+
+    bool refused = false;
     try {
-        static_cast<void>(imagestream::makeNvencEncoder(961, 720));
+        static_cast<void>(video::makeHardwareEncoder(961, 720));
     } catch (const std::invalid_argument&) {
         refused = true;
     } catch (const std::exception& error) {
@@ -89,31 +104,36 @@ int main(int argc, char** argv) {
     }
     check(refused, "an odd size is refused, with or without a GPU");
 
+    std::size_t usable = 0;
+    bool        found  = wanted.empty();
+    for (const auto& backend : video::backends()) {
+        try {
+            checkBackend(backend);
+            ++usable;
+            found = found || backend.name == wanted;
+            std::cout << backend.name << " encoded\n";
+        } catch (const video::Unavailable& error) {
+            std::cout << error.what() << '\n';
+        } catch (const std::exception& error) {
+            std::cerr << backend.name << ": " << error.what() << '\n';
+            ++failures;
+        }
+    }
+
     try {
-        static_cast<void>(imagestream::makeNvencEncoder(960, 720));
-    } catch (const imagestream::NvencUnavailable& error) {
-        std::cout << error.what() << '\n';
-        if (failures != 0 || required)
-            return 1;
-        std::cout << "skipped: no NVENC on this machine\n";
+        const auto encoder = video::makeHardwareEncoder(960, 720);
+        check(usable > 0, "an encoder is made only where a backend works");
+    } catch (const video::Unavailable& error) {
+        check(usable == 0, std::string("a working backend is chosen: ") + error.what());
+    } catch (const std::exception& error) {
+        check(false, error.what());
+    }
+
+    if (failures != 0 || (required && (usable == 0 || !found)))
+        return 1;
+    if (usable == 0) {
+        std::cout << "skipped: no hardware video encoder in this build or on this machine\n";
         return 77;
-    } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
-        return 1;
     }
-    try {
-        encodes(960, 720);
-        encodes(1920, 1080);
-        // Two viewers have two independent streams.
-        const auto first  = imagestream::makeNvencEncoder(960, 720);
-        const auto second = imagestream::makeNvencEncoder(960, 720);
-        static_cast<void>(first->encode(image(960, 720, 0)));
-        check(second->encode(image(960, 720, 0)).keyframe, "the first packet of a second encoder is a keyframe");
-    } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
-        return 1;
-    }
-    if (failures == 0)
-        std::cout << "NVENC encoded\n";
-    return failures == 0 ? 0 : 1;
+    return 0;
 }
