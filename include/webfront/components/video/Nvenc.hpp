@@ -130,10 +130,11 @@ public:
         locked.version     = NV_ENC_LOCK_INPUT_BUFFER_VER;
         locked.inputBuffer = input;
         check(driver.api.nvEncLockInputBuffer(session, &locked), "nvEncLockInputBuffer");
+        auto* const pixels = static_cast<std::uint8_t*>(locked.bufferDataPtr);
+        if (!pixels)
+            throw std::runtime_error("NVENC: the input buffer has no memory");
         for (int row = 0; row < height; ++row)
-            std::memcpy(static_cast<std::uint8_t*>(locked.bufferDataPtr) + static_cast<std::size_t>(row) * locked.pitch,
-                        rgba.data() + static_cast<std::size_t>(row) * rowBytes,
-                        rowBytes);
+            std::memcpy(pixels + static_cast<std::size_t>(row) * locked.pitch, rgba.data() + static_cast<std::size_t>(row) * rowBytes, rowBytes);
         check(driver.api.nvEncUnlockInputBuffer(session, input), "nvEncUnlockInputBuffer");
 
         NV_ENC_PIC_PARAMS picture{};
@@ -156,7 +157,9 @@ public:
         stream.outputBitstream = output;
         check(driver.api.nvEncLockBitstream(session, &stream), "nvEncLockBitstream");
         const auto* bytes = static_cast<const std::uint8_t*>(stream.bitstreamBufferPtr);
-        Packet      packet{
+        if (!bytes)
+            throw std::runtime_error("NVENC: the output buffer has no memory");
+        Packet packet{
             {bytes, bytes + stream.bitstreamSizeInBytes},
             stream.pictureType == NV_ENC_PIC_TYPE_IDR
         };
