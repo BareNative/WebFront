@@ -4,7 +4,7 @@
 //
 // WebFront — frontend
 // Role: Layout and protocol of the memory a host shares with its WebKitGTK page, for the host and the extension.
-// Thread: worker-safe | Alloc: none
+// Thread: worker-safe | Alloc: zero-hot-path
 // LLM: the application and the web process extension are built apart: change `version` with the layout
 
 #pragma once

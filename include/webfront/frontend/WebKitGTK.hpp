@@ -613,10 +613,10 @@ struct Session : FailureState {
             DevelopmentSandboxEnvironment environment(mode);
             context = a.contextNew();
         }
+        const std::unique_ptr<void, void (*)(Api::Object)> contextOwner(context, a.unref);  // the view takes its own reference
         if (windowOptions.sharedImages && !secondary)
             offerSharedImages(context, mode);
-        view = a.refSink(a.objectNew(a.viewType(), "web-context", context, "network-session", network, nullptr));
-        a.unref(context);
+        view           = a.refSink(a.objectNew(a.viewType(), "web-context", context, "network-session", network, nullptr));
         savedPlacement = loadPlacement(windowOptions);
         windowOptions  = restoredOptions(std::move(windowOptions), savedPlacement);
         window         = a.windowNew();
@@ -659,10 +659,12 @@ struct Session : FailureState {
     /// Loads the extension that gives the page the application's shared images. Called before the view exists, so that every
     /// web process of the context has it. Without the module the page finds no object and uses the bridge.
     void offerSharedImages(Api::Object context, SandboxMode mode) {
-        auto directory = windowOptions.sharedImages->directory();
-        if (directory.empty())
-            directory = std::filesystem::read_symlink("/proc/self/exe").parent_path() / "webfront-web-extensions";
+        auto            directory = windowOptions.sharedImages->directory();
         std::error_code error;
+        if (directory.empty()) {
+            const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
+            directory             = (error ? std::filesystem::path{} : executable.parent_path()) / "webfront-web-extensions";
+        }
         directory = std::filesystem::absolute(directory, error);
         if (error || !std::filesystem::is_regular_file(directory / sharedImagesModule, error)) {
             log::warn("WebKitGTK: no shared images, " + (directory / sharedImagesModule).string()

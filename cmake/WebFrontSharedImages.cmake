@@ -32,8 +32,9 @@ function(webfront_add_shared_images target)
     endif()
     add_custom_target(${target}_shared_images
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>/webfront-web-extensions"
+        # The name the window looks for, whatever postfix or prefix the project gives its libraries.
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:webfront_shared_images>"
-            "$<TARGET_FILE_DIR:${target}>/webfront-web-extensions"
+            "$<TARGET_FILE_DIR:${target}>/webfront-web-extensions/libwebfront_shared_images.so"
         VERBATIM)
     add_dependencies(${target}_shared_images webfront_shared_images)
     add_dependencies(${target} ${target}_shared_images)

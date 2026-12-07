@@ -29,10 +29,10 @@
 namespace webfront::images::extension {
 
 struct State {
-    std::string          origin;  // "http://127.0.0.1:9002", the only one served
-    const unsigned char* mapping = nullptr;
-    std::size_t          bytes   = 0;
-    bool                 asked   = false;
+    std::string          origin;         // "http://127.0.0.1:9002", the only one served
+    const unsigned char* mapping   = nullptr;
+    std::size_t          slotBytes = 0;  // checked once against the size of the mapping, and not read from it again
+    bool                 asked     = false;
 };
 
 inline State& state() {
@@ -57,8 +57,8 @@ inline void map(int descriptor) {
         munmap(mapped, bytes);
         return;
     }
-    state().mapping = static_cast<const unsigned char*>(mapped);
-    state().bytes   = bytes;
+    state().mapping   = static_cast<const unsigned char*>(mapped);
+    state().slotBytes = static_cast<std::size_t>(found->slotBytes);
 }
 
 inline void answered(GObject* source, GAsyncResult* result, gpointer) {
@@ -95,9 +95,15 @@ inline JSCValue* read(double wanted, gpointer) {
     if (slot.stamp.load(std::memory_order_acquire) != stamp)
         return jsc_value_new_null(context);
     const auto length = slot.length.load(std::memory_order_relaxed);
-    if (length > header()->slotBytes)
+    if (length > state().slotBytes)
         return jsc_value_new_null(context);
     auto* array = jsc_value_new_typed_array(context, JSC_TYPED_ARRAY_UINT8, static_cast<gsize>(length));
+    if (!array || jsc_context_get_exception(context)) {  // no memory for the copy
+        jsc_context_clear_exception(context);
+        if (array)
+            g_object_unref(array);
+        return jsc_value_new_null(context);
+    }
     if (length != 0) {
         gsize count = 0;
         void* data  = jsc_value_typed_array_get_data(array, &count);
@@ -105,7 +111,7 @@ inline JSCValue* read(double wanted, gpointer) {
             g_object_unref(array);
             return jsc_value_new_null(context);
         }
-        std::memcpy(data, state().mapping + layout::headerBytes + index * header()->slotBytes, length);
+        std::memcpy(data, state().mapping + layout::headerBytes + index * state().slotBytes, length);
     }
     std::atomic_thread_fence(std::memory_order_acquire);
     if (slot.stamp.load(std::memory_order_relaxed) != stamp) {  // rewritten while it was copied
@@ -115,18 +121,31 @@ inline JSCValue* read(double wanted, gpointer) {
     return array;
 }
 
-inline bool serves(WebKitFrame* frame) {
-    const char* uri = webkit_frame_get_uri(frame);
-    return webkit_frame_is_main_frame(frame) && uri && std::string_view(uri).starts_with(state().origin + "/");
+/// The main document, whose effective origin is the application's: a page of that address may have another one (a
+/// `sandbox` policy makes it opaque). Read before any script of the page ran, which could not have replaced it.
+inline bool serves(WebKitFrame* frame, JSCContext* context) {
+    if (!webkit_frame_is_main_frame(frame))
+        return false;
+    auto* origin = jsc_context_get_value(context, "origin");
+    bool  same   = false;
+    if (jsc_value_is_string(origin)) {
+        char* text = jsc_value_to_string(origin);
+        same       = state().origin == text;
+        g_free(text);
+    }
+    g_object_unref(origin);
+    return same;
 }
 
 inline void windowCleared(WebKitScriptWorld* world, WebKitWebPage* page, WebKitFrame* frame, gpointer) {
-    if (!serves(frame))
-        return;
     auto* context = webkit_frame_get_js_context_for_script_world(frame, world);
-    auto* object  = jsc_value_new_object(context, nullptr, nullptr);
-    auto* ready   = jsc_value_new_function(context, "available", G_CALLBACK(available), nullptr, nullptr, JSC_TYPE_VALUE, 0, G_TYPE_NONE);
-    auto* copy    = jsc_value_new_function(context, "read", G_CALLBACK(read), nullptr, nullptr, JSC_TYPE_VALUE, 1, G_TYPE_DOUBLE);
+    if (!serves(frame, context)) {
+        g_object_unref(context);
+        return;
+    }
+    auto* object = jsc_value_new_object(context, nullptr, nullptr);
+    auto* ready  = jsc_value_new_function(context, "available", G_CALLBACK(available), nullptr, nullptr, JSC_TYPE_VALUE, 0, G_TYPE_NONE);
+    auto* copy   = jsc_value_new_function(context, "read", G_CALLBACK(read), nullptr, nullptr, JSC_TYPE_VALUE, 1, G_TYPE_DOUBLE);
     jsc_value_object_set_property(object, "available", ready);
     jsc_value_object_set_property(object, "read", copy);
     jsc_context_set_value(context, "webfrontSharedImages", object);

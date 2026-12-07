@@ -7,6 +7,7 @@
 <script>
     // The checks of test/web/WebKitGTKSharedImages.cpp. The page reports to C++, which closes the window.
     // ?absent: the application shares nothing. ?foreign: another origin of the same server. ?frame: inside the iframe.
+    // ?after-opaque: back from a page of this address with an opaque origin.
     const mode = location.search.slice(1).split('&')[0];
     const need = (condition, what) => { if (!condition) throw new Error(what); };
     const call = (name, ...args) => webFront.cppFunction(name)(...args);
@@ -46,7 +47,7 @@
             return false;
         }
         await call('shared.passed', 'reloaded');
-        location.href = `http://localhost:${location.port}/shared-images.html?foreign`;
+        location.href = 'opaque/page';  // comes back with ?after-opaque and what it found
         return false;
     }
 
@@ -61,6 +62,11 @@
                 await arrived();
                 need(holds(webfrontSharedImages.read(await call('shared.write', 7)), 7), 'the image was not read');
                 await call('shared.passed', mode);
+            } else if (mode === 'after-opaque') {
+                need(location.search === '?after-opaque&undefined', `an opaque origin was given ${location.search}`);
+                await call('shared.passed', 'opaque');
+                location.href = `http://localhost:${location.port}/shared-images.html?foreign`;
+                return;
             } else if (await reads() === false) {
                 return;
             }

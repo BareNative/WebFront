@@ -292,13 +292,14 @@ ce temps n'a pas été isolée.
 
 - **Le bridge reste le chemin normatif.** L'annonce d'une image (son numéro) est un appel ordinaire de l'ADR-003, qui ne
   change pas. Une page sans l'objet reçoit les octets par le bridge : c'est à l'application de prévoir ce repli.
-- **Mémoire.** Un `memfd` sans nom, scellé : taille fixe, et aucune écriture hors de la projection de l'hôte (noyau 5.1).
+- **Mémoire.** Un `memfd` sans nom, scellé : taille fixe, et aucune écriture hors de la projection de l'hôte. Un noyau antérieur à 5.1 ne sait pas l'interdire : la capacité n'y
+  est pas offerte.
   Il disparaît avec les processus qui le tiennent. Trois emplacements, chacun marqué du numéro de son image : un lecteur
   rejette une copie dont la marque a changé.
 - **Transmission.** Le descripteur est donné par un message de WebKit à une extension du processus web, ce qui ne demande
   aucun objet visible dans `/dev/shm` et reste compatible avec le bac à sable.
-- **Origine.** L'extension ne définit `webfrontSharedImages` que dans le document principal de l'origine de
-  l'application, et l'adaptateur ne répond qu'à une vue qui l'affiche. Seule la première fenêtre y a accès. Comme
+- **Origine.** L'extension ne définit `webfrontSharedImages` que dans le document principal dont l'origine effective est
+  celle de l'application (une page rendue opaque par une politique `sandbox` n'y a pas accès), et l'adaptateur ne répond qu'à une vue qui l'affiche. Seule la première fenêtre y a accès. Comme
   l'ADR-008, cette restriction n'est pas un bac à sable.
 - **Coût.** Une copie reste faite dans le processus web : un `ArrayBuffer` sur la projection le termine (WebKitGTK 2.52).
   L'extension est un module natif à construire (`webfront_add_shared_images()`) et à distribuer avec l'application.

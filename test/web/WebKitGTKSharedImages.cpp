@@ -10,11 +10,14 @@
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <mutex>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -66,6 +69,23 @@ std::string run(const std::string& mode, const std::string& last, bool shares) {
         }
         app.requestClose();
     });
+    // A page of the application whose own policy sandboxes it: its address is the application's, its origin is opaque.
+    const auto opaque = app.addRoute("/opaque/", [](const webfront::http::RouteRequest&) {
+        static constexpr std::string_view page = "<!doctype html><title>opaque</title><script>"
+                                                 "location.replace('/shared-images.html?after-opaque&' + typeof window.webfrontSharedImages);"
+                                                 "</script>";
+        webfront::http::RouteReply        reply;
+        reply.headers.emplace_back("Content-Type", "text/html; charset=utf-8");
+        reply.headers.emplace_back("Content-Security-Policy", "sandbox allow-scripts allow-top-navigation");
+        reply.contentLength = page.size();
+        reply.body          = [sent = std::size_t{0}](std::span<char> out) mutable {
+            const auto count = std::min(out.size(), page.size() - sent);
+            std::copy_n(page.data() + sent, count, out.data());
+            sent += count;
+            return count;
+        };
+        return reply;
+    });
     app.show("shared-images.html?" + mode);
     const std::scoped_lock lock{report.guard};
     if (!report.failed.empty())
@@ -85,14 +105,18 @@ int main(int argc, char** argv) {
     try {
         constexpr auto development = gtk::SandboxMode::development;
         if (mode == "reads")
-            expect(run<development>("", "foreign", true), "reloaded foreign ");
+            expect(run<development>("", "foreign", true), "reloaded opaque foreign ");
         else if (mode == "absent")
             expect(run<development>("absent", "absent", false), "absent ");
         else if (mode == "sandboxed") {
             try {
                 webfront::frontend::BasicWebKitGTKFrontend<gtk::SandboxMode::distribution>::initialize();
             } catch (const std::exception& error) {
-                std::cout << "No sandbox here: " << error.what() << '\n';
+                // Only a system that refuses the sandbox skips: anything else that fails to initialize is a failure.
+                const std::string_view why = error.what();
+                if (why.find("sandbox cannot start") == std::string_view::npos && why.find("refuses containers") == std::string_view::npos)
+                    throw;
+                std::cout << "No sandbox here: " << why << '\n';
                 return 77;
             }
             expect(run<gtk::SandboxMode::distribution>("sandboxed", "sandboxed", true), "sandboxed ");

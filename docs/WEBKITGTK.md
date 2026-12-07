@@ -263,8 +263,8 @@ function show(sequence) {
   shared images before sending it a number.
 - The memory holds three images: one can be read until two more were written. `read()` returns null for an image that is
   no longer there, never a mix of two. Write the next one after the page asked for it.
-- The memory is anonymous and sealed: the web process cannot resize it, nor write into it (Linux 5.1 or newer), and
-  nothing remains in `/dev/shm`.
+- The memory is anonymous and sealed: the web process cannot resize it nor write into it, and nothing remains in
+  `/dev/shm`. A kernel older than 5.1 cannot forbid the writing: `create()` returns null there.
 - The extension is built by `webfront_add_shared_images()` where the headers of the web process extension API are
   installed (`webkitgtk-web-process-extension-6.0`; Ubuntu: `libwebkitgtk-6.0-dev`). Install the
   `webfront-web-extensions` directory it fills beside the executable, or give its place to `create()`. Without it the

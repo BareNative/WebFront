@@ -4,7 +4,7 @@
 //
 // WebFront — frontend
 // Role: Host side of the images shared with a WebKitGTK window: sealed anonymous memory the host writes (ADR-017).
-// Thread: worker-safe | Alloc: setup-only
+// Thread: thread-safe | Alloc: heap-init
 // LLM: Linux only, create() returns null elsewhere; the bridge stays the normative path and the fallback
 
 #pragma once
@@ -46,13 +46,14 @@ the processes that hold it. */
 class SharedImages {
 public:
     /// Room for images of at most `imageBytes`. `extensionDirectory` holds the extension; empty selects
-    /// `webfront-web-extensions` beside the executable. Null on a system without this path; a system that has it and
-    /// refuses the memory throws std::system_error.
+    /// `webfront-web-extensions` beside the executable. Null on a system without this path, which includes a Linux kernel
+    /// older than 5.1: it cannot forbid a reader to write. A system that refuses the memory throws std::system_error.
     [[nodiscard]] static std::shared_ptr<SharedImages> create(std::size_t imageBytes, std::filesystem::path extensionDirectory = {}) {
         if (imageBytes == 0 || imageBytes > maximumImageBytes)
             throw std::invalid_argument("SharedImages: an image holds from 1 byte to 256 MiB");
 #ifdef __linux__
-        return std::shared_ptr<SharedImages>(new SharedImages(imageBytes, std::move(extensionDirectory)));
+        auto images = std::shared_ptr<SharedImages>(new SharedImages(imageBytes, std::move(extensionDirectory)));
+        return images->sealed ? images : nullptr;
 #else
         static_cast<void>(extensionDirectory);
         return {};
@@ -114,6 +115,7 @@ private:
 
 #ifdef __linux__
     std::size_t     bytes   = 0;
+    bool            sealed  = false;
     std::uint8_t*   mapping = nullptr;
     layout::Header* header  = nullptr;
 
@@ -138,9 +140,8 @@ private:
         // The size is fixed, so a reader cannot make the host's mapping fault; and only the mapping above can write.
         if (fcntl(memory, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW) != 0)
             fail("cannot seal the size of the memory");
-        // Linux 5.1: an older kernel leaves the reader able to write into images it was given to display.
-        static_cast<void>(fcntl(memory, F_ADD_SEALS, sealFutureWrite));
-        static_cast<void>(fcntl(memory, F_ADD_SEALS, F_SEAL_SEAL));
+        // Without this seal (Linux 5.1) the process given the descriptor could write: create() then offers nothing.
+        sealed = fcntl(memory, F_ADD_SEALS, sealFutureWrite) == 0 && fcntl(memory, F_ADD_SEALS, F_SEAL_SEAL) == 0;
     }
 
     [[noreturn]] void fail(const char* what) {
