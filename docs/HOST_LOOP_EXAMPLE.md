@@ -313,7 +313,7 @@ One pass per configuration. An earlier pass the same day gave the same figures w
 opaque CUDA ball in the window (17 images/s) and the JPEG against pixels of the glass one there (13 against 11).
 
 JPEG shortens what lies between the host and the canvas (36 ms to 20 ms in the window with CUDA, transport and drawing)
-and sends about a twentieth of the bytes or less, which matters more to a browser on another machine than over loopback.
+and sends about a fortieth of the bytes (some 70 KB instead of 2.7 MB), which matters more to a browser on another machine than over loopback.
 The rate gains little: one or two images per second in the window, nothing in Brave. Trying it for the opaque ball too, in
 a prototype, raised no rate and made drawing slower, so that image stays as runs.
 
