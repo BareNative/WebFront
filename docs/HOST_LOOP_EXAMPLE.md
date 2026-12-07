@@ -309,6 +309,10 @@ the glass one JPEG, or pixels with `--no-video`. `bridge` leaves out the encodin
 | glass, pixels | Brave | CPU | 1133 ms | 0 | 0 | 9.7 ms | 0.5 ms | about 0.85 images/s |
 | glass, pixels | Brave | CUDA | 42.1 ms | 0.8 ms | 0 | 15.8 ms | 0.6 ms | 15 images/s |
 
+Encoding the JPEG of the glass ball takes about 5 ms, which `--stats` reports as `encode` and the table leaves out; it
+was read later in a run under a virtual X server, which also named the transport (`glass, JPEG`) and displayed 15
+images/s.
+
 One pass per configuration. An earlier pass the same day gave the same figures within a frame per second, except the
 opaque CUDA ball in the window (17 images/s) and the JPEG against pixels of the glass one there (13 against 11).
 
