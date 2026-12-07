@@ -5,7 +5,7 @@
 // WebFront — tests/web
 // Role: A real WebKitGTK window reads the images its host shares, and no other document is given them (ADR-017).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes reads, absent, sandboxed; sandboxed exits 77 where the system refuses WebKit's sandbox
+// LLM: modes reads, absent, sandboxed; exit 77 without the write seal, or for sandboxed without WebKit's sandbox
 
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/WebFront.hpp>
@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <stdexcept>
@@ -28,6 +29,9 @@ namespace {
 using TestFS  = webfront::fs::Multi<webfront::fs::IndexFS, webfront::fs::NativeDebugFS>;
 namespace gtk = webfront::frontend::detail::webkitgtk;
 
+/// create() gives nothing where the kernel cannot seal; that it gives something elsewhere is a unit scenario's concern.
+struct Unsupported { };
+
 struct Report {
     std::mutex  guard;
     std::string passed, failed;
@@ -36,16 +40,16 @@ struct Report {
 /// Opens the page in `mode` and returns what it reported. The window closes at the report named `last`, or at a failure.
 template <gtk::SandboxMode Sandbox>
 std::string run(const std::string& mode, const std::string& last, bool shares) {
-    using App   = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS, webfront::frontend::BasicWebKitGTKFrontend<Sandbox>>;
-    auto images = webfront::images::SharedImages::create(1000);
-    if (!images)
-        throw std::runtime_error("Linux gave no shared memory");
+    using App = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS, webfront::frontend::BasicWebKitGTKFrontend<Sandbox>>;
+    std::shared_ptr<webfront::images::SharedImages> images;
+    if (shares && !(images = webfront::images::SharedImages::create(1000)))
+        throw Unsupported{};
     Report report;
     // The page of another origin (localhost) reports through the bridge too.
     App app(webfront::WebFrontConfig{
         .documentRoot  = std::filesystem::current_path(),
         .contentPolicy = {.allowAnyBridgeOrigin = true, .allowAnyNavigation = true},
-        .window        = {.sharedImages = shares ? images : nullptr}
+        .window        = {.sharedImages = images}
     });
     app.cppFunction("shared.write", [images](int value) {
         const std::vector<std::uint8_t> image(value < 0 ? 0 : 1000, static_cast<std::uint8_t>(value));
@@ -123,6 +127,9 @@ int main(int argc, char** argv) {
         } else
             throw std::runtime_error("usage: webkitgtk_shared_images reads|absent|sandboxed");
         return 0;
+    } catch (const Unsupported&) {
+        std::cout << "This kernel cannot seal the memory against writing\n";
+        return 77;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -62,7 +62,7 @@ function(webfront_add_webkitgtk_tests)
             webfront_configure_webkitgtk_test(WebKitGTKSharedImages-${mode})
         endforeach()
         if(display_runner)
-            set_tests_properties(WebKitGTKSharedImages-sandboxed PROPERTIES SKIP_RETURN_CODE 77)
+            set_tests_properties(WebKitGTKSharedImages-reads WebKitGTKSharedImages-sandboxed PROPERTIES SKIP_RETURN_CODE 77)
         endif()
     endif()
     # Short direct-channel correctness checks; no measurement batches or reports.
