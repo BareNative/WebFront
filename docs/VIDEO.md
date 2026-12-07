@@ -41,6 +41,9 @@ const decodesVideo = await painter.accepts();             // tell the host with 
 const drawn = await painter.draw(packet, keyframe);       // false: ask again, accepts() is now false
 ```
 
+`BrowserVideo` also writes into the sequence parameters of an encoder that leaves it out that no image is reordered
+(`bitstream_restriction`): without it WKWebView keeps the images of VideoToolbox and the page waits in vain.
+
 Ask for the next image only once the previous one is drawn: a packet that was encoded cannot be skipped. `VideoDecoder`
 needs a secure context, so a browser on another machine over plain HTTP receives pixels. WebView2 and WKWebView decode
 the stream; the CEF build has no H.264 decoder, and under WebKitGTK it depends on the machine: both fall back.

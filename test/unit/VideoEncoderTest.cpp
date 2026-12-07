@@ -187,6 +187,21 @@ void streamsFollowConnections() {
     check(videos.size() == 0 && next({2, 3}), "a released stream starts again with a keyframe");
 }
 
+/// The parameter sets VideoToolbox writes say nothing of reordering, and WKWebView then keeps the images.
+void sequenceParametersForbidReordering() {
+    const std::vector<std::uint8_t> toolbox{0, 0, 0, 1, 0x27, 0x42, 0x00, 0x0d, 0xab, 0x40, 0xa0, 0xfd, 0x35, 0x02, 0x02, 0x06, 0x02};
+    const std::vector<std::uint8_t> rest{0, 0, 0, 1, 0x28, 0xce, 0x3c, 0x80};
+    auto                            keyframe = toolbox;
+    keyframe.insert(keyframe.end(), rest.begin(), rest.end());
+    video::detail::forbidReordering(keyframe);
+    check(keyframe.size() > toolbox.size() + rest.size() && std::equal(toolbox.begin(), toolbox.begin() + 12, keyframe.begin())
+              && std::equal(rest.rbegin(), rest.rend(), keyframe.rbegin()),
+          "the restriction is added to the sequence parameters, and to nothing else");
+    const auto once = keyframe;
+    video::detail::forbidReordering(keyframe);
+    check(keyframe == once, "parameters that have the restriction are left as they are");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -210,6 +225,7 @@ int main(int argc, char** argv) {
     }
     check(refused, "a size beyond what H.264 holds is refused");
     streamsFollowConnections();
+    sequenceParametersForbidReordering();
 
 #ifdef WEBFRONT_VIDEO_VIDEOTOOLBOX
     // A virtual Mac may have no hardware encoder: the encoder macOS runs on the processor checks the same code.

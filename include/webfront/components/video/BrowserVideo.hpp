@@ -11,6 +11,7 @@
 
 #include "../../tooling/Logger.hpp"
 #include "HardwareEncoder.hpp"
+#include "SequenceParameters.hpp"
 
 #include <map>
 #include <mutex>
@@ -133,7 +134,10 @@ public:
         try {
             if (!stream.encoder)
                 stream.encoder = encoders(width, height);
-            return Encoded{stream.encoder->encode(rgba), std::string{stream.encoder->name()}};
+            auto packet = stream.encoder->encode(rgba);
+            if (packet.keyframe)
+                detail::forbidReordering(packet.bytes);  // the page waits for each image before it asks for the next
+            return Encoded{std::move(packet), std::string{stream.encoder->name()}};
         } catch (const std::exception& error) {
             log::warn("Video encoding stopped for a browser, which receives pixels: {}", error.what());
             stream.encoder.reset();
