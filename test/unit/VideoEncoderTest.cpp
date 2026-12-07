@@ -7,7 +7,10 @@
 // Thread: worker-safe | Alloc: unrestricted
 // LLM: hardware test; exits 77 (skipped) only when every backend is Unavailable; --require [name] forbids the skip
 
+// clang-format off
+#include <webfront/WebFront.hpp>  // first: the encoders must compile beside it, warnings included
 #include <webfront/components/video/HardwareEncoder.hpp>
+// clang-format on
 
 #include <algorithm>
 #include <iostream>

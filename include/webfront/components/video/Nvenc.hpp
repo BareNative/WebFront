@@ -77,8 +77,8 @@ private:
         constexpr auto encode = "libnvidia-encode.so.1";
 #endif
         std::uint32_t supported = 0;
-        auto*         version   = load<NVENCSTATUS NVENCAPI(std::uint32_t*)>(encode, "NvEncodeAPIGetMaxSupportedVersion");
-        if (version(&supported) != NV_ENC_SUCCESS || supported < ((NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION))
+        auto*         newest    = load<NVENCSTATUS NVENCAPI(std::uint32_t*)>(encode, "NvEncodeAPIGetMaxSupportedVersion");
+        if (newest(&supported) != NV_ENC_SUCCESS || supported < ((NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION))
             throw Unavailable("NVENC: the NVIDIA driver is older than this build's NVENC interface, update it");
         api.version  = NV_ENCODE_API_FUNCTION_LIST_VER;
         auto* create = load<NVENCSTATUS NVENCAPI(NV_ENCODE_API_FUNCTION_LIST*)>(encode, "NvEncodeAPICreateInstance");
