@@ -608,6 +608,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
   set_tests_properties(WatchPolicyRejects.NONE PROPERTIES TIMEOUT 60 LABELS fast)
 endif()
 
+# The hardware video encoders (docs/VIDEO.md): the test runs those of the build, and is skipped where the machine has none.
+# Run video_encoder_test --require [name] on a machine with a GPU to make that skip a failure.
+include(WebFrontVideo)
+add_executable(video_encoder_test VideoEncoderTest.cpp)
+target_link_libraries(video_encoder_test PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
+webfront_link_video(video_encoder_test)
+add_test(NAME VideoEncoder COMMAND video_encoder_test)
+set_tests_properties(VideoEncoder PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 LABELS fast)
+
 # A project outside WebFront finds the installed WebFrontBdd package, writes scenarios and has CTest discover them (#647).
 # Only the top-level project installs the package, so only it can run this check.
 if(WEBFRONT_IS_TOP_LEVEL)

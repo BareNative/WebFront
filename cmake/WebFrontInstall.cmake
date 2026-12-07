@@ -56,7 +56,7 @@ set(_webfront_modules
     Frontends.cmake CEFIntegration.cmake CEFSupport.cmake WebKitGTKSupport.cmake WebView2Support.cmake WKWebViewSupport.cmake
     ModuleScan.cmake WebFrontEmbedDirectory.cmake WebFrontEmbedDirectoryRender.cmake WebFrontSbom.cmake
     WebFrontDistribution.cmake WebFrontPackage.cmake WebFrontPackageStage.cmake WebFrontUpdater.cmake WebFrontAgentGuide.cmake
-    WebFrontBdd.cmake)
+    WebFrontBdd.cmake WebFrontVideo.cmake)
 list(TRANSFORM _webfront_modules PREPEND "${CMAKE_CURRENT_LIST_DIR}/")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/WebFrontConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/WebFrontConfigVersion.cmake"
     ${_webfront_modules} "${_webfront_root}/js/developer/starters/agent-guide.md"

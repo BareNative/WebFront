@@ -20,6 +20,7 @@
 
 # Archives
 *.gz       binary
+*.h264     binary
 *.tgz      binary
 *.zip      binary
 

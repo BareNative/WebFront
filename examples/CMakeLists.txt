@@ -28,6 +28,7 @@ webfront_setup_frontends_for_target(HelloWorld)
 # or, when a CUDA toolkit was found, on the GPU (cmake/BoingCuda.cmake). See docs/HOST_LOOP_EXAMPLE.md.
 add_executable(WebFrontHostLoop host-loop/HostLoop.cpp)
 target_link_libraries(WebFrontHostLoop PRIVATE WebFront WebFront_boing WebFront_warnings WebFront_options)
+webfront_link_video(WebFrontHostLoop)
 webfront_setup_frontends_for_target(WebFrontHostLoop)
 if(WEBFRONT_ENABLE_TESTING)
     add_test(NAME HostLoopCaptureModes COMMAND ${CMAKE_COMMAND}

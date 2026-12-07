@@ -182,6 +182,8 @@ include(WebFrontSbom)
 include(WebFrontPackage)
 # webfront_use_updater(): the optional verified updater, outside the core (docs/DISTRIBUTION.md).
 include(WebFrontUpdater)
+# webfront_link_video(): what the optional hardware video encoders need (docs/VIDEO.md).
+include(WebFrontVideo)
 
 if(WEBFRONT_ENABLE_TESTING OR WEBFRONT_ENABLE_FUZZING)
   include(TestHardening)
