@@ -267,6 +267,22 @@ inline bool holds(std::span<const std::uint8_t> bytes, int type) {
     return false;
 }
 
+/// Some drivers leave a parameter set to the application: gives a keyframe whichever it lacks, the sequence parameters
+/// first and the picture parameters before the slice.
+inline void complete(std::vector<std::uint8_t>& keyframe, const std::vector<std::uint8_t>& sequence, const std::vector<std::uint8_t>& picture) {
+    if (!holds(keyframe, 8)) {
+        std::size_t slice = 0;
+        while (slice + 3 < keyframe.size()
+               && !(keyframe[slice] == 0 && keyframe[slice + 1] == 0 && keyframe[slice + 2] == 1 && (keyframe[slice + 3] & 0x1f) == 5))
+            ++slice;
+        if (slice > 0 && slice + 3 < keyframe.size() && keyframe[slice - 1] == 0)
+            --slice;  // the start code of four bytes
+        keyframe.insert(keyframe.begin() + static_cast<std::ptrdiff_t>(std::min(slice, keyframe.size())), picture.begin(), picture.end());
+    }
+    if (!holds(keyframe, 7))
+        keyframe.insert(keyframe.begin(), sequence.begin(), sequence.end());
+}
+
 class Session final : public Encoder {
 public:
     Session(int imageWidth, int imageHeight) : va(Library::instance()) {
@@ -380,13 +396,8 @@ public:
         check(va.syncSurface(display, surfaces[0]), "vaSyncSurface");
 
         Packet packet{collect(), idr};
-        // Some drivers leave the parameter sets to the application.
-        if (idr && !holds(packet.bytes, 7)) {
-            auto       sets  = sequenceParameters(stream);
-            const auto other = pictureParameters(stream);
-            sets.insert(sets.end(), other.begin(), other.end());
-            packet.bytes.insert(packet.bytes.begin(), sets.begin(), sets.end());
-        }
+        if (idr)
+            complete(packet.bytes, sequenceParameters(stream), pictureParameters(stream));
         ++frames;
         return packet;
     }

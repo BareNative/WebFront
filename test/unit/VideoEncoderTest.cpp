@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <exception>
 #include <functional>
+#include <initializer_list>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -202,6 +203,24 @@ void sequenceParametersForbidReordering() {
     check(keyframe == once, "parameters that have the restriction are left as they are");
 }
 
+#ifdef WEBFRONT_VIDEO_VAAPI
+/// A driver may write one parameter set and not the other: the keyframe gets the one it lacks, in order.
+void keyframesAreCompleted() {
+    const std::vector<std::uint8_t> sequence{0, 0, 0, 1, 0x67, 1}, picture{0, 0, 0, 1, 0x68, 2}, slice{0, 0, 0, 1, 0x65, 3};
+    const auto                      joined = [](std::initializer_list<std::vector<std::uint8_t>> units) {
+        std::vector<std::uint8_t> bytes;
+        for (const auto& unit : units)
+            bytes.insert(bytes.end(), unit.begin(), unit.end());
+        return bytes;
+    };
+    for (const auto& given : {joined({slice}), joined({sequence, slice}), joined({picture, slice}), joined({sequence, picture, slice})}) {
+        auto keyframe = given;
+        video::vaapi::complete(keyframe, sequence, picture);
+        check(keyframe == joined({sequence, picture, slice}), "a keyframe has SPS, PPS and its slice");
+    }
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -226,6 +245,10 @@ int main(int argc, char** argv) {
     check(refused, "a size beyond what H.264 holds is refused");
     streamsFollowConnections();
     sequenceParametersForbidReordering();
+
+#ifdef WEBFRONT_VIDEO_VAAPI
+    keyframesAreCompleted();
+#endif
 
 #ifdef WEBFRONT_VIDEO_VIDEOTOOLBOX
     // A virtual Mac may have no hardware encoder: the encoder macOS runs on the processor checks the same code.
