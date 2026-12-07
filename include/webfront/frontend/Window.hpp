@@ -3,7 +3,7 @@
 // Created: 2026-10-29
 //
 // WebFront — frontend
-// Role: WindowOptions: title, size and media settings that an application gives to an embedded window.
+// Role: WindowOptions: title, size, media and rendering settings that an application gives to an embedded window.
 // Thread: ui-loop | Alloc: heap-init
 // LLM: public API; fields a toolkit cannot honour are ignored
 
@@ -63,6 +63,11 @@ struct WindowOptions {
     std::string rememberAs{};
     /// Folder of that file; empty selects the user's state folder of the platform.
     std::filesystem::path stateDirectory{};
+    /// WebKitGTK only: asks it to hand the window its rendered frames in GPU buffers where it would copy them through main
+    /// memory (`WEBKIT_FORCE_DMABUF_RENDERER`). WebKit does not choose this by itself on every driver, and may be right not
+    /// to: a window can stay blank or its web process can end. Try it on the target machine before enabling it. The
+    /// first window decides for the process. Other frontends ignore it.
+    bool hardwareBuffers{false};
 };
 
 /// @brief One entry of a native menu (WindowControl.hpp). A submenu has `items` and no `id`.

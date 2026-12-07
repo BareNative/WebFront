@@ -50,7 +50,7 @@ struct Options {
     boing::Settings settings;
     bool            browser{false}, stats{false}, benchmark{false}, video{true};
     unsigned        captureFrames{1};
-    bool            captureDemo{false};
+    bool            captureDemo{false}, hardwareBuffers{false};
     std::string     capture;  // a PNG file to write from the native window, after which the host stops
 };
 
@@ -105,8 +105,10 @@ int runWithWindow(boing::Host& host, const Options& options) {
     // The server's connection handler refers to these; keep them alive until after app is destroyed.
     std::mutex             uiMutex;
     std::optional<App::UI> captureUI;
-    App                    app{webfront::WebFrontConfig{
-        .window = {.title = "WebFront host loop", .width = options.captureDemo ? 640 : 800, .height = options.captureDemo ? 480 : 600}}};
+    App                    app{webfront::WebFrontConfig{.window = {.title           = "WebFront host loop",
+                                                                   .width           = options.captureDemo ? 640 : 800,
+                                                                   .height          = options.captureDemo ? 480 : 600,
+                                                                   .hardwareBuffers = options.hardwareBuffers}}};
     boing::install(app, host, encodersOf(options), jpegsOf(options));
     app.onUIStarted([&](App::UI ui) {
         const std::scoped_lock lock{uiMutex};
@@ -246,6 +248,8 @@ bool parse(std::span<char* const> arguments, Options& options) {
             options.stats = true;
         else if (argument == "--no-video")
             options.video = false;
+        else if (argument == "--hardware-buffers")
+            options.hardwareBuffers = true;
         else if (argument == "--benchmark")
             options.benchmark = true;
         else
@@ -264,8 +268,8 @@ int main(int argc, char** argv) {
     Options options;
     if (!parse({argv + 1, static_cast<std::size_t>(argc - 1)}, options)) {
         std::cerr
-            << "Usage: WebFrontHostLoop [--port <n>] [--engine cpu|cuda] [--quality 0-3] [--glass] [--browser] [--stats] [--no-video] [--capture <file.png>] "
-               "[--capture-frames 1-600] [--capture-demo]\n"
+            << "Usage: WebFrontHostLoop [--port <n>] [--engine cpu|cuda] [--quality 0-3] [--glass] [--browser] [--stats] [--no-video] [--hardware-buffers] "
+               "[--capture <file.png>] [--capture-frames 1-600] [--capture-demo]\n"
                "       WebFrontHostLoop --benchmark\n"
                "  --engine     the renderer at start (default cpu); cuda is an error where it is unavailable\n"
                "  --quality    0: 320x240, 1: 640x480, 2: 640x480 with 4 rays per pixel, 3: 960x720 with 4 (default)\n"
@@ -273,6 +277,7 @@ int main(int argc, char** argv) {
                "  --browser    open the system browser even when the native window is built\n"
                "  --stats      print the timings of an image every second\n"
                "  --no-video   send pixels even when the machine has a video or JPEG encoder\n"
+               "  --hardware-buffers  native WebKitGTK window: ask for GPU buffers (WindowOptions::hardwareBuffers)\n"
                "  --capture    write a PNG of the native window after six seconds, then stop\n"
                "  --capture-frames  save numbered PNGs with a fixed 25 fps scene clock (default 1); requires --capture\n"
                "  --capture-demo  hide statistics and switch to glass after two thirds (default 300 frames)\n"

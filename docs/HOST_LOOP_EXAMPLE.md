@@ -337,11 +337,12 @@ A native window has no reason to be slower than a browser. Two things make it so
 **Each frame goes through main memory.** WebKit's own report (`webkit://gpu`) shows `Renderer: DMABuf (Supported
 buffers: Shared Memory)`: the page is drawn on the GPU, read back, and uploaded again by the window. With
 `WEBKIT_FORCE_DMABUF_RENDERER=1` it reports `Hardware, Shared Memory`. WebKit does not offer this by default on this
-driver, so WebFront does not set it; the window displayed correctly with it in the captures taken here, which says
-nothing of other drivers or of long runs. Try it with:
+driver, so WebFront leaves it off unless the application asks with
+[`WindowOptions::hardwareBuffers`](WEBKITGTK.md#gpu-buffers); the window displayed correctly with it in the captures
+taken here, which says nothing of other drivers or of long runs. The example asks with:
 
 ```sh
-WEBKIT_FORCE_DMABUF_RENDERER=1 build/examples/WebFrontHostLoop --engine cuda
+build/examples/WebFrontHostLoop --engine cuda --hardware-buffers
 ```
 
 **Raw pixels are slow to arrive.** The 2.7 MB of the glass ball sent as pixels show a bridge time of about 35 ms in the

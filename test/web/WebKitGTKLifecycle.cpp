@@ -834,6 +834,40 @@ void mediaOptOutIsScoped() {
         throw std::runtime_error(failure);
 }
 
+/// `hardwareBuffers` reaches WebKit while it launches its processes, is withdrawn afterwards, and never replaces a value the
+/// user gave.
+void hardwareBuffersAreScoped() {
+    constexpr auto variable = "WEBKIT_FORCE_DMABUF_RENDERER";
+    setenv(variable, "0", 1);
+    {
+        gtk::Session session(webfront::detail::BoundContentPolicy{}, {.hardwareBuffers = true});
+        const auto   environment = session.launchEnvironment();
+        if (std::string_view(std::getenv(variable)) != "0")
+            throw std::runtime_error("The user's own value was replaced");
+    }
+    unsetenv(variable);
+    bool shown = false, exposedAtStart = false, withdrawn = false;
+    ScenarioFrontend::configure = [&](gtk::Session& session) {
+        const auto during                = std::getenv(variable);
+        exposedAtStart                   = during && std::string_view(during) == "1";
+        session.presentation.windowShown = [&] {
+            shown = true;
+        };
+    };
+    ScenarioFrontend::finished = [&](gtk::Session& session) {
+        if (!shown || session.launchScope)
+            return false;
+        withdrawn = !std::getenv(variable);
+        return true;
+    };
+    ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path(), .window = {.hardwareBuffers = true}});
+    app.show("first-frame.html");
+    if (!exposedAtStart)
+        throw std::runtime_error("GPU buffers were not asked for while WebKit's processes were launched");
+    if (!withdrawn)
+        throw std::runtime_error("The application's environment was not restored once the page was loading");
+}
+
 /// The window becomes opaque at the page's first frame; a page that never reports one is shown by the delay. The first
 /// case lengthens the delay so that a loaded runner cannot let it win against the frame.
 void firstFramePresentation(bool noFrame) {
@@ -891,33 +925,34 @@ void profilePermissions() {
 void run(std::string_view mode) {
     const std::map<std::string_view, void (*)()> cases{
         {         "sandbox-recheck",sandboxRecheck                                    },
-        {     "sandbox-environment",    sandboxEnvironment},
-        {              "no-display",             noDisplay},
-        {           "worker-thread",          workerThread},
-        {           "repeated-show",          repeatedShow},
-        {              "http-error",             httpError},
-        {            "native-close",           nativeClose},
-        {         "pre-run-failure",         preRunFailure},
-        {            "poll-failure",           pollFailure},
-        {     "profile-permissions",    profilePermissions},
-        {            "window-title",           windowTitle},
-        {             "window-menu",            windowMenu},
-        {  "window-normal-position",  windowNormalPosition},
-        {                "download",              download},
-        {       "download-user-dir", downloadUserDirectory},
-        {       "close-with-dialog",       closeWithDialog},
-        {             "choose-file",             chooseOne},
-        {           "cancel-choose",          chooseCancel},
-        {          "script-dialogs",         scriptDialogs},
-        {"close-with-script-dialog", closeWithScriptDialog},
-        {            "media-scoped",   mediaOptOutIsScoped},
+        {     "sandbox-environment",       sandboxEnvironment},
+        {              "no-display",                noDisplay},
+        {           "worker-thread",             workerThread},
+        {           "repeated-show",             repeatedShow},
+        {              "http-error",                httpError},
+        {            "native-close",              nativeClose},
+        {         "pre-run-failure",            preRunFailure},
+        {            "poll-failure",              pollFailure},
+        {     "profile-permissions",       profilePermissions},
+        {            "window-title",              windowTitle},
+        {             "window-menu",               windowMenu},
+        {  "window-normal-position",     windowNormalPosition},
+        {                "download",                 download},
+        {       "download-user-dir",    downloadUserDirectory},
+        {       "close-with-dialog",          closeWithDialog},
+        {             "choose-file",                chooseOne},
+        {           "cancel-choose",             chooseCancel},
+        {          "script-dialogs",            scriptDialogs},
+        {"close-with-script-dialog",    closeWithScriptDialog},
+        {            "media-scoped",      mediaOptOutIsScoped},
+        {        "hardware-buffers", hardwareBuffersAreScoped},
         {             "first-frame",
          [] {
          firstFramePresentation(false);
-         }                                                },
-        {         "present-timeout",             [] {
-             firstFramePresentation(true);
-             }        }
+         }                                                   },
+        {         "present-timeout",                [] {
+                firstFramePresentation(true);
+                }        }
     };
     const auto selected = cases.find(mode);
     if (selected == cases.end())
