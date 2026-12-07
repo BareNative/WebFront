@@ -172,6 +172,10 @@ returns to the real one. The page lets an image set its controls only if its rev
 
 The clock of a WebKitGTK page has a resolution of 1 ms, so `draw` below that reads 0 or 1.
 
+A line of `--stats` joins the image the loop just sent with what a browser last reported, `bridge`, `draw` and the
+rate, which are those of the image before it: read them over a steady run, not across a change of settings or between
+two browsers.
+
 When the display is what limits the rate, the page is busy painting when the next image arrives, and that wait is
 counted in `bridge`: read `bridge` as "everything between the host and the canvas", not as the cost of the WebSocket alone.
 

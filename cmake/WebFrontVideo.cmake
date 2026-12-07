@@ -8,7 +8,7 @@
 #
 # nvJPEG (Linux): the GPU library of the CUDA toolkit. Its headers are needed to build, its libraries and those of the CUDA
 # runtime are loaded when the program runs.
-#   WEBFRONT_VIDEO_NVJPEG         AUTO (default): when the headers of the toolkit are installed; ON; OFF
+#   WEBFRONT_VIDEO_NVJPEG         AUTO (default): when the headers of CUDA 11 or newer are installed; ON; OFF
 #
 # VA-API (Linux):
 #   WEBFRONT_VIDEO_VAAPI          AUTO (default): when the headers of libva are installed; ON; OFF
@@ -123,6 +123,15 @@ function(_webfront_video_nvjpeg result)
     if(NOT WEBFRONT_NVJPEG_INCLUDE_DIR OR NOT EXISTS "${WEBFRONT_NVJPEG_INCLUDE_DIR}/cuda_runtime_api.h")
         if(mode STREQUAL "ON")
             message(FATAL_ERROR "WEBFRONT_VIDEO_NVJPEG: no nvjpeg.h and cuda_runtime_api.h; install the CUDA toolkit")
+        endif()
+        return()
+    endif()
+    # CUDA 11 or newer: an older runtime has other library names.
+    file(STRINGS "${WEBFRONT_NVJPEG_INCLUDE_DIR}/cuda_runtime_api.h" version REGEX "^#define CUDART_VERSION +[0-9]+")
+    string(REGEX MATCH "[0-9]+$" version "${version}")
+    if(NOT version OR version LESS 11000)
+        if(mode STREQUAL "ON")
+            message(FATAL_ERROR "WEBFRONT_VIDEO_NVJPEG needs CUDA 11 or newer, not the headers of '${WEBFRONT_NVJPEG_INCLUDE_DIR}'")
         endif()
         return()
     endif()

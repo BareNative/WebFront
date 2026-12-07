@@ -89,7 +89,8 @@ Linux. Under **WSL 2**, install the driver on Windows only, never a Linux driver
 first configuration downloads the headers. `ON` builds it anywhere (a build server without a GPU), `OFF` never. The
 installed package downloads nothing: give it the headers with `WEBFRONT_NVCODEC_HEADERS_DIR`.
 
-`WEBFRONT_VIDEO_NVJPEG` is `AUTO` by default: built when `nvjpeg.h` and `cuda_runtime_api.h` are found (`ON`, `OFF`).
+`WEBFRONT_VIDEO_NVJPEG` is `AUTO` by default: built when `nvjpeg.h` and the `cuda_runtime_api.h` of CUDA 11 or newer are found
+(`ON`, `OFF`).
 No CUDA compiler is involved and nothing of the toolkit is linked.
 
 **VA-API** is what AMD and Intel GPUs offer on Linux: install the driver of the GPU (`mesa-va-drivers` for AMD,

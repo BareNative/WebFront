@@ -266,16 +266,20 @@ void keyframesAreCompleted() {
 #endif
 
 #if defined(WEBFRONT_VIDEO_NVENC) && !defined(_WIN32)
-/// A library that does not load is reported in the loader's words, which name what it could not open: on a Jetson, a
-/// library that the driver's one needs.
+/// A library that does not load is reported with the loader's own words, which name what it could not open: on a Jetson,
+/// a library that the driver's one needs.
 void loadingSaysWhy() {
-    std::string reason;
+    constexpr auto library = "libwebfront-absent.so.1";
+    const bool     absent  = !dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    const char*    words   = absent ? dlerror() : nullptr;
+    const auto     loader  = std::string(words ? words : "");
+    std::string    reason;
     try {
-        static_cast<void>(video::nvenc::function("libwebfront-absent.so.1", "none"));
+        static_cast<void>(video::nvenc::function(library, "none"));
     } catch (const video::Unavailable& error) {
         reason = error.what();
     }
-    check(reason.starts_with("NVENC: cannot load libwebfront-absent.so.1: libwebfront-absent.so.1: "),
+    check(!loader.empty() && reason == std::string("NVENC: cannot load ") + library + ": " + loader,
           "a library that does not load is unavailable, with the loader's reason: " + reason);
 }
 #endif
