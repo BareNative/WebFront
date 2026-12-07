@@ -344,10 +344,15 @@ nothing of other drivers or of long runs. Try it with:
 WEBKIT_FORCE_DMABUF_RENDERER=1 build/examples/WebFrontHostLoop --engine cuda
 ```
 
-**Raw pixels cross two processes.** In the window, a WebSocket message goes through WebKit's network process before it
-reaches the page: 2.7 MB take about 35 ms there, 16 ms in Brave. Shared memory read by a web process extension avoids
-it. This was tried with the [prototype of the image streams](IMAGE_STREAMS.md#why-the-other-tracks-were-not-selected), outside the
-example: every image, opaque included, sent as pixels through it.
+**Raw pixels are slow to arrive.** The 2.7 MB of the glass ball sent as pixels show a bridge time of about 35 ms in the
+window, 16 ms in Brave. Shared memory read by a web process extension avoids the WebSocket for the image. This was tried
+with the [prototype of the image streams](IMAGE_STREAMS.md#why-the-other-tracks-were-not-selected), outside the example:
+every image, opaque included, sent as pixels through it. With the same raw pixels and hardware buffers on both sides,
+three passes each, the transport alone changes the bridge time from 34.5 to 3.4 ms and the glass ball from 11 to 17
+images per second. That does not say which part of the WebSocket path takes the time.
+
+The table below compares whole configurations, not the transport alone: the shared memory rows also drop the JPEG
+encoding and decoding of the glass ball.
 
 CUDA engine, two passes of each, images per second:
 
