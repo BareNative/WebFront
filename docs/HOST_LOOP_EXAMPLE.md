@@ -346,7 +346,7 @@ WEBKIT_FORCE_DMABUF_RENDERER=1 build/examples/WebFrontHostLoop --engine cuda
 
 **Raw pixels cross two processes.** In the window, a WebSocket message goes through WebKit's network process before it
 reaches the page: 2.7 MB take about 35 ms there, 16 ms in Brave. Shared memory read by a web process extension avoids
-it. This was tried with the [prototype of the image streams](IMAGE_STREAMS.md#what-it-says-per-track), outside the
+it. This was tried with the [prototype of the image streams](IMAGE_STREAMS.md#why-the-other-tracks-were-not-selected), outside the
 example: every image, opaque included, sent as pixels through it.
 
 CUDA engine, two passes of each, images per second:
