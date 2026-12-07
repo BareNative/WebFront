@@ -48,7 +48,7 @@ Designed to follow standard C++ across platforms, the core uses standard facilit
 
 **Keep CUDA in your C++ application, including on NVIDIA Jetson Orin Nano.** WebFront does not prescribe the compute backend: your host loop or workers run CPU or CUDA code, while the web interface changes parameters and displays results through typed arrays. Keep `.cu` translation units separate from the C++23 WebFront headers when the CUDA compiler requires it. No CUDA toolkit is needed for applications that do not use CUDA.
 
-**The included [Boing Ball example](docs/HOST_LOOP_EXAMPLE.md) runs on CPU or CUDA.** A checkered ball bounces above a reflective floor; switch to tinted glass to reveal reflection, refraction and coloured light beams. Every pixel is computed by the C++ host, while the page displays the resulting typed array on a canvas. The same host loop works with a native window or the system browser.
+**The included [Boing Ball example](docs/HOST_LOOP_EXAMPLE.md) runs on CPU or CUDA.** A checkered ball bounces above a reflective floor; switch to tinted glass to reveal reflection, refraction and coloured light beams. Every pixel is computed by the C++ host, while the page displays on a canvas what it receives: pixels in a typed array, [video or JPEG](docs/VIDEO.md) where the machine can encode them. The same host loop works with a native window or the system browser.
 
 ![CUDA Boing Ball animation in a native window on Jetson Orin Nano: checkered ball, then illuminated glass](docs/images/host-loop-boing.gif)
 
@@ -73,14 +73,14 @@ Keep heavy computation native and send the data the interface needs: numeric buf
 
 These mechanisms help control serialization, update frequency and UI overhead. End-to-end performance still depends on message size, rendering and the target hardware. Measure computation, transport and display separately; the [execution guide](docs/ASYNC_EXECUTION.md) explains where work runs and how to keep callbacks responsive.
 
-For a measured example, the Boing Ball on **Orin Nano Super 8 GB at 25 W**, with a sandboxed WebKitGTK 2.52.6 window, displays:
+For a measured example, the Boing Ball on **Jetson Orin Nano Super 8 GB** (`MAXN_SUPER` power mode) displays in its native window:
 
-| Scene | CPU (6 threads) | CUDA |
-| --- | ---: | ---: |
-| Opaque ball | 12 images/s | 21 images/s |
-| Glass and light beams | About 0.6 images/s | 12 images/s |
+| Scene | CPU (6 threads) | CUDA | CUDA with GPU buffers |
+| --- | ---: | ---: | ---: |
+| Opaque ball | 15 images/s | 25 images/s | 30 images/s |
+| Glass and light beams | About 0.85 images/s | 13 images/s | 14 images/s |
 
-Scene: 960 × 720, four rays per pixel; window: 800 × 600 CSS pixels. Release build, GCC 13.3, CUDA 13.2.86, L4T R39.2.1. These are board-specific observations, not universal throughput guarantees. The [measurement report](docs/HOST_LOOP_EXAMPLE.md#system-browser-and-distribution-follow-up) separates compute, copy, transport and display, and compares the system browser with the native window.
+Scene: 960 × 720, four rays per pixel; window: 800 × 600 CSS pixels on an X11 desktop whose screen refreshes at 30 Hz, the ceiling of these figures. Release build, GCC 13.3, CUDA 13.2.86, L4T R39.2.2, WebKitGTK 2.52.6 in development mode (sandbox disabled). This board has no video encoder: the opaque image travels as run lengths and the glass one as JPEG encoded on the GPU. [GPU buffers](docs/WEBKITGTK.md#gpu-buffers) are an option of the window, off by default (`--hardware-buffers` in the example); that column was measured with the environment variable the option sets. The opaque CUDA figure without them is the least stable, from 17 to 25 images/s across passes. These are board-specific observations, not universal throughput guarantees. The [measurement report](docs/HOST_LOOP_EXAMPLE.md#measurements-of-2026-12-07) separates compute, transport and drawing, and gives their conditions.
 
 ## Find your starting point
 

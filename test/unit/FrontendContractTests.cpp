@@ -355,6 +355,10 @@ const Scenario windowBackground{"The window background is a CSS hexadecimal colo
                                             check(WindowOptions{}.media);
                                             check(!windowReceivedBy({.window = {.media = false}}).media);
                                         });
+                                        then("WebKitGTK chooses its buffers; an application asks for GPU ones", [&] {
+                                            check(!WindowOptions{}.hardwareBuffers);
+                                            check(windowReceivedBy({.window = {.hardwareBuffers = true}}).hardwareBuffers);
+                                        });
                                     });
                                     given("a configuration with a background", [&] {
                                         const auto window = windowReceivedBy({.window = {.background = "#101c1d"}});

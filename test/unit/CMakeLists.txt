@@ -614,6 +614,9 @@ include(WebFrontVideo)
 add_executable(video_encoder_test VideoEncoderTest.cpp)
 target_link_libraries(video_encoder_test PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
 webfront_link_video(video_encoder_test)
+# With libjpeg the test also decodes what the JPEG encoder gives and compares its colours.
+include(ImageStreamJpeg)
+webfront_link_image_stream_jpeg(video_encoder_test WEBFRONT_TEST_JPEG_DECODER)
 add_test(NAME VideoEncoder COMMAND video_encoder_test)
 set_tests_properties(VideoEncoder PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 LABELS fast)
 

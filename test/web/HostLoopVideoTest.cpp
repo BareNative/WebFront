@@ -77,6 +77,28 @@ private:
     bool                       damaged;
 };
 
+/// A JPEG encoder that gives a recorded file, whole or cut after its first bytes, and counts the images asked of it.
+class Recorded final : public video::JpegEncoder {
+public:
+    Recorded(std::vector<std::uint8_t> recording, bool cut, std::atomic<int>& asked) : file(std::move(recording)), images(asked) {
+        if (cut)
+            file.resize(std::min<std::size_t>(file.size(), 16));
+    }
+
+    std::string_view name() const noexcept override {
+        return "recorded";
+    }
+
+    std::vector<std::uint8_t> encode(std::span<const std::uint8_t>, int, int) override {
+        ++images;
+        return file;
+    }
+
+private:
+    std::vector<std::uint8_t> file;
+    std::atomic<int>&         images;
+};
+
 /// The encoder of the machine, saying what it gave: a failure on a machine without a debugger is read from this.
 class Reported final : public video::Encoder {
 public:
@@ -130,13 +152,16 @@ constexpr std::string_view probe = R"js(
 
 // Modes: `replay <file> h264|any` sends the recorded stream and expects it drawn (any: or the fallback), `broken <file>`
 // damages it and expects pixels, `hardware h264|any [backend]` uses the encoder of the machine, or of that backend
-// (77 without one).
+// (77 without one). `jpeg <file>` sends the recorded JPEG of a glass image and expects it drawn, `broken-jpeg <file>`
+// cuts it and expects pixels.
 int main(int argc, char** argv) {
     try {
         WEBFRONT_TEST_FRONTEND::initialize();  // CEF: a child process runs and ends here
         const std::string_view mode = argc > 1 ? argv[1] : "";
         video::EncoderFactory  encoders;
+        video::JpegFactory     jpegs;
         std::atomic<int>       encodersMade{0};
+        std::atomic<int>       jpegsAsked{0};
         if (mode == "hardware" && (argc == 3 || argc == 4)) {
             auto make = &video::makeHardwareEncoder;
             if (argc == 4) {
@@ -175,21 +200,33 @@ int main(int argc, char** argv) {
                 ++encodersMade;
                 return std::make_unique<Replay>(packets, mode == "broken");
             };
+        } else if ((mode == "jpeg" || mode == "broken-jpeg") && argc == 3) {
+            std::ifstream                   file(argv[2], std::ios::binary);
+            const std::vector<std::uint8_t> recording{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+            if (recording.size() < 16) {
+                std::cerr << "no recorded JPEG in " << argv[2] << '\n';
+                return 1;
+            }
+            jpegs = [&encodersMade, &jpegsAsked, recording, cut = mode == "broken-jpeg"]() -> std::unique_ptr<video::JpegEncoder> {
+                ++encodersMade;
+                return std::make_unique<Recorded>(recording, cut, jpegsAsked);
+            };
         } else {
-            std::cerr << "usage: host_loop_video replay <file> h264|any | broken <file> | hardware\n";
+            std::cerr << "usage: host_loop_video replay <file> h264|any | broken <file> | hardware | jpeg <file> | broken-jpeg <file>\n";
             return 2;
         }
-        const std::string_view expected = mode == "replay" ? argv[3] : mode == "broken" ? "pixels" : argv[2];
+        const bool             glass    = mode == "jpeg" || mode == "broken-jpeg";  // runs do not shrink its images
+        const std::string_view expected = mode == "replay" ? argv[3] : mode == "broken" ? "pixels" : glass ? "" : argv[2];
 
         std::string   shown;
         std::uint32_t corner = 0, sky = 0;
         {
             boing::Host host{
-                {boing::Engine::cpu, false, false, 0},
+                {boing::Engine::cpu, false, glass, 0},
                 2
             };
             webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>, WEBFRONT_TEST_FRONTEND> app;
-            boing::install(app, host, encoders);
+            boing::install(app, host, encoders, jpegs);
             app.cppFunction("probe.done", [&](std::string stats, std::uint32_t at4, std::uint32_t atTop, std::string) {
                 shown  = std::move(stats);
                 corner = at4;
@@ -208,16 +245,24 @@ int main(int argc, char** argv) {
             loop.join();
         }
         const bool video = shown.find("sent as H.264") != std::string::npos;
-        std::cout << shown << '\n' << "corner " << std::hex << corner << ", top " << sky << std::dec << ", encoders " << encodersMade << '\n';
+        std::cout << shown << '\n'
+                  << "corner " << std::hex << corner << ", top " << sky << std::dec << ", encoders " << encodersMade << ", JPEG images " << jpegsAsked << '\n';
         const auto red = [](std::uint32_t colour) {
             return (colour >> 16) > 200 && ((colour >> 8) & 0xff) < 60 && (colour & 0xff) < 60;
         };
         const auto blue = [](std::uint32_t colour) {
             return (colour & 0xff) > (colour >> 16) + 10;  // the pale sky of the scene, within what H.264 changes
         };
-        bool passed = shown.find("probe failed") == std::string::npos && !shown.empty() && encodersMade <= 1;
-        // The recording shows a red corner over blue, the Boing scene a blue sky in both places.
-        if (video && mode == "replay")
+        bool       passed = shown.find("probe failed") == std::string::npos && !shown.empty() && encodersMade <= 1;
+        const bool jpeg   = shown.find("sent as JPEG") != std::string::npos;
+        // The recordings show a red corner over blue, the Boing scene a blue sky in both places. Behind the glass ball the
+        // sky is darker: only the way it came is checked then.
+        if (mode == "jpeg")
+            passed = passed && jpeg && red(corner) && blue(sky);
+        else if (mode == "broken-jpeg")
+            passed = passed && jpegsAsked == 1 && !jpeg && shown.find("sent as pixels") != std::string::npos
+                     && shown.find("JPEG decoding failed") != std::string::npos;
+        else if (video && mode == "replay")
             passed = passed && red(corner) && blue(sky);
         else
             passed = passed && blue(corner) && blue(sky);

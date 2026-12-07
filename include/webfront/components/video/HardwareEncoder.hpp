@@ -10,7 +10,11 @@
 #pragma once
 
 #include "Encoder.hpp"
+#include "Jpeg.hpp"
 
+#ifdef WEBFRONT_VIDEO_NVJPEG
+    #include "NvJpeg.hpp"
+#endif
 #ifdef WEBFRONT_VIDEO_NVENC
     #include "Nvenc.hpp"
 #endif
@@ -77,6 +81,16 @@ inline std::unique_ptr<Encoder> makeHardwareEncoder(int width, int height) {
     if (failed)
         throw std::runtime_error("No hardware video encoder:" + reasons);
     throw Unavailable(reasons.empty() ? "No hardware video encoder in this build" : "No hardware video encoder:" + reasons);
+}
+
+/** @brief The JPEG encoder of the machine, for where no video can be sent (docs/VIDEO.md).
+ * @throws Unavailable when the build holds none or the machine cannot run it */
+inline std::unique_ptr<JpegEncoder> makeHardwareJpegEncoder() {
+#ifdef WEBFRONT_VIDEO_NVJPEG
+    return makeNvJpegEncoder();
+#else
+    throw Unavailable("No hardware JPEG encoder in this build");
+#endif
 }
 
 }  // namespace webfront::video

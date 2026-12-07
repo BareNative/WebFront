@@ -3,7 +3,7 @@
 // Created: 2026-12-07
 //
 // WebFront — tests/unit
-// Role: Encodes images with each hardware encoder of the build and checks the H.264 packets it gives.
+// Role: Encodes images with each hardware encoder of the build and checks the H.264 packets and JPEG files it gives.
 // Thread: worker-safe | Alloc: unrestricted
 // LLM: hardware test; exits 77 (skipped) only when every backend is Unavailable; --require [name] forbids the skip
 
@@ -17,7 +17,15 @@
     #include <objbase.h>
 #endif
 
+#ifdef WEBFRONT_TEST_JPEG_DECODER
+    #include <cstdio>  // jpeglib.h needs FILE and size_t
+// clang-format off
+    #include <jpeglib.h>
+// clang-format on
+#endif
+
 #include <algorithm>
+#include <cstdlib>
 #include <exception>
 #include <functional>
 #include <initializer_list>
@@ -26,6 +34,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -88,6 +97,84 @@ void encodes(const video::Backend& backend, int width, int height) {
         refused = true;
     }
     check(refused, size + "an image of another size is refused");
+}
+
+#ifdef WEBFRONT_TEST_JPEG_DECODER
+/// Decodes a file of image(width, height, 0) with libjpeg: the data is sound and the colours are where they were. The
+/// default error handler of libjpeg ends the test on a file it cannot read.
+void decodes(const std::vector<std::uint8_t>& bytes, int width, int height, const std::string& size) {
+    jpeg_decompress_struct decoder{};
+    jpeg_error_mgr         errors{};
+    decoder.err = jpeg_std_error(&errors);
+    jpeg_create_decompress(&decoder);
+    jpeg_mem_src(&decoder, bytes.data(), static_cast<unsigned long>(bytes.size()));
+    jpeg_read_header(&decoder, TRUE);
+    decoder.out_color_space = JCS_RGB;
+    jpeg_start_decompress(&decoder);
+    const auto                rowBytes = static_cast<std::size_t>(decoder.output_width) * 3;
+    std::vector<std::uint8_t> pixels(rowBytes * decoder.output_height);
+    while (decoder.output_scanline < decoder.output_height) {
+        JSAMPROW row = pixels.data() + rowBytes * decoder.output_scanline;
+        jpeg_read_scanlines(&decoder, &row, 1);
+    }
+    jpeg_finish_decompress(&decoder);
+    const bool whole = static_cast<int>(decoder.output_width) == width && static_cast<int>(decoder.output_height) == height && errors.num_warnings == 0;
+    jpeg_destroy_decompress(&decoder);
+    check(whole, size + "libjpeg decodes the whole image without a warning");
+    if (!whole)
+        return;
+    // Away from where the gradient wraps; red and blue exchanged would be off by dozens of levels.
+    for (const auto& [x, y] : {
+             std::pair{ 40,  40},
+             std::pair{200, 100},
+             std::pair{100, 200}
+    }) {
+        const auto at   = static_cast<std::size_t>(y) * rowBytes + static_cast<std::size_t>(x) * 3;
+        const auto near = [&](std::size_t channel, int expected) {
+            return std::abs(int{pixels[at + channel]} - expected) <= 12;
+        };
+        check(near(0, x) && near(1, y) && near(2, 96), size + "the colour at " + std::to_string(x) + "," + std::to_string(y));
+    }
+}
+#endif
+
+/// Whether the JPEG encoder of the machine works here; what it gives is checked.
+bool checkJpeg() {
+    std::unique_ptr<video::JpegEncoder> encoder;
+    try {
+        encoder = video::makeHardwareJpegEncoder();
+    } catch (const video::Unavailable& error) {
+        std::cout << error.what() << '\n';
+        return false;
+    }
+    // One encoder takes any size, and again a smaller one after a larger one.
+    for (const auto& [width, height] : {
+             std::pair{ 960,  720},
+             std::pair{1920, 1080},
+             std::pair{ 321,  241}
+    }) {
+        const auto bytes = encoder->encode(image(width, height, 0), width, height);
+        const auto size  = std::string(encoder->name()) + ' ' + std::to_string(width) + "x" + std::to_string(height) + ": ";
+        check(bytes.size() > 4 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[bytes.size() - 2] == 0xff && bytes.back() == 0xd9,
+              size + "a file starts and ends as a JPEG");
+        bool sized = false;
+        for (std::size_t at = 0; at + 8 < bytes.size() && !sized; ++at)
+            sized = bytes[at] == 0xff && bytes[at + 1] == 0xc0 && (bytes[at + 5] << 8 | bytes[at + 6]) == height
+                    && (bytes[at + 7] << 8 | bytes[at + 8]) == width;
+        check(sized, size + "a baseline frame of the size of the image");
+#ifdef WEBFRONT_TEST_JPEG_DECODER
+        decodes(bytes, width, height, size);
+#endif
+    }
+    bool refused = false;
+    try {
+        static_cast<void>(encoder->encode(image(64, 66, 0), 64, 64));
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    check(refused, "an image of another size than said is refused");
+    std::cout << encoder->name() << " encoded\n";
+    return true;
 }
 
 #ifdef _MSC_VER
@@ -228,6 +315,25 @@ void keyframesAreCompleted() {
 }
 #endif
 
+#if defined(WEBFRONT_VIDEO_NVENC) && !defined(_WIN32)
+/// A library that does not load is reported with the loader's own words, which name what it could not open: on a Jetson,
+/// a library that the driver's one needs.
+void loadingSaysWhy() {
+    constexpr auto library = "libwebfront-absent.so.1";
+    const bool     absent  = !dlopen(library, RTLD_NOW | RTLD_LOCAL);
+    const char*    words   = absent ? dlerror() : nullptr;
+    const auto     loader  = std::string(words ? words : "");
+    std::string    reason;
+    try {
+        static_cast<void>(video::nvenc::function(library, "none"));
+    } catch (const video::Unavailable& error) {
+        reason = error.what();
+    }
+    check(!loader.empty() && reason == std::string("NVENC: cannot load ") + library + ": " + loader,
+          "a library that does not load is unavailable, with the loader's reason: " + reason);
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -252,6 +358,9 @@ int main(int argc, char** argv) {
     check(refused, "a size beyond what H.264 holds is refused");
     streamsFollowConnections();
     sequenceParametersForbidReordering();
+#if defined(WEBFRONT_VIDEO_NVENC) && !defined(_WIN32)
+    loadingSaysWhy();
+#endif
 
 #ifdef WEBFRONT_VIDEO_VAAPI
     keyframesAreCompleted();
@@ -290,6 +399,15 @@ int main(int argc, char** argv) {
         check(usable == 0, std::string("a working backend is chosen: ") + error.what());
     } catch (const std::exception& error) {
         check(false, error.what());
+    }
+
+    try {
+        if (checkJpeg()) {
+            ++usable;
+            found = found || wanted == "nvJPEG";
+        }
+    } catch (const std::exception& error) {
+        check(false, std::string("JPEG: ") + error.what());
     }
 
     if (failures != 0 || (required && (usable == 0 || !found)))

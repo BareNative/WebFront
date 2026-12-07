@@ -533,7 +533,7 @@ struct Session : FailureState {
         if (first && secondary && control)
             secondaryWindowControlsOf<WebKitGTKHost>().retract(page, *control);
         closed = true;
-        mediaScope.reset();
+        launchScope.reset();
         a.loopQuit(loop);
         // A secondary window is destroyed later, from an idle callback: it disappears now, so that the close request that
         // reported it closed is not answered while the window is still on screen.
@@ -566,15 +566,18 @@ struct Session : FailureState {
         viewHandlers.push_back(a.connect(view, signal, reinterpret_cast<Api::Callback>(callback), this, nullptr, flags));
     }
 
-    /// The environment WebKit's processes inherit when the application has no media: GStreamer finds no plugin to scan.
-    std::optional<ScopedEnvironment> mediaScope;  // set from the first load until the page's load starts
-    ScopedEnvironment                mediaEnvironment() const {
+    /// The environment WebKit reads as it launches its processes: without media GStreamer finds no plugin to scan, and
+    /// `hardwareBuffers` asks for GPU buffers. A value the user already gave to the latter is kept.
+    std::optional<ScopedEnvironment> launchScope;  // set from the first load until the page's load starts
+    ScopedEnvironment                launchEnvironment() const {
         ScopedEnvironment environment;
         if (!mediaPlugins.empty()) {
             environment.set("GST_PLUGIN_SYSTEM_PATH_1_0", mediaPlugins.string());
             environment.set("GST_PLUGIN_PATH_1_0", mediaPlugins.string());
             environment.set("GST_REGISTRY_1_0", mediaRegistry.string());
         }
+        if (windowOptions.hardwareBuffers && !std::getenv("WEBKIT_FORCE_DMABUF_RENDERER"))
+            environment.set("WEBKIT_FORCE_DMABUF_RENDERER", "1");
         return environment;
     }
 
@@ -592,7 +595,7 @@ struct Session : FailureState {
         // the delay expires), then are restored. The environment is process-wide, so the application is exposed during that
         // window, as docs/WEBKITGTK.md says; a web process launched later (a process swap) runs without the restriction.
         if (!secondary)
-            mediaScope.emplace(mediaEnvironment());
+            launchScope.emplace(launchEnvironment());
         network = sharedNetwork ? a.refSink(sharedNetwork) : a.networkNew(data.c_str(), cache.c_str());
         Api::Object context;
         {
@@ -671,7 +674,7 @@ struct Session : FailureState {
     static int onPresentTimeout(void* data) noexcept {
         auto* self         = static_cast<Session*>(data);
         self->presentTimer = 0;
-        self->mediaScope.reset();  // a page that reports nothing must not keep the environment changed
+        self->launchScope.reset();  // a page that reports nothing must not keep the environment changed
         self->trace("present delay expired");
         self->guard([self] {
             self->presentWindow(false);
@@ -846,8 +849,8 @@ struct Session : FailureState {
         return self->policy.options().contextMenusEnabled ? 0 : 1;
     }
     static void onLoadChanged(Api::Object, int event, Session* self) noexcept {
-        self->mediaScope.reset();  // the web process was launched with the opt-out
-        if (event == 2)            // WEBKIT_LOAD_COMMITTED: slow subresources are not a startup failure.
+        self->launchScope.reset();  // the web process was launched with its environment
+        if (event == 2)             // WEBKIT_LOAD_COMMITTED: slow subresources are not a startup failure.
             self->guard([self] {
                 self->navigationCommitted();
             });
