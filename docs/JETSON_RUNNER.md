@@ -110,6 +110,27 @@ These limits leave resources for the desktop; memory pressure can still make a
 build fail, which is preferable to making the workstation unusable. The job
 never changes the power mode; `nvpmodel -q` is read-only.
 
+### Weston launcher
+
+The `WebKitGTKWayland-*` tests are added where `weston` is in the PATH. On this
+board it comes from `nvidia-l4t-weston`, whose headless backend uses libpng,
+cairo and libjpeg without linking them, so it stops with
+`undefined symbol: png_set_longjmp_fn` (#818, observed with
+39.2.2-20261112230500). Reinstalling does not help, and Ubuntu's `weston` is not
+a drop-in replacement for the NVIDIA package. As an administrator, install this
+launcher as `/opt/webfront-runner-tools/bin/weston`, owned by root, mode 755:
+
+```sh
+#!/bin/sh
+# nvidia-l4t-weston's headless backend uses libpng, cairo and libjpeg without linking them (WebFront #818).
+LD_PRELOAD="libpng16.so.16 libcairo.so.2 libjpeg.so.8${LD_PRELOAD:+ $LD_PRELOAD}" exec /usr/bin/weston "$@"
+```
+
+Put `/opt/webfront-runner-tools/bin` before `/usr/bin` in both the service PATH
+and the runner's `.path` file, then `systemctl daemon-reload` and restart the
+runner service. Only the runner sees the launcher; a manual `ctest` on the board
+selects it with `-DWEBFRONT_WESTON_EXECUTABLE=/opt/webfront-runner-tools/bin/weston`.
+
 ## Work and storage budget
 
 A single concurrency group serializes all board work; manual dispatch is an
