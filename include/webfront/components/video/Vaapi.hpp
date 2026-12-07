@@ -177,16 +177,29 @@ struct Stream {
     }
 };
 
-/// The lowest level whose frame size holds the image at 60 images a second.
+/// The lowest level of H.264 (table A-1) that holds the image, in size, in side and at 60 images a second.
 inline int levelFor(int width, int height) {
-    const int macroblocks = ((width + 15) / 16) * ((height + 15) / 16);
-    if (macroblocks <= 1620)
-        return 31;
-    if (macroblocks <= 3600)
-        return 32;
-    if (macroblocks <= 8192)
-        return 42;
-    return macroblocks <= 22080 ? 50 : 52;
+    struct Level {
+        int          number;
+        std::int64_t perSecond, perImage;  // macroblocks
+    };
+    constexpr std::array<Level, 10> levels{
+        {{31, 108'000, 3'600},
+         {32, 216'000, 5'120},
+         {40, 245'760, 8'192},
+         {42, 522'240, 8'704},
+         {50, 589'824, 22'080},
+         {51, 983'040, 36'864},
+         {52, 2'073'600, 36'864},
+         {60, 4'177'920, 139'264},
+         {61, 8'355'840, 139'264},
+         {62, 16'711'680, 139'264}}
+    };
+    const std::int64_t across = (width + 15) / 16, down = (height + 15) / 16, image = across * down;
+    for (const auto& level : levels)
+        if (image <= level.perImage && image * 60 <= level.perSecond && across * across <= 8 * level.perImage && down * down <= 8 * level.perImage)
+            return level.number;
+    return 62;
 }
 
 inline std::vector<std::uint8_t> sequenceParameters(const Stream& stream) {

@@ -204,6 +204,13 @@ void sequenceParametersForbidReordering() {
 }
 
 #ifdef WEBFRONT_VIDEO_VAAPI
+/// The level says what the stream asks of a decoder, at 60 images a second.
+void levelsHoldTheRate() {
+    using video::vaapi::levelFor;
+    check(levelFor(960, 720) == 32 && levelFor(1920, 1080) == 42 && levelFor(2560, 1440) == 51 && levelFor(3840, 2160) == 52,
+          "a level holds the size and the rate");
+}
+
 /// A driver may write one parameter set and not the other: the keyframe gets the one it lacks, in order.
 void keyframesAreCompleted() {
     const std::vector<std::uint8_t> sequence{0, 0, 0, 1, 0x67, 1}, picture{0, 0, 0, 1, 0x68, 2}, slice{0, 0, 0, 1, 0x65, 3};
@@ -248,6 +255,7 @@ int main(int argc, char** argv) {
 
 #ifdef WEBFRONT_VIDEO_VAAPI
     keyframesAreCompleted();
+    levelsHoldTheRate();
 #endif
 
 #ifdef WEBFRONT_VIDEO_VIDEOTOOLBOX
