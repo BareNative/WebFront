@@ -5,7 +5,7 @@
 // WebFront — tests/unit
 // Role: Encodes images on the NVIDIA GPU of the machine and checks the H.264 packets the image stream example sends.
 // Thread: worker-safe | Alloc: unrestricted
-// LLM: hardware test; exits 77 (skipped) where NVENC cannot open, unless given --require
+// LLM: hardware test; exits 77 (skipped) only where NVENC is unavailable, never on another failure; --require forbids the skip
 
 #include "../../examples/image-stream/NvencEncoder.hpp"
 
@@ -91,12 +91,15 @@ int main(int argc, char** argv) {
 
     try {
         static_cast<void>(imagestream::makeNvencEncoder(960, 720));
-    } catch (const std::runtime_error& error) {
+    } catch (const imagestream::NvencUnavailable& error) {
         std::cout << error.what() << '\n';
         if (failures != 0 || required)
             return 1;
         std::cout << "skipped: no NVENC on this machine\n";
         return 77;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
     }
     try {
         encodes(960, 720);

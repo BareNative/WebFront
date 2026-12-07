@@ -32,6 +32,14 @@
 #include <ffnvcodec/nvEncodeAPI.h>
 
 namespace imagestream {
+
+/// This machine cannot encode: no NVIDIA library, a driver too old, no GPU with a video encoder, or no session left. Any
+/// other failure of the encoder is a std::runtime_error.
+class NvencUnavailable : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 namespace nvenc {
 
 /// A library of the NVIDIA driver, kept loaded for the life of the process. On Windows only System32 is searched.
@@ -43,8 +51,10 @@ inline void* function(const char* library, const char* name) {
     void* module = dlopen(library, RTLD_NOW | RTLD_LOCAL);
     void* found  = module ? dlsym(module, name) : nullptr;
 #endif
+    if (!module)
+        throw NvencUnavailable(std::string("NVENC: no ") + library + " (is an NVIDIA driver installed?)");
     if (!found)
-        throw std::runtime_error(std::string("NVENC: no ") + name + " in " + library + " (is an NVIDIA driver installed?)");
+        throw std::runtime_error(std::string("NVENC: no ") + name + " in " + library);
     return found;
 }
 
@@ -77,7 +87,7 @@ private:
         std::uint32_t supported = 0;
         auto*         version   = load<NVENCSTATUS NVENCAPI(std::uint32_t*)>(encode, "NvEncodeAPIGetMaxSupportedVersion");
         if (version(&supported) != NV_ENC_SUCCESS || supported < ((NVENCAPI_MAJOR_VERSION << 4) | NVENCAPI_MINOR_VERSION))
-            throw std::runtime_error("NVENC: the NVIDIA driver is older than this build's NVENC interface, update it");
+            throw NvencUnavailable("NVENC: the NVIDIA driver is older than this build's NVENC interface, update it");
         api.version  = NV_ENCODE_API_FUNCTION_LIST_VER;
         auto* create = load<NVENCSTATUS NVENCAPI(NV_ENCODE_API_FUNCTION_LIST*)>(encode, "NvEncodeAPICreateInstance");
         if (create(&api) != NV_ENC_SUCCESS)
@@ -88,8 +98,10 @@ private:
         auto*    newContext = load<tcuCtxCreate_v2>(cuda, "cuCtxCreate_v2");
         auto*    pop        = load<tcuCtxPopCurrent_v2>(cuda, "cuCtxPopCurrent_v2");
         CUdevice first      = 0;
-        if (init(0) != CUDA_SUCCESS || device(&first, 0) != CUDA_SUCCESS || newContext(&context, 0, first) != CUDA_SUCCESS)
-            throw std::runtime_error("NVENC: no usable NVIDIA GPU");
+        if (init(0) != CUDA_SUCCESS || device(&first, 0) != CUDA_SUCCESS)
+            throw NvencUnavailable("NVENC: no usable NVIDIA GPU");
+        if (newContext(&context, 0, first) != CUDA_SUCCESS)
+            throw std::runtime_error("NVENC: cuCtxCreate_v2 failed");
         CUcontext popped = nullptr;
         pop(&popped);  // NVENC is given the context; it needs not stay current on this thread
     }
@@ -186,8 +198,12 @@ private:
         opening.deviceType = NV_ENC_DEVICE_TYPE_CUDA;
         opening.device     = driver.context;
         opening.apiVersion = NVENCAPI_VERSION;
-        // Consumer GPUs limit the sessions open at once: this is where one too many fails.
-        check(driver.api.nvEncOpenEncodeSessionEx(&opening, &session), "nvEncOpenEncodeSessionEx");
+        // A GPU without a video encoder fails here, as does one session too many on a consumer GPU.
+        const auto opened = driver.api.nvEncOpenEncodeSessionEx(&opening, &session);
+        if (opened == NV_ENC_ERR_NO_ENCODE_DEVICE || opened == NV_ENC_ERR_UNSUPPORTED_DEVICE || opened == NV_ENC_ERR_OUT_OF_MEMORY
+            || opened == NV_ENC_ERR_INCOMPATIBLE_CLIENT_KEY)
+            throw NvencUnavailable("NVENC: no encode session on this GPU, status " + std::to_string(opened));
+        check(opened, "nvEncOpenEncodeSessionEx");
 
         NV_ENC_PRESET_CONFIG preset{};
         preset.version           = NV_ENC_PRESET_CONFIG_VER;
@@ -255,8 +271,8 @@ private:
 
 }  // namespace nvenc
 
-/// An H.264 encoder on the first NVIDIA GPU. Throws std::runtime_error when the machine has none, its driver is too old
-/// or no further session can be opened.
+/// An H.264 encoder on the first NVIDIA GPU. Throws NvencUnavailable when the machine has none, its driver is too old
+/// or no further session can be opened, and std::runtime_error when the encoder fails.
 inline std::unique_ptr<VideoEncoder> makeNvencEncoder(int width, int height) {
     return std::make_unique<nvenc::Encoder>(width, height);
 }
