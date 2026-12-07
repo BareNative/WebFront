@@ -113,6 +113,10 @@ int main(int argc, char** argv) {
                 for (const auto& backend : video::backends())
                     if (backend.name == argv[3])
                         make = backend.make;
+#ifdef WEBFRONT_VIDEO_VIDEOTOOLBOX
+                if (std::string_view{argv[3]} == "VideoToolbox software")
+                    make = &video::makeVideoToolboxSoftwareEncoder;
+#endif
                 if (!make) {
                     std::cout << "this build has no " << argv[3] << " encoder" << std::endl;
                     return 77;

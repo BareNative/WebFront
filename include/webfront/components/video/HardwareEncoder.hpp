@@ -14,6 +14,9 @@
 #ifdef WEBFRONT_VIDEO_NVENC
     #include "Nvenc.hpp"
 #endif
+#ifdef WEBFRONT_VIDEO_VIDEOTOOLBOX
+    #include "VideoToolbox.hpp"
+#endif
 // Windows offers the encoder of any GPU: nothing to install, and nothing to ask the build for.
 #if defined(_WIN32) && defined(_MSC_VER)
     #include "MediaFoundation.hpp"
@@ -38,6 +41,9 @@ inline std::span<const Backend> backends() {
 #endif
 #if defined(_WIN32) && defined(_MSC_VER)
         {"Media Foundation", &makeMediaFoundationEncoder},
+#endif
+#ifdef WEBFRONT_VIDEO_VIDEOTOOLBOX
+        {    "VideoToolbox",    &makeVideoToolboxEncoder},
 #endif
     };
     return built;

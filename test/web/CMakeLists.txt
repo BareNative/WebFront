@@ -215,6 +215,13 @@ if(_browser_tests_available)
             webfront_use_own_profile(HostLoopVideo-${_mode} host-loop-video)
         endforeach()
         set_tests_properties(HostLoopVideo-hardware PROPERTIES SKIP_RETURN_CODE 77)
+        # A virtual Mac may have no hardware encoder: what VideoToolbox gives on the processor must decode too.
+        if(APPLE)
+            add_test(NAME HostLoopVideo-videotoolbox
+                COMMAND ${_host_loop_video_runner} $<TARGET_FILE:host_loop_video> hardware ${_expected} "VideoToolbox software")
+            webfront_set_browser_test_properties(HostLoopVideo-videotoolbox "${CMAKE_CURRENT_SOURCE_DIR}" 90)
+            webfront_use_own_profile(HostLoopVideo-videotoolbox host-loop-video)
+        endif()
         # NVENC comes first where there is an NVIDIA GPU: the encoder of Windows has its own case.
         if(MSVC)
             add_test(NAME HostLoopVideo-media-foundation

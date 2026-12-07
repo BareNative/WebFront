@@ -211,6 +211,15 @@ int main(int argc, char** argv) {
     check(refused, "a size beyond what H.264 holds is refused");
     streamsFollowConnections();
 
+#ifdef WEBFRONT_VIDEO_VIDEOTOOLBOX
+    // A virtual Mac may have no hardware encoder: the encoder macOS runs on the processor checks the same code.
+    try {
+        checkBackend({"VideoToolbox", &video::makeVideoToolboxSoftwareEncoder});
+    } catch (const std::exception& error) {
+        check(false, error.what());
+    }
+#endif
+
     std::size_t usable = 0;
     bool        found  = wanted.empty();
     for (const auto& backend : video::backends()) {

@@ -67,4 +67,10 @@ function(webfront_link_video target)
         target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
         target_compile_definitions(${target} PRIVATE WEBFRONT_VIDEO_NVENC)
     endif()
+    # VideoToolbox is part of macOS: nothing to download.
+    if(APPLE)
+        target_link_libraries(${target} PRIVATE "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo"
+            "-framework CoreFoundation")
+        target_compile_definitions(${target} PRIVATE WEBFRONT_VIDEO_VIDEOTOOLBOX)
+    endif()
 endfunction()

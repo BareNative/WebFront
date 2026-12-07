@@ -56,6 +56,7 @@ webfront_link_video(my_application)   # after find_package(WebFront) or add_subd
 | --- | --- | --- | --- |
 | NVENC | Windows, Linux, WSL 2 | MIT interface headers (see below) | an NVIDIA GPU with a video encoder and its driver |
 | Media Foundation | Windows (MSVC) | nothing | a GPU whose driver brings an H.264 encoder: AMD, Intel, NVIDIA and others |
+| VideoToolbox | macOS | nothing | the video encoder of the Mac |
 
 The backends are tried in that order. **Media Foundation needs nothing to install**: it is part of Windows (an N edition
 wants the Media Feature Pack) and is loaded when the program runs.
