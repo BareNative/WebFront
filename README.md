@@ -75,12 +75,14 @@ These mechanisms help control serialization, update frequency and UI overhead. E
 
 For a measured example, the Boing Ball on **Jetson Orin Nano Super 8 GB** (`MAXN_SUPER` power mode) displays in its native window:
 
-| Scene | CPU (6 threads) | CUDA | CUDA with GPU buffers |
-| --- | ---: | ---: | ---: |
-| Opaque ball | 15 images/s | 25 images/s | 30 images/s |
-| Glass and light beams | About 0.85 images/s | 13 images/s | 14 images/s |
+| Scene | Window | CPU (6 threads) | CUDA |
+| --- | --- | ---: | ---: |
+| Opaque ball | default | 15–16 images/s | 26–27 images/s |
+| Opaque ball | GPU buffers | 16 images/s | 30 images/s |
+| Glass and light beams | default | About 0.85 images/s | 13–14 images/s |
+| Glass and light beams | GPU buffers | About 0.85 images/s | 14 images/s |
 
-Scene: 960 × 720, four rays per pixel; window: 800 × 600 CSS pixels on an X11 desktop whose screen refreshes at 30 Hz, the ceiling of these figures. Release build, GCC 13.3, CUDA 13.2.86, L4T R39.2.2, WebKitGTK 2.52.6 in development mode (sandbox disabled). This board has no video encoder: the opaque image travels as run lengths and the glass one as JPEG encoded on the GPU. [GPU buffers](docs/WEBKITGTK.md#gpu-buffers) are an option of the window, off by default (`--hardware-buffers` in the example); that column was measured with the environment variable the option sets. The opaque CUDA figure without them is the least stable, from 17 to 25 images/s across passes. These are board-specific observations, not universal throughput guarantees. The [measurement report](docs/HOST_LOOP_EXAMPLE.md#measurements-of-2026-12-07) separates compute, transport and drawing, and gives their conditions.
+Scene: 960 × 720, four rays per pixel; window: 800 × 600 CSS pixels on an X11 desktop whose screen refreshes at 30 Hz, the ceiling of these figures. Release build, GCC 13.3, CUDA 13.2.86, L4T R39.2.2, WebKitGTK 2.52.6 in development mode (sandbox disabled). This board has no video encoder: the opaque image travels as run lengths and the glass one as JPEG encoded on the GPU. [GPU buffers](docs/WEBKITGTK.md#gpu-buffers) are an option of the window, off by default (`--hardware-buffers` in the example). Two passes of each. The opaque CUDA figure of the default window is the least stable: other passes the same day gave from 17 to 25 images/s. These are board-specific observations, not universal throughput guarantees. The [measurement report](docs/HOST_LOOP_EXAMPLE.md#measurements-of-2026-12-07) separates compute, transport and drawing, and gives their conditions.
 
 ## Find your starting point
 
