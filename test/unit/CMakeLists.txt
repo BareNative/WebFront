@@ -608,6 +608,18 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
   set_tests_properties(WatchPolicyRejects.NONE PROPERTIES TIMEOUT 60 LABELS fast)
 endif()
 
+# The NVIDIA video encoder of the image stream example (docs/IMAGE_STREAMS.md): built when asked for, and skipped where the
+# machine has no NVENC. Run nvenc_encoder_test --require on a machine with a GPU to make that skip a failure.
+include(ImageStreamNvenc)
+if(WEBFRONT_IMAGE_STREAM_NVENC)
+    add_executable(nvenc_encoder_test NvencEncoderTest.cpp)
+    target_compile_features(nvenc_encoder_test PRIVATE cxx_std_23)
+    target_link_libraries(nvenc_encoder_test PRIVATE WebFront_test_hardening WebFront_warnings)
+    webfront_link_image_stream_nvenc(nvenc_encoder_test WEBFRONT_EXAMPLE_NVENC)
+    add_test(NAME NvencEncoder COMMAND nvenc_encoder_test)
+    set_tests_properties(NvencEncoder PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 LABELS fast)
+endif()
+
 # A project outside WebFront finds the installed WebFrontBdd package, writes scenarios and has CTest discover them (#647).
 # Only the top-level project installs the package, so only it can run this check.
 if(WEBFRONT_IS_TOP_LEVEL)
