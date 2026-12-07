@@ -184,6 +184,7 @@ include(WebFrontPackage)
 include(WebFrontUpdater)
 # webfront_link_video(): what the optional hardware video encoders need (docs/VIDEO.md).
 include(WebFrontVideo)
+include(WebFrontSharedImages)
 
 if(WEBFRONT_ENABLE_TESTING OR WEBFRONT_ENABLE_FUZZING)
   include(TestHardening)

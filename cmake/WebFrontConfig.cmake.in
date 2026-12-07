@@ -198,6 +198,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/WebFrontPackage.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/WebFrontUpdater.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/WebFrontSbom.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/WebFrontVideo.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/WebFrontSharedImages.cmake")
 # The installed headers are the sources the build uses: their revisions were recorded at installation.
 set(_webfront_sbom_root "${_webfront_include}/webfront" CACHE INTERNAL "The WebFront sources")
 set(stdnet_SOURCE_DIR "${_webfront_include}/webfront-deps/stdnet")

@@ -1,0 +1,71 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Shared images</title>
+<p>Shared images test</p>
+<iframe title="a frame of the same origin" hidden></iframe>
+<script src="WebFront.js"></script>
+<script>
+    // The checks of test/web/WebKitGTKSharedImages.cpp. The page reports to C++, which closes the window.
+    // ?absent: the application shares nothing. ?foreign: another origin of the same server. ?frame: inside the iframe.
+    const mode = location.search.slice(1).split('&')[0];
+    const need = (condition, what) => { if (!condition) throw new Error(what); };
+    const call = (name, ...args) => webFront.cppFunction(name)(...args);
+
+    async function arrived() {
+        for (let tries = 0; tries < 500; ++tries) {
+            if (window.webfrontSharedImages && webfrontSharedImages.available()) return;
+            await new Promise(done => setTimeout(done, 10));
+        }
+        throw new Error(window.webfrontSharedImages ? 'the memory never arrived' : 'the extension defined nothing');
+    }
+
+    const holds = (bytes, value) => bytes && bytes.length === 1000 && bytes.every(byte => byte === value);
+
+    async function reads() {
+        await arrived();
+        const first = await call('shared.write', 7);
+        need(holds(webfrontSharedImages.read(first), 7), 'the first image was not read');
+        for (const wrong of [0, -1, first + 1, 4294967296 + first, NaN, 1e300])
+            need(webfrontSharedImages.read(wrong) === null, `read(${wrong}) returned something`);
+        const second = await call('shared.write', 8);
+        const third = await call('shared.write', 9);
+        need(holds(webfrontSharedImages.read(first), 7) && holds(webfrontSharedImages.read(second), 8), 'an image was lost early');
+        const fourth = await call('shared.write', 10);  // the slot of the first one
+        need(webfrontSharedImages.read(first) === null, 'a rewritten image was returned');
+        need(holds(webfrontSharedImages.read(third), 9) && holds(webfrontSharedImages.read(fourth), 10), 'a later image was not read');
+        const empty = await call('shared.write', -1);
+        need(webfrontSharedImages.read(empty).length === 0, 'an empty image was not read as empty');
+
+        const frame = document.querySelector('iframe');
+        await new Promise(done => { frame.onload = done; frame.src = 'shared-images.html?frame'; });
+        need(frame.contentWindow.webfrontSharedImages === undefined, 'a frame was given the images');
+
+        if (!sessionStorage.getItem('reloaded')) {
+            sessionStorage.setItem('reloaded', 'yes');
+            location.reload();
+            return false;
+        }
+        await call('shared.passed', 'reloaded');
+        location.href = `http://localhost:${location.port}/shared-images.html?foreign`;
+        return false;
+    }
+
+    (async () => {
+        if (mode === 'frame') return;
+        try {
+            await webFront.ready;
+            if (mode === 'absent' || mode === 'foreign') {
+                need(window.webfrontSharedImages === undefined, 'the images were offered');
+                await call('shared.passed', mode);
+            } else if (mode === 'sandboxed') {
+                await arrived();
+                need(holds(webfrontSharedImages.read(await call('shared.write', 7)), 7), 'the image was not read');
+                await call('shared.passed', mode);
+            } else if (await reads() === false) {
+                return;
+            }
+        } catch (error) {
+            await call('shared.failed', `${mode || 'reads'}: ${error.message}`).catch(() => {});
+        }
+    })();
+</script>

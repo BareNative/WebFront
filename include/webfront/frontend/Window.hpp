@@ -13,6 +13,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -27,6 +28,10 @@
 #endif
 
 namespace webfront {
+
+namespace images {
+class SharedImages;
+}
 
 /**
  * @brief Initial native window of the embedded frontends (the system browser ignores it).
@@ -69,6 +74,9 @@ struct WindowOptions {
     /// the application's first window is used; that of a secondary window is ignored, as `media` is. Other frontends ignore
     /// it.
     bool hardwareBuffers{false};
+    /// WebKitGTK only: memory the host writes images into and the first window's page reads, without the bridge
+    /// (SharedImages.hpp). Null (the default) shares nothing. Other frontends and secondary windows ignore it.
+    std::shared_ptr<images::SharedImages> sharedImages{};
 };
 
 /// @brief One entry of a native menu (WindowControl.hpp). A submenu has `items` and no `id`.

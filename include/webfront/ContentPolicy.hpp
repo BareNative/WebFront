@@ -238,6 +238,11 @@ public:
         return origin && *origin == applicationOrigin;
     }
 
+    /// The application's own origin, serialized as an engine writes it: lower case, without the default port.
+    [[nodiscard]] const std::string& origin() const noexcept {
+        return applicationOrigin;
+    }
+
     // Popups always leave the embedded session. Only HTTP(S) is forwarded, never shell/file schemes.
     template <typename Launcher>
     void handlePopup(const std::string& url, bool userInitiated, Launcher&& launch) const {
