@@ -296,26 +296,26 @@ the glass one JPEG, or pixels with `--no-video`. `bridge` leaves out the encodin
 
 | Ball, transport | Interface | Engine | compute | copy | pack | bridge | draw | displayed |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| opaque, runs | window | CPU | 45.8 ms | 0 | 1.1 ms | 4.7 ms | 5 ms | 15 images/s |
-| opaque, runs | window | CUDA | 2.0 ms | 0.7 ms | 1.1 ms | 6.6 ms | 9 ms | 17 images/s |
-| glass, pixels | window | CPU | 1184 ms | 0 | 0 | 23.6 ms | 1 ms | about 0.85 images/s |
-| glass, pixels | window | CUDA | 48.0 ms | 0.8 ms | 0 | 35.0 ms | 1 ms | 11 images/s |
-| glass, JPEG | window | CPU | 1123 ms | 0 | 0 | 3.7 ms | 12 ms | about 0.85 images/s |
-| glass, JPEG | window | CUDA | 46.4 ms | 0.8 ms | 0 | 3.7 ms | 15 ms | 13 images/s |
-| opaque, runs | Brave | CPU | 44.4 ms | 0 | 1.0 ms | 3.3 ms | 7.3 ms | 16 images/s |
-| opaque, runs | Brave | CUDA | 2.3 ms | 0.8 ms | 1.6 ms | 3.7 ms | 10.6 ms | 30 images/s |
-| glass, pixels | Brave | CPU | 1134 ms | 0 | 0 | 16.9 ms | 0.6 ms | about 0.85 images/s |
-| glass, pixels | Brave | CUDA | 43.6 ms | 0.7 ms | 0 | 16.3 ms | 0.6 ms | 15 images/s |
-| glass, JPEG | Brave | CPU | 1127 ms | 0 | 0 | 3.5 ms | 6.7 ms | about 0.85 images/s |
-| glass, JPEG | Brave | CUDA | 44.3 ms | 0.8 ms | 0 | 2.8 ms | 13.5 ms | 15 images/s |
+| opaque, runs | window | CPU | 44.8 ms | 0 | 1.1 ms | 4.9 ms | 5 ms | 15 images/s |
+| opaque, runs | window | CUDA | 1.7 ms | 0.8 ms | 1.4 ms | 6.5 ms | 9 ms | 25 images/s (20 to 29) |
+| glass, JPEG | window | CPU | 1132 ms | 0 | 0 | 3.4 ms | 13 ms | about 0.85 images/s |
+| glass, JPEG | window | CUDA | 45.8 ms | 0.8 ms | 0 | 3.7 ms | 16 ms | 13 images/s |
+| glass, pixels | window | CPU | 1117 ms | 0 | 0 | 23.9 ms | 1 ms | about 0.85 images/s |
+| glass, pixels | window | CUDA | 45.1 ms | 0.8 ms | 0 | 34.5 ms | 1 ms | 12 images/s |
+| opaque, runs | Brave | CPU | 44.2 ms | 0 | 1.0 ms | 3.1 ms | 7.1 ms | 16 images/s |
+| opaque, runs | Brave | CUDA | 2.5 ms | 0.8 ms | 1.1 ms | 3.5 ms | 11.4 ms | 30 images/s |
+| glass, JPEG | Brave | CPU | 1135 ms | 0 | 0 | 3.5 ms | 6.5 ms | about 0.85 images/s |
+| glass, JPEG | Brave | CUDA | 42.0 ms | 0.8 ms | 0 | 2.4 ms | 13.5 ms | 15 images/s |
+| glass, pixels | Brave | CPU | 1133 ms | 0 | 0 | 9.7 ms | 0.5 ms | about 0.85 images/s |
+| glass, pixels | Brave | CUDA | 42.1 ms | 0.8 ms | 0 | 15.8 ms | 0.6 ms | 15 images/s |
 
-The JPEG rows were measured with the prototype of this path, which encodes with the same nvJPEG calls; the others with
-the example as it was before it, which sends runs and pixels the same way.
+One pass per configuration. An earlier pass the same day gave the same figures within a frame per second, except the
+opaque CUDA ball in the window (17 images/s) and the JPEG against pixels of the glass one there (13 against 11).
 
-JPEG shortens what lies between the host and the canvas (36 ms to 19 ms in the window with CUDA, transport and drawing)
+JPEG shortens what lies between the host and the canvas (36 ms to 20 ms in the window with CUDA, transport and drawing)
 and sends about a twentieth of the bytes or less, which matters more to a browser on another machine than over loopback.
-It raises the rate only where that was the limit: in the window, not in Brave. Trying it for the opaque ball too changed
-no rate and made drawing slower, so that image stays as runs.
+The rate gains little: one or two images per second in the window, nothing in Brave. Trying it for the opaque ball too, in
+a prototype, raised no rate and made drawing slower, so that image stays as runs.
 
 ## Limits
 

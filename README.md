@@ -77,12 +77,12 @@ For a measured example, the Boing Ball on **Jetson Orin Nano Super 8 GB** (`MAXN
 
 | Scene | Interface | CPU (6 threads) | CUDA |
 | --- | --- | ---: | ---: |
-| Opaque ball | WebKitGTK window | 15 images/s | 17 images/s |
+| Opaque ball | WebKitGTK window | 15 images/s | 25 images/s |
 | Opaque ball | Brave | 16 images/s | 30 images/s |
 | Glass and light beams | WebKitGTK window | About 0.85 images/s | 13 images/s |
 | Glass and light beams | Brave | About 0.85 images/s | 15 images/s |
 
-Scene: 960 × 720, four rays per pixel; window: 800 × 600 CSS pixels on an X11 desktop. Release build, GCC 13.3, CUDA 13.2.86, L4T R39.2.2, WebKitGTK 2.52.6 in development mode (sandbox disabled), Brave 158. This board has no video encoder: the opaque image travels as run lengths and the glass one as JPEG encoded on the GPU. Sent as raw pixels, the CUDA glass ball displays 11 images/s in the window and 15 in Brave. These are board-specific observations, not universal throughput guarantees. The [measurement report](docs/HOST_LOOP_EXAMPLE.md#measurements-of-2026-12-07) separates compute, transport and drawing, and gives their conditions.
+Scene: 960 × 720, four rays per pixel; window: 800 × 600 CSS pixels on an X11 desktop. Release build, GCC 13.3, CUDA 13.2.86, L4T R39.2.2, WebKitGTK 2.52.6 in development mode (sandbox disabled), Brave 158. This board has no video encoder: the opaque image travels as run lengths and the glass one as JPEG encoded on the GPU. Sent as raw pixels, the CUDA glass ball displays 12 images/s in the window and 15 in Brave. The opaque CUDA window is the least stable figure: an earlier pass the same day gave 17 images/s. These are board-specific observations, not universal throughput guarantees. The [measurement report](docs/HOST_LOOP_EXAMPLE.md#measurements-of-2026-12-07) separates compute, transport and drawing, and gives their conditions.
 
 ## Find your starting point
 
