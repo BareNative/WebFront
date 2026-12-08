@@ -365,6 +365,10 @@ CUDA engine, two passes of each, images per second:
 | window, hardware buffers and shared memory (prototype) | 30, 30 | 18, 18 |
 | Brave (runs, JPEG) | 30, 30 | 15, 15 |
 
+The hardware buffers of that table were asked with the variable. Measured again through `--hardware-buffers`, two passes
+each: the opaque CUDA ball goes from 27 and 26 to 30 and 30 images/s, the glass one from 14 and 13 to 14 and 14, and the
+CPU rates do not change (15 to 16 on the opaque ball, about 0.85 on the glass one).
+
 With both, the window passes the browser on the glass ball, where the rate is not capped by the screen. Shared memory is
 not part of the example: the prototype needs WebKitGTK's sandbox disabled, filters neither origin nor frame, and would
 need what [ADR-017](adr/ADR-017-acces-direct-aux-frontends.md) asks of a direct transport.
