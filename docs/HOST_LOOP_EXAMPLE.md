@@ -39,6 +39,7 @@ build/examples/WebFrontHostLoop
 | `--browser` | Open the system browser even when the native window is built. |
 | `--stats` | Print the transport and timings of an image every second. |
 | `--no-video` | Send pixels even when the machine has a video or JPEG encoder. |
+| `--no-shared-memory` | Native WebKitGTK window: send the images over the bridge, as to a browser. |
 | `--capture-frames <1-600>` | With `--capture`, save numbered PNGs (`file-0000.png`, …) with a fixed 25 fps simulation clock. Each step waits for drawing and capture before advancing; rendering or PNG overhead never skips scene time. Default: one PNG at the exact `--capture` path. Failed frames return nonzero; earlier files remain. |
 | `--capture-demo` | With `--capture`, capture one continuous sequence, switch to glass after two thirds through the UI's settings handler, hide the statistics panel and use a 640 × 480 CSS-pixel window. Default: 300 frames (12 seconds at 25 fps); an explicit count must be a multiple of three. Combine with `--quality 0` for a 320 × 240 scene. |
 | `--capture <file.png>` | Write a PNG of what the native window shows after six seconds (`frontend::capturePng`), then stop the host. Requires a native frontend; incompatible with `--browser` and `--benchmark`. An unsuccessful capture or write, or closing before capture, returns a nonzero status. |
@@ -128,6 +129,11 @@ sent from its own thread with `ui.jsFunction`. Nothing is queued: a slow page ma
 hidden page none, and a disconnected browser's image is dropped. When the loop ends it drops the pending requests, so
 nothing still refers to a browser when the application is destroyed.
 
+**The WebKitGTK window reads the pixels in shared memory.** The host writes each image in memory it
+[shares with its window](WEBKITGTK.md#shared-images) and only its number crosses the bridge: no encoding, no packing the
+page would undo, no message of several megabytes. It takes precedence over what follows, which is for every other page:
+a system browser, another engine, a machine without the headers of the extension, or `--no-shared-memory`.
+
 **Video where it can, with nothing to choose.** Where the build has a video encoder that the machine runs
 ([VIDEO](VIDEO.md)) and the page decodes H.264 (`VideoDecoder`: WebView2, WKWebView, Chrome, Edge), the images travel as
 video, encoded on the host loop's thread; the panel names the encoder and the size of the packet. A page that cannot
@@ -140,7 +146,7 @@ length: each run of equal pixels becomes its length and the pixel, and the page 
 ball leave hardly two neighbours alike: its runs would take more room than its pixels (144 % at 640 x 480 with 4 rays),
 so that image goes as a JPEG encoded on the GPU where the build and the machine have nvJPEG
 ([VIDEO](VIDEO.md#jpeg-where-there-is-no-video)), such as a Jetson Orin Nano, and as it is elsewhere, or for a page that
-fails to decode it. The choice follows the ball and the machine; only `--no-video` asks for pixels.
+fails to decode it. The choice follows the ball and the machine; over the bridge, only `--no-video` asks for pixels.
 
 ### The bridge
 
@@ -148,8 +154,9 @@ fails to decode it. The choice follows the ball and the machine; only `--no-vide
 | --- | --- | --- |
 | `host.info()` → `[device, threads]` | page → C++ | The CUDA device (`""` when there is none) and the number of CPU threads. |
 | `host.settings(engine, paused, glass, quality)` → `revision` | page → C++ | `engine` 0 (CPU) or 1 (CUDA), `quality` 0 to 3. Rejects what the host cannot honour. Images computed with these settings carry at least this revision. |
-| `host.nextFrame(framesPerSecond, drawMs, bridgeMs, decodesVideo, decodesJpeg)` | page → C++ | The calling browser has shown its image, measured this, says whether it decodes H.264 and JPEG, and wants the next one. |
+| `host.nextFrame(framesPerSecond, drawMs, bridgeMs, decodesVideo, decodesJpeg, readsShared)` | page → C++ | The calling browser has shown its image, measured this, says whether it decodes H.264 and JPEG and reads the shared memory, and wants the next one. |
 | `host.stop()` | page → C++ | Ends the host's loop. |
+| `hostLoop.onShared(number, [sequence, width, height, raysPerPixel, revision], [engine, paused, glass, quality], [computeMs, copyMs, writeMs])` | C++ → page | Instead of the three calls below, for a page that reads the shared memory: the pixels are there under `number`. |
 | `hostLoop.onVideo(packet, [sequence, width, height, raysPerPixel, revision, keyframe, encoder], [engine, paused, glass, quality], [computeMs, copyMs, encodeMs])` | C++ → page | Instead of `onFrame`: one H.264 packet (Annex B) of this browser's stream. |
 | `hostLoop.onJpeg(file, [sequence, width, height, raysPerPixel, revision, encoder], [engine, paused, glass, quality], [computeMs, copyMs, encodeMs])` | C++ → page | Instead of `onFrame`, without video, for an image that is not packed: a whole JPEG file. |
 | `hostLoop.onFrame(data, [sequence, width, height, raysPerPixel, revision, packed], [engine, paused, glass, quality], [computeMs, copyMs, packMs])` | C++ → page | `data` is a `Uint32Array`: the `width * height` pixels, whose bytes are R, G, B, A (the page wraps the buffer in an `ImageData`), or, when `packed`, their runs (a length, then the pixel). |
@@ -166,6 +173,7 @@ returns to the real one. The page lets an image set its controls only if its rev
 | copy | the host | Bringing the pixels back from device memory. Zero on the CPU, which computes in place. |
 | pack | the host | The run-length encoding of the opaque image. Zero for the glass one. |
 | encode | the host | In place of pack when the image travels as video or JPEG: the encoder. |
+| write | the host | In place of pack when the image goes through shared memory: the copy into it, with the runs the loop packed before knowing. |
 | bridge | the page | The time between its request and the image, less compute, copy and pack: the request, the wait for the loop, the encoding, the WebSocket, and the decoding of the typed array in JavaScript. |
 | draw | the page | Expanding the runs, if any, and `putImageData` on the canvas; for a JPEG, decoding it and `drawImage`. |
 | displayed | the page | The images it really drew in animation frames during the last second: the rate seen, not the rate computed. |

@@ -217,6 +217,14 @@ if(_browser_tests_available)
             webfront_use_own_profile(HostLoopVideo-${_mode} host-loop-video)
         endforeach()
         set_tests_properties(HostLoopVideo-hardware PROPERTIES SKIP_RETURN_CODE 77)
+        # The images read from memory shared with the window, which only the WebKitGTK window offers.
+        if(WEBFRONT_WEBTEST_FRONTEND STREQUAL "WebKitGTK")
+            webfront_add_shared_images(host_loop_video)
+            add_test(NAME HostLoopVideo-shared COMMAND ${_host_loop_video_runner} $<TARGET_FILE:host_loop_video> shared)
+            webfront_set_browser_test_properties(HostLoopVideo-shared "${CMAKE_CURRENT_SOURCE_DIR}" 90)
+            webfront_use_own_profile(HostLoopVideo-shared host-loop-video)
+            set_tests_properties(HostLoopVideo-shared PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
         # A virtual Mac may have no hardware encoder: what VideoToolbox gives on the processor must decode too.
         if(APPLE)
             add_test(NAME HostLoopVideo-videotoolbox

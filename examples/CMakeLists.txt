@@ -30,6 +30,9 @@ add_executable(WebFrontHostLoop host-loop/HostLoop.cpp)
 target_link_libraries(WebFrontHostLoop PRIVATE WebFront WebFront_boing WebFront_warnings WebFront_options)
 webfront_link_video(WebFrontHostLoop)
 webfront_setup_frontends_for_target(WebFrontHostLoop)
+if(WEBFRONT_EMBED_WEBKITGTK)
+    webfront_add_shared_images(WebFrontHostLoop)
+endif()
 if(WEBFRONT_ENABLE_TESTING)
     add_test(NAME HostLoopCaptureModes COMMAND ${CMAKE_COMMAND}
         -DAPP=$<TARGET_FILE:WebFrontHostLoop>
