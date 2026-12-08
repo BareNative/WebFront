@@ -1,0 +1,84 @@
+# The application's MCP
+
+An application can serve its own functions to MCP clients: a coding agent in a terminal, or an assistant that shows MCP
+Apps views. This is a part of the product, decided in [ADR-030](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md).
+
+## Two MCPs, two authorities
+
+| | The application's MCP | The developer automation |
+| --- | --- | --- |
+| Header | `<webfront/mcp/Application.hpp>` | `<webfront/automation/...>` ([AUTOMATION](AUTOMATION.md)) |
+| Serves | The functions the application exposes | The developer environment: `wf`, its state |
+| In a distribution build | Yes | No, it does not compile |
+| Authority | The application's own | A development session and its grants |
+
+They share the listener's code and nothing else: each has its own port, token, MCP sessions, catalogue and private
+directory. No tool of one appears in the other.
+
+## Declaring tools
+
+```cpp
+#include <webfront/mcp/Application.hpp>
+
+app.cppFunction("measure", measure, webfront::callers::localView,
+                webfront::mcp::expose{.model = true, .app = true, .readOnly = true, .description = "Measure a signal on a pin"});
+
+app.mcpTool("who", [](const webfront::mcp::Call& call) { return call.client; },
+            webfront::mcp::expose{.model = true, .description = "Name the calling client"});
+
+auto mcp = webfront::mcp::serve(app, {.name = "bench", .version = "1.0.0", .instructions = text});
+```
+
+- `cppFunction` with an `expose` registers the function once, for the page and as a tool. It takes only business
+  arguments: nothing, or one structure described with `webfront::bridge::Struct<T>`. The calling `UI` and `mcp::Call` do not
+  compile there; when the two sides differ, register an adapter for each, calling the same operation.
+- `app.mcpTool` declares a tool of MCP alone. It may take `const webfront::mcp::Call&` first: the tool's name, the
+  session's number, the name the client declares and the audiences of the tool.
+- `webfront::bridgeFunctions(app)` takes an `expose` too, for the units that include only `Bridge.hpp`.
+- Argument and result types are those of [BRIDGE_TYPES](BRIDGE_TYPES.md#what-crosses-the-applications-mcp).
+- A name is 1 to 128 letters, digits, `_`, `-` or `.`, unique, outside the reserved `webfront.` prefix. A description and
+  at least one audience are required. `serve` closes the catalogue: a later declaration throws.
+- A function registered for the page alone is never a tool. Without a call to `serve`, nothing listens.
+
+## Who is admitted
+
+The page keeps the whole access requirement of its function (`callers::Requirement`, composed predicates included). MCP
+never evaluates it: its admission is the token of the service and the catalogue of the session. In the example above an
+ordinary browser is refused `measure`, the proven view of an embedded window runs it, and so does an MCP client that holds
+the token.
+
+A client that declares the MCP Apps extension (`io.modelcontextprotocol/ui`) is offered every tool, with
+`_meta.ui.visibility`; any other client sees the `.model` tools only, and another name is an unknown tool. The audiences
+are declarations: even a conforming host may call a tool for a view without a person asking.
+
+## Calls
+
+Every call runs on the application's server context, like the page's calls: keep a tool quick, and expect no answer
+before the server runs. A call not answered within `Options::callTimeout` (30 seconds) gets `webfront.timeout`; one that
+had not started does not start. A result has `structuredContent` described by the tool's `outputSchema` and a text; a
+failure is `isError` with `_meta["webfront/error"]` holding `code` and `message`: `webfront.malformed` for an argument or a
+result outside the contract, the code of a `webfront::BridgeError`, or `webfront.error`.
+
+`Options::onCall` is told, on the server context, the tool, session, client, audiences, duration and outcome of each call.
+Arguments are left out unless `Options::reportArguments` is set. Refused HTTP requests never reach it.
+
+## The token
+
+`serve` draws a new 256-bit token and writes the client configuration, `mcp.json`, in a private directory of this service
+(`mcp->configuration()`, mode 0600). Give it to a client that was started apart from the application.
+
+For a client the application starts itself, such as an agent in a `PtyPage` terminal, `mcp->clientEnvironment()` gives
+`WEBFRONT_MCP_URL`, `WEBFRONT_MCP_TOKEN` and `WEBFRONT_MCP_CONFIG` to add to the environment of the program.
+
+- **Every command that client runs inherits the token**, and so can call every tool. Give it only to a client you would
+  let use them.
+- The token is never logged and never part of a URL or a page.
+- Destroying the service, or the application's shutdown, closes the listener, revokes the token and removes the
+  directory. A restart draws another token, so an old configuration is refused.
+
+## What a result can do to a model
+
+A tool's result is read by a model that also reads the instructions of its user. A string that comes from a file, a device
+or another user may contain text written to be followed as instructions. Return data, name its origin, bound its size, and
+do not put in `instructions` or descriptions anything your application did not write. A decision that needs a person is
+asked by the application on a channel it controls, not inferred from a call.

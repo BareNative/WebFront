@@ -81,7 +81,7 @@ list(APPEND TESTS_LIST FormsTests.cpp ReactStoreTests.cpp DomDocumentTests.cpp D
 list(APPEND TESTS_LIST FileSystemTests.cpp NativeFSTests.cpp DownloadsTests.cpp StorageTests.cpp NativeStorageTests.cpp PtyTests.cpp)
 list(APPEND TESTS_LIST ImageStreamReportTests.cpp ImageStreamPacingTests.cpp DefaultFSTests.cpp StdnetShutdownTests.cpp ProfileLeaseTests.cpp SafePathTests.cpp UISubscribersTests.cpp)
 list(APPEND TESTS_LIST ReadBindingTests.cpp ViewAssociationTests.cpp WatchTests.cpp WatchTreeTests.cpp WatchContainersTests.cpp WatchPassTests.cpp WatchWriteTests.cpp IntrospectionTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp WebFrontTests.cpp WebLinkTests.cpp CEFPathsTests.cpp CEFMacrosTests.cpp)
-list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp McpTransportTests.cpp McpValuesTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp SharedImagesTests.cpp)
+list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp McpTransportTests.cpp McpApplicationTests.cpp McpValuesTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp SharedImagesTests.cpp)
 list(APPEND TESTS_LIST Main.cpp ScenarioIsolation.cpp FrontendUrlTests.cpp ApplicationUrlTests.cpp FrontendContractTests.cpp UIExecutorTests.cpp NativeWindowTests.cpp WindowRegistryTests.cpp WindowControlTests.cpp CommandsTests.cpp EmbeddedCoreAssetsTests.cpp)
 if(WEBFRONT_USE_MDDLOG)
   list(APPEND TESTS_LIST MddlogLoggerTests.cpp MddlogTransportTests.cpp)
@@ -629,6 +629,19 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
       ${CMAKE_CURRENT_SOURCE_DIR}/McpValuesRejects.cpp)
   set_tests_properties(McpValuesRejects.NONE PROPERTIES TIMEOUT 60 LABELS fast)
 endif()
+
+# A declaration shared with MCP takes only business arguments (ADR-030, section 2).
+foreach(_case IN ITEMS NONE UI CALL POSITIONAL UI_TOOL)
+  string(TOLOWER mcp_expose_${_case} _target)
+  add_library(${_target} OBJECT EXCLUDE_FROM_ALL McpExposeRejects.cpp)
+  target_link_libraries(${_target} PRIVATE WebFront WebFront_options)
+  add_test(NAME McpExposeRejects.${_case} COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --target ${_target} --config $<CONFIG>)
+  set_tests_properties(McpExposeRejects.${_case} PROPERTIES TIMEOUT 600 RESOURCE_LOCK mcp_expose_rejects)
+  if(NOT _case STREQUAL "NONE")
+    target_compile_definitions(${_target} PRIVATE REJECT_${_case})
+    set_tests_properties(McpExposeRejects.${_case} PROPERTIES PASS_REGULAR_EXPRESSION "takes only business arguments|An MCP tool takes nothing")
+  endif()
+endforeach()
 
 # The hardware video encoders (docs/VIDEO.md): the test runs those of the build, and is skipped where the machine has none.
 # Run video_encoder_test --require [name] on a machine with a GPU to make that skip a failure.
