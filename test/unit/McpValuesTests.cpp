@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-08
+//
+// WebFront — tests/unit
+// Role: The value contract of the application's MCP: schemas, each runtime refusal and the shape of the results (ADR-030 section 3).
+// Thread: worker-safe | Alloc: unrestricted
+// LLM: compile-time refusals are in McpValuesRejects.cpp
+
+#include <webfront/mcp/Values.hpp>
+#include <webfront/testing/Bdd.hpp>
+
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace webfront::bdd;
+
+namespace mcpvaluestests {
+struct Range {
+    double low{};
+    double high{};
+};
+struct Probe {
+    std::uint8_t               pin{};
+    std::string                label;
+    bool                       average{};
+    std::optional<int>         samples;
+    std::vector<Range>         ranges;
+    std::optional<std::string> note;
+};
+struct Reading {
+    double              value{};
+    std::string         unit;
+    std::optional<int>  samples;
+    std::vector<double> history;
+    Range               range;
+};
+struct Node {
+    std::vector<Node> children;
+};
+}  // namespace mcpvaluestests
+
+template <>
+struct webfront::bridge::Struct<mcpvaluestests::Range> {
+    static constexpr std::string_view name   = "Range";
+    static constexpr auto             fields = std::tuple{field("low", &mcpvaluestests::Range::low), field("high", &mcpvaluestests::Range::high)};
+};
+template <>
+struct webfront::bridge::Struct<mcpvaluestests::Probe> {
+    using T                                  = mcpvaluestests::Probe;
+    static constexpr std::string_view name   = "Probe";
+    static constexpr auto             fields = std::tuple{field("pin", &T::pin, 0, 30),
+                                                          field("label", &T::label),
+                                                          field("average", &T::average),
+                                                          field("samples", &T::samples),
+                                                          field("ranges", &T::ranges),
+                                                          field("note", &T::note)};
+};
+template <>
+struct webfront::bridge::Struct<mcpvaluestests::Reading> {
+    using T                                = mcpvaluestests::Reading;
+    static constexpr std::string_view name = "Reading";
+    static constexpr auto             fields =
+        std::tuple{field("value", &T::value), field("unit", &T::unit), field("samples", &T::samples), field("history", &T::history), field("range", &T::range)};
+};
+template <>
+struct webfront::bridge::Struct<mcpvaluestests::Node> {
+    static constexpr std::string_view name   = "Node";
+    static constexpr auto             fields = std::tuple{field("children", &mcpvaluestests::Node::children)};
+};
+
+namespace values = webfront::mcp::values;
+using mcpvaluestests::Probe;
+using mcpvaluestests::Reading;
+
+// What does not belong to the contract, checked where the compiler decides it; McpValuesRejects.cpp shows the messages.
+static_assert(values::Input<Probe> && values::Output<Reading> && values::Output<void> && values::Output<std::vector<std::optional<bool>>>);
+static_assert(!values::Output<long long> && !values::Output<std::uint64_t> && !values::Output<std::vector<std::int64_t>>);
+static_assert(!values::Output<char> && !values::Output<long double> && !values::Output<std::optional<std::optional<int>>>);
+static_assert(!values::Input<int> && !values::Input<std::string> && !values::Input<mcpvaluestests::Node>);
+
+namespace mcpvaluestests {
+std::string refusal(std::string_view arguments) {
+    try {
+        (void)values::decode<Probe>(arguments);
+    } catch (const std::invalid_argument& error) {
+        return error.what();
+    }
+    return {};
+}
+constexpr std::string_view valid = R"({"pin":4,"label":"PB4","average":false,"ranges":[{"low":0,"high":3.3}]})";
+}  // namespace mcpvaluestests
+
+const Scenario mcpValueSchemas{
+    "The MCP value contract describes the types as JSON schemas",
+    [] {
+        then("the input schema carries the names, the types, the bounds and the required fields", [] {
+            const auto schema = values::inputSchema<Probe>();
+            require(schema
+                    == R"({"type":"object","properties":{"pin":{"type":"integer","minimum":0,"maximum":30},"label":{"type":"string"},)"
+                       R"("average":{"type":"boolean"},"samples":{"anyOf":[{"type":"integer","minimum":-2147483648,"maximum":2147483647},{"type":"null"}]},)"
+                       R"("ranges":{"type":"array","items":{"type":"object","properties":{"low":{"type":"number"},"high":{"type":"number"}},)"
+                       R"("required":["low","high"],"additionalProperties":false}},"note":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
+                       R"("required":["pin","label","average","ranges"],"additionalProperties":false})");
+            require(values::emptyInputSchema() == R"({"type":"object","additionalProperties":false})");
+        });
+        then("a structure is its own output schema and any other value is enveloped", [] {
+            require(values::outputSchema<Reading>().find(R"("required":["value","unit","samples","history","range"])") != std::string::npos);
+            require(values::outputSchema<bool>()
+                    == R"({"type":"object","properties":{"value":{"type":"boolean"}},"required":["value"],"additionalProperties":false})");
+            require(values::outputSchema<void>().empty());
+        });
+    }};
+
+const Scenario mcpValueDecoding{"MCP arguments are validated whole before they are used", [] {
+                                    using namespace mcpvaluestests;
+                                    then("a valid object builds the structure, an absent or null optional staying empty", [] {
+                                        const auto probe = values::decode<Probe>(valid);
+                                        require(probe.pin == 4 && probe.label == "PB4" && !probe.average && !probe.samples && !probe.note);
+                                        require(probe.ranges.size() == 1 && probe.ranges.front().high == 3.3);
+                                        const auto full = values::decode<Probe>(
+                                            R"({"pin":4.0,"label":"é","average":true,"samples":3e1,"ranges":[],"note":null})");
+                                        require(full.pin == 4 && full.samples == 30 && full.ranges.empty() && !full.note && full.label == "é");
+                                    });
+                                    then("every break of the contract is refused with the place it happens", [] {
+                                        const auto with = [](std::string_view from, std::string_view to) {
+                                            std::string text{valid};
+                                            text.replace(text.find(from), from.size(), to);
+                                            return refusal(text);
+                                        };
+                                        require(with(R"("pin":4)", R"("pin":31)") == "pin: expected an integer from 0 to 30");
+                                        require(with(R"("pin":4)", R"("pin":-1)") == "pin: expected an integer from 0 to 30");
+                                        require(with(R"("pin":4)", R"("pin":4.5)") == "pin: expected an integer from 0 to 30");
+                                        require(with(R"("pin":4)", R"("pin":"4")") == "pin: expected an integer from 0 to 30");
+                                        require(with(R"("pin":4)", R"("pin":99999999999999999999)") == "pin: expected an integer from 0 to 30");
+                                        require(with(R"("average":false)", R"("average":"false")") == "average: expected true or false");
+                                        require(with(R"("average":false)", R"("average":0)") == "average: expected true or false");
+                                        require(with(R"("label":"PB4")", R"("label":null)") == "label: expected a string");
+                                        require(with(R"("label":"PB4",)", "") == "label: required");
+                                        require(with(R"("high":3.3)", R"("high":1e999)") == "ranges[0].high: expected a finite number");
+                                        require(with(R"("high":3.3)", R"("high":true)") == "ranges[0].high: expected a number");
+                                        require(with(R"("high":3.3)", R"("high":3.3,"mid":1)") == "ranges[0].mid: unknown property");
+                                        require(with(R"("pin":4)", R"("pin":4,"pin":5)") == "pin: given twice");
+                                        require(with(R"("pin":4)", R"("pin":4,"extra":1)") == "extra: unknown property");
+                                        require(with(R"("ranges":[{"low":0,"high":3.3}])", R"("ranges":{})") == "ranges: expected an array");
+                                        require(!refusal("[]").empty());
+                                        require(!refusal("{\"pin\":" + std::string(40, '[') + std::string(40, ']') + "}").empty());
+                                        require(!refusal(std::string(70000, ' ') + "{}").empty());
+                                        require(!refusal("{\"label\":\"\xff\"}").empty());
+                                    });
+                                    then("a tool without argument accepts an empty object only", [] {
+                                        values::decodeEmpty("{}");
+                                        requireThrows<values::ValueError>([] {
+                                            values::decodeEmpty(R"({"pin":1})");
+                                        });
+                                    });
+                                }};
+
+const Scenario mcpValueEncoding{"MCP results keep their types distinct", [] {
+                                    then("a structure is the structured content and its text", [] {
+                                        const auto result = values::encode<Reading>(Reading{
+                                            .value   = 1.5,
+                                            .unit    = "V",
+                                            .samples = std::nullopt,
+                                            .history = {1, 2.5},
+                                            .range   = {0, 3.3}
+                                        });
+                                        require(result.structured
+                                                == R"({"value":1.5,"unit":"V","samples":null,"history":[1,2.5],"range":{"low":0,"high":3.3}})");
+                                        require(result.text == result.structured);
+                                    });
+                                    then("false, the string false, an absent value and nothing differ", [] {
+                                        require(values::encode<bool>(false).structured == R"({"value":false})");
+                                        require(values::encode<std::string>("false").structured == R"({"value":"false"})");
+                                        require(values::encode<std::string>("false").text == "false");
+                                        require(values::encode<std::optional<bool>>(std::nullopt).structured == R"({"value":null})");
+                                        require(values::encode<std::vector<bool>>({true, false}).structured == R"({"value":[true,false]})");
+                                        const auto nothing = values::acknowledgement();
+                                        require(nothing.structured.empty() && !nothing.text.empty());
+                                    });
+                                    then("a value that JSON cannot carry is an error, never an approximation", [] {
+                                        requireThrows<values::ValueError>([] {
+                                            (void)values::encode<double>(std::numeric_limits<double>::quiet_NaN());
+                                        });
+                                        requireThrows<values::ValueError>([] {
+                                            (void)values::encode<float>(std::numeric_limits<float>::infinity());
+                                        });
+                                        requireThrows<values::ValueError>([] {
+                                            (void)values::encode<std::string>("\xc3");
+                                        });
+                                        requireThrows<values::ValueError>([] {
+                                            (void)values::encode<std::string>(std::string(values::resultLimit + 1, 'a'));
+                                        });
+                                        requireThrows<values::ValueError>([] {
+                                            (void)values::encode<std::vector<int>>(std::vector<int>(values::resultLimit, 1));
+                                        });
+                                        requireThrows<values::ValueError>([] {
+                                            (void)values::encode<const char*>(nullptr);
+                                        });
+                                    });
+                                }};
