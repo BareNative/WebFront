@@ -189,9 +189,9 @@ counted in `bridge`: read `bridge` as "everything between the host and the canva
 
 ## Measurements on a Jetson Orin Nano
 
-All of them predate the window's shared memory and are of images carried over the bridge, which the window still does
-with `--no-shared-memory`. The [last ones](#measurements-of-2026-12-07) have the transports the bridge uses today (runs,
-JPEG, pixels); the two series before them, with pixels only, are kept as recorded.
+The [last ones](#measurements-of-2026-12-08) are of the current example, whose window reads its images in shared memory.
+The earlier series are of images carried over the bridge, which the window still does with `--no-shared-memory`, and are
+kept as recorded.
 
 Conditions, 2026-11-16: Jetson Orin Nano Super developer kit (8 GB), L4T R39.2.1, Ubuntu 24.04, power mode 25 W;
 CUDA 13.2.86 with GCC 13.3.0 as host compiler, WebFront built in Release (`-O3`) by GCC 13.3.0; the CPU renderer on the
@@ -378,9 +378,47 @@ The hardware buffers of that table were asked with the variable. Measured again 
 each: the opaque CUDA ball goes from 27 and 26 to 30 and 30 images/s, the glass one from 14 and 13 to 14 and 14, and the
 CPU rates do not change (15 to 16 on the opaque ball, about 0.85 on the glass one).
 
-With both, the window passes the browser on the glass ball, where the rate is not capped by the screen. Shared memory is
-not part of the example: the prototype needs WebKitGTK's sandbox disabled, filters neither origin nor frame, and would
-need what [ADR-017](adr/ADR-017-acces-direct-aux-frontends.md) asks of a direct transport.
+With both, the window passes the browser on the glass ball, where the rate is not capped by the screen. The figures of
+shared memory above are the prototype's; the [integrated path](#measurements-of-2026-12-08) is measured below.
+
+### Measurements of 2026-12-08
+
+The native window with the shared memory of the example, against the same window with `--no-shared-memory`. Same board,
+software, scene and window as on [2026-12-07](#measurements-of-2026-12-07), `MAXN_SUPER`, 30 Hz screen, development mode
+(sandbox disabled). Each configuration warms up for 15 s and is observed for 20 s: medians of the `--stats` lines, two
+passes of each, seven for the opaque CUDA ball in the window without `--hardware-buffers`.
+
+```sh
+build/examples/WebFrontHostLoop --engine cuda --glass --stats                                  # shared memory
+build/examples/WebFrontHostLoop --engine cuda --glass --stats --no-shared-memory --no-video    # pixels over the bridge
+```
+
+Through shared memory, in the window without `--hardware-buffers`:
+
+| Ball | Engine | compute | copy | write | bridge | draw | displayed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| opaque | CPU | 45 ms | 0 | 1.3 ms | 2.2 to 2.7 ms | 1 ms | 18 to 19 images/s |
+| opaque | CUDA | 2 ms | 0.8 ms | 1.4 to 2.6 ms | 3.9 to 4.7 ms | 1 ms | 17 to 23 images/s |
+| glass | CPU | 1136 ms | 0 | 0.4 ms | 4 to 5 ms | 1 ms | about 0.85 images/s |
+| glass | CUDA | 44 ms | 0.8 ms | 0.4 ms | 3 ms | 1 ms | 18 images/s |
+
+**The transport alone**, glass ball with CUDA, the same raw pixels on both sides, with and without
+`--hardware-buffers`: over the bridge, a bridge time of 34 ms and 12 images/s; through shared memory, 3 ms and
+18 images/s.
+
+**Against what the bridge sends** (runs for the opaque ball, JPEG for the glass one), images per second:
+
+| Transport | Window | opaque, CPU | opaque, CUDA | glass, CUDA |
+| --- | --- | ---: | ---: | ---: |
+| bridge | default | 15 to 16 | 17 to 27 | 13 to 14 |
+| bridge | GPU buffers | 16 | 30 | 14 |
+| shared memory | default | 18 to 19 | 17 to 23 | 18 |
+| shared memory | GPU buffers | 19 | 30 | 18 |
+
+Shared memory raises the rates the computation and the screen leave room to raise: the glass ball with CUDA, the opaque
+one on the CPU. The opaque CUDA ball reaches the screen's 30 Hz with GPU buffers either way. Without them its rate
+varies from run to run over both transports, and these passes do not separate the two. The CPU glass ball stays bound by
+its computation.
 
 ## Limits
 
