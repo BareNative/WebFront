@@ -77,12 +77,12 @@ For a measured example, the Boing Ball on **Jetson Orin Nano Super 8 GB** (`MAXN
 
 | Scene | Window | CPU (6 threads) | CUDA |
 | --- | --- | ---: | ---: |
-| Opaque ball | default | 15–16 images/s | 26–27 images/s |
-| Opaque ball | GPU buffers | 16 images/s | 30 images/s |
-| Glass and light beams | default | About 0.85 images/s | 13–14 images/s |
-| Glass and light beams | GPU buffers | About 0.85 images/s | 14 images/s |
+| Opaque ball | default | 18–19 images/s | 17–23 images/s |
+| Opaque ball | GPU buffers | 19 images/s | 30 images/s |
+| Glass and light beams | default | About 0.85 images/s | 18 images/s |
+| Glass and light beams | GPU buffers | About 0.85 images/s | 18 images/s |
 
-Scene: 960 × 720, four rays per pixel; window: 800 × 600 CSS pixels on an X11 desktop whose screen refreshes at 30 Hz, the ceiling of these figures. Release build, GCC 13.3, CUDA 13.2.86, L4T R39.2.2, WebKitGTK 2.52.6 in development mode (sandbox disabled). This board has no video encoder: the opaque image travels as run lengths and the glass one as JPEG encoded on the GPU. [GPU buffers](docs/WEBKITGTK.md#gpu-buffers) are an option of the window, off by default (`--hardware-buffers` in the example). Two passes of each. The opaque CUDA figure of the default window is the least stable: other passes the same day gave from 17 to 25 images/s. These are board-specific observations, not universal throughput guarantees. The [measurement report](docs/HOST_LOOP_EXAMPLE.md#measurements-of-2026-12-07) separates compute, transport and drawing, and gives their conditions.
+Scene: 960 × 720, four rays per pixel; window: 800 × 600 CSS pixels on an X11 desktop whose screen refreshes at 30 Hz, the ceiling of these figures. Release build, GCC 13.3, CUDA 13.2.86, L4T R39.2.2, WebKitGTK 2.52.6 in development mode (sandbox disabled). The window reads each image in [memory the host shares with it](docs/WEBKITGTK.md#shared-images), without encoding. [GPU buffers](docs/WEBKITGTK.md#gpu-buffers) are an option of the window, off by default (`--hardware-buffers` in the example). Two passes of each; seven for the opaque CUDA ball in the default window, the least stable figure. These are board-specific observations, not universal throughput guarantees. The [measurement report](docs/HOST_LOOP_EXAMPLE.md#measurements-of-2026-12-08) separates compute, transport and drawing, gives their conditions and compares with the images carried over the bridge.
 
 ## Find your starting point
 

@@ -39,6 +39,7 @@ build/examples/WebFrontHostLoop
 | `--browser` | Open the system browser even when the native window is built. |
 | `--stats` | Print the transport and timings of an image every second. |
 | `--no-video` | Send pixels even when the machine has a video or JPEG encoder. |
+| `--no-shared-memory` | Native WebKitGTK window: send the images over the bridge, as to a browser. |
 | `--capture-frames <1-600>` | With `--capture`, save numbered PNGs (`file-0000.png`, …) with a fixed 25 fps simulation clock. Each step waits for drawing and capture before advancing; rendering or PNG overhead never skips scene time. Default: one PNG at the exact `--capture` path. Failed frames return nonzero; earlier files remain. |
 | `--capture-demo` | With `--capture`, capture one continuous sequence, switch to glass after two thirds through the UI's settings handler, hide the statistics panel and use a 640 × 480 CSS-pixel window. Default: 300 frames (12 seconds at 25 fps); an explicit count must be a multiple of three. Combine with `--quality 0` for a 320 × 240 scene. |
 | `--capture <file.png>` | Write a PNG of what the native window shows after six seconds (`frontend::capturePng`), then stop the host. Requires a native frontend; incompatible with `--browser` and `--benchmark`. An unsuccessful capture or write, or closing before capture, returns a nonzero status. |
@@ -128,6 +129,11 @@ sent from its own thread with `ui.jsFunction`. Nothing is queued: a slow page ma
 hidden page none, and a disconnected browser's image is dropped. When the loop ends it drops the pending requests, so
 nothing still refers to a browser when the application is destroyed.
 
+**The WebKitGTK window reads the pixels in shared memory.** The host writes each image in memory it
+[shares with its window](WEBKITGTK.md#shared-images) and only its number crosses the bridge: no encoding, no packing the
+page would undo, no message of several megabytes. It takes precedence over what follows, which is for every other page:
+a system browser, another engine, a machine without the headers of the extension, or `--no-shared-memory`.
+
 **Video where it can, with nothing to choose.** Where the build has a video encoder that the machine runs
 ([VIDEO](VIDEO.md)) and the page decodes H.264 (`VideoDecoder`: WebView2, WKWebView, Chrome, Edge), the images travel as
 video, encoded on the host loop's thread; the panel names the encoder and the size of the packet. A page that cannot
@@ -140,7 +146,7 @@ length: each run of equal pixels becomes its length and the pixel, and the page 
 ball leave hardly two neighbours alike: its runs would take more room than its pixels (144 % at 640 x 480 with 4 rays),
 so that image goes as a JPEG encoded on the GPU where the build and the machine have nvJPEG
 ([VIDEO](VIDEO.md#jpeg-where-there-is-no-video)), such as a Jetson Orin Nano, and as it is elsewhere, or for a page that
-fails to decode it. The choice follows the ball and the machine; only `--no-video` asks for pixels.
+fails to decode it. The choice follows the ball and the machine; over the bridge, only `--no-video` asks for pixels.
 
 ### The bridge
 
@@ -148,8 +154,9 @@ fails to decode it. The choice follows the ball and the machine; only `--no-vide
 | --- | --- | --- |
 | `host.info()` → `[device, threads]` | page → C++ | The CUDA device (`""` when there is none) and the number of CPU threads. |
 | `host.settings(engine, paused, glass, quality)` → `revision` | page → C++ | `engine` 0 (CPU) or 1 (CUDA), `quality` 0 to 3. Rejects what the host cannot honour. Images computed with these settings carry at least this revision. |
-| `host.nextFrame(framesPerSecond, drawMs, bridgeMs, decodesVideo, decodesJpeg)` | page → C++ | The calling browser has shown its image, measured this, says whether it decodes H.264 and JPEG, and wants the next one. |
+| `host.nextFrame(framesPerSecond, drawMs, bridgeMs, decodesVideo, decodesJpeg, readsShared)` | page → C++ | The calling browser has shown its image, measured this, says whether it decodes H.264 and JPEG and reads the shared memory, and wants the next one. |
 | `host.stop()` | page → C++ | Ends the host's loop. |
+| `hostLoop.onShared(number, [sequence, width, height, raysPerPixel, revision], [engine, paused, glass, quality], [computeMs, copyMs, writeMs])` | C++ → page | Instead of the three calls below, for a page that reads the shared memory: the pixels are there under `number`. |
 | `hostLoop.onVideo(packet, [sequence, width, height, raysPerPixel, revision, keyframe, encoder], [engine, paused, glass, quality], [computeMs, copyMs, encodeMs])` | C++ → page | Instead of `onFrame`: one H.264 packet (Annex B) of this browser's stream. |
 | `hostLoop.onJpeg(file, [sequence, width, height, raysPerPixel, revision, encoder], [engine, paused, glass, quality], [computeMs, copyMs, encodeMs])` | C++ → page | Instead of `onFrame`, without video, for an image that is not packed: a whole JPEG file. |
 | `hostLoop.onFrame(data, [sequence, width, height, raysPerPixel, revision, packed], [engine, paused, glass, quality], [computeMs, copyMs, packMs])` | C++ → page | `data` is a `Uint32Array`: the `width * height` pixels, whose bytes are R, G, B, A (the page wraps the buffer in an `ImageData`), or, when `packed`, their runs (a length, then the pixel). |
@@ -166,6 +173,7 @@ returns to the real one. The page lets an image set its controls only if its rev
 | copy | the host | Bringing the pixels back from device memory. Zero on the CPU, which computes in place. |
 | pack | the host | The run-length encoding of the opaque image. Zero for the glass one. |
 | encode | the host | In place of pack when the image travels as video or JPEG: the encoder. |
+| write | the host | In place of pack when the image goes through shared memory: the copy into it, with the runs the loop packed before knowing. |
 | bridge | the page | The time between its request and the image, less compute, copy and pack: the request, the wait for the loop, the encoding, the WebSocket, and the decoding of the typed array in JavaScript. |
 | draw | the page | Expanding the runs, if any, and `putImageData` on the canvas; for a JPEG, decoding it and `drawImage`. |
 | displayed | the page | The images it really drew in animation frames during the last second: the rate seen, not the rate computed. |
@@ -181,7 +189,8 @@ counted in `bridge`: read `bridge` as "everything between the host and the canva
 
 ## Measurements on a Jetson Orin Nano
 
-The [last ones](#measurements-of-2026-12-07) are of the current example; the two series before them, with pixels only, are
+The [last ones](#measurements-of-2026-12-08) are of the current example, whose window reads its images in shared memory.
+The earlier series are of images carried over the bridge, which the window still does with `--no-shared-memory`, and are
 kept as recorded.
 
 Conditions, 2026-11-16: Jetson Orin Nano Super developer kit (8 GB), L4T R39.2.1, Ubuntu 24.04, power mode 25 W;
@@ -369,9 +378,48 @@ The hardware buffers of that table were asked with the variable. Measured again 
 each: the opaque CUDA ball goes from 27 and 26 to 30 and 30 images/s, the glass one from 14 and 13 to 14 and 14, and the
 CPU rates do not change (15 to 16 on the opaque ball, about 0.85 on the glass one).
 
-With both, the window passes the browser on the glass ball, where the rate is not capped by the screen. Shared memory is
-not part of the example: the prototype needs WebKitGTK's sandbox disabled, filters neither origin nor frame, and would
-need what [ADR-017](adr/ADR-017-acces-direct-aux-frontends.md) asks of a direct transport.
+With both, the window passes the browser on the glass ball, where the rate is not capped by the screen. The figures of
+shared memory above are the prototype's; the [integrated path](#measurements-of-2026-12-08) is measured below.
+
+### Measurements of 2026-12-08
+
+The native window with the shared memory of the example, against the same window with `--no-shared-memory`. Same board,
+software, scene and window as on [2026-12-07](#measurements-of-2026-12-07), `MAXN_SUPER`, 30 Hz screen, development mode
+(sandbox disabled). Each configuration warms up for 15 s and is observed for 20 s: medians of the `--stats` lines, two
+passes of each, seven for the opaque CUDA ball in the window without `--hardware-buffers`. A CPU image of the glass ball
+takes more than a second and gives a line of its own: its rate is the 17 lines of the 20 s.
+
+```sh
+build/examples/WebFrontHostLoop --engine cuda --glass --stats                                  # shared memory
+build/examples/WebFrontHostLoop --engine cuda --glass --stats --no-shared-memory --no-video    # pixels over the bridge
+```
+
+Through shared memory, in the window without `--hardware-buffers`:
+
+| Ball | Engine | compute | copy | write | bridge | draw | displayed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| opaque | CPU | 45 ms | 0 | 1.3 ms | 2.2 to 2.7 ms | 1 ms | 18 to 19 images/s |
+| opaque | CUDA | 2 ms | 0.8 ms | 1.4 to 2.6 ms | 3.9 to 4.7 ms | 1 ms | 17 to 23 images/s |
+| glass | CPU | 1136 ms | 0 | 0.4 ms | 4 to 5 ms | 1 ms | about 0.85 images/s |
+| glass | CUDA | 44 ms | 0.8 ms | 0.4 ms | 3 ms | 1 ms | 18 images/s |
+
+**The transport alone**, glass ball with CUDA, the same raw pixels on both sides, with and without
+`--hardware-buffers`: over the bridge, a bridge time of 34 ms and 12 images/s; through shared memory, 3 ms and
+18 images/s.
+
+**Against what the bridge sends** (runs for the opaque ball, JPEG for the glass one), images per second:
+
+| Transport | Window | opaque, CPU | opaque, CUDA | glass, CUDA |
+| --- | --- | ---: | ---: | ---: |
+| bridge | default | 15 to 16 | 17 to 27 | 13 to 14 |
+| bridge | GPU buffers | 16 | 30 | 14 |
+| shared memory | default | 18 to 19 | 17 to 23 | 18 |
+| shared memory | GPU buffers | 19 | 30 | 18 |
+
+Shared memory raises the rates the computation and the screen leave room to raise: the glass ball with CUDA, the opaque
+one on the CPU. The opaque CUDA ball reaches the screen's 30 Hz with GPU buffers either way. Without them its rate
+varies from run to run over both transports, and these passes do not separate the two. The CPU glass ball stays bound by
+its computation.
 
 ## Limits
 

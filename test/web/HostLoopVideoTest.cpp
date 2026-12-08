@@ -144,6 +144,14 @@ constexpr std::string_view probe = R"js(
         await wait();
     }
     const colour = (x, y) => { const [r, g, b] = canvas.getContext("2d").getImageData(x, y, 1, 1).data; return (r << 16) | (g << 8) | b; };
+    // Shared memory: the canvas must follow the ball, not keep showing what it first read there.
+    if (stats.textContent.includes("shared memory")) {
+        const shot = () => canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data.join();
+        const number = () => Number(/image (\d+)/.exec(stats.textContent)[1]);
+        const first = shot(), from = number();
+        while (number() < from + 10) await wait();
+        if (shot() !== first) warnings.push("the canvas moved");
+    }
     await webFront.cppFunction("probe.done")([stats.textContent, ...warnings].join(String.fromCharCode(10)), colour(4, 4), colour(160, 4), quality.value);
 })().catch(error => webFront.cppFunction("probe.done")(`probe failed: ${error.message}`, 0, 0, ""));
 )js";
@@ -153,15 +161,16 @@ constexpr std::string_view probe = R"js(
 // Modes: `replay <file> h264|any` sends the recorded stream and expects it drawn (any: or the fallback), `broken <file>`
 // damages it and expects pixels, `hardware h264|any [backend]` uses the encoder of the machine, or of that backend
 // (77 without one). `jpeg <file>` sends the recorded JPEG of a glass image and expects it drawn, `broken-jpeg <file>`
-// cuts it and expects pixels.
+// cuts it and expects pixels. `shared` (WebKitGTK) expects the images read from the memory shared with the window.
 int main(int argc, char** argv) {
     try {
         WEBFRONT_TEST_FRONTEND::initialize();  // CEF: a child process runs and ends here
-        const std::string_view mode = argc > 1 ? argv[1] : "";
-        video::EncoderFactory  encoders;
-        video::JpegFactory     jpegs;
-        std::atomic<int>       encodersMade{0};
-        std::atomic<int>       jpegsAsked{0};
+        const std::string_view                          mode = argc > 1 ? argv[1] : "";
+        video::EncoderFactory                           encoders;
+        video::JpegFactory                              jpegs;
+        std::atomic<int>                                encodersMade{0};
+        std::atomic<int>                                jpegsAsked{0};
+        std::shared_ptr<webfront::images::SharedImages> shared;
         if (mode == "hardware" && (argc == 3 || argc == 4)) {
             auto make = &video::makeHardwareEncoder;
             if (argc == 4) {
@@ -211,12 +220,17 @@ int main(int argc, char** argv) {
                 ++encodersMade;
                 return std::make_unique<Recorded>(recording, cut, jpegsAsked);
             };
+        } else if (mode == "shared" && argc == 2) {
+            if (!(shared = boing::makeSharedImages())) {
+                std::cout << "this system cannot share the memory" << std::endl;
+                return 77;
+            }
         } else {
-            std::cerr << "usage: host_loop_video replay <file> h264|any | broken <file> | hardware | jpeg <file> | broken-jpeg <file>\n";
+            std::cerr << "usage: host_loop_video replay <file> h264|any | broken <file> | hardware | jpeg <file> | broken-jpeg <file> | shared\n";
             return 2;
         }
         const bool             glass    = mode == "jpeg" || mode == "broken-jpeg";  // runs do not shrink its images
-        const std::string_view expected = mode == "replay" ? argv[3] : mode == "broken" ? "pixels" : glass ? "" : argv[2];
+        const std::string_view expected = mode == "replay" ? argv[3] : mode == "broken" ? "pixels" : glass || shared ? "" : argv[2];
 
         std::string   shown;
         std::uint32_t corner = 0, sky = 0;
@@ -225,8 +239,9 @@ int main(int argc, char** argv) {
                 {boing::Engine::cpu, false, glass, 0},
                 2
             };
-            webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>, WEBFRONT_TEST_FRONTEND> app;
-            boing::install(app, host, encoders, jpegs);
+            webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>, WEBFRONT_TEST_FRONTEND> app{
+                webfront::WebFrontConfig{.window = {.sharedImages = shared}}};
+            boing::install(app, host, encoders, jpegs, shared);
             app.cppFunction("probe.done", [&](std::string stats, std::uint32_t at4, std::uint32_t atTop, std::string) {
                 shown  = std::move(stats);
                 corner = at4;
@@ -262,6 +277,9 @@ int main(int argc, char** argv) {
         else if (mode == "broken-jpeg")
             passed = passed && jpegsAsked == 1 && !jpeg && shown.find("sent as pixels") != std::string::npos
                      && shown.find("JPEG decoding failed") != std::string::npos;
+        else if (mode == "shared")
+            passed = passed && shown.find("sent through shared memory") != std::string::npos && shown.find("the canvas moved") != std::string::npos
+                     && blue(corner) && blue(sky);
         else if (video && mode == "replay")
             passed = passed && red(corner) && blue(sky);
         else
