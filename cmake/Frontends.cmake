@@ -440,7 +440,7 @@ function(webfront_add_browser_tests target frontend assets_directory lifecycle_t
         if(WEBFRONT_FRONTEND_${frontend}_XVFB_LINUX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
             set(lifecycle_command "${XVFB_RUN_EXECUTABLE}" -a ${lifecycle_command})
         endif()
-        set(lifecycle_modes no-bridge early-close rejected-ready navigation-failure path-encoding content-policy navigation-allow-list view-association stage-report)
+        set(lifecycle_modes no-bridge early-close rejected-ready navigation-failure path-encoding content-policy navigation-allow-list view-association stage-report ipv6-bind)
         list(APPEND lifecycle_modes ui-executor native-window second-open host-close second-window)
         list(APPEND lifecycle_modes window-services window-persistence)
         # A closed secondary window disconnects at once, window after window: WKWebView's page outlived its window (#702),
@@ -465,6 +465,8 @@ function(webfront_add_browser_tests target frontend assets_directory lifecycle_t
             webfront_set_browser_test_properties("${lifecycle_name}" "${assets_directory}"
                 "${WEBFRONT_FRONTEND_${frontend}_TEST_TIMEOUT}")
         endforeach()
+        # A machine or a container without an IPv6 loopback cannot bind it.
+        set_tests_properties(${frontend}Lifecycle-ipv6-bind PROPERTIES SKIP_RETURN_CODE 77)
         # Start-up time of the native windows, cold and warm (#611), only for a frontend that declared STARTUP_TRACE: the
         # script reads the `WebFront startup: window shown at <ms> ms` milestone that WEBFRONT_STARTUP_TRACE=1 prints.
         if(WEBFRONT_FRONTEND_${frontend}_STARTUP_TRACE)

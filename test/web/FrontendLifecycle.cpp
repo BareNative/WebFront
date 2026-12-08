@@ -34,6 +34,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -199,6 +200,36 @@ int checkViewAssociation() {
         throw std::runtime_error("The page of the view is not associated with the view");
     if (embedded[1] || local[1])
         throw std::runtime_error("A connection without the secret was associated with the view");
+    return 0;
+}
+
+// The server bound to ::1 written in full (#831): the engine names the page [::1], which is the application's own origin.
+int checkExpandedIPv6Bind() {
+    constexpr auto     address = "0:0:0:0:0:0:0:1";
+    std::optional<App> app;
+    try {
+        app.emplace(webfront::WebFrontConfig{.address = address, .port = "0", .documentRoot = std::filesystem::current_path()});
+    } catch (const std::system_error& error) {
+        std::cout << "This machine has no IPv6 loopback: " << error.what() << '\n';
+        return 77;
+    }
+    std::mutex  mutex;
+    std::string host;
+    bool        embedded = false;
+    app->cppFunction("ipv6.done", [&](App::UI ui, std::string reported) {
+        {
+            const std::scoped_lock lock{mutex};
+            host     = std::move(reported);
+            embedded = ui.isEmbeddedView();
+        }
+        app->requestClose();
+    });
+    app->show("ipv6.html");
+    const std::scoped_lock lock{mutex};
+    if (!host.starts_with("[::1]:"))
+        throw std::runtime_error("The page of the expanded IPv6 address did not reach the bridge: '" + host + "'");
+    if (!embedded)
+        throw std::runtime_error("The page of the view is not associated with the view");
     return 0;
 }
 
@@ -1631,6 +1662,7 @@ int run(std::string_view mode) {
             return checkHostThread<App>();
         });
     cases.emplace("view-association", checkViewAssociation);
+    cases.emplace("ipv6-bind", checkExpandedIPv6Bind);
     cases.emplace("stage-report", checkStageReport);
     const auto selected = cases.find(mode);
     if (selected == cases.end())

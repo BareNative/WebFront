@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Expanded IPv6 bind</title>
+<script src="WebFront.js"></script>
+<script>
+    // Says which host the engine named this page by; reaching C++ at all shows the navigation and the bridge were admitted.
+    webFront.ready.then(() => webFront.cppFunction("ipv6.done")(location.host));
+</script>

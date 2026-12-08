@@ -437,15 +437,15 @@ foreach(case webkitgtk-display webkitgtk-linux cef-linux cef-macos cef-windows c
             continue()
         endif()
         if(case STREQUAL "webview2-windows")
-            set(expected_count 24)  # with StartupTime-cold and -warm (#611), secondary-close (#708), accessibility-tree (#768) and window-context (#764)
+            set(expected_count 25)  # with StartupTime-cold and -warm (#611), secondary-close (#708), accessibility-tree (#768) and window-context (#764)
         elseif(case STREQUAL "extension")
-            set(expected_count 19)  # an engine without STARTUP_TRACE has no start-up case
+            set(expected_count 20)  # an engine without STARTUP_TRACE has no start-up case
         elseif(case STREQUAL "cef-linux")
-            set(expected_count 17)  # no host-thread case: CEF has no secondary-thread path to observe
+            set(expected_count 18)  # no host-thread case: CEF has no secondary-thread path to observe
         elseif(case STREQUAL "wkwebview-macos")
-            set(expected_count 22)  # with secondary-close (#702) and window-context (#764)
+            set(expected_count 23)  # with secondary-close (#702) and window-context (#764)
         else()
-            set(expected_count 20)
+            set(expected_count 21)
         endif()
         if(NOT count EQUAL expected_count)
             list(APPEND failures "${case}: expected ${expected_count} tests, got ${count}")
