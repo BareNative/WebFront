@@ -164,8 +164,8 @@ of a process has its own port, token, MCP sessions, catalogue and private direct
   2025-11-25 (400 otherwise). The body is bounded by `Content-Length` to 60,000 bytes (413), chunked bodies get 501, an
   unannounced length 411, and `Expect: 100-continue` is answered once the headers are accepted, never before a refusal.
 - **Admission.** At most 64 unauthenticated peers, oldest evicted, each with two seconds
-  to send its headers and body; 32 workers for authenticated requests, which silent peers never hold; 30 seconds to send an
-  answer. Each connection carries one request (`Connection: close`).
+  to send its headers and body; 32 workers for authenticated requests, which silent peers never hold, and 8 more that only
+  notifications, client responses and `DELETE` may take; 30 seconds to send an answer. Each connection carries one request (`Connection: close`).
 
 
 Listening, accepted and client sockets are non-inheritable; POSIX closes them on exec. The application must be running

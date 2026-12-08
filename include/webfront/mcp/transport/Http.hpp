@@ -249,8 +249,9 @@ inline Screening screen(const http::Request& request, unsigned short port, std::
 
 /// What a conversation makes of one message: its answer (none for a notification), or `wait`, which produces the answer
 /// of a request that completes later. The endpoint calls `wait` once, after it released the session's lock, so that the
-/// following messages of the session, a cancellation among them, are handled meanwhile. A closing listener waits for it:
-/// a facade ends its pending waits when it closes.
+/// following messages of the session, a cancellation among them, are handled meanwhile; it never waits for a
+/// notification. A wait ends when its facade closes (`closing`) or its session ends (`terminate`): the listener joins
+/// its workers only after that.
 struct Reply {
     std::optional<std::string>   answer{};
     std::function<std::string()> wait{};
@@ -270,11 +271,17 @@ struct Reply {
 /// A conversation takes one JSON-RPC message at a time (the endpoint serializes them) and says whether its `initialize`
 /// succeeded and whether the last message had a valid envelope. `closed` stops the listener; `failed` reports that the
 /// listener could not go on.
+///
+/// `closing` says the listener stops, for whatever reason: the facade ends its pending waits and from then on answers
+/// without waiting. `terminate` says the same of one session, deleted or evicted. Both may be called from any thread,
+/// while `receive` or a wait run on others.
 template <typename Facade>
 concept FacadeType = requires(Facade facade, const std::string& session, typename Facade::Conversation& conversation, std::string_view message) {
     { facade.converse(session) } -> std::same_as<std::unique_ptr<typename Facade::Conversation>>;
     { facade.closed() } -> std::convertible_to<bool>;
     facade.failed();
+    facade.closing();
+    conversation.terminate();
     { conversation.receive(message) } -> std::convertible_to<Reply>;
     { conversation.isInitialized() } -> std::convertible_to<bool>;
     { conversation.lastEnvelopeAccepted() } -> std::convertible_to<bool>;
@@ -305,9 +312,16 @@ public:
                 return refusal(404, "Unknown or terminated MCP session");
             if (!supportedVersion)
                 return unsupported();
-            const std::scoped_lock lock{mutex};
-            if (conversations.erase(*identifier) == 0)
-                return refusal(404, "Unknown or terminated MCP session");
+            std::shared_ptr<Conversation> ended;
+            {
+                const std::scoped_lock lock{mutex};
+                const auto             found = conversations.find(*identifier);
+                if (found == conversations.end())
+                    return refusal(404, "Unknown or terminated MCP session");
+                ended = std::move(found->second);
+                conversations.erase(found);
+            }
+            ended->mcp->terminate();
             return {.status = 204};
         }
         const auto start = body.find_first_not_of(" \t\r\n");
@@ -338,22 +352,31 @@ public:
                 return rpcError(400, -32600, "Missing Mcp-Session-Id: initialize first");
             const auto created      = nonce().substr(0, 32);
             auto       conversation = std::make_shared<Conversation>(facade->converse(created));
-            // initialize is answered at once: a session exists only once its protocol accepted it.
-            auto response = Reply{conversation->mcp->receive(body)}.answer;
+            // The session exists only once its protocol accepted initialize: a deferred answer is awaited first.
+            Reply first = conversation->mcp->receive(body);
+            if (first.wait)
+                first.answer = first.wait();
+            auto& response = first.answer;
             if (!response)
                 return rpcError(400, -32600, "initialize is a request");
             Answer answer{.status = 200, .headers = {}, .body = std::move(*response)};
             // The answer quotes the request's id and may exceed the request limit: success is read from the profile.
             if (conversation->mcp->isInitialized()) {
                 answer.headers.emplace_back("Mcp-Session-Id", created);
-                const std::scoped_lock lock{mutex};
-                if (conversations.size() >= maxSessions) {
-                    const auto oldest = std::ranges::min_element(conversations, {}, [](const auto& item) {
-                        return item.second->used;
-                    });
-                    conversations.erase(oldest);
+                std::shared_ptr<Conversation> evicted;
+                {
+                    const std::scoped_lock lock{mutex};
+                    if (conversations.size() >= maxSessions) {
+                        const auto oldest = std::ranges::min_element(conversations, {}, [](const auto& item) {
+                            return item.second->used;
+                        });
+                        evicted           = std::move(oldest->second);
+                        conversations.erase(oldest);
+                    }
+                    conversations.emplace(created, std::move(conversation));
                 }
-                conversations.emplace(created, std::move(conversation));
+                if (evicted)
+                    evicted->mcp->terminate();
             }
             return answer;
         }
@@ -378,7 +401,7 @@ public:
                 conversation->used = std::chrono::steady_clock::now();
             }
         }
-        if (reply.wait)
+        if (reply.wait && isRequest)
             reply.answer = reply.wait();
         if (!reply.answer)
             return {.status = 202};
@@ -521,7 +544,9 @@ private:
     std::once_flag           withdrawn;
     std::jthread             worker;
 
-    static constexpr std::size_t maxConnections = 32, maxPending = 64;
+    // The workers of the authenticated requests, and a few more for the messages that never wait (a notification, a
+    // response, a DELETE): a cancellation still reaches a listener whose workers all wait for their calls.
+    static constexpr std::size_t maxConnections = 32, controlReserve = 8, maxPending = 64;
     // How long a closing listener still serves the requests of the clients it had accepted.
     static constexpr std::chrono::milliseconds closingGrace{1000};
     // Enough reads of 4 KiB for the largest acceptable request: its headers and a body of `messageLimit` bytes.
@@ -626,6 +651,19 @@ private:
     void serve(std::stop_token stop) {
         std::list<Connection> connections;
         std::list<Pending>    pending;
+        // Told once, before anything joins the workers (the connections are destroyed last, on a failure too): a wait
+        // for a message the closed listener could not receive would never end.
+        struct Closing {
+            Facade& served;
+            bool    told = false;
+            void    tell() {
+                if (!std::exchange(told, true))
+                    served.closing();
+            }
+            ~Closing() {
+                tell();
+            }
+        };
         struct Revoke {
             Server& owner;
             ~Revoke() {
@@ -633,6 +671,7 @@ private:
                 owner.withdraw();
             }
         } revoke{*this};
+        Closing closingFacade{*facade};
         while (!stop.stop_requested() && !facade->closed())
             step(connections, pending, true, std::chrono::steady_clock::time_point::max());
         // Closing (#720): a client connected before the listener closes is answered (a closed session says so) rather
@@ -646,6 +685,7 @@ private:
         }
         listener.reset();
         withdraw();
+        closingFacade.tell();
         const auto closing = std::chrono::steady_clock::now() + closingGrace;
         while (!pending.empty() && std::chrono::steady_clock::now() < closing)
             step(connections, pending, false, closing);
@@ -714,7 +754,7 @@ private:
             if (count < 0)
                 return true;
             if (!peer.refused && feed(peer, std::string_view(bytes, static_cast<std::size_t>(count)))) {
-                if (connections.size() >= maxConnections)
+                if (connections.size() >= maxConnections + (isControl(peer) ? controlReserve : 0))
                     refuse(peer, refusal(503, "The MCP listener is busy"));
                 else {
                     dispatch(connections, peer);
@@ -723,6 +763,16 @@ private:
             }
         }
         return true;
+    }
+    static bool isControl(const Pending& peer) noexcept {
+        if (peer.request.method == http::Request::Method::Delete)
+            return true;
+        try {
+            const Object message{peer.body};
+            return !message.has("id") || !message.has("method");
+        } catch (const std::exception&) {
+            return false;
+        }
     }
     // Reads, without waiting, what a peer about to be closed has already sent.
     static void discard(Pending& peer) noexcept {

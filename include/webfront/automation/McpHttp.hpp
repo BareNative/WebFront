@@ -52,6 +52,8 @@ public:
     void failed() {
         backend->close("MCP listener failed");
     }
+    /// Nothing waits: every developer tool answers at once and its run is polled (`webfront.result`).
+    void closing() { }
 
 private:
     std::shared_ptr<Backend> backend;

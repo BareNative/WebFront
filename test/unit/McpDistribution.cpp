@@ -23,6 +23,7 @@ struct Facade {
         std::optional<std::string> receive(std::string_view) {
             return std::nullopt;
         }
+        void terminate() { }
         bool isInitialized() const {
             return false;
         }
@@ -37,6 +38,7 @@ struct Facade {
         return false;
     }
     void failed() { }
+    void closing() { }
 };
 }  // namespace
 
