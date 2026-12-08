@@ -22,7 +22,7 @@
 #include "Introspection.hpp"
 #include "JsFunction.hpp"
 #include "JsFunctionSender.hpp"
-#include "mcp/Tools.hpp"
+#include "mcp/DeferredTools.hpp"
 #include "networking/TCPNetworkingStdnet.hpp"
 #include "ReadBinding.hpp"
 #include "Stream.hpp"
@@ -1626,18 +1626,32 @@ private:
         // One callable object for both sides: a state it keeps is the same state.
         auto       shared      = std::make_shared<std::decay_t<decltype(function)>>(std::forward<decltype(function)>(function));
         const auto publishedTo = mcp::detail::audiences(exposed);
-        auto       tool        = mcp::detail::makeTool<false, R, Args...>(functionName, std::move(exposed), shared);
-        const bool added       = registerCppFunction<R, Args...>(
-            std::move(functionName),
-            [shared](Args... arguments) -> R {
-                return std::invoke(*shared, std::move(arguments)...);
-            },
-            location,
-            std::move(requirement),
-            publishedTo);
+        auto       tool        = mcp::detail::makeAnyTool<false, R, Args...>(functionName, std::move(exposed), shared);
+        const bool added       = registerCppFunction<R, Args...>(std::move(functionName),
+                                                                 sharedFunction<R, Args...>(std::move(shared)),
+                                                                 location,
+                                                                 std::move(requirement),
+                                                                 publishedTo);
         if (added)
             mcpTools.add(std::move(tool));
         return added;
+    }
+
+    /// A coroutine that owns what it forwards: a function returning a ResultTask may take its argument by reference.
+    template <typename R, typename Callable, typename... Args>
+    static R forwardLater(std::shared_ptr<Callable> function, Args... arguments) {
+        co_return co_await std::invoke(*function, std::move(arguments)...);
+    }
+
+    /// What the page runs for a function it shares with MCP.
+    template <typename R, typename... Args, typename Callable>
+    static auto sharedFunction(std::shared_ptr<Callable> function) {
+        return [function = std::move(function)](Args... arguments) -> R {
+            if constexpr (mcp::detail::ResultTaskOf<std::remove_cvref_t<R>>::value)
+                return forwardLater<R, Callable, Args...>(function, std::move(arguments)...);
+            else
+                return std::invoke(*function, std::move(arguments)...);
+        };
     }
 
     template <typename R, typename First = void, typename... Rest>
@@ -1646,11 +1660,11 @@ private:
         constexpr bool contextual = std::same_as<First, mcp::Call>;
         mcpTools.check(name, exposed);
         if constexpr (std::is_void_v<First>)
-            mcpTools.add(mcp::detail::makeTool<false, R>(std::move(name), std::move(exposed), std::move(shared)));
+            mcpTools.add(mcp::detail::makeAnyTool<false, R>(std::move(name), std::move(exposed), std::move(shared)));
         else if constexpr (contextual)
-            mcpTools.add(mcp::detail::makeTool<true, R, Rest...>(std::move(name), std::move(exposed), std::move(shared)));
+            mcpTools.add(mcp::detail::makeAnyTool<true, R, Rest...>(std::move(name), std::move(exposed), std::move(shared)));
         else
-            mcpTools.add(mcp::detail::makeTool<false, R, First, Rest...>(std::move(name), std::move(exposed), std::move(shared)));
+            mcpTools.add(mcp::detail::makeAnyTool<false, R, First, Rest...>(std::move(name), std::move(exposed), std::move(shared)));
     }
 
     template <typename R, typename... Args>

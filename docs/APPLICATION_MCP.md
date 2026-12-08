@@ -53,8 +53,9 @@ are declarations: even a conforming host may call a tool for a view without a pe
 
 ## Calls
 
-Every call runs on the application's server context, like the page's calls: keep a tool quick, and expect no answer
-before the server runs. A call not answered within `Options::callTimeout` (30 seconds) gets `webfront.timeout`; one that
+Every call runs on the application's server context, like the page's calls: keep a synchronous tool quick, return a
+`webfront::ResultTask<R>` to wait for something ([ASYNC_EXECUTION](ASYNC_EXECUTION.md#calls-of-the-applications-mcp)), and
+expect no answer before the server runs. A call not answered within `Options::callTimeout` (30 seconds) gets `webfront.timeout`; one that
 had not started does not start. At most 64 calls wait for a server that does not run; the next ones fail at once with
 `webfront.error`. A call and the observer belong to the application, not to the service: closing the service does not wait
 for them, so what they capture lives as long as the application. A result has `structuredContent` described by the tool's `outputSchema` and a text; a
@@ -65,6 +66,21 @@ that destroys it.
 
 `Options::onCall` is told, on the server context, the tool, session, client, audiences, duration and outcome of each call.
 Arguments are left out unless `Options::reportArguments` is set. Refused HTTP requests never reach it.
+
+## Writes
+
+`mcp->setWritesAllowed(false)` lets a person keep the hand: every tool that writes is refused (`webfront.denied`) just
+before it would start, calls already queued included. A write already started goes on.
+
+- A tool writes unless its declaration says otherwise. `.readOnly = true` declares a tool that never changes anything,
+  announced with `readOnlyHint`.
+- `.writesConditionally = true` declares a tool that stays callable and changes something only when allowed, such as a
+  bench whose verdict is always readable and whose upload is optional. It is announced with `readOnlyHint: false`. Read
+  `call.writesAllowed()` just before the change and say in the result what was not done.
+- For the switch not to move between that reading and the change, call `setWritesAllowed` on the application's context
+  too: from a page callback or a task of `app.spawn`.
+
+`Options::writesAllowed` sets the position the service opens with.
 
 ## The token
 

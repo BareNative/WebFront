@@ -19,6 +19,7 @@
 #pragma once
 
 #include "../WebFront.hpp"
+#include "DeferredTools.hpp"
 #include "Tools.hpp"
 #include "transport/Credentials.hpp"
 #include "transport/Http.hpp"
@@ -69,6 +70,8 @@ struct Options {
     bool reportArguments = false;
     /// How long a call is awaited before it is answered `webfront.timeout`.
     std::chrono::milliseconds callTimeout = transport::answerDeadline;
+    /// Whether the tools that write may run when the service opens (Service::setWritesAllowed).
+    bool writesAllowed = true;
 };
 
 namespace detail {
@@ -101,31 +104,59 @@ inline std::string response(std::string_view id, std::string_view result) {
     return "{\"jsonrpc\":\"2.0\",\"id\":" + std::string(id) + ",\"result\":" + std::string(result) + "}";
 }
 
-/// A call that a worker of the listener awaits and the application's context performs: one of the two ends it, once.
+/// A call that a worker of the listener awaits and the application's context performs: one of them ends it, once.
 class PendingCall {
 public:
-    /// Publishes the result of the call; only the first one counts.
+    /// Publishes the result of the call; only the first end counts.
     void complete(std::string result) {
-        const std::scoped_lock lock{mutex};
-        if (!answer)
+        {
+            const std::scoped_lock lock{mutex};
+            if (answer)
+                return;
             answer = std::move(result);
+        }
         changed.notify_all();
     }
-    /// Ends the call without its work: it does not start if it has not, and a late result is dropped.
+    /// Ends the call without its result: it does not start if it has not, its task is asked to stop, a late result is
+    /// dropped. From any thread, the one of the call included.
     void abandon(std::string_view code, std::string_view message) {
-        abandoned = true;
-        complete(errorResult(code, message));
+        std::optional<TaskHandle> stop;
+        {
+            const std::scoped_lock lock{mutex};
+            if (answer)
+                return;
+            ended  = code;
+            answer = errorResult(code, message);
+            stop   = task;
+        }
+        changed.notify_all();
+        if (stop)
+            stop->requestStop();  // outside the lock: the stop may complete the task at once
     }
-    [[nodiscard]] bool isAbandoned() const noexcept {
-        return abandoned;
+    /// The task that performs the call, to stop when it is abandoned.
+    void attach(const TaskHandle& handle) {
+        {
+            const std::scoped_lock lock{mutex};
+            if (ended.empty()) {
+                task = handle;
+                return;
+            }
+        }
+        handle.requestStop();
+    }
+    /// The code of what abandoned the call, empty when nothing did.
+    [[nodiscard]] std::string abandonedAs() {
+        const std::scoped_lock lock{mutex};
+        return ended;
     }
     std::string wait(std::chrono::steady_clock::time_point deadline) {
         std::unique_lock lock{mutex};
         if (!changed.wait_until(lock, deadline, [this] {
                 return answer.has_value();
             })) {
-            abandoned = true;
-            answer    = errorResult(bridge_code::timeout, "The call was not answered within its delay; its effect is unknown");
+            lock.unlock();
+            abandon(bridge_code::timeout, "The call was not answered within its delay; its effect is unknown");
+            lock.lock();
         }
         return std::exchange(*answer, {});  // read once; the call may stay listed a while
     }
@@ -134,18 +165,20 @@ private:
     std::mutex                 mutex;
     std::condition_variable    changed;
     std::optional<std::string> answer;
-    std::atomic<bool>          abandoned{false};
+    std::string                ended;
+    std::optional<TaskHandle>  task;
 };
 
-/// What the sessions of a service share: its tools, its observer and the way onto the application's context.
 /// The calls waiting for the application's context at once. A call that timed out stays queued until the application
 /// runs it; this bounds what an unresponsive application accumulates.
 inline constexpr std::size_t maxQueuedCalls = 64;
 
+/// What the sessions of a service share: its tools, its observer, its write switch and the way onto the application.
 struct Host {
     std::shared_ptr<const std::vector<Tool>> tools;
     Options                                  options;
-    std::function<void(Task)>                post;  // app.spawn, only under `mutex` while `closed` is false
+    std::function<TaskHandle(Task)>          post;  // app.spawn, only under `mutex` while `closed` is false
+    std::shared_ptr<std::atomic<bool>>       writes = std::make_shared<std::atomic<bool>>(true);
     std::mutex                               mutex;
     std::set<std::shared_ptr<PendingCall>>   pending;
     bool                                     closed = false;
@@ -154,54 +187,82 @@ struct Host {
 
     /// Refuses further calls and ends those that wait.
     void close() {
-        const std::scoped_lock lock{mutex};
-        closed = true;
-        for (const auto& call : pending)
+        std::set<std::shared_ptr<PendingCall>> ending;
+        {
+            const std::scoped_lock lock{mutex};
+            closed = true;
+            ending = pending;
+        }
+        for (const auto& call : ending)
             call->abandon(bridge_code::cancelled, "The MCP service closed; the effect of the call is unknown");
     }
 
-    /// Runs the tool and reports it. On the application's context.
-    std::string run(const Tool& tool, const std::string& arguments, const Call& context) {
-        CallReport  report{.tool       = context.tool,
-                           .session    = context.session,
-                           .client     = context.client,
-                           .visibility = context.visibility,
-                           .duration   = {},
-                           .succeeded  = false,
-                           .code       = {},
-                           .arguments  = options.reportArguments ? arguments : std::string{}};
-        const auto  start = std::chrono::steady_clock::now();
-        std::string result;
-        const auto  failed = [&](std::string_view code, std::string_view message) {
+    /// Whether the write switch lets this tool start now. A tool that writes on a condition checks it itself.
+    [[nodiscard]] bool admits(const Tool& tool) const {
+        return tool.exposed.readOnly || tool.exposed.writesConditionally || writes->load();
+    }
+};
+
+/// The report of one call, given to the observer when the call leaves the application's context, however it leaves.
+class Reporting {
+public:
+    Reporting(std::shared_ptr<Host> service, std::shared_ptr<PendingCall> pending, const Call& context, const std::string& arguments)
+        : host(std::move(service)), call(std::move(pending)) {
+        report.tool       = context.tool;
+        report.session    = context.session;
+        report.client     = context.client;
+        report.visibility = context.visibility;
+        if (host->options.reportArguments)
+            report.arguments = arguments;
+    }
+    Reporting(const Reporting&)            = delete;
+    Reporting& operator=(const Reporting&) = delete;
+    ~Reporting() {
+        report.duration = std::chrono::steady_clock::now() - start;
+        // A call ended from elsewhere (cancelled, timed out) is reported as it was answered.
+        if (const auto ended = call->abandonedAs(); !ended.empty()) {
+            report.succeeded = false;
+            report.code      = ended;
+        }
+        if (!host->options.onCall)
+            return;
+        try {
+            host->options.onCall(report);
+        } catch (const std::exception& error) {
+            log::warn("The MCP observer of '{}' failed: {}", report.tool, error.what());
+        } catch (...) {
+            log::warn("The MCP observer of '{}' failed", report.tool);
+        }
+    }
+
+    /// The `CallToolResult` of what `produce` gives or throws.
+    template <typename Produce>
+    std::string result(Produce&& produce) {
+        const auto failed = [this](std::string_view code, std::string_view message) {
             report.code = code;
-            result      = errorResult(code, message);
+            return errorResult(code, message);
         };
         try {
-            const auto value = tool.invoke(arguments, context);
-            result           = "{\"content\":[{\"type\":\"text\",\"text\":" + json::quote(value.text) + "}]"
-                               + (value.structured.empty() ? "" : ",\"structuredContent\":" + value.structured) + ",\"isError\":false}";
-            report.succeeded = true;
+            const values::Result value = produce();
+            report.succeeded           = true;
+            return "{\"content\":[{\"type\":\"text\",\"text\":" + json::quote(value.text) + "}]"
+                   + (value.structured.empty() ? "" : ",\"structuredContent\":" + value.structured) + ",\"isError\":false}";
         } catch (const values::ValueError& error) {
-            failed(bridge_code::malformed, error.what());
+            return failed(bridge_code::malformed, error.what());
         } catch (const BridgeError& error) {
-            failed(error.code(), error.what());
+            return failed(error.code(), error.what());
         } catch (const std::exception& error) {
-            failed(bridge_code::generic, error.what());
+            return failed(bridge_code::generic, error.what());
         } catch (...) {
-            failed(bridge_code::generic, "Unknown C++ exception");
+            return failed(bridge_code::generic, "Unknown C++ exception");
         }
-        report.duration = std::chrono::steady_clock::now() - start;
-        if (options.onCall) {
-            try {
-                options.onCall(report);
-            } catch (const std::exception& error) {
-                log::warn("The MCP observer of '{}' failed: {}", report.tool, error.what());
-            } catch (...) {
-                log::warn("The MCP observer of '{}' failed", report.tool);
-            }
-        }
-        return result;
     }
+
+private:
+    std::shared_ptr<Host>                 host;
+    std::shared_ptr<PendingCall>          call;
+    CallReport                            report;
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 };
 
 /// Held by the queued work: a task that is destroyed without having answered still ends its call.
@@ -217,15 +278,40 @@ struct Ticket {
         if (owner)
             --owner->queued;
         if (call)
-            call->abandon(bridge_code::cancelled, "The application did not run the call");
+            call->abandon(bridge_code::cancelled, "The application stopped the call; its effect is unknown");
     }
 };
 
 // The tool lives in `host->tools`, which the task keeps alive.
 inline Task performCall(Ticket ticket, std::shared_ptr<Host> host, const Tool* tool, std::string arguments, Call context) {
-    if (!ticket.call->isAbandoned())
-        ticket.call->complete(host->run(*tool, arguments, context));
-    co_return;
+    Reporting reporting{host, ticket.call, context, arguments};
+    if (!ticket.call->abandonedAs().empty())
+        co_return;  // ended while it waited its turn: it never starts
+    std::string result;
+    if (!host->admits(*tool))
+        result = reporting.result([]() -> values::Result {
+            throw webfront::detail::makeBridgeError(bridge_code::denied, "The application does not allow writes now");
+        });
+    else if (!tool->deferred)
+        result = reporting.result([&] {
+            return tool->invoke(arguments, context);
+        });
+    else {
+        std::optional<values::Result> value;
+        std::exception_ptr            failure;
+        co_await tool->deferred->start(std::move(arguments), context, [&](values::Result* produced, std::exception_ptr error) {
+            if (produced)
+                value = std::move(*produced);
+            else
+                failure = std::move(error);
+        });
+        result = reporting.result([&] {
+            if (failure)
+                std::rethrow_exception(failure);
+            return std::move(*value);
+        });
+    }
+    ticket.call->complete(std::move(result));
 }
 
 /// The MCP protocol of one session. `receive` calls are serialized by the endpoint; `terminate` may come from any thread.
@@ -256,6 +342,8 @@ public:
             if (notification) {
                 if (method == "notifications/initialized" && initialized)
                     ready = true;
+                if (method == "notifications/cancelled" && params.has("requestId"))
+                    cancel(params.raw("requestId"));
                 return {};
             }
             if (method == "ping")
@@ -282,9 +370,13 @@ public:
 
     /// The transport ended this session: its calls end.
     void terminate() {
-        const std::scoped_lock lock{mutex};
-        terminated = true;
-        for (const auto& pending : calls)
+        std::map<std::string, std::shared_ptr<PendingCall>> ending;
+        {
+            const std::scoped_lock lock{mutex};
+            terminated = true;
+            ending     = calls;
+        }
+        for (const auto& [id, pending] : ending)
             pending->abandon(bridge_code::cancelled, "The MCP session ended; the effect of the call is unknown");
     }
     [[nodiscard]] bool isInitialized() const noexcept {
@@ -302,9 +394,21 @@ private:
     bool                  views = false;  // the client declared MCP Apps (ADR-030 section 5)
 
     std::mutex mutex;                     // `calls` and `terminated`
-    // Owned, not weak: the last weak reference is released inside the standard library, which ThreadSanitizer does not see.
-    std::vector<std::shared_ptr<PendingCall>> calls;
-    bool                                      terminated = false;
+    // By the request id, as the client spells it. Owned, not weak: the last weak reference is released inside the standard
+    // library, which ThreadSanitizer does not see.
+    std::map<std::string, std::shared_ptr<PendingCall>> calls;
+    bool                                                terminated = false;
+
+    void cancel(const std::string& id) {
+        std::shared_ptr<PendingCall> pending;
+        {
+            const std::scoped_lock lock{mutex};
+            if (const auto found = calls.find(id); found != calls.end())
+                pending = found->second;
+        }
+        if (pending)
+            pending->abandon(bridge_code::cancelled, "The client cancelled the call; its effect is unknown");
+    }
 
     static bool validId(std::string_view value) {
         if (value.starts_with('"')) {
@@ -401,37 +505,44 @@ private:
             return error(id, -32602, "Unknown tool");
         auto arguments = std::string(params.raw("arguments", "{}"));
         Call context{
-            .tool       = name,
-            .session    = number,
-            .client     = client,
-            .visibility = {found->exposed.model, found->exposed.app}
+            .tool        = name,
+            .session     = number,
+            .client      = client,
+            .visibility  = {found->exposed.model, found->exposed.app},
+            .writeSwitch = host->writes
         };
         auto pending = std::make_shared<PendingCall>();
+        bool over    = false;
         {
             const std::scoped_lock lock{mutex};
             std::erase_if(calls, [](const auto& call) {
-                return call.use_count() == 1;  // answered: no one else holds it
+                return call.second.use_count() == 1;  // answered: no one else holds it
             });
-            calls.push_back(pending);
-            if (terminated)
-                pending->abandon(bridge_code::cancelled, "The MCP session ended");
+            if (!calls.try_emplace(id, pending).second)
+                return error(id, -32600, "A request with this id is still in progress");
+            over = terminated;
         }
+        if (over)
+            pending->abandon(bridge_code::cancelled, "The MCP session ended");
+        bool closing = false, busy = false;
         {
             const std::scoped_lock lock{host->mutex};
             host->pending.insert(pending);
-            if (host->closed)
-                pending->abandon(bridge_code::cancelled, "The MCP service is closing");
-            else if (host->queued >= maxQueuedCalls)
-                pending->abandon(bridge_code::generic, "The application has too many calls waiting; this one did not start");
-            else {
+            closing = host->closed;
+            busy    = !closing && host->queued >= maxQueuedCalls;
+            if (!closing && !busy) {
                 try {
-                    host->post(performCall(Ticket{pending, host}, host, found, std::move(arguments), std::move(context)));
+                    pending->attach(host->post(performCall(Ticket{pending, host}, host, found, std::move(arguments), std::move(context))));
                 } catch (...) {
                     host->pending.erase(pending);  // nothing will wait for it
                     throw;
                 }
             }
         }
+        if (closing)
+            pending->abandon(bridge_code::cancelled, "The MCP service is closing");
+        if (busy)
+            pending->abandon(bridge_code::generic, "The application has too many calls waiting; this one did not start");
         return transport::Reply::later([id, pending, service = host](std::chrono::steady_clock::time_point deadline) {
             auto                   result = pending->wait(deadline);
             const std::scoped_lock lock{service->mutex};
@@ -499,6 +610,15 @@ public:
             {"WEBFRONT_MCP_CONFIG", configuration().string()}
         };
     }
+    /**
+     * @brief Opens or closes the admission of the tools that write (every tool but those declared `readOnly` or
+     * `writesConditionally`), checked on the application's context just before each one starts, queued calls included. A
+     * write already started goes on. From any thread; call it on the application's context for a tool that writes on a
+     * condition to decide and write without the switch moving between.
+     */
+    void setWritesAllowed(bool allowed) {
+        state->host->writes->store(allowed);
+    }
     /// Stops the service: no further call starts, the calls awaited end. Idempotent; callable from a tool.
     void close() {
         state->close();
@@ -556,8 +676,9 @@ template <typename App>
     host->tools   = app.mcpCatalog().snapshot();
     host->options = std::move(options);
     host->post    = [&app](Task task) {
-        static_cast<void>(app.spawn(std::move(task)));
+        return app.spawn(std::move(task));
     };
+    host->writes->store(host->options.writesAllowed);
     for (const auto& tool : *host->tools)
         if (!tool.exposed.view.empty())
             throw std::invalid_argument("The MCP tool '" + tool.name + "' names the view '" + tool.exposed.view + "', which the application does not have");
