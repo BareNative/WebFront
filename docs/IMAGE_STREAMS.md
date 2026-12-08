@@ -224,12 +224,16 @@ back. The WebView2 and WKWebView figures above were recorded with the matching.
   Raw frames were slower than over the bridge in all four engines (the server sends a route's body in chunks of 8 KiB,
   each read on a worker thread, which may explain it). One viewer also holds one of the 4 route worker threads for as
   long as it watches ([HTTP_ASSETS](HTTP_ASSETS.md#streaming-and-dynamic-routes-454)).
-- **Shared memory.** By far the fastest, and the only track that holds 1920 x 1080 raw frames comfortably. It is not
-  selected: it was prototyped for one embedded engine only, needs a native web process extension in the page's process,
-  needs WebKitGTK's sandbox disabled (the development mode), offers nothing to a browser on another machine, and the
-  prototype filters neither origin nor frame as [ADR-017](adr/ADR-017-acces-direct-aux-frontends.md) requires. ADR-017 is
-  therefore unchanged. A zero-copy variant was tried and **fails**: giving the page an `ArrayBuffer` over the mapping
+- **Shared memory.** By far the fastest, and the only track that holds 1920 x 1080 raw frames comfortably. It was not
+  selected: it was prototyped for one embedded engine only, needed a native web process extension in the page's process,
+  needed WebKitGTK's sandbox disabled (the development mode), offered nothing to a browser on another machine, and the
+  prototype filtered neither origin nor frame as [ADR-017](adr/ADR-017-acces-direct-aux-frontends.md) requires. ADR-017 was
+  therefore left unchanged. A zero-copy variant was tried and **fails**: giving the page an `ArrayBuffer` over the mapping
   (`jsc_value_new_array_buffer`) kills the web process with `Disabling Primitive gigacage is forbidden`.
+  This was the decision of the measurements above. Since then #827 added
+  [shared images](WEBKITGTK.md#shared-images) to the WebKitGTK window: anonymous memory that works inside the sandbox,
+  limited to the main document of the application's origin, and described by ADR-017. The example of this page does not
+  use them.
   WebView2's shared buffers (measured at small sizes in ADR-017) were not tried with images; WKWebView has no public
   shared memory API; CEF was not prototyped.
 

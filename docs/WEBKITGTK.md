@@ -272,8 +272,9 @@ function showShared(sequence) {
   installed (`webkitgtk-web-process-extension-6.0`; Ubuntu: `libwebkitgtk-6.0-dev`). Install the
   `webfront-web-extensions` directory it fills beside the executable, or give its place to `create()`. Without it the
   window logs a warning and the page finds no object.
-- With WebKit's sandbox the adapter makes that directory visible to the web process. This was not verified: the test
-  `WebKitGTKSharedImages-sandboxed` is skipped where the system refuses the sandbox, as the development board does.
+- With WebKit's sandbox the adapter makes that directory visible to the web process. The `webkitgtk-sandbox` CI job
+  checks it on Ubuntu 26.04 with unprivileged user namespaces allowed: `WebKitGTKSharedImages-sandboxed` reads an image
+  from a sandboxed web process. The test is skipped where the system refuses the sandbox, as the development board does.
 
 The cost of the first layout depends on the fonts of the page: fontconfig walks every installed font for each family it
 cannot find or that is a CSS generic such as `system-ui` or `ui-monospace`, for each weight and style. A page that

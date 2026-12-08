@@ -674,6 +674,45 @@ jobs:
             build-cef/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
 
+  # The shared images of a WebKitGTK window inside WebKit's sandbox (#827). The desktop job runs in a container with the
+  # sandbox opt-out, where this case can only skip: here it runs on the host, and a skip fails the job.
+  webkitgtk-sandbox:
+    if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-sandbox-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-sandbox-${{ runner.os }}-
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - name: Install WebKitGTK, its sandbox and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ ninja-build pkg-config xvfb xauth libwebkitgtk-6.0-dev bubblewrap xdg-dbus-proxy
+          pkg-config --modversion webkitgtk-6.0
+      # Ubuntu's AppArmor refuses bubblewrap its user namespaces. An application ships a profile for that
+      # (docs/WEBKITGTK.md); this disposable runner lifts the restriction instead.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_EMBED_WEBKITGTK=ON
+          -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_BUILD_EXAMPLES=OFF -DWEBFRONT_ENABLE_TESTING=ON
+          -DWARNINGS_AS_ERRORS=OFF -DENABLE_CACHE=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+      - name: Build
+        run: cmake --build build --target webkitgtk_shared_images --parallel 4
+      - name: Test the shared images, inside the sandbox too
+        shell: bash
+        run: |
+          ctest --test-dir build -R '^WebKitGTKSharedImages-' -V --no-tests=error | tee build/shared-images.log
+          grep -q 'WebKitGTKSharedImages-sandboxed .*Passed' build/shared-images.log
+
   # WebKitGTK 6.0 on Linux aarch64 (#524): the system WebKitGTK of Ubuntu 24.04 with GCC 13 and Xvfb, running the same
   # web-integration suite as the CEF job through the WebKitGTK frontend. Weekly and on demand with webkitgtk_arm64, not on
   # pull requests, like the CEF job; the sandbox opt-out is confined to this test step and its trusted fixtures.
