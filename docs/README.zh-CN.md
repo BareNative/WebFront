@@ -25,8 +25,8 @@ WebFront 是一个 C++ UI 框架，用来构建现代、响应式的界面。它
 - **实时查看 C++ 状态。** 在开发环境中，检查器显示已注册的 C++ 函数及其调用、已连接的浏览器、锁定的依赖包、桥接状态，以及用 `app.watch` 声明的对象，并在界面运行时持续刷新。见[用生命游戏体验](#5-体验界面)和 [Watches](WATCHES.md)。
 - **锁定开发依赖。** 开发环境固定版本，经 SHA-512 校验后在首次使用时缓存。项目清单和锁文件记录团队与智能体共同使用的依赖。
 - **为现有 C++ 软件添加界面。** 保留事件循环、工作线程、设备控制和 SIMD 或 CUDA 计算。界面可以打开在原生窗口或系统浏览器中，也可以同时运行多个应用或窗口。见[宿主集成指南](HOST_INTEGRATION.md)。
-- **直接传输数值数据。** 类型化数组和压缩位集通过二进制 WebSocket 桥接传输，无需转换成 JSON 或 Base64。见[异步执行模型](ASYNC_EXECUTION.md)。
-- **测试并打包应用。** 在 CMake 构建之外，可使用浏览器测试运行器和公开的 `webfront::bdd` 框架。嵌入最终的界面资源后即可离线分发。见[项目集成](#集成到现有项目)和[应用测试](#测试你的应用)。
+- **直接传输带类型的数据。** 数值数组、压缩位集、标准库容器和你描述的结构体通过二进制 WebSocket 桥接传输，无需转换成 JSON 或 Base64。C++ 可以向页面推送数据流，调用可以取消或设置时限，`wf check` 会按 C++ 函数检查页面代码。见[桥接类型](BRIDGE_TYPES.md)和[异步执行模型](ASYNC_EXECUTION.md)。
+- **测试并分发应用。** 在 CMake 构建之外，可使用浏览器测试运行器、无障碍检查和公开的 `webfront::bdd` 框架。嵌入最终界面后，可以生成安装包和软件物料清单，并用签名更新替换可执行文件。见[测试](#测试你的应用)、[无障碍](ACCESSIBILITY.md)和[分发](DISTRIBUTION.md)。
 - **自由选择界面技术。** 可以使用 React，也可直接用 C++ 创建 [DOM 岛](DOM.md)，或根据 C++ 类型描述生成[表单和检查器](FORMS.md)。
 
 **网站与书籍** · [webfront.fr](https://webfront.fr/en/) · [WebFront 一书](https://webfront.fr/en/book/) · [文档](./) · [更新记录](CHANGELOG.md)
@@ -48,7 +48,7 @@ WebFront 是一个 C++ UI 框架，用来构建现代、响应式的界面。它
 
 在 NVIDIA Jetson Orin Nano 等设备上，可以继续用 C++ 编写 CUDA 计算代码。宿主循环或工作线程负责在 CPU 或 CUDA 上计算，Web 界面调整参数，并通过类型化数组接收和显示结果。如果 CUDA 编译器有此要求，请将 `.cu` 编译单元与用到 WebFront C++23 头文件的编译单元分开。纯 CPU 应用无需 CUDA 工具包。
 
-内置的 [Boing Ball 示例](HOST_LOOP_EXAMPLE.md)同时支持 CPU 和 CUDA。棋盘格球在可反射的地面上方弹跳，切换到有色玻璃材质后，可以看到反射、折射和彩色光束。C++ 宿主逐像素计算，页面在 Canvas 上显示结果。原生窗口和系统浏览器共用同一宿主循环。
+内置的 [Boing Ball 示例](HOST_LOOP_EXAMPLE.md)同时支持 CPU 和 CUDA。棋盘格球在可反射的地面上方弹跳，切换到有色玻璃材质后，可以看到反射、折射和彩色光束。C++ 宿主逐像素计算，页面在 Canvas 上显示收到的内容：类型化数组中的像素，或在机器支持编码时的[视频或 JPEG](VIDEO.md)。原生窗口和系统浏览器共用同一宿主循环。
 
 ![Jetson Orin Nano 原生窗口中的 CUDA Boing Ball 动画，从棋盘格球切换为透光玻璃球](images/host-loop-boing.gif)
 
@@ -73,14 +73,16 @@ Linux 上的 WebKitGTK 默认使用开发模式，沙箱处于关闭状态。分
 
 这些机制有助于控制序列化、更新频率和界面开销。端到端性能仍取决于消息大小、渲染方式和目标硬件。应分别测量计算、传输和显示。关于各项工作所在的线程以及如何保持回调及时响应，见[执行指南](ASYNC_EXECUTION.md)。
 
-在 **25 W 的 Orin Nano Super 8 GB** 上，使用启用沙箱的 WebKitGTK 2.52.6 窗口，Boing Ball 的实测结果如下。
+实测示例：在 **Jetson Orin Nano Super 8 GB**（`MAXN_SUPER` 电源模式）上，Boing Ball 在原生窗口中的显示帧率如下。
 
-| 场景 | CPU（6 线程） | CUDA |
-| --- | ---: | ---: |
-| 不透明球 | 12 帧/秒 | 21 帧/秒 |
-| 玻璃球和光束 | 约 0.6 帧/秒 | 12 帧/秒 |
+| 场景 | 窗口 | CPU（6 线程） | CUDA |
+| --- | --- | ---: | ---: |
+| 不透明球 | 默认 | 18–19 帧/秒 | 17–23 帧/秒 |
+| 不透明球 | GPU 缓冲区 | 19 帧/秒 | 30 帧/秒 |
+| 玻璃球和光束 | 默认 | 约 0.85 帧/秒 | 18 帧/秒 |
+| 玻璃球和光束 | GPU 缓冲区 | 约 0.85 帧/秒 | 18 帧/秒 |
 
-场景为 960 × 720，每像素四条光线，窗口为 800 × 600 CSS 像素。使用 Release 构建、GCC 13.3、CUDA 13.2.86 和 L4T R39.2.1。这些是该开发板上的实测值。[测量报告](HOST_LOOP_EXAMPLE.md#system-browser-and-distribution-follow-up)分别统计计算、复制、传输和显示耗时，并比较系统浏览器与原生窗口。
+场景为 960 × 720，每像素四条光线；窗口为 800 × 600 CSS 像素，运行于刷新率 30 Hz 的 X11 桌面，30 Hz 即这些数值的上限。使用 Release 构建、GCC 13.3、CUDA 13.2.86、L4T R39.2.2 和开发模式（关闭沙箱）的 WebKitGTK 2.52.6。窗口直接从[宿主共享的内存](WEBKITGTK.md#shared-images)读取每帧图像，无需编码。[GPU 缓冲区](WEBKITGTK.md#gpu-buffers)是默认关闭的窗口选项（示例中用 `--hardware-buffers` 开启）。每种情况测两次，默认窗口中的 CUDA 不透明球最不稳定，测了七次。这些是该开发板上的实测值，不代表通用的吞吐保证。[测量报告](HOST_LOOP_EXAMPLE.md#measurements-of-2026-12-08)分别统计计算、传输和绘制，给出测试条件，并与经桥接传输图像的方式比较。
 
 ## 从哪里开始
 
@@ -94,7 +96,7 @@ Linux 上的 WebKitGTK 默认使用开发模式，沙箱处于关闭状态。分
 使用编程智能体时，请先了解下面的开发流程。详细说明见[智能体开发指南](DEVELOPING_WITH_AGENTS.md)。
 
 - **项目结构。** WebFront 应用是带有 TypeScript/TSX 界面的 C++ 程序。将入口 `ui/main.ts` 或 `ui/main.tsx` 放在项目的 **`ui/`** 目录中。通过 `app.bootstrap("developer")` 打开应用内终端，再用 **`wf dev`** 开发界面。直接由 `documentRoot` 提供的手写 HTML 和普通 JavaScript 页面不在此工具链的处理范围内。
-- **开发步骤。** 在固定版本的开发环境中，运行 `wf create app`（`app` 是模板名）、`wf init` 和 `wf install <package>`，再运行 `wf dev ui/main.ts`。准备交付时，按项目配置执行 `wf check`、`wf test` 和 `wf embed`。React 教程使用 `wf create life`。运行 `wf help agents` 可查看流程。
+- **开发步骤。** 在固定版本的开发环境中，运行 `wf create app`（`app` 是模板名；`store` 模板基于 C++ 状态 store）、`wf init` 和 `wf install <package>`，再运行 `wf dev ui/main.ts`。准备交付时，按项目配置执行 `wf check`、`wf test` 和 `wf embed`。React 教程使用 `wf create life`。运行 `wf help agents` 可查看流程。
 - **智能体通过 MCP 自行运行 `wf`。** 在开发版中调用 `webfront::automation::enableAutomation(app, {.grants = {...}})` 后，应用即成为 MCP 服务端。应用所有者决定授权范围，无需另启程序。应用会输出地址和私有客户端配置 `mcp.json` 的路径。文件含地址和 Bearer 令牌，存放在项目之外。
 
 ```text
@@ -280,7 +282,7 @@ wf dev ui/main.tsx
 - `wf create life` 将可编辑的 [TSX 和 CSS 模板](../examples/life/ui)写入 `ui/`，已有目录会保留。参数是模板名。`wf create app` 可为新项目生成最小的 TypeScript 界面。
 - `wf init` 写入 `webfront.project.json`。其他命令从该清单读取依赖、入口、资源提供器、脚本和权限。
 - `wf install` 从包仓库解析依赖，校验完整性，并将确切版本写入 `webfront-packages.lock.json`。安装过程不会执行软件包的安装脚本。`wf restore` 可在其他机器上按锁文件重建缓存，`wf restore --offline` 可离线验证缓存。
-- `wf dev` 用 esbuild-wasm 编译 TSX，在应用中打开界面，并在保存源码后重新构建。构建错误会显示在终端和预览上，预览保留最近一次成功的版本。按 Esc 键或终端的 Stop 按钮停止。若只需编译一次，可运行 `wf build`。
+- `wf dev` 用 esbuild-wasm 编译 TSX，在应用中打开界面，并在保存源码后重新构建。React Fast Refresh 和 `import.meta.hot` 就地替换模块，保留页面状态和连接；只改样式表时无需重新加载，其他情况重新加载页面。构建错误会显示在终端和预览上，预览保留最近一次成功的版本。按 Esc 或终端的 Stop 按钮停止；`wf build` 只构建一次。`wf bindings` 写出已注册 C++ 函数的 TypeScript 声明，供 `wf check` 检查。
 
 用常用编辑器修改 `life-project/ui/main.tsx` 和 `style.css`。React 绘制网格和控件，每一代的计算都等待 C++ 回调完成。
 
@@ -532,12 +534,13 @@ CI 在 Windows、macOS 和 Linux 上验证 C++ 与原生浏览器路径。扩展
 
 - WebFront 在后台线程运行 HTTP/WebSocket 服务，回调在该线程逐个执行，避免在回调中阻塞线程。从任意线程都可以调用浏览器函数（`jsFunction`、`app.broadcast(name)(...)`），这些调用不会等待服务器线程。WKWebView、WebKitGTK 和 CEF 等前端通常要求在主线程创建并显示窗口，WebView2 可使用次线程。保留自身循环的应用可使用 `app.start()`（打开系统浏览器并立即返回）、`app.requestClose()` 或 `webfront::UIThread`。应用协程使用 `app.spawn(task)` 或 `ui.spawn(task)`。见[线程规则](ASYNC_EXECUTION.md#threads)、[宿主集成](HOST_INTEGRATION.md)及[异步执行与取消](ASYNC_EXECUTION.md)。
 - JavaScript 调用 C++ 始终返回 Promise。C++ 调用 JavaScript 时，`ui.jsFunction(name)(...)` 只发出调用，`ui.jsFunction<R>(name)(...)` 则返回 `std::future<R>`。函数不存在、异常、答复格式错误或连接断开都会使带返回类型的调用失败。
-- 二进制桥接支持标量、字符串、元组、数值类型化数组、压缩位集，以及可嵌套的标准库容器：序列、集合、映射、`std::optional`、`std::variant` 和 `std::expected`（见[桥接类型](BRIDGE_TYPES.md)）。任意对象不能通过桥接传输。字符串和消息受消息大小策略限制，默认上限为 64 MiB。达到 65,536 字节的字符串使用长字符串编码。见[二进制桥接约定](adr/ADR-003-protocole-binaire-et-bornes.md)。
+- 只有页面设置了 `webFront.reconnect`，断开的连接才会重新建立；不会重放任何调用，C++ 端看到的是新的 `UI`。
+- 二进制桥接支持标量、字符串、元组、数值类型化数组、压缩位集、可嵌套的标准库容器（序列、集合、映射、`std::optional`、`std::variant` 和 `std::expected`），以及用 `webfront::bridge::Struct<T>` 描述的结构体（见[桥接类型](BRIDGE_TYPES.md)）。未经描述的对象不能传输。字符串和消息受消息大小策略限制（默认 64 MiB），65,536 字节及以上的字符串使用长字符串编码。
 - 开发项目需显式开放访问，适用于可信本地代码。下载的工具拥有应用的桥接权限，脚本授权仅约束 `context` API，两者均不提供沙箱。只支持能在浏览器中运行的包，安装脚本和原生扩展不会执行。编译 TypeScript 时只转换代码，类型检查由 `wf check` 使用项目锁定版本的编译器单独运行。
 - 可选的[原生伪终端](PTY.md)在 Linux、macOS 和 Windows 上将应用指定的程序连接到 xterm.js。
 - 可选的 [`@webfront/react` 适配器](REACT.md)提供合并更新的 C++ store 和空的 React 岛。`WebFrontLifeReact` 演示了在生命游戏的 React 界面中嵌入 C++ 面板。用于发布到包仓库的归档在本地生成。
 - 嵌入式 Linux 有 ARM64 CI 和特定 Orin Nano 真机验证。其他开发板、裸机和微控制器没有通用的验证覆盖。请确认目标的 C++23、内存、网络和浏览器要求。HTTPS 和 WSS 见[可选 TLS 监听器及远程部署说明](TLS.md)。客户端身份验证由应用负责。
-- 打包、无障碍和原生引擎部署仍需按应用处理。可选的 [`ui.document()` API](DOM.md)提供 DOM 岛、自动批量写入、事件回调，以及使用 sender 的分组读取。已知限制见[项目状态](PROJECT_STATUS.md)。
+- 安装包、无障碍和原生引擎部署仍需按应用处理。可选的 [`ui.document()` API](DOM.md)提供 DOM 岛、自动批量写入、事件回调和基于 sender 的分组读取。已知限制见[项目状态](PROJECT_STATUS.md)。
 
 ## 许可证
 

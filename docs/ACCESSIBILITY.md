@@ -38,7 +38,7 @@ another destination than `ui`, it says what to declare.
 A passing run is **not** a WCAG conformance statement: such checks find only a part of the problems, and say nothing of
 the order of focus, the sense of a label or a keyboard trap. Rules axe cannot decide (`incomplete`, such as contrast
 over a gradient or a canvas) do not fail the matcher, unless the spec asks for it with `{incomplete: 'fail'}`: they are
-then listed apart, as to be reviewed (`await expectAsync(document).toBeAccessible({incomplete: 'fail'})`, environment 1.3.3).
+then listed apart, as to be reviewed (`await expectAsync(document).toBeAccessible({incomplete: 'fail'})`, environment 1.4.0).
 
 ## What WebFront's suite checks
 

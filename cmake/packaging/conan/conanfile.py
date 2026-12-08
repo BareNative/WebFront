@@ -10,7 +10,7 @@ from conan.tools.files import copy, get
 
 class WebFrontConan(ConanFile):
     name = "webfront"
-    version = "1.3.0"
+    version = "1.4.0"
     description = "C++23 header-only library serving a browser UI from a C++ application"
     homepage = "https://github.com/BareNative/WebFront"
     license = "Apache-2.0 OR CECILL-B"

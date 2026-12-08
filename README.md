@@ -25,8 +25,8 @@ The animation shows the C++ application and the Game of Life example, with termi
 - **See your C++ state live.** In the developer environment, inspectors show the registered C++ functions and their calls, the connected browsers, the locked packages, the bridge, and the objects you declare with `app.watch`, refreshed while the interface runs. [Try it with Life →](#5-try-the-result) · [Watches →](docs/WATCHES.md)
 - **Build with locked dependencies.** The pinned developer environment is verified with SHA-512 and cached on first use. The project manifest and lockfile record the dependencies for your team and your agents. [Developer environment →](docs/DEVELOPER_ENVIRONMENT.md)
 - **Give existing C++ software a UI.** Keep your event loop, worker threads, device control and SIMD or CUDA workloads. Open a native window or use the system browser, and run multiple applications or windows side by side. [Host integration →](docs/HOST_INTEGRATION.md)
-- **Move numerical data directly.** Typed arrays and packed bitsets cross a binary WebSocket bridge without JSON or base64 conversion. Coroutines, futures and senders connect asynchronous UI calls to native work. [Execution model →](docs/ASYNC_EXECUTION.md)
-- **Test and package your application.** Use the browser test runner and the public `webfront::bdd` framework alongside your CMake build. Embed the finished UI for offline distribution. [Integrate →](#use-webfront-in-your-project) · [Test →](#test-your-application)
+- **Move typed data directly.** Numeric arrays, packed bitsets, standard containers and your own described structures cross a binary WebSocket bridge without JSON or base64 conversion. C++ can stream values to the page, calls can be cancelled or time-limited, and `wf check` verifies the page against your C++ functions. [Bridge types →](docs/BRIDGE_TYPES.md) · [Execution model →](docs/ASYNC_EXECUTION.md)
+- **Test and ship your application.** Use the browser test runner, accessibility checks and the public `webfront::bdd` framework alongside your CMake build. Embed the finished UI, build a platform installer with its bill of materials, and replace executables with signed updates. [Test →](#test-your-application) · [Accessibility →](docs/ACCESSIBILITY.md) · [Distribution →](docs/DISTRIBUTION.md)
 - **Choose your UI stack.** Use TypeScript, React and browser-compatible packages, or build DOM islands directly from C++. Optional forms and inspectors derive from C++ type descriptors. [DOM →](docs/DOM.md) · [React →](docs/REACT.md) · [Forms →](docs/FORMS.md)
 
 **Website and book: [webfront.fr](https://webfront.fr/en/)** · [The WebFront Book](https://webfront.fr/en/book/) · [Documentation](docs/) · [Changelog](docs/CHANGELOG.md)
@@ -96,7 +96,7 @@ Scene: 960 × 720, four rays per pixel; window: 800 × 600 CSS pixels on an X11 
 If you are a coding agent, or work with one, read this before anything else. The [agent guide](docs/DEVELOPING_WITH_AGENTS.md) has the details.
 
 - **The model.** A WebFront application is a C++ program whose interface is TypeScript/TSX. The interface lives in **`ui/`** of the project directory (`ui/main.ts` or `ui/main.tsx`) and is developed with **`wf dev`**, in the terminal that `app.bootstrap("developer")` opens in the application's window. Pages of hand-written HTML and classic JavaScript served through `documentRoot` are not the development path: none of the tools apply to them.
-- **The sequence.** With the pinned developer environment: `wf create app` (the starter name, not your project's name), `wf init`, `wf install <package>` for browser dependencies, then `wf dev ui/main.ts`. Finish with `wf check`, `wf test` and `wf embed` using the project's configuration. Use `wf create life` for the React walkthrough. `wf help agents` prints the workflow.
+- **The sequence.** With the pinned developer environment: `wf create app` (the starter name, not your project's name; `store` starts from a C++ state store), `wf init`, `wf install <package>` for browser dependencies, then `wf dev ui/main.ts`. Finish with `wf check`, `wf test` and `wf embed` using the project's configuration. Use `wf create life` for the React walkthrough. `wf help agents` prints the workflow.
 - **An agent runs `wf` itself, through MCP.** Do not ask a person to type the commands. In a development build, the application opts in with `webfront::automation::enableAutomation(app, {.grants = {...}})`, whose grants stay the owner's, and becomes the MCP server: no other program is built or launched. It prints its URL and the path of a private client configuration (`mcp.json`, URL and Bearer token, outside the project):
 
 ```text
@@ -285,7 +285,7 @@ wf dev ui/main.tsx
 - `wf create life` writes the editable [TSX and CSS starter](examples/life/ui) into `ui/`; it never overwrites an existing directory. The argument names a starter, not your project: `wf create app` writes a minimal TypeScript interface for a new application instead.
 - `wf init` writes `webfront.project.json`, the manifest every other command reads: dependencies, entries, providers, scripts and permissions.
 - `wf install` resolves the packages and their dependencies from the registry, verifies their integrity and records exact versions in `webfront-packages.lock.json`. It does not run the installation scripts of packages. `wf restore` rebuilds the cache from the lock on another machine, and `wf restore --offline` verifies it without any network.
-- `wf dev` compiles the TSX with esbuild-wasm, opens the interface inside the application and rebuilds it whenever you save a source. A build error appears in the terminal and over the preview, which keeps its last good version. Escape or the terminal's Stop button stops it; `wf build` compiles once without opening anything.
+- `wf dev` compiles the TSX with esbuild-wasm, opens the interface inside the application and rebuilds it whenever you save a source. React Fast Refresh and `import.meta.hot` replace modules in place, keeping the page's state and connection, and a stylesheet change is applied without a reload; otherwise the page reloads. A build error appears in the terminal and over the preview, which keeps its last good version. Escape or the terminal's Stop button stops it; `wf build` compiles once without opening anything.
 
 Edit `life-project/ui/main.tsx` and `style.css` with your usual editor. React renders the field and controls; each generation awaits the C++ callback:
 
@@ -343,6 +343,8 @@ The builds remove TypeScript types without checking them; `wf check` runs the Ty
 }
 ```
 
+`wf bindings` writes the TypeScript declarations of your registered C++ functions, so that `wf check` also verifies the page's calls; it refuses a stale file.
+
 The type packages come next: `wf install typescript@5.9.3 @types/react@19.3.0 @types/react-dom@19.3.0` then `wf check` type-check the starter. Both commands are described in the [developer environment reference](docs/DEVELOPER_ENVIRONMENT.md).
 
 ### 5. Try the result
@@ -394,7 +396,7 @@ app.cppFunction("life.step", &webfront::demo::nextLife);
 app.show();
 ```
 
-Recompilation is explicit. The resulting application runs offline without the project directory, developer callbacks or downloaded tool cache. The selected native engine's deployment requirements still apply; this is not an application installer.
+Recompilation is explicit. The resulting application runs offline without the project directory, developer callbacks or downloaded tool cache. The selected native engine's deployment requirements still apply; to ship it as an installer, see [distributing an application](docs/DISTRIBUTION.md).
 
 The examples' [LifeFrontend.hpp](examples/life/LifeFrontend.hpp) selects `NativeOrBrowserFrontend` for both stages: a native window when the engine is built and a session exists, the default browser otherwise.
 Your own application can select `webfront::NativeApp` or `webfront::NativeAppWithAssets` explicitly when it requires a native window.
@@ -434,7 +436,7 @@ The [automation guide](docs/AUTOMATION.md#automating-your-own-application) cover
 
 ## Capabilities for production projects
 
-Beyond the basic bridge, WebFront provides [owned application coroutines and cancellation](docs/ASYNC_EXECUTION.md), broadcasts to connected browsers, [application spaces](docs/SPACES.md) serving several independent users from one process, [C++ DOM islands](docs/DOM.md), [forms and TypeScript declarations](docs/FORMS.md), and the optional [React store and `Island` adapter](docs/REACT.md). Adopt these independently; React is not required by the core.
+Beyond the basic bridge, WebFront provides [owned application coroutines and cancellation](docs/ASYNC_EXECUTION.md), [typed streams and call time limits](docs/ASYNC_EXECUTION.md), opt-in reconnection, [caller policies for C++ functions](docs/CONTENT_POLICY.md), broadcasts to connected browsers, [application spaces](docs/SPACES.md) serving several independent users from one process, [C++ DOM islands](docs/DOM.md), [forms and TypeScript declarations](docs/FORMS.md), [window control, menus, notification icons and global shortcuts](docs/FRONTENDS.md), [C++ state stores](docs/STORE.md) for any UI library, the [React `Island` adapter](docs/REACT.md), and [image streams](docs/IMAGE_STREAMS.md) with [hardware video encoding](docs/VIDEO.md). Adopt these independently; React is not required by the core. Availability of window features and encoders depends on the platform.
 
 For release history, migration notes and breaking changes, see the [changelog](docs/CHANGELOG.md). The [project status](docs/PROJECT_STATUS.md) records current validation and limitations; it is the reference when selecting a platform or frontend for production.
 
@@ -558,12 +560,13 @@ CI exercises C++ and native-browser paths on Windows, macOS and Linux. Extended 
 
 - WebFront owns an HTTP/WebSocket server on a background thread. Callbacks run there, one at a time; avoid blocking it. Browser calls (`jsFunction`, `app.broadcast(name)(...)`) can be made from any thread and never wait for it; see [threads](docs/ASYNC_EXECUTION.md#threads). Most native windows (WKWebView, WebKitGTK, CEF) must be created and shown on the main thread; WebView2 accepts a secondary thread. An application that keeps its own loop uses `app.start()` (system browser, returns at once), `app.requestClose()` or `webfront::UIThread`; see [host integration](docs/HOST_INTEGRATION.md). Application coroutines use `app.spawn(task)` or `ui.spawn(task)`; see [execution and cancellation](docs/ASYNC_EXECUTION.md).
 - JavaScript calls to C++ always return Promises. C++ `ui.jsFunction(name)(...)` is fire-and-forget; `ui.jsFunction<R>(name)(...)` returns `std::future<R>`. Missing functions, exceptions, malformed replies and disconnects fail the typed call.
-- The binary bridge supports scalars, strings, tuples, numeric typed arrays, packed bitsets and the containers of the standard library, nested: sequences, sets, maps, `std::optional`, `std::variant` and `std::expected` ([bridge types](docs/BRIDGE_TYPES.md)). Arbitrary objects do not cross it. Strings and messages are bounded by the message-size policy (64 MiB by default); strings of 65,536 bytes or more use the long-string encoding. See [the bridge contract](docs/adr/ADR-003-protocole-binaire-et-bornes.md).
+- A lost connection is reopened only when the page sets `webFront.reconnect`; nothing is replayed, and C++ sees a new `UI`.
+- The binary bridge supports scalars, strings, tuples, numeric typed arrays, packed bitsets, the containers of the standard library, nested (sequences, sets, maps, `std::optional`, `std::variant` and `std::expected`), and structures you describe with `webfront::bridge::Struct<T>` ([bridge types](docs/BRIDGE_TYPES.md)). Undescribed objects do not cross it. Strings and messages are bounded by the message-size policy (64 MiB by default); strings of 65,536 bytes or more use the long-string encoding. See [the bridge contract](docs/adr/ADR-003-protocole-binaire-et-bornes.md).
 - Development project access is explicit and intended for trusted local code. Downloaded tools run with the application's bridge authority, and script permissions frame only the `context` API: neither is a sandbox. Only packages that run in a browser are supported; installation scripts and native add-ons are not executed. Builds transform TypeScript without type checking; `wf check` type-checks with the compiler the project locks.
 - An opt-in [native pseudoterminal](docs/PTY.md) connects an application-selected program to xterm.js on Linux, macOS and Windows.
 - The optional [`@webfront/react` adapter](docs/REACT.md) supplies coalesced C++ stores and empty React islands. `WebFrontLifeReact` demonstrates a C++ panel within the Game of Life React UI; its package archive is prepared locally for registry publication.
 - Embedded Linux has ARM64 CI coverage and specific Orin Nano board evidence; other boards, bare-metal targets and microcontrollers are not generally qualified. Check C++23, memory, networking and browser requirements for your target. For HTTPS and WSS, see the [optional TLS listener and remote deployment recipe](docs/TLS.md). Client authentication is an application responsibility.
-- Packaging, accessibility and native-engine deployment still need application-specific work. The optional [`ui.document()` API](docs/DOM.md) provides DOM islands, automatically batched writes, event callbacks and grouped sender reads. See [project status](docs/PROJECT_STATUS.md) for known limitations.
+- Installers, accessibility and native-engine deployment still need application-specific work. The optional [`ui.document()` API](docs/DOM.md) provides DOM islands, automatically batched writes, event callbacks and grouped sender reads. See [project status](docs/PROJECT_STATUS.md) for known limitations.
 
 ## License
 

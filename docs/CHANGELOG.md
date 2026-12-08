@@ -10,73 +10,46 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+## [1.4.0] - 2026-12-08
+
+WebFront 1.4 ships with developer environment 1.4.0. The bridge carries standard containers and your own structures, streams
+values, cancels and times out calls, and can reconnect; `wf dev` replaces modules in place; embedded windows gain menus, tray
+icons and global shortcuts; and an application can be installed, packaged, updated and checked for accessibility. It has
+breaking changes, in the wire protocol, the content policy and `@webfront/react`; each entry below gives its migration.
+
 ### Breaking
+- Call and return messages have a 12-byte header: a page and a server of different versions no longer understand each other, so reload a cached `WebFront.js` (#759, ADR-003).
+- A framed page gets no bridge and embedded HTML carries a `Content-Security-Policy` limited to the application: list frames in `contentPolicy.framedBridgePaths`, and replace or empty `contentSecurityPolicy` for another origin (#761, ADR-008, `docs/CONTENT_POLICY.md`).
+- A type the bridge does not carry (an enumeration, a class of yours, a container of `char`) no longer compiles, where it was silently left out: convert it, or describe a structure (#757, `docs/BRIDGE_TYPES.md`).
+- `webFront.list()` accepts numbers, booleans and nested lists, and sends `null` or `undefined` as an absent value instead of throwing: a callback without `std::optional` still rejects with `webfront.malformed` (#757, ADR-003).
 - `@webfront/react` 0.2.0 depends on the new `@webfront/store` 0.1.0: update the version in your project and run `wf install` (#767, ADR-010, `docs/STORE.md`).
-- A page in a frame no longer gets a bridge, and embedded HTML carries a `Content-Security-Policy` limited to the application's origin: list the frames in `contentPolicy.framedBridgePaths`, and replace or empty `contentPolicy.contentSecurityPolicy` if a page needs another origin (#761, ADR-008, `docs/CONTENT_POLICY.md`).
-- Call and return messages have a 12-byte header with a 32-bit call identifier: a page and a server of different versions no longer understand each other, so a cached `WebFront.js` must be reloaded (#759, ADR-003).
-- An argument or a result of a type the bridge does not carry (an enumeration, a class of yours, a container of `char`) no longer compiles in the C++ encoder, where it was silently left out of the message: convert it to a supported type, such as its number or a `std::string` (#757, `docs/BRIDGE_TYPES.md`).
-- `webFront.list()` no longer refuses numbers, booleans and nested lists, and `null` or `undefined` is sent as an absent value instead of throwing a `TypeError`: a callback that does not take a `std::optional` still rejects the Promise, with `webfront.malformed` (#757, ADR-003).
-- A type that converts to `std::string_view` without being a string is no longer written as text by `info()`, `fail()` and `checkEqual` (it appears as `{?}` without a `Printer`): specialize `webfront::bdd::isString` (or `Printer`) for it (#739, `docs/BDD.md`).
+- A type that converts to `std::string_view` without being a string is no longer written as text by the BDD reports: specialize `webfront::bdd::isString` or `Printer` (#739, `docs/BDD.md`).
 
 ### Added
-- Encode the images of a host in H.264 on its video encoder, behind one interface, and show them with WebCodecs, falling back to pixels: NVENC, and on Windows the encoder of any GPU through Media Foundation, VideoToolbox on macOS, VA-API on Linux; the Boing Ball example uses it when it can, `--no-video` aside (#769, `docs/VIDEO.md`).
-- Hand large images to the page of a WebKitGTK window through sealed shared memory (`WindowOptions::sharedImages`, `webfront_add_shared_images()`), the bridge remaining the fallback (#827, `docs/WEBKITGTK.md`).
-- Ask WebKitGTK for GPU buffers with `WindowOptions::hardwareBuffers`, off by default, for a driver on which it only offers shared memory (#769, `docs/WEBKITGTK.md`).
-- Encode JPEG on an NVIDIA GPU with `makeHardwareJpegEncoder()`, for a machine without a video encoder such as the Jetson Orin Nano; the Boing Ball example sends its glass images that way there (#769, `docs/VIDEO.md`).
-- Know where the compile of an application unit goes and why 30 % less on `HelloWorld.cpp` is out of reach of a header-only core; ADR-029 (`webfront/Bridge.hpp`) is accepted (#766, `docs/BUILD_TIME_STUDY.md`).
-- Show a notification icon under WebKitGTK and CEF on Linux, as a StatusNotifierItem with its menu on the session bus, and an application menu under CEF, as a bar of buttons above the page with its shortcuts (#764, `docs/FRONTENDS.md`).
-- Register global shortcuts, delivered whichever program has the keyboard, with `setGlobalShortcuts` (C++ and `windowService()`): WebView2, WKWebView, and WebKitGTK and CEF under X11; `unsupported` under Wayland (#764, `docs/FRONTENDS.md`).
-- Control a secondary window from C++ with `app.windowControl(page)`, and reopen it where it was with `WindowOptions::rememberAs` (WebKitGTK, WKWebView, WebView2; #764, `docs/FRONTENDS.md`).
-- Choose an item of a context menu shown under WebView2 or WKWebView with `activate("context", id)`, as under WebKitGTK and CEF: the menu is modal there, and the choice is made inside its loop (#764, `docs/FRONTENDS.md`).
-- Fail a spec on what axe cannot decide too, with `toBeAccessible({incomplete: 'fail'})` (environment 1.3.3, #768, `docs/ACCESSIBILITY.md`).
-- The browser suite checks the host-loop, PTY and Life React examples and an island built from C++ with axe, and reads the tree that WebView2 exposes to UI Automation (#768, `docs/ACCESSIBILITY.md`).
-- `wf dev` replaces in place a module loaded by a literal `import()` instead of reloading the page (environment 1.3.3, #763, `docs/DEVELOPER_ENVIRONMENT.md`).
-- Window control under every embedded frontend (`app.windowControl()`): position, size, states, application and context menus with shortcuts, and a notification icon, with `unsupported` where the toolkit cannot; `WindowOptions::rememberAs` reopens a window where it was (#764, `docs/FRONTENDS.md`).
-- Optional window service for the page (`webfront::services::Window`, `windowService()` of `@webfront/services`), answering the embedded view only (#764, ADR-020).
-- A unit that only registers C++ functions or calls JavaScript can include the light `webfront/Bridge.hpp` and compiles in about a third of the time: pass it `webfront::bridgeFunctions(app)` or `webfront::bridgeUI(ui)` (#766, ADR-029).
-- Measure the build of an application unit with MSVC and try `import webfront;` with it again: the light header makes a unit about four times cheaper, and the module is refused as with Clang (#766, `docs/BUILD_TIME_STUDY.md`).
-- Bundle npm packages that use `#` subpath imports (the `imports` of their `package.json`, naming their own files or a dependency), such as Svelte 5 (environment 1.3.2, #767).
-- Start an interface without a UI library on a C++ state store with `wf create store` (environment 1.3.2, #767, `docs/STORE.md`).
-- `@webfront/store` adapters for Vue, Lit and Svelte 5 (`svelte/store`) are run in the browser suite on the same C++ store, with a per-library support policy (#767, ADR-010).
-- Replace an executable on Windows with one `ReplaceFile` call instead of two renames, so that the executable is never missing between them (#762, `docs/DISTRIBUTION.md`).
-- Verify that the Life installer leaves nothing behind: Settings and start-menu entries on Windows, every file and the package record on Debian (#762, `docs/DISTRIBUTION.md`).
-- Use an installed WebFront with `find_package(WebFront)`, offline, through `cmake --install`, a vcpkg overlay port or a Conan recipe of the repository (#762, ADR-028, `docs/DISTRIBUTION.md`).
-- Build an installer of your application with `webfront_package()`: Debian package with the WebKitGTK profile, macOS disk image or NSIS installer that detects the WebView2 runtime (#762, ADR-028, `docs/DISTRIBUTION.md`).
-- Replace an executable with a signed one, with rollback, using the optional `webfront/components/update/Updater.hpp` (#762, ADR-028, `docs/DISTRIBUTION.md`).
-- Write the SPDX bill of materials of your application with `webfront_write_sbom()`, with declared licenses, web engines and system libraries (#762, ADR-028, `docs/DISTRIBUTION.md`).
-- Show images of the host in the page with the `examples/image-stream/` example: JPEG frames skipped when the page lags, typed-array pixels as fallback (#769, `docs/IMAGE_STREAMS.md`).
-- Compare the ways to send images to the page with the manual `image_stream_report` target: bridge, streamed route, shared memory prototype, WebCodecs and host encoders (#769, `docs/IMAGE_STREAMS.md`).
-- Open an embedded window maximized, full screen, without a frame or with a minimum size (`WindowOptions`), on WebKitGTK and CEF (#764, `docs/FRONTENDS.md`).
-- `wf dev` applies a change of the stylesheet alone without reloading the page (environment 1.3.2, #763, ADR-014).
-- `wf dev` replaces modules in place, keeping the page's state and its connection: React Fast Refresh and `import.meta.hot`, with a full reload when neither applies; the Life React component moved to `Life.tsx` (environment 1.3.2, #763, ADR-014, `docs/DEVELOPER_ENVIRONMENT.md`).
-- Check your pages for accessibility in `wf test` with axe-core: a guide says how, and the forms generated from C++ and the fallback page are checked in CI (#768, `docs/ACCESSIBILITY.md`).
-- Fail a spec on an accessibility violation with `await expectAsync(document).toBeAccessible()` once `axe-core` is locked; the `app` and `life` starters carry such a spec (environment 1.3.2, #768, `docs/ACCESSIBILITY.md`).
-- Use the developer terminal and the inspectors with the keyboard alone: Shift+Tab leaves the terminal, Escape closes an inspector window and gives the focus back; the terminal supports screen readers (environment 1.3.2, #768).
-- Toggle the cells of the Game of Life with the keyboard, in the starter and the React example, with more legible text (#768).
-- Give an agent the roles, names and states of the page with the MCP operation `accessibility` (grant `inspect`), computed from the DOM (#768, `docs/AUTOMATION.md`).
-- Declare who may call a C++ function at registration (`webfront::callers::localView`, `localClient`, `space`, `when`): WebFront refuses the others with `webfront.denied` before the function runs (#761, ADR-008, `docs/CONTENT_POLICY.md`).
-- Use C++ state stores from any UI library: `webfront::store::Store` with `@webfront/store` (React, Solid and Preact are tested); `webfront::react::Store` stays as its former name (#767, ADR-010, `docs/STORE.md`).
-- Opt-in reconnection of the bridge (`webFront.reconnect`), with its states and `onDisconnect`/`onReconnect`, and the identity of the page for C++ (`ui.pageId()`); the Life React example restores its simulation (#760, ADR-004, `docs/ASYNC_EXECUTION.md`).
-- Stream typed values from C++ to the page: a callback returns a `webfront::Stream<T>`, read with `for await` over `webFront.cppStream(name)(...)`, with back-pressure, errors and cancellation (#758, ADR-004, `docs/ASYNC_EXECUTION.md`).
-- Declare the JavaScript functions your C++ calls with `app.expectJsFunction<R(Args...)>(name)`: `wf bindings` writes `interface JsFunctions`, and `wf check` refuses a page whose `satisfies JsFunctions` misses or mistypes one (#774, ADR-027, `docs/DEVELOPER_ENVIRONMENT.md`).
-- Bound or abandon a bridge call: `cppFunction(name, {signal, timeout})` stops the C++ `ResultTask`, and `timeout(d)` or `WebFrontConfig::callTimeout` fails a typed C++ call with `webfront.timeout` (#759, ADR-004, `docs/ASYNC_EXECUTION.md`).
-- Pass every container of the standard library through the bridge, in both directions and nested: sequences, sets, maps, their unordered and flat forms, the adaptors, `std::optional`, `std::variant`, `std::expected` and `std::pair`; a container of numbers stays a typed array, and JavaScript sends a `Set` or a `Map` as it is (#757, ADR-003, `docs/BRIDGE_TYPES.md`).
-- Pass your own structures through the bridge by describing their members once with `webfront::bridge::Struct<T>` (one line with C++26 reflection): a structure is the tuple of its fields, nests in containers, refuses a numeric field outside its declared bounds, and `inspect::typescriptDeclaration<T>()` writes its labelled-tuple declaration for `wf check` (#756, ADR-003, `docs/BRIDGE_TYPES.md`).
-- Check the calls of your page against your C++ functions: `wf bindings` writes their TypeScript declarations and `wf check` refuses a stale file (environment 1.3.1). [#755]
-- Watch any of these structures with `app.watch`: a `std::forward_list`, the container adaptors, a `std::mdspan`, smart pointers, `std::expected`, `std::atomic` and `std::filesystem::path` are shown instead of `opaque` (#757, ADR-027, `docs/WATCHES.md`).
-- `app.bootstrap("developer")` prints on standard output the absolute project, the manifest directory when it is another one and the data directory of the developer environment, whatever the launch directory; `DeveloperBootstrapOptions::announceLocation = false` silences it (#746, `docs/DEVELOPER_ENVIRONMENT.md`).
-- Redirect from a route with `http::redirectReply(status, location)` and the statuses `found` (302), `seeOther` (303), `temporaryRedirect` (307) and `permanentRedirect` (308), written with their reason phrase (#741, `docs/HTTP_ASSETS.md`).
-- Answer the root path `/` from the application with `app.addRootRoute(handler)`, before the document root's `index.html`, while `/s/<id>/` of a family of spaces keeps serving it: a session lobby redirects `/` to a new session in one step (#740, `docs/SPACES.md`).
+- Pass standard containers, `std::optional`, `std::variant`, `std::expected` and structures described with `webfront::bridge::Struct<T>` through the bridge, and watch them with `app.watch` (#756, #757, ADR-003, `docs/BRIDGE_TYPES.md`).
+- Stream typed values to the page with `webfront::Stream<T>` and `cppStream`, and cancel or time-limit calls in both directions (#758, #759, ADR-004, `docs/ASYNC_EXECUTION.md`).
+- Reconnect a lost bridge by setting `webFront.reconnect`, and recognize the page in C++ with `ui.pageId()` (#760, ADR-004, `docs/ASYNC_EXECUTION.md`).
+- Declare who may call a C++ function with `webfront::callers`; others are refused with `webfront.denied` (#761, ADR-008, `docs/CONTENT_POLICY.md`).
+- Check calls both ways with `wf bindings`, `app.expectJsFunction` and `wf check` (#755, #774, ADR-027, `docs/DEVELOPER_ENVIRONMENT.md`).
+- `wf dev` replaces modules in place with React Fast Refresh and `import.meta.hot`, and applies a stylesheet change without reloading (#763, ADR-014, `docs/DEVELOPER_ENVIRONMENT.md`).
+- Use C++ state stores from any UI library with `@webfront/store`, start one with `wf create store`, and bundle packages that use `#` imports, such as Svelte 5 (#767, ADR-010, `docs/STORE.md`).
+- Control embedded windows from C++ and the page: states, position, menus, context menus, notification icon and global shortcuts, with `unsupported` where the toolkit cannot (#764, ADR-020, `docs/FRONTENDS.md`).
+- Check accessibility in `wf test` with `toBeAccessible()`, give an agent the page's roles and names over MCP, and use the terminal, inspectors and Life with the keyboard (#768, `docs/ACCESSIBILITY.md`).
+- Use `find_package(WebFront)`, vcpkg or Conan, and ship with `webfront_package()` installers, an SPDX bill of materials and a signed updater with rollback (#762, ADR-028, `docs/DISTRIBUTION.md`).
+- Show images of the host in the page, with H.264 hardware encoding or JPEG on NVIDIA where available (#769, `docs/IMAGE_STREAMS.md`, `docs/VIDEO.md`).
+- Share large images with a WebKitGTK page through shared memory, and ask for GPU buffers with `WindowOptions::hardwareBuffers` (#769, #827, `docs/WEBKITGTK.md`).
+- Include the light `webfront/Bridge.hpp` in units that only use the bridge, which then compile in about a third of the time (#766, ADR-029, `docs/BUILD_TIME_STUDY.md`).
+- Redirect from a route with `http::redirectReply`, and answer `/` with `app.addRootRoute` (#740, #741, `docs/HTTP_ASSETS.md`, `docs/SPACES.md`).
+- `app.bootstrap("developer")` prints the project and data directories it uses (#746, `docs/DEVELOPER_ENVIRONMENT.md`).
 
 ### Changed
-- The native WebKitGTK window of the Boing Ball example reads its images in shared memory; `--no-shared-memory` sends them over the bridge (#827, `docs/HOST_LOOP_EXAMPLE.md`).
+- HTTP/1.1 connections persist between requests, bounded by `WebFrontConfig::keepAlive`: a client that reads until the connection closes must send `Connection: close` (#765, `docs/HTTP_ASSETS.md`).
 - `<webfront/WebFront.hpp>` no longer includes `<regex>`: include it in your own file if you use it (#766, `docs/BUILD_TIME_STUDY.md`).
-- HTTP/1.1 connections now persist between requests, bounded by `WebFrontConfig::keepAlive` (5 s idle, 100 requests, 64 idle connections); a client that reads a response until the connection closes must send `Connection: close` or read `Content-Length` bytes (#765, `docs/HTTP_ASSETS.md`).
-- The French and Chinese READMEs move to `docs/README.fr.md` and `docs/README.zh-CN.md`, so the repository root keeps only the files Git, GitHub, CMake and the agents need there (#752).
+- The French and Chinese READMEs move to `docs/` (#752).
 
 ### Fixed
-- A native window loads its page when `WebFrontConfig::address` spells an IPv6 address another way than the engine does (`0:0:0:0:0:0:0:1`), and allowed origins match in any spelling (#831).
-- Compare a type that merely converts to `std::string_view`, such as `nlohmann::json` with MSVC, with `==` in `checkEqual` and `requireEqual`, and write it by its `Printer`, instead of converting it and throwing (#739, `docs/BDD.md`).
+- A native window loads its page whatever the spelling of an IPv6 `WebFrontConfig::address`, and allowed origins match in any spelling (#831).
+- `checkEqual` and `requireEqual` compare a type that merely converts to `std::string_view` with `==`, instead of converting it and throwing (#739, `docs/BDD.md`).
 
 ## [1.3.0] - 2026-11-28
 
@@ -420,7 +393,8 @@ Coroutines and the opt-in developer environment. One **breaking** change to the 
 
 - Fail decoding when a bridge integer is out of the requested C++ range, instead of invoking undefined behavior.
 
-[Unreleased]: https://github.com/ambroise-leclerc/WebFront/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/BareNative/WebFront/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/ambroise-leclerc/WebFront/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/ambroise-leclerc/WebFront/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/ambroise-leclerc/WebFront/compare/v1.1.0...v1.1.1

@@ -65,7 +65,7 @@ caller.
 
 `wf create <starter>` takes the name of a **starter**, not the name of your project: `app` is a minimal TypeScript
 interface without dependency that calls one C++ callback, `life` is the React interface of the Game of Life example, and
-`store` (not yet in a published environment) renders a C++ state store without a UI library ([STORE](STORE.md)).
+`store` (environment 1.3.2 and later) renders a C++ state store without a UI library ([STORE](STORE.md)).
 The `app` starter is in environment **0.9.2 or later**; a library that still pins 0.9.1 only has `life`. With 0.9.1, write
 `ui/main.ts` yourself (any TypeScript that calls `webFront.cppFunction`), run `wf init`, then **`wf install` without
 argument**, which writes the empty lock that `wf preview` and `wf embed` of 0.9.1 require (0.9.2 and later no longer do), and
