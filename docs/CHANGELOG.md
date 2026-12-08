@@ -20,6 +20,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 - Encode the images of a host in H.264 on its video encoder, behind one interface, and show them with WebCodecs, falling back to pixels: NVENC, and on Windows the encoder of any GPU through Media Foundation, VideoToolbox on macOS, VA-API on Linux; the Boing Ball example uses it when it can, `--no-video` aside (#769, `docs/VIDEO.md`).
+- Hand large images to the page of a WebKitGTK window through sealed shared memory (`WindowOptions::sharedImages`, `webfront_add_shared_images()`), the bridge remaining the fallback (#827, `docs/WEBKITGTK.md`).
 - Ask WebKitGTK for GPU buffers with `WindowOptions::hardwareBuffers`, off by default, for a driver on which it only offers shared memory (#769, `docs/WEBKITGTK.md`).
 - Encode JPEG on an NVIDIA GPU with `makeHardwareJpegEncoder()`, for a machine without a video encoder such as the Jetson Orin Nano; the Boing Ball example sends its glass images that way there (#769, `docs/VIDEO.md`).
 - Know where the compile of an application unit goes and why 30 % less on `HelloWorld.cpp` is out of reach of a header-only core; ADR-029 (`webfront/Bridge.hpp`) is accepted (#766, `docs/BUILD_TIME_STUDY.md`).

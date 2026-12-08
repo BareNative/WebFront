@@ -21,6 +21,7 @@
 #include "NativeWindow.hpp"
 #include "ProfileLease.hpp"
 #include "ScriptDialogs.hpp"
+#include "SharedImages.hpp"
 #include "StartupTrace.hpp"
 #include "UIExecutor.hpp"
 #include "Url.hpp"
@@ -173,6 +174,16 @@ public:
     // Script messages (WebKitGTK 2.40 added the world name; an extra null argument is harmless to older callers' ABI).
     int (*registerMessage)(Object, const char*, const char*) = symbol<decltype(registerMessage)>("webkit_user_content_manager_register_script_message_handler");
     void (*viewBackground)(Object, const float*)             = symbol<decltype(viewBackground)>("webkit_web_view_set_background_color");
+    // Shared images (SharedImages.hpp): the extension of the web process and the message that gives it the memory.
+    void (*extensionsDirectory)(Object, const char*) = symbol<decltype(extensionsDirectory)>("webkit_web_context_set_web_process_extensions_directory");
+    void (*extensionsData)(Object, Object)        = symbol<decltype(extensionsData)>("webkit_web_context_set_web_process_extensions_initialization_user_data");
+    void (*sandboxPath)(Object, const char*, int) = symbol<decltype(sandboxPath)>("webkit_web_context_add_path_to_sandbox");
+    Object (*variantNew)(const char*, ...)        = symbol<decltype(variantNew)>("g_variant_new");
+    const char* (*messageName)(Object)            = symbol<decltype(messageName)>("webkit_user_message_get_name");
+    Object (*messageWithDescriptors)(const char*, Object, Object) = symbol<decltype(messageWithDescriptors)>("webkit_user_message_new_with_fd_list");
+    void (*messageReply)(Object, Object)                          = symbol<decltype(messageReply)>("webkit_user_message_send_reply");
+    Object (*descriptorsNew)()                                    = symbol<decltype(descriptorsNew)>("g_unix_fd_list_new");
+    int (*descriptorsAppend)(Object, int, Error**)                = symbol<decltype(descriptorsAppend)>("g_unix_fd_list_append");
     // Portal identifier of the window (ADR-020): the backend's own symbols exist only when GTK was built with it, so each is
     // optional and a missing one leaves the identifier empty.
     Object (*nativeSurface)(Object)            = optionalSymbol<decltype(nativeSurface)>("gtk_native_get_surface");
@@ -602,8 +613,10 @@ struct Session : FailureState {
             DevelopmentSandboxEnvironment environment(mode);
             context = a.contextNew();
         }
-        view = a.refSink(a.objectNew(a.viewType(), "web-context", context, "network-session", network, nullptr));
-        a.unref(context);
+        const std::unique_ptr<void, void (*)(Api::Object)> contextOwner(context, a.unref);  // the view takes its own reference
+        if (windowOptions.sharedImages && !secondary)
+            offerSharedImages(context, mode);
+        view           = a.refSink(a.objectNew(a.viewType(), "web-context", context, "network-session", network, nullptr));
         savedPlacement = loadPlacement(windowOptions);
         windowOptions  = restoredOptions(std::move(windowOptions), savedPlacement);
         window         = a.windowNew();
@@ -637,6 +650,57 @@ struct Session : FailureState {
         captureTarget->pending.open();
         if (!secondary)
             captureRegistration = CaptureRegistration{captureProvider(captureTarget)};
+    }
+
+    /// The file webfront_add_shared_images() puts in the extension directory.
+    static constexpr const char* sharedImagesModule  = "libwebfront_shared_images.so";
+    bool                         sharedImagesOffered = false;
+
+    /// Loads the extension that gives the page the application's shared images. Called before the view exists, so that every
+    /// web process of the context has it. Without the module the page finds no object and uses the bridge.
+    void offerSharedImages(Api::Object context, SandboxMode mode) {
+        auto            directory = windowOptions.sharedImages->directory();
+        std::error_code error;
+        if (directory.empty()) {
+            const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
+            if (error) {  // never the current directory: a module found there would run with the application's rights
+                log::warn("WebKitGTK: no shared images, the executable's directory is unknown; the page uses the bridge");
+                return;
+            }
+            directory = executable.parent_path() / "webfront-web-extensions";
+        }
+        directory = std::filesystem::absolute(directory, error);
+        if (error || !std::filesystem::is_regular_file(directory / sharedImagesModule, error)) {
+            log::warn("WebKitGTK: no shared images, " + (directory / sharedImagesModule).string()
+                      + " is missing (webfront_add_shared_images builds it); the page uses the bridge");
+            return;
+        }
+        // A sandboxed web process sees the system's directories already, and WebKit refuses to add them.
+        const auto text = directory.string();
+        if (mode == SandboxMode::distribution && !text.starts_with("/usr/"))
+            a.sandboxPath(context, text.c_str(), 1);
+        a.extensionsDirectory(context, text.c_str());
+        a.extensionsData(context, a.variantNew("(ss)", webfront::images::layout::settings, policy.origin().c_str()));
+        sharedImagesOffered = true;
+    }
+
+    /// The extension asks for the memory when the application's main document starts; no other document is given it.
+    static int onUserMessage(Api::Object, Api::Object message, Session* self) noexcept {
+        auto&       a    = self->a;
+        const auto* name = a.messageName(message);
+        if (!name || std::string_view(name) != webfront::images::layout::message)
+            return 0;
+        const auto* url = a.viewUri(self->view);
+        if (!url || !self->policy.isApplicationOrigin(url))
+            return 1;  // unanswered: WebKit tells the sender that it failed
+        const auto  list  = a.descriptorsNew();
+        Api::Error* error = nullptr;
+        if (a.descriptorsAppend(list, self->windowOptions.sharedImages->descriptor(), &error) >= 0)
+            a.messageReply(message, a.messageWithDescriptors(webfront::images::layout::message, nullptr, list));
+        else if (error)
+            a.errorFree(error);
+        a.unref(list);
+        return 1;
     }
 
     void applyBackground() {
@@ -721,7 +785,7 @@ struct Session : FailureState {
                     nullptr);
     }
     void registerHandlers() {
-        viewHandlers.reserve(6);
+        viewHandlers.reserve(10);
         windowHandler = a.connect(window, "close-request", reinterpret_cast<Api::Callback>(onCloseRequest), this, nullptr, 0);
         on("close", onViewClose);
         on("context-menu", onContextMenu);
@@ -732,6 +796,8 @@ struct Session : FailureState {
         on("decide-policy", onDecidePolicy);
         on("run-file-chooser", onRunFileChooser);
         on("script-dialog", onScriptDialog);
+        if (sharedImagesOffered)
+            on("user-message-received", onUserMessage);
     }
 
     std::filesystem::path destinationFolder() const {
