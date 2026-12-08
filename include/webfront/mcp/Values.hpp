@@ -34,6 +34,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace webfront::mcp::values {
@@ -83,8 +84,8 @@ template <typename T, Direction D, typename... Seen>
 consteval bool admittedMembers() {
     bool all = true;
     bridge::forEachMember<T>([&](const auto& member) {
-        using M = std::remove_cvref_t<decltype(std::declval<T&>().*(member.pointer))>;
-        if constexpr (!admitted<M, D, Seen...>())
+        using Field = std::remove_reference_t<decltype(std::declval<T&>().*(member.pointer))>;
+        if constexpr (!admitted<std::remove_cv_t<Field>, D, Seen...>() || (D == Direction::input && std::is_const_v<Field>))
             all = false;
     });
     return all;
@@ -109,6 +110,8 @@ consteval bool admitted() {
     else if constexpr (bridge::described<T>) {
         if constexpr ((std::same_as<T, Seen> || ...))
             return false;
+        else if constexpr (D == Direction::input && !(std::default_initializable<T> && std::movable<T>))  // the decoder builds it
+            return false;
         else
             return admittedMembers<T, D, T, Seen...>();
     } else
@@ -130,13 +133,23 @@ std::string number(T value) {
 template <typename T, Direction D>
 std::string schemaOf();
 
+/// The bounds a floating member really has: a description may be wider than the type, or open-ended with an infinity.
+template <floating T>
+std::pair<double, double> effectiveBounds(double min, double max) {
+    if (std::isnan(min) || std::isnan(max))
+        throw std::logic_error("A bound of a described member is not a number");
+    constexpr auto limit = static_cast<double>(std::numeric_limits<T>::max());
+    return {std::clamp(min, -limit, limit), std::clamp(max, -limit, limit)};
+}
+
 template <typename T, typename Bound>
 std::string boundedSchema(Bound min, Bound max) {
-    const auto type = std::string(integer<T> ? "integer" : "number");
     if constexpr (integer<T>)
-        return "{\"type\":\"" + type + "\",\"minimum\":" + number(static_cast<T>(min)) + ",\"maximum\":" + number(static_cast<T>(max)) + "}";
-    else
-        return "{\"type\":\"" + type + "\",\"minimum\":" + number(static_cast<double>(min)) + ",\"maximum\":" + number(static_cast<double>(max)) + "}";
+        return "{\"type\":\"integer\",\"minimum\":" + number(static_cast<T>(min)) + ",\"maximum\":" + number(static_cast<T>(max)) + "}";
+    else {
+        const auto [low, high] = effectiveBounds<T>(static_cast<double>(min), static_cast<double>(max));
+        return "{\"type\":\"number\",\"minimum\":" + number(low) + ",\"maximum\":" + number(high) + "}";
+    }
 }
 
 /// The object schema of a structure. An absent optional field may be left out of an input; an output always names it.
@@ -188,35 +201,68 @@ inline std::string member(const std::string& place, std::string_view name) {
 inline double parseNumber(std::string_view token, const std::string& place) {
     if (!json::detail::isNumber(token))
         refuse(place, "expected a number");
-    // std::from_chars for floating point is missing from older libc++; a classic-locale stream is portable.
+    double value = 0;
+#ifdef __cpp_lib_to_chars
+    const bool read = std::from_chars(token.data(), token.data() + token.size(), value).ec == std::errc{};
+#else
+    // std::from_chars for floating point is missing from older libc++; a classic-locale stream is portable. libc++ flags
+    // a subnormal, which is representable, as a failure.
     std::istringstream stream{std::string(token)};
     stream.imbue(std::locale::classic());
-    double value = 0;
     stream >> value;
-    if (stream.fail() || !std::isfinite(value))
+    const bool read = !stream.fail() || std::fpclassify(value) == FP_SUBNORMAL;
+#endif
+    if (!read || !std::isfinite(value))
         refuse(place, "expected a finite number");
     return value;
 }
 
+/// The exact value of a JSON number that is an integer of at most 18 digits, whatever its spelling (`4.0`, `3e1`);
+/// nothing for any other one. No rounding through a double: 30.000000000000000001 is not 30.
+inline std::optional<long long> exactInteger(std::string_view token) {
+    const bool negative = token.starts_with('-');
+    if (negative)
+        token.remove_prefix(1);
+    const auto  mark = token.find_first_of("eE");
+    long long   exponent{};
+    std::string digits;
+    if (mark != std::string_view::npos) {
+        auto written = token.substr(mark + 1);
+        if (written.starts_with('+'))
+            written.remove_prefix(1);
+        if (std::from_chars(written.data(), written.data() + written.size(), exponent).ec != std::errc{})
+            exponent = written.starts_with('-') ? -1'000'000'000 : 1'000'000'000;
+        exponent = std::clamp(exponent, -1'000'000'000LL, 1'000'000'000LL);
+    }
+    bool fraction = false;
+    for (const char c : token.substr(0, mark)) {
+        if (c == '.') {
+            fraction = true;
+            continue;
+        }
+        digits += c;
+        if (fraction)
+            --exponent;
+    }
+    digits.erase(0, digits.find_first_not_of('0'));  // npos erases a zero whole
+    if (digits.empty())
+        return 0;
+    for (; digits.back() == '0'; ++exponent)
+        digits.pop_back();
+    if (exponent < 0 || static_cast<long long>(digits.size()) + exponent > 18)
+        return std::nullopt;
+    digits.append(static_cast<std::size_t>(exponent), '0');
+    long long value = 0;
+    std::from_chars(digits.data(), digits.data() + digits.size(), value);
+    return negative ? -value : value;
+}
+
 template <integer T>
 T parseInteger(std::string_view token, long long min, long long max, const std::string& place) {
-    const auto expected = "expected an integer from " + std::to_string(min) + " to " + std::to_string(max);
-    if (!json::detail::isNumber(token))
-        refuse(place, expected);
-    long long value = 0;
-    if (token.find_first_of(".eE") == std::string_view::npos) {
-        const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), value);
-        if (error != std::errc{} || end != token.data() + token.size())
-            refuse(place, expected);
-    } else {
-        const double parsed = parseNumber(token, place);
-        if (std::trunc(parsed) != parsed || parsed < static_cast<double>(min) || parsed > static_cast<double>(max))
-            refuse(place, expected);
-        value = static_cast<long long>(parsed);
-    }
-    if (value < min || value > max)
-        refuse(place, expected);
-    return static_cast<T>(value);
+    const auto value = json::detail::isNumber(token) ? exactInteger(token) : std::nullopt;
+    if (!value || *value < min || *value > max)
+        refuse(place, "expected an integer from " + std::to_string(min) + " to " + std::to_string(max));
+    return static_cast<T>(*value);
 }
 
 /// Decodes `text`, one JSON value without surrounding space, into `out`.
@@ -249,10 +295,10 @@ void readStructure(std::string_view text, T& out, const std::string& place) {
             if constexpr (integer<M>)
                 value = parseInteger<M>(found->second, static_cast<long long>(description.min), static_cast<long long>(description.max), where);
             else {
-                const double parsed = parseNumber(found->second, where);
-                if (parsed < static_cast<double>(description.min) || parsed > static_cast<double>(description.max))
-                    refuse(where,
-                           "expected a number from " + number(static_cast<double>(description.min)) + " to " + number(static_cast<double>(description.max)));
+                const auto [low, high] = effectiveBounds<M>(static_cast<double>(description.min), static_cast<double>(description.max));
+                const double parsed    = parseNumber(found->second, where);
+                if (parsed < low || parsed > high)
+                    refuse(where, "expected a number from " + number(low) + " to " + number(high));
                 value = static_cast<M>(parsed);
             }
         } else
@@ -330,7 +376,7 @@ void write(const T& value, std::string& out, unsigned depth) {
             out += "null";
     } else {
         // The depth a client may refuse is the depth this server accepts.
-        if (depth >= 31)
+        if (depth >= 32)
             throw ValueError("The result is nested too deeply");
         if constexpr (VectorOf<T>::value) {
             out       += '[';
@@ -350,6 +396,18 @@ void write(const T& value, std::string& out, unsigned depth) {
                     out += ',';
                 first = false;
                 out  += json::quote(description.name) + ":";
+                // A result keeps what its own schema promises.
+                if constexpr (std::remove_cvref_t<decltype(description)>::bounded) {
+                    using M = std::remove_cvref_t<decltype(field)>;
+                    if constexpr (integer<M>) {
+                        if (field < description.min || field > description.max)
+                            throw ValueError(std::string(description.name) + ": the result is out of its bounds");
+                    } else {
+                        const auto [low, high] = effectiveBounds<M>(static_cast<double>(description.min), static_cast<double>(description.max));
+                        if (!(static_cast<double>(field) >= low && static_cast<double>(field) <= high))
+                            throw ValueError(std::string(description.name) + ": the result is out of its bounds");
+                    }
+                }
                 write(field, out, depth + 1);
             });
             out += '}';
@@ -376,26 +434,45 @@ std::string inputSchema() {
     return detail::structureSchema<std::remove_cvref_t<T>, Direction::input>();
 }
 
+namespace detail {
+/// Runs `read` on a client's text: a syntax error of the JSON is a broken contract like any other.
+template <typename Read>
+auto checked(Read&& read) {
+    try {
+        return read();
+    } catch (const ValueError&) {
+        throw;
+    } catch (const std::runtime_error&) {
+        throw ValueError("The arguments are not a bounded UTF-8 JSON object");
+    } catch (const std::invalid_argument&) {
+        throw ValueError("The arguments are not a bounded UTF-8 JSON object");
+    }
+}
+}  // namespace detail
+
 /// Checks that the arguments of a tool without argument are an empty object.
 /// @throws ValueError
 inline void decodeEmpty(std::string_view arguments) {
-    const transport::Object object{arguments};
-    if (!object.members().empty())
-        throw ValueError(object.members().begin()->first + ": unknown property");
+    detail::checked([&] {
+        const transport::Object object{arguments};
+        if (!object.members().empty())
+            throw ValueError(object.members().begin()->first + ": unknown property");
+    });
 }
 
 /// Validates `arguments`, the whole `arguments` object of a tool call, and builds the structure.
-/// @throws ValueError naming the first property that breaks the contract
-/// @throws std::invalid_argument for a text that is not a bounded UTF-8 JSON object
+/// @throws ValueError naming the first property that breaks the contract, or for a text that is not such an object
 template <Input T>
 std::remove_cvref_t<T> decode(std::string_view arguments) {
-    transport::validateInput(arguments);
-    json::Reader reader{arguments};
-    const auto   text = reader.rawValue();
-    reader.end();
-    std::remove_cvref_t<T> value{};
-    detail::readStructure(text, value, {});
-    return value;
+    return detail::checked([&] {
+        transport::validateInput(arguments);
+        json::Reader reader{arguments};
+        const auto   text = reader.rawValue();
+        reader.end();
+        std::remove_cvref_t<T> value{};
+        detail::readStructure(text, value, {});
+        return value;
+    });
 }
 
 /// What a result carries: the structured content the `outputSchema` describes, and a text a terminal can show.

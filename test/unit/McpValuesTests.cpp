@@ -41,12 +41,45 @@ struct Reading {
 struct Node {
     std::vector<Node> children;
 };
+struct Limits {
+    int    count{};
+    float  gain{};
+    double open{};
+};
+/// `Levels` objects, each holding the next one. No default member initializer on `next`: Clang takes a time that doubles
+/// at each level to build them.
+template <unsigned Levels>
+struct Nested {
+    Nested<Levels - 1> next;
+};
+template <>
+struct Nested<1> {
+    int value{};
+};
 }  // namespace mcpvaluestests
 
 template <>
 struct webfront::bridge::Struct<mcpvaluestests::Range> {
     static constexpr std::string_view name   = "Range";
     static constexpr auto             fields = std::tuple{field("low", &mcpvaluestests::Range::low), field("high", &mcpvaluestests::Range::high)};
+};
+template <unsigned Levels>
+struct webfront::bridge::Struct<mcpvaluestests::Nested<Levels>> {
+    static constexpr std::string_view name   = "Nested";
+    static constexpr auto             fields = std::tuple{field("next", &mcpvaluestests::Nested<Levels>::next)};
+};
+template <>
+struct webfront::bridge::Struct<mcpvaluestests::Nested<1>> {
+    static constexpr std::string_view name   = "Innermost";
+    static constexpr auto             fields = std::tuple{field("value", &mcpvaluestests::Nested<1>::value)};
+};
+template <>
+struct webfront::bridge::Struct<mcpvaluestests::Limits> {
+    using T                                  = mcpvaluestests::Limits;
+    static constexpr std::string_view name   = "Limits";
+    static constexpr auto             fields = std::tuple{field("count", &T::count, -5, 40),
+                                                          field("gain", &T::gain, 0.0, 1e100),
+                                                          field("open", &T::open, 0.0, std::numeric_limits<double>::infinity())};
 };
 template <>
 struct webfront::bridge::Struct<mcpvaluestests::Probe> {
@@ -202,3 +235,70 @@ const Scenario mcpValueEncoding{"MCP results keep their types distinct", [] {
                                         });
                                     });
                                 }};
+
+const Scenario mcpValuesExactness{"MCP values keep their exact meaning at the edges of their types", [] {
+                                      using namespace mcpvaluestests;
+                                      namespace values  = webfront::mcp::values;
+                                      const auto limits = [](std::string_view count, std::string_view gain = "1", std::string_view open = "1") {
+                                          return values::decode<Limits>("{\"count\":" + std::string(count) + ",\"gain\":" + std::string(gain)
+                                                                        + ",\"open\":" + std::string(open) + "}");
+                                      };
+                                      then("an integer is read exactly, in any of its spellings", [&] {
+                                          check(limits("4.0").count == 4);
+                                          check(limits("3e1").count == 30);
+                                          check(limits("-500e-2").count == -5);
+                                          check(limits("-0.0e99").count == 0);
+                                          for (const auto* refused : {"30.00000000000000001", "4.5", "1e-1", "1e400", "41", "-6", "12345678901234567890"})
+                                              checkThrows<values::ValueError>([&] {
+                                                  limits(refused);
+                                              });
+                                      });
+                                      then("a number never leaves the range of its type, and a subnormal is a number", [&] {
+                                          checkThrows<values::ValueError>([&] {
+                                              limits("1", "1e50");
+                                          });
+                                          check(limits("1", "1", "1e-310").open > 0.0);
+                                          const auto written = values::encode<double>(1e-310).text;
+                                          check(limits("1", "1", written).open == 1e-310);
+                                          check(values::inputSchema<Limits>().find("inf") == std::string::npos);
+                                      });
+                                      then("a result keeps the bounds its schema announces", [] {
+                                          checkThrows<values::ValueError>([] {
+                                              values::encode<Limits>(Limits{.count = 41});
+                                          });
+                                          checkThrows<values::ValueError>([] {
+                                              values::encode<Limits>(Limits{.gain = -1});
+                                          });
+                                          checkThrows<values::ValueError>([] {
+                                              values::encode<std::vector<Limits>>({Limits{.count = -6}});
+                                          });
+                                          checkNothrow([] {
+                                              values::encode<Limits>(Limits{.count = 40, .gain = 2, .open = 1e300});
+                                          });
+                                      });
+                                      then("a result is nested as deeply as an argument may be, and no more", [] {
+                                          checkNothrow([] {
+                                              values::encode<Nested<32>>({});
+                                          });
+                                          checkThrows<values::ValueError>([] {
+                                              values::encode<Nested<33>>({});
+                                          });
+                                          // The envelope of a value that is not a structure is a level too.
+                                          checkNothrow([] {
+                                              values::encode<std::vector<Nested<30>>>({Nested<30>{}});
+                                          });
+                                          checkThrows<values::ValueError>([] {
+                                              values::encode<std::vector<Nested<31>>>({Nested<31>{}});
+                                          });
+                                      });
+                                      then("a malformed text is refused like any other broken argument", [] {
+                                          for (const auto* text : {"{", "{\"count\":}", "[]", "{} {}", "\xff"}) {
+                                              checkThrows<values::ValueError>([&] {
+                                                  values::decode<Limits>(text);
+                                              });
+                                              checkThrows<values::ValueError>([&] {
+                                                  values::decodeEmpty(text);
+                                              });
+                                          }
+                                      });
+                                  }};

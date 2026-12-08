@@ -19,6 +19,14 @@ struct Inner {
     std::vector<std::int64_t> values;
 #elif defined(REJECT_BORROWED_INPUT)
     std::string_view values;
+#elif defined(REJECT_CONST_INPUT)
+    const int values{};
+#elif defined(REJECT_UNBUILDABLE_ELEMENT)
+    struct Element {
+        Element(int number) : value(number) { }
+        int value;
+    };
+    std::vector<Element> values;
 #else
     std::vector<int> values;
 #endif
@@ -26,6 +34,13 @@ struct Inner {
 struct Outer {
     Inner inner;
 };
+#if defined(REJECT_UNBUILDABLE_ELEMENT)
+template <>
+struct webfront::bridge::Struct<Inner::Element> {
+    static constexpr std::string_view name   = "Element";
+    static constexpr auto             fields = std::tuple{field("value", &Inner::Element::value)};
+};
+#endif
 template <>
 struct webfront::bridge::Struct<Inner> {
     static constexpr std::string_view name   = "Inner";
