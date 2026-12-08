@@ -82,10 +82,15 @@ consteval bool admitted();
 
 template <typename T, Direction D, typename... Seen>
 consteval bool admittedMembers() {
-    bool all = true;
+    bool                          all = true;
+    std::vector<std::string_view> names;
     bridge::forEachMember<T>([&](const auto& member) {
+        // The bridge reads a field by its position, JSON by its name: two fields of one name cannot both be given.
+        if (std::ranges::find(names, std::string_view(member.name)) != names.end())
+            all = false;
+        names.push_back(member.name);
         using Field = std::remove_reference_t<decltype(std::declval<T&>().*(member.pointer))>;
-        if constexpr (!admitted<std::remove_cv_t<Field>, D, Seen...>() || (D == Direction::input && std::is_const_v<Field>))
+        if constexpr (!admitted<std::remove_const_t<Field>, D, Seen...>() || (D == Direction::input && std::is_const_v<Field>))
             all = false;
     });
     return all;
@@ -95,7 +100,9 @@ consteval bool admittedMembers() {
 /// schema and is refused.
 template <typename T, Direction D, typename... Seen>
 consteval bool admitted() {
-    if constexpr (boolean<T> || integer<T> || floating<T> || std::same_as<T, std::string>)
+    if constexpr (!std::same_as<T, std::remove_cv_t<T>>)  // a volatile bool would pass for an integer
+        return false;
+    else if constexpr (boolean<T> || integer<T> || floating<T> || std::same_as<T, std::string>)
         return true;
     else if constexpr (borrowedText<T>)
         return D == Direction::output;
@@ -133,13 +140,15 @@ std::string number(T value) {
 template <typename T, Direction D>
 std::string schemaOf();
 
-/// The bounds a floating member really has: a description may be wider than the type, or open-ended with an infinity.
+/// The bounds a floating member really has, the same for its schema, its arguments and its results: within the range of
+/// its type, and widened to what the type makes of them (0.1 stored in a float is a little more than 0.1).
 template <floating T>
 std::pair<double, double> effectiveBounds(double min, double max) {
-    if (std::isnan(min) || std::isnan(max))
-        throw std::logic_error("A bound of a described member is not a number");
     constexpr auto limit = static_cast<double>(std::numeric_limits<T>::max());
-    return {std::clamp(min, -limit, limit), std::clamp(max, -limit, limit)};
+    if (std::isnan(min) || std::isnan(max) || min > max || min > limit || max < -limit)
+        throw std::logic_error("The bounds of a described member admit no value of its type");
+    const double low = std::clamp(min, -limit, limit), high = std::clamp(max, -limit, limit);
+    return {std::min(low, static_cast<double>(static_cast<T>(low))), std::max(high, static_cast<double>(static_cast<T>(high)))};
 }
 
 template <typename T, typename Bound>
@@ -180,6 +189,8 @@ std::string schemaOf() {
         return "{\"type\":\"string\"}";
     else if constexpr (integer<T>)
         return boundedSchema<T>(std::numeric_limits<T>::min(), std::numeric_limits<T>::max());
+    else if constexpr (std::same_as<T, float>)  // a client must know that 1e50 does not fit
+        return boundedSchema<T>(-std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity());
     else if constexpr (floating<T>)
         return "{\"type\":\"number\"}";
     else if constexpr (OptionalOf<T>::value)

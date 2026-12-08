@@ -41,6 +41,12 @@ struct Reading {
 struct Node {
     std::vector<Node> children;
 };
+struct Narrow {
+    float ratio{};
+};
+struct Impossible {
+    float ratio{};
+};
 struct Limits {
     int    count{};
     float  gain{};
@@ -62,6 +68,16 @@ template <>
 struct webfront::bridge::Struct<mcpvaluestests::Range> {
     static constexpr std::string_view name   = "Range";
     static constexpr auto             fields = std::tuple{field("low", &mcpvaluestests::Range::low), field("high", &mcpvaluestests::Range::high)};
+};
+template <>
+struct webfront::bridge::Struct<mcpvaluestests::Narrow> {
+    static constexpr std::string_view name   = "Narrow";
+    static constexpr auto             fields = std::tuple{field("ratio", &mcpvaluestests::Narrow::ratio, 0.0, 0.1)};
+};
+template <>
+struct webfront::bridge::Struct<mcpvaluestests::Impossible> {
+    static constexpr std::string_view name   = "Impossible";
+    static constexpr auto             fields = std::tuple{field("ratio", &mcpvaluestests::Impossible::ratio, 1e50, 1e60)};
 };
 template <unsigned Levels>
 struct webfront::bridge::Struct<mcpvaluestests::Nested<Levels>> {
@@ -261,6 +277,19 @@ const Scenario mcpValuesExactness{"MCP values keep their exact meaning at the ed
                                           const auto written = values::encode<double>(1e-310).text;
                                           check(limits("1", "1", written).open == 1e-310);
                                           check(values::inputSchema<Limits>().find("inf") == std::string::npos);
+                                      });
+                                      then("an accepted float endpoint is returned unchanged, and the schema says so", [] {
+                                          const auto narrow = values::decode<Narrow>(R"({"ratio":0.1})");
+                                          const auto result = values::encode<Narrow>(narrow);
+                                          check(values::decode<Narrow>(result.structured).ratio == narrow.ratio);
+                                          check(values::outputSchema<Narrow>().find("0.10000000149011612") != std::string::npos);
+                                          checkThrows<values::ValueError>([] {
+                                              values::decode<Narrow>(R"({"ratio":0.11})");
+                                          });
+                                          checkThrows<std::logic_error>([] {
+                                              values::inputSchema<Impossible>();
+                                          });
+                                          check(values::outputSchema<float>().find("\"maximum\":") != std::string::npos);
                                       });
                                       then("a result keeps the bounds its schema announces", [] {
                                           checkThrows<values::ValueError>([] {

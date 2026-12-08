@@ -21,6 +21,11 @@ struct Inner {
     std::string_view values;
 #elif defined(REJECT_CONST_INPUT)
     const int values{};
+#elif defined(REJECT_VOLATILE_FIELD)
+    volatile bool values{};
+#elif defined(REJECT_DUPLICATE_NAME)
+    int values{};
+    int other{};
 #elif defined(REJECT_UNBUILDABLE_ELEMENT)
     struct Element {
         Element(int number) : value(number) { }
@@ -43,8 +48,12 @@ struct webfront::bridge::Struct<Inner::Element> {
 #endif
 template <>
 struct webfront::bridge::Struct<Inner> {
-    static constexpr std::string_view name   = "Inner";
-    static constexpr auto             fields = std::tuple{field("values", &Inner::values)};
+    static constexpr std::string_view name = "Inner";
+#if defined(REJECT_DUPLICATE_NAME)
+    static constexpr auto fields = std::tuple{field("values", &Inner::values), field("values", &Inner::other)};
+#else
+    static constexpr auto fields = std::tuple{field("values", &Inner::values)};
+#endif
 };
 template <>
 struct webfront::bridge::Struct<Outer> {
