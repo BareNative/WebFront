@@ -43,6 +43,10 @@ check_case("Malformed release tag" failure "must have the form"
     -DEXPECTED_VERSION=0.1.0 -DRELEASE_TAG=release-0.1.0)
 check_case("Empty release tag" failure "must have the form"
     -DEXPECTED_VERSION=0.1.0 -DRELEASE_TAG=)
+file(WRITE "${WORK}/archive/test/cmake/package-consumer/conanfile.txt" "[requires]\nwebfront/0.0.9\n")
+check_case("Consumer requiring another version" failure "does not name the version" -DEXPECTED_VERSION=0.1.0)
+file(WRITE "${WORK}/archive/test/cmake/package-consumer/conanfile.txt" "[requires]\nwebfront/0.1.0\n")
+check_case("Consumer requiring the header's version" success "version: 0.1.0" -DEXPECTED_VERSION=0.1.0)
 write_table("")
 check_case("Release without a compatibility row" failure "has no row"
     -DEXPECTED_VERSION=0.1.0 -DRELEASE_TAG=v0.1.0)
