@@ -116,9 +116,13 @@ int main(int argc, char** argv) {
             try {
                 webfront::frontend::BasicWebKitGTKFrontend<gtk::SandboxMode::distribution>::initialize();
             } catch (const std::exception& error) {
-                // Only a system that refuses the sandbox skips: anything else that fails to initialize is a failure.
-                const std::string_view why = error.what();
-                if (why.find("sandbox cannot start") == std::string_view::npos && why.find("refuses containers") == std::string_view::npos)
+                // Only a system that refuses the sandbox skips (a container, an opt-out in the environment, as in CI, a Snap
+                // variable, the launcher): anything else that fails to initialize is a failure.
+                const std::string_view why     = error.what();
+                bool                   refused = false;
+                for (const std::string_view reason : {"sandbox cannot start", "refuses containers", "disables it", "unverified Snap"})
+                    refused = refused || why.find(reason) != std::string_view::npos;
+                if (!refused)
                     throw;
                 std::cout << "No sandbox here: " << why << '\n';
                 return 77;
