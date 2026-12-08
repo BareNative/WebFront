@@ -189,8 +189,9 @@ counted in `bridge`: read `bridge` as "everything between the host and the canva
 
 ## Measurements on a Jetson Orin Nano
 
-The [last ones](#measurements-of-2026-12-07) are of the current example; the two series before them, with pixels only, are
-kept as recorded.
+All of them predate the window's shared memory and are of images carried over the bridge, which the window still does
+with `--no-shared-memory`. The [last ones](#measurements-of-2026-12-07) have the transports the bridge uses today (runs,
+JPEG, pixels); the two series before them, with pixels only, are kept as recorded.
 
 Conditions, 2026-11-16: Jetson Orin Nano Super developer kit (8 GB), L4T R39.2.1, Ubuntu 24.04, power mode 25 W;
 CUDA 13.2.86 with GCC 13.3.0 as host compiler, WebFront built in Release (`-O3`) by GCC 13.3.0; the CPU renderer on the

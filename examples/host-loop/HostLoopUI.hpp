@@ -328,7 +328,8 @@ void install(App&                                            app,
          shared](BrowserUI ui, double framesPerSecond, double drawMs, double bridgeMs, bool decodesVideo, bool decodesJpeg, bool readsShared) {
             const auto send = [&host, ui, videos, jpegs, shared, decodesVideo, decodesJpeg, readsShared](const Frame& frame) {
                 const auto& [engine, paused, glass, quality] = frame.settings;
-                if (readsShared && shared) {
+                // One window owns the memory: another client that claimed to read it would overwrite its images.
+                if (readsShared && shared && ui.isEmbeddedView()) {
                     const auto                          start = std::chrono::steady_clock::now();
                     const std::span<const std::uint8_t> rgba{reinterpret_cast<const std::uint8_t*>(frame.pixels.data()), frame.pixels.size() * 4};
                     if (const auto number = shared->write(rgba)) {
