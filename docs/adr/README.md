@@ -1,7 +1,7 @@
 # WebFront architecture decision records
 
 This directory describes WebFront’s architectural choices and the constraints to preserve
-when making changes or generating code. It contains **27 ADRs**, with unique numbers.
+when making changes or generating code. It contains **30 ADRs**, with unique numbers.
 The accepted baseline corresponds to commit `b031ab5` dated **2026-10-19**;
 the developer environment proposals are dated **2026-10-20**, the direct frontend access proposal **2026-10-24**,
 the DOM access proposal **2026-10-26**, the developer automation proposal **2026-10-28**, accepted **2026-10-29**, the system services proposal **2026-10-31**, and the developer environment publication proposal **2026-11-02**. Each ADR is versioned
@@ -72,6 +72,7 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-027](ADR-027-inspecteurs-de-l-etat-de-l-application.md) | Application state inspectors in the developer environment only: reserved `webfront.inspector.*` functions refused to unproven views unless the application trusts loopback clients, tree nodes on existing bridge types with paged reads and paged differences, observer operations run whole under the application's lock or on its executor, writes only when the application provides them, one `inspector.html` page, shown in a floating window of the page and, for a detached panel only, in the first container that grants access (a native secondary window, else a system-browser tab); an introspectable registry of the registered C++ functions, of the JavaScript functions C++ calls and of the connected browsers, counted with relaxed atomics and timed only while an inspector reads | Accepted through 1.6; 1.7 proposed | 2026-11-25 | 1.7 — 2026-12-04 |
 | [ADR-028](ADR-028-distribution.md) | Distributing an application without imposing a tool, a key or a server: an installed CMake package with a vcpkg overlay port and a Conan recipe, CPack installers (Debian, disk image, NSIS) signed only by the application's command, an SPDX bill of materials, and an optional updater verifying ECDSA P-256 with the system's cryptography before a swap with rollback | Accepted | 2026-12-05 | 2.0 — 2026-12-05 |
 | [ADR-029](ADR-029-en-tete-leger-du-bridge.md) | A light header for the units that only use the bridge: a type-erased boundary to the unit that instantiates the application | Accepted | 2026-12-05 | 1.1 — 2026-12-06 |
+| [ADR-030](ADR-030-mcp-de-l-application-et-mcp-apps.md) | An application MCP, distinct from developer automation and compiled in distribution builds: functions exposed once to the page, the model and MCP Apps views, arguments as described structures, views as single-file `ui://` resources, a `postMessage` transport in `WebFront.js`, provenance only from tool visibility, remote MCP left to a dedicated decision | Proposed | 2026-12-08 | 1.0 |
 
 Numbering follows the reading topics; milestones and individual file histories provide
 the chronology, which does not follow the numerical order.
@@ -99,6 +100,7 @@ the chronology, which does not follow the numerical order.
 | Diagnostics and log transport | 006, 011 |
 | Downloaded development environment, npm libraries and generated application assets | 008, 009, 010, 013, 014, 015, 016 |
 | Developer automation, agent access, MCP and consumer UI tests | 004, 006, 008, 012, 013, 014, 016, 019, 025 |
+| Application MCP, tools exposed to agents and MCP Apps views | 003, 004, 006, 008, 017, 019, 025, 027, 030 |
 | System services: file dialogs, host files, clipboard, notifications, opening links | 002, 003, 006, 007, 008, 010, 017, 020 |
 | Developer environment inspectors, observers and the registry of C++ functions | 003, 004, 006, 008, 016, 020, 023, 027 |
 
@@ -118,7 +120,7 @@ Do not replace historical dates with the date of an editorial change to the docu
 Keep previous rows and update the current version in the index.
 
 - Use one `ADR-NNN-description.md` file per decision and one row in this index. The next number
-  is **ADR-030**. Retain historical numbers and files.
+  is **ADR-031**. Retain historical numbers and files.
 - For a new decision that has not been integrated, use **Proposée** (Proposed), its actual
   proposal date and validation criteria; do not assign an artificial historical commit date.
 - After integration, record the date and supporting commits, the accepted negative
