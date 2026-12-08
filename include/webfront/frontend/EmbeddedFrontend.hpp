@@ -19,6 +19,7 @@
 #include "ScriptDialogs.hpp"
 #include "UIExecutor.hpp"
 #include "Window.hpp"
+#include "WindowControl.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -64,6 +65,8 @@ struct ViewOptions {
     /// does not handle `beforeunload` (its public WKUIDelegate has no method for it): a page that relies on it can lose
     /// unsaved changes on navigation or close, and WebFront does not confirm it.
     ScriptDialogHandler answerScriptDialog{};
+    /// Test injection: chooses in a native context menu (the id, or nothing to dismiss it) instead of showing it.
+    std::function<std::optional<std::string>(const Menu&)> answerContextMenu{};
     /// Per-launch proof of this view (ADR-020): given to documents of the application's origin only, at the start of the
     /// document, for WebFront.js to present in its handshake. Set by WebFront; empty gives the view no association.
     ViewLaunch launch{};
@@ -79,6 +82,7 @@ struct ViewOptions {
         downloadDirectory  = first.downloadDirectory;
         downloadFinished   = first.downloadFinished;
         answerScriptDialog = first.answerScriptDialog;
+        answerContextMenu  = first.answerContextMenu;
     }
 };
 
@@ -114,6 +118,18 @@ struct EmbeddedFrontend {
     /// The window, readable on the interface thread while open() runs (see NativeWindow.hpp).
     [[nodiscard]] static NativeWindow nativeWindow() {
         return nativeWindowHostOf<typename Derived::Host>().window();
+    }
+
+    /// Control of the window (position, state, menus, tray), usable on the interface thread while open() runs
+    /// (see WindowControl.hpp).
+    [[nodiscard]] static WindowControlRef windowControl() {
+        return windowControlHostOf<typename Derived::Host>().control();
+    }
+    /// Control of the secondary window showing `page` (as given to openSecondaryWindow()), on the interface thread.
+    [[nodiscard]] static WindowControlRef windowControl(std::string_view page)
+        requires(Derived::secondaryWindows)
+    {
+        return secondaryWindowControlsOf<typename Derived::Host>().control(page);
     }
 
     static void initialize() {

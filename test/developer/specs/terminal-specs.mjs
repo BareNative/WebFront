@@ -63,6 +63,10 @@ describe('The terminal', () => {
                 [{key: 'Escape'}, true, 'clearSelection'],
                 [{key: 'Escape'}, false, null],
                 [{key: 'Escape', shiftKey: true}, true, null],
+                // Shift+Tab leaves the terminal, which keeps Tab for the completion: no keyboard trap.
+                [{key: 'Tab', shiftKey: true}, false, 'leave'],
+                [{key: 'Tab'}, false, null],
+                [{key: 'Tab', shiftKey: true, ctrlKey: true}, false, null],
             ];
             for (const [event, selection, expected] of cases)
                 expect(shortcutOf({code: '', ...event}, selection)).withContext(`${JSON.stringify(event)} selection=${selection}`).toBe(expected);

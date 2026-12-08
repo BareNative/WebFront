@@ -23,6 +23,7 @@
 #include "WebKitGTK.hpp"
 #include "WebView2.hpp"
 #include "Window.hpp"
+#include "WindowControl.hpp"
 #include "WKWebView.hpp"
 
 #include <atomic>
@@ -254,7 +255,7 @@ struct CEFFrontend : EmbeddedFrontend<CEFFrontend> {
         }
     }
     static void openNative(std::string_view address, std::string_view port, std::string_view file, const Options& options) {
-        cef::open(address, port, file, options.contentPolicy, options.window, options.launch);
+        cef::open(address, port, file, options.contentPolicy, options.window, options.launch, options.answerContextMenu);
     }
     static void closeNative([[maybe_unused]] const NativeWindowHandle& window) {
 #ifdef WEBFRONT_EMBED_CEF
@@ -388,6 +389,27 @@ struct NativeOrBrowserFrontendFor {
                           })
                 return Native::nativeWindow();
         }
+        return {};
+    }
+
+    /// The control of the native window; the system browser has none (`unsupported`).
+    [[nodiscard]] static WindowControlRef windowControl() {
+        if (usesNativeWindow()) {
+            if constexpr (requires {
+                              { Native::windowControl() } -> std::same_as<WindowControlRef>;
+                          })
+                return Native::windowControl();
+        }
+        return {};
+    }
+    /// The control of the native secondary window showing `page`.
+    [[nodiscard]] static WindowControlRef windowControl(std::string_view page)
+        requires requires {
+            { Native::windowControl(page) } -> std::same_as<WindowControlRef>;
+        }
+    {
+        if (usesNativeWindow())
+            return Native::windowControl(page);
         return {};
     }
 

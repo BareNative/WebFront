@@ -43,6 +43,7 @@ using WebView2Options = ViewOptions;
 
 #if defined(WEBFRONT_EMBED_WEBVIEW2) && defined(_WIN32)
     #include "../system/WindowsCompat.hpp"
+    #include "WebView2Window.hpp"
 
     #include <cstdint>
     #include <cstdio>
@@ -165,6 +166,13 @@ inline constexpr UINT drainMessage   = WM_APP + 0x4C3;  // UIExecutor: run what 
 inline constexpr UINT reapMessage    = WM_APP + 0x4C4;  // secondary windows (#616): destroy those that closed
 
 inline void reapSecondaryWindows();                     // defined with the registry of the windows, after Session
+/// Reaps the secondary windows that closed, unless a menu's modal loop runs (its window could be one of them): then later.
+inline void reapUnlessModal(HWND primary) {
+    if (win32::modalDepth > 0)
+        SetTimer(primary, 0x5749 /*Session::reapTimerId*/, 100, nullptr);
+    else
+        reapSecondaryWindows();
+}
 
 struct CaptureJob {
     std::promise<CaptureResult> done;
@@ -302,12 +310,18 @@ public:
     // A window opened beside the application's own (#616): it shares the environment (profile, browser process) of the first,
     // runs no loop of its own and reports its closing to closedHook, once, instead of ending the session.
     bool                  secondary = false;
+    std::string           page;  // the page of a secondary window: its control is published under it
+    bool                  placementKept = false;
     std::function<void()> closedHook;
     // Called once when a secondary window starts to end its page (#708): the registry takes it out of its table, so that
     // its page can be opened again while it closes.
     std::function<void()>         closingHook;
     std::shared_ptr<CaptureQueue> captureQueue = std::make_shared<CaptureQueue>();
     CaptureRegistration           captureRegistration;
+    /// The control of the window (position, state, menus, tray), created with it.
+    std::unique_ptr<win32::WindowControlWin32> control;
+    /// Test injection: chooses in a context menu instead of showing it. Set before createWindow().
+    std::function<std::optional<std::string>(const Menu&)> answerContextMenu;
 
     ~Session() {
         close();
@@ -365,7 +379,13 @@ public:
         stopUnloadTimer();
         if (closed)
             return;
-        closed              = true;
+        keepPlacement();
+        closed = true;
+        if (control) {
+            if (secondary)
+                secondaryWindowControlsOf<WebView2Frontend>().retract(page, *control);
+            control->release();  // after `closed`: removing the menu resizes the window
+        }
         captureRegistration = {};
         for (const auto& job : captureQueue->close())
             answer(*job, std::unexpected("the window is closed"));
@@ -385,6 +405,19 @@ public:
                 hook();
             } catch (...) { }
         }
+    }
+
+    /// Keeps the placement of a window with `rememberAs` for its next one, while the window still exists. Once only: a
+    /// secondary window keeps it when it starts to close, and a window of the same page opened meanwhile may have kept its own
+    /// since.
+    void keepPlacement() noexcept {
+        if (placementKept || !window || !control || windowOptions.rememberAs.empty())
+            return;
+        placementKept = true;
+        try {
+            if (const auto placement = control->restorablePlacement())
+                savePlacement(windowOptions, *placement);
+        } catch (...) { }
     }
 
     void fail() noexcept {
@@ -433,8 +466,10 @@ public:
     }
 
     void createWindow(bool visible = true, WindowOptions settings = {}) {
-        windowOptions = frontend::detail::resolveWindow(std::move(settings));
-        visibleWindow = visible;
+        windowOptions    = frontend::detail::resolveWindow(std::move(settings));
+        visibleWindow    = visible;
+        const auto saved = loadPlacement(windowOptions);
+        windowOptions    = restoredOptions(std::move(windowOptions), saved);
         trace("session creation");
         className = L"WebFront.WebView2." + std::to_wstring(reinterpret_cast<std::uintptr_t>(this));
         WNDCLASSW windowClass{};
@@ -454,20 +489,35 @@ public:
         if (!RegisterClassW(&windowClass))
             throw std::runtime_error("WebView2: cannot register window class");
         registered = true;
-        window     = CreateWindowExW(visible ? WS_EX_LAYERED : 0,
-                                     className.c_str(),
-                                     utf16(windowOptions.title).c_str(),
-                                     WS_OVERLAPPEDWINDOW,
-                                     CW_USEDEFAULT,
-                                     CW_USEDEFAULT,
-                                     windowOptions.width,
-                                     windowOptions.height,
-                                     nullptr,
-                                     nullptr,
-                                     windowClass.hInstance,
-                                     this);
+        window = CreateWindowExW(visible ? WS_EX_LAYERED : 0,
+                                 className.c_str(),
+                                 utf16(windowOptions.title).c_str(),
+                                 windowOptions.frameless ? static_cast<DWORD>(WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX) : static_cast<DWORD>(WS_OVERLAPPEDWINDOW),
+                                 windowOptions.frameless ? 100 : CW_USEDEFAULT,
+                                 windowOptions.frameless ? 100 : CW_USEDEFAULT,
+                                 windowOptions.width,
+                                 windowOptions.height,
+                                 nullptr,
+                                 nullptr,
+                                 windowClass.hInstance,
+                                 this);
         if (!window)
             throw std::runtime_error("WebView2: cannot create window");
+        control                    = std::make_unique<win32::WindowControlWin32>(window, [this] {
+            resize();
+        });
+        control->answerContextMenu = answerContextMenu;
+        control->modalPump         = [] {
+            uiExecutorHostOf<WebView2Frontend>().drain();
+        };
+        static_cast<void>(control->setMinimumSize(windowOptions.minimumWidth, windowOptions.minimumHeight));
+        if (windowOptions.width < windowOptions.minimumWidth || windowOptions.height < windowOptions.minimumHeight)
+            static_cast<void>(
+                control->resize((std::max)(windowOptions.width, windowOptions.minimumWidth), (std::max)(windowOptions.height, windowOptions.minimumHeight)));
+        if (saved && reachable(*saved, win32::WindowControlWin32::screens()))
+            static_cast<void>(control->move(*saved->x, *saved->y));
+        if (windowOptions.alwaysOnTop)
+            static_cast<void>(control->setAlwaysOnTop(true));
         // Bounds initialization errors and an unresponsive runtime must not leave an empty window forever.
         // A secondary window is not pumped by a session of its own: its watchdog belongs to the window, whose procedure runs
         // whichever loop dispatches it.
@@ -483,7 +533,9 @@ public:
             presentTimer = SetTimer(window, presentTimerId, 1000, nullptr);
             if (!presentTimer)
                 throw std::runtime_error("WebView2: cannot start presentation timer");
-            ShowWindow(window, SW_SHOW);
+            ShowWindow(window, windowOptions.maximized && !windowOptions.fullscreen ? SW_SHOWMAXIMIZED : SW_SHOW);
+            if (windowOptions.fullscreen)
+                static_cast<void>(control->setFullscreen(true));
         }
     }
 
@@ -536,6 +588,7 @@ private:
     static constexpr UINT_PTR presentTimerId = 0x5746;
     static constexpr UINT_PTR startupTimerId = 0x5747;
     static constexpr UINT_PTR unloadTimerId  = 0x5748;
+    static constexpr UINT_PTR reapTimerId    = 0x5749;  // a reap deferred while a menu's modal loop runs
     // The wParam of the WM_CLOSE that finishUnload() posts: the page has ended, the window closes now.
     static constexpr WPARAM unloadedClose = 0x5748;
     // The longest wait for a closing secondary window's page to end, after which it closes all the same.
@@ -556,6 +609,10 @@ private:
             return false;
         try {
             unloading = true;
+            // From here on the window is closed for the application: its placement is kept and its control withdrawn.
+            keepPlacement();
+            if (control)
+                secondaryWindowControlsOf<WebView2Frontend>().retract(page, *control);
             ShowWindow(window, SW_HIDE);
             unloadTimer = SetTimer(window, unloadTimerId, unloadMilliseconds, nullptr);
             if (!unloadTimer)
@@ -824,6 +881,9 @@ private:
     }
 
     bool handleWindowMessage(HWND handle, UINT message, WPARAM wParam, LPARAM lParam) {
+        LRESULT handled = 0;
+        if (control && control->handleMessage(message, wParam, lParam, handled))
+            return true;
         switch (message) {
             case WM_DPICHANGED:
                 applyDpiBounds(handle, lParam);
@@ -844,7 +904,7 @@ private:
                 uiExecutorHostOf<WebView2Frontend>().drain();
                 return true;
             case reapMessage:
-                reapSecondaryWindows();
+                reapUnlessModal(handle);
                 return true;
             case WM_CLOSE:
                 // A secondary window first ends its page (#708); the WM_CLOSE of finishUnload() then closes it. Any
@@ -873,6 +933,11 @@ private:
         }
         if (self && self->secondary && message == WM_TIMER && wParam == startupTimerId && self->startupTimer) {
             self->secondaryStartupTimedOut();
+            return 0;
+        }
+        if (message == WM_TIMER && wParam == reapTimerId) {
+            KillTimer(handle, reapTimerId);
+            reapUnlessModal(handle);
             return 0;
         }
         if (self && message == WM_TIMER && wParam == unloadTimerId && self->unloadTimer) {
@@ -914,9 +979,32 @@ private:
         trace("view requested");
     }
 
+    void acceleratorKeyPressed(ICoreWebView2AcceleratorKeyPressedEventArgs* args) noexcept {
+        try {
+            COREWEBVIEW2_KEY_EVENT_KIND kind{};
+            UINT                        key = 0;
+            check(args->get_KeyEventKind(&kind), "reading a key event");
+            check(args->get_VirtualKey(&key), "reading a key");
+            if ((kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) && control && control->handleKey(key))
+                check(args->put_Handled(TRUE), "handling a shortcut");
+        } catch (...) {
+            fail();
+        }
+    }
+
     void registerLifecycleHandlers() {
         auto                   weak = weak_from_this();
         EventRegistrationToken token{};
+        check(
+            controller->add_AcceleratorKeyPressed(
+                Microsoft::WRL::Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>([weak](ICoreWebView2Controller*,
+                                                                                                ICoreWebView2AcceleratorKeyPressedEventArgs* args) -> HRESULT {
+                    if (const auto self = weak.lock())
+                        self->acceleratorKeyPressed(args);
+                    return S_OK;
+                }).Get(),
+                &token),
+            "registering the shortcut handler");
         check(
             view->add_ProcessFailed(
                 Microsoft::WRL::Callback<ICoreWebView2ProcessFailedEventHandler>([weak](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
@@ -1168,6 +1256,7 @@ inline void openSecondary(std::string_view address, std::string_view port, std::
             // The first window's delay, which the application configured (WebView2FrontendWithOptions), not this call's default.
             auto session       = std::make_shared<Session>(primary.startupTimeout());
             session->secondary = true;
+            session->page      = std::string(page);
             session->traceAs(std::string(page));
             session->contentPolicy      = webfront::detail::BoundContentPolicy{frontend::detail::applicationUrl(address, port, "", options.launch.origin),
                                                                                options.contentPolicy};
@@ -1175,6 +1264,7 @@ inline void openSecondary(std::string_view address, std::string_view port, std::
             session->url                = utf16(frontend::detail::applicationUrl(address, port, page, options.launch.origin));
             session->answerScriptDialog = primary.answerScriptDialog;
             session->createWindow(primary.shown(), options.window);
+            secondaryWindowControlsOf<WebView2Frontend>().publish(page, *session->control);
             return session;
         },
         [](Session& session, Session& primary) {
@@ -1208,11 +1298,13 @@ inline void open(std::string_view                     address,
     session->viewLaunch         = options.launch;
     session->url                = utf16(frontend::detail::applicationUrl(address, port, file, options.launch.origin));
     session->answerScriptDialog = options.answerScriptDialog;
+    session->answerContextMenu  = options.answerContextMenu;
     if (prepare)
         prepare(*session);
     const auto profile = options.userDataFolder.empty() ? userDataFolder() : std::filesystem::absolute(options.userDataFolder);
     std::filesystem::create_directories(profile);
     session->createWindow(options.visible, options.window);
+    PublishedWindowControl publishedControl(windowControlHostOf<WebView2Frontend>(), *session->control);
     session->start(profile);
     // The wake posts to the window, which the pump of run() dispatches. A post that fails (a full message queue) throws:
     // the host then fails the operations that relied on that notification instead of leaving them waiting. The session

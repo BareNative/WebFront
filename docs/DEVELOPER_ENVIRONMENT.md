@@ -16,12 +16,13 @@ commands of the terminal operate on it:
 | `wf init`, `wf create <starter>` | write the manifest; copy a starter (`app` or `life`, not your project's name) into a new directory |
 | `wf help [command\|agents]` | list the commands, describe one, or print the sequence for an agent |
 | `wf install`, `wf restore` | resolve, download and lock packages; rebuild or verify the cache from the lock |
-| `wf dev`, `wf build`, `wf preview` | rebuild and reload the preview on every change; build once; preview once |
+| `wf dev`, `wf build`, `wf preview` | rebuild and update the preview on every change; build once; preview once |
 | `wf check` | type-check with the locked TypeScript compiler |
 | `wf test` | run Jasmine specs in the application's window |
 | `wf run`, `wf exec` | run a manifest script or a package's executable entry |
 | `wf list [--tree]`, `wf why <package>`, `wf info <package>` | list the installed packages, show them under the dependencies that bring them, explain or describe one |
 | `wf embed` | generate the C++ provider of the application's resources |
+| `wf bindings` | write the TypeScript declarations of the application's C++ functions (see [Typed C++ functions](#typed-c-functions-wf-bindings)) |
 
 The terminal also has commands of its own, without prefix, that only read the project: `ls`, `cat`, `tree` and `mounts`
 (see [the terminal](#the-terminal-and-the-applications-commands)). Project commands keep the `wf` prefix, which leaves
@@ -79,8 +80,8 @@ Each published version is immutable: 0.3.0 introduced the packed-bitset Life sta
 manifest, `wf restore`, `wf run`, `wf exec`, `wf check` and the complete terminal, and 0.6.0 `wf build`, `wf dev` and `wf test`.
 
 The default configuration is generated in `include/webfront/system/DeveloperReleaseData.hpp`; it contains
-an exact versioned environment URL and the trusted digest. The 1.3.0 release pin selects
-`https://dist.webfront.fr/developer/1.3.0/environment.tgz` (ADR-021). The deployed archive, CORS headers and public
+an exact versioned environment URL and the trusted digest. The 1.4.0 release pin selects
+`https://dist.webfront.fr/developer/1.4.0/environment.tgz` (ADR-021). The deployed archive, CORS headers and public
 smoke test were verified before the pin was merged. Earlier publication gates are recorded for
 [0.6.6](validation/developer-0.6.6-release.md), [0.6.4](validation/developer-0.6.4-release.md) and [0.6.3](validation/developer-0.6.3-release.md).
 Published 0.6.2 introduced installation of the archives of `@types` packages and the manifest directory;
@@ -88,6 +89,20 @@ Published 0.6.2 introduced installation of the archives of `@types` packages and
 The configuration pins one version and its SHA-512 rather than resolving a mutable `latest` channel. An explicit
 `DeveloperBootstrapOptions{.environment = url, .integrity = trustedHash}` still selects a different
 HTTPS/CORS repository or a same-origin test fixture. Users install no JavaScript tooling.
+
+At launch `bootstrap("developer")` prints where the environment keeps its data, one fact per line, with absolute paths so the
+output does not depend on the directory the process was started from:
+
+```text
+WebFront developer project: /home/me/life-project
+WebFront developer manifest: /home/me/life-project/js/developer
+WebFront developer data: /home/me/life-project/.webfront/developer
+```
+
+The `manifest` line appears only when `manifestDirectory` names another directory than the project. The data directory holds
+`packages/`, `build/`, `preview/`, `history.json`, `journal/`, the window state files and the cached environment archive
+`environment.tgz`: nothing is stored outside the project. `DeveloperBootstrapOptions{.announceLocation = false}` turns the lines
+off; `.locationOutput` redirects them to another stream than `std::cout`.
 
 The current environment archive contains the pinned Life starter descriptor. `wf create life` downloads and
 verifies that separate archive, creates a new `ui` directory and prints the install/preview/embed
@@ -142,7 +157,14 @@ environment. `life` is this example; `app` (environment 0.9.2) is a minimal Type
 application: `ui/main.ts` calls one C++ callback, `app.greet`, and each of its elements has an `id`. Every starter carries an
 `AGENTS.md` that states the model and how an agent runs `wf` (the text of `js/developer/starters/agent-guide.md`).
 
-The starter contains editable TSX/CSS and a recipe of exact versions; `wf init` does not copy it, so list the dependencies with `wf install` and declare `test.specs`, `entries` and `providers` in the manifest yourself.
+An import of a locked package that starts with `#` is resolved through the `imports` map of its own `package.json`, to a file of that package or to one of its dependencies
+(environment 1.3.2 and later); the project's own `#` specifiers are not resolved.
+
+`store` (environment 1.3.2 and later) renders a C++ [state store](STORE.md) without a UI library and
+without dependency: `ui/main.ts` carries in a comment the C++ that feeds it, and `webfront-store.mjs` with
+`webfront-store.d.mts` are copies of `@webfront/store`, written into the starter by the environment build.
+
+The starter contains editable TSX/CSS and a recipe of exact versions; `wf init` does not copy it, so list the dependencies with `wf install` and declare `entries` and `providers` in the manifest yourself. From environment 1.3.2, `wf init` declares the starter's accessibility spec in `test.specs` ([accessibility](ACCESSIBILITY.md)); with an earlier one, declare `test.specs` too.
 `wf create life another-directory` selects a different new destination; existing directories
 are never replaced. React DOM pulls scheduler transitively and checks its React peer.
 Edit the local files in your normal editor and use `wf dev` for automatic rebuilds, or run `wf preview` again. Escape (while no
@@ -154,8 +176,9 @@ view make the simulation interactive. Generation and population counters expose 
 Every step awaits `webFront.cppFunction('life.step')(cells)`; no Life rules run in JavaScript.
 Only one generation request can be outstanding. Replacing a pattern or clearing the field stops
 animation and discards stale replies. Errors stop playback and appear in the interface.
-Canvas rendering has an accessible description; patterns and simulation controls work with the
-keyboard. Individual canvas cells are pointer-editable, without keyboard cell navigation.
+The board, the patterns and the simulation controls work with the keyboard: with the board focused,
+the arrow keys choose a cell and Space or Enter toggles it, and its position and state are announced,
+and again when the board changes it; nothing is announced while the simulation plays.
 No fonts, images, 3D library or additional UI framework are downloaded.
 
 ![The native Game of Life demo at generation 26](images/life-preview.jpg)
@@ -760,7 +783,53 @@ input, read in 256 KiB chunks; each compilation has a 120 s deadline. Polling ne
 another poll. Large projects can hit these explicit limits. An edit made during a build is detected by
 the next poll; polling can miss a change that is reverted completely between reads.
 
-Only a successful build and publication reload the preview, replacing its session history entry. A build
+### Hot replacement
+
+`wf dev` changes a running preview without reloading it when it can. The page keeps its state, its bridge and its
+`UI` (same `ui.id()`), so C++ stores, watches and per-browser sessions are not reset.
+
+- **Stylesheet.** When a build differs by `app.css` only, the new stylesheet is loaded into the document.
+- **React components.** A project that bundles `react-dom` is previewed with React's development build and
+  [Fast Refresh](https://react.dev/learn/fast-refresh): editing a module whose exports are all components renders them
+  again, keeping their local state (a change of the hooks resets that component). Declare components at the top level
+  of a module that exports nothing else (types aside), as `examples/life/react/Life.tsx` does; the entry that calls
+  `createRoot` accepts no update. A component Fast Refresh does not register (anonymous, re-exported from another
+  module, in a `.cjs` file or a source its transform refuses) does not count: such a module accepts nothing.
+- **`import.meta.hot`.** Any other module can accept its own updates:
+
+  ```ts
+  if (import.meta.hot) {
+      import.meta.hot.dispose(data => { data.count = count; });  // data is the next version's import.meta.hot.data
+      import.meta.hot.accept(next => { /* the new exports of this module */ });
+  }
+  ```
+
+  `data`, `accept([callback])`, `dispose(callback)` and `invalidate()` are all there is: a module cannot accept
+  updates of its dependencies. As elsewhere, the modules that imported it keep the former exports. Declare the type for
+  `wf check`, since the environment provides none: `interface ImportMeta { readonly hot?: any }` in a `.d.ts` file.
+
+An update runs the changed modules again, then their importers up to the first that accepts or is a module of
+components. The page is reloaded instead, with `Full reload: <reason>` in the terminal, when a path reaches the entry or a module
+nothing imports without being accepted, when an import cycle reaches no module that accepts, when a module of components starts exporting anything else, when a new version throws while it
+runs or calls `invalidate()`, and when the imported packages, the lock, the entry or a copied asset changed. An error
+thrown later, while React renders, is React's: correct the source and the next update renders again.
+
+A project with neither `react-dom` nor `import.meta.hot` is previewed as `wf build` bundles it and reloads on every
+change other than the stylesheet. So is a project that the module registry cannot link (an import the build leaves
+external, a top-level `await`): the terminal says `No hot update: <reason>`. An `import()` of one of its own modules or
+of a package by a literal name is linked like a static import (environment 1.4.0): the module it loads is replaced like
+the others, and its importers are run again up to one that accepts. An `import()` of a computed specifier (a URL known
+at run time) is left to the browser, as in the bundle.
+
+A hot preview differs from a build: project modules are not minified or tree-shaken, packages and
+`process.env.NODE_ENV` are those of development, and modules run through a registry, not as one ES module. Check
+behaviour that depends on it with `wf preview`. Nothing of this reaches `wf build`, `wf preview`, `wf test` or
+`wf embed`, where `import.meta.hot` is `undefined`.
+
+Hot replacement is in environment 1.3.2 and later; an earlier environment reloads the page on every change. It is
+exercised by the browser suite under WebView2, WKWebView, WebKitGTK and CEF (`DeveloperBrowserIntegration-hot`).
+
+Only a successful build and publication update the preview; a reload replaces its session history entry. A build
 error leaves its last successful files and running document intact. Diagnostics (`file:line:column`, with
 one-based line and column numbers) stream to the terminal and appear as a text overlay in the preview.
 Fixing the source resumes rebuilding and clears the overlay. An interruption ends it with exit code 130, terminates
@@ -797,6 +866,9 @@ and integrity. Nothing else is needed, and no public network once the package is
   directory of the run's own, `.webfront/developer/test/<run id>/`, and served by the developer HTTP provider; two
   sessions on a project never run each other's specs. The files are removed when the run ends (an empty directory
   remains) and the frame is removed at the end, on a time limit and on an interruption.
+- With `axe-core` in the lock too, specs have the matcher `await expectAsync(document).toBeAccessible()`
+  ([accessibility](ACCESSIBILITY.md)). The starters carry a spec using it, which `wf init` declares in `test.specs`
+  (environment 1.3.2 and later).
 - `pattern` keeps the specs whose full name (suites and spec names) contains it; the others count as filtered out.
   The order is fixed: no random shuffling.
 - The terminal shows `.`, `F` and `*` (passed, failed, pending) as specs end, then a summary line (`PASSED: 3 specs,
@@ -907,7 +979,8 @@ above). Rows before 0.9 were reconstructed from the header of each tag; 0.4.0 pr
 <!-- compatibility-table:begin -->
 | Library | Environment | Minimum api |
 | --- | --- | --- |
-| unreleased | 1.3.0 | 1 |
+| unreleased | 1.4.0 | 1 |
+| 1.4.0 | 1.4.0 | 1 |
 | 1.3.0 | 1.3.0 | 1 |
 | 1.2.0 | 1.2.0 | 1 |
 | 1.1.1 | 1.0.1 | 1 |
@@ -949,6 +1022,65 @@ above). Rows before 0.9 were reconstructed from the header of each tag; 0.4.0 pr
   archive no longer matches the recorded integrity; only new ranges are resolved. Review the resulting lock
   changes. `wf restore` rebuilds the cache of a lock on a fresh machine (see above).
 
+## Typed C++ functions (`wf bindings`)
+
+`wf bindings` asks the running application what `cppFunction` registered and writes the TypeScript declarations into
+`ui/webfront-bindings.d.ts`, or into the `.d.ts` file named by `"bindings"` in the manifest:
+
+```ts
+type Settings = [speed: number, title: string];
+
+interface CppFunctions {
+    "app.apply": (a: Settings) => Promise<void>;
+    "app.greet": (a: string) => Promise<string>;
+}
+```
+
+It declares `webFront`, so remove a hand-written `declare const webFront` from your modules, which would hide it. `wf
+check` then refuses an unknown name, a wrong argument or a misused result. The file depends only on what is registered
+and can be versioned. `wf check` also refuses a file that no longer matches the application (`... is stale`), and a
+missing file that the manifest names.
+
+`SpaceFunctions` has one table per family of spaces, under its prefix. A page of a [space](SPACES.md) states which one
+it sees, where the space's functions come before the application's:
+
+```ts
+const space = webFront as unknown as WebFrontBridge<SpacePageFunctions<"/room/">>;
+```
+
+### JavaScript functions that C++ calls
+
+The registry cannot know what C++ will call. Declare it, once, at start-up; nothing is called:
+
+```cpp
+app.expectJsFunction<void(std::string)>("chart.draw");   // ui.jsFunction("chart.draw")(title)
+app.expectJsFunction<double(int)>("ask");                // ui.jsFunction<double>("ask")(3)
+```
+
+`wf bindings` then writes `interface JsFunctions`, nested at the dots of the names, and the page checks what it installs:
+
+```ts
+Object.assign(window, {
+    chart: {draw: (title: string) => { /* ... */ }},
+    ask: async (rank: number) => rank * 2,
+} satisfies JsFunctions);
+```
+
+`wf check` refuses a missing function, a parameter or a result of another type, a function the table does not name, and a
+stale file after the declarations changed. Only what goes through `satisfies JsFunctions` is checked: functions defined
+otherwise (a global `function`, a later assignment) are not verified, and neither is that C++ calls what it declared.
+A function declared `void` may return anything. Declarations belong to the application, not to a space, and are ignored in
+a distribution build.
+
+A described structure cannot take a name that the file declares itself (`CppFunctions`, `SpaceFunctions`, `JsFunctions`,
+`SpacePageFunctions`, or one starting with `WebFront`): `wf bindings` says so.
+
+Limits: parameters are named `a`, `b`...; the functions of [spaces](SPACES.md) are listed in `SpaceFunctions` only while
+their space exists, and the spaces of one family are merged; the JavaScript functions that C++ calls are declared only
+where the application states them (`expectJsFunction`); the application answers only an admitted
+view (`isLocalClient()`), otherwise `wf check` says the file was not compared. The manifest key `"bindings"` needs
+environment 1.3.1: an older one refuses it.
+
 ## Environment distribution and offline tests (maintainers)
 
 The environment builds itself (#315). The repository is a `wf` project, with its manifest and lock in `js/developer/` (the driver is given `--manifest-dir js/developer` and the project is the repository): `js/developer/webfront.project.json` declares the build
@@ -965,18 +1097,18 @@ wf run build build-developer-environment --refresh-bootstrap
 ```
 
 `js/developer/scripts/build.mjs` bundles the environment and compiler with the locked esbuild-wasm (run in the script's
-Worker), includes esbuild.wasm, xterm styles and licenses, and writes deterministic `environment.tgz`, `app-starter.tgz`, `life-starter.tgz`,
+Worker), includes esbuild.wasm, xterm styles and licenses, and writes deterministic `environment.tgz`, `app-starter.tgz`, `life-starter.tgz`, `store-starter.tgz`,
 `provision.json` and `DeveloperReleaseData.hpp`. The version and public base URL are in
 `js/developer/tools/distribution.json`. `--refresh-bootstrap` additionally refreshes the two checked-in JS bundles, their
 input checksums (`bundles.json`, over `js/developer/tools/bundle-inputs.json`) and the pinned header; the core headers that embed
 the bundles come from `cmake --build <dir> --target webfront-embedded-assets`. Without
 that flag, it writes only to the output directory. `site.mjs` stages a build into the GitHub Pages site and `pin.mjs`
 checks the pinned header against the published archive. The headers of the core's embedded assets are rendered by `js/core/EmbedAsset.cmake`, in pure CMake (see below). The archives have the package identifiers
-`@webfront/developer-environment`, `@webfront/app-starter` and `@webfront/life-starter`. They are distributed as static
+`@webfront/developer-environment`, `@webfront/app-starter`, `@webfront/life-starter` and `@webfront/store-starter`. They are distributed as static
 GitHub Pages downloads; no npm publication or scope ownership is required.
 
-The version in `distribution.json` is the version built from the current sources (currently 1.0.3, not yet published).
-It can be ahead of `DeveloperReleaseData.hpp`, which pins the published 1.0.2 environment used by applications. The
+The version in `distribution.json` is the version built from the current sources. It can be ahead of
+`DeveloperReleaseData.hpp`, which pins the published environment used by applications. The
 compatibility table above records that published pin, not the next source build. The default branch receives a new
 pin only after the new distribution is published and its files are verified. Before the tag, the release branch carries
 the regenerated header, and `wf run build <directory> --refresh-bootstrap` rewrites it locally.
@@ -1027,7 +1159,7 @@ WKWebView and all 14 Linux CEF/Xvfb cases with both GCC and Clang in
 The packed 0.3.0 version passes WKWebView and all 14 GCC CEF/Xvfb cases in
 [run 39490581423](https://github.com/ambroise-leclerc/WebFront/actions/runs/39490581423).
 For Linux, select CEF and Xvfb instead; the same developer tests use the selected test frontend.
-`DeveloperBrowserIntegration` (the application part: starter, build, `wf dev`, Life preview, embedding) and `DeveloperBrowserIntegration-scripts`, `-typescript`, `-jasmine`, `-terminal` and `-workspace` (the page layout: first launch, launch on an existing interface, floating terminal and its session) exercise, in parallel and each from its own project, the real WASM compiler, local registry, `wf test` under the locked jasmine-core (pass, fail, pending, asynchronous failures, pattern, time limit, interruption, non-interactive report to C++), build without navigation, incremental dev reload/error/recovery/interruption, keyboard copy and paste in the terminal (CEF), the Life preview, C++ generation/animation and repeatable header generation. The developer journey (`Journey*`) then
+`DeveloperBrowserIntegration` (the application part: starter, build, `wf dev`, Life preview, embedding) and `DeveloperBrowserIntegration-scripts`, `-typescript`, `-jasmine`, `-terminal` and `-workspace` (the page layout: first launch, launch on an existing interface, floating terminal and its session) and `-hot` (hot replacement with Life React) exercise, in parallel and each from its own project, the real WASM compiler, local registry, `wf test` under the locked jasmine-core (pass, fail, pending, asynchronous failures, pattern, time limit, interruption, non-interactive report to C++), build without navigation, incremental dev reload/error/recovery/interruption, keyboard copy and paste in the terminal (CEF), the Life preview, C++ generation/animation and repeatable header generation. The developer journey (`Journey*`) then
 builds the header that its own `wf embed` generated and runs `JourneyEmbeddedRun` from an empty working directory
 with no developer callbacks.
 Deadline and grace-period regressions advance a scoped clock instead of sleeping for seconds; Worker startup,

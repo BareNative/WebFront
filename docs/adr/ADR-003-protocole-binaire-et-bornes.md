@@ -24,6 +24,11 @@
 | 1.17 | 2026-11-05 | Acceptée | Ambroise Leclerc | Listes homogènes de chaînes, de tuples, de tableaux typés et de bitsets : code `list` à nombre d'éléments sur 32 bits (#457, ADR-020). | [a51449b](https://github.com/ambroise-leclerc/WebFront/commit/a51449b7bf7796c2e23bddacf11af5ce891335a0) |
 | 1.18 | 2026-11-05 | Acceptée | Ambroise Leclerc | Erreurs typées : le code `exception` porte un code d'erreur avant son message (#458, ADR-020, ADR-004). | [a51449b](https://github.com/ambroise-leclerc/WebFront/commit/a51449b7bf7796c2e23bddacf11af5ce891335a0) |
 | 1.19 | 2026-11-05 | Acceptée | Ambroise Leclerc | Les tuples d'un élément de liste s'imbriquent sur 32 niveaux au plus, dans les deux codecs, comptés à la descente ; une liste plus profonde, auparavant acceptée, est refusée (#457, ADR-020). | [c817501](https://github.com/ambroise-leclerc/WebFront/commit/c81750191ff0d1e1e1e8f4b42ee5ef49d0d69d64) |
+| 1.20 | 2026-12-04 | Proposée | Ambroise Leclerc | Conteneurs de la bibliothèque standard (#757) : séquences, ensembles, tables, adaptateurs et `std::mdspan` ; listes imbriquées ; éléments booléens, numériques et absents ; `std::optional` (code `undefined`), `std::variant` et `std::expected` en tuples ; formes unifiées ; éléments de tableau typé choisis par taille et signe. Aucun nouveau code de fil. | Branche `757-std-containers` |
+| 1.21 | 2026-12-04 | Proposée | Ambroise Leclerc | Structures nommées (#756) : un type décrit par `bridge::Struct<T>` (membres listés en C++23, ou réflexion C++26) est encodé comme le tuple de ses champs, sans code de fil ni changement du codec JavaScript ; bornes des champs numériques vérifiées au décodage C++ ; déclaration TypeScript en tuple étiqueté. | Branche `756-named-structs` |
+| 1.22 | 2026-12-04 | Proposée | Ambroise Leclerc | Identifiants d’appel sur 32 bits dans un en-tête de 12 octets (rupture de format, pré-alpha) ; commande `cancelCall` par laquelle le navigateur abandonne un appel ; code réservé `webfront.timeout` (#759). | Branche `759-call-timeout-cancel` |
+| 1.23 | 2026-12-04 | Proposée | Ambroise Leclerc | Flux typés : commande `streamItem`, un retour partiel d’un appel dont le `functionReturn` marque la fin (#758). | Branche `758-typed-streams` |
+| 1.24 | 2026-12-05 | Proposée | Ambroise Leclerc | La poignée de main porte, après la preuve de vue facultative, l’identité facultative de la page (32 caractères hexadécimaux) (#760). | Branche `760-reconnect` |
 
 ## État et chronologie
 
@@ -44,30 +49,82 @@ arguments et corrompu les messages.
 Que soit préservé le protocole binaire de `weblink/Messages.hpp` et de la source `src/WebFront.js`.
 
 Note de renommage (0.4) : la source JavaScript est désormais `js/core/WebFront.js` ; ce déplacement ne modifie pas le protocole décrit ici.
-Les messages d’appel et de retour portent des identifiants de corrélation sur 16 bits.
-Les types pris en charge sont les scalaires, chaînes, tuples, tableaux numériques typés, `std::bitset<N>` et listes
-(ci-dessous) ; les objets JavaScript arbitraires et objets DOM ne traversent pas automatiquement le pont.
+Les messages d’appel et de retour portent des identifiants de corrélation sur 32 bits. Leur en-tête compte 12 octets :
+la commande, le nombre de valeurs, deux octets réservés à zéro, l'identifiant (à partir de l'octet 4) et la taille de la
+charge utile (à partir de l'octet 8), les deux entiers dans le boutisme annoncé par la page. La commande `cancelCall` (6)
+est cet en-tête seul, sans valeur ni charge utile, envoyé par le navigateur pour l'appel qu'il abandonne ; un identifiant
+nul, inconnu ou déjà répondu est ignoré, comme un message d'une autre taille.
+La commande `streamItem` (7) a la forme d'un retour portant exactement une valeur : un élément du flux qui répond à
+l'appel de cet identifiant. Un `streamItem` sans valeur ni charge utile ouvre le flux, avant son premier élément : il
+distingue un flux vide d'un callback qui ne rend rien. Un retour sans valeur termine le flux, un retour d'exception le
+fait échouer. La page lit un flux avec `cppStream`, et l'abandonne avec `cancelCall`.
+
+Les 16 bits d'origine s'épuisaient : un appel annulé réservait le sien jusqu'à une réponse qui pouvait ne jamais venir.
+Le recyclage après un abandon acquitté par l'autre côté a été écarté : il ajoute un message et un état de chaque côté,
+et ne dit rien d'une page qui ne répond plus. Avec 32 bits, le coût est de 4 octets par message ; une identité réservée
+n'est reprise qu'après quatre milliards d'appels sur la même connexion.
+Les types pris en charge sont les scalaires, chaînes, tuples, tableaux numériques typés, `std::bitset<N>`, listes et
+conteneurs de la bibliothèque standard (ci-dessous) ; les objets JavaScript arbitraires et objets DOM ne traversent pas automatiquement le pont.
 
 Une **liste** (code `list`, 20) est le code, un nombre d'éléments sur 32 bits, puis ces éléments encodés chacun avec
-son code habituel. C++ : `std::vector<E>` où `E` est une chaîne, un `std::tuple`, un tableau typé (`std::vector` ou
-`std::array` de nombres) ou un `std::bitset` ; un `std::vector` de nombres reste un tableau typé et `std::vector<bool>`
-n'est pas pris en charge. JavaScript : un tableau de chaînes, de tableaux typés ou de tuples de même forme, que `webFront.list(éléments)`
-marque pour l'envoi (une liste de nombres ou de booléens est refusée : les nombres vont en tableau typé) ; une liste reçue arrive comme un `Array`. Un tableau JavaScript ordinaire reste un tuple
-(éléments de types quelconques, 255 au plus) ; une destination `std::vector` accepte aussi un tuple, ce qui permet
-d'envoyer un court tableau sans le marquer. Les éléments d'une liste ont tous la **même forme** : même famille de
-chaîne (`smallString`, `string` et `longString` sont une forme), même type de tableau typé (le `Uint8Array` court et
-le régulier sont une forme), même arité et mêmes formes de champs pour les tuples. Le décodeur C++ le vérifie en
-décodant chaque élément dans le type de la destination ; le décodeur et l'encodeur JavaScript comparent les formes. Les
-**listes ne s'imbriquent pas**, ni directement ni dans un tuple élément : un `std::vector<std::vector<std::string>>`
-est refusé à la compilation, une telle liste reçue ou envoyée par JavaScript est rejetée ; une liste dans un tuple de
-premier niveau (une page de résultats et son curseur) est permise. Un élément ne peut pas être une exception. Les tuples s'imbriquent sur **32 niveaux au plus** dans un élément de liste, dans
-les deux codecs : le décodeur C++ et le codec JavaScript refusent le 33e niveau, l'encodeur C++ le refuse à la compilation
-(`maxListTupleDepth`) et l'encodeur JavaScript par une `TypeError` ; la borne protège la pile, que les décodeurs récursifs
-parcourent.
+son code habituel. Depuis la version 1.20, tout **conteneur de la bibliothèque standard** traverse le pont, sans nouveau
+code de fil ([`docs/BRIDGE_TYPES.md`](../BRIDGE_TYPES.md) donne la table complète) :
+
+- un conteneur de **nombres** (`std::vector`, `std::array`, `std::span`, `std::deque`, `std::list`, `std::forward_list`,
+  `std::set`, `std::unordered_set`…) est un **tableau typé**, dont le code suit la taille et le signe de l'élément
+  (`long long` voyage comme `std::int64_t`) ; un conteneur contigu est emprunté par la trame, un autre est copié ;
+- tout autre conteneur est une **liste** : chaînes, booléens (`std::vector<bool>`), tuples, tableaux typés, bitsets,
+  valeurs facultatives, unions et **autres listes** ; les listes s'imbriquent ;
+- une **table** (`std::map`, `std::unordered_map`, `std::multimap`, `std::flat_map`…) est la liste de ses entrées,
+  chacune un tuple (clé, valeur) ; un **ensemble** est la liste de ses clés. Au décodage, une clé répétée est refusée
+  par un conteneur à clés uniques et gardée par un multi-conteneur ;
+- `std::pair` est un tuple de deux champs ;
+- `std::optional<T>` vide et `std::monostate` sont le code `undefined` (0), jusque-là sans usage ; une valeur présente est
+  encodée comme `T`. JavaScript envoie `null` ou `undefined` et reçoit `null`. Une destination qui n'est pas facultative
+  refuse ce code ;
+- `std::variant<A, B…>` est le tuple (indice de l'alternative, valeur), `std::expected<T, E>` le tuple (booléen, valeur
+  ou erreur), la valeur d'un `std::expected<void, E>` étant `undefined` ;
+- `std::stack` et `std::queue` sont leur conteneur ; `std::priority_queue` est encodée dans l'ordre où elle serait
+  dépilée ;
+- un `std::mdspan` de nombres, contigu en ordre ligne par ligne, est le tuple (tableau typé des éléments, `Uint32Array`
+  des dimensions), en encodage seulement.
+
+JavaScript : `webFront.list(éléments)` marque un tableau pour l'envoi en liste ; un `Set` est envoyé comme la liste de
+ses valeurs et une `Map` comme celle de ses entrées ; une liste reçue arrive comme un `Array` (une table comme un
+`Array` de `[clé, valeur]`, que `new Map(...)` accepte). Un tableau JavaScript ordinaire reste un tuple (éléments de
+types quelconques, 255 au plus) ; une destination conteneur accepte aussi un tuple, ce qui permet d'envoyer un court
+tableau sans le marquer. Une destination conteneur de nombres accepte un tableau typé du bon type ou une liste de
+nombres.
+
+Les éléments d'une liste ont des **formes qui s'accordent** : même famille de chaîne (`smallString`, `string` et
+`longString` sont une forme), même type de tableau typé (le `Uint8Array` court et le régulier sont une forme), même
+arité et formes de champs qui s'accordent pour les tuples, formes d'éléments qui s'accordent pour les listes. Une valeur
+absente s'accorde avec toute forme et une liste vide avec toute liste. Les deux codecs unifient les formes, à l'envoi
+(JavaScript) comme à la réception ; conséquence : les éléments d'une liste de `std::variant` doivent porter des
+alternatives de même forme. Un élément ne peut pas être une exception. Tuples et listes s'imbriquent sur **32 niveaux
+au plus** dans un élément de liste, dans les deux codecs : le décodeur C++ et le codec JavaScript refusent le 33e niveau,
+l'encodeur C++ le refuse à la compilation (`maxListTupleDepth`, `wire_depth`) et l'encodeur JavaScript par une
+`TypeError` ; la borne protège la pile, que les décodeurs récursifs parcourent.
+Une **structure nommée** (version 1.21) est un type dont l'application décrit les membres par `bridge::Struct<T>`
+(`weblink/Structs.hpp`) : elle est encodée comme le **tuple de ses champs**, dans l'ordre de la description, qui devient
+le contrat avec la page. Aucun code de fil n'est ajouté et le codec JavaScript est inchangé (exception des changements
+purement C++) : la page lit et écrit un tableau, que la déclaration générée (`inspect::typescriptDeclaration<T>()`)
+type en tuple étiqueté. La forme « objet à propriétés nommées » a été écartée : elle demanderait un convertisseur dans
+la page ou un nouveau code, pour un gain que le typage du tuple donne déjà. Un champ numérique déclaré avec des bornes
+refuse au décodage C++ une valeur qui en sort ; un tuple d'une autre arité est refusé. Les descripteurs de formulaires
+(`forms::Description`) ne servent pas ici : leurs champs sont des textes lus et écrits par un formulaire et ne
+s'imbriquent pas. Avec la réflexion C++26, `struct Struct<T> : Reflected<T> { }` décrit les membres publics dans l'ordre
+de leur déclaration.
+
+Un type que le pont ne transporte pas échoue **à la compilation** de l'encodeur (`static_assert`), au lieu de n'être pas
+encodé ; une plage qui calcule ses éléments (une vue qui rend des valeurs) est refusée de même, car la trame emprunte ce
+qu'elle encode.
 Bornes : la taille de message ; un nombre d'éléments supérieur au nombre d'octets restants est rejeté avant toute
-allocation ; une liste tronquée ou hétérogène est rejetée. L'encodeur C++ place l'en-tête de chaque élément dans le
-tampon de la politique (`functionCallBufferSize`, 32 Kio par défaut, soit de 10 000 à 16 000 chaînes) : une liste plus
-longue lève `http::BufferOverflowException`, que les services pagineront ou dont ils agrandiront la politique.
+allocation, à chaque niveau d'imbrication ; une liste tronquée ou hétérogène est rejetée. L'encodeur C++ place l'en-tête
+de chaque élément, et chaque booléen ou nombre isolé, dans le tampon de la politique (`functionCallBufferSize`, 32 Kio
+par défaut, soit de 10 000 à 16 000 chaînes, ou environ 3 600 nombres facultatifs) : une liste plus longue lève
+`http::BufferOverflowException`, que les services pagineront ou dont ils agrandiront la politique. Les nombres d'un
+tableau typé n'occupent pas ce tampon.
 
 Une chaîne de 255 octets au plus est un `smallString` (longueur sur 8 bits), de 256 à 65 535 octets un `string`
 (16 bits), de 65 536 octets et plus un `longString` (code 19, longueur sur 32 bits) que l'encodeur choisit seul ;
@@ -75,7 +132,7 @@ les deux premiers codes sont inchangés. La longueur compte des octets UTF-8, ja
 caractère multi-octets à cheval sur 65 535 n'est jamais coupé. Les messages d'exception (code `exception`) gardent
 leur longueur sur 16 bits : un message plus long est coupé avant le premier caractère qui ne tient pas entier.
 La seule borne des chaînes est la taille de message de la politique de tampons (`maxMessageSize`, 64 Mio par défaut,
-en-tête de 8 octets compris) : au-delà, C++ lève `std::length_error` à l'encodage sans rien mettre en file
+en-tête de 12 octets compris) : au-delà, C++ lève `std::length_error` à l'encodage sans rien mettre en file
 (le résultat d'un callback rejette alors la Promise), JavaScript lève une `RangeError` avant d'envoyer
 (`maxMessageBytes` du pont, 64 Mio par défaut, à aligner sur une politique qui change la borne), et le récepteur ferme
 la connexion pour un message plus grand que sa propre limite. Un `longString` tronqué ou dont la longueur dépasse les
@@ -87,7 +144,7 @@ pas entier). Un code d'erreur compte 1 à 64 caractères parmi les lettres, chif
 l'émetteur : `webfront::BridgeError(code, message)` en C++, la propriété `code` d'un `Error` en JavaScript. Les codes qui
 commencent par `webfront.` sont **réservés** à WebFront (`webfront.error` générique, `webfront.notFound` fonction
 absente, `webfront.malformed` argument, résultat ou message mal formé, `webfront.disconnected` connexion fermée,
-`webfront.cancelled` travail arrêté) : le constructeur de `BridgeError` les refuse et le pont JavaScript n'envoie un code
+`webfront.cancelled` travail arrêté, `webfront.timeout` délai de réponse dépassé) : le constructeur de `BridgeError` les refuse et le pont JavaScript n'envoie un code
 réservé que pour une erreur qu'il a lui-même produite ou reçue, sinon le code générique. Une exception sans code
 (`std::exception`, `Error` sans `code`, code mal formé) porte `webfront.error`. Un code mal formé reçu est remplacé par
 le code générique. Décodée comme une chaîne, une exception est son message. Un rejet reçu devient un `BridgeError`

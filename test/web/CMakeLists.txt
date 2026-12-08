@@ -1,4 +1,4 @@
-add_executable(webtest JasmineTest.cpp)
+add_executable(webtest JasmineTest.cpp RestartableServer.cpp ../unit/BridgeLightPage.cpp)
 target_compile_definitions(webtest PRIVATE WEBFRONT_TEST_MEDIA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/media/seek.webm")
 target_link_libraries(webtest PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
 # The host of the host-loop example, on the CPU renderer and, where a toolkit was found, on the CUDA one.
@@ -65,6 +65,12 @@ if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION}
     set_tests_properties(FrontendLifecycleWatchdog PROPERTIES TIMEOUT 10 LABELS fast)
 endif()
 
+# Manual measurement of image streams (#769): never built by default nor run by CTest.
+if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION})
+    include(ImageStreamBenchmark)
+    webfront_add_image_stream_benchmark("${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
 # Several applications with no configured port: all start, answer on the port they announce and stop (#617). The first one
 # takes 9002 when it is free, hence the lock.
 add_executable(multi_instance MultiInstance.cpp)
@@ -121,6 +127,11 @@ if(UNIX)
     set_tests_properties(RealXdgRootsReachTests PROPERTIES TIMEOUT 20 LABELS fast)
 endif()
 
+# The start-up measurement reads its milestones on either stream: xvfb-run merges standard error into standard output.
+add_test(NAME StartupTimeStreams COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    "-DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/startup-streams-check" -P "${PROJECT_SOURCE_DIR}/test/cmake/CheckStartupTimeStreams.cmake")
+set_tests_properties(StartupTimeStreams PROPERTIES TIMEOUT 20 LABELS fast)
+
 # The publication script that archives the files in a release refuses a missing or invalid manifest (needs bash and jq).
 find_program(WEBFRONT_BASH bash)
 find_program(WEBFRONT_JQ jq)
@@ -160,6 +171,78 @@ if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION}
     webfront_provision_registry(_registry_archives "${CMAKE_CURRENT_SOURCE_DIR}/registry-packages.json"
         "${CMAKE_BINARY_DIR}/registry-archives")
 endif()
+# The page of the image stream example (docs/IMAGE_STREAMS.md) draws images in the engine, JPEG and typed array.
+if(_browser_tests_available)
+    webfront_add_test_program(image_stream_example ImageStreamExampleTest.cpp WITH_WEBTEST)
+    include(ImageStreamJpeg)
+    webfront_link_image_stream_jpeg(image_stream_example WEBFRONT_EXAMPLE_JPEG)
+    # Without a display, WebKitGTK and CEF run under the display runner the other browser tests use.
+    webfront_optional_window_test_runner(_image_stream_runner _image_stream_windows)
+    if(_image_stream_windows)
+        foreach(_mode jpeg raw)
+            set(_arguments)
+            if(_mode STREQUAL "raw")
+                set(_arguments --raw)
+            endif()
+            add_test(NAME ImageStreamExample-${_mode}
+                COMMAND ${_image_stream_runner} $<TARGET_FILE:image_stream_example> ${_arguments})
+            webfront_set_browser_test_properties(ImageStreamExample-${_mode} "${CMAKE_CURRENT_SOURCE_DIR}" 90)
+            webfront_use_own_profile(ImageStreamExample-${_mode} image-stream)
+        endforeach()
+    endif()
+endif()
+
+# The Boing Ball page with a video encoder (docs/VIDEO.md): a recorded H.264 stream, a damaged one, and the encoder of the
+# machine. WebView2 and WKWebView must draw H.264; the other engines may fall back to pixels.
+if(_browser_tests_available)
+    webfront_add_test_program(host_loop_video HostLoopVideoTest.cpp WITH_WEBTEST)
+    target_link_libraries(host_loop_video PRIVATE WebFront_boing)
+    webfront_link_video(host_loop_video)
+    webfront_optional_window_test_runner(_host_loop_video_runner _host_loop_video_windows)
+    if(_host_loop_video_windows)
+        set(_expected any)
+        if(WEBFRONT_WEBTEST_FRONTEND MATCHES "^(WebView2|WKWebView)$")
+            set(_expected h264)
+        endif()
+        set(_recording "${PROJECT_SOURCE_DIR}/test/fixtures/video/red-corner.h264")
+        set(_replay replay "${_recording}" ${_expected})
+        set(_broken broken "${_recording}")
+        set(_hardware hardware ${_expected})
+        set(_jpeg jpeg "${PROJECT_SOURCE_DIR}/test/fixtures/video/red-corner.jpg")
+        set(_broken-jpeg broken-jpeg "${PROJECT_SOURCE_DIR}/test/fixtures/video/red-corner.jpg")
+        foreach(_mode replay broken hardware jpeg broken-jpeg)
+            add_test(NAME HostLoopVideo-${_mode}
+                COMMAND ${_host_loop_video_runner} $<TARGET_FILE:host_loop_video> ${_${_mode}})
+            webfront_set_browser_test_properties(HostLoopVideo-${_mode} "${CMAKE_CURRENT_SOURCE_DIR}" 90)
+            webfront_use_own_profile(HostLoopVideo-${_mode} host-loop-video)
+        endforeach()
+        set_tests_properties(HostLoopVideo-hardware PROPERTIES SKIP_RETURN_CODE 77)
+        # The images read from memory shared with the window, which only the WebKitGTK window offers.
+        if(WEBFRONT_WEBTEST_FRONTEND STREQUAL "WebKitGTK")
+            webfront_add_shared_images(host_loop_video)
+            add_test(NAME HostLoopVideo-shared COMMAND ${_host_loop_video_runner} $<TARGET_FILE:host_loop_video> shared)
+            webfront_set_browser_test_properties(HostLoopVideo-shared "${CMAKE_CURRENT_SOURCE_DIR}" 90)
+            webfront_use_own_profile(HostLoopVideo-shared host-loop-video)
+            set_tests_properties(HostLoopVideo-shared PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
+        # A virtual Mac may have no hardware encoder: what VideoToolbox gives on the processor must decode too.
+        if(APPLE)
+            add_test(NAME HostLoopVideo-videotoolbox
+                COMMAND ${_host_loop_video_runner} $<TARGET_FILE:host_loop_video> hardware ${_expected} "VideoToolbox software")
+            webfront_set_browser_test_properties(HostLoopVideo-videotoolbox "${CMAKE_CURRENT_SOURCE_DIR}" 90)
+            webfront_use_own_profile(HostLoopVideo-videotoolbox host-loop-video)
+        endif()
+        # NVENC comes first where there is an NVIDIA GPU: the encoder of Windows has its own case.
+        if(MSVC)
+            add_test(NAME HostLoopVideo-media-foundation
+                COMMAND ${_host_loop_video_runner} $<TARGET_FILE:host_loop_video> hardware ${_expected} "Media Foundation")
+            webfront_set_browser_test_properties(HostLoopVideo-media-foundation "${CMAKE_CURRENT_SOURCE_DIR}" 90)
+            webfront_use_own_profile(HostLoopVideo-media-foundation host-loop-video)
+            set_tests_properties(HostLoopVideo-media-foundation PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
+    endif()
+endif()
+
 # A copy of the sources that the scripts of the repository run on (#315); the registry and the environment are built in it.
 set(_self_project "${CMAKE_CURRENT_BINARY_DIR}/self-build-project")
 set(_registry "${_self_project}/build-registry")
@@ -301,12 +384,28 @@ if(_browser_tests_available)
         ARGUMENTS --project "${_suite_project}" --registry-dir "${_registry}" --timeout ${_suite_timeout}
                   -- test --timeout ${_suite_timeout})
     webfront_use_own_profile(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_TEST_NAME} jasmine)
+    # The window cases again as a Wayland client, where a window has no position (#764): with a headless weston of their
+    # own, only where weston is installed (the Linux CI image).
+    if(WEBFRONT_WEBTEST_FRONTEND STREQUAL "WebKitGTK" AND TEST WebKitGTKLifecycle-window-services)
+        find_program(WEBFRONT_WESTON_EXECUTABLE weston)
+        if(WEBFRONT_WESTON_EXECUTABLE)
+            foreach(_mode window-services window-persistence)
+                add_test(NAME WebKitGTKWayland-${_mode} COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithWeston.sh"
+                    "${WEBFRONT_WESTON_EXECUTABLE}" "$<TARGET_FILE:frontend_lifecycle>" ${_mode})
+                webfront_set_browser_test_properties(WebKitGTKWayland-${_mode} "${CMAKE_CURRENT_SOURCE_DIR}"
+                    "${WEBFRONT_FRONTEND_WebKitGTK_TEST_TIMEOUT}")
+                webfront_configure_webkitgtk_test(WebKitGTKWayland-${_mode})
+                set_property(TEST WebKitGTKWayland-${_mode} APPEND PROPERTY ENVIRONMENT WEBFRONT_TEST_WAYLAND=1)
+            endforeach()
+        endif()
+    endif()
     if(WEBFRONT_WEBTEST_FRONTEND STREQUAL "CEF" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         webfront_find_xvfb(_tls_xvfb)
         set(_tls_fixture "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tls")
         file(STRINGS "${_tls_fixture}/spki.txt" _tls_spki LIMIT_COUNT 1)
         webfront_add_test_program(webtest_tls JasmineTest.cpp WITH_WEBTEST
             DEFINITIONS WEBFRONT_TEST_TLS_FIXTURE="${_tls_fixture}" WEBFRONT_TEST_MEDIA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/media/seek.webm")
+        target_sources(webtest_tls PRIVATE RestartableServer.cpp ../unit/BridgeLightPage.cpp)
         target_link_libraries(webtest_tls PRIVATE WebFront_boing)
     endif()
 else()
@@ -358,7 +457,7 @@ if(_browser_tests_available)
         set(_developer_xvfb_prefix "${_developer_xvfb}" -a)
     endif()
     # Each part is a process with its own project, origin and visible window; CTest runs them side by side.
-    foreach(_part app scripts typescript jasmine terminal workspace)
+    foreach(_part app scripts typescript jasmine terminal workspace hot)
         set(_name DeveloperBrowserIntegration)
         if(NOT _part STREQUAL "app")
             set(_name DeveloperBrowserIntegration-${_part})
@@ -517,13 +616,43 @@ if(_browser_tests_available)
         webfront_add_journey_step(JourneyTest 0 "test" OUTPUT "PASSED: 2 specs" REQUIRES JourneyChecked PROVIDES JourneyTested)
         webfront_add_journey_step(JourneyBuild 0 "build" OUTPUT "Build ready" REQUIRES JourneyTested PROVIDES JourneyBuilt)
         webfront_add_journey_step(JourneyEmbed 0 "embed|LifeUI" OUTPUT "Generated generated/LifeUI.hpp" REQUIRES JourneyBuilt PROVIDES JourneyEmbedded)
+        # The declarations of the C++ functions (#755), here the driver's own: written by wf bindings, used by wf check,
+        # and refused once they no longer match the application.
+        webfront_add_journey_step(JourneyBindings 0 "bindings" OUTPUT "Generated ui/webfront-bindings\\.d\\.ts" REQUIRES JourneyEmbedded PROVIDES JourneyBound)
+        webfront_add_web_step(JourneyBindingsUsage REQUIRES JourneyBound PROVIDES JourneyBindingsUsed LOCK "${_journey}"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/test/fixtures/journey-bindings "${_journey}")
+        webfront_add_journey_step(JourneyBindingsCheck 0 "check" OUTPUT "No type errors" REQUIRES JourneyBindingsUsed PROVIDES JourneyBindingsChecked)
+        webfront_add_web_step(JourneyBindingsAge REQUIRES JourneyBindingsChecked PROVIDES JourneyBindingsAged LOCK "${_journey}"
+            COMMAND ${CMAKE_COMMAND} -DFILE=${_journey}/ui/webfront-bindings.d.ts -P ${PROJECT_SOURCE_DIR}/test/cmake/AgeBindings.cmake)
+        webfront_add_journey_step(JourneyBindingsStale 1 "check" OUTPUT "ui/webfront-bindings\\.d\\.ts is stale" REQUIRES JourneyBindingsAged PROVIDES JourneyBindingsDone)
+
         # Errors of the same project: a script outside its permissions, a cache that is not there, a lock that is out of date.
         webfront_add_journey_step(JourneyPermissionDenied 1 "run|denied" OUTPUT "Permission denied: writing ui/main\\.tsx" REQUIRES JourneyEmbedded)
-        webfront_add_web_step(JourneyEmptyCache REQUIRES JourneyEmbedded PROVIDES JourneyCacheEmptied
+        # After the bindings steps, which type-check with the packages of that cache.
+        webfront_add_web_step(JourneyEmptyCache REQUIRES JourneyEmbedded JourneyBindingsDone PROVIDES JourneyCacheEmptied
             COMMAND ${CMAKE_COMMAND} -E remove_directory "${_journey}/.webfront/developer/packages")
         webfront_add_journey_step(JourneyOfflineMissing 1 "restore|--offline" OUTPUT "react@19\\.3\\.1 \\(missing\\)" REQUIRES JourneyCacheEmptied PROVIDES JourneyCacheChecked)
         webfront_add_journey_step(JourneyRestore 0 "restore" OUTPUT "Restored 8 of 8 packages" REQUIRES JourneyCacheChecked PROVIDES JourneyRestored)
         webfront_add_journey_step(JourneyOfflineVerified 0 "restore|--offline" OUTPUT "Cache verified offline: 8 packages" REQUIRES JourneyRestored)
+
+        # The store starter (#767), without a UI library or any dependency of its own: created, type-checked, tested and
+        # embedded as `wf create store` wrote it.
+        set(_store_starter "${CMAKE_BINARY_DIR}/jps")
+        webfront_add_driver_test(StoreStarterCreate 0 "create|store" OUTPUT "Created ui\\." FRESH_PROJECT "${_store_starter}"
+            PROVIDES StoreStarterCreated)
+        webfront_add_driver_test(StoreStarterInit 0 "init" OUTPUT "Created webfront.project.json" PROJECT_DIR "${_store_starter}"
+            REQUIRES StoreStarterCreated PROVIDES StoreStarterInitialized)
+        webfront_add_driver_test(StoreStarterInstall 0 "install|typescript@5.9.3|jasmine-core@7.0.2|axe-core@4.10.3" OUTPUT "Installed 3 packages"
+            PROJECT_DIR "${_store_starter}" REQUIRES StoreStarterInitialized PROVIDES StoreStarterInstalled)
+        webfront_add_web_step(StoreStarterFiles REQUIRES StoreStarterInstalled PROVIDES StoreStarterConfigured LOCK "${_store_starter}"
+            COMMAND ${CMAKE_COMMAND} -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/journey-store -DPROJECT=${_store_starter}
+                -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareStoreStarter.cmake)
+        webfront_add_driver_test(StoreStarterCheck 0 "check" OUTPUT "No type errors" PROJECT_DIR "${_store_starter}"
+            REQUIRES StoreStarterConfigured PROVIDES StoreStarterChecked)
+        webfront_add_driver_test(StoreStarterTest 0 "test" OUTPUT "PASSED: 3 specs" PROJECT_DIR "${_store_starter}"
+            REQUIRES StoreStarterChecked PROVIDES StoreStarterTested)
+        webfront_add_driver_test(StoreStarterEmbed 0 "embed|AppUI" OUTPUT "Generated generated/AppUI.hpp" PROJECT_DIR "${_store_starter}"
+            REQUIRES StoreStarterTested)
 
         # The application of the journey, from the header its wf embed generated.
         # The maintained Life application compiled with that header, then run from an empty directory, without a project root,
@@ -595,7 +724,7 @@ if(_browser_tests_available)
         webfront_add_self_build_test(SelfBuild 0 "run|build|build-distribution" OUTPUT "Script build completed"
             REQUIRES SelfBuildInstalled PROVIDES SelfBuilt)
         # The registry serves the same bytes as each optional package script.
-        foreach(_package "ReactAdapter|react|React|React adapter:" "Services|services|Services|Services package:" "Pty|pty|PTY|PTY package:")
+        foreach(_package "ReactAdapter|react|React|React adapter:" "Store|store|Store|Store package:" "Services|services|Services|Services package:" "Pty|pty|PTY|PTY package:")
             string(REPLACE "|" ";" _package "${_package}")
             list(GET _package 0 _name)
             list(GET _package 1 _directory)
@@ -623,7 +752,8 @@ if(_browser_tests_available)
         if(WEBFRONT_TEST_REPRODUCIBILITY)
             # Reproducible: two builds give the very same bytes.
             set(_self_outputs environment.tgz environment.json provision.json DeveloperReleaseData.hpp runtime.mjs compiler.mjs
-                script-worker.mjs typecheck-worker.mjs esbuild.wasm xterm.css LICENSES.txt package.json app-starter.tgz life-starter.tgz)
+                script-worker.mjs typecheck-worker.mjs refresh.mjs hot-preamble.js esbuild.wasm xterm.css LICENSES.txt package.json app-starter.tgz life-starter.tgz
+                store-starter.tgz)
             # A list argument passed through a function would split into separate arguments, and CMake would read only the first
             # file: $<SEMICOLON> keeps it whole until the test runs.
             string(REPLACE ";" "$<SEMICOLON>" _self_outputs "${_self_outputs}")

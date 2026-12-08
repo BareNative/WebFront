@@ -10,13 +10,16 @@
     "jasmine-core": "7.0.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "semver": "7.7.3"
+    "semver": "7.7.3",
+    "@babel/standalone": "7.29.17",
+    "react-refresh": "0.19.0"
   },
   "scripts": {
     "build": "js/developer/scripts/build.mjs",
     "site": "js/developer/scripts/site.mjs",
     "pin": "js/developer/scripts/pin.mjs",
     "react-package": "js/developer/scripts/react-package.mjs",
+    "store-package": "js/developer/scripts/store-package.mjs",
     "pty-package": "js/developer/scripts/pty-package.mjs",
     "services-package": "js/developer/scripts/services-package.mjs",
     "test-registry": "test/web/registry/build.mjs"
@@ -29,6 +32,7 @@
       "test/developer/specs/restore-specs.mjs",
       "test/developer/specs/scripts-specs.mjs",
       "test/developer/specs/development-specs.mjs",
+      "test/developer/specs/hot-specs.mjs",
       "test/developer/specs/testing-specs.mjs",
       "test/developer/specs/timers-specs.mjs",
       "test/developer/specs/workspace-specs.mjs",
@@ -52,6 +56,7 @@
       "js/core",
       "js/pty",
       "js/react",
+      "js/store",
       "js/services",
       "js/developer/environment",
       "js/developer/tools",
@@ -71,6 +76,7 @@
       "build-registry",
       "build-pty-package",
       "build-react-package",
+      "build-store-package",
       "build-services-package",
       "js/core/bootstrap/bootstrap.bundle.mjs",
       "js/developer/environment/packages.bundle.mjs",

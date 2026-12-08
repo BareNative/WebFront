@@ -31,10 +31,15 @@ export function lockedFile(lock, name, file) {
 const agentGuide = 'js/developer/starters/agent-guide.md';
 
 // The starters of the environment: `app` is the neutral one, without dependency, for a new application; `life` is the
-// interface of the Game of Life example. Each lists its sources and the provider `wf embed` generates.
+// interface of the Game of Life example; `store` renders a C++ state store without a UI library. Each lists its sources and
+// the provider `wf embed` generates. `copies` are files of the repository written into the starter under another name:
+// `store` carries those of @webfront/store, which no registry that a user's project installs from provides.
 const starterSources = {
-    app: {directory: 'js/developer/starters/app', files: ['main.ts', 'style.css'], entry: 'main.ts', provider: 'AppUI', dependencies: []},
-    life: {directory: 'examples/life/ui', files: ['main.tsx', 'style.css'], entry: 'main.tsx', provider: 'LifeUI', dependencies: ['react', 'react-dom']},
+    app: {directory: 'js/developer/starters/app', files: ['main.ts', 'style.css', 'accessibility.spec.mjs'], entry: 'main.ts', provider: 'AppUI', dependencies: []},
+    life: {directory: 'examples/life/ui', files: ['main.tsx', 'style.css', 'accessibility.spec.mjs'], entry: 'main.tsx', provider: 'LifeUI', dependencies: ['react', 'react-dom']},
+    store: {directory: 'js/developer/starters/store', files: ['main.ts', 'style.css'], entry: 'main.ts', provider: 'AppUI', dependencies: [],
+        copies: {'accessibility.spec.mjs': 'js/developer/starters/app/accessibility.spec.mjs',
+            'webfront-store.mjs': 'js/store/index.mjs', 'webfront-store.d.mts': 'js/store/index.d.ts'}},
 };
 
 export default async function (context) {
@@ -48,10 +53,14 @@ export default async function (context) {
     const readProject = path => project.read(path);
 
     await esbuild.initialize({wasmModule: await WebAssembly.compile(await project.read(lockedFile(lock, 'esbuild-wasm', 'esbuild.wasm'))), worker: false});
-    const bundle = async entry => {
+    // React's refresh transform names Node's crypto to shorten its signatures; refresh.mjs asks for full ones.
+    const noNodeCrypto = {name: 'webfront-no-node-crypto', setup(build) {
+        build.onResolve({filter: /^crypto$/}, () => ({path: 'crypto', namespace: 'empty'}));
+    }};
+    const bundle = async (entry, options = {}) => {
         const result = await esbuild.build({entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser', target: 'es2020',
-            minify: true, legalComments: 'inline', write: false, outfile: '/output/bundle.mjs',
-            plugins: [virtualPlugin(lock, undefined, readProject)]});
+            minify: true, legalComments: 'inline', write: false, outfile: '/output/bundle.mjs', ...options,
+            plugins: [noNodeCrypto, virtualPlugin(lock, undefined, readProject)]});
         return result.outputFiles[0].contents;
     };
     const written = new Map();
@@ -66,6 +75,11 @@ export default async function (context) {
     const files = new Map();
     for (const name of ['runtime', 'compiler', 'script-worker', 'typecheck-worker', 'inspector'])
         files.set(`${name}.mjs`, await write(`${output}/${name}.mjs`, await bundle(`js/developer/environment/${name}.mjs`)));
+    // The hot previews of wf dev: React's development runtime and transform, from this environment's lock.
+    const development = {define: {'process.env.NODE_ENV': '"development"'}};
+    files.set('refresh.mjs', await write(`${output}/refresh.mjs`, await bundle('js/developer/environment/refresh.mjs', development)));
+    files.set('hot-preamble.js', await write(`${output}/hot-preamble.js`,
+        await bundle('js/developer/environment/hot-preamble.mjs', {...development, format: 'iife'})));
     // The page of the inspectors (#680): a window, a tab or the frame of a floating window loads it beside runtime.mjs.
     files.set('inspector.html', await write(`${output}/inspector.html`, await project.read('js/developer/environment/inspector.html')));
     files.set('esbuild.wasm', await write(`${output}/esbuild.wasm`, await project.read(lockedFile(lock, 'esbuild-wasm', 'esbuild.wasm'))));
@@ -82,6 +96,8 @@ export default async function (context) {
         ['xterm', lockedFile(lock, '@xterm/xterm', 'LICENSE')],
         ['xterm Fit addon', lockedFile(lock, '@xterm/addon-fit', 'LICENSE')],
         ['fflate', lockedFile(lock, 'fflate', 'LICENSE')],
+        ['Babel (@babel/standalone)', lockedFile(lock, '@babel/standalone', 'LICENSE')],
+        ['React Refresh', lockedFile(lock, 'react-refresh', 'LICENSE')],
     ];
     const webfrontLicense = await project.readText('LICENSE');
     const notices = [webfrontLicense];
@@ -97,6 +113,8 @@ export default async function (context) {
         starterFiles.set('package/AGENTS.md', starterAgents);
         for (const file of source.files)
             starterFiles.set(`package/${file}`, await project.read(`${source.directory}/${file}`));
+        for (const [file, path] of Object.entries(source.copies ?? {}))
+            starterFiles.set(`package/${file}`, await project.read(path));
         const recipe = {format: 1, name: `${name}-starter`, version,
             dependencies: Object.fromEntries(source.dependencies.map(dependency => [dependency, dependencies[dependency]])),
             entries: {main: source.entry}, providers: {[source.provider]: {entry: 'main', output: `generated/${source.provider}.hpp`}}};
@@ -114,6 +132,7 @@ export default async function (context) {
         description: 'Browser-powered WebFront developer environment', type: 'module',
         license: '(Apache-2.0 OR CECILL-B)',
         files: ['runtime.mjs', 'compiler.mjs', 'script-worker.mjs', 'typecheck-worker.mjs', 'inspector.mjs', 'inspector.html', 'esbuild.wasm',
+            'refresh.mjs', 'hot-preamble.js',
             'xterm.css', 'environment.json', 'LICENSES.txt']}, null, 2) + '\n'));
 
     const bytes = compress(tar(new Map([...files].map(([name, content]) => [`package/${name}`, content]))));

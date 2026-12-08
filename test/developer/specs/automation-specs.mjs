@@ -1,10 +1,31 @@
+import {accessibilityTree} from '../../../js/developer/environment/accessibility-tree.mjs';
 import {announceAutomation,clipText,createAutomationRunner,createPreviewInspector,fitCompletion,onAutomationNotice} from '../../../js/developer/environment/automation.mjs';
 import {exclusive,execute,runNonInteractive} from '../../../js/developer/environment/runtime.mjs';
+import {checkBindings} from '../../../js/developer/environment/bindings.mjs';
 import {rejects} from '../support.mjs';
 import {memoryBridge} from '../memory-bridge.mjs';
 import {setManifestDirectory} from '../../../js/developer/environment/manifest.mjs';
 import {withTimers} from '../timers.mjs';
 import {showPreview} from '../../../js/developer/environment/development.mjs';
+
+describe('Declarations of the C++ functions', () => {
+    // A project whose declarations file holds 'old', and an application that answers `declarations`.
+    const bridge = declarations => ({cppFunction: name => name === 'webfront.inspector.bindings' ? declarations
+        : async () => new TextEncoder().encode('old')});
+    const failure = (code, message) => async () => { throw Object.assign(new Error(message), {code}); };
+
+    it('refuses a stale file, and an application that cannot write its declarations', async () => {
+        await rejects(checkBindings(bridge(async () => 'new'), {}), /ui\/webfront-bindings\.d\.ts is stale/);
+        await rejects(checkBindings(bridge(failure('webfront.error', 'Two described structures are named Point')), {}),
+            /cannot write its declarations: Two described structures/);
+    });
+
+    it('only warns when the application cannot be asked', async () => {
+        for (const code of ['webfront.inspector.denied', 'webfront.notFound'])
+            expect(await checkBindings(bridge(failure(code, 'no answer')), {})).toContain('was not compared');
+        expect(await checkBindings(bridge(async () => 'old'), {})).toBe('');
+    });
+});
 
 describe('Developer automation', () => {
     it('arbitrates human and agent commands but permits nested wf execution', async () => {
@@ -379,6 +400,63 @@ describe('Developer automation', () => {
         const inspector=createPreviewInspector(null);
         expect(() => inspector.inspect()).toThrowError(/No ready application preview/);
         inspector.dispose();
+    });
+
+    it('gives the roles, accessible names and states of a page, never what was typed', () => {
+        const host = document.createElement('iframe');
+        document.body.append(host);
+        try {
+            const page = host.contentDocument;
+            page.body.innerHTML = '<main><h1>Title</h1><label for="who">Your name</label><input id="who" value="typed-secret">' +
+                '<textarea aria-label="Notes">also-secret</textarea><button id="go"><img alt="Go" src="data:,">now</button><button></button>' +
+                '<input type="checkbox" checked aria-label="Loud"><div hidden><button>Hidden</button></div><p aria-hidden="true">no</p>' +
+                '<p>Plain text</p><div aria-live="polite">Done</div></main>';
+            const {nodes, truncated} = accessibilityTree(page);
+            const line = node => `${'  '.repeat(node.depth)}${node.role} "${node.name}"`;
+            expect(nodes.map(line)).toEqual(['main ""', '  heading "Title"', '  text "Your name"', '  textbox "Your name"', '  textbox "Notes"',
+                '  button "Go now"', '  button ""', '  checkbox "Loud"', '  text "Plain text"', '  generic ""', '    text "Done"']);
+            expect(truncated).toBeFalse();
+            expect(JSON.stringify(nodes)).not.toContain('secret');
+            expect(nodes.find(node => node.id === 'go').states).toContain('focusable');
+            expect(nodes.find(node => node.role === 'checkbox').states).toContain('checked');
+            expect(accessibilityTree(page, {limits: {nodes: 2, name: 3}})).toEqual(jasmine.objectContaining({truncated: true}));
+            // Typed text in an editable region does not come back through a name: of its content, a reference or a caption.
+            const editor = '<span contenteditable="true">typed-secret</span>';
+            page.body.innerHTML = `<button>Send ${editor}</button><h2>Draft ${editor}</h2><div id="ref">Note ${editor}</div>` +
+                '<div id="whole" contenteditable="true">typed-secret</div><input aria-labelledby="ref whole">' +
+                `<fieldset><legend>Group ${editor}</legend></fieldset><label>Label ${editor}<input></label>`;
+            const edited = accessibilityTree(page).nodes;
+            expect(JSON.stringify(edited)).not.toContain('secret');
+            expect(edited.map(node => node.name)).toEqual(jasmine.arrayContaining(['Send', 'Draft', 'Note', 'Group', 'Label']));
+            // As accname has it: a hidden element that names another through aria-labelledby or <label> is read, with its
+            // hidden descendants; hidden parts of a shown one are not; what was typed never is.
+            const typedHidden = '<span contenteditable="true">typed-secret</span><textarea>typed-secret</textarea><input value="typed-secret">';
+            page.body.innerHTML = `<span id="a" hidden>Hidden <b hidden>attribute</b>${typedHidden}</span>` +
+                '<span id="b" style="display:none">No display</span><span id="c" style="visibility:hidden">Invisible</span>' +
+                '<div aria-hidden="true"><span id="d">Inside hidden</span></div><span id="e" aria-label="Its label" hidden>content</span>' +
+                `<div contenteditable="true" hidden><span id="f">typed-secret</span></div>` +
+                '<span id="g">Shown <i hidden>not</i><i style="display:none">not</i><i style="visibility:hidden">not</i><i aria-hidden="true">not</i></span>' +
+                ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(id => `<button aria-labelledby="${id}"></button>`).join('') +
+                '<label for="h" hidden>Hidden label</label><input id="h">' +
+                '<button>Save <span style="visibility:hidden">not</span></button>';
+            const named = accessibilityTree(page).nodes;
+            expect(named.filter(node => node.role === 'button' || node.role === 'textbox' && node.id === 'h').map(node => node.name))
+                .toEqual(['Hidden attribute', 'No display', 'Invisible', 'Inside hidden', 'Its label', '', 'Shown', 'Hidden label', 'Save']);
+            expect(JSON.stringify(named)).not.toContain('secret');
+            // An editable control is still in the tree, with its role, name, id and focus: only its content is left out.
+            page.body.innerHTML = '<div id="editor" contenteditable="true" role="textbox" aria-label="Message">typed-secret<button>typed-secret</button></div>' +
+                '<div id="bare" contenteditable="true">typed-secret</div>';
+            page.getElementById('editor').focus();
+            const controls = accessibilityTree(page).nodes;
+            expect(controls).toEqual([
+                {depth: 0, role: 'textbox', name: 'Message', id: 'editor', states: ['focusable', 'focused']},
+                {depth: 0, role: 'textbox', name: '', id: 'bare', states: ['focusable']}]);
+            // The selection of a native option is its property, not an attribute: it follows what was chosen.
+            page.body.innerHTML = '<select aria-label="Size"><option>Small</option><option>Large</option></select>';
+            page.querySelector('select').selectedIndex = 1;
+            expect(accessibilityTree(page).nodes.filter(node => node.role === 'option').map(node => [node.name, node.states]))
+                .toEqual([['Small', ['selected=false']], ['Large', ['selected=true']]]);
+        } finally { host.remove(); }
     });
 
     it('invalidates old page actions synchronously before a dev rebuild navigates', () => {

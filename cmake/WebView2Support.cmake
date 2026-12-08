@@ -42,6 +42,10 @@ else()
     message(FATAL_ERROR "WebView2 SDK loader does not support compiler target '${_webview2_target}'")
 endif()
 
+# WEBFRONT_WEBVIEW2_SDK_DIR: an extracted Microsoft.Web.WebView2 NuGet package, instead of downloading the pinned one.
+if(WEBFRONT_WEBVIEW2_SDK_DIR)
+    set(WebView2SDK_SOURCE_DIR "${WEBFRONT_WEBVIEW2_SDK_DIR}")
+else()
 CPMAddPackage(
     NAME WebView2SDK
     VERSION 1.0.3537.50
@@ -49,11 +53,15 @@ CPMAddPackage(
     URL_HASH SHA256=5ea526bbd728adda0da4d31219267e96460494a427e4894c4e09d9f320f4b9aa
     DOWNLOAD_ONLY YES
 )
+endif()
+if(NOT DEFINED WEBFRONT_USAGE_TARGET)
+    set(WEBFRONT_USAGE_TARGET WebFront)
+endif()
 
 # Static loader: consumers need no WebView2Loader.dll deployment step.
-target_include_directories(WebFront SYSTEM INTERFACE "${WebView2SDK_SOURCE_DIR}/build/native/include")
-target_compile_definitions(WebFront INTERFACE WEBFRONT_EMBED_WEBVIEW2)
-target_link_libraries(WebFront INTERFACE
+target_include_directories(${WEBFRONT_USAGE_TARGET} SYSTEM INTERFACE "${WebView2SDK_SOURCE_DIR}/build/native/include")
+target_compile_definitions(${WEBFRONT_USAGE_TARGET} INTERFACE WEBFRONT_EMBED_WEBVIEW2)
+target_link_libraries(${WEBFRONT_USAGE_TARGET} INTERFACE
     "${WebView2SDK_SOURCE_DIR}/build/native/${_webview2_arch}/WebView2LoaderStatic.lib"
     ole32 oleaut32 user32 gdi32 shell32 shlwapi version)
 

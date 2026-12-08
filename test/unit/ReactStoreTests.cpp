@@ -189,7 +189,7 @@ const Scenario reactStores{"React stores coalesce a thousand writes into one sna
                                    webfront::log::set(webfront::log::Error, enabled);
                                    require(!store.valid());
                                    require(logs.size() == 1);
-                                   require(logs.front().find("React store onError callback threw") != std::string::npos);
+                                   require(logs.front().find("Store onError callback threw") != std::string::npos);
                                    require(observed.expired());
                                });
                                when("a wrapper is moved while a snapshot is pending", [&] {

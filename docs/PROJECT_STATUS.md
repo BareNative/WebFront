@@ -30,6 +30,9 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   A second native window of the same application (`app.openSecondaryWindow()`, #616) exists on WebKitGTK, WKWebView and WebView2; CEF
   and the system browser refuse it with `std::logic_error` (`app.canShowSecondaryWindow()` tells it beforehand, also after `NativeOrBrowserFrontend` fell back to the browser), and the position of the window is left to the toolkit. The call waits
   for the interface thread: a `cppFunction` callback runs it on `app.uiExecutor()` rather than hold the server's thread.
+- **Images from the host.** [The image stream example](IMAGE_STREAMS.md) sends JPEG frames (libjpeg, searched on Linux by
+  default) or typed-array pixels over the bridge; it is checked in the browser tests' engine. On the Jetson Orin Nano
+  runner neither portable track holds 30 images a second at 960 x 720; its figures are in that guide.
 - **Application spaces.** One process serves several independent users, each under `prefix/<segment>/` with its own
   functions, page handlers, broadcasts and routes (`app.spaces()`, `WebFront::Space`, #671); the application owns the
   spaces and ends them. A space isolates dispatch, not users of one process from each other. See [spaces](SPACES.md).
@@ -52,7 +55,10 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   directory, with no build step, is embedded from CMake alone by `webfront_embed_directory()` (identity encoded; see
   [embedded assets](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake)).
   `NativeAppWithAssets<Provider>` runs without project files, developer callbacks or tool cache.
-  Native-engine deployment remains application work. The [README walkthrough](../README.md)
+  `find_package(WebFront)` (with a vcpkg overlay port and a Conan recipe, neither published in a registry),
+  `webfront_package()` installers and an optional verified updater are described in [distribution](DISTRIBUTION.md); the
+  installers' CI installs and checks the embedded Life without opening its window, signs nothing, and the updater's swap on Windows is one
+  `ReplaceFile` call, not an atomic primitive. Publication, signing identities and update serving remain application work. The [README walkthrough](../README.md)
   covers the console, developer and embedded Game of Life stages; Hello World and the host loop
   (`examples/host-loop/`, a Boing Ball ray-traced by the host on the CPU or with optional CUDA; see
   [the host-loop example](HOST_LOOP_EXAMPLE.md) for its measurements and limits) are also in the default build.
@@ -167,17 +173,21 @@ are retained for investigation; diagnostics alone do not establish a correction.
 
 - Bridge calls from JavaScript always return Promises and reject on failure, including `void`
   callbacks. Untyped C++ calls are fire-and-forget; typed calls return futures. Result types
-  are scalar, string, tuple, numeric typed-array, packed bitset and list (strings, tuples, typed
-  arrays) values; strings and messages are bounded by the buffers policy's message size (64 MiB by
-  default). See [ADR-003](adr/ADR-003-protocole-binaire-et-bornes.md).
+  are scalar, string, tuple, numeric typed-array and packed bitset values, and the containers of the standard library
+  (sequences, sets, maps, adaptors, `std::optional`, `std::variant`, `std::expected`), nested, and the structures an application describes with `bridge::Struct<T>`, as the tuple of their fields
+  (plain JavaScript objects do not cross it). Strings and messages are bounded by the buffers policy's message size (64 MiB by default), and the element
+  headers and lone scalars of a list by its `functionCallBufferSize`. See [bridge types](BRIDGE_TYPES.md) and
+  [ADR-003](adr/ADR-003-protocole-binaire-et-bornes.md).
 - `webfront::Task`, `app.spawn` / `ui.spawn` and `TaskHandle` provide owned coroutine lifetime
-  and individual cancellation. Typed senders support local cancellation; futures and JavaScript
-  Promises do not expose it. Already-dispatched JavaScript continues running. Cancelled calls
-  reserve their 16-bit IDs until reply or disconnection; enough outstanding calls exhaust IDs.
-  There is no automatic call timeout. See [asynchronous execution](ASYNC_EXECUTION.md).
-- HTTP serves one request per socket; WebSocket connections remain open. Accepted stdnet sockets
+  and individual cancellation. Typed senders support local cancellation, JavaScript Promises an
+  `AbortSignal` that stops the C++ `ResultTask`; futures have none. Already-dispatched JavaScript and
+  synchronous callbacks continue running. Calls have no delay unless one is set (`timeout`,
+  `WebFrontConfig::callTimeout`, `webFront.defaultTimeout`). See [asynchronous execution](ASYNC_EXECUTION.md).
+- HTTP/1.1 connections persist within [bounds](HTTP_ASSETS.md#persistent-connections), without pipelining or chunked
+  encoding; the first request of a connection has no read timeout. WebSocket connections remain open. Accepted stdnet sockets
   enable `TCP_NODELAY`. Gzip fallback has bounded decoding, cache retention and worker admission;
   reads from filesystem providers remain synchronous on the I/O context. See [HTTP assets](HTTP_ASSETS.md).
+- Hot replacement in `wf dev` (React Fast Refresh, `import.meta.hot`) is in environment 1.3.2 and later, exercised by the browser suite under WebView2, WKWebView, WebKitGTK and CEF with React 19.3.1. A hot preview is a development build run through a module registry, not the bundle `wf build` makes. Literal dynamic imports are replaced in place from environment 1.3.3 (sources), and an `import()` of a computed specifier is left to the browser; a top-level `await` is previewed with a full reload, and stylesheets are plain CSS (no CSS Modules).
 - The developer environment and `NativeDebugFS` are trusted development facilities, not sandboxes.
   Manifest permissions bound only the scripts' `context` API. Only browser packages install;
   installation scripts and native add-ons do not run. The [content policy](CONTENT_POLICY.md)
@@ -209,7 +219,8 @@ are retained for investigation; diagnostics alone do not establish a correction.
   WebView2 runs on any thread that is not already MTA (`webfront::UIThread`). Hidden WKWebView tests
   require macOS 14+ and a WindowServer session. Automated CEF coverage is Linux/Xvfb;
   Windows/macOS CEF deployment is not qualified. WebView2 needs its installed Evergreen runtime;
-  fixed-version runtime packaging, application installers and accessibility remain application work.
+  fixed-version runtime packaging and accessibility remain application work (`webfront_package()` detects the runtime,
+  [distribution](DISTRIBUTION.md); checks and measured limits: [accessibility](ACCESSIBILITY.md)).
 - `WebView2Frontend::open()` releases the STA it initialized. When a window is closed while the runtime is still
   starting, or by a page that closes it on a load failure, the WebView2 runtime (observed with 157.0.4341.46) can keep a
   COM initialization of its own: the thread is then still in an STA (apartment type 3, qualifier 0) when `open()` returns
@@ -230,7 +241,7 @@ are retained for investigation; diagnostics alone do not establish a correction.
   [DOM from C++](DOM.md). A direct engine transport remains future work.
   The optional [React adapter](REACT.md) provides a coalesced C++ store and a StrictMode-safe
   `Island`, demonstrated in the Life variant. Its npm archive is prepared locally; public
-  registry publication is a separate action. Solid, Svelte, Vue and Lit adapters remain future work.
+  registry publication is a separate action. `@webfront/store` carries the same C++ snapshots to any library; Solid 1.9.9, Preact 10.27.2, Vue 3.5.45 (`@vue/runtime-dom`, not `.vue` files), Lit 3.3.3 and Svelte 5.60.2 (`svelte/store`, not `.svelte` components) are tested beside React 19.3.1 against the same C++ store, each at that version only. The `store` starter (environment 1.3.2 and later) uses a copy of the package without a UI library; depending on the package instead waits for its registry publication.
   Optional [forms and inspectors](FORMS.md) are generated from C++23 type descriptors, which also
   produce TypeScript declarations for `wf check`; an optional C++26 layer reflects the descriptors
   from annotations and is compiled and tested only with GCC 16 (`-std=c++26 -freflection`).

@@ -76,13 +76,13 @@ set_tests_properties(BddSelfTest BddDiscovery PROPERTIES TIMEOUT 120 LABELS fast
 
 set(TESTS_LIST)
 list(APPEND TESTS_LIST TlsTests.cpp)
-list(APPEND TESTS_LIST WebKitGTKPolicyTests.cpp ContentPolicyTests.cpp HTTPServerTests.cpp HTTPEncodingTests.cpp GzipExecutorTests.cpp AcceptEncodingTests.cpp GzipTests.cpp ModuleHTTPServerTests.cpp HTTPRoutesTests.cpp HTTPRangeTests.cpp EncodingsTests.cpp WebSocketTests.cpp LoggerTests.cpp MimeTypeTests.cpp)
-list(APPEND TESTS_LIST FormsTests.cpp ReactStoreTests.cpp DomDocumentTests.cpp DomBatchTests.cpp JSFunctionTests.cpp TypeErasedFunctionTests.cpp MessagesTests.cpp IndexFSTests.cpp)
+list(APPEND TESTS_LIST WebKitGTKPolicyTests.cpp ContentPolicyTests.cpp HTTPServerTests.cpp HTTPEncodingTests.cpp GzipExecutorTests.cpp AcceptEncodingTests.cpp GzipTests.cpp ModuleHTTPServerTests.cpp HTTPRoutesTests.cpp HTTPKeepAliveTests.cpp HTTPRangeTests.cpp EncodingsTests.cpp WebSocketTests.cpp LoggerTests.cpp MimeTypeTests.cpp)
+list(APPEND TESTS_LIST FormsTests.cpp ReactStoreTests.cpp DomDocumentTests.cpp DomBatchTests.cpp JSFunctionTests.cpp TypeErasedFunctionTests.cpp MessagesTests.cpp BridgeContainersTests.cpp BridgeStructsTests.cpp BridgeBindingsTests.cpp IndexFSTests.cpp)
 list(APPEND TESTS_LIST FileSystemTests.cpp NativeFSTests.cpp DownloadsTests.cpp StorageTests.cpp NativeStorageTests.cpp PtyTests.cpp)
-list(APPEND TESTS_LIST DefaultFSTests.cpp StdnetShutdownTests.cpp ProfileLeaseTests.cpp SafePathTests.cpp UISubscribersTests.cpp)
-list(APPEND TESTS_LIST ReadBindingTests.cpp ViewAssociationTests.cpp WatchTests.cpp WatchTreeTests.cpp WatchPassTests.cpp WatchWriteTests.cpp IntrospectionTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp WebFrontTests.cpp WebLinkTests.cpp CEFPathsTests.cpp CEFMacrosTests.cpp)
-list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp)
-list(APPEND TESTS_LIST Main.cpp ScenarioIsolation.cpp FrontendUrlTests.cpp ApplicationUrlTests.cpp FrontendContractTests.cpp UIExecutorTests.cpp NativeWindowTests.cpp WindowRegistryTests.cpp CommandsTests.cpp EmbeddedCoreAssetsTests.cpp)
+list(APPEND TESTS_LIST ImageStreamReportTests.cpp ImageStreamPacingTests.cpp DefaultFSTests.cpp StdnetShutdownTests.cpp ProfileLeaseTests.cpp SafePathTests.cpp UISubscribersTests.cpp)
+list(APPEND TESTS_LIST ReadBindingTests.cpp ViewAssociationTests.cpp WatchTests.cpp WatchTreeTests.cpp WatchContainersTests.cpp WatchPassTests.cpp WatchWriteTests.cpp IntrospectionTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp WebFrontTests.cpp WebLinkTests.cpp CEFPathsTests.cpp CEFMacrosTests.cpp)
+list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp SharedImagesTests.cpp)
+list(APPEND TESTS_LIST Main.cpp ScenarioIsolation.cpp FrontendUrlTests.cpp ApplicationUrlTests.cpp FrontendContractTests.cpp UIExecutorTests.cpp NativeWindowTests.cpp WindowRegistryTests.cpp WindowControlTests.cpp CommandsTests.cpp EmbeddedCoreAssetsTests.cpp)
 if(WEBFRONT_USE_MDDLOG)
   list(APPEND TESTS_LIST MddlogLoggerTests.cpp MddlogTransportTests.cpp)
 endif()
@@ -119,7 +119,7 @@ target_compile_definitions(tests PRIVATE WEBFRONT_PTY_PROBE="$<TARGET_FILE:pty_p
 # helpers share names.
 if(WEBFRONT_TEST_UNITY_BATCH GREATER 0)
   set(_heavy WebFrontTests ReadBindingTests ViewAssociationTests BroadcastTests CommandsTests ApplicationTaskTests DeferredCallTests StdnetShutdownTests FrontendContractTests JsFunctionSenderTests
-      AutomationTests AutomationStateTests ReactStoreTests DeveloperTests CEFMacrosTests JasmineConsumerTests WfDriverTests)
+      AutomationTests AutomationStateTests ReactStoreTests DeveloperTests CEFMacrosTests JasmineConsumerTests WfDriverTests BridgeLightTests)
   set_target_properties(tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE ${WEBFRONT_TEST_UNITY_BATCH})
   foreach(_source IN LISTS TESTS_LIST)
     cmake_path(GET _source STEM _stem)
@@ -162,6 +162,32 @@ endif()
 add_executable(forms_declaration FormsDeclaration.cpp)
 target_link_libraries(forms_declaration PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
 
+# The optional verified updater (docs/DISTRIBUTION.md), in its own executable: it links the cryptography of the system,
+# OpenSSL's libcrypto on Linux, which the other tests must not need. CI requires it so that it cannot be skipped there.
+option(WEBFRONT_REQUIRE_UPDATER_TESTS "Fail the configuration when the updater tests cannot be built" OFF)
+set(_updater_tests ON)
+if(NOT WIN32 AND NOT APPLE)
+  find_package(OpenSSL 3.0 QUIET COMPONENTS Crypto)
+  if(NOT OPENSSL_FOUND)
+    set(_updater_tests OFF)
+  endif()
+endif()
+if(_updater_tests)
+  add_executable(updater_probe UpdaterProbe.cpp)
+  target_link_libraries(updater_probe PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options)
+  target_compile_features(updater_probe PRIVATE cxx_std_23)
+  add_executable(updater_tests Main.cpp UpdaterTests.cpp)
+  target_link_libraries(updater_tests PRIVATE WebFront::Bdd WebFront_test_hardening WebFront_warnings WebFront_options)
+  webfront_use_updater(updater_tests)
+  add_dependencies(updater_tests updater_probe)
+  target_compile_definitions(updater_tests PRIVATE UPDATER_PROBE="$<TARGET_FILE:updater_probe>")
+  webfront_bdd_discover_tests(updater_tests TEST_PREFIX "Updater." PROPERTIES TIMEOUT ${_unit_timeout} LABELS fast ${_unit_test_environment})
+elseif(WEBFRONT_REQUIRE_UPDATER_TESTS)
+  message(FATAL_ERROR "The updater tests need OpenSSL 3.0 or later (libssl-dev)")
+else()
+  message(STATUS "Updater tests skipped: OpenSSL 3.0 or later was not found")
+endif()
+
 # The optional C++26 layer of the forms (ADR-018, #383): reflection needs GCC 16 with -std=c++26 -freflection. The library
 # stays C++23; only this test executable is compiled as C++26. CI requires it on Linux so that it cannot be skipped there.
 option(WEBFRONT_REQUIRE_REFLECTION_TESTS "Fail the configuration when the C++26 reflection tests cannot be compiled" OFF)
@@ -190,7 +216,7 @@ int main() { return 0; }
 endif()
 if(_reflection_supported)
   # Bdd.hpp is a header: the whole executable, its framework included, is compiled as C++26.
-  add_executable(forms_reflection_tests Main.cpp FormsReflectionTests.cpp)
+  add_executable(forms_reflection_tests Main.cpp FormsReflectionTests.cpp BridgeReflectionTests.cpp)
   target_link_libraries(forms_reflection_tests PRIVATE WebFront::Bdd WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
   set_target_properties(forms_reflection_tests PROPERTIES CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   target_compile_options(forms_reflection_tests PRIVATE -freflection)
@@ -321,6 +347,10 @@ add_test(NAME AgentGuidance
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/agent-guidance
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckAgentGuide.cmake)
 set_tests_properties(AgentGuidance PROPERTIES TIMEOUT 30 LABELS fast)
+add_test(NAME Sbom
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/sbom
+        -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckSbom.cmake)
+set_tests_properties(Sbom PROPERTIES TIMEOUT 60 LABELS fast)
 add_test(NAME WebFrontDistribution
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/distribution
         -DCONSUMER_CXX_COMPILER=${CMAKE_CXX_COMPILER} -DCONSUMER_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCONSUMER_CONFIG=$<CONFIG>
@@ -424,6 +454,31 @@ add_test(NAME AddSubdirectoryConsumer
             -DENABLE_CACHE=OFF "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
             -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
 set_tests_properties(AddSubdirectoryConsumer PROPERTIES TIMEOUT 600 LABELS portability)
+# find_package(WebFront) from an installed copy of this build: a consumer builds Hello World with no network (#762).
+add_test(NAME InstalledPackageConsumer
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DBUILD=${CMAKE_BINARY_DIR} -DCONFIG=$<CONFIG>
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/installed-package
+        "-DTEST_GENERATOR=${CMAKE_GENERATOR}" "-DTEST_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+        -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckInstalledPackage.cmake)
+set_tests_properties(InstalledPackageConsumer PROPERTIES TIMEOUT 900 LABELS portability)
+# A non-default include directory, and a frontend requested by a second find_package. Configure and install only.
+add_test(NAME InstalledPackageLayout
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/installed-layout
+        -DSTDNET_SOURCE=${stdnet_SOURCE_DIR} -DSTDEXEC_SOURCE=${stdexec_SOURCE_DIR}
+        "-DTEST_GENERATOR=${CMAKE_GENERATOR}" "-DTEST_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+        -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckInstalledLayout.cmake)
+set_tests_properties(InstalledPackageLayout PROPERTIES TIMEOUT 300 LABELS configuration)
+# The vcpkg port and the Conan recipe pin the dependencies of the build.
+add_test(NAME PackagePins
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckPackagePins.cmake)
+set_tests_properties(PackagePins PROPERTIES TIMEOUT 30 LABELS fast)
+# webfront_package(): the installer's configuration of this platform, without building an application.
+add_test(NAME ApplicationPackageConfiguration
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/application-package
+        "-DTEST_GENERATOR=${CMAKE_GENERATOR}" "-DTEST_CXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DDEPENDENCY_ARGS=${_consumer_dependency_args}"
+        -DCPM_MODULE=${CPM_DOWNLOAD_LOCATION}
+        -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckApplicationPackage.cmake)
+set_tests_properties(ApplicationPackageConfiguration PROPERTIES TIMEOUT 300 LABELS configuration)
 # webfront_embed_directory() from a parent project (#675): the embedded directory is served like the disk, and the build
 # follows changed, added and removed files.
 add_test(NAME EmbedDirectoryConsumer
@@ -552,6 +607,18 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
       ${CMAKE_CURRENT_SOURCE_DIR}/WatchPolicyRejects.cpp)
   set_tests_properties(WatchPolicyRejects.NONE PROPERTIES TIMEOUT 60 LABELS fast)
 endif()
+
+# The hardware video encoders (docs/VIDEO.md): the test runs those of the build, and is skipped where the machine has none.
+# Run video_encoder_test --require [name] on a machine with a GPU to make that skip a failure.
+include(WebFrontVideo)
+add_executable(video_encoder_test VideoEncoderTest.cpp)
+target_link_libraries(video_encoder_test PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
+webfront_link_video(video_encoder_test)
+# With libjpeg the test also decodes what the JPEG encoder gives and compares its colours.
+include(ImageStreamJpeg)
+webfront_link_image_stream_jpeg(video_encoder_test WEBFRONT_TEST_JPEG_DECODER)
+add_test(NAME VideoEncoder COMMAND video_encoder_test)
+set_tests_properties(VideoEncoder PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 LABELS fast)
 
 # A project outside WebFront finds the installed WebFrontBdd package, writes scenarios and has CTest discover them (#647).
 # Only the top-level project installs the package, so only it can run this check.

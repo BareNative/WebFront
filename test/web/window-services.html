@@ -1,0 +1,144 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Window services</title>
+<script src="WebFront.js"></script>
+<script>
+    // Drives webfront.services.window.* from the embedded view (ADR-020); the host checks the report.
+    const call = (name, ...values) => webFront.cppFunction("webfront.services.window." + name)(...values);
+    const events = [];
+    window.webfrontWindowEvents = (source, id, request) => events.push(source + ":" + id + ":" + request);
+    const wait = async (what, predicate) => {
+        for (let i = 0; i < 400; ++i) {
+            if (await predicate()) return;
+            await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        throw new Error("timeout waiting for " + what + " (events: " + events.join(" ") + ")");
+    };
+    const rejects = async (code, promise) => {
+        try { await promise; } catch (error) {
+            if (error.code === code) return;
+            throw new Error("expected " + code + ", got " + error.code + " " + error.message);
+        }
+        throw new Error("expected " + code + ", but the call succeeded");
+    };
+    const item = (depth, id, label, shortcut = "", flags = 0) => [depth, id, label, shortcut, flags];
+    const menu = [item(0, "", "File"), item(1, "save", "Save", "Ctrl+S"), item(1, "", "", "", 8), item(1, "wrap", "Wrap", "", 6)];
+
+    async function exercise() {
+        const features = await call("features");
+        const has = name => features.includes(name);
+
+        const placement = () => call("placement");
+        if (has("size")) {
+            await call("resize", 640, 480);
+            await wait("the size", async () => { const p = await placement(); return p[3] === 640 && p[4] === 480; });
+        }
+        if (has("position")) {
+            await call("move", 60, 80);
+            await wait("the position", async () => { const p = await placement(); return p[0] && p[1] === 60 && p[2] === 80; });
+        } else {
+            await rejects("window.unsupported", call("move", 60, 80));
+        }
+        await call("minimumSize", 200, 150);
+        await rejects("window.invalid", call("resize", 0, -1));
+        if (has("alwaysOnTop")) {
+            await call("alwaysOnTop", true);
+            await call("alwaysOnTop", false);
+        } else {
+            await rejects("window.unsupported", call("alwaysOnTop", true));
+        }
+
+        await rejects("window.invalid", call("setMenu", [item(1, "deep", "Too deep")], 1));
+        await rejects("window.invalid", call("setMenu", [item(0, "a", "A"), item(0, "a", "Twice")], 1));
+        if (has("menu")) {
+            await call("setMenu", menu, 1);
+            await call("activate", "application", "save");
+            await wait("the menu selection", () => events.includes("application:save:1"));
+            await rejects("window.invalid", call("activate", "application", "absent"));
+            await call("setMenu", [], 1);
+        } else {
+            await rejects("window.unsupported", call("setMenu", menu, 1));
+        }
+        if (has("contextMenu")) {
+            await call("contextMenu", [item(0, "copy", "Copy"), item(0, "paste", "Paste")], 20, 30, 7);
+            if (!(await webFront.cppFunction("contextAnswered")()))
+                await call("activate", "context", "paste");
+            await wait("the context menu selection", () => events.includes("context:paste:7"));
+        }
+        if (has("tray")) {
+            try {
+                await call("setTray", "WF", "WebFront test", [item(0, "quit", "Quit")], 1);
+                await call("activate", "tray", "quit");
+                await wait("the tray selection", () => events.includes("tray:quit:1"));
+                await call("removeTray");
+            } catch (error) {
+                if (error.code !== "window.failed") throw error;  // no notification area in this session
+            }
+        } else {
+            await rejects("window.unsupported", call("setTray", "WF", "WebFront test", [], 1));
+        }
+        if (has("globalShortcuts")) {
+            await rejects("window.invalid", call("setGlobalShortcuts", [["a", "Ctrl+Alt+Shift+F9"], ["a", "F8"]], 3));
+            await call("setGlobalShortcuts", [["toggle", "Ctrl+Alt+Shift+F9"]], 3);
+            await call("activate", "global", "toggle");
+            await wait("the global shortcut", () => events.includes("global:toggle:3"));
+            // The key itself, where the host can press it (Windows; X11 with XTest): the system delivers it.
+            if (await webFront.cppFunction("pressGlobalShortcut")())
+                await wait("the global shortcut pressed", () => events.filter(event => event === "global:toggle:3").length === 2);
+            await rejects("window.invalid", call("activate", "global", "absent"));
+            await call("setGlobalShortcuts", [], 3);
+        } else {
+            await rejects("window.unsupported", call("setGlobalShortcuts", [["toggle", "Ctrl+Alt+Shift+F9"]], 3));
+        }
+        return features.join(",");
+    }
+
+    // A connection that is not the view changes nothing: a second copy of the bridge script, run in a scope of its own
+    // without the launch proof (which the first copy holds in its closure), presents none.
+    async function outsider() {
+        const scope = {location, crypto, WebSocket, setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window)};
+        new Function("globalThis", await (await fetch("WebFront.js")).text())(scope);
+        const other = scope.webFront;
+        await other.ready;
+        const from = name => other.cppFunction("webfront.services.window." + name);
+        await rejects("window.notEmbedded", from("resize")(100, 100));
+        await rejects("window.notEmbedded", from("features")());
+    }
+
+    // A context menu really shown (no test injection): activate("context", id) chooses in it while it is open, a
+    // disabled item leaves it open, and nothing is chosen once it has closed.
+    async function context() {
+        await rejects("window.invalid", call("activate", "context", "paste"));
+        const shown = call("contextMenu", [item(0, "cut", "Cut", "", 1), item(0, "copy", "Copy"), item(0, "paste", "Paste")], 20, 30, 9);
+        // The call that shows the menu completes once it closes: until it is open, there is nothing to choose in.
+        for (let attempt = 0; ; ++attempt) {
+            try { await call("activate", "context", "cut"); break; } catch (error) {
+                if (error.code !== "window.invalid" || attempt > 200) throw error;
+                await new Promise(resolve => setTimeout(resolve, 25));
+            }
+        }
+        await call("activate", "context", "paste");
+        await shown;
+        await wait("the context menu selection", () => events.includes("context:paste:9"));
+        if (events.some(event => event.startsWith("context:cut")))
+            throw new Error("a disabled item was chosen: " + events.join(" "));
+        await rejects("window.invalid", call("activate", "context", "paste"));
+        return "context";
+    }
+
+    webFront.ready.then(async () => {
+        let report;
+        try {
+            if (location.search === "?context") {
+                report = "ok:" + await context();
+                await webFront.cppFunction("windowReport")(report);
+                return;
+            }
+            await outsider();
+            report = "ok:" + await exercise();
+        } catch (error) {
+            report = "failed: " + error.message;
+        }
+        await webFront.cppFunction("windowReport")(report);
+    });
+</script>

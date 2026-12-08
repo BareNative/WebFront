@@ -21,7 +21,6 @@
 #include <future>
 #include <memory>
 #include <mutex>
-#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -148,20 +147,13 @@ log::TransportHealth since(const log::TransportHealth& before) {
             .activeTransports = now.activeTransports};
 }
 
-/** @brief Failure accounting compared as one value, printed when it differs. */
+/** @brief Failure accounting compared as one value. */
 struct Failures {
-    uint64_t        delivered                         = 0;
-    uint64_t        writeFailures                     = 0;
-    uint64_t        reportedFailures                  = 0;
-    uint64_t        detachments                       = 0;
-    bool            operator==(const Failures&) const = default;
-    friend ostream& operator<<(ostream& out, const Failures& value) {
-        return out << format("{{delivered {}, write failures {}, reported failures {}, detachments {}}}",
-                             value.delivered,
-                             value.writeFailures,
-                             value.reportedFailures,
-                             value.detachments);
-    }
+    uint64_t delivered                         = 0;
+    uint64_t writeFailures                     = 0;
+    uint64_t reportedFailures                  = 0;
+    uint64_t detachments                       = 0;
+    bool     operator==(const Failures&) const = default;
 };
 
 Failures failures(const log::TransportHealth& health) {
@@ -173,13 +165,10 @@ Failures failures(const log::TransportHealth& health) {
 
 /** @brief The captured context of one delivered record. */
 struct Identity {
-    string          component;
-    string          operationId;
-    string          correlationId;
-    bool            operator==(const Identity&) const = default;
-    friend ostream& operator<<(ostream& out, const Identity& value) {
-        return out << format("{{{}, {}, {}}}", value.component, value.operationId, value.correlationId);
-    }
+    string component;
+    string operationId;
+    string correlationId;
+    bool   operator==(const Identity&) const = default;
 };
 
 vector<Identity> identities(const vector<Delivered>& records) {

@@ -1,14 +1,149 @@
-// @webfront/services is resolved from the exact archive that wf installed from the local registry (#461): the skeleton
-// proves that the package is installed, resolved by the bundler and runs in the page, with no resource added to the core.
-import {services, selfTest} from '@webfront/services';
+// @webfront/services is resolved from the exact archive that wf installed from the local registry (#461): it is installed,
+// resolved by the bundler and runs in the page, with no resource added to the core. The window service is exercised here
+// against a stand-in for the bridge; the engines' lifecycle tests drive its C++ side in real windows.
+import {services, selfTest, windowService} from '@webfront/services';
+
+function fakeBridge(answers = {}) {
+    const calls = [];
+    return {
+        calls,
+        cppFunction: name => async (...values) => {
+            const short = name.replace('webfront.services.window.', '');
+            calls.push([short, ...values]);
+            const answer = answers[short];
+            if (answer instanceof Error) throw answer;
+            return answer;
+        },
+    };
+}
 
 describe('Optional @webfront/services package', () => {
     it('is bundled from the installed archive and runs in the page', () => {
         expect(selfTest()).toBe('@webfront/services');
+        expect(Object.keys(services)).toEqual(['window']);
+        expect(Object.isFrozen(services)).toBeTrue();
     });
 
-    it('starts with no service, frozen', () => {
-        expect(Object.keys(services)).toEqual([]);
-        expect(Object.isFrozen(services)).toBeTrue();
+    it('sends a menu tree as flat entries and gives selections to its handler', async () => {
+        const bridge = fakeBridge(), target = {}, selected = [];
+        const view = windowService({bridge, target});
+        await view.setMenu([{label: 'File', items: [{id: 'save', label: 'Save', shortcut: 'Ctrl+S'}, {separator: true},
+            {id: 'wrap', label: 'Wrap', checked: true, enabled: false}]}], id => selected.push(id));
+        const generation = bridge.calls[0].at(-1);
+        expect(generation).toBeGreaterThan(0);
+        expect(bridge.calls).toEqual([['setMenu', [[0, '', 'File', '', 0], [1, 'save', 'Save', 'Ctrl+S', 0],
+            [1, '', '', '', 8], [1, 'wrap', 'Wrap', '', 7]], generation]]);
+        target.webfrontWindowEvents('application', 'save', generation);
+        expect(selected).toEqual(['save']);
+        expect(() => windowService({bridge, target})).toThrowError(/already in use/);
+        view.dispose();
+        expect('webfrontWindowEvents' in target).toBeFalse();
+    });
+
+    it('resolves a context menu with the choice, or null, and rejects with the service error', async () => {
+        const target = {};
+        const view = windowService({bridge: fakeBridge(), target});
+        const first = view.contextMenu([{id: 'copy', label: 'Copy'}], 1.4, 2);
+        const second = view.contextMenu([{id: 'copy', label: 'Copy'}], 1, 2);
+        target.webfrontWindowEvents('context', '', 2);
+        target.webfrontWindowEvents('context', 'copy', 1);
+        expect(await first).toBe('copy');
+        expect(await second).toBeNull();
+        view.dispose();
+
+        const refused = Object.assign(new Error('refused'), {code: 'window.notEmbedded'});
+        const outsider = windowService({bridge: fakeBridge({contextMenu: refused}), target});
+        await expectAsync(outsider.contextMenu([{id: 'a', label: 'A'}], 0, 0)).toBeRejectedWith(refused);
+        outsider.dispose();
+    });
+
+    it('does not give a later instance the late answer of a disposed one', async () => {
+        const target = {}, bridge = fakeBridge();
+        const first = windowService({bridge, target});
+        first.contextMenu([{id: 'a', label: 'A'}], 0, 0);
+        await Promise.resolve();
+        first.dispose();
+        const second = windowService({bridge, target});
+        const chosen = second.contextMenu([{id: 'b', label: 'B'}], 0, 0);
+        await Promise.resolve();
+        const [older, newer] = bridge.calls.map(call => call.at(-1));
+        expect(newer).not.toBe(older);
+        target.webfrontWindowEvents('context', 'a', older);
+        target.webfrontWindowEvents('context', 'b', newer);
+        expect(await chosen).toBe('b');
+        second.dispose();
+    });
+
+    it('routes a selection to the menu it was made in, whatever calls are unanswered', async () => {
+        const target = {}, selected = [], sent = [];
+        const bridge = {cppFunction: () => (...values) => new Promise((resolve, reject) => sent.push({generation: values.at(-1), resolve, reject}))};
+        const view = windowService({bridge, target});
+        for (const source of ['setMenu', 'setTray']) {
+            const set = name => source === 'setMenu' ? view.setMenu([], () => selected.push(name))
+                : view.setTray({}, () => selected.push(name));
+            const fire = (call, id = 'x') => target.webfrontWindowEvents(source === 'setMenu' ? 'application' : 'tray', id, call.generation);
+            const outcome = async (promise, answer) => {
+                answer();
+                await promise.catch(() => {});
+            };
+
+            // A is installed; B is pending: a selection of A reaches A, one of B (C++ already shows it) reaches B.
+            sent.length = 0;
+            selected.length = 0;
+            let a = set('A');
+            await outcome(a, () => sent[0].resolve());
+            const b = set('B');
+            fire(sent[0]);
+            fire(sent[1]);
+            // B refused: A stays, B's late selection is dropped.
+            await outcome(b, () => sent[1].reject(new Error('refused')));
+            fire(sent[0]);
+            fire(sent[1]);
+            expect(selected).toEqual(['A', 'B', 'A']);
+
+            // C accepted after A: a late selection of A is dropped, C's is delivered.
+            selected.length = 0;
+            sent.length = 0;
+            a = set('A');
+            await outcome(a, () => sent[0].resolve());
+            const c = set('C');
+            await outcome(c, () => sent[1].resolve());
+            fire(sent[0]);
+            fire(sent[1]);
+            expect(selected).toEqual(['C']);
+
+            // An older call answered after a newer one does not bring its menu back.
+            selected.length = 0;
+            sent.length = 0;
+            const d = set('D'), e = set('E');
+            await outcome(e, () => sent[1].resolve());
+            await outcome(d, () => sent[0].resolve());
+            fire(sent[0]);
+            fire(sent[1]);
+            expect(selected).toEqual(['E']);
+        }
+        view.dispose();
+        await expectAsync(view.setMenu([])).toBeRejectedWithError(/disposed/);
+        await expectAsync(view.contextMenu([{id: 'a', label: 'A'}], 0, 0)).toBeRejectedWithError(/disposed/);
+        for (const call of [() => view.features(), () => view.placement(), () => view.move(1, 2), () => view.resize(3, 4),
+                            () => view.maximize(), () => view.fullscreen(), () => view.minimize(), () => view.setAlwaysOnTop(),
+                            () => view.setMinimumSize(1, 2), () => view.activate('application', 'a'), () => view.removeTray(),
+                            () => view.setTray({})])
+            await expectAsync(call()).toBeRejectedWithError(/disposed/);
+    });
+
+    it('does not send a context menu asked for just before it was disposed', async () => {
+        const bridge = fakeBridge();
+        const view = windowService({bridge, target: {}});
+        const chosen = view.contextMenu([{id: 'a', label: 'A'}], 0, 0);
+        view.dispose();
+        expect(await chosen).toBeNull();
+        expect(bridge.calls).toEqual([]);
+    });
+
+    it('describes the placement, without a position where there is none', async () => {
+        const view = windowService({bridge: fakeBridge({placement: [false, 0, 0, 640, 480, false, true, false]}), target: {}});
+        expect(await view.placement()).toEqual({width: 640, height: 480, maximized: false, fullscreen: true, minimized: false});
+        view.dispose();
     });
 });

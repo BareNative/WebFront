@@ -1,6 +1,7 @@
 // Optional developer-window automation. Native code chooses the page and grants operations.
 // This module neither grants permissions nor exports arbitrary callbacks, eval or a shell.
 import {fitResult} from './testing.mjs';
+import {accessibilityTree} from './accessibility-tree.mjs';
 const parseMessage=JSON.parse.bind(JSON), serializeMessage=JSON.stringify.bind(JSON);
 
 /** Cuts text to at most `max` UTF-16 units, keeping its start or (fromEnd) its end, without splitting a surrogate pair:
@@ -102,6 +103,17 @@ export function createPreviewInspector(frame) {
                 else if (result.elements.length) result.elements.pop();
                 else break;
                 result.truncated=true;
+            }
+            return result;
+        },
+        accessibility() {
+            const {doc, pageId} = page();
+            const {nodes, truncated} = accessibilityTree(doc, {clip: clipText});
+            const result = {pageId, ready: true, title: clipText(doc.title, 256), language: clipText(doc.documentElement.lang, 64), nodes, truncated};
+            const encoder = new TextEncoder();
+            while (encoder.encode(serializeMessage(result)).length > 30000 && result.nodes.length) {
+                result.nodes.length = Math.floor(result.nodes.length * 0.9);
+                result.truncated = true;
             }
             return result;
         },
@@ -207,11 +219,13 @@ export function createAutomationRunner({run, exclusive, context, inspector, onSt
                     if (request.operation === 'call') {
                         result = await exclusive(context, async () => ({exitCode:0, output:'', report:null,
                             data:{callback:args.callback, result:await callApplication(context.bridge, args, controller.signal)}}));
-                    } else if (['inspect','click','fill'].includes(request.operation)) {
+                    } else if (['inspect','accessibility','click','fill'].includes(request.operation)) {
                         result = await exclusive(context, async () => ({exitCode:0, output:'', report:null,
-                            data:request.operation === 'inspect' ? inspector.inspect() : inspector.action(request.operation,args)}));
+                            data:request.operation === 'inspect' ? inspector.inspect()
+                                : request.operation === 'accessibility' ? inspector.accessibility()
+                                : inspector.action(request.operation,args)}));
                     } else {
-                        if (!['check','build','test','preview','init','create','install','restore','embed','list','why','info'].includes(request.operation)) throw new Error('Unknown automation operation');
+                        if (!['check','build','test','preview','init','create','install','restore','embed','list','why','info','bindings'].includes(request.operation)) throw new Error('Unknown automation operation');
                         const argv = [request.operation];
                         // The packages as the inspectors' panel shows them: the graph under the manifest's roots, read from the lock.
                         if (request.operation === 'list') argv.push('--tree');

@@ -505,6 +505,221 @@ void closeWithScriptDialog() {
         throw std::runtime_error("The script dialog was not opened");
 }
 
+/// The window's menu, driven as a user does: its shortcut by a real key press (XTest), a context menu dismissed without a
+/// choice, and the always-on-top request a window manager receives.
+void windowMenu() {
+    std::vector<std::string>                selected;
+    std::vector<std::optional<std::string>> contextAnswers;
+    const FakeClick                         pointer;
+    if (!pointer.available())
+        throw std::runtime_error("XTest is unavailable: run the scenario under Xvfb with libXtst");
+    using FakeKey               = int (*)(void*, unsigned, int, unsigned long);
+    using Keycode               = unsigned char (*)(void*, unsigned long);
+    using Select                = int (*)(void*, unsigned long, long);
+    using Pending               = int (*)(void*);
+    using Next                  = int (*)(void*, void*);
+    using Open                  = void* (*)(const char*);
+    using Close                 = int (*)(void*);
+    const auto    key           = reinterpret_cast<FakeKey>(dlsym(pointer.xtest, "XTestFakeKeyEvent"));
+    const auto    keycode       = reinterpret_cast<Keycode>(dlsym(pointer.x11, "XKeysymToKeycode"));
+    const auto    select        = reinterpret_cast<Select>(dlsym(pointer.x11, "XSelectInput"));
+    const auto    pending       = reinterpret_cast<Pending>(dlsym(pointer.x11, "XPending"));
+    const auto    next          = reinterpret_cast<Next>(dlsym(pointer.x11, "XNextEvent"));
+    const auto    closeX        = reinterpret_cast<Close>(dlsym(pointer.x11, "XCloseDisplay"));
+    const auto    openX         = reinterpret_cast<Open>(dlsym(pointer.x11, "XOpenDisplay"));
+    int           tick          = 0;
+    int           waiting       = 0;
+    bool          above         = false;
+    unsigned long aboveAtom     = 0;
+    bool          hidden        = false;
+    bool          minimized     = false;
+    void*         manager       = nullptr;
+    ScenarioFrontend::configure = [](gtk::Session&) { };
+    ScenarioFrontend::finished  = [&](gtk::Session& session) {
+        const char* title = session.a.viewTitle(session.view);
+        if (!title || std::string_view(title) != "ready" || !pointer.mapped(session.window))
+            return false;
+        auto& control = *session.control;
+        // The key press is repeated until the window takes it (a cold start can map it before it accepts input); the
+        // following steps count from there.
+        if (tick < 8 || !selected.empty() || tick > 300)
+            ++tick;
+        else if (++waiting % 5 == 0) {
+            pointer.click(session.window, 200, 150, 1);
+            const auto control_ = keycode(pointer.display, 0xffe3);  // XK_Control_L
+            const auto s        = keycode(pointer.display, 0x73);    // XK_s
+            key(pointer.display, control_, 1, 0);
+            key(pointer.display, s, 1, 0);
+            key(pointer.display, s, 0, 0);
+            key(pointer.display, control_, 0, 0);
+            pointer.flush(pointer.display);
+            if (waiting > 150)
+                return true;  // give up: the checks below report it
+        }
+        if (tick == 1) {
+            const webfront::Menu menu{
+                {.label = "File", .items = {{.id = "save", .label = "Save", .shortcut = "Ctrl+S"}}}
+            };
+            if (!control.setMenu(menu, [&](const std::string& id) {
+                    selected.push_back(id);
+                }))
+                throw std::runtime_error("The menu was refused");
+        } else if (tick == 5) {
+            pointer.click(session.window, 200, 150, 1);  // without a window manager, keys go to the window under the pointer
+        } else if (tick == 20) {
+            if (!control.showContextMenu(
+                    {
+                        {.id = "copy", .label = "Copy"}
+            },
+                    10,
+                    10,
+                    [&](std::optional<std::string> id) {
+                        contextAnswers.push_back(std::move(id));
+                    }))
+                throw std::runtime_error("The context menu was refused");
+        } else if (tick == 25) {
+            if (!static_cast<gtk::GtkWindowControl&>(control).dismissContextMenu())
+                throw std::runtime_error("No context menu is shown");
+        } else if (tick == 28) {
+            // The dismissed popup freed its handlers: only the one item of the menu bar remains.
+            if (gtk::GtkWindowControl::liveChoices() != 1)
+                throw std::runtime_error("Menu handlers are retained: " + std::to_string(gtk::GtkWindowControl::liveChoices()));
+            const webfront::Menu greyed{
+                {.label = "Off", .enabled = false, .items = {{.id = "top", .label = "Top"}}},
+                {.label = "On", .items = {{.label = "Sub", .enabled = false, .items = {{.id = "nested", .label = "Nested"}}}}}
+            };
+            const auto record = [&](const std::string& id) {
+                selected.push_back(id);
+            };
+            if (!control.setMenu(greyed, record))
+                throw std::runtime_error("The menu with disabled submenus was refused");
+            if (static_cast<gtk::GtkWindowControl&>(control).barSensitivity() != std::vector<bool>{false, true})
+                throw std::runtime_error("A disabled submenu of the menu bar can be opened");
+            static_cast<void>(control.activate(webfront::frontend::MenuSource::application, "top"));
+            static_cast<void>(control.activate(webfront::frontend::MenuSource::application, "nested"));
+            if (!control.setMenu({}, {}) || gtk::GtkWindowControl::liveChoices() != 0)
+                throw std::runtime_error("A removed menu keeps its handlers");
+        } else if (tick == 30) {
+            // Watches the requests sent to the root window, as a window manager would receive them. The selection is made
+            // on a connection of its own: XSync, not XFlush, so that the server has it before GTK's connection sends the
+            // request, which is not repeated. SubstructureNotifyMask, which no other client can hold against this one.
+            manager           = openX(nullptr);
+            using Sync        = int (*)(void*, int);
+            const auto sync   = reinterpret_cast<Sync>(dlsym(pointer.x11, "XSync"));
+            using Intern      = unsigned long (*)(void*, const char*, int);
+            const auto intern = reinterpret_cast<Intern>(dlsym(pointer.x11, "XInternAtom"));
+            aboveAtom         = intern(manager, "_NET_WM_STATE_ABOVE", 0);
+            select(manager, pointer.root(manager), 1L << 19);
+            sync(manager, 0);
+            if (!control.setAlwaysOnTop(true))
+                throw std::runtime_error("Always on top was refused under X11");
+        } else if (tick > 30) {
+            while (pending(manager)) {
+                long event[24]{};
+                next(manager, event);
+                // XClientMessageEvent: the type first, the data from the eighth long; data[1] is the state asked for.
+                if (static_cast<int>(event[0] & 0xffffffff) == 33 && static_cast<unsigned long>(event[8]) == aboveAtom)
+                    above = true;
+            }
+            if (above && !hidden) {
+                // The window manager's part of minimizing: it marks the window hidden.
+                using Intern        = unsigned long (*)(void*, const char*, int);
+                using Change        = int (*)(void*, unsigned long, unsigned long, unsigned long, int, int, const unsigned char*, int);
+                const auto intern   = reinterpret_cast<Intern>(dlsym(pointer.x11, "XInternAtom"));
+                const auto change   = reinterpret_cast<Change>(dlsym(pointer.x11, "XChangeProperty"));
+                const long state    = static_cast<long>(intern(manager, "_NET_WM_STATE_HIDDEN", 0));
+                const auto property = intern(manager, "_NET_WM_STATE", 0);
+                change(manager,
+                       pointer.xid(pointer.surface(session.window)),
+                       property,
+                       4 /*XA_ATOM*/,
+                       32,
+                       0 /*replace*/,
+                       reinterpret_cast<const unsigned char*>(&state),
+                       1);
+                pointer.flush(manager);
+                hidden = true;
+            }
+            const auto placed = control.placement();
+            minimized         = hidden && placed && placed->minimized;
+            return minimized || tick > 200;
+        }
+        return false;
+    };
+    ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
+    app.show("file-services.html?choose");
+    if (manager)
+        closeX(manager);
+    if (selected != std::vector<std::string>{"save"})
+        throw std::runtime_error("Ctrl+S did not choose the menu item (" + std::to_string(selected.size()) + " selections)");
+    if (contextAnswers.size() != 1 || contextAnswers.front())
+        throw std::runtime_error("The dismissed context menu must answer once, with nothing");
+    if (!above)
+        throw std::runtime_error("No _NET_WM_STATE request reached the root window");
+    if (!minimized)
+        throw std::runtime_error("The placement of a minimized window does not say that it is");
+}
+
+// A window maximized by the window manager keeps, for the next session, where it was just before.
+void windowNormalPosition() {
+    const FakeClick x;
+    if (!x.available())
+        throw std::runtime_error("XTest is unavailable: run the scenario under Xvfb with libXtst");
+    using Intern     = unsigned long (*)(void*, const char*, int);
+    using Change     = int (*)(void*, unsigned long, unsigned long, unsigned long, int, int, const unsigned char*, int);
+    using MoveWindow = int (*)(void*, unsigned long, int, int);
+    const auto                                         intern = reinterpret_cast<Intern>(dlsym(x.x11, "XInternAtom"));
+    const auto                                         change = reinterpret_cast<Change>(dlsym(x.x11, "XChangeProperty"));
+    const auto                                         move   = reinterpret_cast<MoveWindow>(dlsym(x.x11, "XMoveWindow"));
+    int                                                tick   = 0;
+    std::optional<webfront::frontend::WindowPlacement> kept;
+    std::vector<webfront::frontend::ScreenArea>        monitors;
+    ScenarioFrontend::configure = [](gtk::Session&) { };
+    ScenarioFrontend::finished  = [&](gtk::Session& session) {
+        const char* title = session.a.viewTitle(session.view);
+        if (!title || std::string_view(title) != "ready" || !x.mapped(session.window))
+            return false;
+        auto& control = *session.control;
+        ++tick;
+        if (tick == 1)
+            monitors = control.screens();
+        if (tick == 2) {
+            if (!control.move(90, 110))
+                throw std::runtime_error("The window could not be moved");
+        } else if (tick == 20) {
+            // What a window manager does when its user maximizes: it marks the window, then moves it.
+            const auto window  = x.xid(x.surface(session.window));
+            const long state[] = {static_cast<long>(intern(x.display, "_NET_WM_STATE_MAXIMIZED_VERT", 0)),
+                                  static_cast<long>(intern(x.display, "_NET_WM_STATE_MAXIMIZED_HORZ", 0))};
+            change(x.display, window, intern(x.display, "_NET_WM_STATE", 0), 4 /*XA_ATOM*/, 32, 0, reinterpret_cast<const unsigned char*>(state), 2);
+            move(x.display, window, 0, 0);
+            x.flush(x.display);
+        } else if (tick > 20) {
+            const auto now = control.placement();
+            if (now && now->maximized && now->x == 0) {
+                if (const auto restorable = control.restorablePlacement())
+                    kept = *restorable;
+                return true;
+            }
+            return tick > 200;
+        }
+        return false;
+    };
+    ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
+    app.show("file-services.html?choose");
+    // The monitors GDK lists, not the root window: a window in the first one is reachable, one far beyond all of them is not.
+    if (monitors.empty() || monitors.front().width <= 0 || monitors.front().height <= 0)
+        throw std::runtime_error("No monitor was reported for the X display");
+    const auto first = monitors.front();
+    if (!webfront::frontend::reachable({.x = first.x + 10, .y = first.y + 10, .width = 200, .height = 100}, monitors)
+        || webfront::frontend::reachable({.x = first.x + 100000, .y = first.y, .width = 200, .height = 100}, monitors))
+        throw std::runtime_error("The reachability of a position does not follow the monitors");
+    if (!kept)
+        throw std::runtime_error("The window did not report that it was maximized");
+    if (!kept->maximized || kept->x != 90 || kept->y != 110)
+        throw std::runtime_error("The position from before maximizing was lost: " + webfront::frontend::encodePlacement(*kept));
+}
+
 void windowTitle() {
     gtk::initialize();
     const auto titleOf = [](webfront::WindowOptions window) {
@@ -520,6 +735,14 @@ void windowTitle() {
         throw std::runtime_error("The default window title must be the executable's name");
     if (defaultTitle != "webkitgtk_lifecycle")
         throw std::runtime_error("Unexpected default window title: " + defaultTitle);
+
+    // Decoration and minimum size are properties GTK reports back; the state of an unshown window is not.
+    gtk::Session session(webfront::detail::BoundContentPolicy{}, {.frameless = true, .minimumWidth = 640, .minimumHeight = -3});
+    session.create();
+    int width = 0, height = 0;
+    session.a.widgetGetSizeRequest(session.window, &width, &height);
+    if (session.a.windowGetDecorated(session.window) != 0 || width != 640 || height != -1)
+        throw std::runtime_error("The frameless and minimum size options were not applied");
 }
 
 /// The environment of a process of ours, or empty when it cannot be read.
@@ -611,10 +834,51 @@ void mediaOptOutIsScoped() {
         throw std::runtime_error(failure);
 }
 
-/// The window becomes opaque at the page's first frame; a page that never reports one is shown by the delay.
+/// `hardwareBuffers` reaches WebKit while it launches its processes, is withdrawn afterwards, and never replaces a value the
+/// user gave.
+void hardwareBuffersAreScoped() {
+    constexpr auto variable = "WEBKIT_FORCE_DMABUF_RENDERER";
+    setenv(variable, "0", 1);
+    {
+        gtk::Session session(webfront::detail::BoundContentPolicy{}, {.hardwareBuffers = true});
+        const auto   environment = session.launchEnvironment();
+        if (std::string_view(std::getenv(variable)) != "0")
+            throw std::runtime_error("The user's own value was replaced");
+    }
+    unsetenv(variable);
+    bool shown = false, exposedAtStart = false, withdrawn = false, received = false;
+    ScenarioFrontend::configure = [&](gtk::Session& session) {
+        const auto during                = std::getenv(variable);
+        exposedAtStart                   = during && std::string_view(during) == "1";
+        session.presentation.windowShown = [&] {
+            shown = true;
+        };
+    };
+    ScenarioFrontend::finished = [&](gtk::Session& session) {
+        if (!shown || session.launchScope)
+            return false;
+        withdrawn      = !std::getenv(variable);
+        const auto web = childNamed("WebKitWebProces");
+        received       = web != 0 && environmentOf(web).find(std::string(variable) + "=1") != std::string::npos;
+        return true;
+    };
+    ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path(), .window = {.hardwareBuffers = true}});
+    app.show("first-frame.html");
+    if (!exposedAtStart)
+        throw std::runtime_error("GPU buffers were not asked for while WebKit's processes were launched");
+    if (!withdrawn)
+        throw std::runtime_error("The application's environment was not restored once the page was loading");
+    if (!received)
+        throw std::runtime_error("WebKit's web process did not receive the request for GPU buffers");
+}
+
+/// The window becomes opaque at the page's first frame; a page that never reports one is shown by the delay. The first
+/// case lengthens the delay so that a loaded runner cannot let it win against the frame.
 void firstFramePresentation(bool noFrame) {
     bool shown = false, byFrame = false;
     ScenarioFrontend::configure = [&](gtk::Session& session) {
+        if (!noFrame)
+            session.presentation.delayMs = 30'000;
         session.presentation.windowShown = [&] {
             shown   = true;
             byFrame = session.presentation.byFrame;
@@ -665,31 +929,34 @@ void profilePermissions() {
 void run(std::string_view mode) {
     const std::map<std::string_view, void (*)()> cases{
         {         "sandbox-recheck",sandboxRecheck                                    },
-        {     "sandbox-environment",    sandboxEnvironment},
-        {              "no-display",             noDisplay},
-        {           "worker-thread",          workerThread},
-        {           "repeated-show",          repeatedShow},
-        {              "http-error",             httpError},
-        {            "native-close",           nativeClose},
-        {         "pre-run-failure",         preRunFailure},
-        {            "poll-failure",           pollFailure},
-        {     "profile-permissions",    profilePermissions},
-        {            "window-title",           windowTitle},
-        {                "download",              download},
-        {       "download-user-dir", downloadUserDirectory},
-        {       "close-with-dialog",       closeWithDialog},
-        {             "choose-file",             chooseOne},
-        {           "cancel-choose",          chooseCancel},
-        {          "script-dialogs",         scriptDialogs},
-        {"close-with-script-dialog", closeWithScriptDialog},
-        {            "media-scoped",   mediaOptOutIsScoped},
+        {     "sandbox-environment",       sandboxEnvironment},
+        {              "no-display",                noDisplay},
+        {           "worker-thread",             workerThread},
+        {           "repeated-show",             repeatedShow},
+        {              "http-error",                httpError},
+        {            "native-close",              nativeClose},
+        {         "pre-run-failure",            preRunFailure},
+        {            "poll-failure",              pollFailure},
+        {     "profile-permissions",       profilePermissions},
+        {            "window-title",              windowTitle},
+        {             "window-menu",               windowMenu},
+        {  "window-normal-position",     windowNormalPosition},
+        {                "download",                 download},
+        {       "download-user-dir",    downloadUserDirectory},
+        {       "close-with-dialog",          closeWithDialog},
+        {             "choose-file",                chooseOne},
+        {           "cancel-choose",             chooseCancel},
+        {          "script-dialogs",            scriptDialogs},
+        {"close-with-script-dialog",    closeWithScriptDialog},
+        {            "media-scoped",      mediaOptOutIsScoped},
+        {        "hardware-buffers", hardwareBuffersAreScoped},
         {             "first-frame",
          [] {
          firstFramePresentation(false);
-         }                                                },
-        {         "present-timeout",             [] {
-             firstFramePresentation(true);
-             }        }
+         }                                                   },
+        {         "present-timeout",                [] {
+                firstFramePresentation(true);
+                }        }
     };
     const auto selected = cases.find(mode);
     if (selected == cases.end())

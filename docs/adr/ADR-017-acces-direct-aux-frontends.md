@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2026-10-25 | Proposée | Ambroise Leclerc | Décision initiale (#363) : transport direct facultatif par adaptateur, format de l'ADR-003 inchangé, HTML normatif ; mesures WebKitGTK, WebView2 (tampon partagé) et WKWebView, contraintes des API publiques Cocoa, évaluation du défaut par plateforme et correction de deux coûts du chemin chaud du bridge. | À renseigner après intégration. |
 | 1.1 | 2026-10-25 | Proposée | Ambroise Leclerc | Distingue disponibilité du chemin HTML et défaut par plateforme, précise les règles réseau mobiles par version et renouvelle les mesures Linux avec la passe CI Release dédiée. | À renseigner après intégration. |
+| 1.2 | 2026-12-08 | Proposée | Ambroise Leclerc | Capacité facultative d'images partagées sous WebKitGTK (#827) : mémoire anonyme scellée écrite par l'hôte, lue par une extension du processus web ; le bridge reste le porteur des messages et le repli. | À renseigner après intégration. |
 
 ## État et chronologie
 
@@ -280,6 +281,31 @@ Un adaptateur peut offrir deux capacités, indépendantes et facultatives :
    moteur. Le transport n'est qu'un porteur d'octets : `Messages.hpp` et le codec de `WebFront.js` restent les seuls
    codecs. Les octets passent en `ArrayBuffer` ou tableau typé quand le moteur le permet, sinon en base64, choix
    mesuré par adaptateur. Aucun format JSON ni objet natif propre au moteur n'est introduit.
+
+### Images partagées de l'hôte (WebKitGTK, #827)
+
+Une troisième capacité facultative ne transporte aucun message : elle met à disposition de la page des octets que
+l'application choisit d'écrire en mémoire partagée (`WindowOptions::sharedImages`, `frontend/SharedImages.hpp`). Elle est
+retenue pour les grosses images : sur Jetson Orin Nano, à 2,7 Mo par image et tampons matériels des deux côtés, le temps
+de bridge passe de 34,5 à 3,4 ms et la cadence de 11 à 17 images par seconde (#827). La part du chemin WebSocket qui coûte
+ce temps n'a pas été isolée.
+
+- **Le bridge reste le chemin normatif.** L'annonce d'une image (son numéro) est un appel ordinaire de l'ADR-003, qui ne
+  change pas. Une page sans l'objet reçoit les octets par le bridge : c'est à l'application de prévoir ce repli.
+- **Mémoire.** Un `memfd` sans nom, scellé : taille fixe, et aucune écriture hors de la projection de l'hôte. Un noyau antérieur à 5.1 ne sait pas l'interdire : la capacité n'y
+  est pas offerte.
+  Il disparaît avec les processus qui le tiennent. Trois emplacements, chacun marqué du numéro de son image : un lecteur
+  rejette une copie dont la marque a changé.
+- **Transmission.** Le descripteur est donné par un message de WebKit à une extension du processus web, ce qui ne demande
+  aucun objet visible dans `/dev/shm` et reste compatible avec le bac à sable.
+- **Origine.** L'extension ne définit `webfrontSharedImages` que dans le document principal dont l'origine effective est
+  celle de l'application (une page rendue opaque par une politique `sandbox` n'y a pas accès), et l'adaptateur ne répond qu'à une vue qui l'affiche. Seule la première fenêtre y a accès. Comme
+  l'ADR-008, cette restriction n'est pas un bac à sable.
+- **Coût.** Une copie reste faite dans le processus web : un `ArrayBuffer` sur la projection le termine (WebKitGTK 2.52).
+  L'extension est un module natif à construire (`webfront_add_shared_images()`) et à distribuer avec l'application.
+- **Bac à sable.** Le job CI `webkitgtk-sandbox` exécute `WebKitGTKSharedImages-sandboxed` sur Ubuntu 26.04, les espaces
+  de noms utilisateur autorisés : le processus web confiné reçoit la mémoire et lit une image. Le test s'ignore là où le
+  système refuse le bac à sable, comme sur la machine de développement.
 
 ### Une interface de transport sous `WebLink` et dans `WebFront.js`
 

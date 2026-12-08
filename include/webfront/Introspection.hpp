@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include "details/TypescriptNames.hpp"
 #include "Watches.hpp"
 #include "weblink/Messages.hpp"
 
@@ -19,10 +20,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <shared_mutex>
 #include <source_location>
 #include <stdexcept>
@@ -30,17 +33,12 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <typeindex>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
 namespace webfront::inspect {
-
-/// False in a distribution build (WEBFRONT_DISTRIBUTION): nothing is recorded there, and no call is counted.
-#if defined(WEBFRONT_DISTRIBUTION) && WEBFRONT_DISTRIBUTION
-inline constexpr bool introspection = false;
-#else
-inline constexpr bool introspection = true;
-#endif
 
 /// A signature is written in at most this many bytes; a longer one ends with "…".
 inline constexpr std::size_t maxSignatureBytes = 512;
@@ -50,99 +48,9 @@ inline constexpr std::size_t maxJsFunctionNames = 1024;
 /// A duration is measured while an inspector read the functions less than this long ago.
 inline constexpr std::chrono::seconds timingWindow{5};
 
-// --- TypeScript names ------------------------------------------------------------------------------------------
-
-namespace detail {
-template <typename T>
-struct typescript_tuple : std::false_type { };
-
-template <typename T>
-[[nodiscard]] std::string typescriptName();
-
-template <typename... T>
-struct typescript_tuple<std::tuple<T...>> : std::true_type {
-    static std::string write() {
-        std::string text = "[";
-        static_cast<void>(((text += (text.size() > 1 ? ", " : "") + typescriptName<T>()), ...));
-        return text + "]";
-    }
-};
-template <typename A, typename B>
-struct typescript_tuple<std::pair<A, B>> : typescript_tuple<std::tuple<A, B>> { };
-
-template <typename Element>
-[[nodiscard]] constexpr std::string_view typedArrayName() noexcept {
-    using E = std::remove_cv_t<Element>;
-    if constexpr (std::is_same_v<E, std::uint8_t>)
-        return "Uint8Array";
-    else if constexpr (std::is_same_v<E, std::int8_t>)
-        return "Int8Array";
-    else if constexpr (std::is_same_v<E, std::uint16_t>)
-        return "Uint16Array";
-    else if constexpr (std::is_same_v<E, std::int16_t>)
-        return "Int16Array";
-    else if constexpr (std::is_same_v<E, std::uint32_t>)
-        return "Uint32Array";
-    else if constexpr (std::is_same_v<E, std::int32_t>)
-        return "Int32Array";
-    else if constexpr (std::is_same_v<E, std::uint64_t>)
-        return "BigUint64Array";
-    else if constexpr (std::is_same_v<E, std::int64_t>)
-        return "BigInt64Array";
-    else if constexpr (std::is_same_v<E, float>)
-        return "Float32Array";
-    else
-        return "Float64Array";
-}
-
-template <typename T>
-[[nodiscard]] std::string typescriptName() {
-    using U = std::remove_cvref_t<T>;
-    if constexpr (std::is_void_v<U>)
-        return "void";
-    else if constexpr (std::is_same_v<U, bool>)
-        return "boolean";
-    else if constexpr (std::is_arithmetic_v<U>)
-        return "number";
-    else if constexpr (std::is_convertible_v<U, std::string_view>)
-        return "string";
-    else if constexpr (msg::is_bitset_v<U>)
-        return "Uint8Array";
-    else if constexpr (msg::is_numeric_array_v<U>)
-        return std::string{typedArrayName<msg::numeric_array_element_t<U>>()};
-    else if constexpr (typescript_tuple<U>::value)
-        return typescript_tuple<U>::write();
-    else if constexpr (msg::is_vector_v<U>)
-        return typescriptName<typename U::value_type>() + "[]";
-    else
-        return "unknown";
-}
-}  // namespace detail
-
-/**
- * The TypeScript type that JavaScript gives or receives for the C++ type T on the bridge: `boolean`, `number`, `string`,
- * the typed array of a vector, array or span of numbers (`Uint8Array` for a `std::bitset`, packed), `[A, B]` for a tuple
- * or a pair, `T[]` for a list, `void`, and `unknown` for a type the bridge does not carry.
- */
-template <typename T>
-[[nodiscard]] std::string typescriptType() {
-    return detail::typescriptName<T>();
-}
-
-/// The signature of a function as a page declares it: `(a: number, b: string) => Promise<string>`. A call from JavaScript
-/// always returns a Promise, also for a function that returns nothing.
-[[nodiscard]] inline std::string typescriptSignature(const std::vector<std::string>& parameters, std::string_view result) {
-    std::string text = "(";
-    for (std::size_t i = 0; i < parameters.size(); ++i) {
-        if (i != 0)
-            text += ", ";
-        // a, b, ... z, then a1, b1, ...: a name the declaration needs and the C++ signature does not give
-        text += static_cast<char>('a' + i % 26);
-        if (i >= 26)
-            text += std::to_string(i / 26);
-        text += ": " + parameters[i];
-    }
-    return boundedText(text + ") => Promise<" + std::string(result) + ">", maxSignatureBytes);
+/// typescriptWholeSignature(), cut to what the inspectors show.
+[[nodiscard]] inline std::string typescriptSignature(const std::vector<std::string>& parameters, std::string_view result, bool streamed = false) {
+    return boundedText(typescriptWholeSignature(parameters, result, streamed), maxSignatureBytes);
 }
 
 // --- Numbers of a page -----------------------------------------------------------------------------------------
@@ -217,7 +125,11 @@ struct FunctionRecord {
     std::string                 scope;                // the path of the space that owns it, empty for the application's
     bool                        takesCaller = false;  // its first parameter is the calling UI
     bool                        deferred    = false;  // it returns a sender (a ResultTask): the answer comes when it completes
+    std::string                 access;               // the label of its access requirement, empty without one
     std::shared_ptr<TimingGate> gate;
+    // For the declarations written for the page (wf bindings): set before the record is published, read only afterwards.
+    std::string                       wholeSignature;
+    std::vector<StructureDeclaration> structures;
 
     std::atomic<std::uint64_t> calls{0};
     std::atomic<std::uint64_t> failures{0};
@@ -351,6 +263,7 @@ struct FunctionInfo {
     std::uint64_t            timedCalls = 0;
     std::chrono::nanoseconds totalDuration{0};
     std::chrono::nanoseconds maxDuration{0};
+    std::string              access;  ///< The label of its access requirement (webfront::access), empty without one.
 };
 
 /// The bits of a function's flags, in a row of webfront.inspector.functions.
@@ -358,6 +271,7 @@ namespace function_flag {
 inline constexpr unsigned takesCaller = 1;  // receives the calling UI: it can check ui.isLocalClient() (ADR-027, section 2)
 inline constexpr unsigned deferred    = 2;  // answers when the sender it returned completes
 inline constexpr unsigned timed       = 4;  // at least one of its calls was timed: the durations mean something
+inline constexpr unsigned guarded     = 8;  // declares an access requirement, which WebFront checks
 }  // namespace function_flag
 
 /// A function as webfront.inspector.functions describes it: (identifier, name, signature, "file:line", space, flags,
@@ -365,6 +279,47 @@ inline constexpr unsigned timed       = 4;  // at least one of its calls was tim
 using FunctionRow = std::tuple<double, std::string, std::string, std::string, std::string, double, double, double, std::string, double, double>;
 /// A page of functions: (rows, next). `next` is the cursor of the following page, 0 at the end.
 using FunctionPage = std::tuple<std::vector<FunctionRow>, double>;
+
+namespace detail {
+/// The JavaScript functions expected of the page, nested at the dots of their names: a member is a function, a namespace,
+/// or both.
+struct JsNamespace {
+    std::string                        signature;
+    std::map<std::string, JsNamespace> members;
+
+    void insert(std::string_view name, const std::string& function) {
+        const auto dot   = name.find('.');
+        auto&      child = members[std::string(name.substr(0, dot))];
+        if (dot == std::string_view::npos)
+            child.signature = function;
+        else
+            child.insert(name.substr(dot + 1), function);
+    }
+
+    void write(std::string& text, const std::string& indent) const {
+        for (const auto& [name, member] : members) {
+            text += indent + detail::quoted(name) + ": ";
+            if (member.members.empty()) {
+                text += member.signature + ";\n";
+                continue;
+            }
+            if (!member.signature.empty())
+                text += "(" + member.signature + ") & ";
+            text += "{\n";
+            member.write(text, indent + "    ");
+            text += indent + "};\n";
+        }
+    }
+};
+}  // namespace detail
+
+/// The signature of a function expected of the page: the page receives the C++ arguments and answers the result, or a
+/// Promise of it; the answer to an untyped call is not read.
+[[nodiscard]] inline std::string typescriptExpectedSignature(const std::vector<std::string>& parameters, std::string_view result) {
+    const auto whole = typescriptWholeSignature(parameters, {});
+    const auto head  = whole.substr(0, whole.rfind(" => ") + 4);
+    return head + (result == "void" ? std::string{"unknown"} : "WebFrontResult<" + std::string(result) + ">");
+}
 
 /**
  * @brief The C++ functions of an application, as cppFunction registered them. A record lives as long as its handler: the
@@ -431,6 +386,173 @@ public:
         return functions;
     }
 
+    /**
+     * Declares a JavaScript function that C++ expects of the page: its dotted name and its signature, `(a: number) =>
+     * WebFrontResult<string>`, as bindings() writes it in `interface JsFunctions`. Declaring again with the same signature
+     * does nothing; another signature, or a name the bridge cannot resolve (an empty component, `webfront.*`,
+     * `wfBind.*`) throws std::invalid_argument. A declaration lasts as long as the registry.
+     */
+    void expect(std::string_view name, std::string signature, std::vector<StructureDeclaration> carried = {}) {
+        if (name.empty() || name.starts_with('.') || name.ends_with('.') || name.find("..") != std::string_view::npos || name.starts_with("webfront.")
+            || name.starts_with("wfBind."))
+            throw std::invalid_argument("Not the name of a JavaScript function of the application: '" + std::string(name) + "'");
+        std::scoped_lock lock{table->mutex};
+        const auto [entry, added] = table->expected.try_emplace(std::string(name), Expected{signature, std::move(carried)});
+        if (!added && entry->second.signature != signature)
+            throw std::invalid_argument("The JavaScript function '" + std::string(name) + "' is already expected with another signature");
+    }
+
+    /**
+     * The TypeScript declarations of the functions registered now, for the page's own project (`wf bindings`): the
+     * structures they carry, `interface CppFunctions`, `interface SpaceFunctions` and the type of `webFront`. The text
+     * depends only on what is registered: names are sorted, and nothing of the run (date, order, place) is written.
+     * The JavaScript functions declared with expect() follow in `interface JsFunctions`, nested at the dots of their names.
+     * The functions of WebFront (`webfront.*`) are left out. Throws std::logic_error for two structures of one name.
+     */
+    [[nodiscard]] std::string bindings() const {
+        // The functions of the application, and those of each family of spaces under the prefix its spaces share.
+        std::map<std::string, std::set<std::string>>                        functions;
+        std::map<std::string, std::map<std::string, std::set<std::string>>> spaces;
+        std::map<std::string, std::set<std::string>>                        requirements;  // by "family\nname"
+        std::vector<StructureDeclaration>                                   structures;
+        for (const auto& record : alive(0)) {
+            if (record->name.starts_with("webfront."))
+                continue;
+            if (!record->access.empty())
+                requirements[(record->scope.empty() ? std::string{} : familyOf(record->scope)) + "\n" + record->name].insert(record->access);
+            (record->scope.empty() ? functions : spaces[familyOf(record->scope)])[record->name].insert(record->wholeSignature);
+            for (const auto& structure : record->structures)
+                if (std::ranges::none_of(structures, [&](const auto& known) {
+                        return known.type == structure.type;
+                    }))
+                    structures.push_back(structure);
+        }
+        std::map<std::string, Expected, std::less<>> expected;
+        {
+            std::scoped_lock lock{table->mutex};
+            expected = table->expected;
+        }
+        for (const auto& [name, function] : expected)
+            for (const auto& structure : function.structures)
+                if (std::ranges::none_of(structures, [&](const auto& known) {
+                        return known.type == structure.type;
+                    }))
+                    structures.push_back(structure);
+        detail::requireDistinctNames(structures);
+        for (const auto& structure : structures)
+            if (structure.name.starts_with("WebFront") || structure.name == "CppFunctions" || structure.name == "SpaceFunctions"
+                || structure.name == "SpacePageFunctions" || structure.name == "JsFunctions")
+                throw std::logic_error("A described structure cannot be named " + structure.name + ": wf bindings declares that name itself");
+        std::ranges::sort(structures, {}, &StructureDeclaration::name);
+
+        std::string text = "// Written by `wf bindings` from the C++ functions the application registers. Do not edit.\n";
+        for (const auto& structure : structures)
+            text += "\n" + structure.text;
+        const auto writeEntries = [&text, &requirements](const auto& entries, std::string_view indent, const std::string& family) {
+            for (const auto& [function, signatures] : entries) {
+                if (const auto required = requirements.find(family + "\n" + function); required != requirements.end())
+                    for (const auto& label : required->second)
+                        text.append(indent).append("/** requires ").append(label).append(" */\n");
+                // Spaces may register one name with several signatures: an intersection of functions is callable as each.
+                std::string type;
+                for (const auto& signature : signatures)
+                    type += (type.empty() ? "" : " & ") + ("WebFrontCall<" + signature + ">");
+                text += std::string(indent) + detail::quoted(function) + ": " + type + ";\n";
+            }
+        };
+        text += "\ninterface CppFunctions {\n";
+        writeEntries(functions, "    ", {});
+        text += "}\n";
+        if (!spaces.empty()) {
+            text += "\ninterface SpaceFunctions {\n";
+            for (const auto& [family, entries] : spaces) {
+                text += "    " + detail::quoted(family) + ": {\n";
+                writeEntries(entries, "        ", family);
+                text += "    };\n";
+            }
+            text += "}\n";
+        }
+        if (!expected.empty()) {
+            // The page resolves "chart.draw" as window.chart.draw: the table nests at the dots, so that
+            // `Object.assign(window, {...} satisfies JsFunctions)` checks what it installs.
+            detail::JsNamespace root;
+            for (const auto& [name, function] : expected)
+                root.insert(name, function.signature);
+            text += "\ninterface JsFunctions {\n";
+            root.write(text, "    ");
+            text += "}\n";
+        }
+        // What webFront.list() returns is not an array: an argument that is a list takes it, a plain short array, a Set,
+        // or a Map for entries. Each helper is named only when a signature needs it, so that a project need not know the
+        // library types of what it does not use. A std::bitset takes its packed Uint8Array and nothing else.
+        const bool lists   = text.find("[]") != std::string::npos;
+        const bool numbers = text.find("Array") != std::string::npos;
+        const bool bitsets = text.find("WebFrontBitset") != std::string::npos;
+        text              += "\ndeclare const webFrontList: unique symbol;\n"
+                             "\ninterface WebFrontList<T> {\n"
+                             "    readonly [webFrontList]: T;\n"
+                             "}\n";
+        if (bitsets)
+            text += "\ndeclare const webFrontBitset: unique symbol;\n"
+                    "\ninterface WebFrontBitset extends Uint8Array {\n"
+                    "    readonly [webFrontBitset]?: true;\n"
+                    "}\n";
+        if (lists)
+            text += "\ntype WebFrontEntries<E> = E extends readonly [infer K, infer V] ? ReadonlyMap<WebFrontInput<K>, WebFrontInput<V>> : never;\n";
+        // The bridge encodes no lone bigint: the numbers of a list or of a plain array are numbers, for 64 bits too.
+        text += "\ntype WebFrontInput<T> = T extends ArrayBufferView\n    ? ";
+        if (bitsets)
+            text += "typeof webFrontBitset extends keyof T ? Uint8Array : ";
+        text += "T | WebFrontList<number> | readonly number[]";
+        if (numbers || lists)
+            text += " | ReadonlySet<number>";
+        text += "\n"
+                "    : T extends readonly unknown[]\n"
+                "        ? { [K in keyof T]: WebFrontInput<T[K]> }\n"
+                "            | (number extends T[\"length\"]\n"
+                "                ? WebFrontList<WebFrontInput<T[number]>>";
+        if (lists)
+            text += " | ReadonlySet<WebFrontInput<T[number]>> | WebFrontEntries<T[number]>";
+        text += "\n"
+                "                : never)\n"
+                "        : T;\n"
+                "\ntype WebFrontCall<F> = F extends (...args: infer A) => infer R ? (...args: { [K in keyof A]: WebFrontInput<A[K]> }) => R : never;\n";
+        // A page of a space sees its functions before the application's: it states so by the type it gives webFront.
+        if (!spaces.empty())
+            text += "\ntype SpacePageFunctions<S extends keyof SpaceFunctions> = SpaceFunctions[S] & Omit<CppFunctions, keyof SpaceFunctions[S]>;\n";
+        // What a function of the page may answer: its value, or a Promise of it.
+        if (text.contains("=> WebFrontResult<"))
+            text += "\ntype WebFrontResult<T> = WebFrontInput<T> | Promise<WebFrontInput<T>>;\n";
+        const bool streams = text.contains("=> AsyncIterable<");
+        if (streams)
+            text += "\ntype WebFrontStreams<F> = { [K in keyof F]: F[K] extends (...args: never[]) => AsyncIterable<unknown> ? K : never }[keyof F];\n"
+                    "type WebFrontAnswers<F> = { [K in keyof F]: F[K] extends (...args: never[]) => Promise<unknown> ? K : never }[keyof F];\n";
+        text                           += "\ninterface WebFrontBridge" + std::string(spaces.empty() ? "" : "<Functions = CppFunctions>") + " {\n";
+        const std::string functionTable = spaces.empty() ? "CppFunctions" : "Functions";
+        text                           += "    readonly ready: Promise<void>;\n"
+                                          "    readonly bound: Promise<void>;\n"
+                                          "    cppFunction<K extends "
+                                          + (streams ? "WebFrontAnswers<" + functionTable + ">" : "keyof " + functionTable)
+                                          + ">(name: K, options?: { signal?: AbortSignal; timeout?: number }): " + functionTable + "[K];\n"
+                                          + (streams ? "    cppStream<K extends WebFrontStreams<" + functionTable
+                                                           + ">>(name: K, options?: { signal?: AbortSignal; latest?: boolean }): " + functionTable + "[K];\n"
+                                                     : std::string{})
+                                          + "    defaultTimeout: number;\n"
+                                            "    list<T>(items: readonly T[]): WebFrontList<T>;\n"
+                                            "}\n"
+                                            "\ndeclare const webFront: WebFrontBridge;\n";
+        return text;
+    }
+
+    /// The prefix of the family of the space at `scope` ("/room/a/" gives "/room/"): what the spaces of a family share,
+    /// whichever of them exist when the declarations are written.
+    [[nodiscard]] static std::string familyOf(std::string_view scope) {
+        if (scope.ends_with('/'))
+            scope.remove_suffix(1);
+        const auto slash = scope.rfind('/');
+        return std::string{scope.substr(0, slash == std::string_view::npos ? 0 : slash + 1)};
+    }
+
     /// The function registered under that name (and in that space), if it still is.
     [[nodiscard]] std::optional<FunctionInfo> find(std::string_view name, std::string_view scope = {}) const {
         for (const auto& record : alive(0))
@@ -488,7 +610,7 @@ public:
             return std::chrono::duration<double, std::milli>(duration).count();
         };
         const unsigned flags = (info.takesCaller ? function_flag::takesCaller : 0u) | (info.deferred ? function_flag::deferred : 0u)
-                               | (info.timedCalls != 0 ? function_flag::timed : 0u);
+                               | (info.access.empty() ? 0u : function_flag::guarded) | (info.timedCalls != 0 ? function_flag::timed : 0u);
         const double   mean  = info.timedCalls != 0 ? milliseconds(info.totalDuration) / static_cast<double>(info.timedCalls) : 0.0;
         return {static_cast<double>(info.id),
                 info.label,
@@ -529,6 +651,7 @@ private:
         info.location        = record.location;
         info.scope           = record.scope;
         info.takesCaller     = record.takesCaller;
+        info.access          = record.access;
         info.deferred        = record.deferred;
         info.calls           = record.calls.load(std::memory_order_relaxed);
         info.failures        = record.failures.load(std::memory_order_relaxed);
@@ -547,11 +670,18 @@ private:
                + detail::encodedText(std::get<4>(shown).size()) + detail::encodedText(std::get<8>(shown).size());
     }
 
+    /// A JavaScript function declared with expect().
+    struct Expected {
+        std::string                       signature;
+        std::vector<StructureDeclaration> structures;
+    };
+
     /// Shared with the records, which remove their own entry and may outlive the registry.
     struct Table {
         std::mutex                                             mutex;
         std::map<std::uint64_t, std::weak_ptr<FunctionRecord>> entries;
         std::uint64_t                                          nextId = 1;
+        std::map<std::string, Expected, std::less<>>           expected;
     };
     std::shared_ptr<TimingGate> gate  = std::make_shared<TimingGate>();
     std::shared_ptr<Table>      table = std::make_shared<Table>();

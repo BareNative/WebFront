@@ -66,7 +66,7 @@ export function compilerSession(bridge, signal, createWorker = () => new Worker(
                 response = {error: error.message};
             }
             if (!closed && pending) worker.postMessage({type: 'read-result', id: data.id, ...response});
-        } else if (data.type === 'result') finish(null, data.files);
+        } else if (data.type === 'result') finish(null, Object.assign(data.files, {hot: data.hot, hotReason: data.reason}));
         else if (data.type === 'error') finish(Object.assign(new Error(data.error), {diagnostics: data.diagnostics}));
     };
     if (signal?.aborted) abort();
@@ -103,6 +103,7 @@ export function previewDiagnostics(frame, text) {
     const overlay = document.createElement('pre');
     overlay.id = 'webfront-build-diagnostics';
     overlay.setAttribute('role', 'alert');
+    overlay.tabIndex = 0;  // long diagnostics scroll
     overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;margin:0;padding:24px;overflow:auto;white-space:pre-wrap;background:#211821ed;color:#ffd8d8;font:14px/1.5 monospace';
     overlay.textContent = text;
     document.body.append(overlay);
@@ -119,6 +120,75 @@ export const previewHook = "<script>try{frameElement?.dispatchEvent(new CustomEv
 export const previewPage = files => applicationPage(files, previewHook);
 
 let revision = 0;
+const sameBytes = (a, b) => a !== undefined && b !== undefined && a.length === b.length && a.every((byte, index) => byte === b[index]);
+
+/**
+ * The modules to replace for a hot preview to show `after` instead of `before`, or null when it cannot: either build is
+ * not hot, the packages or the entry changed, a file other than the modules and the stylesheet changed, or no module did.
+ */
+export function planUpdate(before, after) {
+    if (!before?.hot || !after.hot || before.hot.base !== after.hot.base) return null;
+    const others = files => [...files.keys()].filter(path => path !== 'app.js' && path !== 'app.css').sort();
+    if (others(before).join() !== others(after).join() || others(after).some(path => !sameBytes(before.get(path), after.get(path)))) return null;
+    if (before.has('app.css') !== after.has('app.css')) return null;
+    const changed = Object.keys(after.hot.modules).filter(id => before.hot.modules[id] !== after.hot.modules[id]);
+    return changed.length ? {changed, stylesheet: after.has('app.css') && !sameBytes(before.get('app.css'), after.get('app.css'))} : null;
+}
+
+/** The published script of an update: the new definitions, then their application. */
+export function updateScript(files, changed, id) {
+    return new TextEncoder().encode(changed.map(module => files.hot.modules[module]).join('')
+        + `__webfront_hmr__.update(${JSON.stringify(changed)}, ${id});\n`);
+}
+
+const previewWindow = frame => frame?.contentWindow?.location.pathname.startsWith('/webfront/developer/preview/') ? frame.contentWindow : null;
+
+/** Runs the published update.js in the preview, which keeps its document: resolves to {applied, reason}. */
+export function applyUpdate(frame, id, {timeout = 10000} = {}) {
+    const view = previewWindow(frame);
+    if (!view?.__webfront_hmr__) return Promise.resolve({applied: false, reason: 'the preview is not ready for an update'});
+    return new Promise(resolve => {
+        const script = frame.contentDocument.createElement('script');
+        const finish = failure => {
+            clearTimeout(timer);
+            script.remove();
+            const last = view.__webfront_hmr__?.last;
+            resolve(!failure && last?.revision === id ? last : {applied: false, reason: failure ?? 'the update did not run'});
+        };
+        const timer = setTimeout(() => finish('the update did not load'), timeout);
+        script.type = 'module';
+        script.onload = () => finish();
+        script.onerror = () => finish('the update could not be read');
+        script.src = `/webfront/developer/preview/update.js?build=${Date.now()}-${id}`;
+        frame.contentDocument.head.append(script);
+    });
+}
+/** Whether two builds of a preview differ by their stylesheet and nothing else. */
+export function onlyStylesheetChanged(before, after) {
+    if (!before || before.size !== after.size || !before.has('app.css') || !after.has('app.css')) return false;
+    return !sameBytes(before.get('app.css'), after.get('app.css'))
+        && [...after].every(([path, bytes]) => path === 'app.css' || sameBytes(before.get(path), bytes));
+}
+
+/**
+ * Loads the published stylesheet into the preview's document without navigating, so that the page keeps its state and its
+ * bridge. False when the frame does not show a preview with that stylesheet: reload it instead.
+ */
+export function replaceStylesheet(frame) {
+    const document = frame?.contentDocument;
+    const links = [...(document?.querySelectorAll('link[rel="stylesheet"]') ?? [])]
+        .filter(link => /^\.\/app\.css(\?|$)/.test(link.getAttribute('href')));
+    if (!links.length || !frame.contentWindow.location.pathname.startsWith('/webfront/developer/preview/')) return false;
+    const former = links.at(-1), next = former.cloneNode();
+    next.setAttribute('href', `./app.css?build=${Date.now()}-${++revision}`);
+    // The former one stays until the new one applies, so the page is never unstyled.
+    next.addEventListener('load', () => links.forEach(link => link.remove()), {once: true});
+    // A stylesheet that cannot be read would leave the former one in place: reload the page instead.
+    next.addEventListener('error', () => showPreview(frame), {once: true});
+    former.after(next);
+    return true;
+}
+
 export function showPreview(frame, directory = 'preview') {
     if (!frame) throw new Error('No preview frame is available');
     frame.hidden = false;
@@ -203,6 +273,7 @@ export async function dev(args, {bridge, signal, preview: frame, write = () => {
     const active = controller.signal;
     let session, observed = new Map();
     let diagnostic = '';
+    let shown;  // the files of the build the preview shows
     const loaded = () => previewDiagnostics(frame, diagnostic);
     frame?.addEventListener('load', loaded);
     // The page shows where the loop is (workspace.mjs): building, ready, failed, then stopped.
@@ -226,17 +297,30 @@ export async function dev(args, {bridge, signal, preview: frame, write = () => {
                         entry = resolveEntry(project.manifest, args[0], 'wf dev <entry.tsx>');
                     } catch (error) { error.invalidStart = true; throw error; }
                     if (!session || session.closed) session = compilerSession(bridge, active);
-                    const files = await session.rebuild({entry, lock: project.lock ?? {format: 1, roots: {}, packages: {}}});
+                    const files = await session.rebuild({entry, hot: true, lock: project.lock ?? {format: 1, roots: {}, packages: {}}});
                     files.set('index.html', previewPage(files));
-                    await publish(bridge, '.webfront/developer/preview', files, {signal: active});
+                    const update = planUpdate(shown, files), id = ++revision;
+                    await publish(bridge, '.webfront/developer/preview',
+                        update ? new Map(files).set('update.js', updateScript(files, update.changed, id)) : files, {signal: active});
                     // Once commit succeeds, display its publication even if an interruption arrived while awaiting it.
                     diagnostic = '';
                     previewDiagnostics(frame, '');
-                    showPreview(frame);
+                    let applied = '';
+                    if (update) {
+                        const result = await applyUpdate(frame, id);
+                        if (result.applied && (!update.stylesheet || replaceStylesheet(frame)))
+                            applied = `Hot update: ${update.changed.map(module => module.replace(/^project:/, '')).join(', ')}\n`;
+                        else {
+                            applied = `Full reload: ${result.reason ?? 'the stylesheet cannot be replaced'}\n`;
+                            showPreview(frame);
+                        }
+                    } else if (!(onlyStylesheetChanged(shown, files) && replaceStylesheet(frame))) showPreview(frame);
+                    if (files.hotReason && files.hotReason !== shown?.hotReason) applied += `No hot update: ${files.hotReason}\n`;
+                    shown = files;
                     // A successful build can drop dependencies that are no longer imported.
                     observed = new Map(session.observed);
                     report('ready');
-                    write(syncNotice(project) + 'Preview ready. Watching inputs (Escape or the Stop button ends wf dev).\n');
+                    write(applied + syncNotice(project) + 'Preview ready. Watching inputs (Escape or the Stop button ends wf dev).\n');
                 });
             } catch (error) {
                 if (active.aborted) throw stopped();

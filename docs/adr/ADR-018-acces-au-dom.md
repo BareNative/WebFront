@@ -10,6 +10,8 @@
 | 1.3 | 2026-10-27 | Proposée, partiellement livrée | Ambroise Leclerc | Adaptateur React hors du cœur, store fusionné et variante Life (#382). | — |
 | 1.4 | 2026-10-30 | Proposée, partiellement livrée | Ambroise Leclerc | Descripteurs de types C++23, formulaires, inspecteurs et déclarations TypeScript vérifiées par `wf check` ; couche de réflexion C++26 facultative compilée en CI par GCC 16 (#383). | — |
 | 1.5 | 2026-10-30 | Proposée, partiellement livrée | Ambroise Leclerc | Événements attendables `co_await node.next(event)` (#384), sans changement du format binaire. | — |
+| 1.6 | 2026-12-05 | Proposée, partiellement livrée | Ambroise Leclerc | Magasin agnostique `@webfront/store`, éprouvé avec React, Solid et Preact dans la suite navigateur ; les signaux TC39 (stade 1) ne sont pas utilisés (#767). | Branche `767-agnostic-store` |
+| 1.7 | 2026-12-05 | Proposée, partiellement livrée | Ambroise Leclerc | Vue, Lit et Svelte 5 (`svelte/store`) éprouvés dans la suite navigateur sur le même store C++, politique de support par bibliothèque, starter `store` sans bibliothèque d’interface (#767). | Branche `767-store-starter` |
 
 ## État et chronologie
 

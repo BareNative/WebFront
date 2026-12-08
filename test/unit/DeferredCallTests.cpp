@@ -41,6 +41,13 @@ struct DeferredNet : testing::InjectableNetworking {
             return Socket{};
         });
     }
+    /// A timer is a gate the test opens.
+    static testing::ManualSender ResumeAfter(Acceptor&, std::chrono::milliseconds) {
+        return testing::ManualSender([](testing::ManualSender::Completion completion) {
+            timers.push_back(std::move(completion));
+        });
+    }
+    static inline std::vector<testing::ManualSender::Completion> timers;
 };
 
 using DeferredApp = BasicWF<DeferredNet, fs::DefaultFS>;
@@ -127,6 +134,7 @@ struct DeferredFresh {
         Socket::reset();
         deferredGates.open.clear();
         DeferredNet::accepted = false;
+        DeferredNet::timers.clear();
     }
 };
 
@@ -146,6 +154,7 @@ struct DeferredBrowser {
         app.shutdown();
         Socket::reset();
         deferredGates.open.clear();
+        DeferredNet::timers.clear();
     }
 };
 
@@ -296,6 +305,49 @@ const Scenario callReuses{"A call that reuses the identifier of a running call i
                               });
                           }};
 
+/// The browser abandons a call: the header alone, with the identifier.
+std::vector<std::byte> cancelMessage(msg::CallId callId) {
+    msg::FunctionCallHeader<msg::Command::cancelCall> header;
+    header.callId = callId;
+    return testing::clientFrame(std::as_bytes(std::span(&header, 1)));
+}
+
+const Scenario cancelStops{"A cancellation from the browser stops the task of that call alone, which sends nothing", {"deferred"}, [] {
+                               DeferredBrowser    browser;
+                               std::weak_ptr<int> observed;
+                               browser.app.cppFunction<ResultTask<std::string>>("watched", [&observed] {
+                                   return watchedLater(&observed, std::make_shared<int>(1));
+                               });
+                               browser.app.cppFunction("echoLater", &echoLater);
+                               browser.connect();
+                               browser.call("watched", 8);
+                               browser.call("echoLater", 9, "other");
+                               require(!observed.expired());
+                               when("the browser cancels the first call", [&] {
+                                   Socket::receive(cancelMessage(8));
+                                   then("its task is stopped and destroyed, without any answer", [&] {
+                                       require(observed.expired());
+                                       require(!Socket::wrote("late"));
+                                       require(!Socket::wrote("webfront.cancelled"));
+                                   });
+                                   then("the other call still answers, and the identifier is free again", [&] {
+                                       deferredGates.release(1);
+                                       require(Socket::wrote("answered:other"));
+                                       browser.call("echoLater", 8, "again");
+                                       require(deferredGates.open.size() == 3);
+                                   });
+                               });
+                               when("a cancellation names no running call", [&] {
+                                   Socket::receive(cancelMessage(1234));
+                                   Socket::receive(cancelMessage(0));
+                                   then("it is ignored", [&] {
+                                       require(!observed.expired());
+                                       deferredGates.release(1);
+                                       require(Socket::wrote("answered:other"));
+                                   });
+                               });
+                           }};
+
 const Scenario disconnectionBrowser{"The disconnection of the browser stops its deferred calls and drops their answers", {"deferred"}, [] {
                                         DeferredBrowser    browser;
                                         std::weak_ptr<int> observed;
@@ -408,3 +460,158 @@ const Scenario callUnknown{"A call to an unknown function is rejected with the n
                                    require(Socket::wrote("was not found"));
                                });
                            }};
+
+const Scenario callDelays{"A typed call to JavaScript that is not answered within its delay fails with webfront.timeout", {"deferred"}, [] {
+                              DeferredBrowser                browser;
+                              std::optional<DeferredApp::UI> ui;
+                              browser.app.onUIStarted([&ui](DeferredApp::UI started) {
+                                  ui.emplace(started);
+                              });
+                              browser.connect();
+                              require(ui.has_value());
+                              const auto codeOf = [](std::future<int>& result) {
+                                  try {
+                                      static_cast<void>(result.get());
+                                  } catch (const BridgeError& error) {
+                                      return error.code();
+                                  }
+                                  return std::string("answered");
+                              };
+                              when("a call with a delay is sent and its delay passes", [&] {
+                                  auto result = ui->jsFunction<int>("silent").timeout(std::chrono::milliseconds(50))();
+                                  require(DeferredNet::timers.size() == 1);
+                                  require(result.wait_for(std::chrono::seconds(0)) != std::future_status::ready);
+                                  DeferredNet::timers.front().complete({}, 0);
+                                  then("the future fails with the code of a timeout, and the connection stays", [&] {
+                                      require(codeOf(result) == bridge_code::timeout);
+                                      auto next = ui->jsFunction<int>("silent")();
+                                      require(next.wait_for(std::chrono::seconds(0)) != std::future_status::ready);
+                                      require(DeferredNet::timers.size() == 1);  // no delay, no timer
+                                  });
+                              });
+                          }};
+
+const Scenario streamedCallback{"A callback that returns a Stream sends each value, then the end of the call", {"deferred"}, [] {
+                                    DeferredBrowser browser;
+                                    browser.app.cppFunction("letters", [](const std::string& prefix) {
+                                        return Stream<std::string>{[prefix](StreamWriter<std::string> out) -> ResultTask<void> {
+                                            co_await out.write(prefix + "-first");
+                                            co_await deferredGate();
+                                            co_await out.write(prefix + "-second");
+                                        }};
+                                    });
+                                    browser.connect();
+                                    when("the browser calls it", [&] {
+                                        browser.call("letters", 4, "item");
+                                        then("the first value is sent while the producer is suspended", [&] {
+                                            require(Socket::wrote("item-first"));
+                                            require(!Socket::wrote("item-second"));
+                                        });
+                                        andWhen("the producer goes on", [&] {
+                                            deferredGates.release(0);
+                                            then("the next value follows", [&] {
+                                                require(Socket::wrote("item-second"));
+                                            });
+                                        });
+                                        andWhen("the browser leaves the stream", [&] {
+                                            Socket::receive(cancelMessage(4));
+                                            then("the producer is stopped and sends nothing more", [&] {
+                                                require(!Socket::wrote("item-second"));
+                                            });
+                                        });
+                                    });
+                                }};
+
+const Scenario streamBackPressure{"A stream suspends its producer while the connection has more frames pending than its window", {"deferred"}, [] {
+                                      DeferredBrowser    browser;
+                                      int                written = 0;
+                                      std::weak_ptr<int> alive;
+                                      browser.app.cppFunction("numbers", [&written, &alive] {
+                                          auto held = std::make_shared<int>(0);
+                                          alive     = held;
+                                          return Stream<std::uint32_t>{[&written, held](StreamWriter<std::uint32_t> out) -> ResultTask<void> {
+                                                                           for (std::uint32_t i = 0; i < 100; ++i) {
+                                                                               ++written;
+                                                                               co_await out.write(i);
+                                                                           }
+                                                                       },
+                                                                       2};
+                                      });
+                                      browser.connect();
+                                      Socket::deferWrites();
+                                      browser.call("numbers", 6);
+                                      when("the page reads nothing", [&] {
+                                          then("the producer waits, with a bounded number of values written", [&] {
+                                              require(written == 2);  // the opening mark fills one place of the window
+                                          });
+                                          andWhen("the page reads on", [&] {
+                                              for (int turns = 0; turns < 1000 && Socket::completeDeferredWrites() != 0; ++turns) { }
+                                              then("every value is sent, and the producer is released", [&] {
+                                                  require(written == 100);
+                                                  require(alive.expired());
+                                              });
+                                          });
+                                          andWhen("the connection closes", [&] {
+                                              Socket::fail(std::make_error_code(std::errc::connection_reset));
+                                              for (int turns = 0; turns < 1000 && Socket::completeDeferredWrites() != 0; ++turns) { }
+                                              then("the producer is stopped without writing more", [&] {
+                                                  require(written == 2);  // the opening mark fills one place of the window
+                                                  require(alive.expired());
+                                              });
+                                          });
+                                      });
+                                      Socket::deferWrites(false);
+                                  }};
+
+const Scenario streamOrder{"Published values leave before the values written after them, and before the failure of their stream", {"deferred"}, [] {
+                               DeferredBrowser browser;
+                               browser.app.cppFunction("states", [] {
+                                   return Stream<std::string>{[](StreamWriter<std::string> out) -> ResultTask<void> {
+                                       co_await out.publish("state-one");
+                                       co_await out.publish("state-two");
+                                       co_await out.write("ordered-three");
+                                       co_await out.publish("state-four");
+                                       co_await out.publish("state-five");
+                                       throw BridgeError("stream:broken", "the failure comes last");
+                                   }};
+                               });
+                               browser.connect();
+                               Socket::deferWrites();
+                               browser.call("states", 3);
+                               for (int turns = 0; turns < 100 && Socket::completeDeferredWrites() != 0; ++turns) { }
+                               then("the page receives everything in the order the producer sent it", [&] {
+                                   require(Socket::wrote("state-two"));
+                                   require(Socket::writtenAt("state-two") < Socket::writtenAt("ordered-three"));
+                                   require(Socket::writtenAt("state-five") < Socket::writtenAt("stream:broken"));
+                               });
+                               Socket::deferWrites(false);
+                           }};
+
+const Scenario streamEndsAmongOtherTraffic{"A stream that published ends while another one keeps the connection busy", {"deferred"}, [] {
+                                               DeferredBrowser browser;
+                                               browser.app.cppFunction("endless", [] {
+                                                   return Stream<std::string>{[](StreamWriter<std::string> out) -> ResultTask<void> {
+                                                       for (;;)
+                                                           co_await out.write("busy-traffic");
+                                                   }};
+                                               });
+                                               browser.app.cppFunction("brief", [] {
+                                                   return Stream<std::string>{[](StreamWriter<std::string> out) -> ResultTask<void> {
+                                                       co_await out.publish("brief-one");
+                                                       co_await out.publish("brief-two");
+                                                       throw BridgeError("stream:brief", "done");
+                                                   }};
+                                               });
+                                               browser.connect();
+                                               Socket::deferWrites();
+                                               browser.call("endless", 4);
+                                               browser.call("brief", 5);
+                                               for (int turns = 0; turns < 100 && !Socket::wrote("stream:brief"); ++turns)
+                                                   static_cast<void>(Socket::completeDeferredWrites());
+                                               then("its last value and its failure leave although the queue never empties", [&] {
+                                                   require(Socket::wrote("stream:brief"));
+                                                   require(Socket::writtenAt("brief-two") < Socket::writtenAt("stream:brief"));
+                                               });
+                                               Socket::fail(std::make_error_code(std::errc::connection_reset));
+                                               Socket::deferWrites(false);
+                                           }};

@@ -1,6 +1,8 @@
 // The host-loop example (examples/host-loop) in a real browser: C++ adds the example's page to this document as the
 // example does, and a loop on a thread of the test program computes the images. These specs check what the page shows,
 // that its controls reach the loop, the contract of the bridge and the stop. C++ checks that its loop ended on request.
+import {violationsOf} from './axe-check.mjs';
+
 const call = (name, ...args) => webFront.cppFunction(name)(...args);
 const until = async (predicate, what) => {
     const deadline = performance.now() + 15000;
@@ -83,13 +85,17 @@ describe('Host-loop example', () => {
             expect(status.textContent).toContain('Stop requested');
             await until(() => call('hostLoopTest.ended'), 'the end of the host loop');
             const received = frames.length;
-            await call('host.nextFrame', 0, 0, 0);
+            await call('host.nextFrame', 0, 0, 0, false, false, false);
             await new Promise(resolve => setTimeout(resolve, 300));
             expect(frames.length).toBe(received);
         } finally {
             root?.remove();
             delete globalThis.hostLoop;
         }
+    }, limit);
+
+    it('has no accessibility violation in its controls, image and status', async () => {
+        expect(await violationsOf(root)).toEqual([]);
     }, limit);
 
     it('draws the image computed by the host on its canvas', async () => {
@@ -173,6 +179,13 @@ describe('Host-loop example', () => {
         await expectAsync(call('host.settings', 0, false, false, -1)).toBeRejected();
         const [, , used] = await nextFrame(() => true, 'an image after the refusals');
         expect(used).toEqual([0, false, false, 0]);
+    }, limit);
+
+    it('follows the progress of a still through a stream', async () => {
+        const button = control('still');
+        button.click();
+        await until(() => button.textContent.startsWith('Still in'), 'the still');
+        expect(button.disabled).toBeFalse();
     }, limit);
 
     it('computes with CUDA where a device exists, and says so where none does', async () => {

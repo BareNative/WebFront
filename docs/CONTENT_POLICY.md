@@ -41,8 +41,8 @@ app.show();
 Allow-list entries must be origins (`scheme://host[:port]`), without paths, trailing slashes,
 credentials, queries, fragments or wildcards. Invalid configuration throws `std::invalid_argument`
 before the listener is bound. HTTP/HTTPS schemes and hosts are compared case-insensitively and
-default ports are normalized. IPv6 uses bracketed addresses; use the same address serialization
-as the browser. Different hostnames (including `localhost` versus `127.0.0.1`), ports and schemes
+default ports are normalized. IPv6 uses bracketed addresses, in any spelling: `[0:0:0:0:0:0:0:1]`
+and `[::1]` are the same origin, in the allow-lists as in `WebFrontConfig::address`. Different hostnames (including `localhost` versus `127.0.0.1`), ports and schemes
 are different origins, even when they reach the same machine. Wildcard binds (`0.0.0.0`, `::`)
 use their matching loopback origin; explicitly list any additional origin used to access the app.
 The request's `Host` header never grants bridge permission.
@@ -56,6 +56,56 @@ The refusal includes a plain-text HTTP body and a warning log pointing to
 `contentPolicy.bridgeAllowedOrigins`, `allowMissingOrigin` and the loopback-only wildcard-bind
 default. The browser WebSocket API does not expose that HTTP response body to JavaScript;
 inspect the native log or network diagnostics when debugging a connection from another host.
+
+| `framedBridgePaths` | empty | Directories whose pages may open the bridge from a frame. See [frames](#frames). |
+| `contentSecurityPolicy` | unset | `Content-Security-Policy` of embedded HTML. See [Content-Security-Policy](#content-security-policy). |
+
+## Frames
+
+A page in an `<iframe>` or `<frame>` gets no bridge: `WebFront.js` marks its upgrade (`wf-frame=1`) and the server answers
+403, so `webFront.ready` rejects. `framedBridgePaths` lists the directories that are admitted anyway, each starting and
+ending with `/` (`"/widgets/"`, or `"/"` for every page).
+
+The page says itself that it is framed. This stops an application page embedded by mistake or by another page from using
+the bridge; it is **not a sandbox**: a script of the same origin can reach the bridge of its parent, or open a WebSocket
+without the mark, and a native client can omit it. The developer environment (`bootstrap("developer")`) admits every
+frame, because its preview and its test runner are frames.
+
+## Content-Security-Policy
+
+HTML files served from assets compiled into the program carry:
+
+```
+default-src 'self'; connect-src 'self' <ws or wss of the host the browser asked>; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';
+style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'
+```
+
+Pages therefore load nothing from another origin and connect nowhere else. Inline scripts stay allowed because
+`UI::addScript()` runs one: the policy does not stop injected markup from running. Set `contentSecurityPolicy` to your own
+value, or to an empty string to send none. Files of a document root, replies of routes and, unless the application sets a
+policy, the developer environment's pages carry no default policy. **Migration:** an embedded page that loads a font, a
+script or an image from another site, or calls another server, now needs its own policy.
+
+## Callback requirements
+
+The origin check admits a page to the bridge; a registration can ask more of the caller:
+
+```cpp
+app.cppFunction("app.saveScript", saveScript, webfront::callers::localView);
+```
+
+| Requirement | Admits |
+| --- | --- |
+| `callers::anyone` | every admitted browser, declared on purpose |
+| `callers::localView` | the proven view of an embedded frontend |
+| `callers::localClient` | what `UI::isLocalClient()` admits |
+| `callers::space(prefix)` | pages of a space whose path starts with `prefix` |
+| `callers::when(label, predicate)` | what the predicate accepts; a throw refuses |
+
+Requirements combine with `&&`. WebFront checks them before the function runs; a refused Promise rejects with the code
+`webfront.denied` and the refusal is logged. The label appears in `registeredFunctions()` and as a comment in the generated
+declarations. A function without a requirement is callable by every admitted browser; a distribution build
+(`WEBFRONT_DISTRIBUTION`) logs a warning for each when it is registered.
 
 ## Deployment headers
 
@@ -92,8 +142,8 @@ config.contentPolicy.htmlCacheControl = "no-cache";
 
 The defaults send none of these headers, as before #674. Behind a reverse proxy, the proxy may add or replace them; the
 origin the browser sees is then the proxy's, which `bridgeAllowedOrigins` must list. `Strict-Transport-Security` and
-`Content-Security-Policy` stay with the proxy or the application's routes: the first only makes sense on the public HTTPS
-name, the second depends on the application's own pages.
+the `Content-Security-Policy` of routes and document-root files stay with the proxy or the application: the first only
+makes sense on the public HTTPS name, the second depends on the application's own pages.
 
 ## Frontend mapping and scope
 

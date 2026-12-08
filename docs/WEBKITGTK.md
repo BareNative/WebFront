@@ -221,6 +221,61 @@ at startup must keep `media = true` or wait for its page before doing so. A web 
 after the opt-out terminates its web process** (WebKitGTK cannot create its media elements without the plugins, and the
 session fails with "web process terminated"), which is why the default is `true`. Other frontends ignore the option.
 
+### GPU buffers
+
+WebKit's web process draws the page and hands each frame to the window. On some drivers WebKit does so through main
+memory: `webkit://gpu` then says `Renderer: DMABuf (Supported buffers: Shared Memory)`, from which we infer a read back
+and an upload per frame. `WebFrontConfig::window.hardwareBuffers = true` sets `WEBKIT_FORCE_DMABUF_RENDERER=1` while WebKit's
+processes are launched, with the same process-wide window as above; a value the user already gave to that variable is
+kept. It is off by default: WebKit's own choice protects drivers on which the window stays blank or the web process
+ends. Only the first window's value is used; a secondary window's is ignored, and whether the web process of a
+secondary window then uses GPU buffers was not checked. On a Jetson Orin Nano it [raises the rate of the host loop example](HOST_LOOP_EXAMPLE.md#why-the-window-trails-the-browser);
+no other machine was tried. Other frontends ignore the option.
+
+### Shared images
+
+A large image sent over the bridge is slow to reach a WebKitGTK page: 2.7 MB took about 35 ms on a Jetson Orin Nano. An
+application can hand such images to its own window through memory it shares with the web process
+([ADR-017](adr/ADR-017-acces-direct-aux-frontends.md)):
+
+```cmake
+webfront_add_shared_images(my_app)   # builds the extension beside my_app
+```
+
+```cpp
+auto images = webfront::images::SharedImages::create(1920 * 1080 * 4);   // null on a system without this path
+webfront::WebFrontWithFrontend<webfront::frontend::NativeWebViewFrontend> app{
+    webfront::WebFrontConfig{.window = {.sharedImages = images}}};
+// `reads` is what this browser's page answered: Boolean(window.webfrontSharedImages?.available()).
+if (const auto sequence = images && reads ? images->write(bytes) : std::nullopt)
+    ui.jsFunction("showShared")(*sequence);   // write the image, then say its number over the bridge
+else
+    ui.jsFunction("show")(bytes);             // every other case: the bytes themselves
+```
+
+```js
+function showShared(sequence) {
+    const bytes = window.webfrontSharedImages.read(sequence);   // a Uint8Array copy, or null
+    if (bytes) show(bytes);
+}
+```
+
+- `webfrontSharedImages` exists only in the main document of the application's origin in the first window.
+  `available()` turns true shortly after the document starts. **The application keeps a path over the bridge**: another
+  browser, a secondary window, another system, or a missing extension has no object. Let the page say whether it reads
+  shared images before sending it a number.
+- The memory holds three images: one can be read until two more were written. `read()` returns null for an image that is
+  no longer there, never a mix of two. Write the next one after the page asked for it.
+- The memory is anonymous and sealed: the web process cannot resize it nor write into it, and nothing remains in
+  `/dev/shm`. A kernel older than 5.1 cannot forbid the writing: `create()` returns null there.
+- The extension is built by `webfront_add_shared_images()` where the headers of the web process extension API are
+  installed (`webkitgtk-web-process-extension-6.0`; Ubuntu: `libwebkitgtk-6.0-dev`). Install the
+  `webfront-web-extensions` directory it fills beside the executable, or give its place to `create()`. Without it the
+  window logs a warning and the page finds no object.
+- With WebKit's sandbox the adapter makes that directory visible to the web process. The `webkitgtk-sandbox` CI job
+  checks it on Ubuntu 26.04 with unprivileged user namespaces allowed: `WebKitGTKSharedImages-sandboxed` reads an image
+  from a sandboxed web process. The test is skipped where the system refuses the sandbox, as the development board does.
+
 The cost of the first layout depends on the fonts of the page: fontconfig walks every installed font for each family it
 cannot find or that is a CSS generic such as `system-ui` or `ui-monospace`, for each weight and style. A page that
 lists several absent families (`"Segoe UI"`, `Inter`, `"JetBrains Mono"`, `Menlo`) can spend hundreds of milliseconds

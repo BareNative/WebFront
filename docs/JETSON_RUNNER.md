@@ -26,6 +26,12 @@ it exists on the default branch. Dispatch it with:
 gh workflow run BuildAndTest.yml --ref <trusted-branch> -f jetson_orin=true
 ```
 
+Add `-f jetson_orin_measure_only=true` to run only the image stream measurement ([IMAGE_STREAMS](IMAGE_STREAMS.md)) without building the test suites, which takes over an hour:
+
+```bash
+gh workflow run BuildAndTest.yml --ref <trusted-branch> -f jetson_orin=true -f jetson_orin_measure_only=true
+```
+
 `HardwareWorkflows` in the fast CTest tier fixes the hardware workflow's literal
 control plane and the manual validation job, and rejects hardware labels elsewhere. Its mutation tests
 cover fork PR and PR-target triggers, additional jobs, weakened ref/actor checks
@@ -37,7 +43,7 @@ Before connecting the runner, require approval for **all external contributors**
 in Settings → Actions → General. Inspect without displaying credentials:
 
 ```sh
-gh api repos/ambroise-leclerc/WebFront/actions/permissions/fork-pr-contributor-approval
+gh api repos/BareNative/WebFront/actions/permissions/fork-pr-contributor-approval
 ```
 
 The expected `approval_policy` is `all_external_contributors`. The earlier
@@ -64,7 +70,7 @@ Download the offered `actions/runner` release, verify the supplied SHA-256 befor
 extracting it as the service account, then configure from the runner directory:
 
 ```sh
-./config.sh --url https://github.com/ambroise-leclerc/WebFront \
+./config.sh --url https://github.com/BareNative/WebFront \
   --name webfront-jetson-orin --labels linux,arm64,jetson-orin \
   --work _work --unattended --token "$REGISTRATION_TOKEN"
 ```
@@ -104,6 +110,27 @@ These limits leave resources for the desktop; memory pressure can still make a
 build fail, which is preferable to making the workstation unusable. The job
 never changes the power mode; `nvpmodel -q` is read-only.
 
+### Weston launcher
+
+The `WebKitGTKWayland-*` tests are added where `weston` is in the PATH. On this
+board it comes from `nvidia-l4t-weston`, whose headless backend uses libpng,
+cairo and libjpeg without linking them, so it stops with
+`undefined symbol: png_set_longjmp_fn` (#818, observed with
+39.2.2-20261112230500). Reinstalling does not help, and Ubuntu's `weston` is not
+a drop-in replacement for the NVIDIA package. As an administrator, install this
+launcher as `/opt/webfront-runner-tools/bin/weston`, owned by root, mode 755:
+
+```sh
+#!/bin/sh
+# nvidia-l4t-weston's headless backend uses libpng, cairo and libjpeg without linking them (WebFront #818).
+LD_PRELOAD="libpng16.so.16 libcairo.so.2 libjpeg.so.8${LD_PRELOAD:+ $LD_PRELOAD}" exec /usr/bin/weston "$@"
+```
+
+Put `/opt/webfront-runner-tools/bin` before `/usr/bin` in both the service PATH
+and the runner's `.path` file, then `systemctl daemon-reload` and restart the
+runner service. Only the runner sees the launcher; a manual `ctest` on the board
+selects it with `-DWEBFRONT_WESTON_EXECUTABLE=/opt/webfront-runner-tools/bin/weston`.
+
 ## Work and storage budget
 
 A single concurrency group serializes all board work; manual dispatch is an
@@ -124,6 +151,8 @@ CTest limit. This scales the documented unit-test budget without skipping work.
 
 The job builds CEF-off with WebKitGTK disabled and runs the complete CTest suite,
 then builds WebKitGTK 6.0 and runs `web-integration` on the real Tegra stack.
+A manual dispatch then runs the image stream measurement ([IMAGE_STREAMS](IMAGE_STREAMS.md)) with its host encoder
+timings; its figures are the `IMAGE-STREAMS` and `ENCODER` lines of the job log. The scheduled run does not measure.
 CUDA is required (`WEBFRONT_HOST_LOOP_CUDA=ON`, Orin SM 87); its CPU/GPU image
 comparison is also run directly so a missing GPU produces exit 4 instead of a
 successful CTest skip. CEF remains optional and is covered by the separate hosted

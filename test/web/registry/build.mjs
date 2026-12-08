@@ -8,6 +8,7 @@
 import {realPackage, syntheticPackages, registryFiles} from './fixture.mjs';
 import {ptyPackage} from '../../../js/developer/scripts/pty-package.mjs';
 import {reactPackage} from '../../../js/developer/scripts/react-package.mjs';
+import {storePackage} from '../../../js/developer/scripts/store-package.mjs';
 import {servicesPackage} from '../../../js/developer/scripts/services-package.mjs';
 
 export default async function (context) {
@@ -20,6 +21,7 @@ export default async function (context) {
     // Preserve exactly the same archive bytes that the optional package scripts write.
     packages.push(await ptyPackage(project));
     packages.push(await reactPackage(project));
+    packages.push(await storePackage(project));
     packages.push(await servicesPackage(project));
     const {files, integrities} = await registryFiles([...packages, ...syntheticPackages()]);
     for (const [name, bytes] of files) await project.write(`build-registry/${name}`, bytes);

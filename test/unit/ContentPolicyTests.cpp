@@ -11,6 +11,7 @@
 #include <webfront/ContentPolicy.hpp>
 #include <webfront/http/HTTPServer.hpp>
 #include <webfront/networking/NetworkingMock.hpp>
+#include <webfront/system/IndexFS.hpp>
 #include <webfront/testing/Bdd.hpp>
 #include <webfront/tooling/Logger.hpp>
 
@@ -142,6 +143,66 @@ const Scenario contentPolicyCompares{
         });
     }};
 
+const Scenario contentPolicyIPv6{"Content policy writes an IPv6 address as the browser does, however it was spelt (#831)", [] {
+                                     then("each spelling has the serialization of the URL standard", [] {
+                                         for (const auto& [written, expected] : {
+                                                  std::pair{                        "0:0:0:0:0:0:0:1",                "::1"},
+                                                  std::pair{"0000:0000:0000:0000:0000:0000:0000:0001",                "::1"},
+                                                  std::pair{                                    "::1",                "::1"},
+                                                  std::pair{                        "0:0:0:0:0:0:0:0",                 "::"},
+                                                  std::pair{                  "2001:0DB8:0:0:1:0:0:1",  "2001:db8::1:0:0:1"}, // the first of two runs of the same length
+                                                  std::pair{                        "1:0:0:2:0:0:0:3",         "1:0:0:2::3"}, // the longest run
+                                                  std::pair{                        "1:0:2:3:4:5:6:7",    "1:0:2:3:4:5:6:7"}, // a single zero stays
+                                                  std::pair{                        "1:2:3:4:5:6:7::",    "1:2:3:4:5:6:7:0"},
+                                                  std::pair{                     "fe80:0:0:0:0:0:0:0",             "fe80::"},
+                                                  std::pair{                       "::ffff:127.0.0.1",      "::ffff:7f00:1"},
+                                                  std::pair{                "1:2:3:4:5:6:255.255.0.1", "1:2:3:4:5:6:ffff:1"}
+                                         }) {
+                                             const auto origin = detail::contentOrigin(std::string("http://[") + written + "]:9002/page");
+                                             require(origin.has_value());
+                                             checkEqual(*origin, std::string("http://[") + expected + "]:9002");
+                                         }
+                                     });
+                                     then("what is no IPv6 address is no origin", [] {
+                                         for (const auto* host : {"[:]",
+                                                                  "[:::1]",
+                                                                  "[1::2::3]",
+                                                                  "[1:2:3]",
+                                                                  "[1:2:3:4:5:6:7:8:9]",
+                                                                  "[1:2:3:4:5:6:7::8]",
+                                                                  "[12345::]",
+                                                                  "[1:]",
+                                                                  "[::1.2.3]",
+                                                                  "[::1.2.3.256]",
+                                                                  "[::01.2.3.4]",
+                                                                  "[1.2.3.4::]"}) {
+                                             auto scope = info(host);
+                                             check(!detail::contentOrigin(std::string("http://") + host, true).has_value());
+                                         }
+                                     });
+                                     given("an application bound to an expanded loopback address", [] {
+                                         const detail::BoundContentPolicy policy{"http://[0:0:0:0:0:0:0:1]:9002/"};
+                                         then("the page the engine names is the application's own", [&] {
+                                             require(policy.allowsNavigation("http://[::1]:9002/index.html"));
+                                             require(policy.isApplicationOrigin("http://[::1]:9002/index.html"));
+                                             require(policy.allowsBridge("http://[::1]:9002"));
+                                             require(!policy.allowsBridge("http://[::2]:9002"));
+                                             require(!policy.allowsNavigation("http://[::1]:9003/"));
+                                         });
+                                     });
+                                     given("allowed origins written another way than the browser writes them", [] {
+                                         const detail::BoundContentPolicy policy{
+                                             "http://127.0.0.1:9002",
+                                             {.bridgeAllowedOrigins     = {"http://[2001:db8:0:0:0:0:0:1]"},
+                                               .navigationAllowedOrigins = {"https://[0::0001]:8443"}}
+                                         };
+                                         then("they admit what the browser sends", [&] {
+                                             require(policy.allowsBridge("http://[2001:db8::1]"));
+                                             require(policy.allowsNavigation("https://[::1]:8443/help"));
+                                         });
+                                     });
+                                 }};
+
 const Scenario contentPolicyControls{"Content policy controls popup delegation", [] {
                                          std::vector<std::string> opened;
                                          auto                     launch = [&](const std::string& url) {
@@ -264,3 +325,84 @@ const Scenario webSocketUpgrades{"WebSocket upgrades authorize Origin before ret
                                          require(capture.messages.back().contains("wildcard binds authorize loopback only"));
                                      });
                                  }};
+
+const Scenario framedBridges{"A framed page gets no bridge unless the policy lists its directory", [] {
+                                 using namespace webfront::http;
+                                 using Net          = networking::NetworkingMock;
+                                 const auto upgrade = [](const std::string& target, ContentPolicy policy = {}, bool developer = false) {
+                                     const std::string input = "GET " + target
+                                                               + " HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                                                 "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+                                     Request           request;
+                                     require(request.parseSomeData(input.begin(), input.end()));
+                                     RequestHandler<Net, MockFileSystem<>> handler{
+                                         ".",
+                                         detail::BoundContentPolicy{"http://127.0.0.1:9002/", std::move(policy)}
+                                     };
+                                     if (developer)
+                                         handler.serveDeveloperEnvironment();
+                                     return handler.handleRequest(request).statusCode;
+                                 };
+                                 require(upgrade("/") == Response::switchingProtocols);
+                                 require(upgrade("/?wf-frame=1") == Response::forbidden);
+                                 require(upgrade("/?a=b&wf-frame=1") == Response::forbidden);
+                                 require(upgrade("/widgets/?wf-frame=1", {.framedBridgePaths = {"/widgets/"}}) == Response::switchingProtocols);
+                                 require(upgrade("/other/?wf-frame=1", {.framedBridgePaths = {"/widgets/"}}) == Response::forbidden);
+                                 require(upgrade("/?wf-frame=1", {}, true) == Response::switchingProtocols);
+                                 // Under a mount, the prefix is that of the address, not of the target made relative to it.
+                                 const auto mounted = [](ContentPolicy policy) {
+                                     Request request;
+                                     request.method           = Request::Method::Get;
+                                     request.uri              = "/?wf-frame=1";
+                                     request.mountedFrom      = "/s/abc/?wf-frame=1";
+                                     request.httpVersionMajor = request.httpVersionMinor = 1;
+                                     request.headers                                     = {
+                                         {          "Upgrade",                "websocket"},
+                                         {       "Connection",                  "Upgrade"},
+                                         {"Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ=="}
+                                     };
+                                     RequestHandler<Net, MockFileSystem<>> handler{
+                                         ".",
+                                         detail::BoundContentPolicy{"http://127.0.0.1:9002/", std::move(policy)}
+                                     };
+                                     return handler.handleRequest(request).statusCode;
+                                 };
+                                 require(mounted({.framedBridgePaths = {"/s/"}}) == Response::switchingProtocols);
+                                 require(mounted({.framedBridgePaths = {"/widgets/"}}) == Response::forbidden);
+                                 requireThrows<std::invalid_argument>([] {
+                                     (void)detail::BoundContentPolicy{"http://127.0.0.1:9002/", {.framedBridgePaths = {"widgets"}}};
+                                 });
+                             }};
+
+const Scenario embeddedSecurityPolicy{"Embedded HTML carries a Content-Security-Policy, which the application can replace or remove", [] {
+                                          const auto policy = [](ContentPolicy options, const char* url = "http://127.0.0.1:9002/") {
+                                              return detail::BoundContentPolicy{url, std::move(options)}.contentSecurityPolicy("127.0.0.1:9002");
+                                          };
+                                          const auto built = policy({});
+                                          require(built.starts_with("default-src 'self'; connect-src 'self' ws://127.0.0.1:9002;"));
+                                          require(policy({}, "https://127.0.0.1:9002/").contains("connect-src 'self' wss://127.0.0.1:9002;"));
+                                          // The WebSocket named is the one of the host the browser asked, never the bind address; a strange Host names none.
+                                          const detail::BoundContentPolicy bound{"http://127.0.0.1:9002/", {}};
+                                          require(bound.contentSecurityPolicy("box.example:9002").contains("connect-src 'self' ws://box.example:9002;"));
+                                          require(bound.contentSecurityPolicy("a; script-src *").contains("connect-src 'self';"));
+                                          require(bound.contentSecurityPolicy("").contains("connect-src 'self';"));
+                                          requireEqual(policy({.contentSecurityPolicy = "default-src *"}), std::string{"default-src *"});
+                                          require(policy({.contentSecurityPolicy = ""}).empty());
+                                          requireThrows<std::invalid_argument>([&] {
+                                              (void)policy({.contentSecurityPolicy = "x\r\nY: 1"});
+                                          });
+                                          then("only the HTML of embedded assets receives it", [&] {
+                                              using namespace webfront::http;
+                                              using Net = networking::NetworkingMock;
+                                              RequestHandler<Net, fs::IndexFS> handler{"."};
+                                              const auto                       headerOf = [&](const char* target) {
+                                                  const std::string input = "GET " + std::string(target)
+                                                                            + " HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n\r\n";
+                                                  Request           request;
+                                                  require(request.parseSomeData(input.begin(), input.end()));
+                                                  return handler.handleRequest(request).getHeaderValue("Content-Security-Policy");
+                                              };
+                                              require(headerOf("/index.html").has_value());
+                                              require(!headerOf("/WebFront.js").has_value());
+                                          });
+                                      }};

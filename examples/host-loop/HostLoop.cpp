@@ -32,7 +32,10 @@
 // An application that already has its own loop adds a WebFront interface without giving it its thread
 // (docs/HOST_INTEGRATION.md). The host here ray-traces a Boing Ball, on the CPU or with CUDA (BoingHost.hpp): its loop
 // advances the scene whether or not a browser watches, and computes an image when one asks for it. WebFront only
-// carries the words of the page to the loop and the pixels of the loop to the page (HostLoopUI.hpp).
+// carries the words of the page to the loop and the images of the loop to the page (HostLoopUI.hpp). The WebKitGTK window
+// reads the pixels in memory the host shares with it. Elsewhere they cross the bridge: H.264 from the
+// video encoder of the machine when it has one and the page decodes it; without it, JPEG from its GPU for the images that
+// run lengths do not shrink, and pixels otherwise.
 //
 // The interface is opened in one of two ways, and the loop is the same in both:
 // - the system browser: start() returns at once and the loop keeps the main thread;
@@ -46,9 +49,9 @@ using namespace std::chrono_literals;
 
 struct Options {
     boing::Settings settings;
-    bool            browser{false}, stats{false}, benchmark{false};
+    bool            browser{false}, stats{false}, benchmark{false}, video{true}, sharedMemory{true};
     unsigned        captureFrames{1};
-    bool            captureDemo{false};
+    bool            captureDemo{false}, hardwareBuffers{false};
     std::string     capture;  // a PNG file to write from the native window, after which the host stops
 };
 
@@ -56,25 +59,39 @@ struct Options {
 const std::string ownPage = "document.body.replaceChildren();" + std::string{boing::page};
 
 void printStats(const boing::Frame& frame, const boing::Displayed& displayed) {
-    std::printf("%s %dx%d rays/pixel %d %s | compute %.1f ms, copy %.1f ms, pack %.1f ms, bridge %.1f ms, draw %.1f ms | displayed %.0f images/s\n",
+    const bool encoded = frame.encodeMs > 0;
+    std::printf("%s %dx%d rays/pixel %d %s, %.*s | compute %.1f ms, copy %.1f ms, %s %.1f ms, bridge %.1f ms, draw %.1f ms | displayed %.0f images/s\n",
                 frame.settings.engine == boing::Engine::cuda ? "CUDA" : "CPU",
                 frame.scene.width,
                 frame.scene.height,
                 frame.scene.samples * frame.scene.samples,
-                frame.settings.glass ? "glass, pixels" : "opaque, runs",
+                frame.settings.glass ? "glass" : "opaque",
+                static_cast<int>(frame.transport.size()),
+                frame.transport.data(),
                 frame.computeMs,
                 frame.copyMs,
-                frame.packMs,
+                frame.transport == "shared" ? "write"
+                : encoded                   ? "encode"
+                                            : "pack",
+                encoded ? frame.encodeMs : frame.packMs,
                 displayed.bridgeMs,
                 displayed.drawMs,
                 displayed.framesPerSecond);
     std::fflush(stdout);
 }
 
+webfront::video::EncoderFactory encodersOf(const Options& options) {
+    return options.video ? webfront::video::EncoderFactory{&webfront::video::makeHardwareEncoder} : webfront::video::EncoderFactory{};
+}
+
+webfront::video::JpegFactory jpegsOf(const Options& options) {
+    return options.video ? webfront::video::JpegFactory{&webfront::video::makeHardwareJpegEncoder} : webfront::video::JpegFactory{};
+}
+
 // The system browser: nothing waits for the console or for the interface, and this thread stays the host's.
 int runWithBrowser(boing::Host& host, const Options& options) {
     webfront::WebFront app;
-    boing::install(app, host);
+    boing::install(app, host, encodersOf(options), jpegsOf(options));
     app.onUIStarted([](webfront::WebFront::UI ui) {
         ui.addScript(ownPage);
     });
@@ -91,9 +108,14 @@ int runWithWindow(boing::Host& host, const Options& options) {
     // The server's connection handler refers to these; keep them alive until after app is destroyed.
     std::mutex             uiMutex;
     std::optional<App::UI> captureUI;
-    App                    app{webfront::WebFrontConfig{
-        .window = {.title = "WebFront host loop", .width = options.captureDemo ? 640 : 800, .height = options.captureDemo ? 480 : 600}}};
-    boing::install(app, host);
+    // Pixels the window's page reads in shared memory, without the bridge (WebKitGTK; null elsewhere).
+    const auto shared = options.sharedMemory ? boing::makeSharedImages() : nullptr;
+    App        app{webfront::WebFrontConfig{.window = {.title           = "WebFront host loop",
+                                                       .width           = options.captureDemo ? 640 : 800,
+                                                       .height          = options.captureDemo ? 480 : 600,
+                                                       .hardwareBuffers = options.hardwareBuffers,
+                                                       .sharedImages    = shared}}};
+    boing::install(app, host, encodersOf(options), jpegsOf(options), shared);
     app.onUIStarted([&](App::UI ui) {
         const std::scoped_lock lock{uiMutex};
         captureUI              = ui;
@@ -230,6 +252,12 @@ bool parse(std::span<char* const> arguments, Options& options) {
             options.browser = true;
         else if (argument == "--stats")
             options.stats = true;
+        else if (argument == "--no-video")
+            options.video = false;
+        else if (argument == "--no-shared-memory")
+            options.sharedMemory = false;
+        else if (argument == "--hardware-buffers")
+            options.hardwareBuffers = true;
         else if (argument == "--benchmark")
             options.benchmark = true;
         else
@@ -247,18 +275,23 @@ int main(int argc, char** argv) {
         return 2;
     Options options;
     if (!parse({argv + 1, static_cast<std::size_t>(argc - 1)}, options)) {
-        std::cerr << "Usage: WebFrontHostLoop [--port <n>] [--engine cpu|cuda] [--quality 0-3] [--glass] [--browser] [--stats] [--capture <file.png>] "
-                     "[--capture-frames 1-600] [--capture-demo]\n"
-                     "       WebFrontHostLoop --benchmark\n"
-                     "  --engine     the renderer at start (default cpu); cuda is an error where it is unavailable\n"
-                     "  --quality    0: 320x240, 1: 640x480, 2: 640x480 with 4 rays per pixel, 3: 960x720 with 4 (default)\n"
-                     "  --port       the port of the browser interface, 0 for a free port (default WEBFRONT_PORT, else 9002)\n"
-                     "  --browser    open the system browser even when the native window is built\n"
-                     "  --stats      print the timings of an image every second\n"
-                     "  --capture    write a PNG of the native window after six seconds, then stop\n"
-                     "  --capture-frames  save numbered PNGs with a fixed 25 fps scene clock (default 1); requires --capture\n"
-                     "  --capture-demo  hide statistics and switch to glass after two thirds (default 300 frames)\n"
-                     "  --benchmark  time both renderers without any interface, and exit\n";
+        std::cerr
+            << "Usage: WebFrontHostLoop [--port <n>] [--engine cpu|cuda] [--quality 0-3] [--glass] [--browser] [--stats] [--no-video] [--no-shared-memory] "
+               "[--hardware-buffers] "
+               "[--capture <file.png>] [--capture-frames 1-600] [--capture-demo]\n"
+               "       WebFrontHostLoop --benchmark\n"
+               "  --engine     the renderer at start (default cpu); cuda is an error where it is unavailable\n"
+               "  --quality    0: 320x240, 1: 640x480, 2: 640x480 with 4 rays per pixel, 3: 960x720 with 4 (default)\n"
+               "  --port       the port of the browser interface, 0 for a free port (default WEBFRONT_PORT, else 9002)\n"
+               "  --browser    open the system browser even when the native window is built\n"
+               "  --stats      print the timings of an image every second\n"
+               "  --no-video   send pixels even when the machine has a video or JPEG encoder\n"
+               "  --no-shared-memory  native WebKitGTK window: send the images over the bridge, as to a browser\n"
+               "  --hardware-buffers  native WebKitGTK window: ask for GPU buffers (WindowOptions::hardwareBuffers)\n"
+               "  --capture    write a PNG of the native window after six seconds, then stop\n"
+               "  --capture-frames  save numbered PNGs with a fixed 25 fps scene clock (default 1); requires --capture\n"
+               "  --capture-demo  hide statistics and switch to glass after two thirds (default 300 frames)\n"
+               "  --benchmark  time both renderers without any interface, and exit\n";
         return 2;
     }
     // WebFront's warnings on the console: a development build says there that its native window has no sandbox.

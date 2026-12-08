@@ -12,10 +12,14 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -39,6 +43,15 @@ struct ContentPolicy {
     bool noSniff{false};
     /// `Cache-Control` of the HTML files the HTTP server serves (not the routes, which set their own); empty: no header.
     std::string htmlCacheControl{};
+    /// The pages that may open the bridge from a frame: prefixes of the directory of the page ("/widgets/"), "/" for all.
+    /// Empty (the default): a page in an `<iframe>` or `<frame>` gets no bridge. The page itself says it is framed, which
+    /// stops embedding a page of the application, not a script of the same origin that means to reach the bridge.
+    std::vector<std::string> framedBridgePaths{};
+    /// `Content-Security-Policy` of the HTML files served from embedded assets. Unset: defaultContentSecurityPolicy(), which
+    /// loads from the application's own origin only. It admits inline scripts, which UI::addScript() needs, so it does not
+    /// stop injected markup from running. Empty: no header. A reply that sets the header
+    /// itself (a route) and the files of a document root or of the developer environment are left as they are.
+    std::optional<std::string> contentSecurityPolicy{};
 };
 
 namespace detail {
@@ -71,6 +84,101 @@ inline std::optional<OriginAuthority> ipv6OriginAuthority(std::string_view autho
     if (!suffix.starts_with(':') || suffix.size() == 1)
         return {};
     return OriginAuthority{host, suffix.substr(1)};
+}
+
+/// The 32 low bits an IPv6 address may end with in dotted form: four decimal numbers up to 255, without leading zeros.
+inline std::optional<std::uint32_t> dottedIPv4(std::string_view text) {
+    std::uint32_t result = 0;
+    for (int part = 0; part < 4; ++part) {
+        const auto dot    = text.find('.');
+        const auto digits = text.substr(0, dot);
+        if ((dot == std::string_view::npos) != (part == 3) || digits.empty() || digits.size() > 3 || (digits.size() > 1 && digits.front() == '0'))
+            return {};
+        std::uint32_t value = 0;
+        for (const char digit : digits) {
+            if (digit < '0' || digit > '9')
+                return {};
+            value = value * 10 + static_cast<std::uint32_t>(digit - '0');
+        }
+        if (value > 255)
+            return {};
+        result = result * 256 + value;
+        text.remove_prefix(part == 3 ? text.size() : dot + 1);
+    }
+    return result;
+}
+
+/// The pieces of `text`, hexadecimal numbers of up to four digits separated by ':', added to `pieces`; the last one may be
+/// an IPv4 address (two pieces) when `ending` says these are the last of the address.
+inline bool addIPv6Pieces(std::string_view text, bool ending, std::vector<std::uint16_t>& pieces) {
+    while (!text.empty()) {
+        const auto colon = text.find(':');
+        const auto piece = text.substr(0, colon);
+        if (ending && colon == std::string_view::npos && piece.find('.') != std::string_view::npos) {
+            const auto address = dottedIPv4(piece);
+            if (!address)
+                return false;
+            pieces.push_back(static_cast<std::uint16_t>(*address >> 16U));
+            pieces.push_back(static_cast<std::uint16_t>(*address & 0xFFFFU));
+            return true;
+        }
+        std::uint16_t value  = 0;
+        const auto    parsed = std::from_chars(piece.data(), piece.data() + piece.size(), value, 16);
+        if (piece.empty() || piece.size() > 4 || parsed.ec != std::errc{} || parsed.ptr != piece.data() + piece.size())
+            return false;
+        pieces.push_back(value);
+        if (colon == std::string_view::npos)
+            return true;
+        text.remove_prefix(colon + 1);
+        if (text.empty())
+            return false;  // a single ':' ends the address
+    }
+    return true;
+}
+
+/// The eight pieces of an IPv6 address written without brackets, or nothing for another text.
+inline std::optional<std::array<std::uint16_t, 8>> ipv6Pieces(std::string_view text) {
+    const auto                 gap = text.find("::");
+    std::vector<std::uint16_t> head, tail;
+    if (gap == std::string_view::npos) {
+        if (!addIPv6Pieces(text, true, head) || head.size() != 8)
+            return {};
+    } else if (!addIPv6Pieces(text.substr(0, gap), false, head) || !addIPv6Pieces(text.substr(gap + 2), true, tail) || head.size() + tail.size() > 7) {
+        return {};
+    }
+    std::array<std::uint16_t, 8> pieces{};
+    std::ranges::copy(head, pieces.begin());
+    std::ranges::copy(tail, pieces.end() - static_cast<std::ptrdiff_t>(tail.size()));
+    return pieces;
+}
+
+/// "[...]" as an engine writes it in an origin (the URL standard): lower case, no leading zeros, and "::" for the first of
+/// the longest runs of two zero pieces or more. Nothing for what is not an IPv6 address.
+inline std::optional<std::string> serializedIPv6Host(std::string_view bracketed) {
+    const auto pieces = ipv6Pieces(bracketed.substr(1, bracketed.size() - 2));
+    if (!pieces)
+        return {};
+    std::size_t gapStart = 8, gapLength = 1;
+    for (std::size_t start = 0, end = 0; start < 8; start = end + 1) {
+        for (end = start; end < 8 && (*pieces)[end] == 0;)
+            ++end;
+        if (end - start > gapLength)
+            gapStart = start, gapLength = end - start;
+    }
+    std::string result{"["};
+    for (std::size_t index = 0; index < 8; ++index) {
+        if (index == gapStart) {
+            result += index == 0 ? "::" : ":";
+            index  += gapLength - 1;
+            continue;
+        }
+        std::array<char, 4> digits{};
+        const auto          written = std::to_chars(digits.data(), digits.data() + digits.size(), (*pieces)[index], 16);
+        result.append(digits.data(), written.ptr);
+        if (index != 7)
+            result += ':';
+    }
+    return result + "]";
 }
 
 inline std::optional<OriginAuthority> originAuthority(std::string_view authority) {
@@ -144,7 +252,13 @@ inline std::optional<std::string> contentOrigin(std::string_view url, bool origi
     const auto     port        = originPort(authority->port, defaultPort);
     if (!port)
         return {};
-    return serializedContentOrigin(parts->scheme, authority->host, *port, defaultPort);
+    if (!authority->host.starts_with('['))
+        return serializedContentOrigin(parts->scheme, authority->host, *port, defaultPort);
+    // Two spellings of an address are one origin: the engine names the page with its own (#831).
+    const auto host = serializedIPv6Host(authority->host);
+    if (!host)
+        return {};
+    return serializedContentOrigin(parts->scheme, *host, *port, defaultPort);
 }
 
 /**
@@ -171,6 +285,31 @@ public:
         normalize(policy.navigationAllowedOrigins);
         requireReferrerPolicy(policy.referrerPolicy);
         requireFieldValue("htmlCacheControl", policy.htmlCacheControl);
+        requireContentOptions(policy);
+    }
+
+    /// The `Content-Security-Policy` of an embedded HTML file asked from `host` (the request's `Host`); empty: none.
+    /// 'self' covers the WebSocket of the same origin in current engines; older WebKit needs it named, which the host the
+    /// browser itself asked allows: the bind address would name another machine to a remote page.
+    [[nodiscard]] std::string contentSecurityPolicy(std::string_view host) const {
+        if (policy.contentSecurityPolicy)
+            return *policy.contentSecurityPolicy;
+        std::string value{"default-src 'self'; connect-src 'self'"};
+        const bool  plain = !host.empty() && std::ranges::all_of(host, [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) || std::string_view{".-:[]_"}.find(c) != std::string_view::npos;
+        });
+        if (plain)
+            value.append(applicationOrigin.starts_with("https:") ? " wss://" : " ws://").append(host);
+        value.append("; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                     "media-src 'self' blob:; object-src 'none'; base-uri 'self'");
+        return value;
+    }
+
+    /// Whether a framed page of the directory `path` may open the bridge.
+    [[nodiscard]] bool allowsFramedBridge(std::string_view path) const {
+        return std::ranges::any_of(policy.framedBridgePaths, [path](const std::string& prefix) {
+            return path.starts_with(prefix);
+        });
     }
 
     /// Throws std::invalid_argument for what the constructor would refuse in `options`, without an application URL: the server
@@ -181,6 +320,7 @@ public:
                 (void)requireOrigin(origin);
         requireReferrerPolicy(options.referrerPolicy);
         requireFieldValue("htmlCacheControl", options.htmlCacheControl);
+        requireContentOptions(options);
     }
 
     bool allowsBridge(std::optional<std::string_view> origin) const {
@@ -201,6 +341,11 @@ public:
     bool isApplicationOrigin(std::string_view url) const {
         const auto origin = contentOrigin(url);
         return origin && *origin == applicationOrigin;
+    }
+
+    /// The application's own origin, serialized as an engine writes it: lower case, without the default port.
+    [[nodiscard]] const std::string& origin() const noexcept {
+        return applicationOrigin;
     }
 
     // Popups always leave the embedded session. Only HTTP(S) is forwarded, never shell/file schemes.
@@ -228,6 +373,14 @@ public:
 private:
     ContentPolicy policy;
     std::string   applicationOrigin;
+
+    static void requireContentOptions(const ContentPolicy& options) {
+        if (options.contentSecurityPolicy)
+            requireFieldValue("contentSecurityPolicy", *options.contentSecurityPolicy);
+        for (const auto& prefix : options.framedBridgePaths)
+            if (!prefix.starts_with('/') || !prefix.ends_with('/'))
+                throw std::invalid_argument("WebFront: a framed bridge path starts and ends with '/': " + prefix);
+    }
 
     static std::string requireOrigin(std::string_view value, bool originOnly = true) {
         if (auto origin = contentOrigin(value, originOnly))

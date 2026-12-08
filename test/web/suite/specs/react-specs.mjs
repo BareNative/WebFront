@@ -3,6 +3,7 @@ import React, {StrictMode, createElement, useLayoutEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {Island, createStore, useStore} from '@webfront/react';
+import {violationsOf} from './axe-check.mjs';
 
 const until = async predicate => {
     const deadline = performance.now() + 5000;
@@ -54,7 +55,7 @@ describe('Optional wf React adapter', () => {
         try {
             expect(() => globalThis.webfrontReactStores.isolated(1)).not.toThrow();
             expect(later).toHaveBeenCalledTimes(1);
-            expect(diagnostic).toHaveBeenCalledWith('WebFront React store subscriber failed', failure);
+            expect(diagnostic).toHaveBeenCalledWith('WebFront store subscriber failed', failure);
             diagnostic.and.throwError('logging failed');
             expect(() => globalThis.webfrontReactStores.isolated(2)).not.toThrow();
             expect(later).toHaveBeenCalledTimes(2);
@@ -227,6 +228,102 @@ describe('Optional wf React adapter', () => {
             // One direct pre-start probe above, then exactly one accepted UI click.
             expect(page.toggleCalls).toBe(2);
             expect(doc.querySelector('[role="alert"]').textContent).toBe('');
+            // With the keyboard, the live region says the chosen cell and its state, also when a toggle keeps the position.
+            const said = () => doc.querySelector('main > p[role="status"]').textContent;
+            const press = key => canvas.dispatchEvent(new page.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
+            press('ArrowRight');
+            await until(() => said() === 'Row 1, column 2: alive');
+            press(' ');
+            await until(() => said() === 'Row 1, column 2: dead');
+            press('Enter');
+            await until(() => said() === 'Row 1, column 2: alive');
+            // A shortcut of the browser or the system is not the board's: neither consumed nor acted on.
+            for (const modifier of ['ctrlKey', 'altKey', 'metaKey'])
+                for (const key of ['ArrowRight', ' ', 'Enter'])
+                    expect(canvas.dispatchEvent(new page.KeyboardEvent('keydown', {key, [modifier]: true, bubbles: true, cancelable: true})))
+                        .withContext(`${modifier} ${key}`).toBeTrue();
+            await new Promise(resolve => setTimeout(resolve, 100));
+            expect(said()).toBe('Row 1, column 2: alive');
+        } finally { frame.remove(); }
+    });
+
+    it('finds no accessibility violation in the maintained example once it runs', async () => {
+        const frame = await exampleFrame();
+        try {
+            const doc = frame.contentDocument, page = frame.contentWindow;
+            await until(() => page.finishStart && doc.querySelector('canvas'));
+            page.finishStart();
+            await until(() => doc.querySelector('canvas').getAttribute('aria-disabled') === 'false'
+                && doc.querySelector('[data-testid="cpp-panel"] button'));
+            // The test page has neither the language nor the title of the page wf builds (embed.mjs): only the example is judged.
+            doc.documentElement.lang = 'en';
+            doc.title = 'Life React';
+            expect(await violationsOf(doc)).toEqual([]);
+        } finally { frame.remove(); }
+    });
+
+    it('gives the maintained example its state back after its connection was lost', async () => {
+        const frame = await exampleFrame();
+        try {
+            const doc = frame.contentDocument, page = frame.contentWindow;
+            await until(() => page.finishStart);
+            page.finishStart();
+            const canvas = doc.querySelector('canvas');
+            const status = () => doc.querySelector('[data-testid="react-status"]').textContent;
+            await until(() => canvas.getAttribute('aria-disabled') === 'false' && status().includes('5 living cells'));
+            await call(frame, 'life.react.toggle', 1023);
+            await until(() => status().includes('6 living cells'));
+            const former = doc.querySelector('[data-testid="cpp-panel"] button');
+            const first = page.finishStart;
+            page.webFront.socket.close();
+            // The test page holds this start of the new session back too.
+            await until(() => page.finishStart !== first);
+            page.finishStart();
+            // The C++ panel is rebuilt by the new session, which the restored simulation then drives.
+            await until(() => {
+                const button = doc.querySelector('[data-testid="cpp-panel"] button');
+                // The panel and the React status travel in separate messages: wait for both.
+                return button && button !== former && doc.querySelector('[data-testid="cpp-panel"] p')?.textContent.includes('6 living cells')
+                    && status().includes('6 living cells');
+            });
+            expect(status()).toContain('6 living cells');
+            expect(doc.querySelectorAll('[data-testid="cpp-panel"] button').length).toBe(1);
+            expect(doc.querySelector('[role="alert"]').textContent).toBe('');
+        } finally { frame.remove(); }
+    }, 15000);
+
+    it('empties an island revoked while the connection is lost, so that it can be lent again', async () => {
+        const frame = await page(), pageWindow = frame.contentWindow, dom = pageWindow.dom;
+        try {
+            const element = frame.contentDocument.getElementById('root');
+            const release = dom.island('panel', element);
+            await dom.connect();
+            await call(frame, 'reactPanel');
+            await until(() => element.textContent === 'C++ island');
+            pageWindow.webFront.reconnect = {delay: 2000, maxDelay: 2000};
+            pageWindow.webFront.socket.close();
+            await until(() => pageWindow.webFront.connection === 'reconnecting');
+            release();
+            expect(element.childNodes.length).toBe(0);
+            dom.island('panel', element)();
+        } finally {
+            pageWindow.webFront.reconnect = null;
+            frame.remove();
+        }
+    });
+
+    it('empties an island revoked after the connection was lost for good', async () => {
+        const frame = await page(), pageWindow = frame.contentWindow, dom = pageWindow.dom;
+        try {
+            const element = frame.contentDocument.getElementById('root');
+            const release = dom.island('panel', element);
+            await dom.connect();
+            await call(frame, 'reactPanel');
+            await until(() => element.textContent === 'C++ island');
+            pageWindow.webFront.socket.close();
+            await until(() => pageWindow.webFront.connection === 'closed');
+            release();
+            expect(element.childNodes.length).toBe(0);
         } finally { frame.remove(); }
     });
 

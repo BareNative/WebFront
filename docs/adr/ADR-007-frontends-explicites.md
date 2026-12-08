@@ -18,10 +18,13 @@
 | 1.11 | 2026-11-09 | Acceptée | Ambroise Leclerc | Contrat facultatif `static UIExecutor uiExecutor()` : le thread d'interface d'un frontend, disponible pendant que `open()` fait tourner sa boucle (ADR-020, #462). Frontend `BrowserWithUILoopFrontend` : navigateur système avec boucle facultative. | Branche `462-ui-thread-executor` |
 | 1.12 | 2026-11-13 | Acceptée | Ambroise Leclerc | Intégration dans une application hôte : contrats facultatifs `launch()`, `requestClose()` et `requiresMainThread` ; `BasicWF::start()`, `BasicWF::requestClose()` et `webfront::UIThread` (#567). | Branche `567-host-integration` |
 | 1.13 | 2026-11-16 | Proposée | Ambroise Leclerc | Modes WebKitGTK développement par défaut et distribution exigeant le sandbox ; profil par exécutable généré pour le paquet applicatif, sans runtime (#596/#597). | Branche `596-jetson-native-launch` |
+| 1.14 | 2026-12-05 | Proposée | Ambroise Leclerc | État initial, décoration et taille minimale de la fenêtre dans `WindowOptions`, appliqués par WebKitGTK et CEF seulement ; géométrie persistée, menus et zone de notification restent à faire (#764). | Branche `764-window-options` |
+| 1.15 | 2026-12-06 | Proposée | Ambroise Leclerc | Contrat facultatif `static WindowControlRef windowControl()` : la fenêtre d'un frontend intégré, contrôlée sur son thread d'interface, publiée pendant `open()`. Les options d'état de la version 1.14 sont appliquées par les quatre moteurs ; `alwaysOnTop`, `rememberAs` (géométrie persistée de la première fenêtre) et `stateDirectory` s'y ajoutent. Les limites par moteur sont dans `docs/FRONTENDS.md` ; les fenêtres secondaires ne sont ni mémorisées ni contrôlées (#764). | Branche `764-window-services` |
+| 1.16 | 2026-12-06 | Acceptée | Ambroise Leclerc | Acceptation des révisions 1.13 à 1.15. Contrat facultatif `static WindowControlRef windowControl(page)` : la fenêtre secondaire qui montre `page` (`notOpen` avant son ouverture, `closed` après), mémorisée par `WindowOptions::rememberAs` comme la première ; raccourcis globaux et zone de notification Linux dans `WindowControl` (#764). | Branches `764-secondary-window-control`, `764-global-shortcuts`, `764-linux-tray-cef-menu` |
 
 ## État et chronologie
 
-**Acceptée jusqu’à 1.12 ; révision 1.13 proposée.** Décision initiale : **2026-05-31** (version 1.0).
+**Acceptée jusqu’à 1.16** (révisions 1.13 à 1.16 acceptées le 2026-12-06). Décision initiale : **2026-05-31** (version 1.0).
 Dernière révision : **2026-11-16** (version 1.13).
 Le présent texte expose la décision en vigueur ; le tableau retrace ses états antérieurs.
 

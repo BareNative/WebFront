@@ -154,28 +154,34 @@ context. Neither sender calls nor future calls have a delivery acknowledgement
 for the write queue or an automatic response deadline. An unsuccessful write
 that does not report closure can leave a call pending until disconnection;
 sender waits can also be ended by task cancellation or application shutdown.
-Timeout composition with `resumeAfter` remains future work.
+A delay can bound the wait: `jsFunctionSender<R>(name).timeout(d)` and `jsFunction<R>(name).timeout(d)`, or
+`WebFrontConfig::callTimeout` for every typed call (zero, the default, never expires). An expired call fails with a
+`BridgeError` of code `webfront.timeout`, distinct from a disconnection; the connection stays open and the late response
+is discarded. The delay runs from the start of the call on the server context, so a `future.get()` that blocks that
+context also blocks its expiry.
 
 Cancellation before start sends no frame. Cancellation after dispatch stops
 waiting locally; JavaScript already running continues, and its late response
-is discarded. No remote cancellation command is sent to the browser.
+is discarded. No cancellation command is sent to the browser: only the browser can abandon a call to C++ (below).
 Cancellation removes the registry's reference to the receiver; the caller may
-destroy the operation inside its completion. Only the cancelled
-16-bit ID remains reserved until the response or disconnection, preventing a
-late response from completing a different call after counter wrap. Discarding a registration also checks its
+destroy the operation inside its completion. The cancelled
+32-bit ID remains reserved until the response or disconnection. Discarding a registration also checks its
 operation owner, so an obsolete completion cannot cancel a replacement using
-the same wire ID. Enough
-unanswered cancelled calls can exhaust IDs, producing an error until responses
-arrive or the connection is replaced.
+the same wire ID.
 
 Result, disconnection and stop may race: exactly one terminal completion wins.
 A receiver may destroy the operation inside that completion. Registering an
 already-stopped token also completes safely, without dispatching.
 
-`ui.jsFunction<R>(name)(...)` remains an eager `std::future<R>` call, with no
+`ui.jsFunction<R>(name)(...)` remains an eager `std::future<R>` call, with a delay but no
 cancellation API. The untyped `ui.jsFunction(name)` remains fire-and-forget.
 JavaScript-to-C++ calls still always return Promises. None of these changes adds
-richer bridge result types or remote Promise cancellation.
+richer bridge result types.
+
+A page abandons a call with `webFront.cppFunction(name, {signal})` (an `AbortSignal`) or `{timeout: milliseconds}`
+(default `webFront.defaultTimeout`, 0). The Promise rejects with the signal's reason (`AbortError` by default) or with an
+`Error` of code `webfront.timeout`, and C++ is told: the `ResultTask` answering that call is asked to stop and sends
+nothing. A synchronous callback already running finishes and its response is ignored.
 
 ## Callbacks that answer later
 
@@ -305,3 +311,57 @@ subsequent write. After external run callers return, server drain joins CPU work
 and joining its existing task scope. No CPU task or encoded/decoded buffer is detached from its
 owner. See [HTTP asset encoding](HTTP_ASSETS.md) for 503 backpressure, memory reservations and
 remaining synchronous provider-read and non-interruptible-decode limits.
+
+## Streams to the page
+
+A callback may return a `webfront::Stream<T>`, an ordered sequence of values of a bridge type:
+
+```cpp
+app.cppFunction("progress", [](std::uint32_t steps) {
+    return webfront::Stream<std::uint32_t>{[steps](webfront::StreamWriter<std::uint32_t> out) -> webfront::ResultTask<void> {
+        for (std::uint32_t step = 0; step < steps; ++step)
+            co_await out.write(step);
+    }};
+});
+```
+
+```js
+for await (const step of webFront.cppStream("progress")(100)) show(step);
+```
+
+- `write` sends the values in order and suspends the producer while the connection has more than `Stream::window` frames
+  (16 by default, 0 to wait for each) awaiting the network. `publish` sends a state: an unsent one is replaced. A
+  producer that only publishes must suspend on its own, as it runs on the server context.
+- The loop ends when `produce` returns and throws what it throws, a `BridgeError` with its code.
+- `break` (the iterator's `return()`), the `signal` of `cppStream(name, {signal})` or the disconnection stop the producer
+  through its stop token: its next `write` completes stopped. Frames already queued are discarded by the page.
+  Shutdown stops and joins the producer.
+- The back-pressure is that of the network. Values received and not yet read accumulate in the page; with
+  `{latest: true}` only the last one is kept.
+- As for any cancelled call, the page keeps the identifier of an abandoned stream until the connection closes, a few
+  bytes each: C++ sends nothing for it, so nothing would say when it is free again.
+- The call is sent at the first `next()`. A stream has no delay: `defaultTimeout` does not apply to it.
+
+## Reconnection
+
+A lost connection stays lost unless the page asks otherwise:
+
+```js
+webFront.reconnect = true; // or {attempts: 20, delay: 250, maxDelay: 10000}
+webFront.onDisconnect(error => showOffline());
+webFront.onReconnect(() => resynchronize());
+webFront.onConnectionChange(connection => {}); // "connecting", "connected", "reconnecting", "closed"
+```
+
+- Waits double from `delay` up to `maxDelay`, each drawn between half of it and all of it. After `attempts` failures in a
+  row `connection` is `"closed"` for good. `webFront.reconnect = null` stops trying.
+- Only a connection that was linked is opened again: `ready` stays the promise of the first one and rejects as before when
+  that one fails. `bound` is renewed for each connection.
+- The calls and streams pending at the loss reject with `webfront.disconnected`, as do those made while disconnected.
+  Nothing is replayed: a call is not idempotent by default.
+- For C++ a reconnection is a new `UI`: `onUIStarted` runs again, and what belonged to the former one (functions it
+  was sent, documents, stores) is gone. `ui.pageId()` is the same for every connection of one page load, so an application
+  may keep state under it and attach it again. The page chooses it: it is no authentication. Without that, or after the
+  server restarted, the page gives its own state back, as `examples/life/react/` does with its last snapshot.
+- The DOM interpreter empties the islands and connects again by itself.
+- A page whose server closed it on purpose cannot tell that from a failure: it tries again, within `attempts`.

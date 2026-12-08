@@ -115,8 +115,25 @@ if(WEBFRONT_IS_TOP_LEVEL)
 
     include(StaticAnalyzers)
 endif()
-include(CPM)
-CPMAddPackage("gh:ambroise-leclerc/stdnet#8005774eabcba7e73188c02d2eeca2ff43c4ee3a")
+include(WebFrontDependencies)
+# A package build (vcpkg, Conan) or a machine without network access gives the sources of the pinned dependencies; nothing is
+# then downloaded, CPM included, unless a downloaded engine (CEF, the WebView2 SDK) is enabled (docs/DISTRIBUTION.md).
+set(WEBFRONT_STDNET_SOURCE_DIR "" CACHE PATH "Sources of the pinned stdnet, instead of downloading them")
+set(WEBFRONT_STDEXEC_SOURCE_DIR "" CACHE PATH "Sources of the pinned stdexec, instead of downloading them")
+if(NOT WEBFRONT_STDNET_SOURCE_DIR OR WEBFRONT_EMBED_CEF OR (WEBFRONT_EMBED_WEBVIEW2 AND NOT WEBFRONT_WEBVIEW2_SDK_DIR))
+    include(CPM)
+endif()
+if(WEBFRONT_STDEXEC_SOURCE_DIR)
+    set(FETCHCONTENT_SOURCE_DIR_STDEXEC "${WEBFRONT_STDEXEC_SOURCE_DIR}")
+endif()
+# EXCLUDE_FROM_ALL: the install rules of stdnet would copy its headers beside WebFront's; WebFrontInstall.cmake installs them.
+if(WEBFRONT_STDNET_SOURCE_DIR)
+    add_subdirectory("${WEBFRONT_STDNET_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/stdnet" EXCLUDE_FROM_ALL)
+    set(stdnet_SOURCE_DIR "${WEBFRONT_STDNET_SOURCE_DIR}")
+else()
+    CPMAddPackage(URI "gh:ambroise-leclerc/stdnet#${WEBFRONT_STDNET_REVISION}" EXCLUDE_FROM_ALL YES)
+endif()
+set(WEBFRONT_USAGE_TARGET WebFront)
 webfront_include_frontend_support()
 
 include(ModuleScan)
@@ -159,6 +176,15 @@ endif()
 # What an agent configuring a project must learn at once: the development model, and how it runs wf itself.
 include(WebFrontAgentGuide)
 webfront_announce_agent_support()
+# webfront_write_sbom(): an application's SPDX bill of materials (docs/DISTRIBUTION.md).
+include(WebFrontSbom)
+# webfront_package(): an application's installer with CPack (docs/DISTRIBUTION.md).
+include(WebFrontPackage)
+# webfront_use_updater(): the optional verified updater, outside the core (docs/DISTRIBUTION.md).
+include(WebFrontUpdater)
+# webfront_link_video(): what the optional hardware video encoders need (docs/VIDEO.md).
+include(WebFrontVideo)
+include(WebFrontSharedImages)
 
 if(WEBFRONT_ENABLE_TESTING OR WEBFRONT_ENABLE_FUZZING)
   include(TestHardening)
@@ -182,4 +208,10 @@ endif()
 
 if(WEBFRONT_BUILD_EXAMPLES)
   add_subdirectory(examples)
+endif()
+
+# install() and find_package(WebFront): an embedding project owns its own installation (docs/DISTRIBUTION.md).
+option(WEBFRONT_INSTALL "Generate the install rules of the WebFront package" ${WEBFRONT_IS_TOP_LEVEL})
+if(WEBFRONT_INSTALL)
+  include(WebFrontInstall)
 endif()

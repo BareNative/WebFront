@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
         std::cerr << "Usage: WebFrontLifeReact [--port <n>] [<project directory>]\n"
                      "Without argument the project is ./"
                   << webfront::demo::LifeDeveloperOptions::defaultProject
-                  << ", created empty when missing: copy main.tsx and webfront.project.json from examples/life/react/ into it first.\n";
+                  << ", created empty when missing: copy main.tsx, Life.tsx and webfront.project.json from examples/life/react/ into it first.\n";
         return 2;
     }
     try {

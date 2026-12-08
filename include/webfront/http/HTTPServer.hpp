@@ -22,12 +22,14 @@
 #include "Encodings.hpp"
 #include "GzipCache.hpp"
 #include "GzipExecutor.hpp"
+#include "KeepAlive.hpp"
 #include "MimeType.hpp"
 #include "Ranges.hpp"
 #include "WebSocket.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstring>
@@ -41,7 +43,6 @@
 #include <mutex>
 #include <optional>
 #include <ranges>
-#include <regex>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -125,6 +126,7 @@ struct Request : Headers {
     enum class Method { Connect, Delete, Get, Head, Options, Patch, Post, Put, Trace, Undefined };
     Method      method;
     std::string uri;
+    std::string mountedFrom{};  ///< The target as it came, when a mount made `uri` relative; empty otherwise.
     int         httpVersionMajor;
     int         httpVersionMinor;
 
@@ -267,6 +269,10 @@ struct Response : Headers {
         accepted              = 202,
         partialContent        = 206,
         movedPermanently      = 301,
+        found                 = 302,
+        seeOther              = 303,
+        temporaryRedirect     = 307,
+        permanentRedirect     = 308,
         badRequest            = 400,
         unauthorized          = 401,
         forbidden             = 403,
@@ -283,6 +289,8 @@ struct Response : Headers {
     };
     StatusCode  statusCode;
     std::string content;
+    /// Set by the server when the connection stays open after this response.
+    bool keepAlive = false;
 
     static Response getStatusResponse(StatusCode code) {
         Response response;
@@ -309,9 +317,9 @@ struct Response : Headers {
             buffers.push_back(Net::Buffer(header.value));
             buffers.push_back(Net::Buffer(crlf));
         }
-        // This server handles one HTTP request per socket. Prevent a browser from
-        // reusing it before shutdown is observed; upgraded WebSockets remain open.
-        if (statusCode != switchingProtocols)
+        // Announced before the socket is shut down, so that a browser does not reuse it; HTTP/1.1 connections persist
+        // otherwise, and upgraded WebSockets remain open.
+        if (statusCode != switchingProtocols && !keepAlive)
             buffers.push_back(Net::Buffer(std::string_view{"Connection: close\r\n"}));
         buffers.push_back(Net::Buffer(crlf));
         if (!content.empty())
@@ -325,13 +333,17 @@ private:
     mutable std::string httpStatus;
 
     [[nodiscard]] static std::string toString(StatusCode code) {
-        static constexpr std::array<std::pair<StatusCode, std::string_view>, 19> names{
+        static constexpr std::array<std::pair<StatusCode, std::string_view>, 23> names{
             {{continue_, "Continue"},
              {switchingProtocols, "Switching Protocols"},
              {ok, "OK"},
              {accepted, "Accepted"},
              {partialContent, "Partial Content"},
              {movedPermanently, "Moved Permanently"},
+             {found, "Found"},
+             {seeOther, "See Other"},
+             {temporaryRedirect, "Temporary Redirect"},
+             {permanentRedirect, "Permanent Redirect"},
              {badRequest, "Bad Request"},
              {unauthorized, "Unauthorized"},
              {forbidden, "Forbidden"},
@@ -393,7 +405,8 @@ struct RouteOptions {
     std::optional<std::size_t> postBodyLimit{};
 };
 
-/// The dynamic routes of a server. Prefixes never overlap, so at most one route matches a path.
+/// The dynamic routes of a server. Prefixes never overlap, so at most one route matches a path. The root route
+/// (addRoot) answers the path "/" alone, not the paths under it.
 class RouteTable {
 public:
     struct Entry {
@@ -405,6 +418,8 @@ public:
         std::function<void(RouteReply&)> harden;
         /// See RouteOptions::postBodyLimit: unset, the route refuses `POST` with 405.
         std::optional<std::size_t> postBodyLimit;
+        /// The route answers its prefix alone ("/" for the root route), not the paths under it.
+        bool exact = false;
     };
 
 private:
@@ -470,26 +485,34 @@ public:
         // The log redaction recognizes the services space only: a secret route elsewhere could not be masked reliably.
         if (options.secretPath && !prefix.starts_with("/webfront/services/"))
             throw std::invalid_argument("A secret route must live under /webfront/services/, not '" + prefix + "'");
-        auto entry = std::make_shared<Entry>(
-            Entry{std::move(prefix), std::move(handler), options.secretPath, std::move(options.harden), options.postBodyLimit});
-        std::lock_guard lock(state->mutex);
-        for (const auto& other : state->entries)
-            if (other->prefix.starts_with(entry->prefix) || entry->prefix.starts_with(other->prefix))
-                throw std::invalid_argument("Route prefix '" + entry->prefix + "' collides with '" + other->prefix + "'");
-        state->entries.push_back(entry);
-        return {state, std::move(entry)};
+        return insert(
+            std::make_shared<Entry>(Entry{std::move(prefix), std::move(handler), options.secretPath, std::move(options.harden), options.postBodyLimit, false}));
     }
 
-    /// @return the route whose prefix starts the path, kept alive for as long as the caller holds it.
-    [[nodiscard]] std::shared_ptr<const Entry> find(std::string_view path) const {
+    /// Registers the root route: it answers the path "/" alone (with any query), every other path keeps its route or
+    /// goes to the file providers. Only RouteOptions::secretPath is refused, since a secret route lives under
+    /// /webfront/services/.
+    /// @throws std::invalid_argument for an empty handler, a secret path, or a root route already registered.
+    [[nodiscard]] Registration addRoot(RouteHandler handler, RouteOptions options = {}) {
+        if (!handler)
+            throw std::invalid_argument("A route needs a handler");
+        if (options.secretPath)
+            throw std::invalid_argument("A secret route must live under /webfront/services/, not '/'");
+        return insert(std::make_shared<Entry>(Entry{"/", std::move(handler), false, std::move(options.harden), options.postBodyLimit, true}));
+    }
+
+    /// @return the route whose prefix starts the path, or the root route for "/" (and unless `withRoot` is false), kept
+    ///         alive for as long as the caller holds it.
+    [[nodiscard]] std::shared_ptr<const Entry> find(std::string_view path, bool withRoot = true) const {
         std::lock_guard lock(state->mutex);
         for (const auto& entry : state->entries)
-            if (path.starts_with(entry->prefix))
+            if (entry->exact ? withRoot && path == entry->prefix : path.starts_with(entry->prefix))
                 return entry;
         return {};
     }
 
-    /// True for an absolute path ending with '/', other than "/", without "..", "//", "/./", control or reserved characters.
+    /// True for an absolute path ending with '/', other than "/" (see addRoot), without "..", "//", "/./", control or
+    /// reserved characters.
     [[nodiscard]] static bool validPrefix(std::string_view prefix) {
         if (prefix.size() < 2 || !prefix.starts_with('/') || !prefix.ends_with('/'))
             return false;
@@ -501,6 +524,20 @@ public:
     }
 
 private:
+    // A prefix route covers the paths that start with its prefix, an exact one only its own: two routes collide when one
+    // would answer a path of the other.
+    Registration insert(std::shared_ptr<Entry> entry) {
+        const auto covers = [](const Entry& route, const Entry& other) {
+            return route.exact ? other.exact && other.prefix == route.prefix : other.prefix.starts_with(route.prefix);
+        };
+        std::lock_guard lock(state->mutex);
+        for (const auto& other : state->entries)
+            if (covers(*entry, *other) || covers(*other, *entry))
+                throw std::invalid_argument("Route prefix '" + entry->prefix + "' collides with '" + other->prefix + "'");
+        state->entries.push_back(entry);
+        return {state, std::move(entry)};
+    }
+
     std::shared_ptr<State> state = std::make_shared<State>();
 };
 
@@ -540,6 +577,38 @@ using MountResolver = std::function<MountAnswer(std::string_view segment)>;
         std::copy_n(text.data() + sent, count, out.data());
         sent += count;
         return count;
+    };
+    return reply;
+}
+
+/// A redirection to `location`, with an empty body: `301` and `308` are permanent, which browsers may cache; `302`, `303`
+/// and `307` are temporary and carry `Cache-Control: no-store`, so that a later visit asks again (a lobby that hands out a
+/// new session answers `303 See Other`). `307` and `308` keep the method and body of the request, `303` turns them into a
+/// `GET`. Throws std::invalid_argument for a status that is not a redirection, or a location that is empty or holds a
+/// control character, which would split the header.
+[[nodiscard]] inline RouteReply redirectReply(Response::StatusCode status, std::string location) {
+    switch (status) {
+        case Response::movedPermanently:
+        case Response::found:
+        case Response::seeOther:
+        case Response::temporaryRedirect:
+        case Response::permanentRedirect:
+            break;
+        default:
+            throw std::invalid_argument("redirectReply takes a redirection status (301, 302, 303, 307 or 308), not " + std::to_string(status));
+    }
+    if (location.empty() || std::any_of(location.begin(), location.end(), [](char c) {
+            return static_cast<unsigned char>(c) < 32 || c == 127;
+        }))
+        throw std::invalid_argument("redirectReply takes a non-empty location without control characters");
+    RouteReply reply;
+    reply.status = status;
+    reply.headers.emplace_back("Location", std::move(location));
+    if (status != Response::movedPermanently && status != Response::permanentRedirect)
+        reply.headers.emplace_back("Cache-Control", "no-store");
+    reply.contentLength = 0;
+    reply.body          = [](std::span<char>) {
+        return std::size_t{0};
     };
     return reply;
 }
@@ -945,6 +1014,13 @@ public:
         secrets = std::move(prefixes);
     }
 
+    /// For the developer environment: its preview and test runner are frames, and it runs blob: modules and WebAssembly. Every
+    /// framed page may then open the bridge, and the default Content-Security-Policy is not sent (a policy the application
+    /// sets still is). Call on the context's thread, or before it runs.
+    void serveDeveloperEnvironment() noexcept {
+        developing = true;
+    }
+
     /// The content policy the handler checks upgrades with; the server also takes its deployment headers from it.
     [[nodiscard]] const detail::BoundContentPolicy& policy() const noexcept {
         return contentPolicy;
@@ -960,6 +1036,7 @@ public:
         bool     needsDecode      = false;
         bool     head             = false;
         bool     identityFallback = false;
+        bool     embedded         = false;  ///< The file is an asset compiled into the program.
         /// An unencoded file of known size, left unread to be streamed (asynchronous requests only).
         std::unique_ptr<fs::File> file{};
         /// The part of `file` a `Range` request selected: its first byte, and how many bytes follow (206).
@@ -1018,6 +1095,11 @@ private:
         response.headers.emplace_back("Content-Type", type.toString());
         if (type.type == MimeType::html && !contentPolicy.options().htmlCacheControl.empty())
             response.headers.emplace_back("Cache-Control", contentPolicy.options().htmlCacheControl);
+        if (type.type == MimeType::html && result.embedded && (!developing || contentPolicy.options().contentSecurityPolicy)) {
+            auto value = contentPolicy.contentSecurityPolicy(request.getHeaderValue("Host").value_or(""));
+            if (!value.empty())
+                response.headers.emplace_back("Content-Security-Policy", std::move(value));
+        }
         if (!result.needsDecode) {
             if (!response.getHeaderValue("Content-Length"))
                 response.headers.emplace_back("Content-Length", std::to_string(response.content.size()));
@@ -1064,6 +1146,11 @@ private:
         const auto origins = request.getHeadersValues("Origin");
         if (origins.size() > 1 || !contentPolicy.allowsBridge(origins.empty() ? std::nullopt : std::optional<std::string_view>{origins.front()}))
             return rejectWebSocketOrigin();
+        // WebFront.js marks the upgrade of a framed page (ContentPolicy::framedBridgePaths).
+        // Under a mount, framedBridgePaths names the directory as the browser sees it, not the one within the space.
+        if (const auto target = routing::splitTarget(request.mountedFrom.empty() ? request.uri : request.mountedFrom);
+            target && !developing && isFramed(target->second) && !contentPolicy.allowsFramedBridge(target->first))
+            return rejectFramedBridge();
         auto key = request.getHeaderValue("Sec-WebSocket-Key");
         if (!key)
             return {};
@@ -1073,6 +1160,24 @@ private:
         response.headers.emplace_back("Connection", "Upgrade");
         response.headers.emplace_back("Sec-WebSocket-Accept", websocket::getHashedSecKey(key.value()));
         response.headers.emplace_back("Sec-WebSocket-Protocol", "WebFront_0.1");
+        return response;
+    }
+
+    static bool isFramed(std::string_view query) {
+        for (const auto part : query | std::views::split('&'))
+            if (std::string_view(part.begin(), part.end()) == "wf-frame=1")
+                return true;
+        return false;
+    }
+
+    static Response rejectFramedBridge() {
+        constexpr std::string_view reason = "WebFront: a framed page may not open the bridge. List its directory in contentPolicy.framedBridgePaths.";
+        log::warn("{}", reason);
+        Response response;
+        response.statusCode = Response::forbidden;
+        response.content    = std::string(reason) + "\n";
+        response.headers.emplace_back("Content-Length", std::to_string(response.content.size()));
+        response.headers.emplace_back("Content-Type", "text/plain; charset=utf-8");
         return response;
     }
 
@@ -1093,7 +1198,8 @@ private:
         auto file = fs.open(requestPath);
         if (!file)
             return Response::getStatusResponse(Response::notFound);
-        auto&      response       = prepared.response;
+        auto& response            = prepared.response;
+        prepared.embedded         = file->isEmbedded();
         const bool fallback       = file->isEncoded() && encoding::isGzip(file->getEncoding()) && !request.acceptsEncoding(file->getEncoding())
                                     && request.acceptsEncoding("identity");
         prepared.identityFallback = fallback;
@@ -1175,6 +1281,7 @@ private:
     detail::BoundContentPolicy                     contentPolicy;
     gzip::ValidatedCache                           fallbackCache{maxDecodedAssetCacheSize<Policy>()};
     std::size_t                                    maxEncodedAssetSize{gzip::decodeLimits<Policy>().encoded};
+    bool                                           developing = false;
     std::shared_ptr<const routing::SecretPrefixes> secrets;
 };
 
@@ -1203,6 +1310,18 @@ public:
     Server(Server&&)                 = delete;
     Server& operator=(const Server&) = delete;
     Server& operator=(Server&&)      = delete;
+
+    /// See RequestHandler::serveDeveloperEnvironment.
+    void serveDeveloperEnvironment() noexcept {
+        requestHandler.serveDeveloperEnvironment();
+    }
+
+    /// The bounds of persistent connections; they apply to the requests answered from now on. A provider without
+    /// `ResumeAfter` cannot bound an idle wait: its connections close after every response. Call on the context's
+    /// thread, or before it runs.
+    void setKeepAlive(KeepAliveOptions options) noexcept {
+        keepAliveOptions = options;
+    }
 
     /// The bound port, including the OS-assigned port when constructed with "0".
     const std::string& port() const noexcept {
@@ -1300,6 +1419,13 @@ public:
         return routes.add(std::move(prefix), std::move(handler), std::move(options));
     }
 
+    /// Answers the root path "/" (any query) before the file providers, which would serve its `index.html`: a lobby that
+    /// redirects to a new session, for instance. Every other path keeps its routing, and the root of a space under a mount
+    /// ("/s/abc/") still serves its `index.html`. One root route at a time (std::invalid_argument); see RouteTable::addRoot.
+    [[nodiscard]] RouteTable::Registration addRootRoute(RouteHandler handler, RouteOptions options = {}) {
+        return routes.addRoot(std::move(handler), std::move(options));
+    }
+
     /// Called, on the context's thread, with the socket of a connection upgraded to a WebSocket. A handler that also takes a
     /// `const UpgradeSpace&` receives the space of the upgrade, as its mount resolved it (empty outside the mounts), and the
     /// path of the upgrade request.
@@ -1369,6 +1495,8 @@ private:
     BlockingWorker                                                            routeWorker{4};
     BlockingWorker                                                            fileWorker{2};
     std::function<void(typename Net::Socket&&, const UpgradeSpace&)>          upgradeHandler;
+    KeepAliveOptions                                                          keepAliveOptions;
+    std::atomic<std::size_t>                                                  idleConnections{0};
     mutable std::mutex                                                        mountsMutex;  // guards mounts, added from any thread
     std::vector<std::pair<std::string, std::shared_ptr<const MountResolver>>> mounts;
 
@@ -1483,8 +1611,68 @@ private:
         });
     }
 
-    // Sends a reply the server did not get from a route (a mount's refusal or redirection), then closes the connection.
-    networking::Task sendReply(typename Net::Socket& socket, bool head, RouteReply reply) {
+    /// One of the maxIdleConnections: taken when a response announces that its connection stays open, so that concurrent
+    /// responses cannot exceed the bound, and given back once the next request arrived or the connection ended.
+    class IdleSlot {
+    public:
+        IdleSlot()                           = default;
+        IdleSlot(const IdleSlot&)            = delete;
+        IdleSlot& operator=(const IdleSlot&) = delete;
+        ~IdleSlot() {
+            release();
+        }
+        bool take(std::atomic<std::size_t>& count, std::size_t limit) {
+            release();
+            if (count.fetch_add(1) >= limit) {
+                --count;
+                return false;
+            }
+            taken = &count;
+            return true;
+        }
+        void release() noexcept {
+            if (auto* count = std::exchange(taken, nullptr))
+                --*count;
+        }
+
+    private:
+        std::atomic<std::size_t>* taken = nullptr;
+    };
+
+    /// What one request leaves to its connection.
+    struct Exchange {
+        std::size_t  answered = 0;      ///< Requests already answered on the connection.
+        bool         persist  = false;  ///< The connection waits for another request.
+        bool         upgraded = false;  ///< The socket goes to the WebSocket handler.
+        bool         ended    = false;  ///< Nothing more to do: the peer left, or the idle wait ran out.
+        UpgradeSpace space{};           ///< The space of an upgrade.
+        IdleSlot     slot{};            ///< Held while the connection is kept for its next request.
+    };
+
+    static constexpr bool boundsIdleConnections = requires(typename Net::Acceptor& a) { Net::ResumeAfter(a, std::chrono::milliseconds{1}); };
+
+    // Whether the response about to be sent leaves its connection open: the request allowed it, the response has a
+    // framed length and succeeded, and the bounds are not reached. Sets what toBuffers announces.
+    void decidePersistence(Response& response, bool requestAllows, Exchange& exchange) {
+        response.keepAlive = boundsIdleConnections && requestAllows && !tasks.stopRequested() && static_cast<int>(response.statusCode) >= 200
+                             && static_cast<int>(response.statusCode) < 400 && response.getHeaderValue("Content-Length")
+                             && keepAliveOptions.idleTimeout.count() > 0 && exchange.answered + 1 < keepAliveOptions.maxRequests
+                             && exchange.slot.take(idleConnections, keepAliveOptions.maxIdleConnections);
+        exchange.persist   = response.keepAlive;
+    }
+
+    // Closes the connection after `delay` unless `settled` ends the wait first, by requesting `expired`.
+    networking::Task expireAfter(std::chrono::milliseconds                            delay,
+                                 std::shared_ptr<networking::ex::inplace_stop_source> expired,
+                                 std::shared_ptr<networking::ex::inplace_stop_source> settled) {
+        if constexpr (boundsIdleConnections)
+            co_await networking::ex::write_env(Net::ResumeAfter(acceptor, delay), networking::ex::prop{networking::ex::get_stop_token, settled->get_token()});
+        expired->request_stop();
+        co_return;  // a coroutine also for a provider without ResumeAfter, whose co_await is discarded (MSVC)
+    }
+
+    // Sends a reply the server did not get from a route (a mount's refusal or redirection).
+    networking::Task sendReply(typename Net::Socket& socket, bool head, RouteReply reply, bool requestAllows, Exchange& exchange) {
         Response response;
         try {
             routing::validateReply(reply);
@@ -1504,10 +1692,13 @@ private:
         if (head)
             response.content.clear();
         addDeploymentHeaders(response);
+        decidePersistence(response, requestAllows && (head || reply.body || reply.contentLength.value_or(0) == 0), exchange);
         co_await Net::Send(socket, response.toBuffers<Net>());
-        if (!head && reply.body)
-            co_await streamBody(routeWorker, socket, std::move(reply.body), reply.contentLength, "Mount reply", true);
-        co_await closeResponse(socket);
+        if (!head && reply.body) {
+            bool complete = false;
+            co_await streamBody(routeWorker, socket, std::move(reply.body), reply.contentLength, "Mount reply", true, &complete);
+            exchange.persist = exchange.persist && complete;
+        }
     }
 
     void configureTransport(std::shared_ptr<tls::Credentials> credentials) {
@@ -1598,8 +1789,9 @@ private:
 
     // A request, other than a WebSocket upgrade, under a registered prefix. Every method under a prefix
     // belongs to the route (405 for those it does not serve): its URLs never fall through to the providers.
-    // The routes of a space (`own`) come before the server's.
-    std::optional<RouteMatch> matchRoute(const Request& request, const RouteTable* own = nullptr) const {
+    // The routes of a space (`own`) come before the server's. Under a mount (`mounted`), the server's root route belongs
+    // to the application, not to the spaces: "/s/abc/" still serves the space's index.html.
+    std::optional<RouteMatch> matchRoute(const Request& request, const RouteTable* own = nullptr, bool mounted = false) const {
         if (request.isUpgradeRequest("websocket"))
             return {};
         auto split = routing::splitTarget(request.uri);
@@ -1607,7 +1799,7 @@ private:
             return {};
         auto route = own ? own->find(split->first) : nullptr;
         if (!route)
-            route = routes.find(split->first);
+            route = routes.find(split->first, !mounted);
         if (!route)
             return {};
         return RouteMatch{std::move(route), std::move(split->first), std::move(split->second)};
@@ -1621,7 +1813,8 @@ private:
                                 std::function<std::size_t(std::span<char>)> body,
                                 std::optional<std::uint64_t>                length,
                                 std::string                                 label,
-                                bool                                        secret = false) {
+                                bool                                        secret   = false,
+                                bool*                                       complete = nullptr) {
         try {
             std::vector<char> chunk(Policy::emissionBufferSize);
             std::uint64_t     sent = 0;
@@ -1641,6 +1834,8 @@ private:
             }
             if (length && sent != *length)
                 throw std::length_error("The body is shorter than announced");
+            if (complete)
+                *complete = true;
         } catch (const std::exception& error) {
             // The message of a handler can quote the request path, which holds a token on a secret route.
             if (secret)
@@ -1664,7 +1859,8 @@ private:
                                 std::string_view      received,
                                 std::span<char>       buffer,
                                 std::string           label,
-                                bool                  secret) {
+                                bool                  secret,
+                                Exchange&             exchange) {
         const bool head = request.method == Request::Method::Head;
         const bool post = request.method == Request::Method::Post && match.route->postBodyLimit.has_value();
         RouteReply reply;
@@ -1688,6 +1884,8 @@ private:
         // when it did not come with the headers (then `view` is in the reception buffer of serve()); both live as long as this call.
         std::string      body;
         std::string_view view;
+        bool             bodyRead = false;  // the whole announced body of a POST was read
+        bool             unread   = false;  // bytes followed what this request owns: another request, never pipelined
         try {
             std::optional<Response::StatusCode> refusal;
             if (post) {
@@ -1707,7 +1905,8 @@ private:
                         co_await Net::Send(socket, proceed);
                     }
                     if (received.size() >= *length) {
-                        view = received.substr(0, *length);  // the body came with the headers; what follows would be another request
+                        view   = received.substr(0, *length);  // the body came with the headers; what follows would be another request
+                        unread = received.size() > *length;
                     } else {
                         // A single allocation for a small body; a large one grows with what the client really sends.
                         body.reserve(std::min<std::size_t>(*length, buffer.size()));
@@ -1715,16 +1914,17 @@ private:
                         while (body.size() < *length) {
                             const auto wanted = std::min<std::size_t>(*length - body.size(), buffer.size());
                             const auto count  = co_await Net::Receive(socket, Net::Buffer(buffer.data(), wanted));
-                            if (count == 0) {  // the client ended the connection before the announced length
-                                co_await closeResponse(socket);
+                            if (count == 0)  // the client ended the connection before the announced length
                                 co_return;
-                            }
                             body.append(buffer.data(), count);
                         }
                         view = body;
                     }
+                    bodyRead = true;
                 }
             }
+            if (!post)
+                unread = !received.empty();
             if (!head && request.method != Request::Method::Get && !post) {
                 response = Response::getStatusResponse(Response::methodNotAllowed);
                 response.headers.emplace_back("Allow", match.route->postBodyLimit ? "GET, HEAD, POST" : "GET, HEAD");
@@ -1764,10 +1964,15 @@ private:
         if (head)
             response.content.clear();                // an error page keeps its Content-Length; HEAD never has a body
         addDeploymentHeaders(response);
+        // A length announced without a producer leaves the client waiting for bytes: the connection cannot be reused.
+        const bool promised = !head && !reply.body && reply.contentLength.value_or(0) != 0;
+        decidePersistence(response, !unread && !promised && allowsPersistence(request, bodyRead), exchange);
         co_await Net::Send(socket, response.toBuffers<Net>());
-        if (streaming)
-            co_await streamBody(routeWorker, socket, std::move(reply.body), reply.contentLength, std::move(label), secret);
-        co_await closeResponse(socket);
+        if (streaming) {
+            bool complete = false;
+            co_await streamBody(routeWorker, socket, std::move(reply.body), reply.contentLength, std::move(label), secret, &complete);
+            exchange.persist = exchange.persist && complete;
+        }
     }
 
     networking::Task serve(typename Net::Socket socket) {
@@ -1803,26 +2008,102 @@ private:
                 co_return;
             }
         }
+        std::array<char, Policy::receptionBufferSize> buffer;
+        Exchange                                      exchange;
+        for (;;) {
+            exchange.persist = false;
+            co_await serveExchange(socket, buffer, exchange);
+            if (exchange.ended || !exchange.persist)
+                break;
+            ++exchange.answered;
+        }
+        if (exchange.ended) {
+            // The peer left or the wait ran out: closing is a courtesy, and a connection already reset refuses it.
+            if (exchange.answered && !tasks.stopRequested()) {
+                try {
+                    co_await closeResponse(socket);
+                } catch (const std::exception& error) {
+                    log::debug("Closing an idle connection failed: {}", error.what());
+                }
+            }
+        } else if (!exchange.upgraded || tasks.stopRequested())
+            co_await closeResponse(socket);  // a stopped server hands nothing over: its drain would never end
+        else if (upgradeHandler)
+            upgradeHandler(std::move(socket), exchange.space);
+    }
+
+    // Reads the headers of a request. The first one waits as long as the connection lasts; the following ones are
+    // bounded by the idle timeout and counted among the idle connections.
+    networking::Task receiveRequest(typename Net::Socket& socket, std::span<char> buffer, Request& request, std::string_view& rest, Exchange& exchange) {
+        // `deadline` is the stop token of the reads: none for the first request, whose reads take the task's own.
+        std::shared_ptr<networking::ex::inplace_stop_source> expired, settled;
+        struct Forward {
+            networking::ex::inplace_stop_source& source;
+            void                                 operator()() noexcept {
+                source.request_stop();
+            }
+        };
+        std::optional<networking::ex::stop_callback_for_t<networking::ex::inplace_stop_token, Forward>> shutdown;
+        struct Waiting {
+            std::shared_ptr<networking::ex::inplace_stop_source> settled{};
+            ~Waiting() {
+                if (settled)
+                    settled->request_stop();
+            }
+        } waiting;
+        if (exchange.answered) {
+            expired = std::make_shared<networking::ex::inplace_stop_source>();
+            settled = std::make_shared<networking::ex::inplace_stop_source>();
+            shutdown.emplace(tasks.stopToken(), Forward{*expired});
+            waiting.settled = settled;
+            spawn(expireAfter(keepAliveOptions.idleTimeout, expired, settled));
+        }
+        while (!request.completed()) {
+            std::size_t received = 0;
+            if (!expired)
+                received = co_await Net::Receive(socket, Net::Buffer(buffer.data(), buffer.size()));
+            else {
+                try {
+                    received = co_await networking::ex::stopped_as_error(
+                        networking::ex::write_env(Net::Receive(socket, Net::Buffer(buffer.data(), buffer.size())),
+                                                  networking::ex::prop{networking::ex::get_stop_token, expired->get_token()}),
+                        std::make_error_code(std::errc::timed_out));
+                } catch (const std::exception&) {
+                    // An idle connection that expires, is stopped or fails ends without an answer.
+                    exchange.ended = true;
+                    co_return;
+                }
+            }
+            if (received == 0) {  // the client closed the connection
+                exchange.ended = true;
+                co_return;
+            }
+            const char* end  = buffer.data() + received;
+            const char* stop = request.consume(static_cast<const char*>(buffer.data()), end);
+            if (request.completed())
+                rest = std::string_view(stop, end);
+        }
+        exchange.slot.release();
+    }
+
+    // One request and its response.
+    networking::Task serveExchange(typename Net::Socket& socket, std::span<char> buffer, Exchange& exchange) {
+        UpgradeSpace& space = exchange.space;
+        space               = {};  // nothing of the previous request of this connection: its space is not this one's
         Request                                                     request;
         std::optional<typename gzip::DecodeExecutor<Decode>::Lease> lease;
         std::unique_ptr<fs::File>                                   streamed;
         std::uint64_t                                               streamOffset = 0, streamLength = 0;
         bool                                                        head           = false;
         bool                                                        servicesTarget = false;
+        bool                                                        persistent     = false;  // the request allows another one
         Response                                                    response;
-        UpgradeSpace                                                space;  // the space resolved for a request under a mount
         try {
-            std::array<char, Policy::receptionBufferSize> buffer;
-            std::string_view                              rest;  // received after the headers, still in `buffer`: the start of a body
-            while (!request.completed()) {
-                const auto received = co_await Net::Receive(socket, Net::Buffer(buffer));
-                if (received == 0)
-                    co_return;  // the client closed the connection
-                const char* end  = buffer.data() + received;
-                const char* stop = request.consume(static_cast<const char*>(buffer.data()), end);
-                if (request.completed())
-                    rest = std::string_view(stop, end);
-            }
+            std::string_view rest;  // received after the headers, still in `buffer`: the start of a body
+            co_await receiveRequest(socket, buffer, request, rest, exchange);
+            if (exchange.ended)
+                co_return;
+            persistent = rest.empty() && allowsPersistence(request);
             std::shared_ptr<const RouteTable> spaceRoutes;
             std::string                       mountPrefix;  // the prefix of the mount of the request, if any
             std::string                       original;     // the target as it came, before a mount made it relative
@@ -1831,13 +2112,14 @@ private:
                     log::info("Received request {} under a mount: answered by its resolver ({})",
                               request.getMethodName(),
                               static_cast<int>(mounted->reply->status));
-                    co_await sendReply(socket, request.method == Request::Method::Head, std::move(*mounted->reply));
+                    co_await sendReply(socket, request.method == Request::Method::Head, std::move(*mounted->reply), persistent, exchange);
                     co_return;
                 }
-                space       = UpgradeSpace{std::move(mounted->space), std::move(mounted->target), {}};
-                mountPrefix = std::move(mounted->prefix);
-                spaceRoutes = std::move(mounted->routes);
-                original    = std::exchange(request.uri, std::move(mounted->uri));
+                space               = UpgradeSpace{std::move(mounted->space), std::move(mounted->target), {}};
+                mountPrefix         = std::move(mounted->prefix);
+                spaceRoutes         = std::move(mounted->routes);
+                original            = std::exchange(request.uri, std::move(mounted->uri));
+                request.mountedFrom = original;
             }
             if (request.isUpgradeRequest("websocket")) {
                 // The upgrade is accepted where a file would be served, and refused as a file request is otherwise.
@@ -1846,7 +2128,7 @@ private:
                     throw BadRequestException();
                 space.requestPath = std::move(target->first);
             }
-            auto match = matchRoute(request, spaceRoutes.get());
+            auto match = matchRoute(request, spaceRoutes.get(), !mountPrefix.empty());
             // Under a mount, the logs show the whole path as it came, the mount's segment and the secret segments masked; a
             // secret prefix covers it as the server read it and as the space reads it. The query may quote a URL: never shown.
             const auto shown = [&](std::string_view path) {
@@ -1867,7 +2149,7 @@ private:
             if (match) {
                 const bool secret = match->route->secretPath || quietErrors;
                 auto       label  = shown(match->route->prefix);
-                co_await serveRoute(socket, std::move(request), std::move(*match), rest, buffer, std::move(label), secret);
+                co_await serveRoute(socket, std::move(request), std::move(*match), rest, buffer, std::move(label), secret, exchange);
                 co_return;
             }
             head                 = request.method == Request::Method::Head;
@@ -1912,8 +2194,11 @@ private:
         if (head)
             response.content.clear();  // an error page keeps its Content-Length; HEAD never has a body
         addDeploymentHeaders(response);
+        exchange.upgraded = response.statusCode == Response::switchingProtocols;
+        decidePersistence(response, persistent && !exchange.upgraded, exchange);
         co_await Net::Send(socket, response.toBuffers<Net>());
-        if (streamed)
+        if (streamed) {
+            bool complete = false;
             co_await streamBody(
                 fileWorker,
                 socket,
@@ -1932,11 +2217,10 @@ private:
                 },
                 streamLength,
                 "File response",
-                servicesTarget);
-        if (response.statusCode != Response::switchingProtocols || tasks.stopRequested())
-            co_await closeResponse(socket);  // a stopped server hands nothing over: its drain would never end
-        else if (upgradeHandler)
-            upgradeHandler(std::move(socket), space);
+                servicesTarget,
+                &complete);
+            exchange.persist = exchange.persist && complete;
+        }
     }
 };
 

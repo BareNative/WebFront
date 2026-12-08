@@ -73,6 +73,11 @@ public:
             throw std::invalid_argument("A File needs a byte source");
     }
 
+    /// Whether the bytes are assets compiled into the program, not read from a disk or a provider's own storage.
+    [[nodiscard]] bool isEmbedded() const {
+        return fileType == FileType::staticData;
+    }
+
     [[nodiscard]] bool isEncoded() const {
         return !encoding.empty();
     }

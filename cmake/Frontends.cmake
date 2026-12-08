@@ -198,11 +198,13 @@ webfront_register_frontend(WKWebView
     PLATFORMS Darwin SUPPORT WKWebViewSupport
     TEST_PLATFORMS Darwin TEST_NAME WebFrontWKWebViewIntegration TEST_TIMEOUT 90
     TEST_SETUP webfront_add_wkwebview_tests)
+# The Jasmine suite takes close to 90 s on the hosted runner (Debug, coverage) and more than 140 s in the weekly tier, beside
+# the developer environment's browser tests: the timeout leaves a margin over that run, not over a local one.
 webfront_register_frontend(WebKitGTK
     NATIVE STARTUP_TRACE OPTION WEBFRONT_EMBED_WEBKITGTK POLICY strict
     DESCRIPTION "Enable the system WebKitGTK 6.0 embedded frontend (Linux only)"
     PLATFORMS Linux SUPPORT WebKitGTKSupport
-    TEST_PLATFORMS Linux TEST_NAME WebFrontWebKitGTKIntegration TEST_TIMEOUT 90 XVFB_LINUX
+    TEST_PLATFORMS Linux TEST_NAME WebFrontWebKitGTKIntegration TEST_TIMEOUT 240 XVFB_LINUX
     TEST_SETUP webfront_add_webkitgtk_tests)
 webfront_register_frontend(CEF
     OPTION WEBFRONT_EMBED_CEF POLICY lenient
@@ -438,12 +440,19 @@ function(webfront_add_browser_tests target frontend assets_directory lifecycle_t
         if(WEBFRONT_FRONTEND_${frontend}_XVFB_LINUX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
             set(lifecycle_command "${XVFB_RUN_EXECUTABLE}" -a ${lifecycle_command})
         endif()
-        set(lifecycle_modes no-bridge early-close rejected-ready navigation-failure path-encoding content-policy navigation-allow-list view-association stage-report)
+        set(lifecycle_modes no-bridge early-close rejected-ready navigation-failure path-encoding content-policy navigation-allow-list view-association stage-report ipv6-bind)
         list(APPEND lifecycle_modes ui-executor native-window second-open host-close second-window)
+        list(APPEND lifecycle_modes window-services window-persistence)
         # A closed secondary window disconnects at once, window after window: WKWebView's page outlived its window (#702),
         # and WebView2's page its controller (#708).
         if(frontend MATCHES "^(WKWebView|WebView2)$")
             list(APPEND lifecycle_modes secondary-close)
+            # Their context menu is modal: window-services answers it by injection, window-context shows it and chooses in it.
+            list(APPEND lifecycle_modes window-context)
+        endif()
+        # What the engine exposes to UI Automation, read from the process as a screen reader's client would (docs/ACCESSIBILITY.md).
+        if(frontend STREQUAL "WebView2")
+            list(APPEND lifecycle_modes accessibility-tree)
         endif()
         # CEF neither supports nor checks a secondary thread: nothing to observe there (docs/HOST_INTEGRATION.md).
         if(NOT frontend STREQUAL "CEF")
@@ -456,6 +465,8 @@ function(webfront_add_browser_tests target frontend assets_directory lifecycle_t
             webfront_set_browser_test_properties("${lifecycle_name}" "${assets_directory}"
                 "${WEBFRONT_FRONTEND_${frontend}_TEST_TIMEOUT}")
         endforeach()
+        # A machine or a container without an IPv6 loopback cannot bind it.
+        set_tests_properties(${frontend}Lifecycle-ipv6-bind PROPERTIES SKIP_RETURN_CODE 77)
         # Start-up time of the native windows, cold and warm (#611), only for a frontend that declared STARTUP_TRACE: the
         # script reads the `WebFront startup: window shown at <ms> ms` milestone that WEBFRONT_STARTUP_TRACE=1 prints.
         if(WEBFRONT_FRONTEND_${frontend}_STARTUP_TRACE)

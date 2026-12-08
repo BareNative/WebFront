@@ -104,6 +104,136 @@ const bootstrapped = async (page, what) => {
         await delay(100);
     }
 };
+async function hotReplacement(context) {
+    const frame = context.preview;
+    const source = async name => (await fetch(`/fixtures/life-react/${name}`)).text();
+    const page = () => frame.contentDocument;
+    const view = () => frame.contentWindow;
+    const find = selector => page()?.querySelector(selector);
+    const text = selector => find(selector)?.textContent ?? '';
+    const slowly = {attempts: 1200, every: 50};
+    let output = '';
+    const shows = async (predicate, what) => eventually(predicate, () => `${what}\nwf dev wrote:\n${output}\nPage: ${page()?.body?.textContent?.slice(0, 500)}`, slowly);
+    const dev = async (entry, body) => {
+        output = '';
+        const stop = new AbortController();
+        const done = execute(['dev', entry], {...context, signal: stop.signal, write: chunk => { output += chunk; }}).then(() => null, error => error);
+        try { await body(); } finally { stop.abort(new Error('Interrupted')); await done; }
+    };
+    const count = pattern => output.match(new RegExp(pattern, 'g'))?.length ?? 0;
+    // Writes one file and waits for the loop to say what it did with it.
+    const edit = async (path, content, said) => {
+        const before = count(said);
+        await writeFile(path, content);
+        await shows(() => count(said) > before, `Editing ${path} must report ${said}`);
+    };
+
+    await execute(['init'], context);
+    await execute(['install', 'react@19.3.1', 'react-dom@19.3.1', '@webfront/react@0.2.0'], context);
+    const main = await source('main.tsx');
+    const component = "import './style.css';\n" + await source('Life.tsx');
+    const title = 'Game of Life · React + C++ island';
+    assert(component.includes(title), 'The component of Life React must carry the title the test edits');
+    await writeFile('ui/main.tsx', main);
+    await writeFile('ui/Life.tsx', component);
+    await writeFile('ui/style.css', 'h1 { color: rgb(1, 2, 3); }\n');
+    await dev('ui/main.tsx', async () => {
+        const status = () => text('[data-testid="react-status"]');
+        const step = () => find('[data-testid="cpp-step"]');
+        await shows(() => /Preview ready/.test(output) && step() && find('canvas')?.getAttribute('aria-disabled') === 'false', 'Life React must start');
+        for (let generation = 1; generation <= 3; ++generation) {
+            step().click();
+            await shows(() => status().startsWith(`Generation ${generation} `), `C++ must reach generation ${generation}`);
+        }
+        // A state of the component itself: the cell chosen with the keyboard.
+        find('canvas').dispatchEvent(new (view().KeyboardEvent)('keydown', {key: 'ArrowRight', bubbles: true}));
+        await shows(() => /column 2/.test(text('[role="status"]')), 'The keyboard must choose a cell');
+        const kept = {document: page(), window: view(), socket: view().webFront.socket, status: status(),
+            cell: text('[role="status"]'), id: await view().webFront.cppFunction('test.uiId')()};
+        const unchanged = async what => {
+            assert(page() === kept.document && view() === kept.window, `${what} must not reload the page`);
+            assert(status() === kept.status && text('[role="status"]') === kept.cell, `${what} must keep the state: ${status()} / ${text('[role="status"]')}`);
+            assert(view().webFront.socket === kept.socket && await view().webFront.cppFunction('test.uiId')() === kept.id,
+                `${what} must keep the connection`);
+        };
+
+        await edit('ui/Life.tsx', component.replace(title, 'Replaced in place'), 'Hot update: ui/Life.tsx');
+        await shows(() => text('h1') === 'Replaced in place', 'The component must render its new version');
+        await unchanged('A component edit');
+
+        const color = () => view().getComputedStyle(find('h1')).color;
+        await writeFile('ui/style.css', 'h1 { color: rgb(4, 5, 6); }\n');
+        await shows(() => color() === 'rgb(4, 5, 6)', 'The stylesheet must be replaced');
+        await unchanged('A stylesheet edit');
+
+        await writeFile('ui/Life.tsx', component.replace(title, 'Broken').replace('const [cursor', 'const = [cursor'));
+        await shows(() => find('#webfront-build-diagnostics')?.textContent.includes('Life.tsx'), 'A compile error must be shown over the page');
+        assert(text('h1') === 'Replaced in place', 'A compile error must keep the former interface');
+        await unchanged('A compile error');
+        await edit('ui/Life.tsx', component.replace(title, 'Recovered'), 'Hot update: ui/Life.tsx');
+        await shows(() => text('h1') === 'Recovered' && !find('#webfront-build-diagnostics'), 'The corrected component must replace the diagnostic');
+        await unchanged('The recovery');
+        // The replaced component still calls C++ and receives its store.
+        step().click();
+        await shows(() => status().startsWith('Generation 4 '), 'The replaced component must still receive the C++ store');
+
+        // The entry accepts no update: the page is reloaded.
+        await edit('ui/main.tsx', main + 'document.title = "reloaded";\n', 'Full reload: project:ui/main.tsx does not accept updates');
+        await shows(() => page() !== kept.document && page()?.title === 'reloaded' && step(), 'A change of the entry must reload the page');
+    });
+
+    // import.meta.hot without React: accept and dispose.
+    const counter = label => `export const label = '${label}';\n`
+        + `const root = document.getElementById('root')!;\n`
+        + `const former = (import.meta as any).hot?.data.runs ?? 0;\n`
+        + `root.textContent = label + ' ' + (former + 1);\n`
+        + `(import.meta as any).hot?.dispose((data: any) => { data.runs = former + 1; });\n`
+        + `(import.meta as any).hot?.accept();\n`;
+    // An import used only under import.meta.hot is linked too.
+    await writeFile('plain/tool.ts', "export const tool = 'tool';\n");
+    await writeFile('plain/main.ts', "import './counter';\nimport {tool} from './tool';\nif ((import.meta as any).hot) document.body.dataset.tool = tool;\nimport {name} from './name';\nimport data from './data.json';\nimport icon from './icon.svg';\n"
+        + "document.title = name;\ndocument.body.dataset.linked = data.word + ' ' + /assets\\/icon-\\w+\\.svg$/.test(icon);\n");
+    await writeFile('plain/data.json', '{"word": "json"}\n');
+    await writeFile('plain/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
+    await writeFile('plain/counter.ts', counter('one'));
+    await writeFile('plain/name.ts', "export const name = 'first';\n");
+    await dev('plain/main.ts', async () => {
+        await shows(() => text('#root') === 'one 1', 'The plain entry must start');
+        assert(page().body.dataset.tool === 'tool', 'A module imported under import.meta.hot only must run');
+        assert(page().body.dataset.linked === 'json true', `JSON and assets must be linked: ${page().body.dataset.linked}`);
+        const shown = page();
+        await edit('plain/counter.ts', counter('two'), 'Hot update: plain/counter.ts');
+        await shows(() => text('#root') === 'two 2', 'An accepting module must run again with the data its former version left');
+        assert(page() === shown, 'An accepted update must not reload the page');
+        await edit('plain/name.ts', "export const name = 'second';\n", 'Full reload');
+        await shows(() => page() !== shown && page()?.title === 'second' && text('#root') === 'two 1', 'A module that does not accept must reload');
+    });
+
+    // A literal dynamic import is linked by the registry: the module it loads is replaced in place.
+    await writeFile('lazy/main.ts', "(import.meta as any).hot?.accept();\nvoid import('./later').then(later => { document.title = later.word; });\n");
+    await writeFile('lazy/later.ts', "export const word = 'later';\n");
+    await dev('lazy/main.ts', async () => {
+        await shows(() => page()?.title === 'later', 'A dynamic import must load its module');
+        assert(!/No hot update/.test(output), `A literal dynamic import must be previewed hot:\n${output}`);
+        const shown = page();
+        await edit('lazy/later.ts', "export const word = 'edited';\n", 'Hot update: lazy/later.ts');
+        await shows(() => page()?.title === 'edited', 'The module loaded by import() must be replaced');
+        assert(page() === shown, 'Replacing a module loaded by import() must not reload the page');
+    });
+
+    // An import of a computed specifier is the browser's, as in the bundle (Life React loads the DOM interpreter so).
+    await writeFile('computed/main.ts', "(import.meta as any).hot?.accept();\nconst name = '/absent-module.js';\n"
+        + "void import(name).then(() => { document.title = 'loaded'; }, () => { document.title = 'refused by the browser'; });\n");
+    await dev('computed/main.ts', async () => {
+        await shows(() => page()?.title === 'refused by the browser', 'An import of a computed specifier must be left to the browser');
+        assert(!/No hot update/.test(output), `A computed import must not prevent a hot preview:\n${output}`);
+    });
+
+    // Nothing of the hot replacement reaches a build.
+    await execute(['build', 'plain/main.ts'], context);
+    const built = new TextDecoder().decode(await readFile('.webfront/developer/build/app.js'));
+    assert(!/__wfHot|__webfront_hmr__|RefreshReg/.test(built), 'A build must not carry the hot replacement');
+}
 try {
     await webFront.ready;
     await bootstrapped(document, 'The bootstrap page');
@@ -120,8 +250,9 @@ try {
         assert(httpResponses[0].status === 200 && httpResponses[1].status === 501,
             'Concurrent HTTP responses must retain their own status lines');
         for (const response of httpResponses) {
-            assert(response.headers.get('Connection')?.toLowerCase() === 'close',
-                'HTTP responses must announce closure while the bridge WebSocket stays connected');
+            // A success keeps its connection (#765, nothing to announce in HTTP/1.1); an error closes it.
+            assert((response.headers.get('Connection')?.toLowerCase() === 'close') === (response.status >= 400),
+                'Only failed HTTP responses must announce closure while the bridge WebSocket stays connected');
             await response.arrayBuffer();
         }
     }
@@ -150,7 +281,7 @@ try {
     const environment = await (await fetch('/webfront/developer/environment/environment.json')).json();
     const currentDistribution = !config.environment.startsWith('https:');
     assert(!currentDistribution || runtime.interruptKey === '\x1b', 'The environment must interrupt a command on Escape');
-    if (currentDistribution) assert(JSON.stringify(Object.keys(environment.starters)) === JSON.stringify(['app', 'life']), 'Only the application and Life starters must be shipped');
+    if (currentDistribution) assert(JSON.stringify(Object.keys(environment.starters)) === JSON.stringify(['app', 'life', 'store']), 'Only the application, Life and store starters must be shipped');
     config.starters = Object.fromEntries(Object.entries(environment.starters).map(([name, value]) => [name, {url: new URL(value.archive, new URL(config.environment, location.href)).href, integrity: value.integrity}]));
     const createFrame = () => {
         const frame = document.createElement('iframe');
@@ -160,6 +291,11 @@ try {
     };
     const context = {bridge: webFront, config, createFrame, preview: document.getElementById('preview'), signal: new AbortController().signal,
         write: text => console.log(text)};
+    // Hot replacement in wf dev (#763): a part of its own, on the environment built from the sources.
+    if (part === 'hot') {
+        await hotReplacement(context);
+        throw new Done('Hot replacement: Fast Refresh keeping state and connection, stylesheet, error and recovery, reload fallback and import.meta.hot passed');
+    }
     if (wants('app') && currentDistribution) assert(await execute(['create', 'pi'], context).then(() => false, error => /Unknown pinned starter/.test(error.message)),
         'The retired PI starter must not be offered');
     await execute(['create', 'life'], context);
@@ -375,6 +511,37 @@ try {
         button('clear').click();
         await delay(400);
         assert(button('generation').textContent === '0000' && button('population').textContent === '0', 'Clear must discard stale replies');
+        // The same cells with the keyboard alone: arrows choose, Space and Enter toggle, and the choice is said.
+        const board = life.querySelector('canvas');
+        assert(board.tabIndex === 0, 'The board must be reachable with Tab');
+        const press = key => board.dispatchEvent(new frame.contentWindow.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
+        press(' ');
+        await waitFor(() => button('population').textContent === '1', 'Plant a cell with Space');
+        press('ArrowRight');
+        await waitFor(() => life.querySelector('.spoken').textContent === 'Row 15, column 16: dead', 'The chosen cell must be announced');
+        press('Enter');
+        await waitFor(() => button('population').textContent === '2', 'Plant a second cell with Enter');
+        press('Enter');
+        await waitFor(() => button('population').textContent === '1', 'Remove it with Enter');
+        // The announcement follows the board, whatever changes it.
+        const spoken = () => life.querySelector('.spoken').textContent;
+        press('Enter');
+        await waitFor(() => spoken() === 'Row 15, column 16: alive', 'The toggled cell must be said alive');
+        button('clear').click();
+        await waitFor(() => button('population').textContent === '0' && spoken() === 'Row 15, column 16: dead', `Clear must update what is said: ${spoken()}`);
+        button('pattern-glider').click();
+        await waitFor(() => spoken() === 'Row 15, column 16: alive', `A pattern must update what is said: ${spoken()}`);
+        button('pattern-blinker').click();
+        await waitFor(() => spoken() === 'Row 15, column 16: dead', `Another pattern must update what is said: ${spoken()}`);
+        button('step').click();
+        await waitFor(() => button('generation').textContent === '0001' && spoken() === 'Row 15, column 16: alive', `A step must update what is said: ${spoken()}`);
+        // While playing, the region says nothing rather than one announcement per generation.
+        button('play').click();
+        await waitFor(() => spoken() === '', 'Nothing is announced while playing');
+        button('play').click();
+        await waitFor(() => spoken() !== '', 'The state is said again once paused');
+        button('clear').click();
+        await waitFor(() => button('population').textContent === '0', 'Clear after the keyboard');
         // Paint across an octet boundary, then let C++ eliminate the two isolated cells.
         button('view').click();
         await waitFor(() => button('view').getAttribute('aria-pressed') === 'true', 'Plan view');
@@ -686,6 +853,9 @@ try {
         };
         const readManifest = async () => JSON.parse(new TextDecoder().decode(await readFile('webfront.project.json')));
         const specsOf = async specs => writeFile('webfront.project.json', JSON.stringify({...await readManifest(), test: {specs}}, null, 2));
+        // wf init declared the accessibility spec that the starter carries in ui/ (#768).
+        assert(JSON.stringify((await readManifest()).test) === '{"specs":["ui/accessibility.spec.mjs"]}', `wf init must declare the starter's spec: ${JSON.stringify(await readManifest())}`);
+        await writeFile('webfront.project.json', JSON.stringify({...await readManifest(), test: undefined}, null, 2));
         assert(/No specs: declare "test"/.test((await tested()).error?.message), 'wf test must ask for declared specs');
         await writeFile('tests/pass.spec.js', "describe('passing', () => {\n    it('adds', () => expect(1 + 1).toBe(2));\n    it('is pending', () => pending('not yet'));\n" +
             "    it('awaits', async () => { await Promise.resolve(); expect(true).toBeTrue(); });\n});\n");
@@ -894,6 +1064,165 @@ try {
         assert(exits[2] === 1, 'A command that fails and a result that cannot be sent must both end non-zero');
         await nonInteractive(['list'], {...runContext(), reporter: () => { throw new Error('bridge down'); }, onExit: code => exits.push(code)});
         assert(exits[3] === 1, 'A result that cannot be sent must not end the session with 0');
+        await progress('accessibility');
+        // toBeAccessible (#768) fails without axe-core, rather than passing unchecked; with it, a button without a name fails.
+        await writeFile('tests/button.spec.js', "describe('a button', () => {\n    it('has a name', async () => {\n" +
+            "        await expectAsync(document.body.appendChild(document.createElement('button'))).toBeAccessible();\n    });\n});\n");
+        await specsOf(['tests/button.spec.js']);
+        const unaudited = await tested();
+        assert(unaudited.error?.exitCode === 1 && /wf install axe-core/.test(unaudited.error.message), `toBeAccessible must ask for axe-core: ${unaudited.error}`);
+        await execute(['install', 'axe-core@4.10.3'], context);
+        const unnamed = await tested();
+        assert(unnamed.error?.exitCode === 1 && /button-name/.test(unnamed.error.message), `A button without a name must fail: ${unnamed.error?.message ?? unnamed.text}`);
+        // What axe cannot decide (text over a gradient) passes, unless the spec asks for it to fail.
+        await writeFile('tests/undecided.spec.js', "describe('text over a gradient', () => {\n"
+            + "    const shown = () => Object.assign(document.body.appendChild(document.createElement('p')), {textContent: 'Over a gradient'});\n"
+            + "    const styled = p => { p.style.cssText = 'background: linear-gradient(#fff, #000); color: #777'; return p; };\n"
+            + "    it('passes by default', async () => { const p = styled(shown()); try { await expectAsync(p).toBeAccessible(); } finally { p.remove(); } });\n"
+            + "    it('fails when asked', async () => { const p = styled(shown()); try { await expectAsync(p).not.toBeAccessible({incomplete: 'fail'}); } finally { p.remove(); } });\n"
+            + "});\n");
+        await specsOf(['tests/undecided.spec.js']);
+        const undecided = await tested();
+        assert(undecided.report?.status === 'passed' && undecided.report.total === 2, `incomplete: 'fail' must fail what axe cannot decide: ${undecided.error?.message ?? JSON.stringify(undecided.report)}`);
+        // The starters' own specs pass: no violation in the interface of either.
+        await execute(['install', 'react@19.3.1', 'react-dom@19.3.1'], context);
+        await specsOf(['ui/accessibility.spec.mjs']);
+        const life = await tested();
+        assert(life.report?.status === 'passed' && life.report.total === 2, `The Life starter must have no violation: ${life.error?.message}`);
+        // The project has a manifest already, so wf init will not declare the spec: wf create does, or says how.
+        const created = await execute(['create', 'app', 'appui'], context);
+        assert(/Accessibility check: wf install/.test(created) && /add "appui\/accessibility\.spec\.mjs" to "test\.specs"/.test(created),
+            `wf create must say how to run the check: ${created}`);
+        const {test: declared, ...untested} = await readManifest();
+        await writeFile('webfront.project.json', JSON.stringify(untested));
+        const adopted = await execute(['create', 'app', 'otherui'], context);
+        assert(JSON.stringify((await readManifest()).test) === '{"specs":["otherui/accessibility.spec.mjs"]}' && /wf test runs otherui/.test(adopted),
+            `wf create must declare the spec of a project without tests: ${adopted}`);
+        // The starter is in place once downloaded: a manifest that cannot take the declaration is a warning, not a failure.
+        const manifestText = new TextDecoder().decode(await readFile('webfront.project.json'));
+        await writeFile('webfront.project.json', '{');
+        const warned = await execute(['create', 'app', 'warnedui'], context).catch(error => `failed: ${error.message}`);
+        assert(/Created warnedui/.test(warned) && /Warning: /.test(warned) && /add "warnedui\/accessibility\.spec\.mjs" to "test\.specs"/.test(warned),
+            `wf create must only warn when it cannot declare the spec: ${warned}`);
+        await writeFile('webfront.project.json', manifestText);
+        await specsOf(['appui/accessibility.spec.mjs']);
+        const application = await tested();
+        assert(application.report?.status === 'passed' && application.report.total === 2, `The app starter must have no violation: ${application.error?.message}`);
+
+        await execute(['create', 'store', 'storeui'], context);
+        await specsOf(['storeui/accessibility.spec.mjs']);
+        const stored = await tested();
+        assert(stored.report?.status === 'passed' && stored.report.total === 2, `The store starter must have no violation: ${stored.error?.message}`);
+
+        // The environment's own pages: the terminal, the tab's menu and every inspector panel, with the same rules.
+        const auditLock = await runtime.readLock(webFront);
+        const axeSource = new TextDecoder().decode(await readFile(
+            `.webfront/developer/packages/${auditLock.packages[auditLock.roots['axe-core'].id].key}/axe.min.js`));
+        const violations = [];
+        const audit = async (view, what, target = view.document) => {
+            if (!view.axe) view.eval(axeSource);
+            const report = await view.axe.run(target, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']}, iframes: false});
+            // A check that looked at nothing proves nothing.
+            assert(report.passes.length > 0, `The audit of ${what} checked no rule`);
+            for (const rule of report.violations)
+                violations.push(`${what}: ${rule.id}: ${rule.nodes.slice(0, 4).map(node => `${node.target.join(' ')} {${node.failureSummary.replace(/\s+/g, ' ')}}`).join(', ')}`);
+        };
+        const until = (predicate, message) => eventually(predicate, message, {attempts: 600});
+        await execute(['preview', 'appui/main.ts'], context);
+        const audited = document.createElement('iframe');
+        audited.style.cssText = 'position:fixed;left:0;top:0;width:900px;height:600px;border:0;z-index:2147483647;background:#141821';
+        audited.src = location.pathname;
+        document.body.append(audited);
+        try {
+            await until(() => audited.contentDocument?.querySelector('.webfront-terminal-toggle')
+                && audited.contentDocument.getElementById('preview')?.contentDocument?.getElementById('greet'), 'The audited page did not open its interface');
+            const view = audited.contentWindow, page = audited.contentDocument;
+            await audit(page.getElementById('preview').contentWindow, 'application preview');
+            await audit(view, 'page with the terminal collapsed');
+            const toggle = page.querySelector('.webfront-terminal-toggle');
+            toggle.click();
+            await until(() => page.activeElement?.classList.contains('xterm-helper-textarea'), 'The tab must give the keys to the terminal');
+            assert(page.activeElement.getAttribute('aria-label') === runtime.terminalLabel, 'The terminal must say how to leave it');
+            // No keyboard trap: Tab completes and is the terminal's; Shift+Tab is left to the browser, which moves the focus.
+            const tab = new view.KeyboardEvent('keydown', {bubbles: true, cancelable: true, key: 'Tab', shiftKey: true});
+            Object.defineProperty(tab, 'keyCode', {get: () => 9});
+            page.activeElement.dispatchEvent(tab);
+            assert(!tab.defaultPrevented, 'Shift+Tab must not be taken by the terminal');
+            await audit(view, 'floating terminal');
+            const key = (target, init) => target.dispatchEvent(new view.KeyboardEvent('keydown', {bubbles: true, cancelable: true, ...init}));
+            toggle.focus();
+            key(toggle, {key: 'F10', shiftKey: true});
+            await until(() => page.querySelector('.webfront-menu'), 'Shift+F10 must open the menu');
+            await audit(view, 'tab menu');
+        } finally { audited.remove(); }
+        // The inspectors answer only the main frame of the view: they are driven in this page, with the keyboard.
+        await execute(['preview', 'appui/main.ts'], context);
+        {
+            const view = window, page = document;
+            const toggle = () => page.querySelector('.webfront-terminal-toggle');
+            const key = (target, init) => target.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, cancelable: true, ...init}));
+            const entry = (level, index) => page.querySelectorAll('.webfront-menu')[level]?.querySelectorAll('[role=menuitem]')[index];
+            await until(() => toggle() && getComputedStyle(toggle()).display !== 'none', 'The tab of the interface must be shown');
+            toggle().focus();
+            key(toggle(), {key: 'F10', shiftKey: true});
+            await until(() => entry(0, 1), 'Shift+F10 must open the menu');
+            await until(() => {
+                if (page.querySelectorAll('.webfront-menu').length > 1) key(entry(1, 0), {key: 'ArrowLeft'});
+                key(entry(0, 1), {key: 'ArrowRight'});
+                return entry(1, 0) && !entry(1, 0).getAttribute('aria-disabled');
+            }, 'The inspectors must be available');
+            // Keyboard alone: Enter on the entry opens the panel with the focus in its window, Escape closes it and returns it.
+            key(entry(1, 2), {key: 'Enter'});
+            const floating = () => page.querySelector('.webfront-inspector-window');
+            await until(() => floating() && !floating().hidden, 'The Watches entry must open the inspector');
+            await until(() => floating().contains(page.activeElement), 'The inspector\'s window must take the focus');
+            key(page.activeElement, {key: 'Escape'});
+            assert(floating().hidden && page.activeElement && page.activeElement !== page.body, 'Escape must close the inspector and give the focus back');
+            // Escape pressed in the panel itself, whose events do not bubble to the window that holds its frame.
+            toggle().focus();
+            await view.webfrontInspectorHost.open('cpp.functions');
+            const inside = () => floating().querySelector('iframe').contentDocument;
+            await until(() => inside()?.querySelector('table.registry tbody tr'), 'The panel must show its content');
+            const within = inside().querySelector('button, input, select') ?? inside().body;
+            within.focus();
+            within.dispatchEvent(new (inside().defaultView.KeyboardEvent)('keydown', {key: 'Escape', ctrlKey: true, bubbles: true, cancelable: true}));
+            assert(!floating().hidden, 'A modified Escape is not the inspector window\'s');
+            within.dispatchEvent(new (inside().defaultView.KeyboardEvent)('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+            assert(floating().hidden && page.activeElement === toggle(), 'Escape in the inspector panel must close it and give the focus back');
+            await webFront.cppFunction('test.watchLife')();
+            for (const panel of ['cpp.functions', 'cpp.browsers', 'cpp.watches', 'typescript.packages', 'typescript.bridge']) {
+                await view.webfrontInspectorHost.open(panel);
+                const frame = () => floating().querySelector('iframe');
+                const content = () => frame().contentDocument;
+                const ready = {'cpp.functions': 'table.registry tbody tr', 'cpp.browsers': 'table.registry tbody tr', 'cpp.watches': 'ul.watches li button.toggle',
+                    'typescript.packages': 'ul.packages [role=treeitem]', 'typescript.bridge': 'dl.bridge dd'}[panel];
+                await until(() => frame().src.includes(panel) && content()?.querySelector(ready), `The panel ${panel} did not show its content`);
+                if (panel === 'cpp.watches') {
+                    for (const button of content().querySelectorAll('ul.watches button.toggle')) button.click();
+                    await until(() => content().querySelectorAll('ul.tree li').length > 2, 'The watches must unfold');
+                    await delay(500);
+                }
+                if (panel === 'typescript.packages') {
+                    content().querySelector('ul.packages [role=treeitem] .row').click();
+                    await delay(100);
+                }
+                // Whether a region overflows depends on the fonts of the platform: here every scrollable one is made to, so
+                // that scrollable-region-focusable judges each of them everywhere.
+                for (const details of content().querySelectorAll('details')) details.open = true;
+                content().querySelector('ul.tree button.full')?.click();
+                await delay(200);
+                const cramped = content().head.appendChild(content().createElement('style'));
+                cramped.textContent = 'ul.tree.block,.scroll{max-width:40px!important}ul.tree pre.full,ul.files{max-height:8px!important}';
+                if (panel === 'cpp.watches') {
+                    const block = content().querySelector('ul.tree.block');
+                    assert(block && block.scrollWidth > block.clientWidth, 'The block of the watches must overflow for the audit');
+                }
+                await audit(frame().contentWindow, panel);
+                await audit(view, `window of ${panel}`, floating());
+            }
+        }
+        for (const violation of violations) await webFront.cppFunction('test.progress')(`violation ${violation}`);
+        assert(!violations.length, `The environment's pages must have no violation:\n${violations.join('\n')}`);
         if (part === 'jasmine') throw new Done('wf test passed');
     }
     if (wants('workspace')) {
@@ -971,7 +1300,8 @@ try {
                 'The terminal must take the width of the window, under the status');
         }
         // The application listens to the keys the way one that uses F9 would: first on its window, while its module runs.
-        await writeFile('layout/main.ts', "import {value} from './value'; const seen: string[] = []; Object.assign(window, {seen});"
+        await writeFile('layout/style.css', '#root { color: rgb(1, 2, 3); }\n');
+        await writeFile('layout/main.ts', "import './style.css'; import {value} from './value'; const seen: string[] = []; Object.assign(window, {seen});"
             + " window.addEventListener('keydown', event => { seen.push((event.ctrlKey ? 'Ctrl+' : '') + event.key); }, true);"
             + " document.getElementById('root').textContent = value;\n");
         if (part === 'workspace') {
@@ -1222,7 +1552,7 @@ try {
         assert(again.state() === 'interface', `A project with an interface must open on it: ${again.state()}`);
         await until(() => pagePreview.contentDocument?.getElementById('root')?.textContent === 'layout-one', 'The existing interface was not loaded');
         assert(again.fills('#preview') && again.style('header').display === 'none', 'The interface must fill the whole window');
-        assert(again.style('.webfront-terminal-window').visibility === 'hidden', 'The terminal must not be visible');
+        assert(again.style('.webfront-terminal-window').display === 'none', 'The terminal must not be displayed, so that nothing of it is left painted');
         const button = again.button(), icon = again.box('.webfront-terminal-toggle');
         assert(button.tagName === 'BUTTON' && button.getAttribute('aria-expanded') === 'false' && /terminal/i.test(button.getAttribute('aria-label'))
             && button.getAttribute('aria-controls') === again.panel().id, 'The icon must be a named button that controls the terminal window');
@@ -1236,16 +1566,22 @@ try {
         const session = page.querySelector('#terminal .xterm');
         assert(session, 'The terminal must be mounted while it is collapsed');
         const sessionText = () => page.querySelector('#terminal .xterm-rows')?.textContent ?? '';
+        // A collapsed window is not displayed (display: none, so that nothing of it stays painted, #747): xterm.js draws
+        // its rows once it is open, so the terminal is opened to read them and collapsed again.
+        button.click();
+        assert(again.state() === 'floating', 'The icon must open the terminal');
         // The prompt is in the terminal's buffer once the page says it is ready (mount writes it before returning), but
         // xterm.js draws its rows at the page's next animation frames, which a loaded runner can hold back for more than
         // the 10 s of until (#729): the drawing gets the bound of a launch, and a failure says whether frames still come.
         await eventually(() => sessionText().includes('>'), async () => {
             const frame = await Promise.race([new Promise(resolve => page.defaultView.requestAnimationFrame(() => resolve('came'))),
                 delay(1000).then(() => 'did not come in 1 s')]);
-            return `The collapsed terminal must have its prompt in ${bootstrapLimitMs / 1000} s; its rows: ${JSON.stringify(sessionText())}, `
+            return `The terminal must have its prompt in ${bootstrapLimitMs / 1000} s; its rows: ${JSON.stringify(sessionText())}, `
                 + `visibility: ${page.visibilityState}, an animation frame ${frame}`;
         }, {attempts: bootstrapLimitMs / 100, every: 100});
         const before = sessionText();
+        page.querySelector('.webfront-terminal-close').click();
+        assert(again.state() === 'interface' && page.activeElement === pagePreview, 'The terminal must collapse again');
 
         // The tab's context menu (#679): a right click opens it beside the tab, inside the window, with the focus on its
         // first entry and without opening the terminal.
@@ -1316,7 +1652,7 @@ try {
         const dialog = again.panel();
         assert(dialog.getAttribute('role') === 'dialog' && dialog.getAttribute('aria-modal') === 'false' && dialog.getAttribute('aria-label'),
             'The terminal window must be a named, non-modal dialog');
-        assert(again.style('.webfront-terminal-window').visibility === 'visible' && again.inside('.webfront-terminal-window') && again.fills('#preview'),
+        assert(again.style('.webfront-terminal-window').display !== 'none' && again.inside('.webfront-terminal-window') && again.fills('#preview'),
             'The terminal window must float inside the window, over the full-size interface');
         assert(dialog.contains(page.activeElement), 'The opened terminal must take the keys');
         assert(page.querySelector('#terminal .xterm') === session && sessionText() === before, 'Opening must show the same session');
@@ -1387,9 +1723,10 @@ try {
         // The close button and the shortcut collapse and open it, wherever the focus is.
         page.querySelector('.webfront-terminal-close').click();
         assert(again.state() === 'interface' && page.activeElement === pagePreview, 'Collapsing must give the keys back to the interface');
-        assert(columns() === wideScreen, 'A collapsed terminal must keep its size');
+        // A collapsed window is not displayed (display: none, nothing of it stays painted): its size is read once it is open again.
         key(pagePreview.contentDocument.body, {key: 'F9'});
         assert(again.state() === 'floating', 'F9 in the interface must open the terminal');
+        assert(columns() === wideScreen, 'A collapsed terminal must keep its size');
         // The application's capture listener on its window, installed by its own script, does not get the shortcut.
         assert(Array.isArray(pagePreview.contentWindow.seen) && pagePreview.contentWindow.seen.length === 0,
             `The shortcut must not reach the application: ${pagePreview.contentWindow.seen}`);
@@ -1435,10 +1772,21 @@ try {
                 clock.fire(750);
             };
             const shows = text => () => pagePreview.contentDocument?.getElementById('root')?.textContent === text;
+            // The frame may still show the former preview: the document of this loop is the one its first build loads.
+            const navigated = new Promise(resolve => pagePreview.addEventListener('load', resolve, {once: true}));
             const devResult = execute(['dev', 'layout/main.ts'], {...context, preview: pagePreview, signal: devStop.signal,
                 write: text => { devOutput += text; }}).then(() => null, error => error);
             try {
                 await until(() => /Preview ready/.test(devOutput) && shows('layout-one')(), 'wf dev did not start');
+                await navigated;
+                // A change of the stylesheet alone keeps the document, with its state and its bridge.
+                const color = () => pagePreview.contentWindow.getComputedStyle(pagePreview.contentDocument.getElementById('root')).color;
+                await until(() => color() === 'rgb(1, 2, 3)', 'The preview must carry the stylesheet');
+                const shownDocument = pagePreview.contentDocument;
+                await writeFile('layout/style.css', '#root { color: rgb(4, 5, 6); }\n');
+                await poll();
+                await until(() => color() === 'rgb(4, 5, 6)', 'wf dev must replace the stylesheet');
+                assert(pagePreview.contentDocument === shownDocument && shows('layout-one')(), 'A stylesheet change must not reload the interface');
                 await writeFile('layout/value.ts', "export const value: string = 'layout-two';\n");
                 await poll();
                 try {
@@ -1509,7 +1857,7 @@ try {
         assert(workspace.shortcut === 'Ctrl+Shift+F9' && /Ctrl\+Shift\+F9/.test(toggleButton.title) && toggleButton.getAttribute('aria-keyshortcuts') === 'Control+Shift+F9',
             `The icon must name the project's shortcut: ${toggleButton.title}`);
         // The place remembered by the other page is the one of the project.
-        assert(Math.round(there.box('.webfront-terminal-window').left) === remembered.x, 'The remembered place must be the project\'s');
+        assert(Math.round(parseFloat(there.panel().style.left)) === remembered.x, 'The remembered place must be the project\'s');  // collapsed: not displayed, its place is its style
         // A second terminal in the page leaves its layout alone.
         const second = otherPage.createElement('div');
         second.style.cssText = 'width:320px;height:120px';

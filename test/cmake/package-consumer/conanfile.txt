@@ -1,0 +1,6 @@
+[requires]
+webfront/1.4.0
+
+[generators]
+CMakeDeps
+CMakeToolchain

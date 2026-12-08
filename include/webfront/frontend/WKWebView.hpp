@@ -49,6 +49,8 @@ using WKWebViewOptions = ViewOptions;
 }  // namespace webfront::frontend
 
 #if defined(WEBFRONT_EMBED_WKWEBVIEW) && defined(__APPLE__)
+    #include "WKWebViewWindow.hpp"
+
     #include <bit>
     #include <chrono>
     #include <cstdio>
@@ -323,17 +325,26 @@ struct Session {
     id                             previousDelegate = nullptr, previousMenu = nullptr;
     long                           previousActivationPolicy = 0;
     bool                           installed = false, running = false, closed = false, loaded = false;
-    bool                           secondary       = false;
+    bool                           secondary = false;
+    std::string                    page;  // the page of a secondary window: its control is published under it
     id                             sharedDataStore = nullptr;
     std::function<void()>          closedHook;
     bool                           receivedResponse = false, committed = false;
     std::exception_ptr             failure;
     std::shared_ptr<CaptureTarget> captureTarget = std::make_shared<CaptureTarget>();
     CaptureRegistration            captureRegistration;
+    /// The control of the window (position, state, menus, status item), created with it.
+    std::unique_ptr<cocoawindow::CocoaWindowControl> control;
 
     ~Session() {
         *alive = nullptr;
-        endSheets();  // Each open panel answers "cancel" now, while the view still exists to receive it.
+        // A secondary window destroyed with the first one never ran close(): its placement is kept here.
+        if (!closed)
+            keepPlacement();
+        if (secondary && control)
+            secondaryWindowControlsOf<WKWebViewFrontend>().retract(page, *control);
+        control.reset();  // while the window and the main menu are still those of this session
+        endSheets();      // Each open panel answers "cancel" now, while the view still exists to receive it.
         abandonDownloads();
         captureRegistration = {};
         abandonCaptures(*captureTarget);
@@ -430,9 +441,24 @@ struct Session {
         }
     }
 
+    /// Keeps the placement of a window with `rememberAs` for its next one, while the window is still on screen.
+    void keepPlacement() noexcept {
+        if (!control || options.window.rememberAs.empty())
+            return;
+        try {
+            if (const auto placement = control->restorablePlacement())
+                savePlacement(options.window, *placement);
+        } catch (...) { }
+    }
+
     void close() noexcept {
         if (secondary && closed)
             return;  // the primary window repeats its stop request: the loop may have started since the first call
+        if (!closed) {
+            keepPlacement();
+            if (secondary && control)
+                secondaryWindowControlsOf<WKWebViewFrontend>().retract(page, *control);
+        }
         closed = true;
         if (secondary) {
             if (window)
@@ -560,7 +586,8 @@ struct Session {
         }
         // Deliver script-created popup attempts to the delegates, which always cancel unmanaged views.
         send<void>(send(configuration.get(), "preferences"), "setJavaScriptCanOpenWindowsAutomatically:", static_cast<BOOL>(true));
-        const auto   windowOptions = frontend::detail::resolveWindow(options.window);
+        const auto   saved         = loadPlacement(options.window);
+        const auto   windowOptions = frontend::detail::resolveWindow(restoredOptions(options.window, saved));
         const CGRect bounds{
             {                                        0,                                          0},
             {static_cast<CGFloat>(windowOptions.width), static_cast<CGFloat>(windowOptions.height)}
@@ -610,12 +637,33 @@ struct Session {
         send<void>(window, "setContentView:", view);
         send<BOOL>(window, "makeFirstResponder:", view);
         send<void>(window, "center");
+        control                    = std::make_unique<cocoawindow::CocoaWindowControl>(window, view, delegate);
+        control->answerContextMenu = options.answerContextMenu;
+        control->modalPump         = [] {
+            Object pool(send(type("NSAutoreleasePool"), "new"));
+            uiExecutorHostOf<WKWebViewFrontend>().drain();
+        };
+        if (windowOptions.frameless)
+            control->removeTitleBar();
+        static_cast<void>(control->setMinimumSize(windowOptions.minimumWidth, windowOptions.minimumHeight));
+        // The size given at creation is that of the content; a kept placement is that of the frame.
+        if (saved) {
+            static_cast<void>(control->resize(saved->width, saved->height));
+            if (reachable(*saved, cocoawindow::CocoaWindowControl::screens()))
+                static_cast<void>(control->move(*saved->x, *saved->y));
+        }
+        if (windowOptions.alwaysOnTop)
+            static_cast<void>(control->setAlwaysOnTop(true));
         trace("view created");
         if (options.visible) {
             // Nearly transparent, not hidden: an occluded window would suspend the page's animation frames.
             send<void>(window, "setAlphaValue:", 0.01);
             send<void>(window, "makeKeyAndOrderFront:", static_cast<id>(nullptr));
             send<void>(app, "activateIgnoringOtherApps:", static_cast<BOOL>(true));
+            if (windowOptions.fullscreen)
+                static_cast<void>(control->setFullscreen(true));
+            else if (windowOptions.maximized)
+                static_cast<void>(control->setMaximized(true));
         }
     }
 
@@ -1042,7 +1090,19 @@ inline void contentProcessTerminatedWithReason(id self, SEL, id, long reason) {
         s->fail("web content process terminated: " + contentTerminationReason(reason));
 }
 
+inline void menuChosen(id self, SEL, id sender) {
+    if (auto s = session(self); s && s->control)
+        s->control->menuChosen(sender);
+}
+inline void windowFrameChanged(id self, SEL, id) {
+    if (auto s = session(self); s && s->control)
+        s->control->frameChanged();
+}
+
 inline void addApplicationMethods(Class cls) {
+    addMethod(cls, "webfrontMenu:", menuChosen, "v@:@");
+    addMethod(cls, "windowDidMove:", windowFrameChanged, "v@:@");
+    addMethod(cls, "windowDidResize:", windowFrameChanged, "v@:@");
     addMethod(cls, "windowWillClose:", sessionClosed, "v@:@");
     addMethod(cls, "webViewDidClose:", sessionClosed, "v@:@");
     addMethod(cls, "webfrontQuit:", sessionClosed, "v@:@");
@@ -1181,7 +1241,7 @@ inline void addNavigationMethods(Class cls) {
 }
 
 inline Class delegateClass() {
-    static Class cls = registerClass("WebFrontWKDelegate_v1", reinterpret_cast<Class>(type("NSObject")), [](Class result) {
+    static Class cls = registerClass("WebFrontWKDelegate_v2", reinterpret_cast<Class>(type("NSObject")), [](Class result) {
         addApplicationMethods(result);
         addNavigationMethods(result);
     });
@@ -1222,7 +1282,22 @@ struct WindowHooks {
                 // drained, and what the window's closure autoreleased would keep its view, hence its page and its
                 // connection, until the next event of the application.
                 Object pool(send(type("NSAutoreleasePool"), "new"));
-                reapSecondaryWindows();
+                reapUnlessModal();
+            });
+    }
+    // A menu's tracking loop runs on this thread (its window could be one of those to destroy): the reap comes later.
+    static void reapUnlessModal() {
+        if (cocoawindow::modalDepth == 0) {
+            reapSecondaryWindows();
+            return;
+        }
+        dispatch_after_f(
+            dispatch_time(DISPATCH_TIME_NOW, 100 * 1000 * 1000),
+            dispatch_get_main_queue(),
+            nullptr,
+            +[](void*) {
+                Object pool(send(type("NSAutoreleasePool"), "new"));
+                reapUnlessModal();
             });
     }
     void cancelReap() { }  // nothing is pending that clear() must withdraw: a late reap() finds the registry empty
@@ -1257,9 +1332,11 @@ inline void openSecondary(std::string_view address, std::string_view port, std::
             options.inherit(primary.options);
             auto child             = std::make_shared<Session>(applicationUrl(address, port, page, options.launch.origin), std::move(options));
             child->secondary       = true;
+            child->page            = std::string(page);
             child->trace.label     = std::string(page);  // its milestones are told from the first window's (#716)
             child->sharedDataStore = send(send(primary.view, "configuration"), "websiteDataStore");
             child->create();
+            secondaryWindowControlsOf<WKWebViewFrontend>().publish(page, *child->control);
             return child;
         },
         [](Session& session, Session&) {
@@ -1286,6 +1363,7 @@ inline void open(std::string_view address, std::string_view port, std::string_vi
     Object  pool(send(type("NSAutoreleasePool"), "new"));
     Session window(applicationUrl(address, port, file, options.launch.origin), options);
     window.create();
+    PublishedWindowControl publishedControl(windowControlHostOf<WKWebViewFrontend>(), *window.control);
     window.start();
     // The AppKit loop drains the main queue: a wake is a block on it. Closing completes pending operations stopped,
     // also when run() throws or returns at once because the window already closed. The window is published once the

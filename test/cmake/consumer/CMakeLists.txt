@@ -13,7 +13,7 @@ if(CPM_MODULE)
 endif()
 add_subdirectory("${WEBFRONT_SOURCE_DIR}" webfront)
 
-add_executable(consumer main.cpp)
+add_executable(consumer main.cpp page.cpp)
 target_link_libraries(consumer PRIVATE WebFront::WebFront)
 webfront_use_native_window(consumer)
 if(EXPECT_NATIVE)
@@ -70,3 +70,10 @@ webfront_bdd_discover_tests(bdd_consumer TEST_PREFIX "Embedded." PROPERTIES TIME
 add_custom_target(check_bdd_discovery ALL
     COMMAND ${CMAKE_COMMAND} "-DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/CheckBddDiscovered.cmake"
     DEPENDS bdd_consumer VERBATIM)
+
+# The video helper is known to a parent project, and its encoders' header compiles there (docs/VIDEO.md). NVENC is left out:
+# this build must not download its headers.
+set(WEBFRONT_VIDEO_NVENC OFF)
+add_library(video_consumer OBJECT video.cpp)
+target_link_libraries(video_consumer PRIVATE WebFront::WebFront)
+webfront_link_video(video_consumer)

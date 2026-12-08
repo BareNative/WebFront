@@ -11,16 +11,20 @@
 
 #include "BridgeError.hpp"
 #include "Broadcast.hpp"
+#include "Callers.hpp"
 #include "DeferredCalls.hpp"
+#include "details/CppFunction.hpp"
 #include "details/SpaceState.hpp"
 #include "dom/Document.hpp"
 #include "frontend/Frontend.hpp"
+#include "frontend/WindowControl.hpp"
 #include "http/HTTPServer.hpp"
 #include "Introspection.hpp"
 #include "JsFunction.hpp"
 #include "JsFunctionSender.hpp"
 #include "networking/TCPNetworkingStdnet.hpp"
 #include "ReadBinding.hpp"
+#include "Stream.hpp"
 #include "system/DefaultFS.hpp"
 #include "system/IndexFS.hpp"
 #include "system/WindowsCompat.hpp"
@@ -37,6 +41,7 @@
 #include <concepts>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -63,7 +68,12 @@ struct PageRegistration;
 template <typename App>
 class BasicSpace;
 
-inline constexpr std::string_view version = "1.3.0";
+namespace detail {
+template <typename App>
+struct BridgeHost;
+}  // namespace detail
+
+inline constexpr std::string_view version = "1.4.0";
 
 namespace testing {
 /// Test-only access to the connection identifiers of an application; not part of the API.
@@ -132,6 +142,8 @@ public:
 private:
     template <typename>
     friend class dom::Document;
+    template <typename>
+    friend struct detail::BridgeHost;
     [[nodiscard]] auto domState() const {
         return webFront->domState(webLinkId, generation);
     }
@@ -206,6 +218,18 @@ public:
         return webFront->pathOf(webLinkId, generation);
     }
 
+    /// The path of the space this browser belongs to ("/s/abc/"), empty outside a space or once the connection is released.
+    [[nodiscard]] std::string spacePath() const {
+        return webFront->spacePathOf(webLinkId, generation);
+    }
+
+    /// The identity the page of this connection announced: 32 hexadecimal characters it drew when it loaded, the same on
+    /// each of its reconnections, to give a page back its state. The client chooses it: it proves nothing, and must not
+    /// grant anything. Empty for a client that announces none. Still known to the closed handlers.
+    [[nodiscard]] std::string pageId() const {
+        return webFront->pageIdOf(webLinkId, generation);
+    }
+
     /// A read URL on `route` for this browser's connection: the page reads it with `<img>`, `<video>`, `fetch` or a
     /// download; `path` is what the route's handler receives (ReadGrant::rest). Unless `options.transferable`, the URL
     /// works only from the browser client of this connection and only while the connection is open; it stays valid for
@@ -261,35 +285,6 @@ inline int ensureFrontendInitialized() {
     return 0;
 }
 
-/// Decodes Args from the call data and invokes the callable with them, preceded by 'caller' (the
-/// calling UI, for callables that take it as their first parameter, or nothing).
-template <http::BuffersPolicyType Policy, typename R, typename... Args, typename Function>
-auto makeCppFunctionHandler(Function&& function) {
-    using StoredFunction = std::decay_t<Function>;
-    auto callable        = std::make_shared<StoredFunction>(std::forward<Function>(function));
-
-    return [callable = std::move(callable)](std::span<const std::byte> data, auto&&... caller) -> R {
-        std::tuple<Args...> parameters;
-        auto                deserializeAndCall = [&]<std::size_t... Is>(std::tuple<Args...>& tuple, std::index_sequence<Is...>) -> R {
-            // Arguments that cannot be decoded as the callback declared them reject with the `webfront.malformed` code.
-            try {
-                (msg::FunctionCall<Policy>::decodeParameter(std::get<Is>(tuple), data), ...);
-                if (!data.empty())
-                    throw std::runtime_error("Function call contains trailing parameter data");
-            } catch (const std::exception& error) {
-                throw detail::makeBridgeError(bridge_code::malformed, error.what());
-            }
-            if constexpr (std::is_void_v<R>) {
-                std::invoke(*callable, caller..., std::get<Is>(tuple)...);
-                return;
-            } else
-                return std::invoke(*callable, caller..., std::get<Is>(tuple)...);
-        };
-
-        return deserializeAndCall(parameters, std::index_sequence_for<Args...>());
-    };
-}
-
 /// Like makeCppFunctionHandler for a callback that answers later: it returns the sender of the callback, which owns the decoded
 /// arguments and the calling UI (they live in its operation state). A callback that takes them by reference, a coroutine for instance, can thus
 /// use them until it completes, long after this handler returned.
@@ -324,98 +319,18 @@ auto makeDeferredHandler(Function&& function) {
             state->first);
         // The callable is kept with the state until the sender completes: its coroutine refers to the callable's captures,
         // which must outlive a registration released meanwhile (a space destroyed while the call runs).
-        return networking::ex::let_value(networking::ex::just(std::move(state), callable), [sender = std::move(sender)](auto&, auto&) mutable {
-            return std::move(sender);
-        });
+        if constexpr (is_stream<decltype(sender)>::value) {
+            // The producer of a stream may refer to the arguments and to the callable too: they live as long as it does.
+            sender.produce = [state = std::move(state), callable, produce = std::move(sender.produce)](auto out) {
+                return produce(std::move(out));
+            };
+            return sender;
+        } else
+            return networking::ex::let_value(networking::ex::just(std::move(state), callable), [sender = std::move(sender)](auto&, auto&) mutable {
+                return std::move(sender);
+            });
     };
 }
-
-// --- Callable signature inference for cppFunction(name, callable), without explicit <R, Args...> ---
-
-// Primary template intentionally has no Return/DecayedArgs members: has_callable_traits below
-// treats their absence as "inference unsupported", so unmatched T (generic lambdas, functors with
-// an overloaded or templated operator(), non-callables) fail detection instead of a specialization.
-template <typename T>
-struct callable_traits_impl { };
-
-template <typename R, typename... Args>
-struct callable_traits_impl<R (*)(Args...)> {
-    using Return      = R;
-    using DecayedArgs = std::tuple<std::decay_t<Args>...>;
-    using RawArgs     = std::tuple<Args...>;
-};
-template <typename R, typename... Args>
-struct callable_traits_impl<R (*)(Args...) noexcept> : callable_traits_impl<R (*)(Args...)> { };
-
-template <typename R, typename... Args>
-struct callable_traits_impl<std::function<R(Args...)>> {
-    using Return      = R;
-    using DecayedArgs = std::tuple<std::decay_t<Args>...>;
-    using RawArgs     = std::tuple<Args...>;
-};
-
-template <typename C, typename R, typename... Args>
-struct callable_traits_impl<R (C::*)(Args...)> {
-    using Return      = R;
-    using DecayedArgs = std::tuple<std::decay_t<Args>...>;
-    using RawArgs     = std::tuple<Args...>;
-};
-template <typename C, typename R, typename... Args>
-struct callable_traits_impl<R (C::*)(Args...) const> : callable_traits_impl<R (C::*)(Args...)> { };
-template <typename C, typename R, typename... Args>
-struct callable_traits_impl<R (C::*)(Args...) noexcept> : callable_traits_impl<R (C::*)(Args...)> { };
-template <typename C, typename R, typename... Args>
-struct callable_traits_impl<R (C::*)(Args...) const noexcept> : callable_traits_impl<R (C::*)(Args...)> { };
-
-// A generic lambda or a functor with an overloaded operator() has no single &T::operator() (taking
-// its address, or picking an overload, is ill-formed without explicit template arguments), so this
-// correctly evaluates to false for exactly the callables that need explicit cppFunction<R, Args...>.
-template <typename T, typename = void>
-struct has_call_operator : std::false_type { };
-template <typename T>
-struct has_call_operator<T, std::void_t<decltype(&T::operator())>> : std::true_type { };
-
-// Function pointers and std::function have no operator() member, so their traits apply directly;
-// lambdas/functors route through their (single, non-overloaded, non-template) operator() member.
-template <typename T, bool = has_call_operator<T>::value>
-struct callable_traits : callable_traits_impl<T> { };
-template <typename T>
-struct callable_traits<T, true> : callable_traits_impl<decltype(&T::operator())> { };
-
-template <typename T, typename = void>
-struct has_callable_traits_impl : std::false_type { };
-template <typename T>
-struct has_callable_traits_impl<T, std::void_t<typename callable_traits<T>::Return, typename callable_traits<T>::DecayedArgs>> : std::true_type { };
-
-template <typename T>
-concept has_callable_traits = has_callable_traits_impl<T>::value;
-
-/// Passes the calling UI, received as an lvalue, as the callable's declared first parameter type
-/// Caller (UI, const UI&, UI& or UI&&), followed by the decoded parameters.
-template <typename Caller, typename Function>
-auto adaptCaller(Function&& function) {
-    return [function = std::forward<Function>(function)](auto& caller, auto&&... args) mutable -> decltype(auto) {
-        return std::invoke(function, static_cast<Caller>(caller), std::forward<decltype(args)>(args)...);
-    };
-}
-
-/// True when a callable's first parameter is the application's UI: the calling browser is then
-/// passed to it instead of being read from the call data.
-template <typename UI, typename... Args>
-struct takes_caller : std::false_type { };
-template <typename UI, typename First, typename... Rest>
-struct takes_caller<UI, First, Rest...> : std::is_same<std::remove_cvref_t<First>, UI> { };
-
-/// The deduced parameters to register: the decayed ones, except a caller UI, which keeps its declared
-/// type so that adaptCaller can pass it as a mutable or rvalue reference.
-template <typename UI, typename RawArgs, typename DecayedArgs>
-struct caller_aware_args {
-    using type = DecayedArgs;
-};
-template <typename UI, typename RawFirst, typename... RawRest, typename DecayedFirst, typename... DecayedRest>
-struct caller_aware_args<UI, std::tuple<RawFirst, RawRest...>, std::tuple<DecayedFirst, DecayedRest...>> {
-    using type = std::conditional_t<std::is_same_v<DecayedFirst, UI>, std::tuple<RawFirst, DecayedRest...>, std::tuple<DecayedFirst, DecayedRest...>>;
-};
 
 // Bridges a deduced <Return, tuple<DecayedArgs...>> pair back to the explicit-template cppFunction
 // overload, so the deduced and explicit registration paths share one dispatch/response implementation.
@@ -423,9 +338,9 @@ template <typename R, typename Tuple>
 struct ApplyArgs;
 template <typename R, typename... Args>
 struct ApplyArgs<R, std::tuple<Args...>> {
-    template <typename Self, typename Function>
-    static bool invoke(Self& self, std::string functionName, Function&& function, const std::source_location& location) {
-        return self.template cppFunction<R, Args...>(std::move(functionName), std::forward<Function>(function), location);
+    template <typename Self, typename Function, typename... Extra>
+    static bool invoke(Self& self, std::string functionName, Function&& function, Extra&&... extra) {
+        return self.template cppFunction<R, Args...>(std::move(functionName), std::forward<Function>(function), std::forward<Extra>(extra)...);
     }
 };
 
@@ -439,11 +354,18 @@ struct DeferredTypescript {
         else
             return "unknown";
     }
+    static void declare(std::vector<inspect::StructureDeclaration>& structures) {
+        if constexpr (requires { typename deferred_value_t<Sender>::type; })
+            inspect::detail::declareStructures<typename deferred_value_t<Sender>::type>(structures);
+    }
 };
 template <typename Result, typename Environment>
 struct DeferredTypescript<networking::ex::task<Result, Environment>> {
     static std::string name() {
         return inspect::typescriptType<Result>();
+    }
+    static void declare(std::vector<inspect::StructureDeclaration>& structures) {
+        inspect::detail::declareStructures<Result>(structures);
     }
 };
 
@@ -474,6 +396,28 @@ websocket::Frame<Net> encodeValueFrame(msg::CallId callId, const Value& value) {
     websocket::Frame<Net> frame{std::span(reinterpret_cast<const std::byte*>(result.header().data()), result.header().size())};
     if constexpr (!std::is_void_v<Value>)
         result.encodeParameter(value, frame);
+    frame.freeze();
+    return frame;
+}
+
+/// A self-contained message carrying one value of the stream that answers `callId`; throws when it cannot be encoded.
+template <typename Net, http::BuffersPolicyType Policy, typename Value>
+websocket::Frame<Net> encodeStreamItem(msg::CallId callId, const Value& value) {
+    msg::StreamItem<Policy> item;
+    item.setCallId(callId);
+    websocket::Frame<Net> frame{std::span(reinterpret_cast<const std::byte*>(item.header().data()), item.header().size())};
+    item.encodeParameter(value, frame);
+    item.setParametersCount(1);
+    frame.freeze();
+    return frame;
+}
+
+/// A stream item of no value: it opens the stream that answers `callId`.
+template <typename Net, http::BuffersPolicyType Policy>
+websocket::Frame<Net> encodeStreamOpening(msg::CallId callId) {
+    msg::StreamItem<Policy> item;
+    item.setCallId(callId);
+    websocket::Frame<Net> frame{std::span(reinterpret_cast<const std::byte*>(item.header().data()), item.header().size())};
     frame.freeze();
     return frame;
 }
@@ -627,6 +571,11 @@ struct WebFrontConfig {
     RemoteFileTransport remoteFileTransport = RemoteFileTransport::refused;
     /// Allows the optional PtyPage component. Requires a literal loopback bind and a bridge policy limited to the application's Origin.
     bool allowPtyPages = false;
+    /// The delay after which a typed call to JavaScript (`jsFunction<R>`, `jsFunctionSender<R>`) that the browser has
+    /// not answered fails with `webfront.timeout`; zero, the default, waits until the answer or the disconnection.
+    std::chrono::milliseconds callTimeout{0};
+    /// The bounds of persistent HTTP connections: idle timeout, requests per connection and idle connections.
+    http::KeepAliveOptions keepAlive{};
     /// PEM identity for the optional HTTPS provider (webfront/tls/WebFront.hpp).
     std::shared_ptr<tls::Credentials> tlsCredentials{};
 };
@@ -774,6 +723,8 @@ template <typename NetProvider,
           frontend::FrontendType  Frontend = frontend::DefaultFrontend>
 class BasicWF {
     template <typename>
+    friend struct detail::BridgeHost;
+    template <typename>
     friend class BasicSpace;
 
 public:
@@ -810,7 +761,9 @@ private:
           windowOptions(std::move(config.window)),
           trustLoopbackClients(config.trustLoopbackClients),
           ptyPagesAllowed(config.allowPtyPages),
+          defaultCallTimeout(checkedCallDelay(config.callTimeout)),
           idsCounter(0) {
+        httpServer.setKeepAlive(config.keepAlive);  // `config` still holds it: the members only moved other fields
         // Links are created on the server thread, outside the lock: identifiers are only assigned here.
         httpServer.onUpgrade([this](typename Net::Socket&& socket, const http::UpgradeSpace& resolved) {
             WebLinkId         id{};
@@ -939,6 +892,17 @@ public:
         return httpServer.addRoute(std::move(prefix), std::move(handler), std::move(options));
     }
 
+    /** @brief Answers the root path `/` itself (with any query), for `GET` and `HEAD`, before the file providers that would
+     * serve the document root's `index.html`: a lobby that hands out a session and redirects to it with
+     * `http::redirectReply`, for instance. Only `/`: `/index.html` and every other path keep their routes and files, and
+     * the root of a space (spaces(), `/s/abc/`) still serves its `index.html`. One root route at a time; lasts as long as
+     * the returned registration. `options` as for addRoute (`secretPath` is refused). Throws std::invalid_argument for an
+     * empty handler or a second root route. Thread-safe. See docs/SPACES.md (a session lobby).
+     */
+    [[nodiscard]] http::RouteTable::Registration addRootRoute(http::RouteHandler handler, http::RouteOptions options = {}) {
+        return httpServer.addRootRoute(std::move(handler), std::move(options));
+    }
+
     /** @brief Declares that the segment following `prefix` (absolute, ending with '/', such as "/s/") is a secret, a capability
      * such as a session's identifier: WebFront never writes it to its logs, for files, routes, WebSocket upgrades and their
      * failures alike ("/s/<id>/index.html" is logged with a star in place of `<id>`), nor the message of an error raised
@@ -1018,6 +982,36 @@ public:
         return httpServer.resumeAfter(duration);
     }
 
+    /// WebFrontConfig::callTimeout: the delay of a typed call to JavaScript that sets none of its own.
+    [[nodiscard]] std::chrono::milliseconds callTimeout() const noexcept {
+        return defaultCallTimeout;
+    }
+
+    /// A call delay needs the timer of the network provider: refused before anything is sent when there is none.
+    /// @throws std::logic_error for a positive delay without Net::ResumeAfter
+    static std::chrono::milliseconds checkedCallDelay(std::chrono::milliseconds delay) {
+        if constexpr (!requires(typename Net::Acceptor& acceptor) { Net::ResumeAfter(acceptor, std::chrono::milliseconds(1)); })
+            if (delay > std::chrono::milliseconds::zero())
+                throw std::logic_error("A call delay requires Net::ResumeAfter");
+        return delay;
+    }
+
+    /// Starts the delay of the registered call `id` to a browser: it fails with `webfront.timeout` if it is still
+    /// unanswered after `delay` (zero or less: no delay). For JsFunction and JsFunctionSender.
+    /// `delay` has passed checkedCallDelay().
+    void armCallDeadline(const std::weak_ptr<detail::PendingCalls<Policy>>& calls, msg::CallId id, std::chrono::milliseconds delay) {
+        const auto pending = calls.lock();
+        if (delay <= std::chrono::milliseconds::zero() || !pending)
+            return;
+        if constexpr (requires(typename Net::Acceptor& acceptor) { Net::ResumeAfter(acceptor, std::chrono::milliseconds(1)); }) {
+            // One task of the application per bounded call, stopped as soon as the call ends.
+            const auto handle = spawn(expireCall(calls, id, delay));
+            pending->arm(id, [handle] {
+                handle.requestStop();
+            });
+        }
+    }
+
     void run() {
         httpServer.run();
     }
@@ -1053,6 +1047,28 @@ public:
                           { Frontend::nativeWindow() } -> std::same_as<frontend::NativeWindow>;
                       })
             return Frontend::nativeWindow();
+        else
+            return {};
+    }
+
+    /// Control of the window of the frontend (position, state, menus, tray; docs/FRONTENDS.md), usable on its interface
+    /// thread. `unsupported` for a frontend without one.
+    [[nodiscard]] frontend::WindowControlRef windowControl() const {
+        if constexpr (requires {
+                          { Frontend::windowControl() } -> std::same_as<frontend::WindowControlRef>;
+                      })
+            return Frontend::windowControl();
+        else
+            return {};
+    }
+    /// Control of the secondary window showing `page`, the string given to openSecondaryWindow() (docs/FRONTENDS.md), on the
+    /// interface thread: `notOpen` until that window opens, `closed` once it closed. `unsupported` for a frontend without
+    /// secondary windows.
+    [[nodiscard]] frontend::WindowControlRef windowControl(std::string_view page) const {
+        if constexpr (requires {
+                          { Frontend::windowControl(page) } -> std::same_as<frontend::WindowControlRef>;
+                      })
+            return Frontend::windowControl(page);
         else
             return {};
     }
@@ -1158,10 +1174,22 @@ private:
         return nativeWindow().get();
     }
 
+    [[nodiscard]] std::string spacePathOf(WebLinkId id, WebLinkGeneration generation) const {
+        std::scoped_lock lock{linksMutex};
+        const auto       found = webLinks.find(id);
+        return found != webLinks.end() && found->second.generation == generation && found->second.space ? found->second.space->path : std::string{};
+    }
+
     [[nodiscard]] std::string pathOf(WebLinkId id, WebLinkGeneration generation) const {
         std::scoped_lock lock{linksMutex};
         const auto       found = webLinks.find(id);
         return found != webLinks.end() && found->second.generation == generation ? found->second.path : std::string{};
+    }
+
+    [[nodiscard]] std::string pageIdOf(WebLinkId id, WebLinkGeneration generation) const {
+        std::scoped_lock lock{linksMutex};
+        const auto       found = webLinks.find(id);
+        return found != webLinks.end() && found->second.generation == generation ? found->second.pageId : std::string{};
     }
 
     [[nodiscard]] bool isLocalClient(WebLinkId id, WebLinkGeneration generation) const {
@@ -1258,6 +1286,15 @@ public:
         return registerCppFunction<R, Args...>(std::move(functionName), std::forward<decltype(function)>(function), location);
     }
 
+    /// As cppFunction, for the callers `requirement` admits only (webfront::callers): WebFront refuses the others with
+    /// `webfront.denied`, without running the function.
+    template <typename R, typename... Args>
+    bool
+    cppFunction(std::string functionName, auto&& function, callers::Requirement requirement, std::source_location location = std::source_location::current()) {
+        refuseReservedName(functionName);
+        return registerCppFunction<R, Args...>(std::move(functionName), std::forward<decltype(function)>(function), location, std::move(requirement));
+    }
+
     /**
      * @brief Registers a function which will be callable from Javascript, deducing its return type
      * and parameter types from the callable itself.
@@ -1285,6 +1322,26 @@ public:
         return detail::ApplyArgs<typename Traits::Return, Args>::invoke(*this, std::move(functionName), std::forward<Function>(function), location);
     }
 
+    /// As above with the requirement the caller must meet, deducing the signature from the callable.
+    template <typename Function>
+    bool cppFunction(std::string          functionName,
+                     Function&&           function,
+                     callers::Requirement requirement,
+                     std::source_location location = std::source_location::current()) {
+        using Callable = std::remove_cvref_t<Function>;
+        static_assert(detail::has_callable_traits<Callable>,
+                      "webfront::BasicWF::cppFunction: could not deduce this callable's signature. Generic "
+                      "lambdas, overloaded operator(), and other advanced callables require explicit "
+                      "cppFunction<ReturnType, ArgTypes...>(name, callable, requirement).");
+        using Traits = detail::callable_traits<Callable>;
+        using Args   = typename detail::caller_aware_args<UI, typename Traits::RawArgs, typename Traits::DecayedArgs>::type;
+        return detail::ApplyArgs<typename Traits::Return, Args>::invoke(*this,
+                                                                        std::move(functionName),
+                                                                        std::forward<Function>(function),
+                                                                        std::move(requirement),
+                                                                        location);
+    }
+
     /**
      * @brief The C++ functions registered now, the application's and its spaces', in the order of their registration: name,
      * signature written in TypeScript, where each was registered, whether it receives the calling UI or answers later, and
@@ -1293,6 +1350,19 @@ public:
      */
     [[nodiscard]] std::vector<inspect::FunctionInfo> registeredFunctions() const {
         return functionRegistry->list();
+    }
+
+    /**
+     * Declares a JavaScript function this application expects of its page, with its C++ signature, such as
+     * `app.expectJsFunction<void(std::string)>("chart.draw")` for `ui.jsFunction("chart.draw")(text)`, or
+     * `<double(int)>` for `ui.jsFunction<double>`. Nothing is called: `wf bindings` writes it into `interface JsFunctions`,
+     * which the page checks with `satisfies`. Declaring again with the same signature does nothing; another signature or
+     * an invalid name throws std::invalid_argument. Does nothing in a distribution build. Thread-safe.
+     */
+    template <typename Signature>
+    void expectJsFunction(std::string_view functionName) {
+        if constexpr (inspect::introspection)
+            expectSignature(functionName, static_cast<Signature*>(nullptr));
     }
 
     /// The counter of the calls C++ makes to the JavaScript function `functionName`, null while no inspector can read it
@@ -1481,22 +1551,65 @@ private:
     }
 
     template <typename R, typename... Args>
-    bool registerCppFunction(std::string functionName, auto&& function, const std::source_location& location) {
+    bool registerCppFunction(std::string functionName, auto&& function, const std::source_location& location, callers::Requirement requirement = {}) {
         if (cppFunctions.contains(functionName))
             return false;
         // The record is listed once the registration is accepted: nothing reads a function that is not registered.
         const auto record = recordFunction<R, Args...>(functionName, location);
-        const bool added =
-            cppFunctions.try_emplace(std::move(functionName), makeCppHandler<R, Args...>(std::forward<decltype(function)>(function), record)).second;
+        if (record)
+            record->access = requirement.label();
+        auto       handler = guarded(functionName, std::move(requirement), makeCppHandler<R, Args...>(std::forward<decltype(function)>(function), record));
+        const bool added   = cppFunctions.try_emplace(std::move(functionName), std::move(handler)).second;
         if (added)
             publishFunction(record);
         return added;
+    }
+
+    /// The handler behind the requirement of its registration: a caller it refuses gets `webfront.denied`, and the function
+    /// does not run. Without a requirement the handler is returned as it is; a distribution build then says so once.
+    CppHandler guarded(std::string_view functionName, callers::Requirement requirement, CppHandler handler) {
+        if (!requirement.declared()) {
+#if defined(WEBFRONT_DISTRIBUTION) && WEBFRONT_DISTRIBUTION
+            log::warn("The C++ function '{}' declares no access requirement: state webfront::callers::anyone if every browser may call it", functionName);
+#endif
+            return handler;
+        }
+        return [name        = std::string(functionName),
+                requirement = std::move(requirement),
+                handler     = std::move(handler)](std::span<const std::byte> data, WebLink<Net, Policy>& link, msg::CallId callId, UI caller) mutable {
+            bool admitted = false;
+            try {
+                const std::string path = caller.spacePath();
+                admitted               = requirement.admits({caller.isEmbeddedView(), caller.isLocalClient(), path, static_cast<std::size_t>(caller.id())});
+            } catch (const std::exception& error) {
+                log::warn("The access requirement of '{}' failed: {}", name, error.what());
+            } catch (...) {
+                log::warn("The access requirement of '{}' failed", name);
+            }
+            if (admitted)
+                return handler(data, link, callId, caller);
+            log::warn("Refused a call to '{}' from browser {}: it requires {}", name, caller.id(), requirement.label());
+            detail::rejectWithBridgeCode<Net, Policy>(link, callId, bridge_code::denied, "C++ function '" + name + "' requires " + requirement.label());
+        };
     }
 
     /// Lists the record of a function whose registration was accepted (null in a distribution build).
     void publishFunction(const std::shared_ptr<inspect::FunctionRecord>& record) {
         if (record)
             functionRegistry->publish(record);
+    }
+
+    template <typename R, typename... Args>
+    void expectSignature(std::string_view functionName, R (*)(Args...)) {
+        // The declarations of the page name bitsets apart from containers of bytes.
+        const inspect::BitsetNaming                naming;
+        std::vector<inspect::StructureDeclaration> structures;
+        (inspect::detail::declareStructures<Args>(structures), ...);
+        if constexpr (!std::is_void_v<R>)
+            inspect::detail::declareStructures<R>(structures);
+        functionRegistry->expect(functionName,
+                                 inspect::typescriptExpectedSignature({inspect::typescriptType<Args>()...}, inspect::typescriptType<R>()),
+                                 std::move(structures));
     }
 
     /// What the inspectors keep of a function about to be registered (ADR-027, section 7), owned by its handler and not
@@ -1507,16 +1620,41 @@ private:
     recordFunction(std::string_view functionName, const std::source_location& location, std::string_view scope = {}) {
         if constexpr (inspect::introspection) {
             constexpr bool           caller   = detail::takes_caller<UI, Args...>::value;
-            constexpr bool           deferred = detail::deferred_result<R>;
+            constexpr bool           streamed = detail::is_stream<std::remove_cvref_t<R>>::value;
+            constexpr bool           deferred = detail::deferred_result<R> || streamed;
             std::vector<std::string> parameters{inspect::typescriptType<Args>()...};
             if (caller)
                 parameters.erase(parameters.begin());  // the calling UI does not come from JavaScript
             std::string result;
-            if constexpr (deferred)
+            if constexpr (streamed)
+                result = inspect::typescriptType<typename std::remove_cvref_t<R>::value_type>();
+            else if constexpr (deferred)
                 result = detail::DeferredTypescript<std::remove_cvref_t<R>>::name();
             else
                 result = inspect::typescriptType<R>();
-            return functionRegistry->prepare(functionName, inspect::typescriptSignature(parameters, result), caller, deferred, location, scope);
+            auto record =
+                functionRegistry->prepare(functionName, inspect::typescriptSignature(parameters, result, streamed), caller, deferred, location, scope);
+            // The declarations of the page name bitsets apart from containers of bytes.
+            const inspect::BitsetNaming naming;
+            std::vector<std::string>    declared{inspect::typescriptType<Args>()...};
+            if (caller)
+                declared.erase(declared.begin());
+            std::string answered;
+            if constexpr (streamed)
+                answered = inspect::typescriptType<typename std::remove_cvref_t<R>::value_type>();
+            else if constexpr (deferred)
+                answered = detail::DeferredTypescript<std::remove_cvref_t<R>>::name();
+            else
+                answered = inspect::typescriptType<R>();
+            record->wholeSignature = inspect::typescriptWholeSignature(declared, answered, streamed);
+            (inspect::detail::declareStructures<Args>(record->structures), ...);
+            if constexpr (streamed)
+                inspect::detail::declareStructures<typename std::remove_cvref_t<R>::value_type>(record->structures);
+            else if constexpr (deferred)
+                detail::DeferredTypescript<std::remove_cvref_t<R>>::declare(record->structures);
+            else
+                inspect::detail::declareStructures<R>(record->structures);
+            return record;
         } else {
             return nullptr;
         }
@@ -1849,6 +1987,9 @@ protected:
     /// For the developer application: its document root is the project that wf builds, which is the development path.
     void useDeveloperEnvironment() noexcept {
         developerEnvironment = true;
+        // Its preview and its test runner are frames that open their own bridge, and its pages need more than the default
+        // Content-Security-Policy admits.
+        httpServer.serveDeveloperEnvironment();
         // The environment's own dark theme under its pages: without a colour of the application's, an embedded view shows its
         // toolkit's white between the bootstrap page and the project's page (a flash on every navigation).
         if (windowOptions.background.empty())
@@ -2129,7 +2270,7 @@ private:
     /// The type-erased handler of a C++ function, as cppFunction<R, Args...> registers it.
     template <typename R, typename... Args>
     CppHandler makeCppHandler(auto&& function, std::shared_ptr<inspect::FunctionRecord> record = {}) {
-        if constexpr (detail::deferred_result<R>)
+        if constexpr (detail::deferred_result<R> || detail::is_stream<std::remove_cvref_t<R>>::value)
             return makeDeferredHandler<R, Args...>(std::forward<decltype(function)>(function), std::move(record));
         else if constexpr (detail::takes_caller<UI, Args...>::value)
             return makeCallerHandler<R, Args...>(std::forward<decltype(function)>(function), std::move(record));
@@ -2147,10 +2288,24 @@ private:
     /// (shutdown stops and joins it). The answer is sent on the server context.
     template <typename R, typename... Args>
     CppHandler makeDeferredHandler(auto&& function, std::shared_ptr<inspect::FunctionRecord> record) {
+        constexpr bool streamed = detail::is_stream<std::remove_cvref_t<R>>::value;
         // Naming the value type checks the contract at registration: one value at most, one kind of value completion.
-        using DeferredValue [[maybe_unused]] = detail::deferred_value_t<R>;
-        const auto start                     = [this, record = std::move(record)](auto invoke, WebLink<Net, Policy>& link, msg::CallId callId, UI caller) {
-            this->startDeferred(std::move(invoke), link, callId, caller, record);
+        if constexpr (!streamed) {
+            using DeferredValue [[maybe_unused]] = detail::deferred_value_t<R>;
+        }
+        const auto start = [this, record = std::move(record)](auto invoke, WebLink<Net, Policy>& link, msg::CallId callId, UI caller) {
+            if constexpr (streamed) {
+                std::weak_ptr<WebLink<Net, Policy>> to = findLink(caller.id(), deferredCallsOf(caller).second);
+                this->startDeferred(
+                    [this, invoke = std::move(invoke), to, callId]() mutable {
+                        return runStream(invoke(), to, callId);
+                    },
+                    link,
+                    callId,
+                    caller,
+                    record);
+            } else
+                this->startDeferred(std::move(invoke), link, callId, caller, record);
         };
         if constexpr (detail::takes_caller<UI, Args...>::value) {
             auto handler = registerDeferredHandler<Args...>(std::forward<decltype(function)>(function));
@@ -2180,6 +2335,67 @@ private:
     template <typename Caller, typename... Args>
     auto registerDeferredHandler(auto&& function) {
         return detail::makeDeferredHandler<Policy, Args...>(detail::adaptCaller<Caller>(std::forward<decltype(function)>(function)));
+    }
+
+    /// The producer of a stream, whose return ends it as the answer of the call.
+    template <typename T>
+    ResultTask<void> runStream(Stream<T> stream, std::weak_ptr<WebLink<Net, Policy>> to, msg::CallId callId) {
+        // The opening mark, an item of no value: it tells an empty stream from a callback that returns nothing.
+        if (const auto link = to.lock(); link && callId != 0)
+            link->sendFrame(detail::encodeStreamOpening<Net, Policy>(callId));
+        const auto         window = stream.window;
+        std::exception_ptr failure;
+        try {
+            co_await stream.produce(StreamWriter<T>{[this, to, callId, window](T value) {
+                                                        return writeItem<T>(to, callId, std::move(value), window);
+                                                    },
+                                                    [this, to, callId](T value) {
+                                                        return publishItem<T>(to, callId, std::move(value));
+                                                    }});
+        } catch (...) {
+            failure = std::current_exception();
+        }
+        // A published value still held back leaves before the end or the failure of the call.
+        if (const auto link = to.lock())
+            link->releaseLatest(streamKey(callId));
+        if (failure)
+            std::rethrow_exception(failure);
+    }
+
+    [[nodiscard]] static std::string streamKey(msg::CallId callId) {
+        return "webfront.stream." + std::to_string(callId);
+    }
+
+    template <typename T>
+    ResultTask<void> writeItem(std::weak_ptr<WebLink<Net, Policy>> to, msg::CallId callId, T value, std::size_t window) {
+        const auto token = co_await networking::ex::read_env(networking::ex::get_stop_token);
+        if (token.stop_requested())
+            co_await networking::ex::just_stopped();
+        if (const auto link = to.lock(); link && callId != 0) {
+            link->releaseLatest(streamKey(callId));  // a published value held back goes before this one
+            link->sendFrame(detail::encodeStreamItem<Net, Policy>(callId, value));
+        } else
+            co_await networking::ex::just_stopped();  // nobody reads the stream any more
+        co_await detail::WritesAtMost<WebLink<Net, Policy>>{to, window};
+    }
+
+    template <typename T>
+    ResultTask<void> publishItem(std::weak_ptr<WebLink<Net, Policy>> to, msg::CallId callId, T value) {
+        const auto token = co_await networking::ex::read_env(networking::ex::get_stop_token);
+        if (token.stop_requested())
+            co_await networking::ex::just_stopped();
+        if (const auto link = to.lock(); link && callId != 0)
+            link->sendLatest(std::make_shared<const websocket::Frame<Net>>(detail::encodeStreamItem<Net, Policy>(callId, value)), streamKey(callId), 1);
+        else
+            co_await networking::ex::just_stopped();
+    }
+
+    Task expireCall(std::weak_ptr<detail::PendingCalls<Policy>> calls, msg::CallId id, std::chrono::milliseconds delay) {
+        co_await resumeAfter(delay);
+        if (const auto pending = calls.lock())
+            pending->expire(
+                id,
+                std::make_exception_ptr(detail::makeBridgeError(bridge_code::timeout, std::format("The call timed out after {} ms", delay.count()))));
     }
 
     /// Claims the call identifier, then calls the callback and hands the sender it returned to a task that answers when it
@@ -2313,6 +2529,7 @@ private:
     const std::string                       viewSecret = detail::newViewSecret();  // this launch's proof of an embedded view
     const bool                              trustLoopbackClients;
     const bool                              ptyPagesAllowed;
+    const std::chrono::milliseconds         defaultCallTimeout;
     bool                                    developerEnvironment = false;
     mutable std::mutex                      watchRegistryMutex;
     std::shared_ptr<inspect::WatchRegistry> watchRegistry;  // set once by enableInspectors(), read by watch() from any thread
@@ -2337,8 +2554,9 @@ private:
         bool                                    viewAssociated = false;      // presented the launch secret of an embedded view
         bool                                    loopbackPeer   = false;      // peer address was the loopback (read only with trustLoopbackClients)
         std::shared_ptr<detail::DeferredCalls>  deferredCalls  = std::make_shared<detail::DeferredCalls>();  // calls a callback answers later
-        std::shared_ptr<SpaceState>             space{};  // the space the page was loaded in; null outside the spaces
-        std::string                             path{};   // the path of the upgrade, within the space (UI::path)
+        std::shared_ptr<SpaceState>             space{};   // the space the page was loaded in; null outside the spaces
+        std::string                             path{};    // the path of the upgrade, within the space (UI::path)
+        std::string                             pageId{};  // what the page announced in its handshake (UI::pageId)
     };
     std::map<WebLinkId, Connection>                webLinks;
     WebLinkId                                      idsCounter{0};
@@ -2456,8 +2674,9 @@ private:
                 {
                     std::scoped_lock lock{linksMutex};
                     if (auto found = webLinks.find(event.webLinkId); found != webLinks.end()) {
-                        found->second.stage = Connection::Stage::starting;
-                        space               = found->second.space;
+                        found->second.stage  = Connection::Stage::starting;
+                        found->second.pageId = event.page;
+                        space                = found->second.space;
                         // Raised once, never lowered: the secret is judged at the single handshake WebLink dispatches.
                         found->second.viewAssociated = found->second.viewAssociated || detail::viewSecretMatches(viewSecret, event.text);
                         bindKey                      = found->second.generation;
@@ -2541,6 +2760,17 @@ private:
                 // The link is running this handler: it is released afterwards, by a task on the server context.
                 // During shutdown the task is refused and the link goes with the application.
                 static_cast<void>(httpServer.startTask(releaseLink(event.webLinkId)));
+                break;
+            }
+            case WebLinkEvent::Code::cppFunctionCancelled: {
+                std::shared_ptr<detail::DeferredCalls> calls;
+                {
+                    std::scoped_lock lock{linksMutex};
+                    if (const auto found = webLinks.find(event.webLinkId); found != webLinks.end() && !found->second.closed)
+                        calls = found->second.deferredCalls;
+                }
+                if (calls)
+                    calls->stop(event.callId);
                 break;
             }
             case WebLinkEvent::Code::cppFunctionCalled: {
@@ -2642,3 +2872,5 @@ using EmbeddedWebFront = WebFrontWithFrontend<detail::EmbeddedFrontendType>;
 #include "DeveloperApp.hpp"
 // Spaces use the callable traits above; BasicWF only names BasicSpace.
 #include "Space.hpp"
+// bridgeUI() and bridgeFunctions(), for the units that include only Bridge.hpp.
+#include "BridgeHost.hpp"

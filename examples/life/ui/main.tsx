@@ -49,7 +49,23 @@ function paintSpatial(context: Painter, {x, y, alive}: Cell) {
     fillTile(context, [[px - 12, py + 6 - lift], [px, py + 12 - lift], [px, py + 12], [px - 12, py + 6]], '#529a83');
     fillTile(context, [[px, py + 12 - lift], [px + 12, py + 6 - lift], [px + 12, py + 6], [px, py + 12]], '#7fc5a6');
 }
-function paintBoard(element: HTMLCanvasElement, cells: Uint8Array, flat: boolean) {
+// The outline of the cell the keyboard points at.
+function paintCursor(context: Painter, index: number, flat: boolean) {
+    const x = index % size, y = Math.floor(index / size);
+    context.strokeStyle = '#ffd27d'; context.lineWidth = 2;
+    if (flat) { context.strokeRect(208 + x * 17, 64 + y * 17, 17, 17); return; }
+    const px = 480 + (x - y) * 13, py = 115 + (x + y) * 7;
+    context.beginPath(); context.moveTo(px, py); context.lineTo(px + 13, py + 7); context.lineTo(px, py + 14); context.lineTo(px - 13, py + 7);
+    context.closePath(); context.stroke();
+}
+// The cell an arrow key leads to, wrapping at the edges as the board does, or null for another key.
+function movedBy(index: number, key: string) {
+    const steps: Record<string, number[]> = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+    if (!Object.hasOwn(steps, key)) return null;
+    const [dx, dy] = steps[key];
+    return (Math.floor(index / size) + dy + size) % size * size + (index % size + dx + size) % size;
+}
+function paintBoard(element: HTMLCanvasElement, cells: Uint8Array, flat: boolean, cursor: number | null) {
     const ratio = window.devicePixelRatio || 1;
     const {width, height} = element.getBoundingClientRect();
     element.width = Math.round(width * ratio); element.height = Math.round(height * ratio);
@@ -57,6 +73,7 @@ function paintBoard(element: HTMLCanvasElement, cells: Uint8Array, flat: boolean
     context.scale(ratio * width / 960, ratio * height / 680);
     const paint = flat ? paintFlat : paintSpatial;
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) paint(context, {x, y, alive: isAlive(cells, y * size + x)});
+    if (cursor !== null) paintCursor(context, cursor, flat);
 }
 // The cell under a point of the 960 x 680 scene, or -1 outside the board.
 function cellAt({x: px, y: py}: Point, flat: boolean) {
@@ -66,21 +83,37 @@ function cellAt({x: px, y: py}: Point, flat: boolean) {
     return inside(x) && inside(y) ? y * size + x : -1;
 }
 
-function Board({cells, flat, toggle}: {cells: Uint8Array; flat: boolean; toggle: (index: number) => void}) {
+function Board({cells, flat, playing, toggle}: {cells: Uint8Array; flat: boolean; playing: boolean; toggle: (index: number) => void}) {
     const canvas = useRef<HTMLCanvasElement>(null);
+    const [cursor, setCursor] = useState(size * 14 + 14);
+    const [focused, setFocused] = useState(false);
+    // The live region speaks once the keyboard is used: the chosen cell and its state as the board shows it, whatever
+    // changed it. It is silent while playing, which would announce every generation.
+    const [keyboard, setKeyboard] = useState(false);
+    const said = keyboard && !playing ? `Row ${Math.floor(cursor / size) + 1}, column ${cursor % size + 1}: ${isAlive(cells, cursor) ? 'alive' : 'dead'}` : '';
     useEffect(() => {
         const element = canvas.current!;
-        const draw = () => paintBoard(element, cells, flat);
+        const draw = () => paintBoard(element, cells, flat, focused ? cursor : null);
         draw();
         const observer = new ResizeObserver(draw); observer.observe(element);
         return () => observer.disconnect();
-    }, [cells, flat]);
-    return <canvas ref={canvas} role="img" aria-label="32 by 32 Game of Life. Use the pattern buttons and Step to explore."
+    }, [cells, flat, cursor, focused]);
+    return <><canvas ref={canvas} role="application" tabIndex={0} aria-label="32 by 32 Game of Life board. Arrow keys choose a cell, Space or Enter toggles it."
+        onFocus={event => setFocused(event.currentTarget.matches(':focus-visible'))} onBlur={() => setFocused(false)}
+        onKeyDown={event => {
+            if (event.ctrlKey || event.altKey || event.metaKey) return;
+            const next = movedBy(cursor, event.key);
+            if (next !== null) setCursor(next);
+            else if (event.key === ' ' || event.key === 'Enter') toggle(cursor);
+            else return;
+            setKeyboard(true);
+            event.preventDefault(); setFocused(true);
+        }}
         onClick={event => {
             const rect = event.currentTarget.getBoundingClientRect();
             const index = cellAt({x: (event.clientX - rect.left) * 960 / rect.width, y: (event.clientY - rect.top) * 680 / rect.height}, flat);
             if (index >= 0) toggle(index);
-        }}/>;
+        }}/><span className="spoken" role="status">{said}</span></>;
 }
 
 type Session = {cells: Uint8Array; revision: number; pending: boolean; mounted: boolean};
@@ -111,7 +144,7 @@ function Controls({playing, busy, speed, flat, pattern, onPlay, onStep, onSpeed,
         <button className="primary" data-testid="play" aria-pressed={playing} onClick={onPlay}>{playing ? 'Ⅱ Pause' : '▶ Play'}</button>
         <button data-testid="step" disabled={playing || busy} onClick={onStep}>Step ↗</button></div>
         <label className="speed">Tempo <input aria-label="Generations per second" type="range" min="1" max="24" value={speed} onChange={e => onSpeed(Number(e.target.value))}/><span>{speed}/s</span></label>
-        <div className="patterns" aria-label="Starting pattern">{Object.keys(shapes).map(name => <button key={name} data-testid={'pattern-' + name.toLowerCase()} aria-pressed={pattern === name} onClick={() => onPattern(name)}>{name}</button>)}
+        <div className="patterns" role="group" aria-label="Starting pattern">{Object.keys(shapes).map(name => <button key={name} data-testid={'pattern-' + name.toLowerCase()} aria-pressed={pattern === name} onClick={() => onPattern(name)}>{name}</button>)}
             <button data-testid="clear" onClick={onClear}>Clear</button></div>
         <button className="view" data-testid="view" aria-pressed={flat} onClick={onView}>{flat ? '◇ Spatial' : '▦ Plan view'}</button>
     </footer>;
@@ -171,7 +204,7 @@ function Life() {
         <section className="scene">
             <div className="intro"><span className="eyebrow">CONWAY’S GAME OF LIFE</span><h1>Game of Life</h1>
                 <p>32 × 32 grid · wrapping edges.<br/>B3/S23 rules computed in C++.</p></div>
-            <div className="world"><div className="halo"/><Board cells={cells} flat={flat} toggle={index => replace(toggleCell(state.current.cells, index), 'Custom')}/></div>
+            <div className="world"><div className="halo"/><Board cells={cells} flat={flat} playing={playing} toggle={index => replace(toggleCell(state.current.cells, index), 'Custom')}/></div>
             <Telemetry generation={generation} population={population}/>
             <div className="coordinates">B3 / S23 <span>CLICK A CELL TO TOGGLE IT</span> 32²</div>
         </section>

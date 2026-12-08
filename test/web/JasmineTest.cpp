@@ -25,14 +25,19 @@
 #include "../../examples/host-loop/HostLoopUI.hpp"
 #include "../../examples/life/react/LifeReact.hpp"
 #include "../driver/WfDriver.hpp"
+#include "../unit/BridgeLightPage.hpp"
+#include "../unit/BridgeStructsFixture.hpp"
 #include "../unit/FormsSettings.hpp"
 #include "RejectedWebSocketServer.hpp"
+#include "RestartableServer.hpp"
 
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <exception>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -41,12 +46,15 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <queue>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <variant>
 #include <vector>
 
 using namespace std;
@@ -244,7 +252,9 @@ public:
 private:
     TestWF*                           webFront{};
     atomic<bool>                      echoHeld{false};  // heldEcho answers once releaseHeldEcho cleared it
+    atomic<int>                       abandonedCalls{0};
     optional<RejectedWebSocketServer> rejectedWebSocket;
+    webfront::test::RestartableServer restartable;
     optional<TaskHandle>              cancelledTask;
     TestState                         state;
     // The spaces of spaces-specs.mjs, created by the resolver on the server context; destroyed after the application.
@@ -252,7 +262,7 @@ private:
     // Accessed only by callbacks on the server context. finish() runs after WfDriver joins app.shutdown().
     std::map<std::uint32_t, std::string> domRejections;
     std::array<std::uint32_t, 6>         domEventCounts{};
-    std::map<WebLinkId, dom::Node>       documentTexts, documentInputs;
+    std::map<WebLinkId, dom::Node>       documentTexts, documentInputs, accessibilitySections;
     std::map<WebLinkId, TaskHandle>      documentReads;
     // What inspector-specs.mjs watches (#682). The handles are declared last: destroyed before what their sources read.
     struct WatchedFixture {
@@ -296,7 +306,7 @@ private:
     jthread hostLoopThread;
 
     void registerHostLoop(TestWF& app) {
-        boing::install(app, hostLoop);
+        boing::install(app, hostLoop, {});  // pixels whatever the machine: HostLoopVideoTest.cpp covers the video path
         app.cppFunction("hostLoopTest.mount", [](TestWF::UI ui) {
             ui.addScript(boing::page);
         });
@@ -458,6 +468,53 @@ private:
             co_await app->resumeAfter(chrono::milliseconds(10));
         co_return "held:" + value;
     }
+    /// Never answers by itself (thirty seconds at most): `ended` counts the tasks destroyed, so that a spec sees that
+    /// abandoning the call stopped it.
+    static ResultTask<string> abandonable(TestWF* app, atomic<int>* ended) {
+        struct Ended {
+            atomic<int>& count;
+            ~Ended() {
+                ++count;
+            }
+        } onEnd{*ended};
+        for (int waits = 0; waits < 3000; ++waits)
+            co_await app->resumeAfter(chrono::milliseconds(10));
+        co_return "never abandoned";
+    }
+    /// The code `co_await` fails with when the page's function never answers within the delay of the call.
+    static ResultTask<string> unansweredByBrowser(TestWF::UI ui) {
+        string code = "answered";
+        try {
+            static_cast<void>(co_await ui.jsFunctionSender<int>("neverAnswers").timeout(chrono::milliseconds(50))());
+        } catch (const BridgeError& error) {
+            code = error.code();
+        }
+        co_return code;
+    }
+    /// The numbers from 0 to `count` - 1, then a failure when `failure` is not empty.
+    static Stream<uint32_t> countingStream(uint32_t count, string failure) {
+        return {[count, failure](StreamWriter<uint32_t> out) -> ResultTask<void> {
+            for (uint32_t value = 0; value < count; ++value)
+                co_await out.write(value);
+            if (!failure.empty())
+                throw BridgeError("stream:failed", failure);
+        }};
+    }
+    /// Numbers without end (thirty seconds at most): `ended` counts the producers destroyed.
+    static Stream<uint32_t> endlessStream(TestWF* app, atomic<int>* ended) {
+        return {[app, ended](StreamWriter<uint32_t> out) -> ResultTask<void> {
+            struct Ended {
+                atomic<int>& count;
+                ~Ended() {
+                    ++count;
+                }
+            } onEnd{*ended};
+            for (uint32_t value = 0; value < 3000; ++value) {
+                co_await out.write(value);
+                co_await app->resumeAfter(chrono::milliseconds(10));
+            }
+        }};
+    }
     static ResultTask<string> deferredEcho(TestWF* app, string value, int delayMs) {
         co_await app->resumeAfter(chrono::milliseconds(delayMs));
         co_return "deferred:" + value;
@@ -501,8 +558,41 @@ private:
     }
 
     void registerListCallbacks() {
+        auto lightFunctions = webfront::bridgeFunctions(*webFront);
+        if (!registerLightPage(lightFunctions))
+            throw std::logic_error("a function of the light unit was already registered");
         webFront->cppFunction("deepEcho", [](const vector<Nested<32>::type>& value) {
             return value;
+        });
+        webFront->cppFunction("abandonable", [this] {
+            return abandonable(webFront, &abandonedCalls);
+        });
+        webFront->cppFunction("abandonedCalls", [this] {
+            return abandonedCalls.load();
+        });
+        webFront->cppFunction("unansweredByBrowser", [](TestWF::UI ui) {
+            return unansweredByBrowser(ui);
+        });
+        webFront->cppFunction("countingStream", [](uint32_t count, const string& failure) {
+            return countingStream(count, failure);
+        });
+        webFront->cppFunction("endlessStream", [this] {
+            return endlessStream(webFront, &abandonedCalls);
+        });
+        webFront->cppFunction("publishingStream", [](uint32_t count) {
+            return Stream<uint32_t>{[count](StreamWriter<uint32_t> out) -> ResultTask<void> {
+                for (uint32_t value = 0; value < count; ++value)
+                    co_await out.publish(value);
+            }};
+        });
+        webFront->cppFunction("restartableStart", [this](const string& port, const string& origin) {
+            return restartable.start(port, origin);
+        });
+        webFront->cppFunction("restartableStartUnframed", [this](const string& origin) {
+            return restartable.start("0", origin, false);
+        });
+        webFront->cppFunction("restartableStop", [this] {
+            restartable.stop();
         });
         webFront->cppFunction("deferredEcho", [this](string value, int delayMs) {
             return deferredEcho(webFront, std::move(value), delayMs);
@@ -539,6 +629,82 @@ private:
             };
         });
         webFront->cppFunction("heterogeneousList", [](const vector<string>&) { });
+        registerContainerCallbacks();
+    }
+
+    using Series = map<string, vector<optional<double>>>;
+    using Choice = variant<monostate, double, string>;
+
+    /// The containers of the standard library in both directions (#757): each callback gives back what it received.
+    void registerContainerCallbacks() {
+        webFront->cppFunction("seriesEcho", [](const Series& value) {
+            return value;
+        });
+        webFront->cppFunction("tableEcho", [](const vector<vector<string>>& value) {
+            return value;
+        });
+        webFront->cppFunction("setEcho", [](const set<string>& value) {
+            return value;
+        });
+        webFront->cppFunction("dequeEcho", [](const deque<int32_t>& value) {
+            return value;
+        });
+        webFront->cppFunction("flagsEcho", [](const vector<bool>& value) {
+            return value;
+        });
+        webFront->cppFunction("multimapEcho", [](const multimap<int, string>& value) {
+            return value;
+        });
+        webFront->cppFunction("optionalEcho", [](const optional<string>& value) {
+            return value;
+        });
+        webFront->cppFunction("choiceEcho", [](const Choice& value) {
+            return value;
+        });
+        webFront->cppFunction("expectedFromCpp", [](bool succeed) {
+            return succeed ? expected<vector<int32_t>, string>{vector<int32_t>{1, 2, 3}} : expected<vector<int32_t>, string>{unexpect, "refused"};
+        });
+        // A named structure (#756): the tuple of its fields, checked against its bounds when it comes from the page.
+        webFront->cppFunction("settingsEcho", [](const bridge_fixture::Settings& value) {
+            return value;
+        });
+        webFront->cppFunction("pointsFromCpp", [] {
+            return vector<bridge_fixture::Point>{
+                {1,  2},
+                {3, -4}
+            };
+        });
+        webFront->cppFunction("priorityFromCpp", [] {
+            priority_queue<int32_t> queue;
+            for (const int32_t value : {2, 9, 4})
+                queue.push(value);
+            return queue;
+        });
+    }
+
+    /// C++ -> JavaScript: a map of lists of optional numbers and a set as arguments and as results of the browser's callback.
+    Task checkContainers(TestWF::UI ui) {
+        bool passed = false;
+        try {
+            const Series series{
+                {"a", {1.5, nullopt}},
+                {"b",             {}}
+            };
+            const set<string> names{"x", "y"};
+            const auto        echoedSeries      = co_await ui.jsFunctionSender<Series>("webfrontTests.seriesEcho")(series);
+            const auto        echoedNames       = co_await ui.jsFunctionSender<set<string>>("webfrontTests.setEcho")(names);
+            const auto        absent            = co_await ui.jsFunctionSender<optional<string>>("webfrontTests.nullValue")();
+            bool              duplicateRejected = false;
+            try {
+                co_await ui.jsFunctionSender<set<string>>("webfrontTests.duplicateKeys")();
+            } catch (const runtime_error&) {
+                duplicateRejected = true;
+            }
+            passed = echoedSeries == series && echoedNames == names && !absent.has_value() && duplicateRejected;
+        } catch (const exception& error) {
+            log::error("Container checks failed: {}", error.what());
+        }
+        ui.jsFunction("webfrontTests.containerChecksFinished")(passed);
     }
 
     /// "<code>|<message>" of the BridgeError that the browser function `name` raises, called with `argument` if any, or
@@ -797,6 +963,28 @@ private:
             documentInputs[ui.id()] = input;
             return static_cast<uint32_t>(ui.id());
         });
+        // A section of controls in an island (docs/ACCESSIBILITY.md): a named button and a live region, or a button left
+        // without a name, which the accessibility check must find. Each call replaces the previous section.
+        webFront->cppFunction("accessibilityIsland", [this](TestWF::UI ui, bool named) {
+            auto doc = ui.document();
+            if (const auto previous = accessibilitySections.find(ui.id()); previous != accessibilitySections.end()) {
+                previous->second.remove();
+                accessibilitySections.erase(previous);
+            }
+            auto section = doc.element("section");
+            section.attribute("aria-label", "Simulation");
+            auto button = doc.element("button");
+            if (named)
+                button.attribute("aria-label", "Start the simulation");
+            section.append(button);
+            auto status = doc.element("p");
+            status.attribute("role", "status");
+            status.append(doc.text("Stopped"));
+            section.append(status);
+            doc.island().append(section);
+            doc.flush();
+            accessibilitySections.emplace(ui.id(), section);
+        });
         webFront->cppFunction("formsBuild", [this](TestWF::UI ui) {
             auto doc    = ui.document();
             auto root   = doc.island();
@@ -1006,6 +1194,7 @@ private:
         startBitsetFutureChecks(requireUI());
         webFront->spawn(checkBitsetResults(requireUI()));
         webFront->spawn(checkLists(requireUI()));
+        webFront->spawn(checkContainers(requireUI()));
         webFront->spawn(checkErrorCodes(requireUI()));
         cancelledTask = requireUI().spawn(awaitCancelledSender(requireUI()));
         requireUI().jsFunction("webfrontTests.receiveFromCpp")(cppToJsToken);

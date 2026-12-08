@@ -10,6 +10,47 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+## [1.4.0] - 2026-12-08
+
+WebFront 1.4 ships with developer environment 1.4.0. The bridge carries standard containers and your own structures, streams
+values, cancels and times out calls, and can reconnect; `wf dev` replaces modules in place; embedded windows gain menus, tray
+icons and global shortcuts; and an application can be installed, packaged, updated and checked for accessibility. It has
+breaking changes, in the wire protocol, the content policy and `@webfront/react`; each entry below gives its migration.
+
+### Breaking
+- Call and return messages have a 12-byte header: a page and a server of different versions no longer understand each other, so reload a cached `WebFront.js` (#759, ADR-003).
+- A framed page gets no bridge and embedded HTML carries a `Content-Security-Policy` limited to the application: list frames in `contentPolicy.framedBridgePaths`, and replace or empty `contentSecurityPolicy` for another origin (#761, ADR-008, `docs/CONTENT_POLICY.md`).
+- A type the bridge does not carry (an enumeration, a class of yours, a container of `char`) no longer compiles, where it was silently left out: convert it, or describe a structure (#757, `docs/BRIDGE_TYPES.md`).
+- `webFront.list()` accepts numbers, booleans and nested lists, and sends `null` or `undefined` as an absent value instead of throwing: a callback without `std::optional` still rejects with `webfront.malformed` (#757, ADR-003).
+- `@webfront/react` 0.2.0 depends on the new `@webfront/store` 0.1.0: update the version in your project and run `wf install` (#767, ADR-010, `docs/STORE.md`).
+- A type that converts to `std::string_view` without being a string is no longer written as text by the BDD reports: specialize `webfront::bdd::isString` or `Printer` (#739, `docs/BDD.md`).
+
+### Added
+- Pass standard containers, `std::optional`, `std::variant`, `std::expected` and structures described with `webfront::bridge::Struct<T>` through the bridge, and watch them with `app.watch` (#756, #757, ADR-003, `docs/BRIDGE_TYPES.md`).
+- Stream typed values to the page with `webfront::Stream<T>` and `cppStream`, and cancel or time-limit calls in both directions (#758, #759, ADR-004, `docs/ASYNC_EXECUTION.md`).
+- Reconnect a lost bridge by setting `webFront.reconnect`, and recognize the page in C++ with `ui.pageId()` (#760, ADR-004, `docs/ASYNC_EXECUTION.md`).
+- Declare who may call a C++ function with `webfront::callers`; others are refused with `webfront.denied` (#761, ADR-008, `docs/CONTENT_POLICY.md`).
+- Check calls both ways with `wf bindings`, `app.expectJsFunction` and `wf check` (#755, #774, ADR-027, `docs/DEVELOPER_ENVIRONMENT.md`).
+- `wf dev` replaces modules in place with React Fast Refresh and `import.meta.hot`, and applies a stylesheet change without reloading (#763, ADR-014, `docs/DEVELOPER_ENVIRONMENT.md`).
+- Use C++ state stores from any UI library with `@webfront/store`, start one with `wf create store`, and bundle packages that use `#` imports, such as Svelte 5 (#767, ADR-010, `docs/STORE.md`).
+- Control embedded windows from C++ and the page: states, position, menus, context menus, notification icon and global shortcuts, with `unsupported` where the toolkit cannot (#764, ADR-020, `docs/FRONTENDS.md`).
+- Check accessibility in `wf test` with `toBeAccessible()`, give an agent the page's roles and names over MCP, and use the terminal, inspectors and Life with the keyboard (#768, `docs/ACCESSIBILITY.md`).
+- Use `find_package(WebFront)`, vcpkg or Conan, and ship with `webfront_package()` installers, an SPDX bill of materials and a signed updater with rollback (#762, ADR-028, `docs/DISTRIBUTION.md`).
+- Show images of the host in the page, with H.264 hardware encoding or JPEG on NVIDIA where available (#769, `docs/IMAGE_STREAMS.md`, `docs/VIDEO.md`).
+- Share large images with a WebKitGTK page through shared memory, and ask for GPU buffers with `WindowOptions::hardwareBuffers` (#769, #827, `docs/WEBKITGTK.md`).
+- Include the light `webfront/Bridge.hpp` in units that only use the bridge, which then compile in about a third of the time (#766, ADR-029, `docs/BUILD_TIME_STUDY.md`).
+- Redirect from a route with `http::redirectReply`, and answer `/` with `app.addRootRoute` (#740, #741, `docs/HTTP_ASSETS.md`, `docs/SPACES.md`).
+- `app.bootstrap("developer")` prints the project and data directories it uses (#746, `docs/DEVELOPER_ENVIRONMENT.md`).
+
+### Changed
+- HTTP/1.1 connections persist between requests, bounded by `WebFrontConfig::keepAlive`: a client that reads until the connection closes must send `Connection: close` (#765, `docs/HTTP_ASSETS.md`).
+- `<webfront/WebFront.hpp>` no longer includes `<regex>`: include it in your own file if you use it (#766, `docs/BUILD_TIME_STUDY.md`).
+- The French and Chinese READMEs move to `docs/` (#752).
+
+### Fixed
+- A native window loads its page whatever the spelling of an IPv6 `WebFrontConfig::address`, and allowed origins match in any spelling (#831).
+- `checkEqual` and `requireEqual` compare a type that merely converts to `std::string_view` with `==`, instead of converting it and throwing (#739, `docs/BDD.md`).
+
 ## [1.3.0] - 2026-11-28
 
 WebFront 1.3 ships with developer environment 1.3.0. The developer environment gains inspectors of the running application
@@ -352,7 +393,8 @@ Coroutines and the opt-in developer environment. One **breaking** change to the 
 
 - Fail decoding when a bridge integer is out of the requested C++ range, instead of invoking undefined behavior.
 
-[Unreleased]: https://github.com/ambroise-leclerc/WebFront/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/BareNative/WebFront/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/ambroise-leclerc/WebFront/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/ambroise-leclerc/WebFront/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/ambroise-leclerc/WebFront/compare/v1.1.0...v1.1.1

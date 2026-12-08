@@ -13,6 +13,8 @@
 | 1.6 | 2026-10-22 | Acceptée | Ambroise Leclerc | Trajectoire de retrait de Terminal.hpp, ToolManager.hpp, ToolStore et PackageFS au profit de l'environnement bootstrap (ADR-016). | [404fed2](https://github.com/ambroise-leclerc/WebFront/commit/404fed2c2145d4faba8efee035e10522ff87a91f) |
 | 1.7 | 2026-10-23 | Acceptée | Ambroise Leclerc | Retrait effectué (#313) : le terminal de l'environnement et `webfront::Commands` remplacent le composant terminal et le gestionnaire d'outils. | [PR #331](https://github.com/ambroise-leclerc/WebFront/pull/331) |
 | 1.8 | 2026-11-09 | Acceptée | Ambroise Leclerc | Livraison du JavaScript des services hors du cœur (#461) : paquet `@webfront/services`, sur le modèle de `@webfront/react`. | [PR #503](https://github.com/ambroise-leclerc/WebFront/pull/503), [6eb8293](https://github.com/ambroise-leclerc/WebFront/commit/6eb82937896114ad98b72fd5ad0f38b4e18dbe73) |
+| 1.9 | 2026-12-05 | Proposée | Ambroise Leclerc | Le magasin d'état de la page devient le paquet `@webfront/store`, sans dépendance à une bibliothèque d'interface ; `@webfront/react` en dépend, et `webfront::store::Store` remplace le nom `webfront::react::Store`, gardé en alias (#767). | Branche `767-agnostic-store` |
+| 1.10 | 2026-12-05 | Proposée | Ambroise Leclerc | Adaptateurs de `@webfront/store` éprouvés à une version verrouillée par bibliothèque ; un starter embarque une copie d’un paquet non publié (#767). | Branche `767-store-starter` |
 
 ## État et chronologie
 
@@ -92,6 +94,12 @@ SHA-512 ; le registre de test sert ces mêmes octets, et la suite installe puis 
 paquets n'entre dans les ressources du cœur (`MinimalCoreAssets` inchangé) ; la publication reste une action de
 mainteneur distincte. `@webfront/pty` (#613) suit le même modèle avec `wf run pty-package`.
 Son adaptateur reçoit les instances de xterm.js et de FitAddon de l’application.
+
+Les adaptateurs de `@webfront/store` pour d’autres bibliothèques que React ne sont pas des paquets : quelques lignes
+documentées, éprouvées dans un vrai navigateur à une version verrouillée par bibliothèque, seule version soutenue
+(`js/store/README.md`). Un starter ne dépend que de paquets qu’un registre fournit à l’utilisateur : tant que
+`@webfront/store` n’est pas publié, le starter `store` en embarque une copie, écrite par la construction de
+l’environnement à partir de `js/store/`, source unique. La publication permettra de la remplacer par une dépendance.
 
 ## Prescriptions d’implémentation et de génération de code
 

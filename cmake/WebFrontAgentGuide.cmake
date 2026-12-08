@@ -37,6 +37,9 @@ function(webfront_write_agent_guide)
     cmake_path(NORMAL_PATH CMAKE_CURRENT_FUNCTION_LIST_DIR OUTPUT_VARIABLE here)
     set(source "${here}/../js/developer/starters/agent-guide.md")
     cmake_path(NORMAL_PATH source)
+    if(NOT EXISTS "${source}")  # the installed package keeps the guide beside this file
+        set(source "${here}/agent-guide.md")
+    endif()
     set(destination "${ARG_DIRECTORY}/${ARG_NAME}")
     # EXISTS follows links: a dangling link is a file somebody placed there too.
     if(EXISTS "${destination}" OR IS_SYMLINK "${destination}")

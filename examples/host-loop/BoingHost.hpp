@@ -29,6 +29,7 @@
 #include <stdexcept>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -61,8 +62,10 @@ struct Frame {
     Settings                   settings;
     Scene                      scene{};
     double                     computeMs{}, copyMs{}, packMs{};
-    std::vector<std::uint32_t> pixels;  ///< width * height, the bytes R, G, B, A of each pixel
-    std::vector<std::uint32_t> packed;  ///< the same pixels as runs, or empty when the image is sent as it is
+    std::vector<std::uint32_t> pixels;      ///< width * height, the bytes R, G, B, A of each pixel
+    std::vector<std::uint32_t> packed;      ///< the same pixels as runs, or empty when the image is sent as it is
+    std::string_view           transport;   ///< how it left for the last consumer: runs, pixels, JPEG or H.264
+    double                     encodeMs{};  ///< the encoder of that transport, 0 for runs and pixels
 };
 
 /// Run-length encoding: each run of equal pixels becomes its length and the pixel. The opaque ball stands before flat
@@ -181,6 +184,12 @@ public:
 
     // --- The loop, on the thread the application gives it.
 
+    /// From a delivery: the image left encoded, as `transport` (a literal), after `encodeMs` in the encoder.
+    void sentAs(std::string_view transport, double encodeMs) {
+        frame.transport = transport;
+        frame.encodeMs  = encodeMs;
+    }
+
     /// One iteration, `elapsed` seconds after the previous one: the scene's clock advances unless paused, whether or
     /// not anyone is watching, and an image is computed only if a consumer waits for it. Returns whether one was.
     /// With `frameClock`, elapsed is a fixed step applied only when an image is rendered (offline capture).
@@ -217,8 +226,10 @@ public:
         for (const auto& [consumer, deliver] : consumers) {
             {
                 const std::scoped_lock lock{mutex};
-                inFlight.erase(consumer);  // delivery may immediately request the consumer's next image
+                inFlight.erase(consumer);                                // delivery may immediately request the consumer's next image
             }
+            frame.transport = frame.packed.empty() ? "pixels" : "runs";  // unless this delivery says otherwise
+            frame.encodeMs  = 0;
             deliver(frame);
         }
         return true;

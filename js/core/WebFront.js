@@ -10,6 +10,8 @@
         callFunction: 3,
         functionReturn: 4,
         domBatch: 5,
+        cancelCall: 6,
+        streamItem: 7,
     });
 
     const TextCommand = Object.freeze({debugLog: 0, injectScript: 1});
@@ -74,6 +76,7 @@
     /// Wire type -> decoder, so decodeValue stays a lookup instead of a chain of comparisons.
     /// Every typed array code shares one entry; the handler reads the width back off the code.
     const valueDecoders = new Map([
+        [ParamType.undefined, () => ({value: null, bytes: 1})],
         [ParamType.booleanTrue, () => ({value: true, bytes: 1})],
         [ParamType.booleanFalse, () => ({value: false, bytes: 1})],
         [ParamType.number, (bridge, type, view, offset) => bridge.decodeNumber(view, offset)],
@@ -97,45 +100,75 @@
         }
     }
 
-    /// The shape of a wire value: two list elements must have the same one. Strings share a shape whatever their length
-    /// header, typed arrays one per element type (the compact and the regular Uint8Array alike), tuples one made of their elements'.
+    /// The list a value is sent as, null when it is not one: a webFront.list(), a Set (its values) or a Map (its entries,
+    /// each a tuple of a key and a value).
+    function asList(value) {
+        if (value instanceof WebFrontList) return value;
+        return value instanceof Map || value instanceof Set ? new WebFrontList(value) : null;
+    }
+
+    /// The shape of a wire value: the elements of a list must have shapes that agree. Strings share a shape whatever their
+    /// length header, typed arrays one per element type (the compact and the regular Uint8Array alike), a tuple has the
+    /// shapes of its fields (`f`) and a list the shape its elements share (`e`, absent while none is known). The absence of
+    /// a value agrees with any shape, as an empty list does with any list.
+    const noShape = Object.freeze({k: "u"});
+
     function wireShape(type) {
         switch (type) {
+        case ParamType.undefined:
+            return noShape;
         case ParamType.booleanTrue:
         case ParamType.booleanFalse:
-            return "b";
+            return {k: "b"};
         case ParamType.number:
-            return "n";
+            return {k: "n"};
         case ParamType.smallString:
         case ParamType.string:
         case ParamType.longString:
-            return "s";
+            return {k: "s"};
         case ParamType.exception:
-            return "e";
+            return {k: "e"};
         case ParamType.smallArrayU8:
-            return `a${ParamType.arrayU8}`;
-        case ParamType.list:
-            return "L";
+            return {k: "a", c: ParamType.arrayU8};
         default:
-            return `a${type}`;
+            return {k: "a", c: type};
         }
     }
 
-    /// Tuples nest at most this deep inside a list element, as in the C++ codec (ADR-003).
+    /// The shape two shapes agree on, null when they do not.
+    function unifyShapes(first, second) {
+        if (second.k === "u") return first;
+        if (first.k === "u") return second;
+        if (first.k !== second.k) return null;
+        switch (first.k) {
+        case "a":
+            return first.c === second.c ? first : null;
+        case "(": {
+            if (first.f.length !== second.f.length) return null;
+            const fields = [];
+            for (let index = 0; index < first.f.length; ++index) {
+                const field = unifyShapes(first.f[index], second.f[index]);
+                if (!field) return null;
+                fields.push(field);
+            }
+            return {k: "(", f: fields};
+        }
+        case "[": {
+            if (!second.e) return first;
+            if (!first.e) return second;
+            const element = unifyShapes(first.e, second.e);
+            return element ? {k: "[", e: element} : null;
+        }
+        default:
+            return first;
+        }
+    }
+
+    /// Tuples and lists nest at most this deep inside a list element, as in the C++ codec (ADR-003).
     const maxListTupleDepth = 32;
 
-    /// A list element is neither a list nor a tuple holding one (their shapes contain "L"), and nests tuples at most
-    /// maxListTupleDepth deep (the parentheses of its shape).
-    function requireListElementShape(shape) {
-        if (shape.includes("L"))
-            throw new TypeError("WebFront lists cannot contain lists");
-        let depth = 0;
-        for (const character of shape) {
-            if (character === "(" && ++depth > maxListTupleDepth)
-                throw new TypeError(`WebFront list elements nest tuples at most ${maxListTupleDepth} deep`);
-            else if (character === ")")
-                --depth;
-        }
+    function tooDeep() {
+        return new TypeError(`WebFront list elements nest tuples and lists at most ${maxListTupleDepth} deep`);
     }
 
     function isTypedArray(value) {
@@ -162,8 +195,12 @@
         malformed: "webfront.malformed",
         disconnected: "webfront.disconnected",
         cancelled: "webfront.cancelled",
+        timeout: "webfront.timeout",
     });
     const reservedPrefix = "webfront.";
+    // Calls and returns: command, count, two reserved bytes, a 32-bit call identifier and the size of the payload.
+    const headerBytes = 12;
+    const lastCallId = 0xffffffff;
     const validCode = /^[A-Za-z0-9._:-]{1,64}$/;
 
     /// The errors that WebFront made, or received from C++ with their code: only they may carry a reserved code to the other side.
@@ -222,6 +259,11 @@
             return `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${path}`;
         }
 
+        /// Whether this page is in a frame: the server refuses its bridge unless contentPolicy.framedBridgePaths lists it.
+        static isFramed(scope = global) {
+            return Boolean(scope.top) && scope.top !== scope.self;
+        }
+
         /// The largest message the C++ side accepts by default (http::defaultMaxMessageSize): a policy with another
         /// maxMessageSize needs the same value in `maxMessageBytes` of the bridge.
         static get defaultMaxMessageBytes() {
@@ -238,9 +280,23 @@
             /// `call(name, resolve, reject)` returns the pair that settles a call to C++ in its place, and its `jsCall(name)`
             /// is told each JavaScript function that C++ calls. Without one the bridge records nothing.
             this.probe = null;
+            /// The delay in milliseconds after which a call to C++ without its own `timeout` rejects; 0 waits for ever.
+            this.defaultTimeout = 0;
+            /// The identifiers of abandoned calls that C++ has not answered: its work may still run, so they are not given to
+            /// another call. A late answer is dropped and frees its identifier.
+            this.abandonedCallIds = new Set();
             /// Why `ready` was rejected, null otherwise.
             this.readyError = null;
             this.readySettled = false;
+            /// Names this page to C++ (`ui.pageId()`) in each of its handshakes: 32 hexadecimal characters drawn at this load.
+            /// A claim of the page, not a proof of who it is.
+            this.pageId = Array.from(global.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+            this.url = url;
+            this.connectionState = "connecting";
+            this.reconnectOptions = null;
+            this.reconnectTimer = null;
+            this.attemptsMade = 0;
+            this.listeners = {disconnect: new Set(), reconnect: new Set(), change: new Set()};
             this.readyPromise = new Promise((resolve, reject) => {
                 this.resolveReady = resolve;
                 this.rejectReady = reject;
@@ -250,16 +306,27 @@
             // gets its own independent settlement via .then()/.catch()/await on the same promise;
             // attaching a handler here doesn't consume or affect those.
             this.readyPromise.catch(() => {});
+            this.renewBound();
+            this.open();
+        }
+
+        /// The `bound` of the connection being opened: each one has its own browser client to bind.
+        renewBound() {
             this.boundPromise = new Promise((resolve, reject) => {
                 this.resolveBound = resolve;
                 this.rejectBound = reject;
             });
             this.boundPromise.catch(() => {});
-            this.socket = new WebSocket(url, "WebFront_0.1");
-            this.socket.binaryType = "arraybuffer";
-            this.socket.onopen = () => this.handshake();
-            this.socket.onmessage = event => this.onMessage(event.data);
-            this.socket.onclose = event => {
+        }
+
+        open() {
+            const address = WebFrontBridge.isFramed() ? `${this.url}${this.url.includes("?") ? "&" : "?"}wf-frame=1` : this.url;
+            const socket = new WebSocket(address, "WebFront_0.1");
+            this.socket = socket;
+            socket.binaryType = "arraybuffer";
+            socket.onopen = () => this.handshake();
+            socket.onmessage = event => this.onMessage(event.data);
+            socket.onclose = event => {
                 const detail = event.wasClean ? `code=${event.code} reason=${event.reason}` : "connection lost";
                 const error = bridgeError(BridgeCode.disconnected, `WebFront connection closed: ${detail}`);
                 this.settleReadyRejected(error);
@@ -267,15 +334,109 @@
                 for (const pending of this.pendingCalls.values())
                     pending.reject(error);
                 this.pendingCalls.clear();
+                this.abandonedCallIds.clear();  // nothing of this connection will arrive any more
                 this.state = "closed";
                 console.log(`[WebFront close] ${detail}`);
+                this.closed(error);
             };
-            this.socket.onerror = () => {
+            socket.onerror = () => {
                 const error = new Error("WebFront connection failed");
                 this.settleReadyRejected(error);
                 this.rejectBound(error);
                 console.error("[WebFront socket error]", error);
             };
+        }
+
+        /// "connecting", "connected", "reconnecting" or "closed" (for good: no new attempt will be made).
+        get connection() {
+            return this.connectionState;
+        }
+
+        get reconnect() {
+            return this.reconnectOptions;
+        }
+
+        /// Opt in to reconnection: `true`, or `{attempts, delay, maxDelay}` (by default without limit, from 250 ms doubling
+        /// up to 10 s, each wait drawn between half of it and all of it). It applies to a connection that was linked, or is
+        /// still connecting for the first time and then links. `false` or null stops trying.
+        set reconnect(value) {
+            if (!value) {
+                this.reconnectOptions = null;
+                if (this.connectionState === "reconnecting") {
+                    clearTimeout(this.reconnectTimer);
+                    this.socket.onclose = null;
+                    this.socket.onerror = null;
+                    this.socket.close();
+                    this.state = "closed";
+                    // Nothing else would settle the `bound` of the attempt given up.
+                    this.rejectBound(bridgeError(BridgeCode.disconnected, "WebFront stopped reconnecting"));
+                    this.changeConnection("closed");
+                }
+                return;
+            }
+            const {attempts = Infinity, delay = 250, maxDelay = 10000} = value === true ? {} : value;
+            if (!(attempts >= 1 && delay >= 0 && maxDelay >= delay && maxDelay <= 0x7fffffff))
+                throw new RangeError("A reconnection takes attempts of at least 1 and 0 <= delay <= maxDelay <= 2147483647 milliseconds");
+            this.reconnectOptions = {attempts, delay, maxDelay};
+        }
+
+        /// `handler(error)` each time a linked connection is lost. Returns what removes it.
+        onDisconnect(handler) {
+            return this.listen("disconnect", handler);
+        }
+
+        /// `handler()` each time the page is linked again, to a new `UI` on the C++ side. Returns what removes it.
+        onReconnect(handler) {
+            return this.listen("reconnect", handler);
+        }
+
+        /// `handler(connection)` each time `connection` changes. Returns what removes it.
+        onConnectionChange(handler) {
+            return this.listen("change", handler);
+        }
+
+        listen(kind, handler) {
+            if (typeof handler !== "function")
+                throw new TypeError("A connection handler is a function");
+            const entry = {handler};
+            this.listeners[kind].add(entry);
+            return () => { this.listeners[kind].delete(entry); };
+        }
+
+        notify(kind, value) {
+            for (const {handler} of [...this.listeners[kind]]) {
+                try {
+                    handler(value);
+                } catch (error) {
+                    console.error(`[WebFront ${kind} handler]`, error);
+                }
+            }
+        }
+
+        changeConnection(connection) {
+            if (this.connectionState === connection)
+                return;
+            this.connectionState = connection;
+            this.notify("change", connection);
+        }
+
+        /// A socket closed: tries again when asked to, for a page that had been linked.
+        closed(error) {
+            const lost = this.connectionState === "connected";
+            const options = this.reconnectOptions;
+            const again = options && (lost || this.connectionState === "reconnecting") && this.attemptsMade < options.attempts;
+            // From now on `bound` is that of the connection to come: the former one no longer binds anything.
+            if (again)
+                this.renewBound();
+            this.changeConnection(again ? "reconnecting" : "closed");
+            if (lost)
+                this.notify("disconnect", error);
+            // A handler may have stopped the reconnection.
+            if (again && this.reconnectOptions) {
+                const wait = Math.min(options.maxDelay, options.delay * 2 ** this.attemptsMade);
+                ++this.attemptsMade;
+                this.reconnectTimer = setTimeout(() => this.open(), wait / 2 + Math.random() * wait / 2);
+            }
         }
 
         /// Resolves once the WebSocket handshake is acknowledged, rejects if the initial connection
@@ -294,6 +455,7 @@
         /// Exchanges the one-time secret received through the bridge for the cookie of this client, then checks that the
         /// browser kept it. The secret is single use; the cookie is HttpOnly, so the page never reads it.
         async bindClient(secret) {
+            const resolve = this.resolveBound, reject = this.rejectBound;  // those of this connection
             // Absolute and pinned to the origin of the application: a <base href> in the page must never redirect the
             // one-time secret to another host, and a redirect must never carry it away.
             const base = global.location.origin + "/webfront/services/bind/";
@@ -305,10 +467,10 @@
                 if (!client) throw new Error("the server did not name the client");
                 const check = await fetch(base + "check/" + encodeURIComponent(client), pinned);
                 if (!check.ok) throw new Error("the browser refused the binding cookie");
-                this.resolveBound();
+                resolve();
             } catch (error) {
                 const failure = new Error(`WebFront could not bind this browser for reads: ${error.message || error}`);
-                this.rejectBound(failure);
+                reject(failure);
                 console.error("[WebFront binding]", failure);
             }
         }
@@ -330,7 +492,7 @@
             // out of the window when this script loaded, so the page does not keep reading it; the system browser has none.
             const secret = viewSecret;
             const header = [Command.handshake, nativeIsLittleEndian() ? 0 : 1];
-            for (let index = 0; index < secret.length; ++index) header.push(secret.charCodeAt(index) & 0x7f);
+            for (const character of secret + this.pageId) header.push(character.charCodeAt(0) & 0x7f);
             this.socket.send(new Uint8Array(header));
         }
 
@@ -343,8 +505,13 @@
                 if (this.state === "handshaking") {
                     this.littleEndian = view.getUint8(1) === 0;
                     this.state = "linked";
+                    const again = this.connectionState === "reconnecting";
+                    this.attemptsMade = 0;
                     this.readySettled = true;
-                    this.resolveReady();
+                    this.resolveReady();  // a no-op once settled
+                    this.changeConnection("connected");
+                    if (again)
+                        this.notify("reconnect");
                 }
                 break;
             case Command.textCommand:
@@ -365,6 +532,9 @@
                 break;
             case Command.functionReturn:
                 this.handleFunctionReturn(view);
+                break;
+            case Command.streamItem:
+                this.handleStreamItem(view);
                 break;
             default:
                 throw new Error(`Unsupported WebFront command ${view.getUint8(0)}`);
@@ -392,19 +562,20 @@
         }
 
         callJsFunction(message) {
-            requireBytes(message, 0, 8, "function call header");
+            requireBytes(message, 0, headerBytes, "function call header");
             const count = message.getUint8(1);
-            const callId = message.getUint16(2, this.littleEndian);
+            const callId = message.getUint32(4, this.littleEndian);
             if (count === 0)
                 throw new Error("Function call has no function name");
-            const payloadSize = message.getUint32(4, this.littleEndian);
-            requireBytes(message, 8, payloadSize, "function call payload");
-            const payload = new DataView(message.buffer, message.byteOffset + 8, payloadSize);
+            const payloadSize = message.getUint32(8, this.littleEndian);
+            requireBytes(message, headerBytes, payloadSize, "function call payload");
+            const payload = new DataView(message.buffer, message.byteOffset + headerBytes, payloadSize);
             const [names, nameBytes] = this.decodeParameters(1, payload);
             const [parameters, parameterBytes] = this.decodeParameters(count - 1, payload, nameBytes);
             if (nameBytes + parameterBytes !== payloadSize)
                 throw new Error("Function call contains trailing payload data");
             this.probe?.jsCall(names[0]);
+            const asked = this.socket;
             let execution;
             try {
                 execution = this.executeFunction(names[0], parameters);
@@ -415,8 +586,8 @@
             // callId 0 means the caller is not waiting for anything, so there is nothing to send back.
             if (callId !== 0)
                 Promise.resolve(execution).then(
-                    value => this.reportCallSuccess(callId, value),
-                    error => this.sendFunctionError(callId, error));
+                    value => { if (this.socket === asked) this.reportCallSuccess(callId, value); },
+                    error => { if (this.socket === asked) this.sendFunctionError(callId, error); });
         }
 
         reportCallFailure(callId, error) {
@@ -452,11 +623,14 @@
         }
 
         handleFunctionReturn(message) {
-            requireBytes(message, 0, 8, "function return header");
-            const callId = message.getUint16(2, this.littleEndian);
+            requireBytes(message, 0, headerBytes, "function return header");
+            const callId = message.getUint32(4, this.littleEndian);
             const pending = this.pendingCalls.get(callId);
-            if (!pending)
+            if (!pending) {
+                if (this.abandonedCallIds.delete(callId))
+                    return;  // the answer to a call that was abandoned meanwhile
                 throw new Error(`Function return has unknown call id ${callId}`);
+            }
             this.pendingCalls.delete(callId);
 
             // A decode failure has to settle the pending call rather than escape into the socket handler,
@@ -472,12 +646,55 @@
             }
         }
 
+        /// One value of a stream; its functionReturn ends it.
+        handleStreamItem(message) {
+            requireBytes(message, 0, headerBytes, "stream item header");
+            const callId = message.getUint32(4, this.littleEndian);
+            const pending = this.pendingCalls.get(callId);
+            if (!pending) {
+                if (this.abandonedCallIds.has(callId))
+                    return;  // sent before C++ read that the stream was left
+                throw new Error(`Stream item has unknown call id ${callId}`);
+            }
+            try {
+                if (!pending.item)
+                    throw bridgeError(BridgeCode.malformed, `${pending.name} answers with a stream: read it with cppStream`);
+                const payloadSize = message.getUint32(8, this.littleEndian);
+                requireBytes(message, headerBytes, payloadSize, "stream item payload");
+                if (message.getUint8(1) === 0 && payloadSize === 0) {
+                    pending.opened = true;  // the answer is a stream, empty or not
+                    return;
+                }
+                if (message.getUint8(1) !== 1)
+                    throw bridgeError(BridgeCode.malformed, "A stream item carries one value");
+                pending.item(this.singleValue(new DataView(message.buffer, message.byteOffset + headerBytes, payloadSize), payloadSize, "Stream"));
+            } catch (error) {
+                this.abandonCall(callId, pending);
+                pending.reject(error);
+            }
+        }
+
+        /// Stops waiting for a sent call and tells C++, which stops what computes its answer. Never throws: the caller
+        /// settles `pending` next.
+        abandonCall(callId, pending) {
+            if (this.pendingCalls.get(callId) !== pending)
+                return false;
+            this.pendingCalls.delete(callId);
+            this.abandonedCallIds.add(callId);
+            try {
+                this.sendCancel(callId);
+            } catch (error) {
+                console.error("[WebFront cancel]", error);
+            }
+            return true;
+        }
+
         /// Settles a pending call with the value, the exception or the absence of value that a return message carries.
         settleReturn(pending, message) {
             const count = message.getUint8(1);
-            const payloadSize = message.getUint32(4, this.littleEndian);
-            requireBytes(message, 8, payloadSize, "function return payload");
-            const payload = new DataView(message.buffer, message.byteOffset + 8, payloadSize);
+            const payloadSize = message.getUint32(8, this.littleEndian);
+            requireBytes(message, headerBytes, payloadSize, "function return payload");
+            const payload = new DataView(message.buffer, message.byteOffset + headerBytes, payloadSize);
 
             if (this.carriesException(count, payloadSize, payload)) {
                 pending.reject(this.singleValue(payload, payloadSize, "Exception"));
@@ -569,13 +786,13 @@
             // is refused at the limit and never exhausts the stack.
             const counted = this.listElementDepth !== undefined;
             if (counted && this.listElementDepth >= maxListTupleDepth)
-                throw new TypeError(`WebFront list elements nest tuples at most ${maxListTupleDepth} deep`);
+                throw tooDeep();
             if (counted)
                 ++this.listElementDepth;
             try {
                 const shapes = [];
                 const [tuple, consumed] = this.decodeParameters(view.getUint8(offset + 1), view, offset + 2, shapes);
-                return {value: tuple, bytes: 2 + consumed, shape: `(${shapes.join(",")})`};
+                return {value: tuple, bytes: 2 + consumed, shape: {k: "(", f: shapes}};
             } finally {
                 if (counted)
                     --this.listElementDepth;
@@ -590,19 +807,21 @@
             requireBytes(view, offset + 5, count, "list elements");
             const values = [];
             let cursor = offset + 5;
-            let listShape = null;
+            let listShape = noShape;
+            // A list inside a list element is one more level of its nesting; each element of the outermost list counts its own.
             const outerDepth = this.listElementDepth;
+            if (outerDepth !== undefined && outerDepth >= maxListTupleDepth)
+                throw tooDeep();
+            const elementDepth = outerDepth === undefined ? 0 : outerDepth + 1;
             try {
                 for (let index = 0; index < count; ++index) {
                     requireBytes(view, cursor, 1, "list element type");
                     if (view.getUint8(cursor) === ParamType.exception)
                         throw new TypeError("A WebFront list element cannot be an exception");
-                    this.listElementDepth = 0;  // each element counts its own tuple nesting
+                    this.listElementDepth = elementDepth;
                     const {value, bytes, shape} = this.decodeValue(view.getUint8(cursor), view, cursor);
-                    requireListElementShape(shape);
-                    if (listShape === null)
-                        listShape = shape;
-                    else if (shape !== listShape)
+                    listShape = unifyShapes(listShape, shape);
+                    if (!listShape)
                         throw new TypeError("WebFront list elements are not of one type");
                     values.push(value);
                     cursor += bytes;
@@ -610,7 +829,7 @@
             } finally {
                 this.listElementDepth = outerDepth;
             }
-            return {value: values, bytes: cursor - offset, shape: "L"};
+            return {value: values, bytes: cursor - offset, shape: count === 0 ? {k: "["} : {k: "[", e: listShape}};
         }
 
         /// Resolves the element spec and length prefix for a typed array, whose header is 2 bytes in the
@@ -640,18 +859,99 @@
             return {value: result, bytes: headerSize + byteLength};
         }
 
-        /// Marks `items` to be sent as a list: any number of elements of one type, each a string, a typed array or a tuple, which
-        /// C++ receives as a std::vector. Numbers go as a typed array (a list of numbers or booleans is refused). A plain
-        /// array is a tuple of at most 255 elements of any types.
+        /// Marks `items` to be sent as a list: any number of elements of one type (strings, booleans, numbers, typed arrays,
+        /// tuples or other lists; `null` where C++ expects a std::optional), which C++ receives as a container. A typed array
+        /// carries numbers more compactly. A plain array is a tuple of at most 255 elements of any types; a Set is sent as
+        /// the list of its values and a Map as the list of its entries.
         list(items) {
             return new WebFrontList(items);
         }
 
-        cppFunction(name) {
-            return (...args) => this.callCppFunction(name, args);
+        /// `options.signal` (an AbortSignal) abandons the calls made through the function, which reject with its reason;
+        /// `options.timeout` rejects them with `webfront.timeout` after that many milliseconds (0 never does).
+        cppFunction(name, options = {}) {
+            return (...args) => this.callCppFunction(name, args, options);
         }
 
-        callCppFunction(name, args) {
+        /// A function whose C++ callback returns a Stream: calling it gives an async iterator, which sends the call at its
+        /// first `next()`. Leaving a `for await` loop (`return()`) or aborting `options.signal` stops the C++ producer.
+        /// With `options.latest`, a value not read yet is replaced by the next one.
+        cppStream(name, options = {}) {
+            return (...args) => this.openStream(name, args, options);
+        }
+
+        openStream(name, args, {signal, latest = false}) {
+            // A queue in two arrays, as shift() would make draining a long backlog quadratic: values arrive in `arrived` and
+            // are read from the end of `reading`, which is `arrived` reversed.
+            let arrived = [], reading = [];
+            const readers = [];
+            const buffered = () => reading.length + arrived.length;
+            const drop = () => { arrived.length = 0; reading.length = 0; };
+            const take = () => {
+                if (!reading.length)
+                    [reading, arrived] = [arrived.reverse(), reading];
+                return reading.pop();
+            };
+            let started = false, ended = null, closed = false, callId = 0, pending = null;
+            const serve = () => {
+                // An abort drops what was not read, also once C++ has ended the stream, until the iterator is done.
+                if (signal?.aborted && !closed && (buffered() || (ended && !("error" in ended)))) {
+                    drop();
+                    ended = {error: signal.reason};
+                }
+                while (readers.length && (buffered() || ended)) {
+                    const reader = readers.shift();
+                    if (buffered())
+                        reader.resolve({value: take(), done: false});
+                    else if ("error" in ended) {
+                        reader.reject(ended.error);
+                        ended = {};  // an iterator throws once, then is done
+                        closed = true;
+                    } else {
+                        closed = true;
+                        reader.resolve({value: undefined, done: true});
+                    }
+                }
+            };
+            const finish = end => { ended ??= end; serve(); };
+            const start = () => {
+                started = true;
+                const item = value => {
+                    if (latest)
+                        drop();
+                    arrived.push(value);
+                    serve();
+                };
+                const sent = (id, call) => { callId = id; pending = call; };
+                this.callCppFunction(name, args, {signal, timeout: 0, item, sent}).then(
+                    value => finish(value === undefined && (!pending || pending.opened) ? {} : {error: bridgeError(BridgeCode.malformed, `${name} did not answer with a stream`)}),
+                    error => {
+                        if (signal?.aborted)
+                            drop();  // a stream given up: what was not read is dropped
+                        finish({error});
+                    });
+            };
+            return {
+                next: () => new Promise((resolve, reject) => {
+                    if (!started && !ended)
+                        start();
+                    readers.push({resolve, reject});
+                    serve();
+                }),
+                return: value => {
+                    drop();
+                    ended = {};  // also over a failure not read yet
+                    closed = true;
+                    serve();
+                    if (pending && this.abandonCall(callId, pending))
+                        pending.resolve(undefined);  // releases its listeners
+                    return Promise.resolve({value, done: true});
+                },
+                [Symbol.asyncIterator]() { return this; },
+            };
+        }
+
+        callCppFunction(name, args, {signal, timeout = this.defaultTimeout, item, sent} = {}) {
             return new Promise((resolve, reject) => {
                 if (this.probe)
                     [resolve, reject] = this.probe.call(name, resolve, reject);
@@ -659,23 +959,33 @@
                 try {
                     if (this.state !== "linked")
                         throw bridgeError(BridgeCode.disconnected, "WebFront bridge is not connected");
+                    if (signal?.aborted)
+                        throw signal.reason;
+                    if (!(timeout >= 0 && timeout <= 0x7fffffff))
+                        throw new RangeError("A call timeout is a number of milliseconds from 0 to 2147483647");
                     const values = [name, ...args];
                     if (values.length > 255)
                         throw new RangeError("A function call cannot contain more than 255 top-level values");
                     const payloadSize = values.reduce((size, value) => size + this.parameterSize(value), 0);
                     this.checkMessageSize(payloadSize);
-                    const buffer = new ArrayBuffer(8 + payloadSize);
+                    const buffer = new ArrayBuffer(headerBytes + payloadSize);
                     const view = new DataView(buffer);
                     callId = this.allocateCallId();
                     view.setUint8(0, Command.callFunction);
                     view.setUint8(1, values.length);
-                    view.setUint16(2, callId, this.littleEndian);
-                    view.setUint32(4, payloadSize, this.littleEndian);
-                    let cursor = 8;
+                    view.setUint32(4, callId, this.littleEndian);
+                    view.setUint32(8, payloadSize, this.littleEndian);
+                    let cursor = headerBytes;
                     for (const value of values)
                         cursor += this.encodeParameter(value, view, cursor);
-                    this.pendingCalls.set(callId, {resolve, reject, name});
+                    const pending = {resolve, reject, name};
+                    if (item)
+                        pending.item = item;
+                    this.pendingCalls.set(callId, pending);
+                    sent?.(callId, pending);
                     this.socket.send(buffer);
+                    if (signal || timeout > 0)
+                        this.boundCall(callId, pending, signal, timeout);
                 } catch (error) {
                     if (callId !== 0)
                         this.pendingCalls.delete(callId);
@@ -684,17 +994,50 @@
             });
         }
 
-        /// Refuses a message the C++ side would close the connection for: the 8-byte header and the payload together.
+        /// Abandons a sent call when its signal aborts or its delay passes, whichever comes before its answer.
+        boundCall(callId, pending, signal, timeout) {
+            const {resolve, reject} = pending;
+            let timer;
+            const release = () => {
+                clearTimeout(timer);
+                signal?.removeEventListener("abort", aborted);
+            };
+            const abandon = (reason, outcome) => {
+                if (this.abandonCall(callId, pending))
+                    pending.reject(reason, outcome);  // an inspector tells an expired call from a cancelled one
+            };
+            const aborted = () => abandon(signal.reason, "cancelled");
+            pending.resolve = value => { release(); resolve(value); };
+            pending.reject = (error, outcome) => { release(); reject(error, outcome); };
+            signal?.addEventListener("abort", aborted, {once: true});
+            if (timeout > 0)
+                timer = setTimeout(() => abandon(bridgeError(BridgeCode.timeout, `The call to ${pending.name} timed out after ${timeout} ms`), "expired"), timeout);
+            if (signal?.aborted)
+                aborted();  // aborted while the arguments were encoded, before the listener was there
+        }
+
+        /// Best effort: a connection that is closing stops the C++ work by itself.
+        sendCancel(callId) {
+            if (this.socket.readyState !== WebSocket.OPEN)
+                return;
+            const buffer = new ArrayBuffer(headerBytes);
+            const view = new DataView(buffer);
+            view.setUint8(0, Command.cancelCall);
+            view.setUint32(4, callId, this.littleEndian);
+            this.socket.send(buffer);
+        }
+
+        /// Refuses a message the C++ side would close the connection for: the header and the payload together.
         checkMessageSize(payloadSize) {
-            if (8 + payloadSize > this.maxMessageBytes)
-                throw new RangeError(`WebFront message of ${8 + payloadSize} bytes exceeds the maximum of ${this.maxMessageBytes} bytes`);
+            if (headerBytes + payloadSize > this.maxMessageBytes)
+                throw new RangeError(`WebFront message of ${headerBytes + payloadSize} bytes exceeds the maximum of ${this.maxMessageBytes} bytes`);
         }
 
         allocateCallId() {
-            for (let attempts = 0; attempts < 0xffff; ++attempts) {
+            for (let attempts = 0; attempts < lastCallId; ++attempts) {
                 const candidate = this.nextCallId;
-                this.nextCallId = this.nextCallId === 0xffff ? 1 : this.nextCallId + 1;
-                if (!this.pendingCalls.has(candidate))
+                this.nextCallId = this.nextCallId === lastCallId ? 1 : this.nextCallId + 1;
+                if (!this.pendingCalls.has(candidate) && !this.abandonedCallIds.has(candidate))
                     return candidate;
             }
             throw new Error("Too many outstanding WebFront calls");
@@ -704,13 +1047,13 @@
             const values = value === undefined ? [] : [value];
             const payloadSize = values.reduce((size, item) => size + this.parameterSize(item), 0);
             this.checkMessageSize(payloadSize);
-            const buffer = new ArrayBuffer(8 + payloadSize);
+            const buffer = new ArrayBuffer(headerBytes + payloadSize);
             const view = new DataView(buffer);
             view.setUint8(0, Command.functionReturn);
             view.setUint8(1, values.length);
-            view.setUint16(2, callId, this.littleEndian);
-            view.setUint32(4, payloadSize, this.littleEndian);
-            let cursor = 8;
+            view.setUint32(4, callId, this.littleEndian);
+            view.setUint32(8, payloadSize, this.littleEndian);
+            let cursor = headerBytes;
             for (const item of values)
                 cursor += this.encodeParameter(item, view, cursor);
             this.socket.send(buffer);
@@ -721,28 +1064,30 @@
             const message = exceptionText(error);
             const code = new TextEncoder().encode(exceptionCode(error));
             const whole = new TextEncoder().encode(message);
-            // A message longer than the 16-bit length, or than what the maximum message size leaves after the 8-byte header, the
+            // A message longer than the 16-bit length, or than what the maximum message size leaves after the header, the
             // code and the two sizes, is cut before the first UTF-8 character that would not fit whole.
-            const room = Math.max(0, this.maxMessageBytes - 12 - code.length);
+            const room = Math.max(0, this.maxMessageBytes - headerBytes - 4 - code.length);
             let cut = Math.min(whole.length, 65535, room);
             while (cut > 0 && cut < whole.length && (whole[cut] & 0xc0) === 0x80)
                 --cut;
             const bytes = whole.subarray(0, cut);
-            const buffer = new ArrayBuffer(12 + code.length + bytes.length);
+            const buffer = new ArrayBuffer(headerBytes + 4 + code.length + bytes.length);
             const view = new DataView(buffer);
             view.setUint8(0, Command.functionReturn);
             view.setUint8(1, 1);
-            view.setUint16(2, callId, this.littleEndian);
-            view.setUint32(4, 4 + code.length + bytes.length, this.littleEndian);
-            view.setUint8(8, ParamType.exception);
-            view.setUint8(9, code.length);
-            new Uint8Array(buffer, 10).set(code);
-            view.setUint16(10 + code.length, bytes.length, this.littleEndian);
-            new Uint8Array(buffer, 12 + code.length).set(bytes);
+            view.setUint32(4, callId, this.littleEndian);
+            view.setUint32(8, 4 + code.length + bytes.length, this.littleEndian);
+            view.setUint8(headerBytes, ParamType.exception);
+            view.setUint8(headerBytes + 1, code.length);
+            new Uint8Array(buffer, headerBytes + 2).set(code);
+            view.setUint16(headerBytes + 2 + code.length, bytes.length, this.littleEndian);
+            new Uint8Array(buffer, headerBytes + 4 + code.length).set(bytes);
             this.socket.send(buffer);
         }
 
         parameterSize(value) {
+            if (value === null || value === undefined)
+                return 1;
             switch (typeof value) {
             case "boolean":
                 return 1;
@@ -764,8 +1109,9 @@
 
         /// The encoded size of a list, tuple or typed array.
         objectParameterSize(value) {
-            if (value instanceof WebFrontList)
-                return this.listParameterSize(value);
+            const list = asList(value);
+            if (list)
+                return this.listParameterSize(list);
             if (Array.isArray(value))
                 return this.tupleParameterSize(value);
             if (isTypedArray(value))
@@ -773,44 +1119,51 @@
             throw new TypeError(`Unsupported WebFront parameter type '${typeof value}'`);
         }
 
-        /// The shape, as the decoder computes it, of a value about to be encoded as a list element.
+        /// The shape, as the decoder computes it, of a value about to be encoded as a list element at `depth` levels of nesting.
         valueShape(value, depth = 0) {
+            if (value === null || value === undefined)
+                return noShape;
             switch (typeof value) {
             case "boolean":
-                return "b";
+                return {k: "b"};
             case "number":
-                return "n";
+                return {k: "n"};
             case "string":
-                return "s";
+                return {k: "s"};
             }
-            if (value instanceof WebFrontList)
-                return "L";
-            if (Array.isArray(value)) {
-                // Counted while descending: an array nested thousands deep is refused at the limit, not after exhausting the stack.
+            const list = asList(value);
+            if (list) {
+                // Counted while descending: a nesting thousands deep is refused at the limit, not after exhausting the stack.
                 if (depth >= maxListTupleDepth)
-                    throw new TypeError(`WebFront list elements nest tuples at most ${maxListTupleDepth} deep`);
-                return `(${value.map(element => this.valueShape(element, depth + 1)).join(",")})`;
+                    throw tooDeep();
+                return this.listShape(list, depth + 1);
+            }
+            if (Array.isArray(value)) {
+                if (depth >= maxListTupleDepth)
+                    throw tooDeep();
+                return {k: "(", f: value.map(element => this.valueShape(element, depth + 1))};
             }
             if (isTypedArray(value) && arrayTypes.has(value.constructor))
-                return `a${arrayTypes.get(value.constructor).code}`;
+                return {k: "a", c: arrayTypes.get(value.constructor).code};
             throw new TypeError(`Unsupported WebFront parameter type '${typeof value}'`);
         }
 
-        /// The encoded size of a list, after checking that its elements have one shape and hold no list.
+        /// The shape of a list whose elements are at `depth` levels of nesting, after checking that they agree.
+        listShape(list, depth = 0) {
+            let shape = noShape;
+            for (const item of list.items) {
+                shape = unifyShapes(shape, this.valueShape(item, depth));
+                if (!shape)
+                    throw new TypeError("WebFront list elements are not of one type");
+            }
+            return list.items.length === 0 ? {k: "["} : {k: "[", e: shape};
+        }
+
+        /// The encoded size of a list, after checking that its elements have shapes that agree.
         listParameterSize(list) {
             if (list.items.length > 0xffffffff)
                 throw new RangeError("WebFront lists cannot exceed 4294967295 elements");
-            let shape = null;
-            for (const item of list.items) {
-                const itemShape = this.valueShape(item);
-                requireListElementShape(itemShape);
-                if (itemShape === "n" || itemShape === "b")
-                    throw new TypeError("A WebFront list holds strings, typed arrays or tuples: send numbers as a typed array");
-                if (shape === null)
-                    shape = itemShape;
-                else if (itemShape !== shape)
-                    throw new TypeError("WebFront list elements are not of one type");
-            }
+            this.listShape(list);
             return 5 + list.items.reduce((size, item) => size + this.parameterSize(item), 0);
         }
 
@@ -829,6 +1182,10 @@
         }
 
         encodeParameter(value, view, offset) {
+            if (value === null || value === undefined) {
+                view.setUint8(offset, ParamType.undefined);
+                return 1;
+            }
             switch (typeof value) {
             case "boolean":
                 view.setUint8(offset, value ? ParamType.booleanTrue : ParamType.booleanFalse);
@@ -865,8 +1222,9 @@
 
         /// Writes a list, tuple or typed array and returns the bytes written.
         encodeObject(value, view, offset) {
-            if (value instanceof WebFrontList)
-                return this.encodeList(value, view, offset);
+            const list = asList(value);
+            if (list)
+                return this.encodeList(list, view, offset);
             if (Array.isArray(value))
                 return this.encodeTuple(value, view, offset);
             if (isTypedArray(value))

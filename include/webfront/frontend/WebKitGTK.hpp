@@ -21,11 +21,14 @@
 #include "NativeWindow.hpp"
 #include "ProfileLease.hpp"
 #include "ScriptDialogs.hpp"
+#include "SharedImages.hpp"
 #include "StartupTrace.hpp"
 #include "UIExecutor.hpp"
 #include "Url.hpp"
 #include "WebKitGTKPolicy.hpp"
+#include "WebKitGTKWindow.hpp"
 #include "Window.hpp"
+#include "WindowControl.hpp"
 #include "WindowRegistry.hpp"
 
 #include <atomic>
@@ -94,6 +97,15 @@ public:
     const char* (*windowGetTitle)(Object)                                         = symbol<decltype(windowGetTitle)>("gtk_window_get_title");
     void (*windowSize)(Object, int, int)                                          = symbol<decltype(windowSize)>("gtk_window_set_default_size");
     void (*windowChild)(Object, Object)                                           = symbol<decltype(windowChild)>("gtk_window_set_child");
+    Object (*boxNew)(int, int)                                                    = symbol<decltype(boxNew)>("gtk_box_new");
+    void (*boxAppend)(Object, Object)                                             = symbol<decltype(boxAppend)>("gtk_box_append");
+    void (*widgetVexpand)(Object, int)                                            = symbol<decltype(widgetVexpand)>("gtk_widget_set_vexpand");
+    void (*windowMaximize)(Object)                                                = symbol<decltype(windowMaximize)>("gtk_window_maximize");
+    void (*windowFullscreen)(Object)                                              = symbol<decltype(windowFullscreen)>("gtk_window_fullscreen");
+    void (*windowDecorated)(Object, int)                                          = symbol<decltype(windowDecorated)>("gtk_window_set_decorated");
+    int (*windowGetDecorated)(Object)                                             = symbol<decltype(windowGetDecorated)>("gtk_window_get_decorated");
+    void (*widgetSizeRequest)(Object, int, int)                                   = symbol<decltype(widgetSizeRequest)>("gtk_widget_set_size_request");
+    void (*widgetGetSizeRequest)(Object, int*, int*)                              = symbol<decltype(widgetGetSizeRequest)>("gtk_widget_get_size_request");
     void (*widgetOpacity)(Object, double)                                         = symbol<decltype(widgetOpacity)>("gtk_widget_set_opacity");
     void (*windowPresent)(Object)                                                 = symbol<decltype(windowPresent)>("gtk_window_present");
     void (*widgetVisible)(Object, int)                                            = symbol<decltype(widgetVisible)>("gtk_widget_set_visible");
@@ -162,6 +174,16 @@ public:
     // Script messages (WebKitGTK 2.40 added the world name; an extra null argument is harmless to older callers' ABI).
     int (*registerMessage)(Object, const char*, const char*) = symbol<decltype(registerMessage)>("webkit_user_content_manager_register_script_message_handler");
     void (*viewBackground)(Object, const float*)             = symbol<decltype(viewBackground)>("webkit_web_view_set_background_color");
+    // Shared images (SharedImages.hpp): the extension of the web process and the message that gives it the memory.
+    void (*extensionsDirectory)(Object, const char*) = symbol<decltype(extensionsDirectory)>("webkit_web_context_set_web_process_extensions_directory");
+    void (*extensionsData)(Object, Object)        = symbol<decltype(extensionsData)>("webkit_web_context_set_web_process_extensions_initialization_user_data");
+    void (*sandboxPath)(Object, const char*, int) = symbol<decltype(sandboxPath)>("webkit_web_context_add_path_to_sandbox");
+    Object (*variantNew)(const char*, ...)        = symbol<decltype(variantNew)>("g_variant_new");
+    const char* (*messageName)(Object)            = symbol<decltype(messageName)>("webkit_user_message_get_name");
+    Object (*messageWithDescriptors)(const char*, Object, Object) = symbol<decltype(messageWithDescriptors)>("webkit_user_message_new_with_fd_list");
+    void (*messageReply)(Object, Object)                          = symbol<decltype(messageReply)>("webkit_user_message_send_reply");
+    Object (*descriptorsNew)()                                    = symbol<decltype(descriptorsNew)>("g_unix_fd_list_new");
+    int (*descriptorsAppend)(Object, int, Error**)                = symbol<decltype(descriptorsAppend)>("g_unix_fd_list_append");
     // Portal identifier of the window (ADR-020): the backend's own symbols exist only when GTK was built with it, so each is
     // optional and a missing one leaves the identifier empty.
     Object (*nativeSurface)(Object)            = optionalSymbol<decltype(nativeSurface)>("gtk_native_get_surface");
@@ -369,6 +391,7 @@ struct Session : FailureState {
     Api&                                 a       = api();
     Api::Object                          loop    = a.loopNew(nullptr, 0);
     Api::Object                          window  = nullptr;
+    Api::Object                          content = nullptr;  // the vertical box of the window: the menu bar, then the view
     Api::Object                          view    = nullptr;
     Api::Object                          network = nullptr;
     webfront::detail::BoundContentPolicy policy;
@@ -381,6 +404,7 @@ struct Session : FailureState {
     /// of the first one, runs no loop of its own and reports its closing to `closedHook` instead of ending the loop.
     Api::Object           sharedNetwork = nullptr;
     bool                  secondary     = false;
+    std::string           page;  // the page of a secondary window: its control is published under it
     std::function<void()> closedHook;
     /// Download folder; empty selects the user's XDG download folder, else the home folder.
     std::filesystem::path downloadDirectory;
@@ -412,8 +436,12 @@ struct Session : FailureState {
     unsigned                       portalTimer      = 0;  // retries the Wayland export until the toplevel can be exported
     int                            portalAttempts   = 0;
     std::uint64_t                  portalGeneration = 0;  // the publication this session's identifier belongs to
-    unsigned long                  windowHandler    = 0;
-    std::vector<unsigned long>     viewHandlers;
+    /// The control of the window (position, state, menus), and the placement saved by an earlier session.
+    std::unique_ptr<GtkWindowControl> control;
+    std::optional<WindowPlacement>    savedPlacement;
+    bool                              mapped        = false;
+    unsigned long                     windowHandler = 0;
+    std::vector<unsigned long>        viewHandlers;
     /// Profile files of the GStreamer opt-out (`WindowOptions::media == false`); empty otherwise.
     std::filesystem::path          mediaPlugins, mediaRegistry;
     unsigned long                  messageHandler = 0;  // on the content manager, not on the view
@@ -426,6 +454,13 @@ struct Session : FailureState {
     Session(const Session&)            = delete;
     Session& operator=(const Session&) = delete;
     ~Session() {
+        // A secondary window destroyed with the first one (the registry's clear) never ran close(): its placement is kept and
+        // its control withdrawn here.
+        if (!closed)
+            keepPlacement();
+        if (secondary && control)
+            secondaryWindowControlsOf<WebKitGTKHost>().retract(page, *control);
+        control.reset();  // before the widgets it uses
         if (portalTimer)
             a.sourceRemove(std::exchange(portalTimer, 0));
         stopNavigationTimer();
@@ -480,10 +515,36 @@ struct Session : FailureState {
         a.windowDestroy(std::exchange(window, nullptr));
     }
 
+    /// Keeps the placement of a window with `rememberAs` for its next one, while the window is still on screen.
+    void keepPlacement() noexcept {
+        if (!mapped || !control || windowOptions.rememberAs.empty())
+            return;
+        try {
+            if (const auto placement = control->restorablePlacement())
+                savePlacement(windowOptions, *placement);
+        } catch (...) { }
+    }
+    /// What needs a mapped window: the saved position, if it is still on a screen, and the level of the window.
+    void placeWindow() {
+        mapped = true;
+        std::optional<std::pair<int, int>> restored;
+        if (savedPlacement && reachable(*savedPlacement, control->screens())) {
+            static_cast<void>(control->move(*savedPlacement->x, *savedPlacement->y));
+            restored = std::pair{*savedPlacement->x, *savedPlacement->y};
+        }
+        control->trackPosition(restored);
+        if (windowOptions.alwaysOnTop)
+            static_cast<void>(control->setAlwaysOnTop(true));
+    }
+
     void close() noexcept {
         const bool first = !closed;
-        closed           = true;
-        mediaScope.reset();
+        if (first)
+            keepPlacement();
+        if (first && secondary && control)
+            secondaryWindowControlsOf<WebKitGTKHost>().retract(page, *control);
+        closed = true;
+        launchScope.reset();
         a.loopQuit(loop);
         // A secondary window is destroyed later, from an idle callback: it disappears now, so that the close request that
         // reported it closed is not answered while the window is still on screen.
@@ -516,15 +577,18 @@ struct Session : FailureState {
         viewHandlers.push_back(a.connect(view, signal, reinterpret_cast<Api::Callback>(callback), this, nullptr, flags));
     }
 
-    /// The environment WebKit's processes inherit when the application has no media: GStreamer finds no plugin to scan.
-    std::optional<ScopedEnvironment> mediaScope;  // set from the first load until the page's load starts
-    ScopedEnvironment                mediaEnvironment() const {
+    /// The environment WebKit reads as it launches its processes: without media GStreamer finds no plugin to scan, and
+    /// `hardwareBuffers` asks for GPU buffers. A value the user already gave to the latter is kept.
+    std::optional<ScopedEnvironment> launchScope;  // set from the first load until the page's load starts
+    ScopedEnvironment                launchEnvironment() const {
         ScopedEnvironment environment;
         if (!mediaPlugins.empty()) {
             environment.set("GST_PLUGIN_SYSTEM_PATH_1_0", mediaPlugins.string());
             environment.set("GST_PLUGIN_PATH_1_0", mediaPlugins.string());
             environment.set("GST_REGISTRY_1_0", mediaRegistry.string());
         }
+        if (windowOptions.hardwareBuffers && !std::getenv("WEBKIT_FORCE_DMABUF_RENDERER"))
+            environment.set("WEBKIT_FORCE_DMABUF_RENDERER", "1");
         return environment;
     }
 
@@ -542,19 +606,37 @@ struct Session : FailureState {
         // the delay expires), then are restored. The environment is process-wide, so the application is exposed during that
         // window, as docs/WEBKITGTK.md says; a web process launched later (a process swap) runs without the restriction.
         if (!secondary)
-            mediaScope.emplace(mediaEnvironment());
+            launchScope.emplace(launchEnvironment());
         network = sharedNetwork ? a.refSink(sharedNetwork) : a.networkNew(data.c_str(), cache.c_str());
         Api::Object context;
         {
             DevelopmentSandboxEnvironment environment(mode);
             context = a.contextNew();
         }
-        view = a.refSink(a.objectNew(a.viewType(), "web-context", context, "network-session", network, nullptr));
-        a.unref(context);
-        window = a.windowNew();
+        const std::unique_ptr<void, void (*)(Api::Object)> contextOwner(context, a.unref);  // the view takes its own reference
+        if (windowOptions.sharedImages && !secondary)
+            offerSharedImages(context, mode);
+        view           = a.refSink(a.objectNew(a.viewType(), "web-context", context, "network-session", network, nullptr));
+        savedPlacement = loadPlacement(windowOptions);
+        windowOptions  = restoredOptions(std::move(windowOptions), savedPlacement);
+        window         = a.windowNew();
         a.windowTitle(window, windowOptions.title.c_str());
         a.windowSize(window, windowOptions.width, windowOptions.height);
-        a.windowChild(window, view);
+        content = a.boxNew(1 /*GTK_ORIENTATION_VERTICAL*/, 0);
+        a.widgetVexpand(view, 1);
+        a.boxAppend(content, view);
+        a.windowChild(window, content);
+        control = std::make_unique<GtkWindowControl>(window, content, view);
+        if (windowOptions.minimumWidth > 0 || windowOptions.minimumHeight > 0)  // -1: no minimum on that side
+            a.widgetSizeRequest(window,
+                                windowOptions.minimumWidth > 0 ? windowOptions.minimumWidth : -1,
+                                windowOptions.minimumHeight > 0 ? windowOptions.minimumHeight : -1);
+        if (windowOptions.frameless)
+            a.windowDecorated(window, 0);
+        if (windowOptions.fullscreen)
+            a.windowFullscreen(window);
+        else if (windowOptions.maximized)
+            a.windowMaximize(window);
         configureSettings();
         applyBackground();
         installViewAssociation();
@@ -570,6 +652,57 @@ struct Session : FailureState {
             captureRegistration = CaptureRegistration{captureProvider(captureTarget)};
     }
 
+    /// The file webfront_add_shared_images() puts in the extension directory.
+    static constexpr const char* sharedImagesModule  = "libwebfront_shared_images.so";
+    bool                         sharedImagesOffered = false;
+
+    /// Loads the extension that gives the page the application's shared images. Called before the view exists, so that every
+    /// web process of the context has it. Without the module the page finds no object and uses the bridge.
+    void offerSharedImages(Api::Object context, SandboxMode mode) {
+        auto            directory = windowOptions.sharedImages->directory();
+        std::error_code error;
+        if (directory.empty()) {
+            const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
+            if (error) {  // never the current directory: a module found there would run with the application's rights
+                log::warn("WebKitGTK: no shared images, the executable's directory is unknown; the page uses the bridge");
+                return;
+            }
+            directory = executable.parent_path() / "webfront-web-extensions";
+        }
+        directory = std::filesystem::absolute(directory, error);
+        if (error || !std::filesystem::is_regular_file(directory / sharedImagesModule, error)) {
+            log::warn("WebKitGTK: no shared images, " + (directory / sharedImagesModule).string()
+                      + " is missing (webfront_add_shared_images builds it); the page uses the bridge");
+            return;
+        }
+        // A sandboxed web process sees the system's directories already, and WebKit refuses to add them.
+        const auto text = directory.string();
+        if (mode == SandboxMode::distribution && !text.starts_with("/usr/"))
+            a.sandboxPath(context, text.c_str(), 1);
+        a.extensionsDirectory(context, text.c_str());
+        a.extensionsData(context, a.variantNew("(ss)", webfront::images::layout::settings, policy.origin().c_str()));
+        sharedImagesOffered = true;
+    }
+
+    /// The extension asks for the memory when the application's main document starts; no other document is given it.
+    static int onUserMessage(Api::Object, Api::Object message, Session* self) noexcept {
+        auto&       a    = self->a;
+        const auto* name = a.messageName(message);
+        if (!name || std::string_view(name) != webfront::images::layout::message)
+            return 0;
+        const auto* url = a.viewUri(self->view);
+        if (!url || !self->policy.isApplicationOrigin(url))
+            return 1;  // unanswered: WebKit tells the sender that it failed
+        const auto  list  = a.descriptorsNew();
+        Api::Error* error = nullptr;
+        if (a.descriptorsAppend(list, self->windowOptions.sharedImages->descriptor(), &error) >= 0)
+            a.messageReply(message, a.messageWithDescriptors(webfront::images::layout::message, nullptr, list));
+        else if (error)
+            a.errorFree(error);
+        a.unref(list);
+        return 1;
+    }
+
     void applyBackground() {
         if (const auto color = parseBackground(windowOptions.background))
             a.viewBackground(view, color->data());
@@ -580,7 +713,8 @@ struct Session : FailureState {
     void presentHidden() {
         a.widgetOpacity(window, 0.01);  // GTK does not draw a widget at 0, and WebKit would wait for a frame forever
         a.windowPresent(window);
-        if (!secondary)                 // the portal identifier is that of the application's own window
+        placeWindow();
+        if (!secondary)  // the portal identifier is that of the application's own window
             startPortalExport();
     }
     /// Shows the window once the page painted its first frame, or when the delay expired.
@@ -604,7 +738,7 @@ struct Session : FailureState {
     static int onPresentTimeout(void* data) noexcept {
         auto* self         = static_cast<Session*>(data);
         self->presentTimer = 0;
-        self->mediaScope.reset();  // a page that reports nothing must not keep the environment changed
+        self->launchScope.reset();  // a page that reports nothing must not keep the environment changed
         self->trace("present delay expired");
         self->guard([self] {
             self->presentWindow(false);
@@ -651,7 +785,7 @@ struct Session : FailureState {
                     nullptr);
     }
     void registerHandlers() {
-        viewHandlers.reserve(6);
+        viewHandlers.reserve(10);
         windowHandler = a.connect(window, "close-request", reinterpret_cast<Api::Callback>(onCloseRequest), this, nullptr, 0);
         on("close", onViewClose);
         on("context-menu", onContextMenu);
@@ -662,6 +796,8 @@ struct Session : FailureState {
         on("decide-policy", onDecidePolicy);
         on("run-file-chooser", onRunFileChooser);
         on("script-dialog", onScriptDialog);
+        if (sharedImagesOffered)
+            on("user-message-received", onUserMessage);
     }
 
     std::filesystem::path destinationFolder() const {
@@ -779,8 +915,8 @@ struct Session : FailureState {
         return self->policy.options().contextMenusEnabled ? 0 : 1;
     }
     static void onLoadChanged(Api::Object, int event, Session* self) noexcept {
-        self->mediaScope.reset();  // the web process was launched with the opt-out
-        if (event == 2)            // WEBKIT_LOAD_COMMITTED: slow subresources are not a startup failure.
+        self->launchScope.reset();  // the web process was launched with its environment
+        if (event == 2)             // WEBKIT_LOAD_COMMITTED: slow subresources are not a startup failure.
             self->guard([self] {
                 self->navigationCommitted();
             });
@@ -959,7 +1095,7 @@ struct Session : FailureState {
         if (closed)
             return;
         navigationTimer = a.timeoutAdd(frontend::detail::timerMilliseconds(startupTimeout, "WebKitGTKFrontend"), onNavigationTimeout, this);
-        presentTimer    = a.timeoutAdd(frontend::detail::Presentation::maximumDelayMs, onPresentTimeout, this);
+        presentTimer    = a.timeoutAdd(presentation.delayMs, onPresentTimeout, this);
         presentHidden();
         trace("load started");
         a.load(view, url.c_str());
@@ -971,7 +1107,7 @@ struct Session : FailureState {
     /// Starts the load of a secondary window and returns: the loop of the application's own window drives it.
     void start(const std::string& url) {
         navigationTimer = a.timeoutAdd(frontend::detail::timerMilliseconds(startupTimeout, "WebKitGTKFrontend"), onNavigationTimeout, this);
-        presentTimer    = a.timeoutAdd(frontend::detail::Presentation::maximumDelayMs, onPresentTimeout, this);
+        presentTimer    = a.timeoutAdd(presentation.delayMs, onPresentTimeout, this);
         presentHidden();
         a.load(view, url.c_str());
     }
@@ -984,10 +1120,11 @@ struct OpenOptions {
     ViewLaunch                    launch{};
     std::chrono::milliseconds     startupTimeout{30000};  // the initial document must load within this interval
     // The test injections of ViewOptions, for the first window and for the secondary ones.
-    std::function<std::vector<std::string>()> chooseFiles{};
-    std::filesystem::path                     downloadDirectory{};
-    std::function<void(const std::string&)>   downloadFinished{};
-    ScriptDialogHandler                       answerScriptDialog{};
+    std::function<std::vector<std::string>()>              chooseFiles{};
+    std::filesystem::path                                  downloadDirectory{};
+    std::function<void(const std::string&)>                downloadFinished{};
+    ScriptDialogHandler                                    answerScriptDialog{};
+    std::function<std::optional<std::string>(const Menu&)> answerContextMenu{};
 };
 
 /// The options a frontend receives, as the session of a window takes them.
@@ -999,7 +1136,8 @@ inline OpenOptions openOptionsOf(const ViewOptions& view) {
             .chooseFiles        = view.chooseFiles,
             .downloadDirectory  = view.downloadDirectory,
             .downloadFinished   = view.downloadFinished,
-            .answerScriptDialog = view.answerScriptDialog};
+            .answerScriptDialog = view.answerScriptDialog,
+            .answerContextMenu  = view.answerContextMenu};
 }
 
 /// What the registry of the secondary windows (WindowRegistry.hpp) asks of GTK: reaping is an idle callback.
@@ -1050,6 +1188,7 @@ inline void openSecondary(const std::string& address, const std::string& port, c
                 webfront::detail::BoundContentPolicy{applicationUrl(address, port, "", options.launch.origin), options.contentPolicy},
                 options.window);
             session->secondary          = true;
+            session->page               = file;
             session->trace.label        = file;  // its milestones are told from the first window's (#716)
             session->sharedNetwork      = primary.network;
             session->launch             = options.launch;
@@ -1059,6 +1198,7 @@ inline void openSecondary(const std::string& address, const std::string& port, c
             session->downloadFinished   = primary.downloadFinished;
             session->answerScriptDialog = primary.answerScriptDialog;
             session->create(mode);
+            secondaryWindowControlsOf<WebKitGTKHost>().publish(file, *session->control);
             return session;
         },
         [&](Session& session, Session&) {
@@ -1085,6 +1225,8 @@ open(std::string_view address, std::string_view port, std::string_view file, con
     session.downloadFinished   = options.downloadFinished;
     session.answerScriptDialog = options.answerScriptDialog;
     session.create(mode);
+    session.control->answerContextMenu = options.answerContextMenu;
+    PublishedWindowControl publishedControl(windowControlHostOf<WebKitGTKHost>(), *session.control);
     if (options.configure)
         options.configure(session);
     // g_idle_add_full is thread-safe and wakes the main context the loop of run() iterates. GTK realizes the window at

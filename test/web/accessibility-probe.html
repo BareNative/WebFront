@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Accessibility probe</title>
+<script src="WebFront.js"></script>
+<!-- What the engine exposes to the platform's assistive technologies (docs/ACCESSIBILITY.md): the host reads this tree. -->
+<main>
+    <h1>Probe heading</h1>
+    <label>Your name <input type="text"></label>
+    <button>Start</button>
+    <button aria-label="Close the dialog">×</button>
+    <button></button>
+    <label><input type="checkbox" checked> Wrap</label>
+    <p role="status">Generation 3</p>
+    <canvas role="img" aria-label="Board" width="40" height="40"></canvas>
+</main>
+<script>
+    webFront.ready.then(async () => {
+        const late = document.createElement('button');
+        late.textContent = 'Added later';
+        document.querySelector('main').append(late);
+        await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 100)));
+        await webFront.cppFunction('windowReport')('ready');
+    });
+</script>
+</html>

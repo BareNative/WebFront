@@ -1,6 +1,6 @@
 {
   "name": "@webfront/react",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "main": "index.mjs",
   "types": "index.d.ts",
@@ -10,6 +10,9 @@
       "import": "./index.mjs",
       "default": "./index.mjs"
     }
+  },
+  "dependencies": {
+    "@webfront/store": "0.1.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",

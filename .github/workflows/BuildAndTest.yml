@@ -25,6 +25,14 @@ on:
         description: 'Also run the WebKitGTK aarch64 browser integration (GCC 13)'
         type: boolean
         default: false
+      jetson_orin_measure_only:
+        description: 'With jetson_orin: build and run only the image stream measurement, not the test suites'
+        type: boolean
+        default: false
+      image_streams:
+        description: 'Record the image stream measurement (docs/IMAGE_STREAMS.md) on WebView2 and WKWebView'
+        type: boolean
+        default: false
       repeat_desktop_tests:
         description: 'Also run the desktop matrix, repeating the complete CTest suite desktop_passes times'
         type: boolean
@@ -54,7 +62,7 @@ jobs:
   # Pre-merge entry point: the standalone workflow cannot be dispatched until it is on the default branch.
   jetson-validation:
     if: >-
-      github.repository == 'ambroise-leclerc/WebFront' && !cancelled() && github.event_name == 'workflow_dispatch' &&
+      github.repository == 'BareNative/WebFront' && !cancelled() && github.event_name == 'workflow_dispatch' &&
       github.actor == 'ambroise-leclerc' && github.ref_type == 'branch' && inputs.jetson_orin
     runs-on: [self-hosted, linux, arm64, jetson-orin]
     timeout-minutes: 180
@@ -66,6 +74,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and test at low priority
+        env:
+          WEBFRONT_JETSON_MEASURE_ONLY: ${{ inputs.jetson_orin_measure_only }}
         run: nice -n 15 ionice -c 3 bash .github/scripts/jetson-orin.sh
       - name: Retain diagnostics
         if: always()
@@ -131,7 +141,8 @@ jobs:
             build_type: Debug
             test_env: {WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'}
             # GCC 16 compiles the optional C++26 reflection layer of the forms (#383): its tests must not be skipped here.
-            options: -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_ENABLE_COVERAGE=ON -DWEBFRONT_REQUIRE_REFLECTION_TESTS=ON
+            # The runners have no NVIDIA GPU: the NVENC code is compiled and its unavailability tested; the encoding is skipped.
+            options: -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_ENABLE_COVERAGE=ON -DWEBFRONT_REQUIRE_REFLECTION_TESTS=ON -DWEBFRONT_REQUIRE_UPDATER_TESTS=ON -DWEBFRONT_VIDEO_NVENC=ON -DWEBFRONT_VIDEO_VAAPI=ON
     runs-on: ${{ matrix.os }}
     # Only the Linux job runs in the prebuilt toolchain image; an empty value means no container.
     container: ${{ matrix.use_image && fromJSON(format('{{"image":"{0}","credentials":{{"username":"{1}","password":"{2}"}},"options":"--shm-size=1g"}}', needs.linux-image.outputs.image, github.actor, github.token)) || '' }}
@@ -279,6 +290,36 @@ jobs:
           -DREPEAT=${{ (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests) && inputs.desktop_passes || ((github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master')) && '3' || '1') }}
           '-DLABEL_EXCLUDE=${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)) && 'none' || (env.WEBFRONT_CONFIGURATION == 'true' && '^(portability|fast)$' || '^(portability|fast|configuration)$') }}'
           -P test/cmake/RunTestSuite.cmake
+      # The installer of the embedded Life example (docs/DISTRIBUTION.md), from the provider that the developer journey of the
+      # tests above wrote with wf embed: built, installed, checked and removed on this runner.
+      - name: Ensure NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { choco install nsis -y --no-progress }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { throw 'NSIS is not available' }
+      - name: Package the Life example, install it and remove it
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Forward slashes on Windows too. The target `package` runs CMake's cpack (Chocolatey ships another `cpack`).
+          workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || pwd)"
+          cmake -S examples/life/package -B build-life -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DWEBFRONT_LIFE_ASSETS="$workspace/build/jp/generated/LifeUI.hpp" -DENABLE_CACHE=OFF \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache ${{ matrix.options }}
+          cmake --build build-life --parallel 4
+          cmake --build build-life --target package
+          cmake -DPACKAGE_DIR="$workspace/build-life" -P test/cmake/CheckLifeInstaller.cmake
+      - name: Retain the Life installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: life-installer-${{ runner.os }}
+          path: |
+            build-life/webfront-life-*.deb
+            build-life/webfront-life-*.dmg
+            build-life/webfront-life-*.exe
+          retention-days: 7
+          if-no-files-found: error
       # Nothing consumes the capture of a pull request, which only lists it in its log: it runs on a push to develop or master
       # and in the full tier. The pull request still builds and runs the instrumented tests.
       - name: Collect coverage
@@ -324,6 +365,51 @@ jobs:
             build/diagnostics/
           if-no-files-found: ignore
 
+  # The image stream measurement of the engines no maintainer machine has (#769, docs/IMAGE_STREAMS.md): on dispatch only,
+  # never on a push or a pull request, and no check of its figures.
+  image-stream-measurement:
+    if: github.event_name == 'workflow_dispatch' && inputs.image_streams
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows-msvc-webview2, macos-clang-wkwebview]
+        include:
+          - platform: windows-msvc-webview2
+            os: windows-2025
+            options: -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2
+          - platform: macos-clang-wkwebview
+            os: macos-26
+            options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - name: Initialize MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Setup Xcode
+        if: runner.os == 'macOS'
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: latest
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_ENABLE_TESTING=ON
+          -DWEBFRONT_BUILD_EXAMPLES=OFF -DWARNINGS_AS_ERRORS=OFF -DENABLE_CACHE=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          ${{ matrix.options }}
+      - name: Measure
+        run: cmake --build build --target image_stream_report --parallel 4
+      - name: Retain the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-streams-${{ matrix.platform }}
+          path: build/image-streams.json
+          if-no-files-found: error
+
   desktop-native:
     if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
     permissions:
@@ -339,7 +425,7 @@ jobs:
             os: windows-2025
             build_type: Release
             test_env: {}
-            options: -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2
+            options: -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2 -DWEBFRONT_VIDEO_NVENC=ON
           - platform: macos-clang-wkwebview
             os: macos-26
             build_type: Release
@@ -400,6 +486,65 @@ jobs:
       - name: Portability tests
         shell: bash
         run: ctest --test-dir build -C Release -L portability --output-on-failure --no-tests=error
+
+  # find_package(WebFront) from the vcpkg overlay port and from the Conan recipe (docs/DISTRIBUTION.md): each installs the
+  # package, with the network it needs for the pinned archives, then a consumer configures and builds Hello World with the
+  # public network cut. Part of the portability tier.
+  packages:
+    if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)
+    name: packages (${{ matrix.manager }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VCPKG_REVISION: 9eec002df1cd109f8f104cd966a763daf9751489 # release 2026.10.16
+    strategy:
+      fail-fast: false
+      matrix:
+        manager: [vcpkg, conan]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Package with vcpkg
+        if: matrix.manager == 'vcpkg'
+        run: |
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout --detach "$VCPKG_REVISION"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          "$RUNNER_TEMP/vcpkg/vcpkg" install webfront --overlay-ports=cmake/packaging/vcpkg --binarysource=clear
+          echo "TOOLCHAIN=$RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake" >> "$GITHUB_ENV"
+      - name: Package with Conan
+        if: matrix.manager == 'conan'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/conan"
+          "$RUNNER_TEMP/conan/bin/pip" install conan==2.35.0
+          conan="$RUNNER_TEMP/conan/bin/conan"
+          "$conan" profile detect
+          "$conan" create cmake/packaging/conan -s compiler.cppstd=23 --no-remote
+          "$conan" install test/cmake/package-consumer -c tools.cmake.cmaketoolchain:user_presets= -s compiler.cppstd=23 -s build_type=Release --no-remote --output-folder="$RUNNER_TEMP/conan-consumer"
+          echo "TOOLCHAIN=$RUNNER_TEMP/conan-consumer/conan_toolchain.cmake" >> "$GITHUB_ENV"
+      - name: Cut the public network
+        run: |
+          sudo iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+          sudo iptables -A OUTPUT ! -o lo -j REJECT
+          sudo ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+          sudo ip6tables -A OUTPUT ! -o lo -j REJECT
+      - name: Build Hello World with find_package(WebFront), offline
+        run: |
+          cmake -S test/cmake/package-consumer -B build-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+            -DHELLO_WORLD_SOURCE="$PWD/examples/hello-world/HelloWorld.cpp"
+          cmake --build build-consumer --parallel 4
+          test -x build-consumer/HelloWorld
+      - name: Restore the network
+        if: always()
+        run: |
+          sudo iptables -F OUTPUT
+          sudo ip6tables -F OUTPUT
 
   # GCC 13 on Linux aarch64 (#548): the default compiler of Ubuntu 24.04, JetPack 7.2 and Yocto Scarthgap, on the architecture of
   # the Jetson boards. It builds the library, the examples and every test with the hosted ubuntu-24.04-arm image, then runs the fast
@@ -528,6 +673,45 @@ jobs:
             build-cef/test-results.xml
             build-cef/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
+
+  # The shared images of a WebKitGTK window inside WebKit's sandbox (#827). The desktop job runs in a container with the
+  # sandbox opt-out, where this case can only skip: here it runs on the host, and a skip fails the job.
+  webkitgtk-sandbox:
+    if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-sandbox-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-sandbox-${{ runner.os }}-
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - name: Install WebKitGTK, its sandbox and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ ninja-build pkg-config xvfb xauth libwebkitgtk-6.0-dev bubblewrap xdg-dbus-proxy
+          pkg-config --modversion webkitgtk-6.0
+      # Ubuntu's AppArmor refuses bubblewrap its user namespaces. An application ships a profile for that
+      # (docs/WEBKITGTK.md); this disposable runner lifts the restriction instead.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_EMBED_WEBKITGTK=ON
+          -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_BUILD_EXAMPLES=OFF -DWEBFRONT_ENABLE_TESTING=ON
+          -DWARNINGS_AS_ERRORS=OFF -DENABLE_CACHE=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+      - name: Build
+        run: cmake --build build --target webkitgtk_shared_images --parallel 4
+      - name: Test the shared images, inside the sandbox too
+        shell: bash
+        run: |
+          ctest --test-dir build -R '^WebKitGTKSharedImages-' -V --no-tests=error | tee build/shared-images.log
+          grep -q 'WebKitGTKSharedImages-sandboxed .*Passed' build/shared-images.log
 
   # WebKitGTK 6.0 on Linux aarch64 (#524): the system WebKitGTK of Ubuntu 24.04 with GCC 13 and Xvfb, running the same
   # web-integration suite as the CEF job through the WebKitGTK frontend. Weekly and on demand with webkitgtk_arm64, not on

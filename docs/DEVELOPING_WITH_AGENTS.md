@@ -33,12 +33,14 @@ int main() {
 **Not the development path:** hand-written HTML and classic `<script>` JavaScript served through
 `WebFrontConfig::documentRoot`. It runs, but `wf`, the type check, the specs and `wf embed` do not apply to it, and it is
 not how the interface is shipped. An application that serves a document root without the developer environment prints one
-line on stderr at its first `show()` saying so. Only [scalars, strings, tuples, typed arrays, bitsets and lists](../README.md#contracts-and-limitations)
+line on stderr at its first `show()` saying so. Only [scalars, strings, tuples, typed arrays, bitsets and standard containers](BRIDGE_TYPES.md)
 cross the bridge.
 
 ### A callback that acts checks its caller
 
-WebFront guards its own functions, not the application's: it does not know what a `cppFunction` does. **A callback that
+WebFront guards its own functions, not the application's: it does not know what a `cppFunction` does. State what it asks
+of its caller when you register it, as in `app.cppFunction("app.saveScript", saveScript, webfront::callers::localClient)`
+([requirements](CONTENT_POLICY.md#callback-requirements)), or check inside. **A callback that
 writes the project or what the server serves, starts a process, or exposes a state the application would not show to any
 client takes the calling `UI` as its first parameter and checks `ui.isLocalClient()` before acting** (ADR-027, section 2).
 `isLocalClient()` is true for the view of an embedded frontend, which proves itself, and for a loopback page only when the
@@ -62,7 +64,8 @@ caller.
 ## The development loop
 
 `wf create <starter>` takes the name of a **starter**, not the name of your project: `app` is a minimal TypeScript
-interface without dependency that calls one C++ callback, `life` is the React interface of the Game of Life example.
+interface without dependency that calls one C++ callback, `life` is the React interface of the Game of Life example, and
+`store` (environment 1.3.2 and later) renders a C++ state store without a UI library ([STORE](STORE.md)).
 The `app` starter is in environment **0.9.2 or later**; a library that still pins 0.9.1 only has `life`. With 0.9.1, write
 `ui/main.ts` yourself (any TypeScript that calls `webFront.cppFunction`), run `wf init`, then **`wf install` without
 argument**, which writes the empty lock that `wf preview` and `wf embed` of 0.9.1 require (0.9.2 and later no longer do), and
@@ -146,11 +149,13 @@ The MCP column is the `operation` and `arguments` of the `webfront.start` tool, 
 | `wf install react@19.3.1` | `install`, `{"package": "react@19.3.1"}` | `install` |
 | `wf restore` | `restore` | `restore` |
 | `wf dev ui/main.ts` | `preview`, `{"entry": "ui/main.ts"}`, after each edit | `preview` |
+| `wf bindings` (after changing what C++ registers) | `bindings`, `{}` | `bindings` |
 | `wf check` | `check` | `check` |
 | `wf test [pattern]` | `test`, `{"pattern": "text"}` | `test` |
 | `wf build [entry]` | `build`, `{"entry": "ui/main.ts"}` | `build` |
 | `wf embed ui/main.ts --output generated/AppUI.hpp` | `embed`, `{"entry": ..., "output": ...}` | `embed` |
 | look at the page | `inspect` | `inspect` |
+| read roles, names and states of the page | `accessibility` (environment 1.3.2) | `inspect` |
 | click, type | `click` `{"pageId", "elementId"}`, `fill` adds `"value"` | `interact` |
 | call a C++ callback the owner listed | `call`, `{"callback": ..., "value": ...}` | `call` |
 | `wf list --tree` | `list` | `packages` |

@@ -18,7 +18,7 @@ A frontend is a type with:
 | `static constexpr Action action` | What `BasicWF` does once `open()` returns. |
 | `static void launch(address, port, page)` (optional) | Opens the interface and returns without waiting for it (the system browser spawns its opener command and does not wait for it to end). `BasicWF::start()` requires it; only a frontend without a window loop offers it (the system browser). A `launch(address, port, page, const ContentPolicy&)` overload is preferred when present; neither receives window options or the view-association proof. |
 | `static constexpr bool endsOnRequest` (optional) | `false` when `requestClose()` cannot end every session (`NativeOrBrowserFrontend` with the plain system browser as fallback); `webfront::UIThread` then refuses the frontend. |
-| `static void openSecondaryWindow(address, port, file, policy, window, launch)` and `static bool closeSecondaryWindow(file)` (optional) | A second window beside the one `open()` runs (#616), callable from any thread while it runs; `invokeOnUIThread()` (UIExecutor.hpp) hops to the interface thread. Opening a page a secondary window already shows brings it to the front (a hidden window stays hidden and does not take the focus); the first window's end closes the others. A window is identified by the `file` string as given, query included. `WebKitGTKFrontend`, `WKWebViewFrontend` and `WebView2Frontend` implement it: `BasicWF::openSecondaryWindow()` throws `std::logic_error` for a frontend without it (CEF, the system browser), never opening a browser. `BasicWF::supportsSecondaryWindow` tells it from the frontend type; an optional `static bool secondaryWindowsAvailable()` tells it at run time, and `BasicWF::canShowSecondaryWindow()` combines both. `NativeOrBrowserFrontendFor` offers the functions only when its native frontend does, and reports them unavailable once it fell back to the system browser. The call waits for the interface thread (it runs at once on that thread): a `cppFunction` callback, which runs on the server's thread, schedules it with `app.uiExecutor()` instead of holding every exchange of the application while it waits. A window that cannot start throws the failure to the caller; one that fails to load later closes and writes the failure to stderr (the call has returned: nothing can throw it). A request that runs after the first window closed is refused with `std::logic_error`. A frontend whose first window cannot host another yet throws `frontend::WindowNotReady` (a `std::logic_error`): `BasicWF` and `invokeOnUIThreadWhenReady()` try again from another thread, and pass it to a caller on the interface thread. WebKitGTK shares the first window's network session (cookies, storage; downloads are tracked by the first window) and ignores `WindowOptions::media`. WKWebView shares its nonpersistent website data store and follows the first window's visibility (a hidden application shows no window and does not take the focus). WebView2 creates the second browser from the first window's environment, so the profile (storage, cookies) and the browser process are shared; it follows the first window's visibility, and has its own startup watchdog, with the first window's delay (the one `WebView2FrontendWithOptions` configured). A call made before the first window's own load has started (its environment, then its view, are being created) waits for that start, bounded by that window's watchdog, so that the second view is never created beside the first one (#716); on the interface thread it throws `std::logic_error`. Placement is left to the toolkit. |
+| `static void openSecondaryWindow(address, port, file, policy, window, launch)` and `static bool closeSecondaryWindow(file)` (optional) | A second window beside the one `open()` runs (#616), callable from any thread while it runs; `invokeOnUIThread()` (UIExecutor.hpp) hops to the interface thread. Opening a page a secondary window already shows brings it to the front (a hidden window stays hidden and does not take the focus); the first window's end closes the others. A window is identified by the `file` string as given, query included. `WebKitGTKFrontend`, `WKWebViewFrontend` and `WebView2Frontend` implement it: `BasicWF::openSecondaryWindow()` throws `std::logic_error` for a frontend without it (CEF, the system browser), never opening a browser. `BasicWF::supportsSecondaryWindow` tells it from the frontend type; an optional `static bool secondaryWindowsAvailable()` tells it at run time, and `BasicWF::canShowSecondaryWindow()` combines both. `NativeOrBrowserFrontendFor` offers the functions only when its native frontend does, and reports them unavailable once it fell back to the system browser. The call waits for the interface thread (it runs at once on that thread): a `cppFunction` callback, which runs on the server's thread, schedules it with `app.uiExecutor()` instead of holding every exchange of the application while it waits. A window that cannot start throws the failure to the caller; one that fails to load later closes and writes the failure to stderr (the call has returned: nothing can throw it). A request that runs after the first window closed is refused with `std::logic_error`. A frontend whose first window cannot host another yet throws `frontend::WindowNotReady` (a `std::logic_error`): `BasicWF` and `invokeOnUIThreadWhenReady()` try again from another thread, and pass it to a caller on the interface thread. WebKitGTK shares the first window's network session (cookies, storage; downloads are tracked by the first window) and ignores `WindowOptions::media`, `WindowOptions::hardwareBuffers` and `WindowOptions::sharedImages`. WKWebView shares its nonpersistent website data store and follows the first window's visibility (a hidden application shows no window and does not take the focus). WebView2 creates the second browser from the first window's environment, so the profile (storage, cookies) and the browser process are shared; it follows the first window's visibility, and has its own startup watchdog, with the first window's delay (the one `WebView2FrontendWithOptions` configured). A call made before the first window's own load has started (its environment, then its view, are being created) waits for that start, bounded by that window's watchdog, so that the second view is never created beside the first one (#716); on the interface thread it throws `std::logic_error`. Placement is left to the toolkit. |
 | `static bool requestClose()` (optional) | Asks, from any thread, the session that `open()` runs to end as if the user had closed the window; false when nothing is open. `BasicWF::requestClose()` forwards it only for the application whose `show()` owns that session (its thread is the frontend's published interface thread). A frontend with an executor takes `requestClose(std::optional<UISession>)` and drops the request, on its interface thread, if another loop runs by then. |
 | `static constexpr bool requiresMainThread` (optional) | `open()` belongs to the process main thread; `webfront::UIThread` refuses the frontend at compile time. Undeclared means any thread. |
 
@@ -66,6 +66,12 @@ on a command line or in a URL.
 
 ## Window title and size
 
+`maximized`, `fullscreen`, `frameless`, `alwaysOnTop`, `minimumWidth` and `minimumHeight` set the initial state,
+decoration and smallest size of the window. Every embedded frontend applies them; a window manager or compositor may not
+honour them, and always-on-top is not available under Wayland. A frameless window has no close button: the page offers
+one (under WKWebView the title bar becomes transparent and its buttons are hidden). The system browser ignores all of
+this.
+
 `WebFrontConfig::window` (`webfront::WindowOptions`: `title`, `width`, `height`) sets the initial window of the
 embedded frontends (WebKitGTK, CEF, WebView2, WKWebView); the system browser ignores it. An empty title selects the
 executable's name ("WebFront" if it cannot be determined), and a non-positive size selects 1200 x 800. `BasicWF` passes the
@@ -74,7 +80,59 @@ them in `WebView2Options::window` and `WKWebViewOptions::window`. The title is f
 `document.title` is not implemented. `background` colours the view under the page and the window, and every embedded
 frontend shows its window when the first document has loaded or after one second (CEF and WKWebView at the document's load, WebKitGTK
 and WebView2 at their first frame), so that the window does not appear blank; CEF applies the colour to the browser
-and to its window, as an opaque colour whatever non-zero alpha is given (CEF accepts only 0x00 or 0xFF; `#rrggbb00` leaves its default), and `media` concerns WebKitGTK only.
+and to its window, as an opaque colour whatever non-zero alpha is given (CEF accepts only 0x00 or 0xFF; `#rrggbb00` leaves its default), and `media`, `hardwareBuffers` and [`sharedImages`](WEBKITGTK.md#shared-images) concern WebKitGTK only.
+
+## Window control, persistence and menus
+
+`WindowOptions::rememberAs` names the window: when it closes, an embedded frontend writes its position, size, maximized
+and full screen state to `<name>.window.json`, and the next window of that name opens there. The folder is
+`$XDG_STATE_HOME/webfront` (or `~/.local/state/webfront`), `~/Library/Application Support/webfront` or
+`%LOCALAPPDATA%\webfront`; `stateDirectory` replaces it. A position on a screen that is gone is not applied. A secondary
+window is remembered too when the `WindowOptions` given to `openSecondaryWindow()` name it: give each window its own name.
+
+`app.windowControl()` gives C++ the window of the embedded view, on its [interface thread](#interface-thread-executor):
+`placement`, `move`, `resize`, `setMaximized`, `setFullscreen`, `minimize`, `setAlwaysOnTop`, `setMinimumSize`, the
+application menu (`setMenu`, with shortcuts such as `CmdOrCtrl+S`), a context menu (`showContextMenu`), a notification
+icon (`setTray`), global shortcuts that the system delivers whichever program has the keyboard (`setGlobalShortcuts`,
+`failed` when another program holds one) and `features()`, which tells beforehand what answers `unsupported`. `app.windowControl(page)` is
+the control of the secondary window showing `page` (the string given to `openSecondaryWindow()`): `notOpen` until it
+opens, `closed` once it closed, then the next window of that page. The page service controls the first window only.
+
+The page reaches the same operations when the application constructs the optional service before `show()`:
+
+```cpp
+#include <webfront/services/window/WindowService.hpp>
+
+webfront::services::Window<decltype(app)> windowService(app);
+```
+
+The page side is `windowService()` of `@webfront/services`. Only the connection of the embedded view is served: any other
+one is rejected with `window.notEmbedded` ([ADR-020](adr/ADR-020-services-systeme.md)). Every script the view admits can
+use the service.
+
+| | WebKitGTK | WKWebView | WebView2 | CEF |
+|---|---|---|---|---|
+| position, always on top | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |
+| size, maximize, full screen, minimize, minimum size | yes | yes | yes | yes |
+| application menu and shortcuts | menu bar in the window | the macOS menu bar | menu bar; shortcuts while the page has the keyboard | a bar of buttons above the page; shortcuts are accelerators of the window (none with Meta) |
+| context menu | yes | yes | yes | yes |
+| notification icon | StatusNotifierItem on the session bus (GTK 4 has no status icon); `failed` without a notification area | status item | notification area | Linux: as WebKitGTK; elsewhere `unsupported` |
+| `activate("context", id)` (automation) | yes | yes, while the menu is shown | yes, while the menu is shown | yes |
+| global shortcuts (`setGlobalShortcuts`) | X11 only (keys grabbed on the root window); `unsupported` under Wayland | Carbon hot keys | `RegisterHotKey` | X11 only; `unsupported` under Wayland |
+
+Under Wayland the system neither tells nor accepts where a window is: a placement has no position, and a remembered
+window reopens with its size and state only (tested with a headless weston where it is installed,
+`WebKitGTKWayland-*`). Nor does Wayland
+tell a window that it is minimized: WebKitGTK reports `minimized` under X11 only. Positions and sizes are in the units of the toolkit (pixels of the outer window on Windows,
+points of the frame on macOS) and are meant to be given back on the same machine.
+
+On Linux, maximizing, full screen and minimizing depend on a window manager; the automated tests, which run without one,
+do not verify their effect.
+
+GTK 4 reports no window move, so WebKitGTK samples the position every 100 ms to know where a window was before the window
+manager maximized or full-screened it; a sample counts once the next one agrees. A window moved and then maximized within
+about 200 ms of that move therefore reopens at its previous normal position, never at a wrong one. CEF reports the
+position as unsupported in a Wayland session (`XDG_SESSION_TYPE=wayland`), even though an X server may be reachable.
 
 ## Content policy
 
@@ -175,6 +233,18 @@ one returns `null`. `WebKitGTKAdapter-close-with-script-dialog` and `CEFFileServ
 alert; `WKWebViewLifecycle-script-dialogs|close-with-script-dialog|sandboxed-script-dialog` (the last: a sandboxed opaque-origin frame's `confirm` is dismissed, never shown) and `WebView2Lifecycle-script-dialogs` cover the same
 on their engines (the WebView2 case has no close-under-dialog scenario). No scenario triggers a real `beforeunload` (the
 engines show it only after a user gesture on the page); its wiring is implemented but not exercised end to end.
+
+## Assistive technologies
+
+Each engine exposes the page through its platform's accessibility interface. What was measured is limited:
+
+- WebKitGTK (AT-SPI): the tree of a probe page was read once under Xvfb; roles, names, states and later changes of the
+  DOM were there. Not part of the tests.
+- WebView2 (UI Automation): the tree of a probe page is read by `WebView2Lifecycle-accessibility-tree` on every Windows run;
+  roles, names, states, the live region and an element added after loading are there.
+- WKWebView (NSAccessibility), CEF and the system browser: not measured.
+
+No screen reader was run on any of them. See [accessibility](ACCESSIBILITY.md#engines-and-assistive-technologies).
 
 ## Adding a frontend
 
