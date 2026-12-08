@@ -65,12 +65,12 @@
   "js/store/index.mjs": "1cf2f0868671d2b8dc2d0c4018b7729ab0b7bbea9d8023c33b43d163d7a3e23e",
   "js/store/index.d.ts": "9f18cf29c661da6df6ff3b2e83eb0702e1ba5125f7bb123d3f2c2a9339049e21",
   "js/developer/starters/app/accessibility.spec.mjs": "1fea03c3d71592fd576afcae58c3a823c2ba52de7bef8dc10f9b128385c45d4c",
-  "js/developer/tools/distribution.json": "e985ab65f6c747259f663a981d1f0455ffb60de26d4e04febf9e22d18b2e5a7c",
+  "js/developer/tools/distribution.json": "e30a94e80adee5572b6539deacf29110b75710e41e8c399620bd629c9752005a",
   "js/developer/tools/archive.mjs": "da63bb9d796ddfd24ed945b15c53f66a0400eb177886fd4f1c8fd10cafb5a91b",
   "js/developer/tools/distribution.mjs": "43dfdccc912693db46fd095fd78ae79325abab672d99f89fd569914ef3499cad",
   "js/developer/scripts/build.mjs": "27d759235705433fc942b6bca2f2833273125a265e89884f953c85320cbe68ae",
   "js/developer/webfront.project.json": "1e6058e1c905f39ab4e1f794e71e208847543c804fa30d85cf20e71d306329d1",
   "js/core/bootstrap/bootstrap.bundle.mjs": "18a0567efa928fddbaa3f8d16a4d1e8440f21709ff2e3058d10ba406b2e9b66d",
   "js/developer/environment/packages.bundle.mjs": "6ec8804aaf287f2f5951cf0dd5880ddbfc816515b28ea1084377685b183783a0",
-  "include/webfront/system/DeveloperReleaseData.hpp": "fe9d936738e869644c0a226c8209e5393821a4180aeb5104855c923b60a6052a"
+  "include/webfront/system/DeveloperReleaseData.hpp": "129edd1137231646792fac9a30fb105ea2f002488f59e01e78d0dc52948e7ec2"
 }
