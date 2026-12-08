@@ -4,5 +4,8 @@
 <script src="WebFront.js"></script>
 <script>
     // Says which host the engine named this page by; reaching C++ at all shows the navigation and the bridge were admitted.
-    webFront.ready.then(() => webFront.cppFunction("ipv6.done")(location.host));
+    // A failure is told to C++ when the bridge still carries it, and closes the window: the test then fails at once.
+    webFront.ready.then(() => webFront.cppFunction("ipv6.done")(location.host)).catch(async error => {
+        try { await webFront.cppFunction("ipv6.failed")(String(error)); } finally { window.close(); }
+    });
 </script>

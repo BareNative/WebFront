@@ -210,12 +210,18 @@ int checkExpandedIPv6Bind() {
     try {
         app.emplace(webfront::WebFrontConfig{.address = address, .port = "0", .documentRoot = std::filesystem::current_path()});
     } catch (const std::system_error& error) {
+        if (error.code() != std::errc::address_family_not_supported && error.code() != std::errc::address_not_available)
+            throw;
         std::cout << "This machine has no IPv6 loopback: " << error.what() << '\n';
         return 77;
     }
     std::mutex  mutex;
-    std::string host;
+    std::string host, failure;
     bool        embedded = false;
+    app->cppFunction("ipv6.failed", [&](std::string reason) {
+        const std::scoped_lock lock{mutex};
+        failure = std::move(reason);
+    });
     app->cppFunction("ipv6.done", [&](App::UI ui, std::string reported) {
         {
             const std::scoped_lock lock{mutex};
@@ -227,7 +233,7 @@ int checkExpandedIPv6Bind() {
     app->show("ipv6.html");
     const std::scoped_lock lock{mutex};
     if (!host.starts_with("[::1]:"))
-        throw std::runtime_error("The page of the expanded IPv6 address did not reach the bridge: '" + host + "'");
+        throw std::runtime_error("The page of the expanded IPv6 address did not reach the bridge: '" + host + "' " + failure);
     if (!embedded)
         throw std::runtime_error("The page of the view is not associated with the view");
     return 0;

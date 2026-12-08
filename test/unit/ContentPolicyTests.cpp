@@ -44,18 +44,6 @@ constexpr std::array invalidBridgeOrigins{"null",
                                           "http://[]",
                                           "http://[::g]",
                                           "http://[abcd]",
-                                          "http://[:]",
-                                          "http://[:::1]",
-                                          "http://[1::2::3]",
-                                          "http://[1:2:3]",
-                                          "http://[1:2:3:4:5:6:7:8:9]",
-                                          "http://[1:2:3:4:5:6:7::8]",
-                                          "http://[12345::]",
-                                          "http://[1:]",
-                                          "http://[::1.2.3]",
-                                          "http://[::1.2.3.256]",
-                                          "http://[::01.2.3.4]",
-                                          "http://[1.2.3.4::]",
                                           "http://[::1]suffix",
                                           "http://[::1]:",
                                           "http://",
@@ -173,6 +161,23 @@ const Scenario contentPolicyIPv6{"Content policy writes an IPv6 address as the b
                                              const auto origin = detail::contentOrigin(std::string("http://[") + written + "]:9002/page");
                                              require(origin.has_value());
                                              checkEqual(*origin, std::string("http://[") + expected + "]:9002");
+                                         }
+                                     });
+                                     then("what is no IPv6 address is no origin", [] {
+                                         for (const auto* host : {"[:]",
+                                                                  "[:::1]",
+                                                                  "[1::2::3]",
+                                                                  "[1:2:3]",
+                                                                  "[1:2:3:4:5:6:7:8:9]",
+                                                                  "[1:2:3:4:5:6:7::8]",
+                                                                  "[12345::]",
+                                                                  "[1:]",
+                                                                  "[::1.2.3]",
+                                                                  "[::1.2.3.256]",
+                                                                  "[::01.2.3.4]",
+                                                                  "[1.2.3.4::]"}) {
+                                             info(host);
+                                             check(!detail::contentOrigin(std::string("http://") + host, true).has_value());
                                          }
                                      });
                                      given("an application bound to an expanded loopback address", [] {
