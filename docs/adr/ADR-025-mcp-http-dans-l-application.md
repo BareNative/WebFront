@@ -9,6 +9,7 @@
 | 1.2 | 2026-11-22 | Acceptée (livraison à faire) | Ambroise Leclerc | Étape 4, arbitrée par le propriétaire : le but de #632 est un seul exécutable, l'application de l'utilisateur. `webfront-agent` est retiré en entier (relais stdio, CLI JSON, `--serve`, `--attach`, `--list`, `--print-mcp-config`, `webfront_add_agent()`, `WEBFRONT_BUILD_AUTOMATION`), sans exemple `agent-host` ; le canal JSON-lines disparaît avec lui. HTTP devenant le seul transport, l'option `.http` est supprimée et `listen` devient `directory`, facultatif. Les régressions pilotent un programme de test (`automation_host`) qui appelle `enableAutomation`. Les statuts 70 et 71 du lanceur disparaissent avec lui ; le 72 d'`onUnresponsive` reste. | Issue #632. |
 | 1.3 | 2026-11-22 | Acceptée (livraison en cours) | Ambroise Leclerc | Revue de la PR #636 : `MCP-Protocol-Version` est aussi vérifié pour `DELETE` et pour les réponses du client, et un message refusé ne compte pas comme activité pour l'éviction ; une réponse du client doit être une réponse JSON-RPC 2.0 ; `Accept` est analysé par type de média et qualité ; la garde de distribution couvre l'inclusion de `Enable.hpp`, pas seulement l'appel. | PR #636. |
 | 1.4 | 2026-11-28 | Acceptée (livraison en cours) | Ambroise Leclerc | Le grant `state` ajoute au catalogue les dix lectures `webfront.state.*` de l'ADR-027 (section 10), servies sans exécution ; les opérations `list`, `why` et `info` lisent le lock sous le grant `packages`. | Issue #685. |
+| 1.5 | 2026-12-08 | Proposée | Ambroise Leclerc | Point 8 : séparer les entrées d’automatisation du transport partagé avec le MCP applicatif proposé par l’ADR-030. | PR #834. |
 
 ## État et portée
 
@@ -173,6 +174,12 @@ produit une erreur de compilation si `WEBFRONT_DISTRIBUTION` vaut 1. C'est un du
 documentation laisse ce choix à l'application (« gate the call »). Protéger l'appel ne suffit plus : l'application place
 sous la même condition de distribution l'inclusion de `Enable.hpp`, l'appel à `enableAutomation` et tout code qui utilise
 l'automatisation. Une application qui oublie l'un d'eux ne compile plus en distribution, au lieu d'expédier un écouteur.
+
+**Amendement proposé (1.5).** La garde couvre tout point d'entrée qui permet d'ouvrir l'automatisation développeur.
+Le transport HTTP commun et le point d'entrée du [MCP applicatif](ADR-030-mcp-de-l-application-et-mcp-apps.md)
+peuvent compiler en distribution. Le transport commun est indépendant du contrôleur, des grants, du catalogue et
+des options d'authentification de l'automatisation. La recette de distribution compile une application avec le
+service applicatif et vérifie par compilation négative que l'inclusion de l'entrée développeur échoue toujours.
 
 ### 9. Démarrage par l'agent
 
