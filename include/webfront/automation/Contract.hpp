@@ -8,6 +8,7 @@
 // LLM: contract source of truth; OperationError and TransportError separate refusals from unknown outcomes
 
 #pragma once
+#include "../mcp/transport/Error.hpp"
 #include "Json.hpp"
 
 namespace webfront::automation {
@@ -88,10 +89,7 @@ public:
     const std::string code;
 };
 /// The channel to the native owner failed: the outcome of the request in flight is unknown.
-class TransportError : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
-};
+using webfront::mcp::transport::TransportError;
 inline const Object& contractObject() {
     static const Object contract{contractSource};
     return contract;

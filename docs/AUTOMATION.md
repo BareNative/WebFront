@@ -132,6 +132,11 @@ operation of `webfront.start`, not one MCP tool per callback, so the tool list s
 
 ## The MCP listener
 
+The listener is the transport that WebFront's MCP servers share, `<webfront/mcp/transport/Http.hpp>`
+([ADR-030](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md), section 4); `automation/McpHttp.hpp` serves the developer tools
+over it. The shared component compiles in a distribution build; the automation's entry points still refuse to. Each server
+of a process has its own port, token, MCP sessions, catalogue and private directory, and accepts nothing of another's.
+
 - **Address.** The listener binds `127.0.0.1` only, on a port the OS chooses, distinct from the page's port and never
   served with TLS, whatever the application's own address and TLS listener. `mcpPort` chooses a port; a chosen port is never
   replaced: when it is taken the activation throws a `std::system_error` that names the address, the port and the cause.
@@ -376,7 +381,9 @@ lengths; MCP sessions, revisions, batches, notifications and eviction; real sock
 `Expect: 100-continue`, silent peers, a taken port, revocation and a client answered while the listener closes; two activations side by side and the cleanup of a vanished
 instance. The other unit tests cover native grants, cross-session rejection, path/option refusal, cancellation races,
 deadline revocation, the MCP lifecycle and identifiers, and hostile JSON. `AutomationAbsentFromDistribution` checks that
-`Enable.hpp` does not compile with `WEBFRONT_DISTRIBUTION`. Browser Jasmine specs cover shared dispatch arbitration and the
+`Enable.hpp` does not compile with `WEBFRONT_DISTRIBUTION`, while `McpInDistribution` checks
+that the shared transport does. `McpTransportTests.cpp` runs two facades in one process and replays the HTTP refusals
+against each. Browser Jasmine specs cover shared dispatch arbitration and the
 runner.
 
 The window regressions drive `automation_host`, a test application that calls `enableAutomation`, through its URL with
