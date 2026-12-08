@@ -176,7 +176,7 @@ const Scenario contentPolicyIPv6{"Content policy writes an IPv6 address as the b
                                                                   "[::1.2.3.256]",
                                                                   "[::01.2.3.4]",
                                                                   "[1.2.3.4::]"}) {
-                                             info(host);
+                                             auto scope = info(host);
                                              check(!detail::contentOrigin(std::string("http://") + host, true).has_value());
                                          }
                                      });
