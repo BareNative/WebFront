@@ -29,11 +29,13 @@
 #include <cctype>
 #include <chrono>
 #include <concepts>
+#include <functional>
 #include <list>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -245,9 +247,27 @@ inline Screening screen(const http::Request& request, unsigned short port, std::
     return {.refusal = std::nullopt, .length = static_cast<std::size_t>(*length), .expectsContinue = http::routing::expectsContinue(request)};
 }
 
+/// What a conversation makes of one message: its answer (none for a notification), or `wait`, which produces the answer
+/// of a request that completes later. The endpoint calls `wait` once, after it released the session's lock, so that the
+/// following messages of the session, a cancellation among them, are handled meanwhile. A closing listener waits for it:
+/// a facade ends its pending waits when it closes.
+struct Reply {
+    std::optional<std::string>   answer{};
+    std::function<std::string()> wait{};
+
+    Reply() = default;
+    Reply(std::optional<std::string> immediate) : answer(std::move(immediate)) { }
+    /// The answer that `produce` gives once the request completes.
+    static Reply later(std::function<std::string()> produce) {
+        Reply reply;
+        reply.wait = std::move(produce);
+        return reply;
+    }
+};
+
 /// What a listener serves. A facade owns its own catalogue and authority: two facades of one process share no token, no
 /// MCP session and no private directory. `converse` creates the MCP protocol of a new session, whose identifier it gets.
-/// A conversation answers one JSON-RPC message at a time (the endpoint serializes them) and says whether its `initialize`
+/// A conversation takes one JSON-RPC message at a time (the endpoint serializes them) and says whether its `initialize`
 /// succeeded and whether the last message had a valid envelope. `closed` stops the listener; `failed` reports that the
 /// listener could not go on.
 template <typename Facade>
@@ -255,7 +275,7 @@ concept FacadeType = requires(Facade facade, const std::string& session, typenam
     { facade.converse(session) } -> std::same_as<std::unique_ptr<typename Facade::Conversation>>;
     { facade.closed() } -> std::convertible_to<bool>;
     facade.failed();
-    { conversation.receive(message) } -> std::same_as<std::optional<std::string>>;
+    { conversation.receive(message) } -> std::convertible_to<Reply>;
     { conversation.isInitialized() } -> std::convertible_to<bool>;
     { conversation.lastEnvelopeAccepted() } -> std::convertible_to<bool>;
 };
@@ -318,7 +338,8 @@ public:
                 return rpcError(400, -32600, "Missing Mcp-Session-Id: initialize first");
             const auto created      = nonce().substr(0, 32);
             auto       conversation = std::make_shared<Conversation>(facade->converse(created));
-            auto       response     = conversation->mcp->receive(body);
+            // initialize is answered at once: a session exists only once its protocol accepted it.
+            auto response = Reply{conversation->mcp->receive(body)}.answer;
             if (!response)
                 return rpcError(400, -32600, "initialize is a request");
             Answer answer{.status = 200, .headers = {}, .body = std::move(*response)};
@@ -346,17 +367,22 @@ public:
                 return unsupported();
             conversation = found->second;
         }
-        const std::scoped_lock lock{conversation->mutex};
-        auto                   response = conversation->mcp->receive(body);
-        // Only an accepted message counts as activity for the eviction of the least recently used session: a supported
-        // revision and a valid JSON-RPC envelope. `used` is only ever written and read under the registry's lock.
-        if (conversation->mcp->lastEnvelopeAccepted()) {
-            const std::scoped_lock registry{mutex};
-            conversation->used = std::chrono::steady_clock::now();
+        Reply reply;
+        {
+            const std::scoped_lock lock{conversation->mutex};
+            reply = conversation->mcp->receive(body);
+            // Only an accepted message counts as activity for the eviction of the least recently used session: a supported
+            // revision and a valid JSON-RPC envelope. `used` is only ever written and read under the registry's lock.
+            if (conversation->mcp->lastEnvelopeAccepted()) {
+                const std::scoped_lock registry{mutex};
+                conversation->used = std::chrono::steady_clock::now();
+            }
         }
-        if (!response)
+        if (reply.wait)
+            reply.answer = reply.wait();
+        if (!reply.answer)
             return {.status = 202};
-        return {.status = 200, .headers = {}, .body = std::move(*response)};
+        return {.status = 200, .headers = {}, .body = std::move(*reply.answer)};
     }
     /// The number of live MCP sessions.
     std::size_t sessions() const {
@@ -398,6 +424,15 @@ inline std::string clientConfiguration(std::string_view url, std::string_view to
     return "{\n  \"mcpServers\": {\n    " + json::quote(name) + ": " + server + "\n  }\n}\n";
 }
 
+/// A Bearer token a client can send back unchanged: 32 to 1024 visible ASCII characters, without spaces.
+/// @throws std::invalid_argument otherwise
+inline void validateToken(std::string_view token) {
+    if (token.size() < 32 || token.size() > 1024 || !std::ranges::all_of(token, [](unsigned char c) {
+            return c >= 0x21 && c <= 0x7e;
+        }))
+        throw std::invalid_argument("MCP token must contain 32 to 1024 visible ASCII characters without spaces");
+}
+
 /// A failure to bind or listen on the requested MCP port; retains the native error code.
 class BindError : public std::system_error {
 public:
@@ -431,13 +466,11 @@ public:
         : facade(std::move(served)),
           endpoint(facade),
           authenticate(secret.has_value()),
-          token(std::move(secret).value_or(std::string{})),
+          token(checkedToken(std::move(secret))),
           listener(createSocket()),
           boundPort(bind(listener, port)),
           address("http://127.0.0.1:" + std::to_string(boundPort) + "/mcp"),
           file(directory / configurationFile) {
-        if (authenticate && token.empty())
-            throw std::invalid_argument("An authenticated MCP listener needs a token");
         nonblocking(listener.value);
         writeEndpoint(file, clientConfiguration(address, token, name, authenticate));
         worker = std::jthread([this](std::stop_token stop) {
@@ -513,6 +546,12 @@ private:
         }
     };
 
+    static std::string checkedToken(std::optional<std::string> secret) {
+        if (!secret)
+            return {};
+        validateToken(*secret);
+        return std::move(*secret);
+    }
     void withdraw() noexcept {
         // A reader on Windows (readEndpoint does not share deletion) delays the removal briefly; it is retried.
         std::call_once(withdrawn, [this] {

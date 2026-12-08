@@ -123,6 +123,8 @@ inline void checkHttpRefusals(unsigned short port, std::string_view token) {
     require(request("POST /mcp", host + bearer + json) == 411);
     require(request("POST /mcp", host + bearer + json + "Content-Length: 1000000\r\n") == 413);
     require(request("POST /mcp", host + bearer + json + "Transfer-Encoding: chunked\r\n") == 501);
-    require(roundTrip(port, post(port, token, listTools, "MCP-Protocol-Version: 1999-01-01\r\nMcp-Session-Id: " + std::string(32, 'f') + "\r\n")).status == 404);
+    const auto session = "Mcp-Session-Id: " + openSession(port, token) + "\r\n";
+    require(roundTrip(port, post(port, token, listTools, "MCP-Protocol-Version: 1999-01-01\r\n" + session)).status == 400);
+    require(roundTrip(port, post(port, token, listTools, "Mcp-Session-Id: " + std::string(32, 'f') + "\r\n")).status == 404);
 }
 }  // namespace webfront::test::mcp

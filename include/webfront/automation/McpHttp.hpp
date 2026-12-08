@@ -18,7 +18,6 @@
 #include "Channel.hpp"
 #include "Mcp.hpp"
 
-#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -63,10 +62,8 @@ private:
 inline void validateTokenOptions(const std::optional<std::string>& fixed, bool authentication) {
     if (!authentication && fixed)
         throw std::invalid_argument("A fixed MCP token cannot be combined with disabled authentication");
-    if (fixed && (fixed->size() < 32 || fixed->size() > 1024 || !std::ranges::all_of(*fixed, [](unsigned char c) {
-                      return c >= 0x21 && c <= 0x7e;
-                  })))
-        throw std::invalid_argument("MCP token must contain 32 to 1024 visible ASCII characters without spaces");
+    if (fixed)
+        webfront::mcp::transport::validateToken(*fixed);
 }
 
 /// The MCP sessions of an automation session, without a listener. The controller must outlive it.
