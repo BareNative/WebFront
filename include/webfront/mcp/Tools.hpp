@@ -78,6 +78,7 @@ struct Tool {
     std::string                                                                    outputSchema;  ///< Empty for `void`.
     std::function<values::Result(std::string_view arguments, const Call& context)> invoke;        ///< Empty for a deferred tool.
     std::shared_ptr<const DeferredTool>                                            deferred{};
+    std::string                                                                    shapes{};      ///< `{"in":...,"out":...}` for views.
 };
 
 /// Whether a function of this signature can be a tool: nothing or one described structure of the value contract, and a
@@ -100,6 +101,12 @@ Tool describeTool(std::string name, expose exposed) {
     else
         tool.inputSchema = values::inputSchema<std::remove_cvref_t<Args>...>();
     tool.outputSchema = values::outputSchema<Value>();
+    std::string in = "null", out = "null";
+    if constexpr (sizeof...(Args) != 0)
+        ((in = values::detail::shapeOf<std::remove_cvref_t<Args>>()), ...);
+    if constexpr (!std::is_void_v<Value>)
+        out = values::detail::shapeOf<std::remove_cvref_t<Value>>();
+    tool.shapes = "{\"in\":" + in + ",\"out\":" + out + "}";
     return tool;
 }
 

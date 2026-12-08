@@ -6,8 +6,8 @@ file(MAKE_DIRECTORY "${work}/ui")
 
 function(refused page expected)
     file(WRITE "${work}/ui/page.html" "${page}")
-    execute_process(COMMAND "${CMAKE_COMMAND}" -DNAME=view "-DENTRY=${work}/ui/page.html" "-DOUTPUT=${work}/view.cpp" -DMAX_BYTES=4096
-        -DCONNECT= -DRESOURCE=https://cdn.example.com -DIDENTIFIER=view -P "${ROOT}/cmake/WebFrontMcpViewBundle.cmake"
+    execute_process(COMMAND "${CMAKE_COMMAND}" -DNAME=view "-DENTRY=${work}/ui/page.html" "-DOUTPUT=${work}/view.cpp" -DMAX_BYTES=32768
+        -DCONNECT= -DRESOURCE=https://cdn.example.com -DIDENTIFIER=view "-DADAPTER=${ROOT}/js/mcp/WebFrontView.js" -P "${ROOT}/cmake/WebFrontMcpViewBundle.cmake"
         RESULT_VARIABLE result ERROR_VARIABLE error)
     string(REGEX REPLACE "[ \r\n]+" " " error "${error}")
     if(result EQUAL 0 OR NOT error MATCHES "${expected}")
@@ -18,8 +18,8 @@ endfunction()
 file(WRITE "${work}/outside.js" "x();")
 file(WRITE "${work}/ui/module.js" "import {a} from './a.js';")
 file(WRITE "${work}/ui/sheet.css" "@import 'other.css';")
-string(REPEAT "y" 5000 large)
-string(REPEAT "\n" 600 lines)
+string(REPEAT "y" 40000 large)
+string(REPEAT "\n" 6000 lines)
 refused("<script src=\"https://elsewhere.example.org/a.js\"></script>" "is external")
 refused("<img src=\"http://127.0.0.1/a.png\">" "is external")
 refused("<script src=\"../outside.js\"></script>" "is not a file under")

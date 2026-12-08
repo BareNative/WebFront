@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2026-12-08 | Proposée | Ambroise Leclerc | Issue #833. Décision initiale : WebFront sert, à la demande de l'application et en distribution aussi, un MCP qui expose ses propres fonctions (« MCP de l'application »), distinct de l'automatisation de l'ADR-019/025 ; une fonction se déclare une fois pour trois publics (la page, le modèle, une vue MCP Apps) ; ses arguments sont une structure décrite ; les vues sont des ressources `ui://` produites à la construction ; `WebFront.js` gagne un transport `postMessage` pour elles ; la provenance d'un appel n'est garantie que par la visibilité de l'outil ; le MCP distant reste hors périmètre. | Branche `833-application-mcp` |
 | 1.1 | 2026-12-08 | Proposée | Ambroise Leclerc | Première recette sur la fenêtre et un hôte MCP Apps. Admission par canal, valeurs JavaScript, durée de vie des appels et migration de SiliconForge. | PR #834. |
+| 1.2 | 2026-12-09 | Proposée | Ambroise Leclerc | Implémentation de la vue (#845). La table de conversion est écrite dans le document par le service, depuis son catalogue, et non à la construction ; l'adaptateur est un script JavaScript lisible, que CMake place dans la vue sans `wf`. | Branche `845-mcp-view-adapter` |
 
 ## État et portée
 
@@ -195,11 +196,13 @@ webfront_mcp_view(MyApp NAME measure ENTRY ui/views/measure.html)
 
 Le bundle de la vue contient l'adaptateur MCP Apps ; une application qui sert seulement la fenêtre garde le
 `WebFront.js` du cœur et son budget [ADR-016](ADR-016-bootstrap-comme-socle.md). Le point d'entrée de la vue expose
-`webFront.cppFunction` et `webFront.ready`. À la construction, la vue consomme une table de conversion générée depuis
-les mêmes descripteurs C++ que le catalogue (nom d'outil, types d'entrée et de sortie, champs récursifs, ordre et bornes).
-Le premier exemple doit montrer comment produire cette table et reconstruire la vue quand un descripteur change.
-La vue livre cette table dans son HTML ; elle peut donc convertir les résultats même quand l'hôte affiche une vue
-après l'appel qui l'a produite.
+`webFront.cppFunction` et `webFront.ready`. La vue consomme une table de conversion produite depuis les mêmes
+descripteurs C++ que le catalogue (nom d'outil, types d'entrée et de sortie, champs récursifs et leur ordre) ; le
+serveur reste seul à vérifier les bornes. Le service l'écrit dans le document au moment où il construit la ressource,
+à l'ouverture : elle ne peut pas différer du catalogue servi, et un descripteur modifié ne demande pas de reconstruire
+la vue. La vue livre donc cette table dans son HTML et peut convertir les résultats même quand l'hôte l'affiche après
+l'appel qui les a produits. L'adaptateur est un script JavaScript (`js/mcp/WebFrontView.js`, déclarations à côté) que
+`webfront_mcp_view` place là où la page charge `/WebFront.js` : la même page sert la fenêtre et la vue.
 
 L'adaptateur échange du JSON-RPC avec le cadre parent sur `postMessage`, vérifie la source des messages et associe
 chaque réponse à sa requête. `ready` se résout après négociation de version par `ui/initialize` et envoi de

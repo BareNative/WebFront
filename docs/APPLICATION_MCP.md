@@ -124,6 +124,29 @@ webfront::mcp::expose{.model = true, .app = true, .view = "measure", .descriptio
   limits, so raise both for a larger view.
 - A client that did not declare MCP Apps is offered no view, no `_meta.ui` and no tool of the views alone.
 
+### The page of a view
+
+Write it like a page of the window, with `<script src="/WebFront.js"></script>`: in the view, the build puts its own
+bridge there (`js/mcp/WebFrontView.js`). `await webFront.ready`, then `webFront.cppFunction(name)(...)` calls the tool of
+that name, with the values the window uses: a structure is the tuple of its fields, a vector of numbers a typed array, an
+empty optional `null`, `void` `undefined`; errors carry the same codes. A view reaches the tools declared `.app`, and has
+no `cppStream` and no `ui.jsFunction`.
+
+A call is abandoned after `webFront.defaultTimeout` milliseconds (30 000; set `webFrontViewTimeout` before the bridge
+script to change it for the connection too), with `webfront.timeout`; a late answer is dropped. Abandoning a call, or
+closing the view, does not undo what the server already started.
+
+`webFront.host` exists in a view only:
+
+- `capabilities`, `context` (theme, display mode, locale, dimensions...) and `info`;
+- `on("context" | "inputpartial" | "input" | "result" | "cancel" | "teardown", handler)`; `value(name, result)` converts
+  a reported result like the call would;
+- `openLink(url)`, `sendMessage(text)`, `updateModelContext(...)`, `requestDisplayMode(mode)`, which reject with
+  `webfront.unsupported` when the host did not offer them.
+
+A call a view makes by itself, when it loads or on a timer, is not an action of the person: do not present it as one, and
+keep `sendMessage` for what the person did.
+
 ## What a result can do to a model
 
 A tool's result is read by a model that also reads the instructions of its user. A string that comes from a file, a device

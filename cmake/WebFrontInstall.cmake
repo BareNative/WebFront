@@ -59,6 +59,7 @@ set(_webfront_modules
     WebFrontDistribution.cmake WebFrontPackage.cmake WebFrontPackageStage.cmake WebFrontUpdater.cmake WebFrontAgentGuide.cmake
     WebFrontBdd.cmake WebFrontVideo.cmake WebFrontSharedImages.cmake)
 list(TRANSFORM _webfront_modules PREPEND "${CMAKE_CURRENT_LIST_DIR}/")
+list(APPEND _webfront_modules "${_webfront_root}/js/mcp/WebFrontView.js" "${_webfront_root}/js/mcp/WebFrontView.d.ts")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/WebFrontConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/WebFrontConfigVersion.cmake"
     ${_webfront_modules} "${_webfront_root}/js/developer/starters/agent-guide.md"
     DESTINATION "${_webfront_cmake_dir}" COMPONENT WebFront)

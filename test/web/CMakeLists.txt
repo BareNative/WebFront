@@ -3,6 +3,8 @@ target_compile_definitions(webtest PRIVATE WEBFRONT_TEST_MEDIA_FILE="${CMAKE_CUR
 target_link_libraries(webtest PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
 # The host of the host-loop example, on the CPU renderer and, where a toolkit was found, on the CUDA one.
 target_link_libraries(webtest PRIVATE WebFront_boing)
+# The view that mcp-view-specs.mjs shows in a frame.
+webfront_mcp_view(webtest NAME probe ENTRY fixtures/mcp-view/view.html)
 if(MSVC)
     # The shared browser suite instantiates enough bridge callbacks to exceed standard COFF's section limit.
     target_compile_options(webtest PRIVATE /bigobj)
