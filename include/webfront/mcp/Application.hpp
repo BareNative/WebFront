@@ -126,7 +126,7 @@ public:
             abandoned = true;
             answer    = errorResult(bridge_code::timeout, "The call was not answered within its delay; its effect is unknown");
         }
-        return *answer;
+        return std::exchange(*answer, {});  // read once; the call may stay listed a while
     }
 
 private:
@@ -271,9 +271,8 @@ public:
     void terminate() {
         const std::scoped_lock lock{mutex};
         terminated = true;
-        for (const auto& weak : calls)
-            if (const auto pending = weak.lock())
-                pending->abandon(bridge_code::cancelled, "The MCP session ended; the effect of the call is unknown");
+        for (const auto& pending : calls)
+            pending->abandon(bridge_code::cancelled, "The MCP session ended; the effect of the call is unknown");
     }
     [[nodiscard]] bool isInitialized() const noexcept {
         return initialized;
@@ -287,11 +286,12 @@ private:
     std::size_t           number      = 0;
     std::string           client      = {};
     bool                  initialized = false, ready = false, envelopeAccepted = false;
-    bool                  views = false;            // the client declared MCP Apps (ADR-030 section 5)
+    bool                  views = false;  // the client declared MCP Apps (ADR-030 section 5)
 
-    std::mutex                              mutex;  // `calls` and `terminated`
-    std::vector<std::weak_ptr<PendingCall>> calls;
-    bool                                    terminated = false;
+    std::mutex mutex;                     // `calls` and `terminated`
+    // Owned, not weak: the last weak reference is released inside the standard library, which ThreadSanitizer does not see.
+    std::vector<std::shared_ptr<PendingCall>> calls;
+    bool                                      terminated = false;
 
     static bool validId(std::string_view value) {
         if (value.starts_with('"')) {
@@ -397,7 +397,7 @@ private:
         {
             const std::scoped_lock lock{mutex};
             std::erase_if(calls, [](const auto& call) {
-                return call.expired();
+                return call.use_count() == 1;  // answered: no one else holds it
             });
             calls.push_back(pending);
             if (terminated)
