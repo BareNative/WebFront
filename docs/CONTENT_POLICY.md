@@ -41,8 +41,8 @@ app.show();
 Allow-list entries must be origins (`scheme://host[:port]`), without paths, trailing slashes,
 credentials, queries, fragments or wildcards. Invalid configuration throws `std::invalid_argument`
 before the listener is bound. HTTP/HTTPS schemes and hosts are compared case-insensitively and
-default ports are normalized. IPv6 uses bracketed addresses; use the same address serialization
-as the browser. Different hostnames (including `localhost` versus `127.0.0.1`), ports and schemes
+default ports are normalized. IPv6 uses bracketed addresses, in any spelling: `[0:0:0:0:0:0:0:1]`
+and `[::1]` are the same origin, in the allow-lists as in `WebFrontConfig::address`. Different hostnames (including `localhost` versus `127.0.0.1`), ports and schemes
 are different origins, even when they reach the same machine. Wildcard binds (`0.0.0.0`, `::`)
 use their matching loopback origin; explicitly list any additional origin used to access the app.
 The request's `Host` header never grants bridge permission.

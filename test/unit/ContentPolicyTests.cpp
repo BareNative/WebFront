@@ -143,6 +143,66 @@ const Scenario contentPolicyCompares{
         });
     }};
 
+const Scenario contentPolicyIPv6{"Content policy writes an IPv6 address as the browser does, however it was spelt (#831)", [] {
+                                     then("each spelling has the serialization of the URL standard", [] {
+                                         for (const auto& [written, expected] : {
+                                                  std::pair{                        "0:0:0:0:0:0:0:1",                "::1"},
+                                                  std::pair{"0000:0000:0000:0000:0000:0000:0000:0001",                "::1"},
+                                                  std::pair{                                    "::1",                "::1"},
+                                                  std::pair{                        "0:0:0:0:0:0:0:0",                 "::"},
+                                                  std::pair{                  "2001:0DB8:0:0:1:0:0:1",  "2001:db8::1:0:0:1"}, // the first of two runs of the same length
+                                                  std::pair{                        "1:0:0:2:0:0:0:3",         "1:0:0:2::3"}, // the longest run
+                                                  std::pair{                        "1:0:2:3:4:5:6:7",    "1:0:2:3:4:5:6:7"}, // a single zero stays
+                                                  std::pair{                        "1:2:3:4:5:6:7::",    "1:2:3:4:5:6:7:0"},
+                                                  std::pair{                     "fe80:0:0:0:0:0:0:0",             "fe80::"},
+                                                  std::pair{                       "::ffff:127.0.0.1",      "::ffff:7f00:1"},
+                                                  std::pair{                "1:2:3:4:5:6:255.255.0.1", "1:2:3:4:5:6:ffff:1"}
+                                         }) {
+                                             const auto origin = detail::contentOrigin(std::string("http://[") + written + "]:9002/page");
+                                             require(origin.has_value());
+                                             checkEqual(*origin, std::string("http://[") + expected + "]:9002");
+                                         }
+                                     });
+                                     then("what is no IPv6 address is no origin", [] {
+                                         for (const auto* host : {"[:]",
+                                                                  "[:::1]",
+                                                                  "[1::2::3]",
+                                                                  "[1:2:3]",
+                                                                  "[1:2:3:4:5:6:7:8:9]",
+                                                                  "[1:2:3:4:5:6:7::8]",
+                                                                  "[12345::]",
+                                                                  "[1:]",
+                                                                  "[::1.2.3]",
+                                                                  "[::1.2.3.256]",
+                                                                  "[::01.2.3.4]",
+                                                                  "[1.2.3.4::]"}) {
+                                             auto scope = info(host);
+                                             check(!detail::contentOrigin(std::string("http://") + host, true).has_value());
+                                         }
+                                     });
+                                     given("an application bound to an expanded loopback address", [] {
+                                         const detail::BoundContentPolicy policy{"http://[0:0:0:0:0:0:0:1]:9002/"};
+                                         then("the page the engine names is the application's own", [&] {
+                                             require(policy.allowsNavigation("http://[::1]:9002/index.html"));
+                                             require(policy.isApplicationOrigin("http://[::1]:9002/index.html"));
+                                             require(policy.allowsBridge("http://[::1]:9002"));
+                                             require(!policy.allowsBridge("http://[::2]:9002"));
+                                             require(!policy.allowsNavigation("http://[::1]:9003/"));
+                                         });
+                                     });
+                                     given("allowed origins written another way than the browser writes them", [] {
+                                         const detail::BoundContentPolicy policy{
+                                             "http://127.0.0.1:9002",
+                                             {.bridgeAllowedOrigins     = {"http://[2001:db8:0:0:0:0:0:1]"},
+                                               .navigationAllowedOrigins = {"https://[0::0001]:8443"}}
+                                         };
+                                         then("they admit what the browser sends", [&] {
+                                             require(policy.allowsBridge("http://[2001:db8::1]"));
+                                             require(policy.allowsNavigation("https://[::1]:8443/help"));
+                                         });
+                                     });
+                                 }};
+
 const Scenario contentPolicyControls{"Content policy controls popup delegation", [] {
                                          std::vector<std::string> opened;
                                          auto                     launch = [&](const std::string& url) {

@@ -75,6 +75,7 @@ these entries stays in the GitHub releases and the Git history.
 - The French and Chinese READMEs move to `docs/README.fr.md` and `docs/README.zh-CN.md`, so the repository root keeps only the files Git, GitHub, CMake and the agents need there (#752).
 
 ### Fixed
+- A native window loads its page when `WebFrontConfig::address` spells an IPv6 address another way than the engine does (`0:0:0:0:0:0:0:1`), and allowed origins match in any spelling (#831).
 - Compare a type that merely converts to `std::string_view`, such as `nlohmann::json` with MSVC, with `==` in `checkEqual` and `requireEqual`, and write it by its `Printer`, instead of converting it and throwing (#739, `docs/BDD.md`).
 
 ## [1.3.0] - 2026-11-28
