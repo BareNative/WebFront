@@ -630,6 +630,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
   set_tests_properties(McpValuesRejects.NONE PROPERTIES TIMEOUT 60 LABELS fast)
 endif()
 
+# A view of webfront_mcp_view is one document, served as a ui:// resource (ADR-030, section 5).
+add_executable(mcp_view_test McpViewTest.cpp)
+target_link_libraries(mcp_view_test PRIVATE WebFront_test_hardening WebFront_options WebFront)
+webfront_mcp_view(mcp_view_test NAME measure ENTRY ../fixtures/mcp-view/measure.html RESOURCE_DOMAINS https://cdn.example.com)
+add_test(NAME McpViewIsOneDocument COMMAND mcp_view_test)
+add_test(NAME McpViewRefusals COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DBINARY=${CMAKE_CURRENT_BINARY_DIR}
+    -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckMcpViewRefusals.cmake)
+set_tests_properties(McpViewIsOneDocument McpViewRefusals PROPERTIES TIMEOUT 120)
+
 # A declaration shared with MCP takes only business arguments (ADR-030, section 2).
 foreach(_case IN ITEMS NONE UI CALL POSITIONAL UI_TOOL)
   string(TOLOWER mcp_expose_${_case} _target)

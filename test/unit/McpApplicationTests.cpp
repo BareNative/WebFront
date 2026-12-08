@@ -312,7 +312,7 @@ const Scenario mcpApplicationProtocol{
             const auto port  = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
             const auto reply = roundTrip(port, post(port, service->clientEnvironment().at("WEBFRONT_MCP_TOKEN"), initialize));
             check(contains(reply.body, R"("serverInfo":{"name":"bench","version":"2.1"})"));
-            check(contains(reply.body, R"("capabilities":{"tools":{}})"));
+            check(contains(reply.body, R"("capabilities":{"tools":{},"resources":{}})"));
             check(contains(reply.body, "Measure before concluding."));
         });
         then("a client without MCP Apps sees the tools of the model only", [&] {
@@ -534,3 +534,48 @@ const Scenario mcpPageAdmission{"The page keeps the whole requirement of a funct
                                         check(webfront::testing::InjectableSocket::wrote("open to the page"));
                                     });
                                 }};
+
+const Scenario mcpViewResources{
+    "The views of an application are resources of the clients that show them",
+    [] {
+        using namespace mcpapplicationtests;
+        webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
+        app.mcpTool(
+            "measure",
+            [] {
+                return 1;
+            },
+            mcp::expose{.model = true, .app = true, .view = "measure", .description = "Measure"});
+        const mcp::View view{.name = "measure", .html = "<!DOCTYPE html><p>measure \"é\"</p>"};
+        const auto      refused = [&](std::vector<mcp::View> views, std::size_t limit = 4096) {
+            checkThrows<std::invalid_argument>([&] {
+                static_cast<void>(mcp::serve(app, {.name = "my bench", .views = views, .resourceLimit = limit}));
+            });
+        };
+        then("a tool names a view the application has, once, within the limit, without the loopback", [&] {
+            refused({});
+            refused({view, view});
+            refused({view}, 100);
+            for (const auto* domain : {"https://localhost", "https://127.0.0.1:9", "http://example.com", "https://2130706433"})
+                refused({
+                    mcp::View{.name = "measure", .html = "x", .connectDomains = {domain}}
+                });
+        });
+        const auto service = mcp::serve(app, {.name = "my bench", .views = {view}});
+        then("a client with MCP Apps lists and reads them, and its tools point to them", [&] {
+            const Client viewer{*service, viewsHello};
+            check(contains(viewer.send(listTools), R"("_meta":{"ui":{"resourceUri":"ui://my%20bench/measure","visibility":["model","app"]}})"));
+            const auto list = viewer.send(R"({"jsonrpc":"2.0","id":3,"method":"resources/list"})");
+            check(contains(list, R"("uri":"ui://my%20bench/measure","mimeType":"text/html;profile=mcp-app","name":"measure")"));
+            check(contains(list, R"("_meta":{"ui":{"csp":{},"permissions":{}}})"));
+            const auto read = viewer.send(R"({"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"ui://my%20bench/measure"}})");
+            check(contains(read, R"("text":"<!DOCTYPE html><p>measure \"é\"</p>")"));
+            check(contains(viewer.send(R"({"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"ui://my%20bench/other"}})"), "-32002"));
+        });
+        then("a terminal client sees no resource and no pointer to one", [&] {
+            const Client text{*service};
+            check(!contains(text.send(listTools), "ui://"));
+            check(contains(text.send(R"({"jsonrpc":"2.0","id":3,"method":"resources/list"})"), R"("resources":[])"));
+            check(contains(text.send(R"({"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"ui://my%20bench/measure"}})"), "-32002"));
+        });
+    }};

@@ -14,6 +14,7 @@ these entries stays in the GitHub releases and the Git history.
 
 - An application can serve its own functions to MCP clients: `webfront::mcp::serve`, `cppFunction` with `mcp::expose` and `app.mcpTool`, in distribution builds too, apart from the developer automation ([APPLICATION_MCP](APPLICATION_MCP.md), #841).
 - Tools of the application's MCP may answer later with a `ResultTask`, are stopped by cancellation, delay, session or shutdown, and `setWritesAllowed(false)` refuses writes ([APPLICATION_MCP](APPLICATION_MCP.md#writes), #843).
+- `webfront_mcp_view()` builds an MCP Apps view as one document, which the application's MCP serves as a `ui://` resource ([APPLICATION_MCP](APPLICATION_MCP.md#views-mcp-apps), #844).
 
 ## [1.4.0] - 2026-12-08
 

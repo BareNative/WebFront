@@ -23,6 +23,7 @@
 #include "Tools.hpp"
 #include "transport/Credentials.hpp"
 #include "transport/Http.hpp"
+#include "Views.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -72,6 +73,10 @@ struct Options {
     std::chrono::milliseconds callTimeout = transport::answerDeadline;
     /// Whether the tools that write may run when the service opens (Service::setWritesAllowed).
     bool writesAllowed = true;
+    /// Views beside those of webfront_mcp_view().
+    std::vector<View> views = {};
+    /// The largest answer of `resources/read`, once serialized; a larger view is refused by serve.
+    std::size_t resourceLimit = 2 * 1024 * 1024;
 };
 
 namespace detail {
@@ -184,8 +189,43 @@ private:
 inline constexpr std::size_t maxQueuedCalls = 64;
 
 /// What the sessions of a service share: its tools, its observer, its write switch and the way onto the application.
+/// A view as a resource: what `resources/list` says of it, and the answer to `resources/read`.
+struct Resource {
+    std::string name;
+    std::string uri;
+    std::string listed;
+    std::string read;
+};
+
+inline std::string stringList(const std::vector<std::string>& values) {
+    std::string list;
+    for (const auto& value : values)
+        list += (list.empty() ? "" : ",") + json::quote(value);
+    return "[" + list + "]";
+}
+
+/// @throws std::invalid_argument for a view that cannot be served, or larger than `limit` once serialized
+inline Resource makeResource(const View& view, std::string_view application, std::size_t limit) {
+    checkView(view);
+    std::string csp;
+    if (!view.connectDomains.empty())
+        csp += "\"connectDomains\":" + stringList(view.connectDomains);
+    if (!view.resourceDomains.empty())
+        csp += (csp.empty() ? "" : ",") + std::string("\"resourceDomains\":") + stringList(view.resourceDomains);
+    const auto meta = "\"_meta\":{\"ui\":{\"csp\":{" + csp + "},\"permissions\":{}}}";
+    Resource   resource{.name = view.name, .uri = viewUri(application, view.name), .listed = {}, .read = {}};
+    const auto head = "\"uri\":" + json::quote(resource.uri) + ",\"mimeType\":" + json::quote(viewMimeType);
+    resource.listed = "{" + head + ",\"name\":" + json::quote(view.name) + "," + meta + "}";
+    resource.read   = "{\"contents\":[{" + head + ",\"text\":" + json::quote(view.html) + "," + meta + "}]}";
+    if (resource.read.size() > limit)
+        throw std::invalid_argument("The view '" + view.name + "' takes " + std::to_string(resource.read.size()) + " bytes, over the limit of "
+                                    + std::to_string(limit));
+    return resource;
+}
+
 struct Host {
     std::shared_ptr<const std::vector<Tool>> tools;
+    std::vector<Resource>                    resources;
     Options                                  options;
     std::function<TaskHandle(Task)>          post;  // app.spawn, only under `mutex` while `closed` is false
     std::shared_ptr<std::atomic<bool>>       writes = std::make_shared<std::atomic<bool>>(true);
@@ -375,6 +415,22 @@ public:
             }
             if (method == "tools/call")
                 return call(id, params);
+            if (method == "resources/list") {
+                params.only({"cursor", "_meta"});
+                if (params.has("cursor"))
+                    return error(id, -32602, "This server has no pagination cursor");
+                return reply(id, resourceList());
+            }
+            if (method == "resources/read") {
+                params.only({"uri", "_meta"});
+                const auto uri = params.string("uri");
+                // A client without MCP Apps has no resource here, whatever it asks for.
+                if (views)
+                    for (const auto& resource : host->resources)
+                        if (resource.uri == uri)
+                            return reply(id, resource.read);
+                return error(id, -32002, "Resource not found");
+            }
             return error(id, -32601, "Method not found");
         } catch (const std::exception& failure) {
             if (notification)
@@ -487,9 +543,18 @@ private:
         initialized         = true;
         const auto& options = host->options;
         return reply(id,
-                     "{\"protocolVersion\":" + json::quote(transport::protocolVersion) + ",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":"
-                         + json::quote(options.name) + ",\"version\":" + json::quote(options.version) + "}"
+                     "{\"protocolVersion\":" + json::quote(transport::protocolVersion)
+                         + ",\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":" + json::quote(options.name)
+                         + ",\"version\":" + json::quote(options.version) + "}"
                          + (options.instructions.empty() ? "" : ",\"instructions\":" + json::quote(options.instructions)) + "}");
+    }
+
+    [[nodiscard]] std::string resourceList() const {
+        std::string list;
+        if (views)
+            for (const auto& resource : host->resources)
+                list += (list.empty() ? "" : ",") + resource.listed;
+        return "{\"resources\":[" + list + "]}";
     }
 
     /// A session without MCP Apps has a textual catalogue: the tools of the model, without `_meta.ui`.
@@ -513,7 +578,11 @@ private:
                 std::string audiences = tool.exposed.model ? "\"model\"" : "";
                 if (tool.exposed.app)
                     audiences += audiences.empty() ? "\"app\"" : ",\"app\"";
-                list += ",\"_meta\":{\"ui\":{\"visibility\":[" + audiences + "]}}";
+                std::string shown;
+                for (const auto& resource : host->resources)
+                    if (resource.name == tool.exposed.view)
+                        shown = "\"resourceUri\":" + json::quote(resource.uri) + ",";
+                list += ",\"_meta\":{\"ui\":{" + shown + "\"visibility\":[" + audiences + "]}}";
             }
             list += '}';
         }
@@ -709,8 +778,18 @@ template <typename App>
         return app.spawn(std::move(task));
     };
     host->writes->store(host->options.writesAllowed);
+    auto views = detail::registeredViews();
+    views.insert(views.end(), host->options.views.begin(), host->options.views.end());
+    for (const auto& view : views) {
+        for (const auto& resource : host->resources)
+            if (resource.name == view.name)
+                throw std::invalid_argument("The application has two views named '" + view.name + "'");
+        host->resources.push_back(detail::makeResource(view, host->options.name, host->options.resourceLimit));
+    }
     for (const auto& tool : *host->tools)
-        if (!tool.exposed.view.empty())
+        if (!tool.exposed.view.empty() && std::ranges::none_of(host->resources, [&](const auto& resource) {
+                return resource.name == tool.exposed.view;
+            }))
             throw std::invalid_argument("The MCP tool '" + tool.name + "' names the view '" + tool.exposed.view + "', which the application does not have");
     auto service = std::make_unique<Service>(host, host->options.directory);
     app.mcpCatalog().commit(host->tools);  // the listener is open: a failure before this leaves the catalogue to complete
