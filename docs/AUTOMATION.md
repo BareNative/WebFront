@@ -165,7 +165,8 @@ of a process has its own port, token, MCP sessions, catalogue and private direct
   unannounced length 411, and `Expect: 100-continue` is answered once the headers are accepted, never before a refusal.
 - **Admission.** At most 64 unauthenticated peers, oldest evicted, each with two seconds
   to send its headers and body; 32 workers for authenticated requests, which silent peers never hold, and 8 more that only
-  notifications, client responses and `DELETE` may take; 30 seconds to send an answer. Each connection carries one request (`Connection: close`).
+  notifications, client responses and `DELETE` may take; 30 seconds to produce a deferred
+  answer, and as long to send an answer. Each connection carries one request (`Connection: close`).
 
 
 Listening, accepted and client sockets are non-inheritable; POSIX closes them on exec. The application must be running

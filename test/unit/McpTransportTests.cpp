@@ -17,6 +17,7 @@
 #include <future>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -65,15 +66,21 @@ std::string token(const std::filesystem::path& directory, std::string_view name)
 }  // namespace mcptransporttests
 
 namespace mcptransporttests {
-// Requests that complete later. Each wait says it started, then lasts until the cancellation of its session, the end of
-// its session or the closing of the listener, whose name it answers.
+// Requests that complete later. Each wait says it started, then lasts until the cancellation of its request, the end of
+// its session, the closing of the listener or its deadline, whose name it answers.
 struct Waiting {
     struct Gate {
         std::mutex              mutex;
         std::condition_variable changed;
+        std::set<std::string>   cancelled;
         std::string             reason;
         std::size_t             releases = 0, waiters = 0;
-        void                    release(const std::string& why) {
+        void                    cancel(const std::string& request) {
+            const std::scoped_lock lock{mutex};
+            cancelled.insert(request);
+            changed.notify_all();
+        }
+        void release(const std::string& why) {
             const std::scoped_lock lock{mutex};
             reason = why;
             ++releases;
@@ -83,16 +90,18 @@ struct Waiting {
             const std::scoped_lock lock{mutex};
             return releases;
         }
-        /// Lasts until a release that follows `since`.
-        std::string wait(std::size_t since) {
+        std::string wait(const std::string& request, std::size_t since, std::chrono::steady_clock::time_point deadline) {
             std::unique_lock lock{mutex};
             ++waiters;
             changed.notify_all();
-            const bool released = changed.wait_for(lock, std::chrono::seconds{10}, [&] {
-                return releases != since;
+            const bool released = changed.wait_until(lock, deadline, [&] {
+                return releases != since || cancelled.contains(request);
             });
             --waiters;
-            return released ? reason : "nothing";
+            changed.notify_all();
+            if (!released)
+                return "deadline";
+            return cancelled.erase(request) ? "cancelled" : reason;
         }
         /// Whether `count` requests wait now.
         bool waiting(std::size_t count) {
@@ -109,19 +118,19 @@ struct Waiting {
             const transport::Object request{message};
             const auto              method = request.string("method");
             if (method == "notifications/cancelled")
-                gate->release("cancelled");
+                gate->cancel(transport::Object(request.raw("params")).raw("requestId"));
             if (!request.has("id"))
                 return {};
             const auto id = request.raw("id");
             if (method == "initialize") {
                 ready = true;
                 // Deferred as well: the session is created once the answer is there.
-                return transport::Reply::later([id] {
+                return transport::Reply::later([id](auto) {
                     return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{}}";
                 });
             }
-            return transport::Reply::later([id, held = gate, since = gate->current()] {
-                return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"ended\":\"" + held->wait(since) + "\"}}";
+            return transport::Reply::later([id, held = gate, since = gate->current()](auto deadline) {
+                return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"ended\":\"" + held->wait(id, since, deadline) + "\"}}";
             });
         }
         void terminate() {
@@ -146,9 +155,16 @@ struct Waiting {
         gate->release("closing");
     }
 };
+
+std::string request(unsigned id) {
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",\"method\":\"tools/list\",\"params\":{}}";
+}
+std::string cancellation(unsigned id) {
+    return "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":" + std::to_string(id) + "}}";
+}
 }  // namespace mcptransporttests
 
-const Scenario mcpPendingRequest{"A pending MCP request is ended by its session, its termination or the listener", [] {
+const Scenario mcpPendingRequest{"A pending MCP request is ended by its cancellation, its session or the listener", [] {
                                      using namespace mcptransporttests;
                                      webfront::test::TemporaryDirectory        root;
                                      transport::PrivateDirectory               directory{root.path() / "private"};
@@ -158,33 +174,39 @@ const Scenario mcpPendingRequest{"A pending MCP request is ended by its session,
                                      server.emplace(served, directory.path, "waiting", secret);
                                      const auto port    = server->port();
                                      const auto session = "Mcp-Session-Id: " + openSession(port, secret) + "\r\n";
-                                     const auto call    = [&] {
-                                         return std::async(std::launch::async, [&] {
-                                             return roundTrip(port, post(port, secret, listTools, session)).body;
+                                     const auto call    = [&](unsigned id) {
+                                         return std::async(std::launch::async, [&, id] {
+                                             return roundTrip(port, post(port, secret, request(id), session)).body;
                                          });
                                      };
-                                     constexpr std::string_view cancel = R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}})";
+                                     const auto notify = [&](unsigned id) {
+                                         return roundTrip(port, post(port, secret, cancellation(id), session)).status;
+                                     };
                                      then("a notification of the session is handled while the request waits", [&] {
-                                         auto pending = call();
+                                         auto pending = call(2);
                                          require(served->gate->waiting(1));
-                                         require(roundTrip(port, post(port, secret, cancel, session)).status == 202);
+                                         require(notify(2) == 202);
                                          require(pending.get().find("\"ended\":\"cancelled\"") != std::string::npos);
                                      });
-                                     then("a notification is accepted while every request worker waits", [&] {
+                                     then("while every request worker waits, a cancellation still reaches its request and no other", [&] {
                                          std::vector<std::future<std::string>> pending;
                                          // One after the other: 32 connections at once would overflow the backlog of the listener.
-                                         for (std::size_t index = 0; index < 32; ++index) {
-                                             pending.push_back(call());
+                                         for (unsigned index = 0; index < 32; ++index) {
+                                             pending.push_back(call(100 + index));
                                              require(served->gate->waiting(index + 1));
                                          }
-                                         require(served->gate->waiting(32));
-                                         require(roundTrip(port, post(port, secret, listTools, session)).status == 503);
-                                         require(roundTrip(port, post(port, secret, cancel, session)).status == 202);
-                                         for (auto& answer : pending)
-                                             require(answer.get().find("cancelled") != std::string::npos);
+                                         require(roundTrip(port, post(port, secret, request(200), session)).status == 503);
+                                         require(notify(105) == 202);
+                                         require(pending[5].get().find("cancelled") != std::string::npos);
+                                         require(served->gate->waiting(31));
+                                         for (unsigned index = 0; index < 32; ++index)
+                                             if (index != 5) {
+                                                 require(notify(100 + index) == 202);
+                                                 require(pending[index].get().find("cancelled") != std::string::npos);
+                                             }
                                      });
                                      then("deleting the session ends its pending request", [&] {
-                                         auto pending = call();
+                                         auto pending = call(3);
                                          require(served->gate->waiting(1));
                                          const auto deletion = "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) + "\r\nAuthorization: Bearer "
                                                                + secret + "\r\n" + session + "\r\n";
@@ -192,7 +214,7 @@ const Scenario mcpPendingRequest{"A pending MCP request is ended by its session,
                                          require(pending.get().find("terminated") != std::string::npos);
                                      });
                                      then("stopping the listener ends its pending request instead of waiting for it", [&] {
-                                         auto pending = call();
+                                         auto pending = call(4);
                                          require(served->gate->waiting(1));
                                          const auto started = std::chrono::steady_clock::now();
                                          server->stop();
@@ -200,6 +222,22 @@ const Scenario mcpPendingRequest{"A pending MCP request is ended by its session,
                                          require(pending.get().find("closing") != std::string::npos);
                                      });
                                  }};
+
+const Scenario mcpRequestDeadline{
+    "A deferred MCP answer is awaited no longer than the deadline of the listener",
+    [] {
+        using namespace mcptransporttests;
+        webfront::test::TemporaryDirectory root;
+        transport::PrivateDirectory        directory{root.path() / "private"};
+        const auto                         secret = transport::nonce();
+        transport::Server<Waiting>         server(std::make_shared<Waiting>(), directory.path, "waiting", secret, 0, std::chrono::milliseconds{200});
+        const auto                         session = "Mcp-Session-Id: " + openSession(server.port(), secret) + "\r\n";
+        then("a request nothing completes is answered at the deadline", [&] {
+            const auto reply = roundTrip(server.port(), post(server.port(), secret, request(2), session));
+            require(reply.status == 200);
+            require(reply.body.find("deadline") != std::string::npos);
+        });
+    }};
 
 const Scenario mcpServerTokens{"An MCP listener refuses a token its clients could not send back", [] {
                                    using namespace mcptransporttests;

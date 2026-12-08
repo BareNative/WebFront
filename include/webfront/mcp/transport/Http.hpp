@@ -251,15 +251,16 @@ inline Screening screen(const http::Request& request, unsigned short port, std::
 /// of a request that completes later. The endpoint calls `wait` once, after it released the session's lock, so that the
 /// following messages of the session, a cancellation among them, are handled meanwhile; it never waits for a
 /// notification. A wait ends when its facade closes (`closing`) or its session ends (`terminate`): the listener joins
-/// its workers only after that.
+/// its workers only after that. It also ends at the deadline the endpoint gives it, where it abandons the work and
+/// answers so: a client that left cannot hold a worker. A disconnection alone cancels nothing (MCP).
 struct Reply {
-    std::optional<std::string>   answer{};
-    std::function<std::string()> wait{};
+    std::optional<std::string>                                                 answer{};
+    std::function<std::string(std::chrono::steady_clock::time_point deadline)> wait{};
 
     Reply() = default;
     Reply(std::optional<std::string> immediate) : answer(std::move(immediate)) { }
     /// The answer that `produce` gives once the request completes.
-    static Reply later(std::function<std::string()> produce) {
+    static Reply later(std::function<std::string(std::chrono::steady_clock::time_point)> produce) {
         Reply reply;
         reply.wait = std::move(produce);
         return reply;
@@ -287,11 +288,16 @@ concept FacadeType = requires(Facade facade, const std::string& session, typenam
     { conversation.lastEnvelopeAccepted() } -> std::convertible_to<bool>;
 };
 
+/// How long the answer of a request is awaited by default (ADR-025, point 7).
+inline constexpr std::chrono::seconds answerDeadline{30};
+
 /// The MCP sessions of a listener and the handling of a screened request. Thread-safe: the workers share it.
 template <FacadeType Facade>
 class Endpoint {
 public:
-    explicit Endpoint(std::shared_ptr<Facade> served) : facade(std::move(served)) { }
+    /// @param patience how long a deferred answer is awaited
+    explicit Endpoint(std::shared_ptr<Facade> served, std::chrono::milliseconds patience = answerDeadline)
+        : facade(std::move(served)), answerWithin(patience) { }
 
     /// Handles a request that `screen` accepted, with its whole body.
     Answer handle(const http::Request& request, std::string_view body) {
@@ -355,7 +361,7 @@ public:
             // The session exists only once its protocol accepted initialize: a deferred answer is awaited first.
             Reply first = conversation->mcp->receive(body);
             if (first.wait)
-                first.answer = first.wait();
+                first.answer = first.wait(std::chrono::steady_clock::now() + answerWithin);
             auto& response = first.answer;
             if (!response)
                 return rpcError(400, -32600, "initialize is a request");
@@ -373,6 +379,8 @@ public:
                         evicted           = std::move(oldest->second);
                         conversations.erase(oldest);
                     }
+                    // The time initialize waited is not a time without activity.
+                    conversation->used = std::chrono::steady_clock::now();
                     conversations.emplace(created, std::move(conversation));
                 }
                 if (evicted)
@@ -402,7 +410,7 @@ public:
             }
         }
         if (reply.wait && isRequest)
-            reply.answer = reply.wait();
+            reply.answer = reply.wait(std::chrono::steady_clock::now() + answerWithin);
         if (!reply.answer)
             return {.status = 202};
         return {.status = 200, .headers = {}, .body = std::move(*reply.answer)};
@@ -421,6 +429,7 @@ private:
         std::chrono::steady_clock::time_point          used = std::chrono::steady_clock::now();
     };
     std::shared_ptr<Facade>                              facade;
+    std::chrono::milliseconds                            answerWithin;
     mutable std::mutex                                   mutex;
     std::map<std::string, std::shared_ptr<Conversation>> conversations;
 
@@ -480,14 +489,16 @@ public:
     /// @param name the name of the server in the client configuration
     /// @param secret the Bearer token every request must carry; nullopt serves without authentication
     /// @param port 0 lets the OS choose; a chosen port is never replaced: when it is taken the constructor throws
+    /// @param patience how long a deferred answer is awaited
     /// @throws std::system_error naming the address, the port and the cause when the listener cannot be bound
     Server(std::shared_ptr<Facade>      served,
            const std::filesystem::path& directory,
            std::string_view             name,
            std::optional<std::string>   secret,
-           unsigned short               port = 0)
+           unsigned short               port     = 0,
+           std::chrono::milliseconds    patience = answerDeadline)
         : facade(std::move(served)),
-          endpoint(facade),
+          endpoint(facade, patience),
           authenticate(secret.has_value()),
           token(checkedToken(std::move(secret))),
           listener(createSocket()),
@@ -754,7 +765,8 @@ private:
             if (count < 0)
                 return true;
             if (!peer.refused && feed(peer, std::string_view(bytes, static_cast<std::size_t>(count)))) {
-                if (connections.size() >= maxConnections + (isControl(peer) ? controlReserve : 0))
+                // The body is read here only when a reserved worker is all that is left.
+                if (connections.size() >= maxConnections && (connections.size() >= maxConnections + controlReserve || !isControl(peer)))
                     refuse(peer, refusal(503, "The MCP listener is busy"));
                 else {
                     dispatch(connections, peer);
