@@ -26,8 +26,8 @@ L'animation présente le programme C++ et l'interface ; les temps d'attente sont
 - **Voyez votre état C++ en direct.** Dans l’environnement de développement, des inspecteurs montrent les fonctions C++ enregistrées et leurs appels, les navigateurs connectés, les paquets verrouillés, la passerelle et les objets que vous déclarez avec `app.watch`, rafraîchis pendant que l’interface tourne. [Essayer avec le jeu de la vie →](#5-essayer-le-résultat) · [Watches →](WATCHES.md)
 - **Retrouvez les mêmes dépendances sur chaque poste.** La version de l’environnement de développement est épinglée. Son intégrité est vérifiée par SHA-512 et il est mis en cache au premier lancement. Le manifeste et le fichier de verrouillage fixent les dépendances pour toute l’équipe et ses agents. [Environnement de développement →](DEVELOPER_ENVIRONMENT.md)
 - **Ajoutez une interface à un logiciel C++ existant.** Gardez la maîtrise de votre boucle d’événements, de vos threads de travail, de vos appareils et de vos calculs SIMD ou CUDA. Ouvrez une fenêtre native ou utilisez le navigateur du système, et faites tourner plusieurs applications ou fenêtres côte à côte. [Intégration à l’application hôte →](HOST_INTEGRATION.md)
-- **Transférez directement les données numériques.** Les tableaux typés et les ensembles de bits compactés transitent par une passerelle WebSocket binaire, sans conversion en JSON ou en base64. Coroutines, futures et senders relient les appels asynchrones de l’interface aux traitements natifs. [Modèle d’exécution →](ASYNC_EXECUTION.md)
-- **Testez et préparez la distribution.** Le lanceur de tests dans le navigateur et le framework public `webfront::bdd` complètent votre projet CMake. Embarquez l’interface finale pour une utilisation hors ligne. [Intégration →](#intégrer-webfront-dans-votre-projet) · [Tests →](#tester-votre-application)
+- **Transférez directement des données typées.** Tableaux numériques, bitsets compactés, conteneurs standard et structures que vous décrivez transitent par une passerelle WebSocket binaire, sans conversion en JSON ou en base64. C++ peut diffuser des flux de valeurs vers la page, les appels peuvent être annulés ou limités dans le temps, et `wf check` vérifie la page contre vos fonctions C++. [Types du pont →](BRIDGE_TYPES.md) · [Modèle d’exécution →](ASYNC_EXECUTION.md)
+- **Testez et distribuez.** Le lanceur de tests dans le navigateur, les contrôles d’accessibilité et le framework public `webfront::bdd` complètent votre projet CMake. Embarquez l’interface finale, produisez un installateur avec sa nomenclature logicielle et remplacez les exécutables par des mises à jour signées. [Tests →](#tester-votre-application) · [Accessibilité →](ACCESSIBILITY.md) · [Distribution →](DISTRIBUTION.md)
 - **Choisissez vos technologies d’interface.** Utilisez TypeScript, React et des paquets compatibles avec les navigateurs, ou créez des îlots DOM directement en C++. Des composants optionnels permettent de générer des formulaires et des inspecteurs à partir de descripteurs de types C++. [DOM →](DOM.md) · [React →](REACT.md) · [Formulaires →](FORMS.md)
 
 **Site et livre : [webfront.fr](https://webfront.fr/fr/)** · [Le livre WebFront](https://webfront.fr/fr/book/) · [Documentation](./) · [Historique des versions](CHANGELOG.md)
@@ -49,7 +49,7 @@ Conçu pour suivre le C++ standard sur les différentes plateformes, le cœur ut
 
 **Gardez CUDA dans votre application C++, y compris sur NVIDIA Jetson Orin Nano.** WebFront n'impose pas le moteur de calcul : votre boucle hôte ou vos workers exécutent le code CPU ou CUDA, tandis que l'interface modifie les paramètres et affiche les résultats par tableaux typés. Isolez les unités `.cu` des en-têtes C++23 de WebFront lorsque le compilateur CUDA l'exige. Aucun toolkit CUDA n'est nécessaire aux applications qui ne l'utilisent pas.
 
-**L'[exemple Boing Ball fourni](HOST_LOOP_EXAMPLE.md) fonctionne sur CPU ou CUDA.** Une balle à damier rebondit au-dessus d'un sol réfléchissant ; passez au verre teinté pour découvrir réflexion, réfraction et faisceaux de lumière colorée. Chaque pixel est calculé par l'hôte C++, tandis que la page affiche le tableau typé sur un canvas. La même boucle hôte fonctionne avec une fenêtre native ou le navigateur système.
+**L'[exemple Boing Ball fourni](HOST_LOOP_EXAMPLE.md) fonctionne sur CPU ou CUDA.** Une balle à damier rebondit au-dessus d'un sol réfléchissant ; passez au verre teinté pour découvrir réflexion, réfraction et faisceaux de lumière colorée. Chaque pixel est calculé par l'hôte C++, tandis que la page affiche sur un canvas ce qu'elle reçoit : des pixels dans un tableau typé, ou [de la vidéo ou du JPEG](VIDEO.md) quand la machine sait les encoder. La même boucle hôte fonctionne avec une fenêtre native ou le navigateur système.
 
 ![Animation CUDA de la Boing Ball dans une fenêtre native sur Jetson Orin Nano : balle à damier, puis verre illuminé](images/host-loop-boing.gif)
 
@@ -74,14 +74,16 @@ Conservez les calculs lourds dans le code natif et transmettez les données util
 
 Ces mécanismes permettent de maîtriser sérialisation, fréquence des mises à jour et coût de l'interface. Les performances complètes dépendent aussi de la taille des messages, du rendu et du matériel. Mesurez séparément calcul, transport et affichage ; le [guide d'exécution](ASYNC_EXECUTION.md) précise où tourne le travail et comment garder les callbacks réactifs.
 
-Exemple mesuré sur **Orin Nano Super 8 Go à 25 W**, dans une fenêtre WebKitGTK 2.52.6 avec sandbox :
+Exemple mesuré : la Boing Ball sur **Jetson Orin Nano Super 8 Go** (mode d'alimentation `MAXN_SUPER`) affiche dans sa fenêtre native :
 
-| Scène | CPU (6 threads) | CUDA |
-| --- | ---: | ---: |
-| Balle opaque | 12 images/s | 21 images/s |
-| Verre et faisceaux lumineux | Environ 0,6 image/s | 12 images/s |
+| Scène | Fenêtre | CPU (6 threads) | CUDA |
+| --- | --- | ---: | ---: |
+| Balle opaque | par défaut | 18–19 images/s | 17–23 images/s |
+| Balle opaque | tampons GPU | 19 images/s | 30 images/s |
+| Verre et faisceaux lumineux | par défaut | Environ 0,85 image/s | 18 images/s |
+| Verre et faisceaux lumineux | tampons GPU | Environ 0,85 image/s | 18 images/s |
 
-Scène de 960 × 720, quatre rayons par pixel ; fenêtre de 800 × 600 pixels CSS. Construction Release, GCC 13.3, CUDA 13.2.86, L4T R39.2.1. Ces observations sont propres à cette carte, sans garantie universelle de débit. Le [rapport de mesure](HOST_LOOP_EXAMPLE.md#system-browser-and-distribution-follow-up) distingue calcul, copie, transport et affichage, et compare navigateur système et fenêtre native.
+Scène de 960 × 720, quatre rayons par pixel ; fenêtre de 800 × 600 pixels CSS sur un bureau X11 dont l'écran se rafraîchit à 30 Hz, plafond de ces chiffres. Construction Release, GCC 13.3, CUDA 13.2.86, L4T R39.2.2, WebKitGTK 2.52.6 en mode développement (sandbox désactivé). La fenêtre lit chaque image dans la [mémoire que l'hôte partage avec elle](WEBKITGTK.md#shared-images), sans encodage. Les [tampons GPU](WEBKITGTK.md#gpu-buffers) sont une option de la fenêtre, désactivée par défaut (`--hardware-buffers` dans l'exemple). Deux passes pour chaque cas, sept pour la balle opaque CUDA dans la fenêtre par défaut, le chiffre le moins stable. Ces observations sont propres à cette carte, sans garantie universelle de débit. Le [rapport de mesure](HOST_LOOP_EXAMPLE.md#measurements-of-2026-12-08) distingue calcul, transport et dessin, en donne les conditions et compare avec les images transportées par le pont.
 
 ## Par où commencer ?
 
@@ -94,7 +96,7 @@ Scène de 960 × 720, quatre rayons par pixel ; fenêtre de 800 × 600 pixels CS
 
 Une application WebFront est un programme C++ dont l'interface TypeScript/TSX se trouve dans **`ui/`** (`ui/main.ts` ou `ui/main.tsx`). Elle se développe avec **`wf dev`**, dans le terminal ouvert par `app.bootstrap("developer")`. Des pages HTML et JavaScript servies par `documentRoot` restent possibles, mais ne constituent pas ce parcours outillé.
 
-Avec l'environnement épinglé, l'ordre est : `wf create app` (nom du starter, pas du projet), `wf init`, `wf install <paquet>` pour les dépendances navigateur, puis `wf dev ui/main.ts`. Terminez par `wf check`, `wf test` et `wf embed` selon la configuration du projet. `wf create life` fournit le starter React du parcours ci-dessous ; `wf help agents` décrit la marche à suivre.
+Avec l'environnement épinglé, l'ordre est : `wf create app` (nom du starter, pas du projet ; `store` part d'un store d'état C++), `wf init`, `wf install <paquet>` pour les dépendances navigateur, puis `wf dev ui/main.ts`. Terminez par `wf check`, `wf test` et `wf embed` selon la configuration du projet. `wf create life` fournit le starter React du parcours ci-dessous ; `wf help agents` décrit la marche à suivre.
 
 **L'agent exécute les commandes lui-même**, par MCP, sans demander à l'utilisateur de les saisir. Dans une build de développement, l'application active l'automatisation avec `webfront::automation::enableAutomation(app, {.grants = {...}})` ; les autorisations restent choisies par son propriétaire. L'application devient alors le serveur MCP : aucun autre programme n'est construit ni lancé. Elle affiche son URL et le chemin d'une configuration cliente privée (`mcp.json`, avec l'URL et un jeton Bearer, hors du projet) :
 
@@ -236,7 +238,7 @@ wf dev ui/main.tsx
 
 `wf create life` écrit le [starter TSX et CSS](../examples/life/ui) dans `ui/` sans écraser un répertoire existant. `wf init` crée le manifeste `webfront.project.json`. `wf install` résout et vérifie les paquets, puis verrouille leurs versions dans `webfront-packages.lock.json`, sans lancer de scripts d'installation. `wf restore` reconstruit le cache depuis ce verrou ; `wf restore --offline` le vérifie sans réseau.
 
-`wf dev` compile le TSX avec esbuild-wasm, ouvre l'interface et la reconstruit à chaque sauvegarde. Les erreurs apparaissent dans le terminal et l'aperçu, qui conserve sa dernière version valide. Échap ou le bouton Stop du terminal l'arrête ; `wf build` compile une fois.
+`wf dev` compile le TSX avec esbuild-wasm, ouvre l'interface et la reconstruit à chaque sauvegarde. React Fast Refresh et `import.meta.hot` remplacent les modules à chaud, en conservant l'état de la page et sa connexion, et un changement de feuille de style s'applique sans rechargement ; sinon la page est rechargée. Les erreurs apparaissent dans le terminal et l'aperçu, qui conserve sa dernière version valide. Échap ou le bouton Stop du terminal l'arrête ; `wf build` compile une fois. `wf bindings` écrit les déclarations TypeScript de vos fonctions C++ enregistrées, que `wf check` vérifie ensuite.
 
 Éditez `life-project/ui/main.tsx` et `style.css` avec votre éditeur habituel. React dessine la grille ; chaque génération attend C++ :
 
@@ -467,13 +469,14 @@ L'installation de CMake elle-même ne demande pas de droits root. Répétez l'ex
 ## Contrats et limites
 
 - Le serveur HTTP/WebSocket appartient à WebFront et tourne en arrière-plan. Les callbacks s'exécutent séquentiellement sur son thread : évitez de le bloquer. Les appels navigateur peuvent partir des threads hôtes pendant la vie de l'application. Les coroutines applicatives appartiennent à `app.spawn` ou `ui.spawn` ; voir [exécution et annulation](ASYNC_EXECUTION.md).
-- Les appels JavaScript vers C++ renvoient toujours des Promises. En C++, `ui.jsFunction(name)(...)` est sans retour ; `ui.jsFunction<R>(name)(...)` renvoie un `std::future<R>`. Fonction absente, exception, réponse mal formée et déconnexion font échouer l'appel typé. Les futures et Promises n'exposent pas d'annulation ; les senders typés proposent une annulation locale.
-- Le pont transporte scalaires, chaînes, tuples, tableaux numériques typés, bitsets et les conteneurs de la bibliothèque standard, imbriqués : séquences, ensembles, tables, `std::optional`, `std::variant` et `std::expected` ([types du pont](BRIDGE_TYPES.md)). Il ne transporte pas d'objets arbitraires. Chaînes et messages sont bornés par la politique de taille (64 Mio par défaut) ; à partir de 65 536 octets, les chaînes utilisent l'encodage long.
+- Les appels JavaScript vers C++ renvoient toujours des Promises. En C++, `ui.jsFunction(name)(...)` est sans retour ; `ui.jsFunction<R>(name)(...)` renvoie un `std::future<R>`. Fonction absente, exception, réponse mal formée et déconnexion font échouer l'appel typé. Un appel peut être annulé ou limité dans le temps (`cppFunction(name, {signal, timeout})`, `timeout(d)` en C++) ; les futures n'exposent pas d'annulation.
+- Une connexion perdue n'est rouverte que si la page règle `webFront.reconnect` ; rien n'est rejoué et C++ voit un nouvel `UI`.
+- Le pont transporte scalaires, chaînes, tuples, tableaux numériques typés, bitsets, les conteneurs de la bibliothèque standard, imbriqués (séquences, ensembles, tables, `std::optional`, `std::variant` et `std::expected`), et les structures décrites avec `webfront::bridge::Struct<T>` ([types du pont](BRIDGE_TYPES.md)). Les objets non décrits ne le traversent pas. Chaînes et messages sont bornés par la politique de taille (64 Mio par défaut) ; à partir de 65 536 octets, les chaînes utilisent l'encodage long.
 - L'environnement de développement et l'accès aux fichiers du projet sont destinés au code local de confiance, sans sandbox. Seuls les paquets compatibles navigateur sont pris en charge ; ni scripts d'installation ni extensions natives ne sont exécutés. `wf check` vérifie les types séparément de la compilation.
 - Le [pseudo-terminal natif](PTY.md) relie un programme choisi par l’application à xterm.js sous Linux, macOS et Windows, après activation explicite.
 - L'adaptateur optionnel [`@webfront/react`](REACT.md) apporte stores C++ avec regroupement des mises à jour et îlots React. `WebFrontLifeReact` montre un panneau C++ dans React ; son archive est préparée localement pour publication au registre.
-- Linux embarqué dispose d'une CI ARM64 et de preuves sur Orin Nano. Les autres cartes, cibles sans OS et microcontrôleurs ne sont pas qualifiés globalement. Le transport local ne fournit ni TLS ni authentification client ; un accès distant demande une conception de sécurité propre à l'application.
-- Packaging, accessibilité et déploiement des moteurs natifs restent propres au produit. L'[état du projet](PROJECT_STATUS.md) fait référence pour les validations et limites ; l'[historique](CHANGELOG.md) décrit les migrations et ruptures de compatibilité.
+- Linux embarqué dispose d'une CI ARM64 et de preuves sur Orin Nano. Les autres cartes, cibles sans OS et microcontrôleurs ne sont pas qualifiés globalement. Pour HTTPS et WSS, voir [l'écoute TLS optionnelle et la recette de déploiement distant](TLS.md). L'authentification des clients reste à la charge de l'application.
+- Installateurs, accessibilité et déploiement des moteurs natifs restent propres au produit. L'[état du projet](PROJECT_STATUS.md) fait référence pour les validations et limites ; l'[historique](CHANGELOG.md) décrit les migrations et ruptures de compatibilité.
 
 ## Licence
 

@@ -4,7 +4,7 @@
 UI library. The package is optional, installed by `wf` from an npm-compatible registry, has no dependency and is not an
 embedded core resource. Its adapters and support policy are in its [README](../js/store/README.md).
 
-`wf create store` (a developer environment built from these sources; not yet in a published one) writes an interface
+`wf create store` (environment 1.3.2 and later) writes an interface
 without a UI library, with the C++ side in the comment at the top of `ui/main.ts`. Until the package is published to a
 registry, the starter carries a copy of its files instead of depending on it:
 

@@ -817,7 +817,7 @@ thrown later, while React renders, is React's: correct the source and the next u
 A project with neither `react-dom` nor `import.meta.hot` is previewed as `wf build` bundles it and reloads on every
 change other than the stylesheet. So is a project that the module registry cannot link (an import the build leaves
 external, a top-level `await`): the terminal says `No hot update: <reason>`. An `import()` of one of its own modules or
-of a package by a literal name is linked like a static import (environment 1.3.3): the module it loads is replaced like
+of a package by a literal name is linked like a static import (environment 1.4.0): the module it loads is replaced like
 the others, and its importers are run again up to one that accepts. An `import()` of a computed specifier (a URL known
 at run time) is left to the browser, as in the bundle.
 
@@ -980,6 +980,7 @@ above). Rows before 0.9 were reconstructed from the header of each tag; 0.4.0 pr
 | Library | Environment | Minimum api |
 | --- | --- | --- |
 | unreleased | 1.4.0 | 1 |
+| 1.4.0 | 1.4.0 | 1 |
 | 1.3.0 | 1.3.0 | 1 |
 | 1.2.0 | 1.2.0 | 1 |
 | 1.1.1 | 1.0.1 | 1 |
