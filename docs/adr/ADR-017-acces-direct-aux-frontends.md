@@ -303,8 +303,9 @@ ce temps n'a pas été isolée.
   l'ADR-008, cette restriction n'est pas un bac à sable.
 - **Coût.** Une copie reste faite dans le processus web : un `ArrayBuffer` sur la projection le termine (WebKitGTK 2.52).
   L'extension est un module natif à construire (`webfront_add_shared_images()`) et à distribuer avec l'application.
-- **Non vérifié.** Le fonctionnement dans le bac à sable : la machine de développement le refuse et le test
-  `WebKitGTKSharedImages-sandboxed` s'ignore là où c'est le cas.
+- **Bac à sable.** Le job CI `webkitgtk-sandbox` exécute `WebKitGTKSharedImages-sandboxed` sur Ubuntu 26.04, les espaces
+  de noms utilisateur autorisés : le processus web confiné reçoit la mémoire et lit une image. Le test s'ignore là où le
+  système refuse le bac à sable, comme sur la machine de développement.
 
 ### Une interface de transport sous `WebLink` et dans `WebFront.js`
 

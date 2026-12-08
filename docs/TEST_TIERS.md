@@ -148,6 +148,9 @@ dispatch with `repeat_desktop_tests`:
 - the `webkitgtk-arm64` job (#524): the same suite through the WebKitGTK 6.0 frontend of Ubuntu 24.04 (GCC 13, Xvfb) on `ubuntu-24.04-arm`, weekly and on demand with `webkitgtk_arm64=true`, not on pull requests;
 - the address/undefined and thread sanitizers, the five fuzzers, and the GCC and Clang CEF browser integration.
 
+Every pull request also runs the `webkitgtk-sandbox` job (#827): the `WebKitGTKSharedImages-*` cases on an Ubuntu 26.04
+host, where WebKit's sandbox can start; it fails if the sandboxed case does not pass.
+
 Manual dispatch with `gcc13_arm64=true` adds the GCC 13 ARM64 job and its sanitizer pass
 to the extended checks without enabling the repeated desktop matrix. For example:
 
