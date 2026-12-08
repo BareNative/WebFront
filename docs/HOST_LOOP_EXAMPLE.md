@@ -386,7 +386,8 @@ shared memory above are the prototype's; the [integrated path](#measurements-of-
 The native window with the shared memory of the example, against the same window with `--no-shared-memory`. Same board,
 software, scene and window as on [2026-12-07](#measurements-of-2026-12-07), `MAXN_SUPER`, 30 Hz screen, development mode
 (sandbox disabled). Each configuration warms up for 15 s and is observed for 20 s: medians of the `--stats` lines, two
-passes of each, seven for the opaque CUDA ball in the window without `--hardware-buffers`.
+passes of each, seven for the opaque CUDA ball in the window without `--hardware-buffers`. A CPU image of the glass ball
+takes more than a second and gives a line of its own: its rate is the 17 lines of the 20 s.
 
 ```sh
 build/examples/WebFrontHostLoop --engine cuda --glass --stats                                  # shared memory

@@ -144,6 +144,14 @@ constexpr std::string_view probe = R"js(
         await wait();
     }
     const colour = (x, y) => { const [r, g, b] = canvas.getContext("2d").getImageData(x, y, 1, 1).data; return (r << 16) | (g << 8) | b; };
+    // Shared memory: the canvas must follow the ball, not keep showing what it first read there.
+    if (stats.textContent.includes("shared memory")) {
+        const shot = () => canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data.join();
+        const number = () => Number(/image (\d+)/.exec(stats.textContent)[1]);
+        const first = shot(), from = number();
+        while (number() < from + 10) await wait();
+        if (shot() !== first) warnings.push("the canvas moved");
+    }
     await webFront.cppFunction("probe.done")([stats.textContent, ...warnings].join(String.fromCharCode(10)), colour(4, 4), colour(160, 4), quality.value);
 })().catch(error => webFront.cppFunction("probe.done")(`probe failed: ${error.message}`, 0, 0, ""));
 )js";
@@ -270,7 +278,8 @@ int main(int argc, char** argv) {
             passed = passed && jpegsAsked == 1 && !jpeg && shown.find("sent as pixels") != std::string::npos
                      && shown.find("JPEG decoding failed") != std::string::npos;
         else if (mode == "shared")
-            passed = passed && shown.find("sent through shared memory") != std::string::npos && blue(corner) && blue(sky);
+            passed = passed && shown.find("sent through shared memory") != std::string::npos && shown.find("the canvas moved") != std::string::npos
+                     && blue(corner) && blue(sky);
         else if (video && mode == "replay")
             passed = passed && red(corner) && blue(sky);
         else
