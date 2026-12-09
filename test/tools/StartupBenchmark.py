@@ -205,7 +205,9 @@ def aggregate(runs):
                      for key in empty} for name in processes}
     memory["total"] = {key: statistics.median([run["memory"]["total"][key] for run in runs]) for key in empty}
     unreadable = sorted({name for run in runs for name in run["memory"]["unreadable"]})
-    return {"runs": len(runs), "milestones": milestones, "memoryKiB": memory, "unreadable": unreadable}
+    samples = [{"total": run["memory"]["total"], "processes": run["memory"]["processes"]} for run in runs]
+    return {"runs": len(runs), "milestones": milestones, "memoryKiB": memory, "memorySamplesKiB": samples,
+            "unreadable": unreadable}
 
 
 def table(temperature, series):

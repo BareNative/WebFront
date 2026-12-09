@@ -47,6 +47,7 @@ class Series(unittest.TestCase):
         series = bench.aggregate(runs)
         self.assertEqual(series["milestones"]["window shown"]["median"], 200)
         self.assertEqual(series["memoryKiB"]["app"], usage)
+        self.assertEqual([sample["processes"]["app"] for sample in series["memorySamplesKiB"]], [usage] * 3)
         self.assertIn("window shown", bench.table("warm", series))
 
     def test_defaults_await_the_window_and_the_first_content(self):
