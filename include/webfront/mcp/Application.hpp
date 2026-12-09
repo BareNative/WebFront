@@ -435,8 +435,11 @@ public:
     void failed() {
         log::warn("The listener of the application's MCP failed: it serves no more");
     }
-    void closing() {
-        host->close();
+    void closing() noexcept {
+        try {
+            host->close();
+        } catch (...) {  // told from a destructor: each wait still ends at its deadline
+        }
     }
 
 private:
