@@ -257,6 +257,27 @@ const Scenario mcpPendingRequest{"A pending MCP request is ended by its cancella
                                      });
                                  }};
 
+const Scenario mcpEvictedSession{"The eviction of the least recently used MCP session ends its pending request", [] {
+                                     using namespace mcptransporttests;
+                                     webfront::test::TemporaryDirectory root;
+                                     transport::PrivateDirectory        directory{root.path() / "private"};
+                                     const auto                         secret = transport::nonce();
+                                     auto                               served = std::make_shared<Waiting>();
+                                     transport::Server<Waiting>         server(served, directory.path, "waiting", secret);
+                                     const auto                         port   = server.port();
+                                     const auto                         oldest = "Mcp-Session-Id: " + openSession(port, secret) + "\r\n";
+                                     then("a request waiting in the evicted session is answered as terminated, the others go on", [&] {
+                                         auto pending = std::async(std::launch::async, [&] {
+                                             return roundTrip(port, post(port, secret, request(2), oldest)).body;
+                                         });
+                                         require(served->gate(0).waiting(1));
+                                         for (std::size_t index = 0; index < transport::maxSessions; ++index)
+                                             static_cast<void>(openSession(port, secret));
+                                         require(pending.get().find("terminated") != std::string::npos);
+                                         check(served->gate(1).current() == 0);  // a younger session was not touched
+                                     });
+                                 }};
+
 const Scenario mcpRequestDeadline{
     "A deferred MCP answer is awaited no longer than the deadline of the listener",
     [] {

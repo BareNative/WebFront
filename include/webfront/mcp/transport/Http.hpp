@@ -513,15 +513,20 @@ public:
           file(directory / configurationFile) {
         nonblocking(listener.value);
         writeEndpoint(file, clientConfiguration(address, token, name, authenticate));
-        worker = std::jthread([this](std::stop_token stop) {
-            try {
-                serve(stop);
-            } catch (const std::exception&) {
-                listener.reset();
-                withdraw();
-                facade->failed();
-            }
-        });
+        try {
+            worker = std::jthread([this](std::stop_token stop) {
+                try {
+                    serve(stop);
+                } catch (...) {  // whatever the facade throws: an exception leaving a thread would end the program
+                    listener.reset();
+                    withdraw();
+                    facade->failed();
+                }
+            });
+        } catch (...) {
+            withdraw();  // no listener serves it: the configuration, with its token, must not stay
+            throw;
+        }
     }
     Server(const Server&)            = delete;
     Server& operator=(const Server&) = delete;
@@ -808,6 +813,11 @@ private:
                 connection.finished.store(true);
             });
             transfer.value    = invalid;
+        } catch (const std::system_error&) {
+            // No thread for this request: it is answered, and the listener goes on serving the others.
+            connection.finished.store(true);
+            (void)SocketWrite{}(transfer.value, refusal(503, "The MCP listener is busy").serialize());
+            endWrites(transfer.value);
         } catch (...) {
             connection.finished.store(true);
             throw;
