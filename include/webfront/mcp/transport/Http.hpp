@@ -281,7 +281,7 @@ concept FacadeType = requires(Facade facade, const std::string& session, typenam
     { facade.converse(session) } -> std::same_as<std::unique_ptr<typename Facade::Conversation>>;
     { facade.closed() } -> std::convertible_to<bool>;
     facade.failed();
-    facade.closing();
+    { facade.closing() } noexcept;  // told from a destructor too
     conversation.terminate();
     { conversation.receive(message) } -> std::convertible_to<Reply>;
     { conversation.isInitialized() } -> std::convertible_to<bool>;
@@ -290,6 +290,12 @@ concept FacadeType = requires(Facade facade, const std::string& session, typenam
 
 /// How long the answer of a request is awaited by default (ADR-025, point 7).
 inline constexpr std::chrono::seconds answerDeadline{30};
+
+/// Until when an answer is written to its client. Waiting for it and writing it share one delay, counted from the moment
+/// a worker took the request; an answer that used it all still has a short time to leave.
+inline std::chrono::steady_clock::time_point writeDeadline(std::chrono::steady_clock::time_point taken, std::chrono::steady_clock::time_point answered) {
+    return std::max<std::chrono::steady_clock::time_point>(taken + answerDeadline, answered + std::chrono::seconds{2});
+}
 
 /// The MCP sessions of a listener and the handling of a screened request. Thread-safe: the workers share it.
 template <FacadeType Facade>
@@ -808,15 +814,16 @@ private:
         }
     }
     void respond(Handle handle, const http::Request& request, const std::string& body) {
-        Socket peer{handle};
-        Answer answer;
+        Socket     peer{handle};
+        const auto taken = std::chrono::steady_clock::now();
+        Answer     answer;
         try {
             answer = endpoint.handle(request, body);
         } catch (const std::exception&) {
             answer = refusal(500, "The MCP request failed");
         }
         try {
-            send(peer.value, answer.serialize(), std::chrono::steady_clock::now() + std::chrono::seconds{30});
+            send(peer.value, answer.serialize(), writeDeadline(taken, std::chrono::steady_clock::now()));
             endWrites(peer.value);
             // Let the client read the answer before the descriptor closes, without holding a worker for long.
             char       ignored[512];

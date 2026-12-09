@@ -55,7 +55,7 @@ struct Facade {
         return done.load();
     }
     void failed() { }
-    void closing() { }
+    void closing() noexcept { }
 };
 
 std::string token(const std::filesystem::path& directory, std::string_view name) {
@@ -143,16 +143,25 @@ struct Waiting {
             return true;
         }
     };
-    std::shared_ptr<Gate>         gate = std::make_shared<Gate>();
-    std::unique_ptr<Conversation> converse(const std::string&) {
-        return std::make_unique<Conversation>(Conversation{.gate = gate});
+    std::mutex                         mutex;
+    std::vector<std::shared_ptr<Gate>> gates;  ///< One for each session, in the order they were opened.
+    std::unique_ptr<Conversation>      converse(const std::string&) {
+        const std::scoped_lock lock{mutex};
+        gates.push_back(std::make_shared<Gate>());
+        return std::make_unique<Conversation>(Conversation{.gate = gates.back()});
+    }
+    Gate& gate(std::size_t session = 0) {
+        const std::scoped_lock lock{mutex};
+        return *gates.at(session);
     }
     bool closed() const {
         return false;
     }
     void failed() { }
-    void closing() {
-        gate->release("closing");
+    void closing() noexcept {
+        const std::scoped_lock lock{mutex};
+        for (const auto& gate : gates)
+            gate->release("closing");
     }
 };
 
@@ -184,7 +193,7 @@ const Scenario mcpPendingRequest{"A pending MCP request is ended by its cancella
                                      };
                                      then("a notification of the session is handled while the request waits", [&] {
                                          auto pending = call(2);
-                                         require(served->gate->waiting(1));
+                                         require(served->gate().waiting(1));
                                          require(notify(2) == 202);
                                          require(pending.get().find("\"ended\":\"cancelled\"") != std::string::npos);
                                      });
@@ -193,12 +202,12 @@ const Scenario mcpPendingRequest{"A pending MCP request is ended by its cancella
                                          // One after the other: 32 connections at once would overflow the backlog of the listener.
                                          for (unsigned index = 0; index < 32; ++index) {
                                              pending.push_back(call(100 + index));
-                                             require(served->gate->waiting(index + 1));
+                                             require(served->gate().waiting(index + 1));
                                          }
                                          require(roundTrip(port, post(port, secret, request(200), session)).status == 503);
                                          require(notify(105) == 202);
                                          require(pending[5].get().find("cancelled") != std::string::npos);
-                                         require(served->gate->waiting(31));
+                                         require(served->gate().waiting(31));
                                          for (unsigned index = 0; index < 32; ++index)
                                              if (index != 5) {
                                                  require(notify(100 + index) == 202);
@@ -207,15 +216,40 @@ const Scenario mcpPendingRequest{"A pending MCP request is ended by its cancella
                                      });
                                      then("deleting the session ends its pending request", [&] {
                                          auto pending = call(3);
-                                         require(served->gate->waiting(1));
+                                         require(served->gate().waiting(1));
                                          const auto deletion = "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) + "\r\nAuthorization: Bearer "
                                                                + secret + "\r\n" + session + "\r\n";
                                          require(roundTrip(port, deletion).status == 204);
                                          require(pending.get().find("terminated") != std::string::npos);
                                      });
+                                     then("a cancellation or a deletion ends the request of its own session only", [&] {
+                                         const auto other = "Mcp-Session-Id: " + openSession(port, secret) + "\r\n";
+                                         const auto first = "Mcp-Session-Id: " + openSession(port, secret) + "\r\n";
+                                         const auto ask   = [&](const std::string& from) {
+                                             return std::async(std::launch::async, [&, from] {
+                                                 return roundTrip(port, post(port, secret, request(7), from)).body;
+                                             });
+                                         };
+                                         auto kept = ask(other);
+                                         require(served->gate(1).waiting(1));
+                                         auto cancelled = ask(first);
+                                         require(served->gate(2).waiting(1));
+                                         require(roundTrip(port, post(port, secret, cancellation(7), first)).status == 202);
+                                         require(cancelled.get().find("cancelled") != std::string::npos);
+                                         require(served->gate(1).waiting(1));
+                                         auto deleted = ask(first);
+                                         require(served->gate(2).waiting(1));
+                                         const auto deletion = "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) + "\r\nAuthorization: Bearer "
+                                                               + secret + "\r\n" + first + "\r\n";
+                                         require(roundTrip(port, deletion).status == 204);
+                                         require(deleted.get().find("terminated") != std::string::npos);
+                                         require(served->gate(1).waiting(1));
+                                         require(roundTrip(port, post(port, secret, cancellation(7), other)).status == 202);
+                                         require(kept.get().find("cancelled") != std::string::npos);
+                                     });
                                      then("stopping the listener ends its pending request instead of waiting for it", [&] {
                                          auto pending = call(4);
-                                         require(served->gate->waiting(1));
+                                         require(served->gate().waiting(1));
                                          const auto started = std::chrono::steady_clock::now();
                                          server->stop();
                                          require(std::chrono::steady_clock::now() - started < std::chrono::seconds{8});
@@ -238,6 +272,18 @@ const Scenario mcpRequestDeadline{
             require(reply.body.find("deadline") != std::string::npos);
         });
     }};
+
+const Scenario mcpAnswerDelay{"An MCP answer is awaited and written within one delay", [] {
+                                  using namespace mcptransporttests;
+                                  using namespace std::chrono_literals;
+                                  const std::chrono::steady_clock::time_point taken{};
+                                  then("what the wait used is not given again to the writing", [&] {
+                                      require(transport::writeDeadline(taken, taken + 10s) == taken + 30s);
+                                  });
+                                  then("an answer that used the whole delay still has the time to leave", [&] {
+                                      require(transport::writeDeadline(taken, taken + 30s) == taken + 32s);
+                                  });
+                              }};
 
 const Scenario mcpServerTokens{"An MCP listener refuses a token its clients could not send back", [] {
                                    using namespace mcptransporttests;

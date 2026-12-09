@@ -38,7 +38,7 @@ struct Facade {
         return false;
     }
     void failed() { }
-    void closing() { }
+    void closing() noexcept { }
 };
 }  // namespace
 
