@@ -644,6 +644,10 @@ add_executable(mcp_measure_recipe McpMeasureRecipe.cpp)
 target_link_libraries(mcp_measure_recipe PRIVATE WebFront_test_hardening WebFront_options WebFront)
 webfront_mcp_view(mcp_measure_recipe NAME measure ENTRY ../../examples/mcp-measure/ui/index.html)
 add_test(NAME McpMeasureRecipe COMMAND mcp_measure_recipe)
+add_executable(mcp_measure_example ../../examples/mcp-measure/Measure.cpp)
+target_link_libraries(mcp_measure_example PRIVATE WebFront_test_hardening WebFront_options WebFront)
+webfront_embed_directory(mcp_measure_example ../../examples/mcp-measure/ui CLASS MeasureUI NAMESPACE measure_example)
+webfront_mcp_view(mcp_measure_example NAME measure ENTRY ../../examples/mcp-measure/ui/index.html)
 set_tests_properties(McpMeasureRecipe PROPERTIES TIMEOUT 120)
 
 # A declaration shared with MCP takes only business arguments (ADR-030, section 2).

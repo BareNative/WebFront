@@ -154,7 +154,8 @@ keep `sendMessage` for what the person did.
 
 ## Example
 
-`examples/mcp-measure/` (target `WebFrontMeasure`) measures a pin of a simulated bench from its window, from an MCP
+`examples/mcp-measure/`, built on its own (`cmake -S examples/mcp-measure -B build-measure`, then
+`cmake --build build-measure`), measures a pin of a simulated bench from its window, from an MCP
 client and from the view of an MCP Apps host, one page serving the window and the view. It prints the path of its client
 configuration: give that to your client (it holds the token). The `McpMeasureRecipe` test runs the exchange as a terminal
 client and as a client with MCP Apps. The hosts it has been tried with are listed in [PROJECT_STATUS](PROJECT_STATUS.md).

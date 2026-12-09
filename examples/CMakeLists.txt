@@ -47,13 +47,6 @@ webfront_setup_frontends_for_target(WebFrontImageStream)
 include(ImageStreamJpeg)
 webfront_link_image_stream_jpeg(WebFrontImageStream WEBFRONT_EXAMPLE_JPEG)
 
-# One measure in the window, for an MCP client and in its MCP Apps view (docs/APPLICATION_MCP.md).
-add_executable(WebFrontMeasure mcp-measure/Measure.cpp)
-target_link_libraries(WebFrontMeasure PRIVATE WebFront WebFront_warnings WebFront_options)
-webfront_embed_directory(WebFrontMeasure mcp-measure/ui CLASS MeasureUI NAMESPACE measure_example)
-webfront_mcp_view(WebFrontMeasure NAME measure ENTRY mcp-measure/ui/index.html)
-webfront_setup_frontends_for_target(WebFrontMeasure)
-
 # The simulation can be explored before adding a UI or enabling a native engine.
 add_executable(WebFrontLifeConsole life/LifeConsole.cpp)
 target_link_libraries(WebFrontLifeConsole PRIVATE WebFront_warnings WebFront_options)
