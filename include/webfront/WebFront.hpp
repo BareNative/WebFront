@@ -283,7 +283,12 @@ inline int ensureFrontendInitialized() {
     static std::once_flag initialized;
     std::call_once(initialized, [] {
         frontend::detail::traceStartup("frontend initialization");
-        Frontend::initialize();
+        // Through a pointer the optimizer does not follow: the initialize() of a frontend that is not compiled always throws,
+        // and MSVC would report the trace below as unreachable (C4702).
+        void (*volatile initialize)() = [] {
+            Frontend::initialize();
+        };
+        initialize();
         frontend::detail::traceStartup("frontend initialized");
     });
     return 0;
