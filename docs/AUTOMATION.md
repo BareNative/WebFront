@@ -132,6 +132,11 @@ operation of `webfront.start`, not one MCP tool per callback, so the tool list s
 
 ## The MCP listener
 
+The listener is the transport that WebFront's MCP servers share, `<webfront/mcp/transport/Http.hpp>`
+([ADR-030](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md), section 4); `automation/McpHttp.hpp` serves the developer tools
+over it. The shared component compiles in a distribution build; the automation's entry points still refuse to. Each server
+of a process has its own port, token, MCP sessions, catalogue and private directory, and accepts nothing of another's.
+
 - **Address.** The listener binds `127.0.0.1` only, on a port the OS chooses, distinct from the page's port and never
   served with TLS, whatever the application's own address and TLS listener. `mcpPort` chooses a port; a chosen port is never
   replaced: when it is taken the activation throws a `std::system_error` that names the address, the port and the cause.
@@ -159,8 +164,9 @@ operation of `webfront.start`, not one MCP tool per callback, so the tool list s
   2025-11-25 (400 otherwise). The body is bounded by `Content-Length` to 60,000 bytes (413), chunked bodies get 501, an
   unannounced length 411, and `Expect: 100-continue` is answered once the headers are accepted, never before a refusal.
 - **Admission.** At most 64 unauthenticated peers, oldest evicted, each with two seconds
-  to send its headers and body; 32 workers for authenticated requests, which silent peers never hold; 30 seconds to send an
-  answer. Each connection carries one request (`Connection: close`).
+  to send its headers and body; 32 workers for authenticated requests, which silent peers never hold, and 8 more that only
+  notifications, client responses and `DELETE` may take; 30 seconds, counted from the moment a worker takes the request, to produce a deferred answer and send it (an
+answer that used them all still has two seconds to leave). Each connection carries one request (`Connection: close`).
 
 
 Listening, accepted and client sockets are non-inheritable; POSIX closes them on exec. The application must be running
@@ -376,7 +382,9 @@ lengths; MCP sessions, revisions, batches, notifications and eviction; real sock
 `Expect: 100-continue`, silent peers, a taken port, revocation and a client answered while the listener closes; two activations side by side and the cleanup of a vanished
 instance. The other unit tests cover native grants, cross-session rejection, path/option refusal, cancellation races,
 deadline revocation, the MCP lifecycle and identifiers, and hostile JSON. `AutomationAbsentFromDistribution` checks that
-`Enable.hpp` does not compile with `WEBFRONT_DISTRIBUTION`. Browser Jasmine specs cover shared dispatch arbitration and the
+`Enable.hpp` does not compile with `WEBFRONT_DISTRIBUTION`, while `McpInDistribution` checks
+that the shared transport does. `McpTransportTests.cpp` runs two facades in one process and replays the HTTP refusals
+against each. Browser Jasmine specs cover shared dispatch arbitration and the
 runner.
 
 The window regressions drive `automation_host`, a test application that calls `enableAutomation`, through its URL with
