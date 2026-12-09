@@ -86,6 +86,8 @@ void declare(App& app, Bench& bench) {
             return bench.measure(probe);
         },
         webfront::callers::anyone,  // a simulation: nothing here is private or written
+        // `readOnly`: it changes nothing outside the example. The bench's own history grows with each measure, as a real
+        // instrument's would, which is why a host should not retry or prefetch a measure.
         webfront::mcp::expose{.model       = true,
                               .app         = true,
                               .readOnly    = true,

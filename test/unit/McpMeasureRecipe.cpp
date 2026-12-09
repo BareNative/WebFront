@@ -72,6 +72,7 @@ int main() {
     expect(has(answer, "\"resourceUri\":\"ui://measure/measure\""), "the view of measure", answer);
     answer = viewer("resources/read", R"({"uri":"ui://measure/measure"})");
     expect(has(answer, "data-webfront-view") && has(answer, "webfront-tools") && has(answer, "webFront.cppFunction(\\\"measure\\\")")
+               && has(answer, "\\\"history\\\":")  // the table of the tools a view may call lists the tool of the view alone
                && !has(answer, "src=\\\"measure.js\\\""),
            "the document of the view",
            answer.substr(0, 300));
