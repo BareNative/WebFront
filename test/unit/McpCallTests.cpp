@@ -294,6 +294,28 @@ const Scenario mcpStoppedTool{"A tool that stops itself is reported as cancelled
                                   });
                               }};
 
+const Scenario mcpReportFirst{"The observer is told of a call before its client is answered", [] {
+                                  using namespace mcpcalltests;
+                                  Running           running;
+                                  std::atomic<bool> reported{false};
+                                  running.app.mcpTool(
+                                      "quick",
+                                      [] {
+                                          return 1;
+                                      },
+                                      mcp::expose{.model = true, .description = "Quick"});
+                                  const auto service = mcp::serve(running.app, {.name = "bench", .onCall = [&](const mcp::CallReport&) {
+                                                                                    std::this_thread::sleep_for(150ms);  // a slow audit log
+                                                                                    reported = true;
+                                                                                }});
+                                  running.start();
+                                  const Client client{*service};
+                                  then("the answer leaves once the report is written", [&] {
+                                      check(contains(client.call("quick"), "\"isError\":false"));
+                                      check(reported.load());
+                                  });
+                              }};
+
 const Scenario mcpLateAttach{"A call ended before its task is attached hands the task back, to be stopped where no lock is held", [] {
                                  using namespace mcpcalltests;
                                  webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};

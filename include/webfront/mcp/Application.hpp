@@ -296,32 +296,35 @@ struct Ticket {
 
 // The tool lives in `host->tools`, which the task keeps alive.
 inline Task performCall(Ticket ticket, std::shared_ptr<Host> host, const Tool* tool, std::string arguments, Call context) {
-    Reporting reporting{host, ticket.call, context, arguments};
-    if (!ticket.call->abandonedAs().empty())
-        co_return;  // ended while it waited its turn: it never starts
     std::string result;
-    if (!host->admits(*tool))
-        result = reporting.result([]() -> values::Result {
-            throw webfront::detail::makeBridgeError(bridge_code::denied, "The application does not allow writes now");
-        });
-    else if (!tool->deferred)
-        result = reporting.result([&] {
-            return tool->invoke(arguments, context);
-        });
-    else {
-        std::optional<values::Result> value;
-        std::exception_ptr            failure;
-        co_await tool->deferred->start(std::move(arguments), context, [&](values::Result* produced, std::exception_ptr error) {
-            if (produced)
-                value = std::move(*produced);
-            else
-                failure = std::move(error);
-        });
-        result = reporting.result([&] {
-            if (failure)
-                std::rethrow_exception(failure);
-            return std::move(*value);
-        });
+    {
+        // The observer is told before the client is answered: what a client saw succeed has been reported.
+        Reporting reporting{host, ticket.call, context, arguments};
+        if (!ticket.call->abandonedAs().empty())
+            co_return;  // ended while it waited its turn: it never starts
+        if (!host->admits(*tool))
+            result = reporting.result([]() -> values::Result {
+                throw webfront::detail::makeBridgeError(bridge_code::denied, "The application does not allow writes now");
+            });
+        else if (!tool->deferred)
+            result = reporting.result([&] {
+                return tool->invoke(arguments, context);
+            });
+        else {
+            std::optional<values::Result> value;
+            std::exception_ptr            failure;
+            co_await tool->deferred->start(std::move(arguments), context, [&](values::Result* produced, std::exception_ptr error) {
+                if (produced)
+                    value = std::move(*produced);
+                else
+                    failure = std::move(error);
+            });
+            result = reporting.result([&] {
+                if (failure)
+                    std::rethrow_exception(failure);
+                return std::move(*value);
+            });
+        }
     }
     ticket.call->complete(std::move(result));
 }
