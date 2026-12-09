@@ -183,49 +183,53 @@ const Scenario mcpValueSchemas{
         });
     }};
 
-const Scenario mcpValueDecoding{"MCP arguments are validated whole before they are used", [] {
-                                    using namespace mcpvaluestests;
-                                    then("a valid object builds the structure, an absent or null optional staying empty", [] {
-                                        const auto probe = values::decode<Probe>(valid);
-                                        require(probe.pin == 4 && probe.label == "PB4" && !probe.average && !probe.samples && !probe.note);
-                                        require(probe.ranges.size() == 1 && probe.ranges.front().high == 3.3);
-                                        const auto full = values::decode<Probe>(
-                                            R"({"pin":4.0,"label":"é","average":true,"samples":3e1,"ranges":[],"note":null})");
-                                        require(full.pin == 4 && full.samples == 30 && full.ranges.empty() && !full.note && full.label == "é");
-                                    });
-                                    then("every break of the contract is refused with the place it happens", [] {
-                                        const auto with = [](std::string_view from, std::string_view to) {
-                                            std::string text{valid};
-                                            text.replace(text.find(from), from.size(), to);
-                                            return refusal(text);
-                                        };
-                                        require(with(R"("pin":4)", R"("pin":31)") == "pin: expected an integer from 0 to 30");
-                                        require(with(R"("pin":4)", R"("pin":-1)") == "pin: expected an integer from 0 to 30");
-                                        require(with(R"("pin":4)", R"("pin":4.5)") == "pin: expected an integer from 0 to 30");
-                                        require(with(R"("pin":4)", R"("pin":"4")") == "pin: expected an integer from 0 to 30");
-                                        require(with(R"("pin":4)", R"("pin":99999999999999999999)") == "pin: expected an integer from 0 to 30");
-                                        require(with(R"("average":false)", R"("average":"false")") == "average: expected true or false");
-                                        require(with(R"("average":false)", R"("average":0)") == "average: expected true or false");
-                                        require(with(R"("label":"PB4")", R"("label":null)") == "label: expected a string");
-                                        require(with(R"("label":"PB4",)", "") == "label: required");
-                                        require(with(R"("high":3.3)", R"("high":1e999)") == "ranges[0].high: expected a finite number");
-                                        require(with(R"("high":3.3)", R"("high":true)") == "ranges[0].high: expected a number");
-                                        require(with(R"("high":3.3)", R"("high":3.3,"mid":1)") == "ranges[0].mid: unknown property");
-                                        require(with(R"("pin":4)", R"("pin":4,"pin":5)") == "pin: given twice");
-                                        require(with(R"("pin":4)", R"("pin":4,"extra":1)") == "extra: unknown property");
-                                        require(with(R"("ranges":[{"low":0,"high":3.3}])", R"("ranges":{})") == "ranges: expected an array");
-                                        require(!refusal("[]").empty());
-                                        require(!refusal("{\"pin\":" + std::string(40, '[') + std::string(40, ']') + "}").empty());
-                                        require(!refusal(std::string(70000, ' ') + "{}").empty());
-                                        require(!refusal("{\"label\":\"\xff\"}").empty());
-                                    });
-                                    then("a tool without argument accepts an empty object only", [] {
-                                        values::decodeEmpty("{}");
-                                        requireThrows<values::ValueError>([] {
-                                            values::decodeEmpty(R"({"pin":1})");
-                                        });
-                                    });
-                                }};
+const Scenario mcpValueDecoding{
+    "MCP arguments are validated whole before they are used",
+    [] {
+        using namespace mcpvaluestests;
+        then("a valid object builds the structure, an absent or null optional staying empty", [] {
+            const auto probe = values::decode<Probe>(valid);
+            require(probe.pin == 4 && probe.label == "PB4" && !probe.average && !probe.samples && !probe.note);
+            require(probe.ranges.size() == 1 && probe.ranges.front().high == 3.3);
+            const auto full = values::decode<Probe>(R"({"pin":4.0,"label":"é","average":true,"samples":3e1,"ranges":[],"note":null})");
+            require(full.pin == 4 && full.samples == 30 && full.ranges.empty() && !full.note && full.label == "é");
+        });
+        then("every break of the contract is refused with the place it happens", [] {
+            const auto with = [](std::string_view from, std::string_view to) {
+                std::string text{valid};
+                text.replace(text.find(from), from.size(), to);
+                return refusal(text);
+            };
+            require(with(R"("pin":4)", R"("pin":31)") == "pin: expected an integer from 0 to 30");
+            require(with(R"("pin":4)", R"("pin":-1)") == "pin: expected an integer from 0 to 30");
+            require(with(R"("pin":4)", R"("pin":4.5)") == "pin: expected an integer from 0 to 30");
+            require(with(R"("pin":4)", R"("pin":"4")") == "pin: expected an integer from 0 to 30");
+            require(with(R"("pin":4)", R"("pin":99999999999999999999)") == "pin: expected an integer from 0 to 30");
+            require(with(R"("average":false)", R"("average":"false")") == "average: expected true or false");
+            require(with(R"("average":false)", R"("average":0)") == "average: expected true or false");
+            require(with(R"("label":"PB4")", R"("label":null)") == "label: expected a string");
+            require(with(R"("label":"PB4",)", "") == "label: required");
+            require(with(R"("high":3.3)", R"("high":1e999)") == "ranges[0].high: expected a finite number");
+            require(with(R"("high":3.3)", R"("high":true)") == "ranges[0].high: expected a number");
+            require(with(R"("high":3.3)", R"("high":3.3,"mid":1)") == "ranges[0].mid: unknown property");
+            require(with(R"("pin":4)", R"("pin":4,"pin":5)") == "pin: given twice");
+            require(with(R"("pin":4)", R"("pin":4,"extra":1)") == "extra: unknown property");
+            // A name a client chose is cut and cleaned before it is shown.
+            require(with(R"("pin":4)", R"("pin":4,"a\u001b[2Jb":1)") == "a?[2Jb: unknown property");
+            require(with(R"("pin":4)", R"("pin":4,")" + std::string(100, 'x') + R"(":1)") == std::string(64, 'x') + "...: unknown property");
+            require(with(R"("ranges":[{"low":0,"high":3.3}])", R"("ranges":{})") == "ranges: expected an array");
+            require(!refusal("[]").empty());
+            require(!refusal("{\"pin\":" + std::string(40, '[') + std::string(40, ']') + "}").empty());
+            require(!refusal(std::string(70000, ' ') + "{}").empty());
+            require(!refusal("{\"label\":\"\xff\"}").empty());
+        });
+        then("a tool without argument accepts an empty object only", [] {
+            values::decodeEmpty("{}");
+            requireThrows<values::ValueError>([] {
+                values::decodeEmpty(R"({"pin":1})");
+            });
+        });
+    }};
 
 const Scenario mcpValueEncoding{"MCP results keep their types distinct", [] {
                                     then("a structure is the structured content and its text", [] {

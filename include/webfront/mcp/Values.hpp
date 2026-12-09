@@ -225,6 +225,24 @@ inline std::string member(const std::string& place, std::string_view name) {
     return place.empty() ? std::string(name) : place + "." + std::string(name);
 }
 
+/// A name a client chose, as an error may show it: at most 64 bytes, cut between two characters, without a control
+/// character. It is read in logs and by a model.
+inline std::string shown(std::string_view key) {
+    constexpr std::size_t limit = 64;
+    std::string           text;
+    if (key.size() > limit) {
+        auto size = limit;
+        while (size > 0 && (static_cast<unsigned char>(key[size]) & 0xC0) == 0x80)
+            --size;
+        text = std::string(key.substr(0, size)) + "...";
+    } else
+        text = std::string(key);
+    for (char& c : text)
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f)
+            c = '?';
+    return text;
+}
+
 inline double parseNumber(std::string_view token, const std::string& place) {
     if (!json::detail::isNumber(token))
         refuse(place, "expected a number");
@@ -304,7 +322,7 @@ void readStructure(std::string_view text, T& out, const std::string& place) {
     json::Reader                            reader{text};
     reader.object([&](const std::string& key) {
         if (!given.emplace(key, reader.rawValue()).second)
-            refuse(member(place, key), "given twice");
+            refuse(member(place, shown(key)), "given twice");
     });
     bridge::forEachField(out, [&](const auto& description, auto& value) {
         using Description = std::remove_cvref_t<decltype(description)>;
@@ -333,7 +351,7 @@ void readStructure(std::string_view text, T& out, const std::string& place) {
         given.erase(found);
     });
     if (!given.empty())
-        refuse(member(place, given.begin()->first), "unknown property");
+        refuse(member(place, shown(given.begin()->first)), "unknown property");
 }
 
 template <typename T>
@@ -483,7 +501,7 @@ inline void decodeEmpty(std::string_view arguments) {
     detail::checked([&] {
         const transport::Object object{arguments};
         if (!object.members().empty())
-            throw ValueError(object.members().begin()->first + ": unknown property");
+            throw ValueError(detail::shown(object.members().begin()->first) + ": unknown property");
     });
 }
 
