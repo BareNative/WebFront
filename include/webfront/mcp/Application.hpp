@@ -196,6 +196,8 @@ struct Host {
                 options.onCall(report);
             } catch (const std::exception& error) {
                 log::warn("The MCP observer of '{}' failed: {}", report.tool, error.what());
+            } catch (...) {
+                log::warn("The MCP observer of '{}' failed", report.tool);
             }
         }
         return result;
@@ -538,7 +540,9 @@ private:
 
 /**
  * @brief Serves the tools of `app` to the MCP clients that hold the token of the returned service (ADR-030). Declare the
- * tools first: the catalogue is closed here. Without this call nothing listens.
+ * tools first: the catalogue is closed here. Without this call nothing listens. Call it, like the registration of the
+ * tools, before the application starts serving and from the thread that destroys the application: the list of services
+ * the application closes is not guarded.
  * @throws std::invalid_argument without a name
  * @throws transport::BindError when the chosen port cannot be listened on
  */

@@ -229,6 +229,7 @@ const Scenario mcpApplicationProtocol{
         std::vector<mcp::CallReport> reports;
         std::atomic<bool>            onServer{false};
         int                          writes = 0;
+        std::atomic<int>             unsentRuns{0};
         std::atomic<int>             consulted{0};
         app.cppFunction(
             "measure",
@@ -258,6 +259,13 @@ const Scenario mcpApplicationProtocol{
                 ++writes;
             },
             mcp::expose{.app = true, .description = "Reset the bench"});
+        app.mcpTool(
+            "unsendable",
+            [&] {
+                ++unsentRuns;  // the effect is done before the result is found unsendable
+                return std::numeric_limits<double>::quiet_NaN();
+            },
+            mcp::expose{.model = true, .description = "Acts, then answers what cannot be sent"});
         app.mcpTool(
             "who",
             [](const mcp::Call& call) {
@@ -366,6 +374,15 @@ const Scenario mcpApplicationProtocol{
             check(reports[4].code.empty());
             for (const auto& report : reports)
                 check(report.arguments.empty());
+        });
+        then("a result that cannot be sent is no refusal of the arguments", [&] {
+            const Client text{*service};
+            reports.clear();
+            const auto answer = text.call("unsendable");
+            check(contains(answer, "webfront.error"));
+            check(contains(answer, "The tool ran"));
+            check(!contains(answer, "webfront.malformed"));
+            check(unsentRuns == 1);
         });
         then("the name a client gives itself is cut and cleaned before the observer reads it", [&] {
             std::string hello(initialize);

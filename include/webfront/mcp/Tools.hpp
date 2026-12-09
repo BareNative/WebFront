@@ -101,8 +101,15 @@ Tool makeTool(std::string name, expose exposed, std::shared_ptr<Function> functi
             if constexpr (std::is_void_v<Value>) {
                 call();
                 return values::acknowledgement();
-            } else
-                return values::encode<Value>(call());
+            } else {
+                auto produced = call();
+                try {
+                    return values::encode<Value>(std::move(produced));
+                } catch (const values::ValueError& error) {
+                    // The function ran: this is no refusal of the arguments, and a client must not retry as if nothing happened.
+                    throw std::runtime_error(std::string("The tool ran, but its result cannot be sent: ") + error.what());
+                }
+            }
         };
         if constexpr (sizeof...(Args) == 0) {
             values::decodeEmpty(arguments);
