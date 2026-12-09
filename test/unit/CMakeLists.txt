@@ -639,6 +639,13 @@ add_test(NAME McpViewRefusals COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_D
     -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckMcpViewRefusals.cmake)
 set_tests_properties(McpViewIsOneDocument McpViewRefusals PROPERTIES TIMEOUT 120)
 
+# The measure example, called as a terminal client and as a client with MCP Apps (ADR-030, first milestone).
+add_executable(mcp_measure_recipe McpMeasureRecipe.cpp)
+target_link_libraries(mcp_measure_recipe PRIVATE WebFront_test_hardening WebFront_options WebFront)
+webfront_mcp_view(mcp_measure_recipe NAME measure ENTRY ../../examples/mcp-measure/ui/index.html)
+add_test(NAME McpMeasureRecipe COMMAND mcp_measure_recipe)
+set_tests_properties(McpMeasureRecipe PROPERTIES TIMEOUT 120)
+
 # A declaration shared with MCP takes only business arguments (ADR-030, section 2).
 foreach(_case IN ITEMS NONE UI CALL POSITIONAL UI_TOOL)
   string(TOLOWER mcp_expose_${_case} _target)

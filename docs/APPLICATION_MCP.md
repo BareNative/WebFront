@@ -152,6 +152,16 @@ closing the view, does not undo what the server already started.
 A call a view makes by itself, when it loads or on a timer, is not an action of the person: do not present it as one, and
 keep `sendMessage` for what the person did.
 
+## Example
+
+`examples/mcp-measure/` (target `WebFrontMeasure`) measures a pin of a simulated bench from its window, from an MCP
+client and from the view of an MCP Apps host, one page serving the window and the view. It prints the path of its client
+configuration: give that to your client (it holds the token). The `McpMeasureRecipe` test runs the exchange as a terminal
+client and as a client with MCP Apps. The hosts it has been tried with are listed in [PROJECT_STATUS](PROJECT_STATUS.md).
+
+The token and the loopback listener keep a browser page out: a host that is itself a web page cannot connect
+([ADR-030](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md), section 9).
+
 ## What a result can do to a model
 
 A tool's result is read by a model that also reads the instructions of its user. A string that comes from a file, a device
