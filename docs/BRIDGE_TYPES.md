@@ -135,7 +135,7 @@ nothing or one value.
 | a `void` result | a textual acknowledgement, no value |
 
 A result may also be a `std::string_view` or a `const char*`. Anything else does not compile, inside a field or a
-container too: 64-bit integers (`std::size_t` and, outside Windows, `long` among them), typed views, bitsets, maps, sets,
+container too: integers wider than 32 bits (`std::size_t` and, where it is 64 bits, `long` among them), typed views, bitsets, maps, sets,
 tuples, variants, streams, a structure that holds itself, an optional of an optional. A function that takes several
 parameters keeps its signature on the bridge and gets an MCP adapter of its own.
 

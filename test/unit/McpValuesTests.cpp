@@ -275,88 +275,103 @@ const Scenario mcpValueEncoding{"MCP results keep their types distinct", [] {
                                     });
                                 }};
 
-const Scenario mcpValuesExactness{"MCP values keep their exact meaning at the edges of their types", [] {
-                                      using namespace mcpvaluestests;
-                                      namespace values  = webfront::mcp::values;
-                                      const auto limits = [](std::string_view count, std::string_view gain = "1", std::string_view open = "1") {
-                                          return values::decode<Limits>("{\"count\":" + std::string(count) + ",\"gain\":" + std::string(gain)
-                                                                        + ",\"open\":" + std::string(open) + "}");
-                                      };
-                                      then("an integer is read exactly, in any of its spellings", [&] {
-                                          check(limits("4.0").count == 4);
-                                          check(limits("3e1").count == 30);
-                                          check(limits("-500e-2").count == -5);
-                                          check(limits("-0.0e99").count == 0);
-                                          for (const auto* refused : {"30.00000000000000001", "4.5", "1e-1", "1e400", "41", "-6", "12345678901234567890"})
-                                              checkThrows<values::ValueError>([&] {
-                                                  limits(refused);
-                                              });
-                                      });
-                                      then("a number never leaves the range of its type, and a subnormal is a number", [&] {
-                                          checkThrows<values::ValueError>([&] {
-                                              limits("1", "1e50");
-                                          });
-                                          check(limits("1", "1", "1e-310").open > 0.0);
-                                          const auto written = values::encode<double>(1e-310).text;
-                                          check(limits("1", "1", written).open == 1e-310);
-                                          check(values::inputSchema<Limits>().find("inf") == std::string::npos);
-                                      });
-                                      then("an accepted float endpoint is returned unchanged, and the schema says so", [] {
-                                          const auto narrow = values::decode<Narrow>(R"({"ratio":0.1})");
-                                          const auto result = values::encode<Narrow>(narrow);
-                                          check(values::decode<Narrow>(result.structured).ratio == narrow.ratio);
-                                          check(values::outputSchema<Narrow>().find("0.10000000149011612") != std::string::npos);
-                                          checkThrows<values::ValueError>([] {
-                                              values::decode<Narrow>(R"({"ratio":0.11})");
-                                          });
-                                          checkThrows<std::logic_error>([] {
-                                              values::inputSchema<Impossible>();
-                                          });
-                                          check(values::outputSchema<float>().find("\"maximum\":") != std::string::npos);
-                                          checkThrows<std::logic_error>([] {
-                                              values::inputSchema<Inverted>();
-                                          });
-                                          checkThrows<std::logic_error>([] {
-                                              values::outputSchema<Misnamed>();
-                                          });
-                                      });
-                                      then("a result keeps the bounds its schema announces", [] {
-                                          checkThrows<values::ValueError>([] {
-                                              values::encode<Limits>(Limits{.count = 41});
-                                          });
-                                          checkThrows<values::ValueError>([] {
-                                              values::encode<Limits>(Limits{.gain = -1});
-                                          });
-                                          checkThrows<values::ValueError>([] {
-                                              values::encode<std::vector<Limits>>({Limits{.count = -6}});
-                                          });
-                                          checkNothrow([] {
-                                              values::encode<Limits>(Limits{.count = 40, .gain = 2, .open = 1e300});
-                                          });
-                                      });
-                                      then("a result is nested as deeply as an argument may be, and no more", [] {
-                                          checkNothrow([] {
-                                              values::encode<Nested<32>>({});
-                                          });
-                                          checkThrows<values::ValueError>([] {
-                                              values::encode<Nested<33>>({});
-                                          });
-                                          // The envelope of a value that is not a structure is a level too.
-                                          checkNothrow([] {
-                                              values::encode<std::vector<Nested<30>>>({Nested<30>{}});
-                                          });
-                                          checkThrows<values::ValueError>([] {
-                                              values::encode<std::vector<Nested<31>>>({Nested<31>{}});
-                                          });
-                                      });
-                                      then("a malformed text is refused like any other broken argument", [] {
-                                          for (const auto* text : {"{", "{\"count\":}", "[]", "{} {}", "\xff"}) {
-                                              checkThrows<values::ValueError>([&] {
-                                                  values::decode<Limits>(text);
-                                              });
-                                              checkThrows<values::ValueError>([&] {
-                                                  values::decodeEmpty(text);
-                                              });
-                                          }
-                                      });
-                                  }};
+const Scenario mcpValuesExactness{
+    "MCP values keep their exact meaning at the edges of their types",
+    [] {
+        using namespace mcpvaluestests;
+        namespace values  = webfront::mcp::values;
+        const auto limits = [](std::string_view count, std::string_view gain = "1", std::string_view open = "1") {
+            return values::decode<Limits>("{\"count\":" + std::string(count) + ",\"gain\":" + std::string(gain) + ",\"open\":" + std::string(open) + "}");
+        };
+        then("an integer is read exactly, in any of its spellings", [&] {
+            check(limits("4.0").count == 4);
+            check(limits("3e1").count == 30);
+            check(limits("-500e-2").count == -5);
+            check(limits("-0.0e99").count == 0);
+            for (const auto* refused : {"30.00000000000000001", "4.5", "1e-1", "1e400", "41", "-6", "12345678901234567890"})
+                checkThrows<values::ValueError>([&] {
+                    limits(refused);
+                });
+        });
+        then("a number never leaves the range of its type, and a subnormal is a number", [&] {
+            checkThrows<values::ValueError>([&] {
+                limits("1", "1e50");
+            });
+            check(limits("1", "1", "1e-310").open > 0.0);
+            // Too small for a double: zero, not a refusal. Too large stays one.
+            check(limits("1", "1", "1e-400").open == 0.0);
+            check(limits("1", "1", "4.5e-325").open == 0.0);
+            check(limits("1",
+                         "1",
+                         "0."
+                         "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+                         "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+                         "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001")
+                      .open
+                  == 0.0);
+            checkThrows<values::ValueError>([&] {
+                limits("1", "1", "1e400");
+            });
+            const auto written = values::encode<double>(1e-310).text;
+            check(limits("1", "1", written).open == 1e-310);
+            check(values::inputSchema<Limits>().find("inf") == std::string::npos);
+        });
+        then("an accepted float endpoint is returned unchanged, and the schema says so", [] {
+            const auto narrow = values::decode<Narrow>(R"({"ratio":0.1})");
+            const auto result = values::encode<Narrow>(narrow);
+            check(values::decode<Narrow>(result.structured).ratio == narrow.ratio);
+            check(values::outputSchema<Narrow>().find("0.10000000149011612") != std::string::npos);
+            checkThrows<values::ValueError>([] {
+                values::decode<Narrow>(R"({"ratio":0.11})");
+            });
+            checkThrows<std::logic_error>([] {
+                values::inputSchema<Impossible>();
+            });
+            check(values::outputSchema<float>().find("\"maximum\":") != std::string::npos);
+            checkThrows<std::logic_error>([] {
+                values::inputSchema<Inverted>();
+            });
+            checkThrows<std::logic_error>([] {
+                values::outputSchema<Misnamed>();
+            });
+        });
+        then("a result keeps the bounds its schema announces", [] {
+            checkThrows<values::ValueError>([] {
+                values::encode<Limits>(Limits{.count = 41});
+            });
+            checkThrows<values::ValueError>([] {
+                values::encode<Limits>(Limits{.gain = -1});
+            });
+            checkThrows<values::ValueError>([] {
+                values::encode<std::vector<Limits>>({Limits{.count = -6}});
+            });
+            checkNothrow([] {
+                values::encode<Limits>(Limits{.count = 40, .gain = 2, .open = 1e300});
+            });
+        });
+        then("a result is nested as deeply as an argument may be, and no more", [] {
+            checkNothrow([] {
+                values::encode<Nested<32>>({});
+            });
+            checkThrows<values::ValueError>([] {
+                values::encode<Nested<33>>({});
+            });
+            // The envelope of a value that is not a structure is a level too.
+            checkNothrow([] {
+                values::encode<std::vector<Nested<30>>>({Nested<30>{}});
+            });
+            checkThrows<values::ValueError>([] {
+                values::encode<std::vector<Nested<31>>>({Nested<31>{}});
+            });
+        });
+        then("a malformed text is refused like any other broken argument", [] {
+            for (const auto* text : {"{", "{\"count\":}", "[]", "{} {}", "\xff"}) {
+                checkThrows<values::ValueError>([&] {
+                    values::decode<Limits>(text);
+                });
+                checkThrows<values::ValueError>([&] {
+                    values::decodeEmpty(text);
+                });
+            }
+        });
+    }};

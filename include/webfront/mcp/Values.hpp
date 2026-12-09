@@ -243,6 +243,48 @@ inline std::string shown(std::string_view key) {
     return text;
 }
 
+/// Whether a JSON number is too small for a double, so that it is zero for all practical purposes: its first significant
+/// digit is below 10^-308. Such a number is valid and the type cannot hold it; it reads as zero.
+inline bool underflows(std::string_view token) {
+    bool           afterPoint = false;
+    long long      exponent   = 0;
+    std::ptrdiff_t leading    = 0;  // the position of the first significant digit, counted from the point
+    bool           found      = false;
+    std::size_t    index      = token.starts_with('-') ? 1 : 0;
+    for (; index < token.size() && token[index] != 'e' && token[index] != 'E'; ++index) {
+        const char c = token[index];
+        if (c == '.') {
+            afterPoint = true;
+            continue;
+        }
+        if (!found) {
+            if (c == '0') {
+                if (afterPoint)
+                    --leading;
+                continue;
+            }
+            found = true;
+            if (afterPoint)
+                --leading;  // 0.5 is 5 * 10^-1
+            else
+                leading = 0;
+            continue;
+        }
+        if (!afterPoint)
+            ++leading;
+    }
+    if (!found)
+        return true;  // zero in any spelling
+    if (index < token.size()) {
+        auto written = token.substr(index + 1);
+        if (written.starts_with('+'))
+            written.remove_prefix(1);
+        if (std::from_chars(written.data(), written.data() + written.size(), exponent).ec != std::errc{})
+            exponent = written.starts_with('-') ? -1'000'000'000 : 1'000'000'000;
+    }
+    return exponent + leading < -308;
+}
+
 inline double parseNumber(std::string_view token, const std::string& place) {
     if (!json::detail::isNumber(token))
         refuse(place, "expected a number");
@@ -257,6 +299,8 @@ inline double parseNumber(std::string_view token, const std::string& place) {
     stream >> value;
     const bool read = !stream.fail() || std::fpclassify(value) == FP_SUBNORMAL;
 #endif
+    if (!read && underflows(token))
+        return token.starts_with('-') ? -0.0 : 0.0;
     if (!read || !std::isfinite(value))
         refuse(place, "expected a finite number");
     return value;
