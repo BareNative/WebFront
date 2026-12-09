@@ -16,7 +16,7 @@
 
 using App = webfront::BasicWF<webfront::NetProvider, webfront::fs::DocumentRootFirstFSWith<measure_example::MeasureUI>>;
 
-// LCOV_EXCL_START - interactive example; its functions and its view are verified by McpMeasureRecipe.
+// LCOV_EXCL_START - interactive example; its functions and the document of its view are verified by McpMeasureRecipe; the script of its page is not run by a test.
 int main(int argc, char** argv) {
     if (!webfront::demo::applyPortOption(argc, argv))
         return 1;
