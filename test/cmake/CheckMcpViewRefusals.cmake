@@ -35,6 +35,7 @@ file(WRITE "${work}/ui/plain.css" "p { color: red; }")
 refused("<link rel=\"stylesheet\" href=\"plain.css\" media=\"print\">" "loses media")
 file(WRITE "${work}/ui/marked.js" "const text = '<script data-webfront-view';")
 refused("<script src=\"marked.js\"></script><script src=\"/WebFront.js\"></script>" "the mark of the bridge")
+refused("<script src=\"marked.js\"></script>" "the mark of the bridge")  # a mark without the bridge of the page is a stranger's
 refused("<p>${large}</p>" "over the limit")
 string(ASCII 27 escape)
 string(REPEAT "${escape}" 6000 escapes)

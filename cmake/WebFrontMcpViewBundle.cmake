@@ -267,7 +267,7 @@ string(APPEND page "${rest}")
 # The service finds the bridge by its mark: a file inlined before it must not carry the mark too.
 string(REGEX MATCHALL "<script data-webfront-view" marks "${page}")
 list(LENGTH marks mark_count)
-if(mark_count GREATER 1)
+if(mark_count GREATER 1 OR (mark_count EQUAL 1 AND NOT has_adapter))
     fail("a file the page includes holds <script data-webfront-view, the mark of the bridge of a view")
 endif()
 
