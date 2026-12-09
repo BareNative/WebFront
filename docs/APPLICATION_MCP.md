@@ -120,7 +120,8 @@ webfront::mcp::expose{.model = true, .app = true, .view = "measure", .descriptio
   the application does not have is refused by `serve`.
 - The view's content security policy and permissions are empty. `CONNECT_DOMAINS` and `RESOURCE_DOMAINS` declare public
   `https://` or `wss://` origins; this machine is refused.
-- A `resources/read` answer takes at most 2 MiB (`Options::resourceLimit`, `MAX_BYTES` at build).
+- A `resources/read` answer takes at most 2 MiB: `MAX_BYTES` at build and `Options::resourceLimit` at `serve` are two
+  limits, so raise both for a larger view.
 - A client that did not declare MCP Apps is offered no view, no `_meta.ui` and no tool of the views alone.
 
 ## What a result can do to a model

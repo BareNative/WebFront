@@ -57,3 +57,21 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -S "${work}/domain" -B "${work}/domai
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Public domains are refused: ${error}")
 endif()
+
+# A subdomain origin keeps the references to its subdomains, and only to them.
+function(with_origin page origin ok)
+    file(WRITE "${work}/ui/page.html" "${page}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -DNAME=view "-DENTRY=${work}/ui/page.html" "-DOUTPUT=${work}/ok/view.cpp" -DMAX_BYTES=32768
+        -DCONNECT= "-DRESOURCE=${origin}" -DIDENTIFIER=view "-DADAPTER=${ROOT}/js/mcp/WebFrontView.js" -P "${ROOT}/cmake/WebFrontMcpViewBundle.cmake"
+        RESULT_VARIABLE status ERROR_VARIABLE error)
+    if(ok AND NOT status EQUAL 0)
+        message(FATAL_ERROR "The page '${page}' should keep its reference under ${origin}: ${error}")
+    elseif(NOT ok AND status EQUAL 0)
+        message(FATAL_ERROR "The page '${page}' should be refused under ${origin}")
+    endif()
+endfunction()
+with_origin("<img src=\"https://a.cdn.example.com/x.png\">" "https://*.cdn.example.com" ON)
+with_origin("<img src=\"https://a.b.cdn.example.com/x.png\">" "https://*.cdn.example.com" ON)
+with_origin("<img src=\"https://cdn.example.com/x.png\">" "https://*.cdn.example.com" OFF)
+with_origin("<img src=\"https://cdnXexample.com/x.png\">" "https://*.cdn.example.com" OFF)
+with_origin("<img src=\"https://evil.example.org/x.png\">" "https://*.cdn.example.com" OFF)
