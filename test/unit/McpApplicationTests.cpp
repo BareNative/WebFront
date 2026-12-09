@@ -560,6 +560,11 @@ const Scenario mcpViewTable{"The table of the tools a view may call is safe in i
                                     checkThrows<std::invalid_argument>([&] {
                                         static_cast<void>(mcp::detail::makeResource(bridged, "bench", 400, std::string(1000, ' ')));
                                     });
+                                    const mcp::View twice{.name = "measure",
+                                                          .html = "<script>'<script data-webfront-view'</script><script data-webfront-view>x</script>"};
+                                    checkThrows<std::invalid_argument>([&] {
+                                        static_cast<void>(mcp::detail::makeResource(twice, "bench", 4096, "{}"));
+                                    });
                                 });
                             }};
 

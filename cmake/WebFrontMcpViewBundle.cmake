@@ -264,6 +264,13 @@ while(rest MATCHES "<(script|style|link|img|source|video|audio|track|input|ifram
 endwhile()
 string(APPEND page "${rest}")
 
+# The service finds the bridge by its mark: a file inlined before it must not carry the mark too.
+string(REGEX MATCHALL "<script data-webfront-view" marks "${page}")
+list(LENGTH marks mark_count)
+if(mark_count GREATER 1)
+    fail("a file the page includes holds <script data-webfront-view, the mark of the bridge of a view")
+endif()
+
 # The size the document takes as a JSON string, as the service sends it: a backslash or a quotation mark takes two bytes,
 # a line break or a tab six (\u00XX), and the answer adds its envelope, which the margin and the origins cover.
 set(escaped "${page}")

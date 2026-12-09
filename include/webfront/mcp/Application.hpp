@@ -222,8 +222,12 @@ inline std::string stringList(const std::vector<std::string>& values) {
 inline Resource makeResource(const View& view, std::string_view application, std::size_t limit, std::string_view table = "{}") {
     checkView(view);
     // The adapter reads its table from the element before it; a document without the adapter is served as it is.
-    std::string document = view.html;
-    if (const auto adapter = document.find("<script data-webfront-view"); adapter != std::string::npos)
+    std::string                document = view.html;
+    constexpr std::string_view mark     = "<script data-webfront-view";
+    const auto                 first    = document.find(mark);
+    if (first != std::string::npos && document.find(mark, first + 1) != std::string::npos)
+        throw std::invalid_argument("The view '" + view.name + "' holds the mark of the bridge of a view, <script data-webfront-view, more than once");
+    if (const auto adapter = first; adapter != std::string::npos)
         document.insert(adapter, "<script type=\"application/json\" id=\"webfront-tools\">" + std::string(table) + "</script>");
     std::string csp;
     if (!view.connectDomains.empty())
