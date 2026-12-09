@@ -112,7 +112,9 @@ webfront::mcp::expose{.model = true, .app = true, .view = "measure", .descriptio
 ```
 
 - The build puts in the document the scripts, style sheets, images and fonts that the page names by a relative path.
-  Module scripts that import must be bundled first. Anything external fails the build.
+  Module scripts that import must be bundled first. A tag that names something external fails the build. Only
+  the tags are read: a `url()` in a `style` attribute, a reference of an SVG or an `a` is left as written, and a tag in a
+  comment is read like any other.
 - The view registers itself before `main`, and `serve` serves it as `ui://<name>/measure` (`text/html;profile=mcp-app`)
   through `resources/list` and `resources/read`. `Options::views` adds views a program makes itself. A tool naming a view
   the application does not have is refused by `serve`.
