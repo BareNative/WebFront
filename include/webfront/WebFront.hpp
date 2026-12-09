@@ -22,6 +22,7 @@
 #include "Introspection.hpp"
 #include "JsFunction.hpp"
 #include "JsFunctionSender.hpp"
+#include "mcp/Tools.hpp"
 #include "networking/TCPNetworkingStdnet.hpp"
 #include "ReadBinding.hpp"
 #include "Stream.hpp"
@@ -849,6 +850,7 @@ public:
             std::scoped_lock lock{spaceRegistry->mutex};
             spaceRegistry->attached = false;
         }
+        closeServices();
         stopAndJoinServer();
         // Coroutine cleanup may use its UI, so links stay alive through the join.
         httpServer.drainUntilJoined();
@@ -860,6 +862,7 @@ public:
      * after any external callers of run()/runOne() have returned. Safe to repeat.
      */
     void shutdown() {
+        closeServices();
         stopAndJoinServer();
         // Application coroutine cleanup may still use its UI: retain links until join.
         httpServer.drain();
@@ -1343,6 +1346,66 @@ public:
     }
 
     /**
+     * @brief Registers a function for the page and, as a tool, for the application's MCP (webfront/mcp/Application.hpp,
+     * ADR-030): one declaration when the name, the argument and the result suit both. The page is admitted by
+     * `requirement`, evaluated as for any C++ function; MCP has its own admission and never reads that requirement.
+     *
+     * The function takes only business arguments (nothing, or one structure described with bridge::Struct) and returns a
+     * value of the MCP contract: neither the calling UI nor an mcp::Call, which only one of the two sides could give.
+     *
+     * @return false when a function of that name was already registered, which stays registered
+     * @throws std::invalid_argument for a reserved name or an incomplete declaration (description, audience)
+     * @throws std::logic_error once the MCP catalogue is served
+     */
+    template <typename Function>
+    bool cppFunction(std::string          functionName,
+                     Function&&           function,
+                     callers::Requirement requirement,
+                     mcp::expose          exposed,
+                     std::source_location location = std::source_location::current()) {
+        using Callable = std::decay_t<Function>;
+        static_assert(detail::has_callable_traits<Callable>,
+                      "webfront::BasicWF::cppFunction: a function exposed to MCP has one concrete signature (no generic lambda)");
+        using Traits = detail::callable_traits<Callable>;
+        return [&]<typename... Args>(std::type_identity<std::tuple<Args...>>) {
+            return addExposedFunction<typename Traits::Return, Args...>(std::move(functionName),
+                                                                        std::forward<Function>(function),
+                                                                        std::move(requirement),
+                                                                        std::move(exposed),
+                                                                        location);
+        }(std::type_identity<typename Traits::DecayedArgs>{});
+    }
+
+    /**
+     * @brief Registers a tool of the application's MCP alone, which the page cannot call. The function may take a first
+     * parameter `const webfront::mcp::Call&`, which describes the call, then nothing or one described structure.
+     * @throws std::invalid_argument for a reserved or duplicate name or an incomplete declaration
+     * @throws std::logic_error once the MCP catalogue is served
+     */
+    template <typename Function>
+    void mcpTool(std::string name, Function&& function, mcp::expose exposed) {
+        using Callable = std::decay_t<Function>;
+        static_assert(detail::has_callable_traits<Callable>, "webfront::BasicWF::mcpTool: a tool has one concrete signature (no generic lambda)");
+        using Traits = detail::callable_traits<Callable>;
+        [&]<typename... Args>(std::type_identity<std::tuple<Args...>>) {
+            addMcpTool<typename Traits::Return, Args...>(std::move(name), std::forward<Function>(function), std::move(exposed));
+        }(std::type_identity<typename Traits::DecayedArgs>{});
+    }
+
+    /// The tools of this application, which webfront::mcp::serve serves. For that function.
+    [[nodiscard]] mcp::detail::Catalog& mcpCatalog() noexcept {
+        return mcpTools;
+    }
+    /// Runs `close` when the application shuts down, before its server stops: a service that waits for work of the
+    /// application ends there. For the services of WebFront (webfront::mcp::serve).
+    void closeOnShutdown(std::weak_ptr<void> owner, std::function<void()> close) {
+        std::erase_if(serviceClosers, [](const auto& closer) {
+            return closer.first.expired();  // the service is gone: its hook would only stay
+        });
+        serviceClosers.emplace_back(std::move(owner), std::move(close));
+    }
+
+    /**
      * @brief The C++ functions registered now, the application's and its spaces', in the order of their registration: name,
      * signature written in TypeScript, where each was registered, whether it receives the calling UI or answers later, and
      * the counts of its calls (ADR-027, section 7). A copy taken at one moment; callable from any thread. The functions of
@@ -1551,13 +1614,59 @@ private:
     }
 
     template <typename R, typename... Args>
-    bool registerCppFunction(std::string functionName, auto&& function, const std::source_location& location, callers::Requirement requirement = {}) {
+    bool
+    addExposedFunction(std::string functionName, auto&& function, callers::Requirement requirement, mcp::expose exposed, const std::source_location& location) {
+        static_assert((!std::same_as<Args, UI> && ...) && (!std::same_as<Args, mcp::Call> && ...),
+                      "A function shared with MCP takes only business arguments: neither UI nor mcp::Call. Register two "
+                      "adapters, app.cppFunction for the page and app.mcpTool for MCP, that call the same operation");
+        refuseReservedName(functionName);
+        if (cppFunctions.contains(functionName))
+            return false;
+        mcpTools.check(functionName, exposed);
+        // One callable object for both sides: a state it keeps is the same state.
+        auto       shared      = std::make_shared<std::decay_t<decltype(function)>>(std::forward<decltype(function)>(function));
+        const auto publishedTo = mcp::detail::audiences(exposed);
+        auto       tool        = mcp::detail::makeTool<false, R, Args...>(functionName, std::move(exposed), shared);
+        const bool added       = registerCppFunction<R, Args...>(
+            std::move(functionName),
+            [shared](Args... arguments) -> R {
+                return std::invoke(*shared, std::move(arguments)...);
+            },
+            location,
+            std::move(requirement),
+            publishedTo);
+        if (added)
+            mcpTools.add(std::move(tool));
+        return added;
+    }
+
+    template <typename R, typename First = void, typename... Rest>
+    void addMcpTool(std::string name, auto&& function, mcp::expose exposed) {
+        auto           shared     = std::make_shared<std::decay_t<decltype(function)>>(std::forward<decltype(function)>(function));
+        constexpr bool contextual = std::same_as<First, mcp::Call>;
+        mcpTools.check(name, exposed);
+        if constexpr (std::is_void_v<First>)
+            mcpTools.add(mcp::detail::makeTool<false, R>(std::move(name), std::move(exposed), std::move(shared)));
+        else if constexpr (contextual)
+            mcpTools.add(mcp::detail::makeTool<true, R, Rest...>(std::move(name), std::move(exposed), std::move(shared)));
+        else
+            mcpTools.add(mcp::detail::makeTool<false, R, First, Rest...>(std::move(name), std::move(exposed), std::move(shared)));
+    }
+
+    template <typename R, typename... Args>
+    bool registerCppFunction(std::string                 functionName,
+                             auto&&                      function,
+                             const std::source_location& location,
+                             callers::Requirement        requirement = {},
+                             std::string_view            publishedTo = {}) {
         if (cppFunctions.contains(functionName))
             return false;
         // The record is listed once the registration is accepted: nothing reads a function that is not registered.
         const auto record = recordFunction<R, Args...>(functionName, location);
-        if (record)
-            record->access = requirement.label();
+        if (record) {
+            record->access    = requirement.label();
+            record->audiences = publishedTo;
+        }
         auto       handler = guarded(functionName, std::move(requirement), makeCppHandler<R, Args...>(std::forward<decltype(function)>(function), record));
         const bool added   = cppFunctions.try_emplace(std::move(functionName), std::move(handler)).second;
         if (added)
@@ -2135,6 +2244,21 @@ private:
 
     friend struct pty::detail::PageRegistration;
     std::vector<std::function<void()>> ptyPageCleanups;
+
+    mcp::detail::Catalog                                               mcpTools;
+    std::vector<std::pair<std::weak_ptr<void>, std::function<void()>>> serviceClosers;
+
+    void closeServices() noexcept {
+        for (const auto& [owner, close] : std::exchange(serviceClosers, {})) {
+            try {
+                close();
+            } catch (const std::exception& error) {
+                log::warn("A service of the application did not close cleanly: {}", error.what());
+            } catch (...) {
+                log::warn("A service of the application did not close cleanly");
+            }
+        }
+    }
 
     void closePtyPages() {
         for (const auto& cleanup : ptyPageCleanups)

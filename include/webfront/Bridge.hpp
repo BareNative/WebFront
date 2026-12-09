@@ -14,6 +14,7 @@
 #include "details/CppFunction.hpp"
 #include "details/TypescriptNames.hpp"
 #include "http/BuffersPolicy.hpp"
+#include "mcp/Tools.hpp"
 #include "weblink/Messages.hpp"
 #include "weblink/PendingCalls.hpp"
 
@@ -104,6 +105,7 @@ struct BridgeRegistration {
     std::vector<inspect::StructureDeclaration> structures{};
 
     std::function<BridgeAnswer(std::span<const std::byte> data, std::shared_ptr<const BridgeTarget> caller)> invoke{};
+    std::optional<mcp::detail::Tool> tool{};  // the function as a tool of the application's MCP, when it is exposed
 };
 
 class BridgeRegistrar {
@@ -269,6 +271,36 @@ public:
         return deduce(std::move(functionName), std::forward<Function>(function), location, std::move(requirement));
     }
 
+    /// As BasicWF::cppFunction with an mcp::expose: the function is also a tool of the application's MCP, and takes only
+    /// business arguments.
+    template <typename Function>
+    bool cppFunction(std::string          functionName,
+                     Function&&           function,
+                     callers::Requirement requirement,
+                     mcp::expose          exposed,
+                     std::source_location location = std::source_location::current()) {
+        using Callable = std::decay_t<Function>;
+        static_assert(detail::has_callable_traits<Callable>,
+                      "webfront::BridgeFunctions::cppFunction: a function exposed to MCP has one concrete signature (no generic lambda)");
+        using Traits = detail::callable_traits<Callable>;
+        return [&]<typename... Args>(std::type_identity<std::tuple<Args...>>) {
+            using R = typename Traits::Return;
+            static_assert((!std::same_as<Args, UI> && ...) && (!std::same_as<Args, mcp::Call> && ...),
+                          "A function shared with MCP takes only business arguments: neither UI nor mcp::Call. Register two "
+                          "adapters, one for the page and app.mcpTool for MCP, that call the same operation");
+            auto shared = std::make_shared<Callable>(std::forward<Function>(function));
+            auto tool   = mcp::detail::makeTool<false, R, Args...>(functionName, std::move(exposed), shared);
+            return add<R, Args...>(
+                std::move(functionName),
+                [shared](Args... arguments) -> R {
+                    return std::invoke(*shared, std::move(arguments)...);
+                },
+                location,
+                std::move(requirement),
+                std::move(tool));
+        }(std::type_identity<typename Traits::DecayedArgs>{});
+    }
+
 private:
     std::shared_ptr<detail::BridgeRegistrar> registrar;
 
@@ -289,11 +321,13 @@ private:
     }
 
     template <typename R, typename... Args>
-    bool add(std::string name, auto&& function, const std::source_location& location, callers::Requirement requirement) {
+    bool
+    add(std::string name, auto&& function, const std::source_location& location, callers::Requirement requirement, std::optional<mcp::detail::Tool> tool = {}) {
         static_assert(!detail::answers_later<std::remove_cvref_t<R>>,
                       "webfront::BridgeFunctions registers callbacks that answer at once: register a sender, a coroutine or a stream "
                       "with app.cppFunction in a unit that includes WebFront.hpp");
         detail::BridgeRegistration registration{.name = std::move(name), .location = location, .requirement = std::move(requirement)};
+        registration.tool = std::move(tool);
         if constexpr (detail::takes_caller<UI, Args...>::value) {
             registration.takesCaller = true;
             [&]<typename Caller, typename... Rest>(std::type_identity<std::tuple<Caller, Rest...>>) {

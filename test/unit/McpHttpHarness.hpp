@@ -86,8 +86,8 @@ inline std::string post(unsigned short port, std::string_view bearer, std::strin
 
 inline constexpr std::string_view initialize =
     R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}})";
-inline constexpr std::string_view initialized = R"({"jsonrpc":"2.0","method":"notifications/initialized"})";
-inline constexpr std::string_view listTools   = R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})";
+inline constexpr std::string_view initializedNotification = R"({"jsonrpc":"2.0","method":"notifications/initialized"})";
+inline constexpr std::string_view listTools               = R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})";
 
 /// Opens an MCP session and returns its identifier.
 inline std::string openSession(unsigned short port, std::string_view token, std::string_view hello = initialize) {
@@ -96,7 +96,7 @@ inline std::string openSession(unsigned short port, std::string_view token, std:
     require(first.status == 200);
     const auto session = first.header("Mcp-Session-Id");
     require(session.size() == 32);
-    require(roundTrip(port, post(port, token, initialized, "Mcp-Session-Id: " + session + "\r\n")).status == 202);
+    require(roundTrip(port, post(port, token, initializedNotification, "Mcp-Session-Id: " + session + "\r\n")).status == 202);
     return session;
 }
 

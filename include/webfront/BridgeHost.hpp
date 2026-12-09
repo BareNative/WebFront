@@ -117,6 +117,8 @@ struct BridgeHost {
             App::refuseReservedName(registration.name);
             if (app.cppFunctions.contains(registration.name))
                 return false;
+            if (registration.tool)
+                app.mcpTools.check(registration.name, registration.tool->exposed);
             std::shared_ptr<inspect::FunctionRecord> record;
             if constexpr (inspect::introspection) {
                 record                 = app.functionRegistry->prepare(registration.name,
@@ -128,6 +130,8 @@ struct BridgeHost {
                 record->wholeSignature = inspect::typescriptWholeSignature(registration.declaredParameters, registration.declaredResult);
                 record->structures     = std::move(registration.structures);
                 record->access         = registration.requirement.label();
+                if (registration.tool)
+                    record->audiences = mcp::detail::audiences(registration.tool->exposed);
             }
             auto       handler = app.guarded(registration.name,
                                              std::move(registration.requirement),
@@ -145,8 +149,11 @@ struct BridgeHost {
                                            connection.sendFrame(owned(answer.message));
                                              });
             const bool added   = app.cppFunctions.try_emplace(std::move(registration.name), std::move(handler)).second;
-            if (added)
+            if (added) {
                 app.publishFunction(record);
+                if (registration.tool)
+                    app.mcpTools.add(std::move(*registration.tool));
+            }
             return added;
         }
 

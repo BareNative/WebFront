@@ -10,6 +10,10 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+### Added
+
+- An application can serve its own functions to MCP clients: `webfront::mcp::serve`, `cppFunction` with `mcp::expose` and `app.mcpTool`, in distribution builds too, apart from the developer automation ([APPLICATION_MCP](APPLICATION_MCP.md), #841).
+
 ## [1.4.0] - 2026-12-08
 
 WebFront 1.4 ships with developer environment 1.4.0. The bridge carries standard containers and your own structures, streams
