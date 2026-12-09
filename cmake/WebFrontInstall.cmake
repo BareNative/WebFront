@@ -55,6 +55,7 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/WebFrontConfigVers
 set(_webfront_modules
     Frontends.cmake CEFIntegration.cmake CEFSupport.cmake WebKitGTKSupport.cmake WebView2Support.cmake WKWebViewSupport.cmake
     ModuleScan.cmake WebFrontEmbedDirectory.cmake WebFrontEmbedDirectoryRender.cmake WebFrontSbom.cmake
+    WebFrontMcpView.cmake WebFrontMcpViewBundle.cmake
     WebFrontDistribution.cmake WebFrontPackage.cmake WebFrontPackageStage.cmake WebFrontUpdater.cmake WebFrontAgentGuide.cmake
     WebFrontBdd.cmake WebFrontVideo.cmake WebFrontSharedImages.cmake)
 list(TRANSFORM _webfront_modules PREPEND "${CMAKE_CURRENT_LIST_DIR}/")

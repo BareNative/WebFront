@@ -98,6 +98,32 @@ For a client the application starts itself, such as an agent in a `PtyPage` term
 - Destroying the service, or the application's shutdown, closes the listener, revokes the token and removes the
   directory. A restart draws another token, so an old configuration is refused.
 
+## Views (MCP Apps)
+
+A view is a page of the application that a host shows in its conversation. Build it as one document and name it in the
+tools it shows:
+
+```cmake
+webfront_mcp_view(MyApp NAME measure ENTRY ui/views/measure.html)
+```
+
+```cpp
+webfront::mcp::expose{.model = true, .app = true, .view = "measure", .description = "Measure a signal on a pin"}
+```
+
+- The build puts in the document the scripts, style sheets, images and fonts that the page names by a relative path.
+  Module scripts that import must be bundled first. A tag in lower case with a quoted value that names something external fails the build. Only
+  such tags are read (a tag in upper case, `<IMG SRC="https://...">`, is left as written, and so is one whose attribute follows a `/` or whose earlier value holds a `>`). A script with `defer` or `async` and a style sheet with `media`, `disabled` or `title` are refused, since inlining would change what they do: a `url()` in a `style` attribute, a reference of an SVG or an `a` is left as written, and a tag in a
+  comment is read like any other.
+- The view registers itself before `main`, and `serve` serves it as `ui://<name>/measure` (`text/html;profile=mcp-app`)
+  through `resources/list` and `resources/read`. `Options::views` adds views a program makes itself. A tool naming a view
+  the application does not have is refused by `serve`.
+- The view's content security policy and permissions are empty. `CONNECT_DOMAINS` and `RESOURCE_DOMAINS` declare public
+  `https://` or `wss://` origins; this machine is refused.
+- A `resources/read` answer takes at most 2 MiB: `MAX_BYTES` at build and `Options::resourceLimit` at `serve` are two
+  limits, so raise both for a larger view.
+- A client that did not declare MCP Apps is offered no view, no `_meta.ui` and no tool of the views alone.
+
 ## What a result can do to a model
 
 A tool's result is read by a model that also reads the instructions of its user. A string that comes from a file, a device
