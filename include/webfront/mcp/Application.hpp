@@ -350,7 +350,7 @@ private:
         if (info.string("name").empty() || info.string("version").empty())
             return error(id, -32602, "Invalid clientInfo");
         views               = declaresViews(transport::Object{params.raw("capabilities")});
-        client              = info.string("name");
+        client              = values::detail::shown(info.string("name"));  // it is read in logs: cut and clean
         number              = ++host->sessions;
         initialized         = true;
         const auto& options = host->options;
@@ -421,8 +421,14 @@ private:
                 pending->abandon(bridge_code::cancelled, "The MCP service is closing");
             else if (host->queued >= maxQueuedCalls)
                 pending->abandon(bridge_code::generic, "The application has too many calls waiting; this one did not start");
-            else
-                host->post(performCall(Ticket{pending, host}, host, found, std::move(arguments), std::move(context)));
+            else {
+                try {
+                    host->post(performCall(Ticket{pending, host}, host, found, std::move(arguments), std::move(context)));
+                } catch (...) {
+                    host->pending.erase(pending);  // nothing will wait for it
+                    throw;
+                }
+            }
         }
         return transport::Reply::later([id, pending, service = host](std::chrono::steady_clock::time_point deadline) {
             auto                   result = pending->wait(deadline);

@@ -367,6 +367,16 @@ const Scenario mcpApplicationProtocol{
             for (const auto& report : reports)
                 check(report.arguments.empty());
         });
+        then("the name a client gives itself is cut and cleaned before the observer reads it", [&] {
+            std::string hello(initialize);
+            hello.replace(hello.find("\"test\""), 6, "\"a\\u001b[2J" + std::string(100, 'n') + "\"");
+            const Client forged{*service, hello};
+            reports.clear();
+            check(contains(forged.call("who"), "who "));
+            running.stop();
+            require(reports.size() == 1);
+            check(reports[0].client == "a?[2J" + std::string(59, 'n') + "...");
+        });
     }};
 
 const Scenario mcpApplicationLifecycle{"The application's MCP ends with its service or its application", [] {

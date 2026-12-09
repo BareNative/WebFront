@@ -2254,6 +2254,8 @@ private:
                 close();
             } catch (const std::exception& error) {
                 log::warn("A service of the application did not close cleanly: {}", error.what());
+            } catch (...) {
+                log::warn("A service of the application did not close cleanly");
             }
         }
     }
