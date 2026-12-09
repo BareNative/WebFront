@@ -166,6 +166,14 @@ const Scenario mcpDeferredTools{"A tool may answer later with a ResultTask", [] 
                                         },
                                         webfront::callers::anyone,
                                         mcp::expose{.model = true, .readOnly = true, .description = "Measure later"});
+                                    app.cppFunction(
+                                        "byReference",
+                                        [&app](const Probe& probe) -> webfront::ResultTask<int> {
+                                            co_await app.resumeAfter(5ms);
+                                            co_return probe.pin;  // the page's arguments are gone by now: the copy is the coroutine's
+                                        },
+                                        webfront::callers::anyone,
+                                        mcp::expose{.model = true, .readOnly = true, .description = "Shared, by reference"});
                                     app.mcpTool(
                                         "note",
                                         [&](const mcp::Call& call, const Probe& probe) -> webfront::ResultTask<void> {

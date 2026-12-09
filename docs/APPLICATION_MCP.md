@@ -56,7 +56,7 @@ are declarations: even a conforming host may call a tool for a view without a pe
 Every call runs on the application's server context, like the page's calls: keep a synchronous tool quick, return a
 `webfront::ResultTask<R>` to wait for something ([ASYNC_EXECUTION](ASYNC_EXECUTION.md#calls-of-the-applications-mcp)), and
 expect no answer before the server runs. A call not answered within `Options::callTimeout` (30 seconds) gets `webfront.timeout`; one that
-had not started does not start. At most 64 calls wait for a server that does not run; the next ones fail at once with
+had not started does not start. At most 64 calls are queued or suspended at once (a call counts until its task is destroyed, and a task that ignores its stop request holds its place until the application stops); the next ones fail at once with
 `webfront.error`. A call and the observer belong to the application, not to the service: closing the service does not wait
 for them, so what they capture lives as long as the application. A call ended this way stops its task: a stop callback of the task runs on the thread that ends the call, which is
 the one that answers the client, so keep it short. A function shared with the page that answers later returns an owning
@@ -66,7 +66,7 @@ outside the contract, the code of a `webfront::BridgeError`, or `webfront.error`
 sent gets: the tool ran). `serve` is called, like the registration of the tools, before the application serves and from the thread
 that destroys it.
 
-`Options::onCall` is told, on the server context, the tool, session, client, audiences, duration and outcome of each call.
+`Options::onCall` is told, on the server context (on the thread that ends the call when a stopped call finishes inline), the tool, session, client, audiences, duration and outcome of each call.
 Arguments are left out unless `Options::reportArguments` is set. Refused HTTP requests never reach it.
 
 ## Writes

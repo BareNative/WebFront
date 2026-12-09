@@ -1650,7 +1650,7 @@ private:
 
     /// A coroutine that owns what it forwards: a function returning a ResultTask may take its argument by reference.
     template <typename R, typename Callable, typename... Args>
-    static R forwardLater(std::shared_ptr<Callable> function, Args... arguments) {
+    static R forwardLater(std::shared_ptr<Callable> function, std::remove_cvref_t<Args>... arguments) {
         co_return co_await std::invoke(*function, std::move(arguments)...);
     }
 
