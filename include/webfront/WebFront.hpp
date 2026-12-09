@@ -3010,7 +3010,7 @@ struct NoEmbeddedFrontend {
                                  "-DWEBFRONT_EMBED_WEBVIEW2=ON (Windows), -DWEBFRONT_EMBED_WKWEBVIEW=ON (macOS) or -DWEBFRONT_EMBED_CEF=ON");
     }
     static void open(std::string_view, std::string_view) {
-        initializeFrontend();
+        initialize();
     }
 };
 
