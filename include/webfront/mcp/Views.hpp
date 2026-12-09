@@ -57,7 +57,8 @@ inline bool validViewDomain(std::string_view origin) noexcept {
         return false;
     if (const auto colon = origin.rfind(':'); colon != std::string_view::npos) {
         const auto port = origin.substr(colon + 1);
-        if (port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string_view::npos)
+        if (port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string_view::npos || std::stoi(std::string(port)) < 1
+            || std::stoi(std::string(port)) > 65535)
             return false;
         origin = origin.substr(0, colon);
     }

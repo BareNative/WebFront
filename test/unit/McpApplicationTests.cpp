@@ -568,7 +568,9 @@ const Scenario mcpViewResources{
                                        "https://169.254.169.254",
                                        "https://172.31.0.1",
                                        "https://100.100.0.1",
-                                       "https://256.1.1.1"})
+                                       "https://256.1.1.1",
+                                       "https://example.com:99999",
+                                       "https://example.com:0"})
                 refused({
                     mcp::View{.name = "measure", .html = "x", .connectDomains = {domain}}
                 });
