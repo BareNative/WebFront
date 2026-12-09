@@ -87,7 +87,8 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
 
   | MCP Apps host | Version | Platform | Date | Result |
   | --- | --- | --- | --- | --- |
-  | none tried yet | | | | |
+  | Goose desktop (extension `streamable_http` through a local relay that added the token; model `qwen2.5-coder:14b` on Ollama) | 1.62.0 | Linux (Ubuntu), x86-64 | 2026-12-09 | Works: `measure` called from the conversation (textual result), `ui://measure/measure` read and shown, the view's button measures again and its pin can be changed (`measure` and `history` called by the view). |
+  | ChatGPT Desktop (Codex runtime, `[mcp_servers]` of `~/.codex/config.toml`, HTTP with `Authorization`) | 26.1201.41126 | Linux (Ubuntu), x86-64 | 2026-12-09 | Tool call from the conversation works, the textual result is right (`sample` 3, same simulation as the window); **no view shown**, text only, although the host declares `io.modelcontextprotocol/ui` and reads `ui://measure/measure` (seen through a logging relay that added the token). Not accepted. |
 
   The reference host of the MCP Apps SDK is a web page: it does not reach the loopback listener without a proxy that
   adds the token. A desktop host has to be tried by hand before a row is written and the views' API is declared stable.
