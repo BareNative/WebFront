@@ -188,7 +188,6 @@ private:
 /// runs it; this bounds what an unresponsive application accumulates.
 inline constexpr std::size_t maxQueuedCalls = 64;
 
-/// What the sessions of a service share: its tools, its observer, its write switch and the way onto the application.
 /// A view as a resource: what `resources/list` says of it, and the answer to `resources/read`.
 struct Resource {
     std::string name;
@@ -223,6 +222,7 @@ inline Resource makeResource(const View& view, std::string_view application, std
     return resource;
 }
 
+/// What the sessions of a service share: its tools, its observer, its write switch and the way onto the application.
 struct Host {
     std::shared_ptr<const std::vector<Tool>> tools;
     std::vector<Resource>                    resources;
