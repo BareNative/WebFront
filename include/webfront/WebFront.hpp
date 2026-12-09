@@ -285,10 +285,10 @@ inline int ensureFrontendInitialized() {
         frontend::detail::traceStartup("frontend initialization");
         // Through a pointer the optimizer does not follow: the initialize() of a frontend that is not compiled always throws,
         // and MSVC would report the trace below as unreachable (C4702).
-        void (*volatile initialize)() = [] {
+        void (*volatile initializeFrontend)() = [] {
             Frontend::initialize();
         };
-        initialize();
+        initializeFrontend();
         frontend::detail::traceStartup("frontend initialized");
     });
     return 0;
@@ -3010,7 +3010,7 @@ struct NoEmbeddedFrontend {
                                  "-DWEBFRONT_EMBED_WEBVIEW2=ON (Windows), -DWEBFRONT_EMBED_WKWEBVIEW=ON (macOS) or -DWEBFRONT_EMBED_CEF=ON");
     }
     static void open(std::string_view, std::string_view) {
-        initialize();
+        initializeFrontend();
     }
 };
 
