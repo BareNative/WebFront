@@ -21,15 +21,24 @@ int main() {
     measure_example::Bench bench;
     webfront::WebFront     app{webfront::WebFrontConfig{.port = "0"}};
     measure_example::declare(app, bench);
-    const auto  service = webfront::mcp::serve(app, {.name = "measure"});
-    std::thread server([&app] {
-        app.run();
-    });
-    const auto  url    = service->url();
-    const auto  port   = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
-    const auto  token  = service->clientEnvironment().at("WEBFRONT_MCP_TOKEN");
-    int         status = 0;
-    const auto  expect = [&status](bool held, const std::string& what, const std::string& answer) {
+    const auto service = webfront::mcp::serve(app, {.name = "measure"});
+    // Joined whatever happens below: a thread still joinable at the end of the scope would terminate the process.
+    struct Server {
+        webfront::WebFront& app;
+        std::thread         thread{[this] {
+            app.run();
+        }};
+        ~Server() {
+            app.stop();
+            if (thread.joinable())
+                thread.join();
+        }
+    } server{app};
+    const auto url    = service->url();
+    const auto port   = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
+    const auto token  = service->clientEnvironment().at("WEBFRONT_MCP_TOKEN");
+    int        status = 0;
+    const auto expect = [&status](bool held, const std::string& what, const std::string& answer) {
         if (!held) {
             std::fprintf(stderr, "%s: %s\n", what.c_str(), answer.c_str());
             status = 1;
@@ -52,6 +61,10 @@ int main() {
     expect(has(answer, R"("text":"{\"value\":0.601,\"unit\":\"V\",\"sample\":1}")"), "the textual result", answer);
     answer = terminal("tools/call", R"({"name":"history","arguments":{}})");
     expect(has(answer, "Unknown tool"), "a tool of the view alone", answer);
+    for (const auto* pin : {R"({"name":"measure","arguments":{"pin":16}})", R"({"name":"measure","arguments":{"pin":-1}})"}) {
+        answer = terminal("tools/call", pin);
+        expect(has(answer, "webfront.malformed"), "a pin out of its range", answer);
+    }
 
     const auto viewer = client(
         R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}},"clientInfo":{"name":"viewer","version":"1"}}})");
@@ -68,7 +81,5 @@ int main() {
     answer = viewer("tools/call", R"({"name":"history","arguments":{}})");
     expect(has(answer, R"("volts":[0.601,0.602])"), "the history of the view", answer);
 
-    app.stop();
-    server.join();
     return status;
 }
