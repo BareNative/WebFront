@@ -19,6 +19,7 @@ file(WRITE "${work}/outside.js" "x();")
 file(WRITE "${work}/ui/module.js" "import {a} from './a.js';")
 file(WRITE "${work}/ui/sheet.css" "@import 'other.css';")
 string(REPEAT "y" 5000 large)
+string(REPEAT "\n" 600 lines)
 refused("<script src=\"https://elsewhere.example.org/a.js\"></script>" "is external")
 refused("<img src=\"http://127.0.0.1/a.png\">" "is external")
 refused("<script src=\"../outside.js\"></script>" "is not a file under")
@@ -28,9 +29,12 @@ refused("<link rel=\"stylesheet\" href=\"sheet.css\">" "@import")
 refused("<iframe src=\"page.html\"></iframe>" "cannot be put in a view")
 refused("<img src=sheet.css>" "quote the value")
 refused("<p>${large}</p>" "over the limit")
+refused("<p>${lines}</p>" "over the limit")  # a line break takes six bytes once escaped
 
 foreach(domain IN ITEMS http://example.com https://localhost https://app.localhost:8080 https://127.0.0.1 "https://[::1]"
-        https://2130706433 https://0x7f000001 https://127.1 https://0.0.0.0 https://example.com/path)
+        https://2130706433 https://0x7f000001 https://127.1 https://0.0.0.0 https://example.com/path
+        https://10.0.0.5 https://192.168.1.1 https://169.254.169.254 https://172.16.0.1 https://100.64.0.1 https://999.1.1.1 https://224.0.0.1
+        https://1.2.3.4.5)
     file(WRITE "${work}/domain/CMakeLists.txt" "cmake_minimum_required(VERSION 3.31)
 project(domain NONE)
 include(\"${ROOT}/cmake/WebFrontMcpView.cmake\")

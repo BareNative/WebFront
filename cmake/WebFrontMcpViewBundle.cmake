@@ -225,12 +225,19 @@ while(rest MATCHES "<(script|style|link|img|source|video|audio|track|input|ifram
 endwhile()
 string(APPEND page "${rest}")
 
-# The size the document takes as a JSON string, as the service sends it.
+# The size the document takes as a JSON string, as the service sends it: a backslash or a quotation mark takes two bytes,
+# a line break or a tab six (\u00XX), and the answer adds its envelope, which the margin and the origins cover.
 set(escaped "${page}")
-foreach(character IN ITEMS "\\" "\"" "\n" "\r" "\t")
+foreach(character IN ITEMS "\\" "\"")
     string(REPLACE "${character}" "xx" escaped "${escaped}")
 endforeach()
+foreach(character IN ITEMS "\n" "\r" "\t")
+    string(REPLACE "${character}" "xxxxxx" escaped "${escaped}")
+endforeach()
 string(LENGTH "${escaped}" size)
+math(EXPR size "${size} + 1024")
+string(LENGTH "${CONNECT}${RESOURCE}" origins_size)
+math(EXPR size "${size} + 2 * ${origins_size}")
 if(size GREATER MAX_BYTES)
     fail("the view takes ${size} bytes, over the limit of ${MAX_BYTES}")
 endif()

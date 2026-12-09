@@ -423,6 +423,8 @@ public:
             }
             if (method == "resources/read") {
                 params.only({"uri", "_meta"});
+                if (!params.has("uri"))
+                    return error(id, -32602, "resources/read needs a uri");
                 const auto uri = params.string("uri");
                 // A client without MCP Apps has no resource here, whatever it asks for.
                 if (views)

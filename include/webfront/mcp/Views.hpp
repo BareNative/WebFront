@@ -13,6 +13,9 @@
 
 #pragma once
 
+#include "transport/Json.hpp"
+
+#include <array>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -43,8 +46,8 @@ inline bool validViewName(std::string_view name) noexcept {
     return true;
 }
 
-/// Whether `origin` is a public `https://` or `wss://` origin, which may start with `*.`: never this machine, whose
-/// services a view must not reach.
+/// Whether `origin` is a public `https://` or `wss://` origin, which may start with `*.`: never this machine, nor a
+/// private, link-local or shared address of its network, whose services a view must not reach.
 inline bool validViewDomain(std::string_view origin) noexcept {
     if (origin.starts_with("https://"))
         origin.remove_prefix(8);
@@ -76,20 +79,29 @@ inline bool validViewDomain(std::string_view origin) noexcept {
     if (last >= 'a' && last <= 'z')
         return true;  // a name
     // Otherwise an address, spelled as four decimal numbers: no other spelling of the loopback gets through.
-    std::size_t numbers = 0, start = 0;
+    std::array<int, 4> octets{};
+    std::size_t        numbers = 0, start = 0;
     while (start <= host.size()) {
         auto end = host.find('.', start);
         if (end == std::string::npos)
             end = host.size();
         const auto part = std::string_view(host).substr(start, end - start);
-        if (part.empty() || part.size() > 3 || part.find_first_not_of("0123456789") != std::string_view::npos || (part.size() > 1 && part.front() == '0'))
+        if (part.empty() || part.size() > 3 || part.find_first_not_of("0123456789") != std::string_view::npos || (part.size() > 1 && part.front() == '0')
+            || numbers == 4)
             return false;
-        if (numbers == 0 && (part == "127" || part == "0"))
+        octets[numbers] = std::stoi(std::string(part));
+        if (octets[numbers] > 255)
             return false;
         ++numbers;
         start = end + 1;
     }
-    return numbers == 4;
+    if (numbers != 4)
+        return false;
+    const auto [a, b, c, d] = octets;
+    static_cast<void>(c), static_cast<void>(d);
+    // This host, a private network, link-local (with the metadata services of the clouds), shared address space, multicast and reserved.
+    return !(a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && b >= 64 && b <= 127) || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31)
+             || (a == 192 && b == 168));
 }
 
 /// @throws std::invalid_argument for a view that cannot be served
@@ -98,6 +110,11 @@ inline void checkView(const View& view) {
         throw std::invalid_argument("A view name is 1 to 128 letters, digits, '_' or '-'");
     if (view.html.empty())
         throw std::invalid_argument("The view '" + view.name + "' is empty");
+    try {  // json::quote copies the other bytes as they are: a document that is not UTF-8 would make an answer that is not JSON
+        transport::validateInput(json::quote(view.html), view.html.size() * 6 + 16);
+    } catch (const std::exception&) {
+        throw std::invalid_argument("The view '" + view.name + "' is not valid UTF-8");
+    }
     for (const auto* domains : {&view.connectDomains, &view.resourceDomains})
         for (const auto& domain : *domains)
             if (!validViewDomain(domain))

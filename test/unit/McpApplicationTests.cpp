@@ -556,7 +556,19 @@ const Scenario mcpViewResources{
             refused({});
             refused({view, view});
             refused({view}, 100);
-            for (const auto* domain : {"https://localhost", "https://127.0.0.1:9", "http://example.com", "https://2130706433"})
+            refused({
+                mcp::View{.name = "measure", .html = "<p>\xE9</p>"}
+            });  // not UTF-8
+            for (const auto* domain : {"https://localhost",
+                                       "https://127.0.0.1:9",
+                                       "http://example.com",
+                                       "https://2130706433",
+                                       "https://10.1.2.3",
+                                       "https://192.168.0.9",
+                                       "https://169.254.169.254",
+                                       "https://172.31.0.1",
+                                       "https://100.100.0.1",
+                                       "https://256.1.1.1"})
                 refused({
                     mcp::View{.name = "measure", .html = "x", .connectDomains = {domain}}
                 });
@@ -571,6 +583,8 @@ const Scenario mcpViewResources{
             const auto read = viewer.send(R"({"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"ui://my%20bench/measure"}})");
             check(contains(read, R"("text":"<!DOCTYPE html><p>measure \"é\"</p>")"));
             check(contains(viewer.send(R"({"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"ui://my%20bench/other"}})"), "-32002"));
+            check(contains(viewer.send(R"({"jsonrpc":"2.0","id":6,"method":"resources/list","params":{"cursor":"x"}})"), "-32602"));
+            check(contains(viewer.send(R"({"jsonrpc":"2.0","id":7,"method":"resources/read","params":{}})"), "-32602"));
         });
         then("a terminal client sees no resource and no pointer to one", [&] {
             const Client text{*service};
