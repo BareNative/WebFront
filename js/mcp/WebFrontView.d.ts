@@ -1,3 +1,6 @@
+/** `webFront` in an MCP Apps view, from the declaration of the window: `(webFront as WebFrontInView<typeof webFront>).host`. */
+export type WebFrontInView<T> = T & {readonly host: WebFrontViewHost};
+
 /** What `webFront` adds in an MCP Apps view; `webFront.ready`, `cppFunction` and `list` are those of the window. */
 export interface WebFrontViewHost {
     /** What the host declared at `ui/initialize`. */
