@@ -120,18 +120,8 @@ public:
     /// Ends the call without its result: it does not start if it has not, its task is asked to stop, a late result is
     /// dropped. From any thread, the one of the call included.
     void abandon(std::string_view code, std::string_view message) {
-        std::optional<TaskHandle> stop;
-        {
-            const std::scoped_lock lock{mutex};
-            if (answer)
-                return;
-            ended  = code;
-            answer = errorResult(code, message);
-            stop   = task;
-        }
-        changed.notify_all();
-        if (stop)
-            stop->requestStop();  // outside the lock: the stop may complete the task at once
+        std::unique_lock lock{mutex};
+        end(lock, code, message);
     }
     /// The task that performs the call, to stop when it is abandoned.
     void attach(const TaskHandle& handle) {
@@ -157,16 +147,31 @@ public:
         std::unique_lock lock{mutex};
         if (!changed.wait_until(lock, deadline, [this] {
                 return answer.has_value();
-            })) {
-            lock.unlock();
-            abandon(bridge_code::timeout, "The call was not answered within its delay; its effect is unknown");
+            }))
+            end(lock, bridge_code::timeout, "The call was not answered within its delay; its effect is unknown");  // before anything can answer
+        if (!lock.owns_lock())
             lock.lock();
-        }
         answered = true;                    // before the response leaves: its id may be used again as soon as it does
         return std::exchange(*answer, {});  // read once; the call may stay listed a while
     }
 
 private:
+    /// Ends the call if nothing has answered it, as the same step that found it unanswered, then asks its task to stop,
+    /// which runs the stop callbacks of the task on this thread: they are short, like those of any `std::stop_token`.
+    /// Leaves `lock` released.
+    void end(std::unique_lock<std::mutex>& lock, std::string_view code, std::string_view message) {
+        std::optional<TaskHandle> stop;
+        if (!answer) {
+            ended  = code;
+            answer = errorResult(code, message);
+            stop   = task;
+        }
+        lock.unlock();
+        changed.notify_all();
+        if (stop)
+            stop->requestStop();  // outside the lock: the stop may complete the task at once
+    }
+
     std::mutex                 mutex;
     std::condition_variable    changed;
     std::optional<std::string> answer;
@@ -230,6 +235,8 @@ public:
             report.succeeded = false;
             report.code      = ended;
         }
+        if (!report.succeeded && report.code.empty())
+            report.code = bridge_code::cancelled;  // the task stopped itself: the client is answered so, by its ticket
         if (!host->options.onCall)
             return;
         try {
@@ -402,14 +409,25 @@ private:
     std::mutex mutex;                     // `calls` and `terminated`
     // By the request id, as the client spells it. Owned, not weak: the last weak reference is released inside the standard
     // library, which ThreadSanitizer does not see.
-    std::map<std::string, std::shared_ptr<PendingCall>> calls;
+    std::map<std::string, std::shared_ptr<PendingCall>> calls;  // by idKey
     bool                                                terminated = false;
 
-    void cancel(const std::string& id) {
+    /// What identifies a request, whatever its spelling: the string `"run"` is `"\u0072un"`, the number 4 is `4.0`.
+    static std::string idKey(std::string_view id) {
+        try {
+            if (id.starts_with('"'))
+                return "s" + transport::stringValue(id);
+            if (const auto exact = values::detail::exactInteger(id))
+                return "n" + std::to_string(*exact);
+        } catch (const std::exception&) { }
+        return "t" + std::string(id);
+    }
+
+    void cancel(std::string_view requestId) {
         std::shared_ptr<PendingCall> pending;
         {
             const std::scoped_lock lock{mutex};
-            if (const auto found = calls.find(id); found != calls.end())
+            if (const auto found = calls.find(idKey(requestId)); found != calls.end())
                 pending = found->second;
         }
         if (pending)
@@ -525,7 +543,7 @@ private:
                 // Answered, or dropped by everyone before an answer was read.
                 return call.second->isAnswered() || call.second.use_count() == 1;
             });
-            if (!calls.try_emplace(id, pending).second)
+            if (!calls.try_emplace(idKey(id), pending).second)
                 return error(id, -32600, "A request with this id is still in progress");
             over = terminated;
         }

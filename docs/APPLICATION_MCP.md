@@ -58,7 +58,9 @@ Every call runs on the application's server context, like the page's calls: keep
 expect no answer before the server runs. A call not answered within `Options::callTimeout` (30 seconds) gets `webfront.timeout`; one that
 had not started does not start. At most 64 calls wait for a server that does not run; the next ones fail at once with
 `webfront.error`. A call and the observer belong to the application, not to the service: closing the service does not wait
-for them, so what they capture lives as long as the application. A result has `structuredContent` described by the tool's `outputSchema` and a text; a
+for them, so what they capture lives as long as the application. A call ended this way stops its task: a stop callback of the task runs on the thread that ends the call, which is
+the one that answers the client, so keep it short. A function shared with the page that answers later returns an owning
+type (`std::string`, not `std::string_view`). A result has `structuredContent` described by the tool's `outputSchema` and a text; a
 failure is `isError` with `_meta["webfront/error"]` holding `code` and `message`: `webfront.malformed` for an argument
 outside the contract, the code of a `webfront::BridgeError`, or `webfront.error` (which is also what a result that cannot be
 sent gets: the tool ran). `serve` is called, like the registration of the tools, before the application serves and from the thread

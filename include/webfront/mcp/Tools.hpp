@@ -34,13 +34,14 @@ namespace webfront::mcp {
 /// the view that shows it and what it does. The page's access requirement does not apply to MCP, which has its own
 /// admission (the token of the service).
 struct expose {
-    bool model    = false;  ///< The model of the client may call it.
-    bool app      = false;  ///< A view of MCP Apps may call it.
-    bool readOnly = false;  ///< It never changes anything (`readOnlyHint`).
-    /// It reads, and changes something only when the write switch lets it, which it checks itself (Call::writesAllowed).
-    bool        writesConditionally = false;
-    std::string view{};         ///< The view that shows it, empty without one.
-    std::string description{};  ///< What it does, as the model reads it.
+    bool        model    = false;  ///< The model of the client may call it.
+    bool        app      = false;  ///< A view of MCP Apps may call it.
+    bool        readOnly = false;  ///< It never changes anything (`readOnlyHint`).
+    std::string view{};            ///< The view that shows it, empty without one.
+    std::string description{};     ///< What it does, as the model reads it.
+    /// It reads, and changes something only when the write switch lets it, which it checks itself (Call::writesAllowed):
+    /// only a tool of `mcpTool` that takes the `const mcp::Call&` can.
+    bool writesConditionally = false;
 };
 
 /// The audiences a tool was declared for. It is a declaration, not a proof of who calls (ADR-030 section 8).

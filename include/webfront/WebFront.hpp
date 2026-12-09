@@ -1619,9 +1619,20 @@ private:
         static_assert((!std::same_as<Args, UI> && ...) && (!std::same_as<Args, mcp::Call> && ...),
                       "A function shared with MCP takes only business arguments: neither UI nor mcp::Call. Register two "
                       "adapters, app.cppFunction for the page and app.mcpTool for MCP, that call the same operation");
+        static_assert(
+            [] {
+                if constexpr (mcp::detail::ResultTaskOf<std::remove_cvref_t<R>>::value)
+                    return !mcp::values::detail::borrowedText<typename mcp::detail::ResultTaskOf<std::remove_cvref_t<R>>::Type>;
+                else
+                    return true;
+            }(),
+            "A function shared with MCP that answers later returns an owning type (std::string, not std::string_view): the page "
+            "encodes its answer after the coroutine that forwards the arguments is gone");
         refuseReservedName(functionName);
         if (cppFunctions.contains(functionName))
             return false;
+        if (exposed.writesConditionally)
+            throw std::invalid_argument("The MCP tool '" + functionName + "' reads the write switch through mcp::Call: register it with app.mcpTool");
         mcpTools.check(functionName, exposed);
         // One callable object for both sides: a state it keeps is the same state.
         auto       shared      = std::make_shared<std::decay_t<decltype(function)>>(std::forward<decltype(function)>(function));
@@ -1658,6 +1669,8 @@ private:
     void addMcpTool(std::string name, auto&& function, mcp::expose exposed) {
         auto           shared     = std::make_shared<std::decay_t<decltype(function)>>(std::forward<decltype(function)>(function));
         constexpr bool contextual = std::same_as<First, mcp::Call>;
+        if (!contextual && exposed.writesConditionally)
+            throw std::invalid_argument("The MCP tool '" + name + "' reads the write switch through mcp::Call: it takes `const mcp::Call&` first");
         mcpTools.check(name, exposed);
         if constexpr (std::is_void_v<First>)
             mcpTools.add(mcp::detail::makeAnyTool<false, R>(std::move(name), std::move(exposed), std::move(shared)));

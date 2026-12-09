@@ -66,6 +66,11 @@ webfront::ResultTask<int> waitForRelease(webfront::WebFront& app, Watch& watch) 
     co_return 7;
 }
 
+webfront::ResultTask<int> stoppedByItself() {
+    co_await stdexec::just_stopped();
+    co_return 1;
+}
+
 struct Running {
     webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
     std::thread        server;
@@ -105,6 +110,20 @@ struct Client {
         return std::async(std::launch::async, [this, name = std::move(name), id] {
             return call(name, "{}", id);
         });
+    }
+    /// A request whose id is given as it is written on the wire.
+    [[nodiscard]] std::future<std::string> laterWithId(std::string name, std::string id) const {
+        return std::async(std::launch::async, [this, name = std::move(name), id = std::move(id)] {
+            return send("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":{\"name\":\"" + name + "\",\"arguments\":{}}}");
+        });
+    }
+    [[nodiscard]] int cancelWithId(std::string_view id) const {
+        return roundTrip(port,
+                         post(port,
+                              token,
+                              "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":" + std::string(id) + "}}",
+                              session))
+            .status;
     }
     [[nodiscard]] int cancel(unsigned id) const {
         return roundTrip(port,
@@ -216,6 +235,12 @@ const Scenario mcpCallStops{"A waiting call is stopped by its cancellation, its 
                                     check(client.cancel(4) == 202);
                                     stopped(call, "webfront.cancelled");
                                 });
+                                then("a cancellation names its request by value, however it is written", [&] {
+                                    auto call = client.laterWithId("wait", "\"run\"");
+                                    require(started());
+                                    check(client.cancelWithId("\"\\u0072un\"") == 202);
+                                    stopped(call, "webfront.cancelled");
+                                });
                                 then("the end of its session stops it", [&] {
                                     auto call = client.later("wait");
                                     require(started());
@@ -238,6 +263,32 @@ const Scenario mcpCallStops{"A waiting call is stopped by its cancellation, its 
                                     stopped(call, "webfront.cancelled");
                                 });
                             }};
+
+const Scenario mcpStoppedTool{"A tool that stops itself is reported as cancelled, as its client is answered", [] {
+                                  using namespace mcpcalltests;
+                                  Running                  running;
+                                  std::mutex               mutex;
+                                  std::vector<std::string> codes;
+                                  running.app.mcpTool(
+                                      "quit",
+                                      [] {
+                                          return stoppedByItself();
+                                      },
+                                      mcp::expose{.model = true, .description = "Stops"});
+                                  const auto service = mcp::serve(running.app, {.name = "bench", .onCall = [&](const mcp::CallReport& report) {
+                                                                                    const std::scoped_lock lock{mutex};
+                                                                                    codes.push_back(report.code);
+                                                                                }});
+                                  running.start();
+                                  const Client client{*service};
+                                  then("the report and the answer carry the same code", [&] {
+                                      check(contains(client.call("quit"), "webfront.cancelled"));
+                                      check(eventually([&] {
+                                          const std::scoped_lock lock{mutex};
+                                          return codes.size() == 1 && codes.front() == "webfront.cancelled";
+                                      }));
+                                  });
+                              }};
 
 const Scenario mcpCallDeadline{"A call that outlives its delay is stopped and answered as timed out", [] {
                                    using namespace mcpcalltests;
@@ -339,7 +390,7 @@ const Scenario mcpWriteSwitch{
                 ++loads;
                 return std::string("passed and loaded");
             },
-            mcp::expose{.model = true, .writesConditionally = true, .description = "Run the bench"});
+            mcp::expose{.model = true, .description = "Run the bench", .writesConditionally = true});
         app.mcpTool(
             "slow",
             [&] {
@@ -347,8 +398,16 @@ const Scenario mcpWriteSwitch{
             },
             mcp::expose{.model = true, .description = "Write slowly"});
         checkThrows<std::invalid_argument>([&] {
-            app.mcpTool("both", [] { }, mcp::expose{.model = true, .readOnly = true, .writesConditionally = true, .description = "Both"});
+            app.mcpTool("both", [] { }, mcp::expose{.model = true, .readOnly = true, .description = "Both", .writesConditionally = true});
         });
+        checkThrows<std::invalid_argument>([&] {  // nothing in it could read the switch
+            app.mcpTool("blind", [] { }, mcp::expose{.model = true, .description = "Blind", .writesConditionally = true});
+        });
+        checkThrows<std::invalid_argument>([&] {
+            app.cppFunction("shared", [] { }, webfront::callers::anyone, mcp::expose{.model = true, .description = "Shared", .writesConditionally = true});
+        });
+        // The fields keep the order they had: an initializer written by position keeps its meaning.
+        check(mcp::expose{true, false, false, {}, "Measures"}.description == "Measures");
         const auto   service = mcp::serve(app, {.name = "bench"});
         const Client client{*service};
 
