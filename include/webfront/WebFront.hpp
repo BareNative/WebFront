@@ -17,6 +17,7 @@
 #include "details/SpaceState.hpp"
 #include "dom/Document.hpp"
 #include "frontend/Frontend.hpp"
+#include "frontend/StartupTrace.hpp"
 #include "frontend/WindowControl.hpp"
 #include "http/HTTPServer.hpp"
 #include "Introspection.hpp"
@@ -281,7 +282,9 @@ template <frontend::FrontendType Frontend>
 inline int ensureFrontendInitialized() {
     static std::once_flag initialized;
     std::call_once(initialized, [] {
+        frontend::detail::traceStartup("frontend initialization");
         Frontend::initialize();
+        frontend::detail::traceStartup("frontend initialized");
     });
     return 0;
 }
@@ -823,6 +826,7 @@ private:
         // The exchange of the binding secret for the client cookie; the secret is part of the path, so it is never logged.
         readBinding->useNamespace(httpPort);
         bindRoute = httpServer.addRoute(std::string(ReadBinding::bindPath), readBinding->exchangeHandler(), true);
+        frontend::detail::traceStartup("application constructed");
     }
 
 public:
@@ -2720,7 +2724,8 @@ private:
     // Keyed by identifier alone: a document is closed and erased on its connection's closed event, before the link is
     // released and its identifier can be reused, so two connections never share an entry.
     std::map<WebLinkId, std::shared_ptr<dom::detail::State>> domDocuments;
-    std::thread                                              serverThread;  // Background thread running the HTTP server
+    std::thread                                              serverThread;        // Background thread running the HTTP server
+    std::atomic_flag                                         firstBrowserTraced;  // the startup trace names the first one only
 
 private:
     static Task flushDomAfter(UI ui, std::shared_ptr<dom::detail::State> state) {
@@ -2843,6 +2848,8 @@ private:
                     }
                 } started{this, event.webLinkId};
                 const auto ui = uiOf(event.webLinkId);
+                if (!firstBrowserTraced.test_and_set())
+                    frontend::detail::traceStartup("first browser connected");
                 if (bindKey) {
                     // The page swaps this one-time secret for the cookie that binds its reads to its browser client.
                     try {

@@ -17,6 +17,7 @@ these entries stays in the GitHub releases and the Git history.
 - `webfront_mcp_view()` builds an MCP Apps view as one document, which the application's MCP serves as a `ui://` resource ([APPLICATION_MCP](APPLICATION_MCP.md#views-mcp-apps), #844).
 - A view calls the application with `webFront.ready` and `webFront.cppFunction` as the window does, and reads its host with `webFront.host` ([APPLICATION_MCP](APPLICATION_MCP.md#the-page-of-a-view), #845).
 - The `mcp-measure` example shows one measure in the window, to an MCP client and in its view ([APPLICATION_MCP](APPLICATION_MCP.md#example), #846).
+- `WEBFRONT_STARTUP_TRACE=1` also times the application, the navigation and the page of a WebKitGTK window, and `test/tools/StartupBenchmark.py` measures start-up time and memory ([PERFORMANCE](PERFORMANCE.md), #857).
 
 ## [1.4.0] - 2026-12-08
 

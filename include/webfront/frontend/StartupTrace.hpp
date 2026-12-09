@@ -12,10 +12,12 @@
 
 #pragma once
 
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -85,6 +87,32 @@ namespace webfront::frontend::detail {
 #endif
 }
 
+/// A milestone that the page reports: its name and the instant, in milliseconds since the Unix epoch.
+struct PageMilestone {
+    std::string_view name;
+    long long        epochMilliseconds;
+};
+
+/// The names the page probe may report: a page cannot write anything else on the standard error of the application.
+inline constexpr std::string_view pageMilestoneNames[] = {"navigation start", "DOM content loaded", "bridge ready", "first contentful paint"};
+
+/// Reads "<name>@<milliseconds since the epoch>" as the page probe posts it; nothing for another text.
+[[nodiscard]] inline std::optional<PageMilestone> parsePageMilestone(std::string_view text) noexcept {
+    const auto at = text.rfind('@');
+    if (at == std::string_view::npos)
+        return std::nullopt;
+    const auto name   = text.substr(0, at);
+    long long  time   = 0;
+    const auto digits = text.substr(at + 1);
+    const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), time);
+    if (digits.empty() || parsed.ec != std::errc{} || parsed.ptr != digits.data() + digits.size() || time <= 0)
+        return std::nullopt;
+    for (const auto known : pageMilestoneNames)
+        if (name == known)
+            return PageMilestone{known, time};
+    return std::nullopt;
+}
+
 /// WEBFRONT_STARTUP_TRACE=1 reports the milestones of a view's start on standard error: one object per session, whose
 /// creation is the origin of the session's own clock. A labelled trace (a secondary window, named by its page) writes its
 /// label in parentheses after "WebFront startup", so that the milestones of two windows opening together stay apart and
@@ -92,6 +120,7 @@ namespace webfront::frontend::detail {
 class StartupTrace {
     std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
 
+public:
     /// Read at each milestone, not once: an application may set the variable between two openings. On Windows the process
     /// environment block is read, which SetEnvironmentVariableW changes and the C runtime's copy does not follow.
     [[nodiscard]] static bool enabled() noexcept {
@@ -105,7 +134,6 @@ class StartupTrace {
 #endif
     }
 
-public:
     std::string label;  // empty: the application's own window
 
     void operator()(const char* milestone) const noexcept {
@@ -119,7 +147,29 @@ public:
                          millisecondsSinceProcessStart(),
                          static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - created).count()));
     }
+
+    /// A milestone of the page, converted to the clock of the other ones (milliseconds since the process was executed).
+    void page(const PageMilestone& milestone) const noexcept {
+        const auto sinceStart = millisecondsSinceProcessStart();
+        if (!enabled() || sinceStart < 0)
+            return;
+        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        std::fprintf(stderr,
+                     "WebFront startup%s%s%s: page %.*s at %lld ms\n",
+                     label.empty() ? "" : " (",
+                     label.c_str(),
+                     label.empty() ? "" : ")",
+                     static_cast<int>(milestone.name.size()),
+                     milestone.name.data(),
+                     milestone.epochMilliseconds - (static_cast<long long>(now) - sinceStart));
+    }
 };
+
+/// A milestone of the application as a whole, which no view's session times.
+inline void traceStartup(const char* milestone) noexcept {
+    if (StartupTrace::enabled())
+        std::fprintf(stderr, "WebFront startup: %s at %lld ms\n", milestone, millisecondsSinceProcessStart());
+}
 
 /// The window appears nearly transparent and becomes opaque once, at the page's first frame or when the delay expires.
 /// This decides; the frontend sets the opacity and runs the timer.
