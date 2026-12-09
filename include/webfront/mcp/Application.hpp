@@ -149,6 +149,10 @@ public:
         const std::scoped_lock lock{mutex};
         return ended;
     }
+    /// Whether its answer was read: the call is no longer in progress, whoever still holds it.
+    [[nodiscard]] bool isAnswered() const noexcept {
+        return answered;
+    }
     std::string wait(std::chrono::steady_clock::time_point deadline) {
         std::unique_lock lock{mutex};
         if (!changed.wait_until(lock, deadline, [this] {
@@ -158,6 +162,7 @@ public:
             abandon(bridge_code::timeout, "The call was not answered within its delay; its effect is unknown");
             lock.lock();
         }
+        answered = true;                    // before the response leaves: its id may be used again as soon as it does
         return std::exchange(*answer, {});  // read once; the call may stay listed a while
     }
 
@@ -167,6 +172,7 @@ private:
     std::optional<std::string> answer;
     std::string                ended;
     std::optional<TaskHandle>  task;
+    std::atomic<bool>          answered{false};
 };
 
 /// The calls waiting for the application's context at once. A call that timed out stays queued until the application
@@ -516,7 +522,8 @@ private:
         {
             const std::scoped_lock lock{mutex};
             std::erase_if(calls, [](const auto& call) {
-                return call.second.use_count() == 1;  // answered: no one else holds it
+                // Answered, or dropped by everyone before an answer was read.
+                return call.second->isAnswered() || call.second.use_count() == 1;
             });
             if (!calls.try_emplace(id, pending).second)
                 return error(id, -32600, "A request with this id is still in progress");

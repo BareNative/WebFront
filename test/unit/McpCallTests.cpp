@@ -388,3 +388,25 @@ const Scenario mcpWriteSwitch{
             check(contains(client.call("write"), "webfront.denied"));
         });
     }};
+
+const Scenario mcpCallIdReuse{"An answered call frees its request id, even while its task still runs", [] {
+                                  using namespace mcpcalltests;
+                                  Running running;
+                                  running.app.mcpTool(
+                                      "one",
+                                      [] {
+                                          return 1;
+                                      },
+                                      mcp::expose{.model = true, .description = "One"});
+                                  const auto service = mcp::serve(running.app,
+                                                                  {.name = "bench", .onCall = [](const mcp::CallReport&) {
+                                                                       std::this_thread::sleep_for(200ms);  // the task is not over when its answer leaves
+                                                                   }});
+                                  running.start();
+                                  const Client client{*service};
+                                  then("the next request with the same id runs", [&] {
+                                      check(contains(client.call("one"), R"("structuredContent":{"value":1})"));
+                                      check(contains(client.call("one"), R"("structuredContent":{"value":1})"));
+                                      running.stop();
+                                  });
+                              }};
