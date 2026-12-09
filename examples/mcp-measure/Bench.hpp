@@ -37,7 +37,8 @@ public:
     Reading measure(const Probe& probe) {
         const std::scoped_lock lock{mutex};
         ++samples;
-        const double volts = 0.2 * probe.pin + 0.001 * static_cast<double>(samples % 100);
+        // One division, so that every platform gets the same double.
+        const double volts = static_cast<double>(200 * probe.pin + static_cast<int>(samples % 100)) / 1000.0;
         history.volts.push_back(volts);
         if (history.volts.size() > 20)
             history.volts.erase(history.volts.begin());
