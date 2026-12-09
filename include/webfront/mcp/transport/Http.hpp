@@ -520,7 +520,10 @@ public:
                 } catch (...) {  // whatever the facade throws: an exception leaving a thread would end the program
                     listener.reset();
                     withdraw();
-                    facade->failed();
+                    try {
+                        facade->failed();
+                    } catch (...) {  // the listener is over; nothing is left to tell
+                    }
                 }
             });
         } catch (...) {
@@ -829,7 +832,7 @@ private:
         Answer     answer;
         try {
             answer = endpoint.handle(request, body);
-        } catch (const std::exception&) {
+        } catch (...) {
             answer = refusal(500, "The MCP request failed");
         }
         try {

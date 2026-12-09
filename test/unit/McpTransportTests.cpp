@@ -58,6 +58,39 @@ struct Facade {
     void closing() noexcept { }
 };
 
+// A facade that throws what is not an exception of the standard library, then fails to report that it stopped.
+struct Throwing {
+    struct Conversation {
+        bool                       ready = false;
+        std::optional<std::string> receive(std::string_view message) {
+            const transport::Object request{message};
+            if (request.string("method") == "tools/list")
+                throw 42;
+            if (!request.has("id"))
+                return std::nullopt;
+            ready = true;
+            return "{\"jsonrpc\":\"2.0\",\"id\":" + request.raw("id") + ",\"result\":{}}";
+        }
+        void terminate() { }
+        bool isInitialized() const {
+            return ready;
+        }
+        bool lastEnvelopeAccepted() const {
+            return true;
+        }
+    };
+    std::unique_ptr<Conversation> converse(const std::string&) {
+        return std::make_unique<Conversation>();
+    }
+    bool closed() const {
+        return false;
+    }
+    void failed() {
+        throw 42;
+    }
+    void closing() noexcept { }
+};
+
 std::string token(const std::filesystem::path& directory, std::string_view name) {
     const transport::Object configuration{transport::readEndpoint(directory, transport::configurationFile)};
     const transport::Object server{transport::Object(configuration.raw("mcpServers")).raw(name)};
@@ -275,6 +308,19 @@ const Scenario mcpEvictedSession{"The eviction of the least recently used MCP se
                                              static_cast<void>(openSession(port, secret));
                                          require(pending.get().find("terminated") != std::string::npos);
                                          check(served->gate(1).current() == 0);  // a younger session was not touched
+                                     });
+                                 }};
+
+const Scenario mcpThrowingFacade{"What a facade throws never ends the program", [] {
+                                     using namespace mcptransporttests;
+                                     webfront::test::TemporaryDirectory root;
+                                     transport::PrivateDirectory        directory{root.path() / "private"};
+                                     const auto                         secret = transport::nonce();
+                                     transport::Server<Throwing>        server(std::make_shared<Throwing>(), directory.path, "throwing", secret);
+                                     const auto                         session = "Mcp-Session-Id: " + openSession(server.port(), secret) + "\r\n";
+                                     then("a request whose handling throws is answered 500 and the listener goes on", [&] {
+                                         check(roundTrip(server.port(), post(server.port(), secret, request(2), session)).status == 500);
+                                         check(roundTrip(server.port(), post(server.port(), secret, cancellation(2), session)).status == 202);
                                      });
                                  }};
 
