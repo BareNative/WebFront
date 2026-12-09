@@ -123,16 +123,15 @@ public:
         std::unique_lock lock{mutex};
         end(lock, code, message);
     }
-    /// The task that performs the call, to stop when it is abandoned.
-    void attach(const TaskHandle& handle) {
-        {
-            const std::scoped_lock lock{mutex};
-            if (ended.empty()) {
-                task = handle;
-                return;
-            }
+    /// The task that performs the call, to stop when it is abandoned. A call that was ended before returns the task: the
+    /// caller asks it to stop once it holds no lock, since the stop callbacks of a task run on the thread that asks.
+    [[nodiscard]] std::optional<TaskHandle> attach(const TaskHandle& handle) {
+        const std::scoped_lock lock{mutex};
+        if (ended.empty()) {
+            task = handle;
+            return std::nullopt;
         }
-        handle.requestStop();
+        return handle;
     }
     /// The code of what abandoned the call, empty when nothing did.
     [[nodiscard]] std::string abandonedAs() {
@@ -549,7 +548,8 @@ private:
         }
         if (over)
             pending->abandon(bridge_code::cancelled, "The MCP session ended");
-        bool closing = false, busy = false;
+        bool                      closing = false, busy = false;
+        std::optional<TaskHandle> late;
         {
             const std::scoped_lock lock{host->mutex};
             host->pending.insert(pending);
@@ -557,13 +557,15 @@ private:
             busy    = !closing && host->queued >= maxQueuedCalls;
             if (!closing && !busy) {
                 try {
-                    pending->attach(host->post(performCall(Ticket{pending, host}, host, found, std::move(arguments), std::move(context))));
+                    late = pending->attach(host->post(performCall(Ticket{pending, host}, host, found, std::move(arguments), std::move(context))));
                 } catch (...) {
                     host->pending.erase(pending);  // nothing will wait for it
                     throw;
                 }
             }
         }
+        if (late)
+            late->requestStop();  // the call ended while it was being posted
         if (closing)
             pending->abandon(bridge_code::cancelled, "The MCP service is closing");
         if (busy)

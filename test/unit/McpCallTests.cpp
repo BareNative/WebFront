@@ -66,6 +66,10 @@ webfront::ResultTask<int> waitForRelease(webfront::WebFront& app, Watch& watch) 
     co_return 7;
 }
 
+webfront::Task idleTask() {
+    co_return;
+}
+
 webfront::ResultTask<int> stoppedByItself() {
     co_await stdexec::just_stopped();
     co_return 1;
@@ -289,6 +293,18 @@ const Scenario mcpStoppedTool{"A tool that stops itself is reported as cancelled
                                       }));
                                   });
                               }};
+
+const Scenario mcpLateAttach{"A call ended before its task is attached hands the task back, to be stopped where no lock is held", [] {
+                                 using namespace mcpcalltests;
+                                 webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
+                                 const auto         handle = app.spawn(idleTask());
+                                 then("the task of an ended call is returned, that of a live one is kept", [&] {
+                                     mcp::detail::PendingCall ended, live;
+                                     ended.abandon(webfront::bridge_code::cancelled, "ended first");
+                                     check(ended.attach(handle).has_value());
+                                     check(!live.attach(handle).has_value());
+                                 });
+                             }};
 
 const Scenario mcpCallDeadline{"A call that outlives its delay is stopped and answered as timed out", [] {
                                    using namespace mcpcalltests;
