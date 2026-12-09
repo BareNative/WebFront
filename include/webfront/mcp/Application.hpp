@@ -62,7 +62,8 @@ struct Options {
     unsigned short port = 0;
     /// The private directory of this service, which must not exist yet; a new one in the temporary directory by default.
     std::filesystem::path directory = {};
-    /// Told of every call, on the application's server context. It must not throw.
+    /// Told of every call, on the application's server context. It must not throw. A call runs until the application
+    /// stops, not only until the service closes: what this and the tools capture lives as long as the application.
     std::function<void(const CallReport&)> onCall = {};
     /// The arguments are left out of the reports unless this is set: they may hold anything a client sends.
     bool reportArguments = false;
@@ -137,6 +138,10 @@ private:
 };
 
 /// What the sessions of a service share: its tools, its observer and the way onto the application's context.
+/// The calls waiting for the application's context at once. A call that timed out stays queued until the application
+/// runs it; this bounds what an unresponsive application accumulates.
+inline constexpr std::size_t maxQueuedCalls = 64;
+
 struct Host {
     std::shared_ptr<const std::vector<Tool>> tools;
     Options                                  options;
@@ -145,6 +150,7 @@ struct Host {
     std::set<std::shared_ptr<PendingCall>>   pending;
     bool                                     closed = false;
     std::atomic<std::size_t>                 sessions{0};
+    std::atomic<std::size_t>                 queued{0};  ///< The tasks of calls that were posted and not yet destroyed.
 
     /// Refuses further calls and ends those that wait.
     void close() {
@@ -199,10 +205,15 @@ struct Host {
 /// Held by the queued work: a task that is destroyed without having answered still ends its call.
 struct Ticket {
     std::shared_ptr<PendingCall> call;
-    Ticket(std::shared_ptr<PendingCall> pending) : call(std::move(pending)) { }
+    std::shared_ptr<Host>        owner;
+    Ticket(std::shared_ptr<PendingCall> pending, std::shared_ptr<Host> host) : call(std::move(pending)), owner(std::move(host)) {
+        ++owner->queued;
+    }
     Ticket(Ticket&&) noexcept = default;
     Ticket(const Ticket&)     = delete;
     ~Ticket() {
+        if (owner)
+            --owner->queued;
         if (call)
             call->abandon(bridge_code::cancelled, "The application did not run the call");
     }
@@ -325,7 +336,7 @@ private:
         json::Reader      reader{types};
         bool              declared = false;
         reader.array([&] {
-            declared |= reader.rawValue() == "\"text/html;profile=mcp-app\"";
+            declared |= reader.string() == "text/html;profile=mcp-app";
         });
         return declared;
     }
@@ -408,8 +419,10 @@ private:
             host->pending.insert(pending);
             if (host->closed)
                 pending->abandon(bridge_code::cancelled, "The MCP service is closing");
+            else if (host->queued >= maxQueuedCalls)
+                pending->abandon(bridge_code::generic, "The application has too many calls waiting; this one did not start");
             else
-                host->post(performCall(Ticket{pending}, host, found, std::move(arguments), std::move(context)));
+                host->post(performCall(Ticket{pending, host}, host, found, std::move(arguments), std::move(context)));
         }
         return transport::Reply::later([id, pending, service = host](std::chrono::steady_clock::time_point deadline) {
             auto                   result = pending->wait(deadline);
@@ -482,6 +495,10 @@ public:
     void close() {
         state->close();
     }
+    /// For serve(): what the closer of the service depends on.
+    [[nodiscard]] std::weak_ptr<void> owner() const {
+        return state;
+    }
     /// For serve(): what closes the service while it still exists.
     [[nodiscard]] std::function<void()> closer() const {
         return [weak = std::weak_ptr<State>(state)] {
@@ -524,7 +541,7 @@ template <typename App>
     if (options.name.empty())
         throw std::invalid_argument("The application's MCP needs the application's name");
     auto host     = std::make_shared<detail::Host>();
-    host->tools   = app.mcpCatalog().seal();
+    host->tools   = app.mcpCatalog().snapshot();
     host->options = std::move(options);
     host->post    = [&app](Task task) {
         static_cast<void>(app.spawn(std::move(task)));
@@ -533,7 +550,8 @@ template <typename App>
         if (!tool.exposed.view.empty())
             throw std::invalid_argument("The MCP tool '" + tool.name + "' names the view '" + tool.exposed.view + "', which the application does not have");
     auto service = std::make_unique<Service>(host, host->options.directory);
-    app.closeOnShutdown(service->closer());
+    app.mcpCatalog().commit(host->tools);  // the listener is open: a failure before this leaves the catalogue to complete
+    app.closeOnShutdown(service->owner(), service->closer());
     return service;
 }
 

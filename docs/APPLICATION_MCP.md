@@ -55,7 +55,9 @@ are declarations: even a conforming host may call a tool for a view without a pe
 
 Every call runs on the application's server context, like the page's calls: keep a tool quick, and expect no answer
 before the server runs. A call not answered within `Options::callTimeout` (30 seconds) gets `webfront.timeout`; one that
-had not started does not start. A result has `structuredContent` described by the tool's `outputSchema` and a text; a
+had not started does not start. At most 64 calls wait for a server that does not run; the next ones fail at once with
+`webfront.error`. A call and the observer belong to the application, not to the service: closing the service does not wait
+for them, so what they capture lives as long as the application. A result has `structuredContent` described by the tool's `outputSchema` and a text; a
 failure is `isError` with `_meta["webfront/error"]` holding `code` and `message`: `webfront.malformed` for an argument or a
 result outside the contract, the code of a `webfront::BridgeError`, or `webfront.error`.
 

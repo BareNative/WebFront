@@ -1363,7 +1363,7 @@ public:
                      callers::Requirement requirement,
                      mcp::expose          exposed,
                      std::source_location location = std::source_location::current()) {
-        using Callable = std::remove_cvref_t<Function>;
+        using Callable = std::decay_t<Function>;
         static_assert(detail::has_callable_traits<Callable>,
                       "webfront::BasicWF::cppFunction: a function exposed to MCP has one concrete signature (no generic lambda)");
         using Traits = detail::callable_traits<Callable>;
@@ -1384,7 +1384,7 @@ public:
      */
     template <typename Function>
     void mcpTool(std::string name, Function&& function, mcp::expose exposed) {
-        using Callable = std::remove_cvref_t<Function>;
+        using Callable = std::decay_t<Function>;
         static_assert(detail::has_callable_traits<Callable>, "webfront::BasicWF::mcpTool: a tool has one concrete signature (no generic lambda)");
         using Traits = detail::callable_traits<Callable>;
         [&]<typename... Args>(std::type_identity<std::tuple<Args...>>) {
@@ -1398,8 +1398,11 @@ public:
     }
     /// Runs `close` when the application shuts down, before its server stops: a service that waits for work of the
     /// application ends there. For the services of WebFront (webfront::mcp::serve).
-    void closeOnShutdown(std::function<void()> close) {
-        serviceClosers.push_back(std::move(close));
+    void closeOnShutdown(std::weak_ptr<void> owner, std::function<void()> close) {
+        std::erase_if(serviceClosers, [](const auto& closer) {
+            return closer.first.expired();  // the service is gone: its hook would only stay
+        });
+        serviceClosers.emplace_back(std::move(owner), std::move(close));
     }
 
     /**
@@ -2242,11 +2245,11 @@ private:
     friend struct pty::detail::PageRegistration;
     std::vector<std::function<void()>> ptyPageCleanups;
 
-    mcp::detail::Catalog               mcpTools;
-    std::vector<std::function<void()>> serviceClosers;
+    mcp::detail::Catalog                                               mcpTools;
+    std::vector<std::pair<std::weak_ptr<void>, std::function<void()>>> serviceClosers;
 
     void closeServices() noexcept {
-        for (const auto& close : std::exchange(serviceClosers, {})) {
+        for (const auto& [owner, close] : std::exchange(serviceClosers, {})) {
             try {
                 close();
             } catch (const std::exception& error) {

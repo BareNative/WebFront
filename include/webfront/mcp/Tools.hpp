@@ -147,10 +147,18 @@ public:
         check(tool.name, tool.exposed);
         tools.push_back(std::move(tool));
     }
+    /// What a service would serve, without closing the catalogue yet.
+    [[nodiscard]] std::shared_ptr<const std::vector<Tool>> snapshot() const {
+        return served ? served : std::make_shared<const std::vector<Tool>>(tools);
+    }
+    /// Closes the catalogue on what a service now serves.
+    void commit(std::shared_ptr<const std::vector<Tool>> snapshot) {
+        if (!served)
+            served = std::move(snapshot);
+    }
     /// Closes the catalogue and gives what a service serves.
     [[nodiscard]] std::shared_ptr<const std::vector<Tool>> seal() {
-        if (!served)
-            served = std::make_shared<const std::vector<Tool>>(tools);
+        commit(snapshot());
         return served;
     }
 

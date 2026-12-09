@@ -188,6 +188,24 @@ const Scenario mcpCatalogue{"A tool of the application's MCP is declared whole, 
                                         }
                                     }
                                 });
+                                then("a service that does not open leaves the catalogue open", [&] {
+                                    webfront::WebFront other{webfront::WebFrontConfig{.port = "0"}};
+                                    other.mcpTool("tied", [] { }, mcp::expose{.model = true, .view = "ghost", .description = "Tied to no view"});
+                                    checkThrows<std::invalid_argument>([&] {
+                                        static_cast<void>(mcp::serve(other, {.name = "bench"}));
+                                    });
+                                    checkNothrow([&] {
+                                        other.mcpTool("later", [] { }, mcp::expose{.model = true, .description = "Declared after the failure"});
+                                    });
+                                });
+                                then("a function is shared by its name as well as by its address", [&] {
+                                    static const auto named = [] {
+                                        return 3;
+                                    };
+                                    int (*plain)() = +named;
+                                    check(app.cppFunction("byName", *plain, anyone, exposed));
+                                    check(app.cppFunction("byAddress", plain, anyone, exposed));
+                                });
                                 then("serving needs a name and closes the catalogue", [&] {
                                     checkThrows<std::invalid_argument>([&] {
                                         static_cast<void>(mcp::serve(app, {.name = ""}));
@@ -300,6 +318,12 @@ const Scenario mcpApplicationProtocol{
             check(contains(text.call("pageOnly"), "Unknown tool"));
             check(writes == 0);
         });
+        then("a client that spells its MIME type with an escape is a client with MCP Apps", [&] {
+            std::string hello(viewsHello);
+            hello.replace(hello.find("text/html"), 9, "text\\/html");
+            const Client viewer{*service, hello};
+            check(contains(viewer.send(listTools), R"("visibility":["app"])"));
+        });
         then("a client with MCP Apps also sees the tools of the views, with their visibility", [&] {
             const Client viewer{*service, viewsHello};
             const auto   list = viewer.send(listTools);
@@ -410,6 +434,24 @@ const Scenario mcpApplicationLifecycle{"The application's MCP ends with its serv
                                                std::this_thread::sleep_for(std::chrono::milliseconds(100));
                                                running.stop();
                                                check(runs == 0);  // the abandoned call never starts
+                                           });
+                                           then("an application that does not run holds a bounded number of calls", [&] {
+                                               Running running;
+                                               running.app.mcpTool(
+                                                   "answer",
+                                                   [] {
+                                                       return 1;
+                                                   },
+                                                   exposed);
+                                               const auto   service = mcp::serve(running.app, {.name = "bench", .callTimeout = std::chrono::milliseconds(20)});
+                                               const Client client{*service};
+                                               for (unsigned id = 0; id < 64; ++id)
+                                                   check(contains(client.call("answer", "{}", id + 10), "webfront.timeout"));
+                                               check(contains(client.call("answer", "{}", 99), "too many calls waiting"));
+                                               running.start();  // the queued calls start and leave
+                                               std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                                               check(contains(client.call("answer", "{}", 100), "\"isError\":false"));
+                                               running.stop();
                                            });
                                            then("a tool may close its own service", [&] {
                                                Running                       running;
