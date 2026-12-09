@@ -19,6 +19,10 @@ these entries stays in the GitHub releases and the Git history.
 - The `mcp-measure` example shows one measure in the window, to an MCP client and in its view ([APPLICATION_MCP](APPLICATION_MCP.md#example), #846).
 - `WEBFRONT_STARTUP_TRACE=1` also times the application, the navigation and the page of a WebKitGTK window, and `test/tools/StartupBenchmark.py` measures start-up time and memory ([PERFORMANCE](PERFORMANCE.md), #857).
 
+### Changed
+
+- A WebKitGTK window in distribution mode probes `bwrap` while its libraries load, which shortens the start by the probe's time ([WEBKITGTK](WEBKITGTK.md#startup-and-first-display), #858).
+
 ## [1.4.0] - 2026-12-08
 
 WebFront 1.4 ships with developer environment 1.4.0. The bridge carries standard containers and your own structures, streams

@@ -241,14 +241,30 @@ inline void initialize(SandboxMode mode = SandboxMode::development) {
     static std::optional<SandboxMode> prepared;
     if (prepared && *prepared != mode)
         throw std::runtime_error("WebKitGTK: cannot mix development and distribution frontends in one process");
-    if (!prepared) {
-        if (prepareSandboxLaunch(sandboxLauncherPath(), mode))
+    // The sandbox probe is a child process: it runs while the libraries are loaded and the toolkit starts.
+    std::optional<SandboxLaunch> sandbox;
+    if (!prepared)
+        sandbox.emplace(sandboxLauncherPath(), mode);
+    const auto acceptSandbox = [&] {
+        if (!sandbox)
+            return;
+        sandbox->finish();
+        if (sandbox->notice)
             log::warn("WebKitGTK development mode: sandbox disabled for native views; select WEBFRONT_DISTRIBUTION for packaged applications");
         else
             log::info("WebKitGTK distribution mode: sandbox required");
         prepared = mode;
+        sandbox.reset();
+    };
+    bool displayOpened = false;
+    try {
+        displayOpened = api().init();
+    } catch (...) {
+        acceptSandbox();  // a refused sandbox is reported first, whatever else fails
+        throw;
     }
-    if (!api().init())
+    acceptSandbox();
+    if (!displayOpened)
         throw std::runtime_error("WebKitGTK: cannot open a display; set DISPLAY or WAYLAND_DISPLAY for a working desktop, or run under xvfb-run -a");
 }
 

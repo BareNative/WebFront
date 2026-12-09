@@ -297,21 +297,29 @@ nothing over 1 MiB, checks a file again when its size or modification time chang
 does not report font stacks: its checks type-check TypeScript, and a new check would change the environment's published
 archive.
 
-### Critical path and prewarming (analysis)
+### Construction of the application (measured)
 
-This is reasoning from the code and the traces of the issue, not a measurement; the reference machine has not been
-used to qualify it. The sequence of a start is: `Frontend::initialize()` (toolkit and GPU initialization, about 90 ms in
-the issue's trace), then the server's bind and listen in the constructor of the application, then at `show()` the
-network session, the context (which launches a spare web process), the view and the load. The server answers no
-request before `show()` starts its thread, and the load is requested only when the view exists, so listening before
-`Frontend::initialize()` would move nothing on the path to the first request: it was not done. What can overlap is the
-launch of the web and network processes with the application's own start, which the creation of the context at
-construction would allow. It is not done because the context and the view take values known only at `show()` (the content
-policy, the view's secret and origin, the window options, and `media`, which sets the environment of the processes at
-creation); a context created earlier would have to be thrown away when any of them differs, and WebKitGTK has no
-per-process environment (see above). A change would need the reference machine to show a gain on the first request
-and a rule for what happens when the options differ, and the same question for WebView2 and WKWebView, whose web
-content starts with the view.
+Time spent before the view exists, in a distribution build of the Game of Life, on a Ryzen 9 3900X with WebKitGTK 6.0 in a
+Wayland session (#858; one machine, see [PERFORMANCE](PERFORMANCE.md)):
+
+| Step | Time |
+| --- | ---: |
+| `bwrap` probe of the sandbox (`sh` then `bwrap --unshare-all true`) | 12 ms |
+| `dlopen` of `libwebkitgtk-6.0.so.4` and its libraries | 26 ms |
+| `gtk_init_check` | 65 ms |
+| of which waiting for the settings portal (`org.freedesktop.portal.Settings.ReadAll`) | 55 ms |
+| the server: routes, bind and listen | under 10 ms |
+
+- **The probe runs beside the two next steps**: it is started first and its result is required before `initialize()`
+  returns, so before any view; a refused launcher refuses the start with the same diagnostic, and is reported before a
+  missing display. No thread is added. This removes the probe's time from the start (median of `frontend initialized` 110 to 90 ms with
+  empty caches, 140 to 130 ms with primed ones, interleaved starts on a loaded machine).
+- **The settings portal is not WebFront's**: GTK asks it synchronously and the desktop's service takes that long to answer
+  any caller. `GDK_DEBUG=no-portals` brings `gtk_init_check` to 6 ms, but also takes the portal's settings and file
+  dialogs away: it is not set.
+- **Listening before `Frontend::initialize()` would gain nothing**: the server takes a few milliseconds, answers no request
+  before `show()` starts its thread, and the load is requested only when the view exists.
+- Disabling Vulkan or choosing a renderer (`GDK_DISABLE=vulkan`, `GSK_RENDERER=gl`) made `gtk_init_check` slower there.
 
 ## Development and distribution
 
