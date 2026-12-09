@@ -26,6 +26,8 @@ struct Inner {
 #elif defined(REJECT_DUPLICATE_NAME)
     int values{};
     int other{};
+#elif defined(REJECT_DUPLICATE_MEMBER)
+    int values{};
 #elif defined(REJECT_UNBUILDABLE_ELEMENT)
     struct Element {
         Element(int number) : value(number) { }
@@ -51,6 +53,8 @@ struct webfront::bridge::Struct<Inner> {
     static constexpr std::string_view name = "Inner";
 #if defined(REJECT_DUPLICATE_NAME)
     static constexpr auto fields = std::tuple{field("values", &Inner::values), field("values", &Inner::other)};
+#elif defined(REJECT_DUPLICATE_MEMBER)
+    static constexpr auto fields = std::tuple{field("low", &Inner::values, 0, 1), field("high", &Inner::values)};
 #else
     static constexpr auto fields = std::tuple{field("values", &Inner::values)};
 #endif

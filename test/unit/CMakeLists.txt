@@ -620,7 +620,7 @@ endif()
 
 # A type outside the value contract of the application's MCP does not compile, inside a structure either (ADR-030, section 3).
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
-  foreach(_case IN ITEMS NESTED_INT64 BORROWED_INPUT CONST_INPUT UNBUILDABLE_ELEMENT VOLATILE_FIELD DUPLICATE_NAME)
+  foreach(_case IN ITEMS NESTED_INT64 BORROWED_INPUT CONST_INPUT UNBUILDABLE_ELEMENT VOLATILE_FIELD DUPLICATE_NAME DUPLICATE_MEMBER)
     add_test(NAME McpValuesRejects.${_case} COMMAND ${CMAKE_CXX_COMPILER} -std=c++23 -fsyntax-only -I${PROJECT_SOURCE_DIR}/include
         -DREJECT_${_case} ${CMAKE_CURRENT_SOURCE_DIR}/McpValuesRejects.cpp)
     set_tests_properties(McpValuesRejects.${_case} PROPERTIES PASS_REGULAR_EXPRESSION "constraint|requires" TIMEOUT 60 LABELS fast)

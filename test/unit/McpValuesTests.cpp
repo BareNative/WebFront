@@ -47,6 +47,12 @@ struct Narrow {
 struct Impossible {
     float ratio{};
 };
+struct Inverted {
+    int count{};
+};
+struct Misnamed {
+    int count{};
+};
 struct Limits {
     int    count{};
     float  gain{};
@@ -98,6 +104,16 @@ struct webfront::bridge::Struct<mcpvaluestests::Limits> {
                                                           field("open", &T::open, 0.0, std::numeric_limits<double>::infinity())};
 };
 template <>
+struct webfront::bridge::Struct<mcpvaluestests::Inverted> {
+    static constexpr std::string_view name   = "Inverted";
+    static constexpr auto             fields = std::tuple{field("count", &mcpvaluestests::Inverted::count, 2, 1)};
+};
+template <>
+struct webfront::bridge::Struct<mcpvaluestests::Misnamed> {
+    static constexpr std::string_view name   = "Misnamed";
+    static constexpr auto             fields = std::tuple{field("\xE9tat", &mcpvaluestests::Misnamed::count)};
+};
+template <>
 struct webfront::bridge::Struct<mcpvaluestests::Probe> {
     using T                                  = mcpvaluestests::Probe;
     static constexpr std::string_view name   = "Probe";
@@ -147,13 +163,16 @@ const Scenario mcpValueSchemas{
     "The MCP value contract describes the types as JSON schemas",
     [] {
         then("the input schema carries the names, the types, the bounds and the required fields", [] {
-            const auto schema = values::inputSchema<Probe>();
+            const std::string anyDouble = R"({"type":"number","minimum":-1.7976931348623157e+308,"maximum":1.7976931348623157e+308})";
+            const auto        schema    = values::inputSchema<Probe>();
             require(schema
                     == R"({"type":"object","properties":{"pin":{"type":"integer","minimum":0,"maximum":30},"label":{"type":"string"},)"
                        R"("average":{"type":"boolean"},"samples":{"anyOf":[{"type":"integer","minimum":-2147483648,"maximum":2147483647},{"type":"null"}]},)"
-                       R"("ranges":{"type":"array","items":{"type":"object","properties":{"low":{"type":"number"},"high":{"type":"number"}},)"
-                       R"("required":["low","high"],"additionalProperties":false}},"note":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
-                       R"("required":["pin","label","average","ranges"],"additionalProperties":false})");
+                       R"("ranges":{"type":"array","items":{"type":"object","properties":{"low":)"
+                           + anyDouble + R"(,"high":)" + anyDouble
+                           + R"(},)"
+                             R"("required":["low","high"],"additionalProperties":false}},"note":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
+                             R"("required":["pin","label","average","ranges"],"additionalProperties":false})");
             require(values::emptyInputSchema() == R"({"type":"object","additionalProperties":false})");
         });
         then("a structure is its own output schema and any other value is enveloped", [] {
@@ -290,6 +309,12 @@ const Scenario mcpValuesExactness{"MCP values keep their exact meaning at the ed
                                               values::inputSchema<Impossible>();
                                           });
                                           check(values::outputSchema<float>().find("\"maximum\":") != std::string::npos);
+                                          checkThrows<std::logic_error>([] {
+                                              values::inputSchema<Inverted>();
+                                          });
+                                          checkThrows<std::logic_error>([] {
+                                              values::outputSchema<Misnamed>();
+                                          });
                                       });
                                       then("a result keeps the bounds its schema announces", [] {
                                           checkThrows<values::ValueError>([] {

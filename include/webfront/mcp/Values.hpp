@@ -92,6 +92,16 @@ consteval bool admittedMembers() {
         using Field = std::remove_reference_t<decltype(std::declval<T&>().*(member.pointer))>;
         if constexpr (!admitted<std::remove_const_t<Field>, D, Seen...>() || (D == Direction::input && std::is_const_v<Field>))
             all = false;
+        // Two properties of one member would overwrite each other once both are validated.
+        if constexpr (D == Direction::input) {
+            unsigned described = 0;
+            bridge::forEachMember<T>([&](const auto& other) {
+                if constexpr (requires { member.pointer == other.pointer; })
+                    described += member.pointer == other.pointer ? 1U : 0U;
+            });
+            if (described > 1)
+                all = false;
+        }
     });
     return all;
 }
@@ -153,9 +163,11 @@ std::pair<double, double> effectiveBounds(double min, double max) {
 
 template <typename T, typename Bound>
 std::string boundedSchema(Bound min, Bound max) {
-    if constexpr (integer<T>)
+    if constexpr (integer<T>) {
+        if (static_cast<T>(min) > static_cast<T>(max))
+            throw std::logic_error("The bounds of a described member admit no value of its type");
         return "{\"type\":\"integer\",\"minimum\":" + number(static_cast<T>(min)) + ",\"maximum\":" + number(static_cast<T>(max)) + "}";
-    else {
+    } else {
         const auto [low, high] = effectiveBounds<T>(static_cast<double>(min), static_cast<double>(max));
         return "{\"type\":\"number\",\"minimum\":" + number(low) + ",\"maximum\":" + number(high) + "}";
     }
@@ -173,6 +185,12 @@ std::string structureSchema() {
             schema = boundedSchema<M>(member.min, member.max);
         else
             schema = schemaOf<M, D>();
+        // json::quote copies other bytes as they are, and one such name would make the whole tool list unreadable.
+        try {
+            transport::validateInput(json::quote(member.name));
+        } catch (const std::invalid_argument&) {
+            throw std::logic_error("The name of a described member is not UTF-8");
+        }
         properties += (properties.empty() ? "" : ",") + json::quote(member.name) + ":" + schema;
         if (D == Direction::output || !OptionalOf<M>::value)
             required += (required.empty() ? "" : ",") + json::quote(member.name);
@@ -189,10 +207,8 @@ std::string schemaOf() {
         return "{\"type\":\"string\"}";
     else if constexpr (integer<T>)
         return boundedSchema<T>(std::numeric_limits<T>::min(), std::numeric_limits<T>::max());
-    else if constexpr (std::same_as<T, float>)  // a client must know that 1e50 does not fit
+    else if constexpr (floating<T>)  // a client must know that 1e50 does not fit a float, nor 1e309 a double
         return boundedSchema<T>(-std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity());
-    else if constexpr (floating<T>)
-        return "{\"type\":\"number\"}";
     else if constexpr (OptionalOf<T>::value)
         return "{\"anyOf\":[" + schemaOf<typename OptionalOf<T>::Value, D>() + ",{\"type\":\"null\"}]}";
     else if constexpr (VectorOf<T>::value)
