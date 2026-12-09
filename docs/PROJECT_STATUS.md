@@ -79,6 +79,18 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   environment release. Until then agents can follow `docs/DEVELOPING_WITH_AGENTS.md`. First-contact
   guidance for agents (README section, `docs/DEVELOPING_WITH_AGENTS.md`, `webfront_write_agent_guide()`, configuration and
   startup notices) comes with the library.
+- **MCP of an application (opt-in, in distribution too).** `webfront::mcp::serve` serves the functions an application
+  exposes on its own loopback listener, and `webfront_mcp_view()` adds MCP Apps views ([guide](APPLICATION_MCP.md),
+  [ADR-030](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md), still proposed). Automated tests cover the protocol as a
+  terminal client and as a client with MCP Apps, and the view in a frame of the browser suite with a simulated host. No
+  streams, no push of state, no web or remote host.
+
+  | MCP Apps host | Version | Platform | Date | Result |
+  | --- | --- | --- | --- | --- |
+  | none tried yet | | | | |
+
+  The reference host of the MCP Apps SDK is a web page: it does not reach the loopback listener without a proxy that
+  adds the token. A desktop host has to be tried by hand before a row is written and the views' API is declared stable.
 - **Maintaining WebFront.** The repository is itself a `wf` project, selected with
   `--manifest-dir js/developer`. Build and publish its environment using
   [PUBLISHING](../js/developer/tools/PUBLISHING.md). Regenerate the core's versioned headers
