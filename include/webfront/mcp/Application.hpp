@@ -550,6 +550,8 @@ template <typename App>
 [[nodiscard]] std::unique_ptr<Service> serve(App& app, Options options) {
     if (options.name.empty())
         throw std::invalid_argument("The application's MCP needs the application's name");
+    if (options.callTimeout <= std::chrono::milliseconds::zero())
+        throw std::invalid_argument("The delay of a call of the application's MCP must be positive");
     auto host     = std::make_shared<detail::Host>();
     host->tools   = app.mcpCatalog().snapshot();
     host->options = std::move(options);

@@ -210,6 +210,9 @@ const Scenario mcpCatalogue{"A tool of the application's MCP is declared whole, 
                                     checkThrows<std::invalid_argument>([&] {
                                         static_cast<void>(mcp::serve(app, {.name = ""}));
                                     });
+                                    checkThrows<std::invalid_argument>([&] {
+                                        static_cast<void>(mcp::serve(app, {.name = "bench", .callTimeout = std::chrono::milliseconds{0}}));
+                                    });
                                     const auto service = mcp::serve(app, {.name = "bench"});
                                     checkThrows<std::logic_error>([&] {
                                         app.mcpTool("late", [] { }, exposed);

@@ -58,8 +58,10 @@ before the server runs. A call not answered within `Options::callTimeout` (30 se
 had not started does not start. At most 64 calls wait for a server that does not run; the next ones fail at once with
 `webfront.error`. A call and the observer belong to the application, not to the service: closing the service does not wait
 for them, so what they capture lives as long as the application. A result has `structuredContent` described by the tool's `outputSchema` and a text; a
-failure is `isError` with `_meta["webfront/error"]` holding `code` and `message`: `webfront.malformed` for an argument or a
-result outside the contract, the code of a `webfront::BridgeError`, or `webfront.error`.
+failure is `isError` with `_meta["webfront/error"]` holding `code` and `message`: `webfront.malformed` for an argument
+outside the contract, the code of a `webfront::BridgeError`, or `webfront.error` (which is also what a result that cannot be
+sent gets: the tool ran). `serve` is called, like the registration of the tools, before the application serves and from the thread
+that destroys it.
 
 `Options::onCall` is told, on the server context, the tool, session, client, audiences, duration and outcome of each call.
 Arguments are left out unless `Options::reportArguments` is set. Refused HTTP requests never reach it.

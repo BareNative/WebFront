@@ -57,7 +57,7 @@ struct Call {
 namespace detail {
 
 /// One tool. `invoke` validates the whole argument object, runs the function and encodes its result; it throws
-/// values::ValueError for an argument or a result outside the contract, and lets the function's exceptions through.
+/// values::ValueError for an argument outside the contract, and lets the function's exceptions through, a result that cannot be encoded being a std::runtime_error (the function ran).
 struct Tool {
     std::string                                                                    name;
     expose                                                                         exposed;
