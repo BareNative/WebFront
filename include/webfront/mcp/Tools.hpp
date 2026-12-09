@@ -16,6 +16,7 @@
 #include "../BridgeError.hpp"
 #include "Values.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -38,6 +39,9 @@ struct expose {
     bool        readOnly = false;  ///< It never changes anything (`readOnlyHint`).
     std::string view{};            ///< The view that shows it, empty without one.
     std::string description{};     ///< What it does, as the model reads it.
+    /// It reads, and changes something only when the write switch lets it, which it checks itself (Call::writesAllowed):
+    /// only a tool of `mcpTool` that takes the `const mcp::Call&` can.
+    bool writesConditionally = false;
 };
 
 /// The audiences a tool was declared for. It is a declaration, not a proof of who calls (ADR-030 section 8).
@@ -48,13 +52,22 @@ struct Visibility {
 
 /// The context of one call of a tool registered for MCP alone, which receives it as its first parameter (`const Call&`).
 struct Call {
-    std::string tool;
-    std::size_t session = 0;  ///< The MCP session, numbered by this service in the order of their `initialize`.
-    std::string client;       ///< The name the client declares: it proves nothing.
-    Visibility  visibility;
+    std::string                              tool;
+    std::size_t                              session = 0;    ///< The MCP session, numbered by this service in the order of their `initialize`.
+    std::string                              client;         ///< The name the client declares: it proves nothing.
+    Visibility                               visibility;
+    std::shared_ptr<const std::atomic<bool>> writeSwitch{};  // set by the service
+
+    /// Whether the application allows writes now (Service::setWritesAllowed). A tool with `writesConditionally` reads it
+    /// just before it changes something.
+    [[nodiscard]] bool writesAllowed() const noexcept {
+        return !writeSwitch || writeSwitch->load();
+    }
 };
 
 namespace detail {
+
+struct DeferredTool;  // DeferredTools.hpp
 
 /// One tool. `invoke` validates the whole argument object, runs the function and encodes its result; it throws
 /// values::ValueError for an argument outside the contract, and lets the function's exceptions through, a result that cannot be encoded being a std::runtime_error (the function ran).
@@ -63,7 +76,8 @@ struct Tool {
     expose                                                                         exposed;
     std::string                                                                    inputSchema;
     std::string                                                                    outputSchema;  ///< Empty for `void`.
-    std::function<values::Result(std::string_view arguments, const Call& context)> invoke;
+    std::function<values::Result(std::string_view arguments, const Call& context)> invoke;        ///< Empty for a deferred tool.
+    std::shared_ptr<const DeferredTool>                                            deferred{};
 };
 
 /// Whether a function of this signature can be a tool: nothing or one described structure of the value contract, and a
@@ -75,13 +89,9 @@ inline constexpr bool toolSignature<R> = values::Output<R>;
 template <typename R, typename A>
 inline constexpr bool toolSignature<R, A> = values::Output<R> && values::Input<std::remove_cvref_t<A>>;
 
-/// Builds the tool of `function`, which the page may share. `Contextual` says its first parameter is `const Call&`.
-template <bool Contextual, typename R, typename... Args, typename Function>
-Tool makeTool(std::string name, expose exposed, std::shared_ptr<Function> function) {
-    static_assert(toolSignature<std::remove_cvref_t<R>, Args...>,
-                  "An MCP tool takes nothing or one structure described with webfront::bridge::Struct, and returns nothing or a "
-                  "value of the contract of webfront/mcp/Values.hpp (docs/BRIDGE_TYPES.md)");
-    using Value = std::remove_cvref_t<R>;
+/// A tool without its function: name, declaration and schemas.
+template <typename Value, typename... Args>
+Tool describeTool(std::string name, expose exposed) {
     Tool tool;
     tool.name    = std::move(name);
     tool.exposed = std::move(exposed);
@@ -90,7 +100,18 @@ Tool makeTool(std::string name, expose exposed, std::shared_ptr<Function> functi
     else
         tool.inputSchema = values::inputSchema<std::remove_cvref_t<Args>...>();
     tool.outputSchema = values::outputSchema<Value>();
-    tool.invoke       = [function = std::move(function)](std::string_view arguments, [[maybe_unused]] const Call& context) {
+    return tool;
+}
+
+/// Builds the tool of `function`, which the page may share. `Contextual` says its first parameter is `const Call&`.
+template <bool Contextual, typename R, typename... Args, typename Function>
+Tool makeTool(std::string name, expose exposed, std::shared_ptr<Function> function) {
+    static_assert(toolSignature<std::remove_cvref_t<R>, Args...>,
+                  "An MCP tool takes nothing or one structure described with webfront::bridge::Struct, and returns nothing or a "
+                  "value of the contract of webfront/mcp/Values.hpp (docs/BRIDGE_TYPES.md)");
+    using Value = std::remove_cvref_t<R>;
+    Tool tool   = describeTool<Value, Args...>(std::move(name), std::move(exposed));
+    tool.invoke = [function = std::move(function)](std::string_view arguments, [[maybe_unused]] const Call& context) {
         const auto run = [&](auto&&... argument) {
             const auto call = [&]() -> R {
                 if constexpr (Contextual)
@@ -144,6 +165,8 @@ public:
             throw std::invalid_argument("MCP tool names starting with 'webfront.' are reserved to WebFront");
         if (exposed.description.empty())
             throw std::invalid_argument("The MCP tool '" + std::string(name) + "' needs a description");
+        if (exposed.readOnly && exposed.writesConditionally)
+            throw std::invalid_argument("The MCP tool '" + std::string(name) + "' cannot both only read and write on a condition");
         if (!exposed.model && !exposed.app)
             throw std::invalid_argument("The MCP tool '" + std::string(name) + "' needs an audience: model, app or both");
         for (const auto& tool : tools)

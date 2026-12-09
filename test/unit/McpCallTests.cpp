@@ -1,0 +1,517 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-09
+//
+// WebFront — tests/unit
+// Role: The life of an MCP call: ResultTask tools, each cause of a stop, the drain at shutdown and the write switch (ADR-030 section 7).
+// Thread: thread-safe | Alloc: unrestricted
+// LLM: real loopback sockets; a waiting tool is observed through its start and the destruction of its frame
+
+#include "McpHttpHarness.hpp"
+#include <webfront/mcp/Application.hpp>
+#include <webfront/testing/Bdd.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace webfront::bdd;
+using namespace webfront::test::mcp;
+
+namespace mcpcalltests {
+namespace mcp = webfront::mcp;
+using namespace std::chrono_literals;
+
+struct Probe {
+    int pin{};
+};
+
+bool eventually(auto&& condition) {
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() > deadline)
+            return false;
+        std::this_thread::sleep_for(2ms);
+    }
+    return true;
+}
+
+/// What a waiting tool shows: that it started, and that its frame is gone. `release` lets it finish.
+struct Watch {
+    std::atomic<int>  started{0};
+    std::atomic<int>  gone{0};
+    std::atomic<int>  finished{0};
+    std::atomic<bool> release{false};
+};
+struct Gone {
+    Watch& watch;
+    explicit Gone(Watch& observed) : watch(observed) { }
+    Gone(const Gone&) = delete;
+    ~Gone() {
+        ++watch.gone;
+    }
+};
+
+webfront::ResultTask<int> waitForRelease(webfront::WebFront& app, Watch& watch) {
+    const Gone gone{watch};
+    ++watch.started;
+    while (!watch.release)
+        co_await app.resumeAfter(2ms);  // a stop request ends the tool here
+    ++watch.finished;
+    co_return 7;
+}
+
+webfront::Task idleTask() {
+    co_return;
+}
+
+webfront::ResultTask<int> stoppedByItself() {
+    co_await stdexec::just_stopped();
+    co_return 1;
+}
+
+struct Running {
+    webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
+    std::thread        server;
+    void               start() {
+        server = std::thread([this] {
+            app.run();
+        });
+    }
+    void stop() {
+        app.stop();
+        if (server.joinable())
+            server.join();
+    }
+    ~Running() {
+        stop();
+    }
+};
+
+struct Client {
+    unsigned short port;
+    std::string    token;
+    std::string    session;
+    explicit Client(const mcp::Service& service) {
+        const auto url = service.url();
+        port           = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
+        token          = service.clientEnvironment().at("WEBFRONT_MCP_TOKEN");
+        session        = "Mcp-Session-Id: " + openSession(port, token) + "\r\n";
+    }
+    [[nodiscard]] std::string send(std::string_view body) const {
+        return roundTrip(port, post(port, token, body, session)).body;
+    }
+    [[nodiscard]] std::string call(std::string_view name, std::string_view arguments = "{}", unsigned id = 7) const {
+        return send("{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",\"method\":\"tools/call\",\"params\":{\"name\":\"" + std::string(name)
+                    + "\",\"arguments\":" + std::string(arguments) + "}}");
+    }
+    [[nodiscard]] std::future<std::string> later(std::string name, unsigned id = 7) const {
+        return std::async(std::launch::async, [this, name = std::move(name), id] {
+            return call(name, "{}", id);
+        });
+    }
+    /// A request whose id is given as it is written on the wire.
+    [[nodiscard]] std::future<std::string> laterWithId(std::string name, std::string id) const {
+        return std::async(std::launch::async, [this, name = std::move(name), id = std::move(id)] {
+            return send("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":{\"name\":\"" + name + "\",\"arguments\":{}}}");
+        });
+    }
+    [[nodiscard]] int cancelWithId(std::string_view id) const {
+        return roundTrip(port,
+                         post(port,
+                              token,
+                              "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":" + std::string(id) + "}}",
+                              session))
+            .status;
+    }
+    [[nodiscard]] int cancel(unsigned id) const {
+        return roundTrip(port,
+                         post(port,
+                              token,
+                              "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":" + std::to_string(id) + "}}",
+                              session))
+            .status;
+    }
+};
+
+bool contains(const std::string& text, std::string_view part) {
+    return text.find(part) != std::string::npos;
+}
+bool answered(std::future<std::string>& call) {
+    return call.wait_for(10s) == std::future_status::ready;
+}
+}  // namespace mcpcalltests
+
+template <>
+struct webfront::bridge::Struct<mcpcalltests::Probe> {
+    static constexpr std::string_view name   = "Probe";
+    static constexpr auto             fields = std::tuple{field("pin", &mcpcalltests::Probe::pin)};
+};
+
+const Scenario mcpDeferredTools{"A tool may answer later with a ResultTask", [] {
+                                    using namespace mcpcalltests;
+                                    Running running;
+                                    auto&   app  = running.app;
+                                    int     done = 0;
+                                    app.cppFunction(
+                                        "measure",
+                                        [&app](Probe probe) -> webfront::ResultTask<int> {
+                                            co_await app.resumeAfter(5ms);
+                                            co_return probe.pin * 2;
+                                        },
+                                        webfront::callers::anyone,
+                                        mcp::expose{.model = true, .readOnly = true, .description = "Measure later"});
+                                    app.cppFunction(
+                                        "byReference",
+                                        [&app](const Probe& probe) -> webfront::ResultTask<int> {
+                                            co_await app.resumeAfter(5ms);
+                                            co_return probe.pin;  // the page's arguments are gone by now: the copy is the coroutine's
+                                        },
+                                        webfront::callers::anyone,
+                                        mcp::expose{.model = true, .readOnly = true, .description = "Shared, by reference"});
+                                    app.mcpTool(
+                                        "note",
+                                        [&](const mcp::Call& call, const Probe& probe) -> webfront::ResultTask<void> {
+                                            co_await app.resumeAfter(5ms);
+                                            done = call.tool == "note" ? probe.pin : -1;  // both outlive the wait
+                                        },
+                                        mcp::expose{.model = true, .description = "Note later"});
+                                    app.mcpTool(
+                                        "fail",
+                                        [&]() -> webfront::ResultTask<int> {
+                                            co_await app.resumeAfter(5ms);
+                                            if (done != -2)  // always: MSVC wants a co_return the compiler can reach
+                                                throw webfront::BridgeError("bench:lost", "the probe moved");
+                                            co_return 0;
+                                        },
+                                        mcp::expose{.model = true, .description = "Fail later"});
+                                    const auto service = mcp::serve(app, {.name = "bench"});
+                                    running.start();
+                                    const Client client{*service};
+                                    then("its result, its acknowledgement and its failure are those of the task", [&] {
+                                        check(contains(client.call("measure", R"({"pin":21})"), R"("structuredContent":{"value":42})"));
+                                        check(contains(client.call("note", R"({"pin":9})"), "Done."));
+                                        check(contains(client.call("fail"), R"("code":"bench:lost")"));
+                                        check(contains(client.call("measure", R"({"pin":"x"})"), "webfront.malformed"));
+                                        running.stop();
+                                        check(done == 9);
+                                    });
+                                }};
+
+const Scenario mcpCallStops{"A waiting call is stopped by its cancellation, its session, its service or its delay", [] {
+                                using namespace mcpcalltests;
+                                Running                  running;
+                                Watch                    watch;
+                                std::mutex               mutex;
+                                std::vector<std::string> codes;
+                                running.app.mcpTool(
+                                    "wait",
+                                    [&] {
+                                        return waitForRelease(running.app, watch);
+                                    },
+                                    mcp::expose{.model = true, .description = "Wait"});
+                                const auto service = mcp::serve(running.app, {.name = "bench", .onCall = [&](const mcp::CallReport& report) {
+                                                                                  const std::scoped_lock lock{mutex};
+                                                                                  codes.push_back(report.code);
+                                                                              }});
+                                running.start();
+                                const Client client{*service};
+                                const auto   stopped = [&](std::future<std::string>& call, std::string_view code) {
+                                    require(answered(call));
+                                    check(contains(call.get(), code));
+                                    check(eventually([&] {
+                                        return watch.gone == 1;
+                                    }));
+                                    check(watch.finished == 0);
+                                    check(eventually([&] {
+                                        const std::scoped_lock lock{mutex};
+                                        return codes.size() == 1 && codes.front() == code;
+                                    }));
+                                };
+                                const auto started = [&] {
+                                    return eventually([&] {
+                                        return watch.started == 1;
+                                    });
+                                };
+                                then("a cancellation of its request stops it", [&] {
+                                    auto call = client.later("wait", 4);
+                                    require(started());
+                                    check(contains(client.call("wait", "{}", 4), "still in progress"));
+                                    check(client.cancel(5) == 202);  // another request: no effect
+                                    check(call.wait_for(100ms) == std::future_status::timeout);
+                                    check(client.cancel(4) == 202);
+                                    stopped(call, "webfront.cancelled");
+                                });
+                                then("a cancellation names its request by value, however it is written", [&] {
+                                    auto call = client.laterWithId("wait", "\"run\"");
+                                    require(started());
+                                    check(client.cancelWithId("\"\\u0072un\"") == 202);
+                                    stopped(call, "webfront.cancelled");
+                                });
+                                then("the end of its session stops it", [&] {
+                                    auto call = client.later("wait");
+                                    require(started());
+                                    const auto deletion = "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(client.port)
+                                                          + "\r\nAuthorization: Bearer " + client.token + "\r\n" + client.session + "\r\n";
+                                    check(roundTrip(client.port, deletion).status == 204);
+                                    stopped(call, "webfront.cancelled");
+                                });
+                                then("the eviction of its session stops it", [&] {
+                                    auto call = client.later("wait");
+                                    require(started());
+                                    for (std::size_t index = 0; index < webfront::mcp::transport::maxSessions; ++index)
+                                        Client{*service};
+                                    stopped(call, "webfront.cancelled");
+                                });
+                                then("closing the service stops it", [&] {
+                                    auto call = client.later("wait");
+                                    require(started());
+                                    service->close();
+                                    stopped(call, "webfront.cancelled");
+                                });
+                            }};
+
+const Scenario mcpStoppedTool{"A tool that stops itself is reported as cancelled, as its client is answered", [] {
+                                  using namespace mcpcalltests;
+                                  Running                  running;
+                                  std::mutex               mutex;
+                                  std::vector<std::string> codes;
+                                  running.app.mcpTool(
+                                      "quit",
+                                      [] {
+                                          return stoppedByItself();
+                                      },
+                                      mcp::expose{.model = true, .description = "Stops"});
+                                  const auto service = mcp::serve(running.app, {.name = "bench", .onCall = [&](const mcp::CallReport& report) {
+                                                                                    const std::scoped_lock lock{mutex};
+                                                                                    codes.push_back(report.code);
+                                                                                }});
+                                  running.start();
+                                  const Client client{*service};
+                                  then("the report and the answer carry the same code", [&] {
+                                      check(contains(client.call("quit"), "webfront.cancelled"));
+                                      check(eventually([&] {
+                                          const std::scoped_lock lock{mutex};
+                                          return codes.size() == 1 && codes.front() == "webfront.cancelled";
+                                      }));
+                                  });
+                              }};
+
+const Scenario mcpReportFirst{"The observer is told of a call before its client is answered", [] {
+                                  using namespace mcpcalltests;
+                                  Running           running;
+                                  std::atomic<bool> reported{false};
+                                  running.app.mcpTool(
+                                      "quick",
+                                      [] {
+                                          return 1;
+                                      },
+                                      mcp::expose{.model = true, .description = "Quick"});
+                                  const auto service = mcp::serve(running.app, {.name = "bench", .onCall = [&](const mcp::CallReport&) {
+                                                                                    std::this_thread::sleep_for(150ms);  // a slow audit log
+                                                                                    reported = true;
+                                                                                }});
+                                  running.start();
+                                  const Client client{*service};
+                                  then("the answer leaves once the report is written", [&] {
+                                      check(contains(client.call("quick"), "\"isError\":false"));
+                                      check(reported.load());
+                                  });
+                              }};
+
+const Scenario mcpLateAttach{"A call ended before its task is attached hands the task back, to be stopped where no lock is held", [] {
+                                 using namespace mcpcalltests;
+                                 webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
+                                 const auto         handle = app.spawn(idleTask());
+                                 then("the task of an ended call is returned, that of a live one is kept", [&] {
+                                     mcp::detail::PendingCall ended, live;
+                                     ended.abandon(webfront::bridge_code::cancelled, "ended first");
+                                     check(ended.attach(handle).has_value());
+                                     check(!live.attach(handle).has_value());
+                                 });
+                             }};
+
+const Scenario mcpCallDeadline{"A call that outlives its delay is stopped and answered as timed out", [] {
+                                   using namespace mcpcalltests;
+                                   Running running;
+                                   Watch   watch;
+                                   running.app.mcpTool(
+                                       "wait",
+                                       [&] {
+                                           return waitForRelease(running.app, watch);
+                                       },
+                                       mcp::expose{.model = true, .description = "Wait"});
+                                   const auto service = mcp::serve(running.app, {.name = "bench", .callTimeout = 200ms});
+                                   running.start();
+                                   const Client client{*service};
+                                   then("its task is stopped and its late result never published", [&] {
+                                       check(contains(client.call("wait"), "webfront.timeout"));
+                                       check(eventually([&] {
+                                           return watch.gone == 1;
+                                       }));
+                                       check(watch.finished == 0);
+                                   });
+                               }};
+
+const Scenario mcpShutdownDrains{"The application drains a suspended call before its dependencies go", [] {
+                                     using namespace mcpcalltests;
+                                     struct Bench {
+                                         std::atomic<bool>& alive;
+                                         explicit Bench(std::atomic<bool>& flag) : alive(flag) {
+                                             alive = true;
+                                         }
+                                         Bench(const Bench&) = delete;
+                                         ~Bench() {
+                                             alive = false;
+                                         }
+                                     };
+                                     std::atomic<bool>             alive{false}, aliveAtStop{false};
+                                     Watch                         watch;
+                                     std::future<std::string>      call;
+                                     std::unique_ptr<mcp::Service> service;
+                                     std::unique_ptr<Client>       client;
+                                     {
+                                         Bench   bench{alive};
+                                         Running running;  // destroyed before `bench`, which its tool uses
+                                         running.app.mcpTool(
+                                             "measure",
+                                             [&]() -> webfront::ResultTask<int> {
+                                                 struct AtEnd {
+                                                     std::atomic<bool>&       observed;
+                                                     const std::atomic<bool>& dependency;
+                                                     ~AtEnd() {
+                                                         observed = dependency.load();
+                                                     }
+                                                 } atEnd{aliveAtStop, alive};
+                                                 co_return co_await waitForRelease(running.app, watch);
+                                             },
+                                             mcp::expose{.model = true, .description = "Measure"});
+                                         service = mcp::serve(running.app, {.name = "bench"});
+                                         running.start();
+                                         client = std::make_unique<Client>(*service);
+                                         call   = client->later("measure");
+                                         require(eventually([&] {
+                                             return watch.started == 1;
+                                         }));
+                                     }
+                                     then("the call ended while the application and its dependencies were there", [&] {
+                                         check(watch.gone == 1);
+                                         check(aliveAtStop.load());
+                                         require(answered(call));
+                                         check(contains(call.get(), "webfront.cancelled"));
+                                     });
+                                 }};
+
+const Scenario mcpWriteSwitch{
+    "The write switch is checked on the application's context just before a tool starts",
+    [] {
+        using namespace mcpcalltests;
+        Running running;
+        auto&   app = running.app;
+        Watch   watch;
+        int     writes = 0, loads = 0;
+        app.mcpTool(
+            "write",
+            [&] {
+                ++writes;
+            },
+            mcp::expose{.model = true, .description = "Write"});
+        app.mcpTool(
+            "read",
+            [] {
+                return 1;
+            },
+            mcp::expose{.model = true, .readOnly = true, .description = "Read"});
+        app.mcpTool(
+            "run",
+            [&](const mcp::Call& call) {
+                // The verdict is always readable; the optional load happens only while writes are allowed.
+                if (!call.writesAllowed())
+                    return std::string("passed; not loaded: writes are off");
+                ++loads;
+                return std::string("passed and loaded");
+            },
+            mcp::expose{.model = true, .description = "Run the bench", .writesConditionally = true});
+        app.mcpTool(
+            "slow",
+            [&] {
+                return waitForRelease(app, watch);
+            },
+            mcp::expose{.model = true, .description = "Write slowly"});
+        checkThrows<std::invalid_argument>([&] {
+            app.mcpTool("both", [] { }, mcp::expose{.model = true, .readOnly = true, .description = "Both", .writesConditionally = true});
+        });
+        checkThrows<std::invalid_argument>([&] {  // nothing in it could read the switch
+            app.mcpTool("blind", [] { }, mcp::expose{.model = true, .description = "Blind", .writesConditionally = true});
+        });
+        checkThrows<std::invalid_argument>([&] {
+            app.cppFunction("shared", [] { }, webfront::callers::anyone, mcp::expose{.model = true, .description = "Shared", .writesConditionally = true});
+        });
+        // The fields keep the order they had: an initializer written by position keeps its meaning.
+        check(mcp::expose{true, false, false, {}, "Measures"}.description == "Measures");
+        const auto   service = mcp::serve(app, {.name = "bench"});
+        const Client client{*service};
+
+        then("a write queued before the switch closes is refused without effect", [&] {
+            auto queued = client.later("write");
+            check(queued.wait_for(200ms) == std::future_status::timeout);  // the server does not run yet
+            service->setWritesAllowed(false);
+            running.start();
+            require(answered(queued));
+            const auto answer = queued.get();
+            check(contains(answer, "webfront.denied"));
+            check(contains(client.call("read"), R"("isError":false)"));
+            running.stop();
+            check(writes == 0);
+        });
+        then("a tool that writes on a condition answers in both positions of the switch", [&] {
+            running.start();
+            service->setWritesAllowed(false);
+            check(contains(client.call("run"), "not loaded"));
+            service->setWritesAllowed(true);
+            check(contains(client.call("run"), "passed and loaded"));
+            const auto list = client.send(listTools);
+            check(contains(list, R"("name":"run")"));
+            running.stop();
+            check(loads == 1);
+        });
+        then("a write already started goes to its end", [&] {
+            running.start();
+            auto call = client.later("slow");
+            require(eventually([&] {
+                return watch.started == 1;
+            }));
+            service->setWritesAllowed(false);
+            watch.release = true;
+            require(answered(call));
+            check(contains(call.get(), R"("structuredContent":{"value":7})"));
+            check(contains(client.call("write"), "webfront.denied"));
+        });
+    }};
+
+const Scenario mcpCallIdReuse{"An answered call frees its request id, even while its task still runs", [] {
+                                  using namespace mcpcalltests;
+                                  Running running;
+                                  running.app.mcpTool(
+                                      "one",
+                                      [] {
+                                          return 1;
+                                      },
+                                      mcp::expose{.model = true, .description = "One"});
+                                  const auto service = mcp::serve(running.app,
+                                                                  {.name = "bench", .onCall = [](const mcp::CallReport&) {
+                                                                       std::this_thread::sleep_for(200ms);  // the task is not over when its answer leaves
+                                                                   }});
+                                  running.start();
+                                  const Client client{*service};
+                                  then("the next request with the same id runs", [&] {
+                                      check(contains(client.call("one"), R"("structuredContent":{"value":1})"));
+                                      check(contains(client.call("one"), R"("structuredContent":{"value":1})"));
+                                      running.stop();
+                                  });
+                              }};

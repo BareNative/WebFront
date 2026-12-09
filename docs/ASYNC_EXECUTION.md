@@ -312,6 +312,18 @@ and joining its existing task scope. No CPU task or encoded/decoded buffer is de
 owner. See [HTTP asset encoding](HTTP_ASSETS.md) for 503 backpressure, memory reservations and
 remaining synchronous provider-read and non-interruptible-decode limits.
 
+## Calls of the application's MCP
+
+A tool of the application's MCP ([APPLICATION_MCP](APPLICATION_MCP.md)) runs on the server context in a task the
+application owns and drains, like the page's callbacks. A tool that waits returns a `webfront::ResultTask<R>`; its
+arguments and its `mcp::Call` live until that task completes.
+
+A stop is requested on the task's stop token when the client cancels the request (`notifications/cancelled`), when its
+session ends or is evicted, when the service closes, when the call outlives `Options::callTimeout`, and at the application's
+shutdown. The request is answered at once, once; what the task produces afterwards is dropped. A stop is only a request:
+a task that does not wait on a sender observing the token goes on, and shutdown waits for it. `close()` may be called from
+a tool; joining and destroying happen at the application's shutdown, outside its callbacks.
+
 ## Streams to the page
 
 A callback may return a `webfront::Stream<T>`, an ordered sequence of values of a bridge type:
