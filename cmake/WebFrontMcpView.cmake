@@ -47,12 +47,17 @@ function(webfront_mcp_view target)
     string(MAKE_C_IDENTIFIER "${target}_${ARG_NAME}" identifier)
     set(output "${CMAKE_CURRENT_BINARY_DIR}/webfront_mcp_views/${identifier}.cpp")
     set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WebFrontMcpViewBundle.cmake")
+    # Beside this module in an installed package, in js/ in the repository.
+    set(adapter "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WebFrontView.js")
+    if(NOT EXISTS "${adapter}")
+        cmake_path(SET adapter NORMALIZE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../js/mcp/WebFrontView.js")
+    endif()
     string(REPLACE ";" "|" connect "${ARG_CONNECT_DOMAINS}")
     string(REPLACE ";" "|" resource "${ARG_RESOURCE_DOMAINS}")
     add_custom_command(OUTPUT "${output}"
         COMMAND "${CMAKE_COMMAND}" "-DNAME=${ARG_NAME}" "-DENTRY=${ARG_ENTRY}" "-DOUTPUT=${output}" "-DMAX_BYTES=${ARG_MAX_BYTES}"
-            "-DCONNECT=${connect}" "-DRESOURCE=${resource}" "-DIDENTIFIER=${identifier}" -P "${script}"
-        DEPENDS ${sources} "${ARG_ENTRY}" "${script}"
+            "-DCONNECT=${connect}" "-DRESOURCE=${resource}" "-DIDENTIFIER=${identifier}" "-DADAPTER=${adapter}" -P "${script}"
+        DEPENDS ${sources} "${ARG_ENTRY}" "${script}" "${adapter}"
         COMMENT "Building the MCP view ${ARG_NAME}"
         VERBATIM)
     target_sources("${target}" PRIVATE "${output}")

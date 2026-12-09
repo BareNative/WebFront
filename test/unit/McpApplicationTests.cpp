@@ -535,6 +535,39 @@ const Scenario mcpPageAdmission{"The page keeps the whole requirement of a funct
                                     });
                                 }};
 
+const Scenario mcpViewTable{"The table of the tools a view may call is safe in its page and holds those of its audience only", [] {
+                                using namespace mcpapplicationtests;
+                                std::vector<mcp::detail::Tool> tools(2);
+                                tools[0].name    = "shown";
+                                tools[0].exposed = {.model = true, .app = true};
+                                tools[0].shapes  = R"({"in":{"t":[["</script><b>",["s"]]]},"out":"n"})";
+                                tools[1].name    = "model only";
+                                tools[1].exposed = {.model = true};
+                                tools[1].shapes  = R"({"in":null,"out":"n"})";
+                                then("a tool of the model alone is absent, and a < never ends the element", [&] {
+                                    const auto table = mcp::detail::viewTable(tools);
+                                    check(contains(table, R"("shown")"));
+                                    check(!contains(table, "model only"));
+                                    check(!contains(table, "</script"));
+                                    check(contains(table, "\\u003c/script>"));
+                                });
+                                then("a document without the bridge is served as it is, and the table counts in its size", [&] {
+                                    const mcp::View plain{.name = "measure", .html = "<p>plain</p>"};
+                                    check(contains(mcp::detail::makeResource(plain, "bench", 4096, "{\"x\":1}").read, "<p>plain</p>"));
+                                    check(!contains(mcp::detail::makeResource(plain, "bench", 4096, "{\"x\":1}").read, "webfront-tools"));
+                                    const mcp::View bridged{.name = "measure", .html = "<script data-webfront-view>x</script>"};
+                                    check(contains(mcp::detail::makeResource(bridged, "bench", 4096, "{\"x\":1}").read, "webfront-tools"));
+                                    checkThrows<std::invalid_argument>([&] {
+                                        static_cast<void>(mcp::detail::makeResource(bridged, "bench", 400, std::string(1000, ' ')));
+                                    });
+                                    const mcp::View twice{.name = "measure",
+                                                          .html = "<script>'<script data-webfront-view'</script><script data-webfront-view>x</script>"};
+                                    checkThrows<std::invalid_argument>([&] {
+                                        static_cast<void>(mcp::detail::makeResource(twice, "bench", 4096, "{}"));
+                                    });
+                                });
+                            }};
+
 const Scenario mcpViewResources{
     "The views of an application are resources of the clients that show them",
     [] {

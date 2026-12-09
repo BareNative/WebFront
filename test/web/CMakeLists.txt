@@ -3,6 +3,8 @@ target_compile_definitions(webtest PRIVATE WEBFRONT_TEST_MEDIA_FILE="${CMAKE_CUR
 target_link_libraries(webtest PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
 # The host of the host-loop example, on the CPU renderer and, where a toolkit was found, on the CUDA one.
 target_link_libraries(webtest PRIVATE WebFront_boing)
+# The view that mcp-view-specs.mjs shows in a frame.
+webfront_mcp_view(webtest NAME probe ENTRY fixtures/mcp-view/view.html)
 if(MSVC)
     # The shared browser suite instantiates enough bridge callbacks to exceed standard COFF's section limit.
     target_compile_options(webtest PRIVATE /bigobj)
@@ -407,6 +409,7 @@ if(_browser_tests_available)
             DEFINITIONS WEBFRONT_TEST_TLS_FIXTURE="${_tls_fixture}" WEBFRONT_TEST_MEDIA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/media/seek.webm")
         target_sources(webtest_tls PRIVATE RestartableServer.cpp ../unit/BridgeLightPage.cpp)
         target_link_libraries(webtest_tls PRIVATE WebFront_boing)
+        webfront_mcp_view(webtest_tls NAME probe ENTRY fixtures/mcp-view/view.html)
     endif()
 else()
     webfront_add_browser_tests(webtest "${WEBFRONT_WEBTEST_FRONTEND}" "${CMAKE_CURRENT_SOURCE_DIR}" frontend_lifecycle SKIP_JASMINE)

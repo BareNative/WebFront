@@ -119,10 +119,38 @@ webfront::mcp::expose{.model = true, .app = true, .view = "measure", .descriptio
   through `resources/list` and `resources/read`. `Options::views` adds views a program makes itself. A tool naming a view
   the application does not have is refused by `serve`.
 - The view's content security policy and permissions are empty. `CONNECT_DOMAINS` and `RESOURCE_DOMAINS` declare public
-  `https://` or `wss://` origins; this machine is refused.
+  `https://` or `wss://` origins; this machine, a private, link-local or shared address and an address that is not
+  four decimal numbers are refused.
 - A `resources/read` answer takes at most 2 MiB: `MAX_BYTES` at build and `Options::resourceLimit` at `serve` are two
-  limits, so raise both for a larger view.
+  limits, so raise both for a larger view. The build counts the document as JSON with 1 KiB for the envelope; `serve`
+  adds the table of the tools of the view, so keep some margin.
 - A client that did not declare MCP Apps is offered no view, no `_meta.ui` and no tool of the views alone.
+
+### The page of a view
+
+Write it like a page of the window, with `<script src="/WebFront.js"></script>`: in the view, the build puts its own
+bridge there (`js/mcp/WebFrontView.js`). A page that does not load `/WebFront.js` gets no bridge, and may use its own MCP
+Apps client; `/WebFront.js?v=1` and other spellings are refused. `await webFront.ready`, then `webFront.cppFunction(name)(...)` calls the tool of
+that name, with the values the window uses: a structure is the tuple of its fields, a vector of numbers a typed array, an
+empty optional `null`, `void` `undefined`. A failure of the tool carries its code (`webfront.malformed`, the code of a
+`BridgeError`...); a refusal of the host itself (an unknown tool, an invalid request) is `webfront.error`. A view reaches
+the tools declared `.app`; it has no `ui.jsFunction`, and the first read of `cppStream(name)(...)` rejects with
+`webfront.unsupported`.
+
+A call is abandoned after `webFront.defaultTimeout` milliseconds (30 000; set `webFrontViewTimeout` before the bridge
+script to change it for the connection too), with `webfront.timeout`; a late answer is dropped. Abandoning a call, or
+closing the view, does not undo what the server already started.
+
+`webFront.host` exists in a view only:
+
+- `capabilities`, `context` (theme, display mode, locale, dimensions...) and `info`;
+- `on("context" | "inputpartial" | "input" | "result" | "cancel" | "teardown", handler)`; `value(name, result)` converts
+  a reported result like the call would;
+- `openLink(url)`, `sendMessage(text)`, `updateModelContext(...)`, `requestDisplayMode(mode)`, which reject with
+  `webfront.unsupported` when the host did not offer them.
+
+A call a view makes by itself, when it loads or on a timer, is not an action of the person: do not present it as one, and
+keep `sendMessage` for what the person did.
 
 ## What a result can do to a model
 

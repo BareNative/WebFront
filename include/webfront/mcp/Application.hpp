@@ -196,6 +196,21 @@ struct Resource {
     std::string read;
 };
 
+/// The shapes of the tools a view may call, safe inside a <script> element.
+inline std::string viewTable(const std::vector<Tool>& tools) {
+    std::string table;
+    for (const auto& tool : tools)
+        if (tool.exposed.app)
+            table += (table.empty() ? "" : ",") + json::quote(tool.name) + ":" + tool.shapes;
+    std::string safe = "{";
+    for (const char c : table)
+        if (c == '<')
+            safe += "\\u003c";
+        else
+            safe += c;
+    return safe + "}";
+}
+
 inline std::string stringList(const std::vector<std::string>& values) {
     std::string list;
     for (const auto& value : values)
@@ -204,8 +219,16 @@ inline std::string stringList(const std::vector<std::string>& values) {
 }
 
 /// @throws std::invalid_argument for a view that cannot be served, or larger than `limit` once serialized
-inline Resource makeResource(const View& view, std::string_view application, std::size_t limit) {
+inline Resource makeResource(const View& view, std::string_view application, std::size_t limit, std::string_view table = "{}") {
     checkView(view);
+    // The adapter reads its table from the element before it; a document without the adapter is served as it is.
+    std::string                document = view.html;
+    constexpr std::string_view mark     = "<script data-webfront-view";
+    const auto                 first    = document.find(mark);
+    if (first != std::string::npos && document.find(mark, first + 1) != std::string::npos)
+        throw std::invalid_argument("The view '" + view.name + "' holds the mark of the bridge of a view, <script data-webfront-view, more than once");
+    if (const auto adapter = first; adapter != std::string::npos)
+        document.insert(adapter, "<script type=\"application/json\" id=\"webfront-tools\">" + std::string(table) + "</script>");
     std::string csp;
     if (!view.connectDomains.empty())
         csp += "\"connectDomains\":" + stringList(view.connectDomains);
@@ -215,7 +238,7 @@ inline Resource makeResource(const View& view, std::string_view application, std
     Resource   resource{.name = view.name, .uri = viewUri(application, view.name), .listed = {}, .read = {}};
     const auto head = "\"uri\":" + json::quote(resource.uri) + ",\"mimeType\":" + json::quote(viewMimeType);
     resource.listed = "{" + head + ",\"name\":" + json::quote(view.name) + "," + meta + "}";
-    resource.read   = "{\"contents\":[{" + head + ",\"text\":" + json::quote(view.html) + "," + meta + "}]}";
+    resource.read   = "{\"contents\":[{" + head + ",\"text\":" + json::quote(document) + "," + meta + "}]}";
     if (resource.read.size() > limit)
         throw std::invalid_argument("The view '" + view.name + "' takes " + std::to_string(resource.read.size()) + " bytes, over the limit of "
                                     + std::to_string(limit));
@@ -786,7 +809,7 @@ template <typename App>
         for (const auto& resource : host->resources)
             if (resource.name == view.name)
                 throw std::invalid_argument("The application has two views named '" + view.name + "'");
-        host->resources.push_back(detail::makeResource(view, host->options.name, host->options.resourceLimit));
+        host->resources.push_back(detail::makeResource(view, host->options.name, host->options.resourceLimit, detail::viewTable(*host->tools)));
     }
     for (const auto& tool : *host->tools)
         if (!tool.exposed.view.empty() && std::ranges::none_of(host->resources, [&](const auto& resource) {

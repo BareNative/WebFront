@@ -506,6 +506,38 @@ void write(const T& value, std::string& out, unsigned depth) {
 
 }  // namespace detail
 
+namespace detail {
+/// The shape a value has in the window's bridge, for the view that must give it the same one (ADR-030 section 6): `"b"`,
+/// `"s"`, `"n"`, `{"a":<typed array>}`, `{"l":<element>}`, `{"o":<value>}` or `{"t":[[<name>,<field>],...]}`.
+template <typename T>
+std::string shapeOf() {
+    if constexpr (boolean<T>)
+        return "\"b\"";
+    else if constexpr (std::same_as<T, std::string> || borrowedText<T>)
+        return "\"s\"";
+    else if constexpr (integer<T> || floating<T>)
+        return "\"n\"";
+    else if constexpr (OptionalOf<T>::value)
+        return "{\"o\":" + shapeOf<typename OptionalOf<T>::Value>() + "}";
+    else if constexpr (VectorOf<T>::value) {
+        using E = typename VectorOf<T>::Value;
+        if constexpr (floating<E>)
+            return "{\"a\":\"Float" + std::to_string(sizeof(E) * 8) + "Array\"}";
+        else if constexpr (integer<E>)
+            return std::string("{\"a\":\"") + (std::is_signed_v<E> ? "Int" : "Uint") + std::to_string(sizeof(E) * 8) + "Array\"}";
+        else
+            return "{\"l\":" + shapeOf<E>() + "}";
+    } else {
+        std::string fields;
+        bridge::forEachMember<T>([&](const auto& member) {
+            using M = std::remove_cvref_t<decltype(std::declval<T&>().*(member.pointer))>;
+            fields += (fields.empty() ? "[" : ",[") + json::quote(member.name) + "," + shapeOf<M>() + "]";
+        });
+        return "{\"t\":[" + fields + "]}";
+    }
+}
+}  // namespace detail
+
 /// A type a tool may take as its argument: a described structure whose fields all belong to the contract.
 template <typename T>
 concept Input = bridge::described<T> && std::default_initializable<T> && detail::admitted<std::remove_cvref_t<T>, Direction::input>();
