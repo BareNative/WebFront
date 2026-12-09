@@ -110,9 +110,9 @@ def sample_memory(root, program_name):
     return {"total": total, "processes": processes, "unreadable": unreadable}
 
 
-def stop(process):
+def stop(application):
     """Ends the application and everything it started."""
-    pids = process_tree(process.pid, process_table())
+    pids = process_tree(application.pid, process_table())
     for signal_number in (signal.SIGTERM, signal.SIGKILL):
         for pid in pids:
             try:
@@ -120,7 +120,7 @@ def stop(process):
             except OSError:
                 pass
         try:
-            process.wait(timeout=3)
+            application.wait(timeout=3)
         except subprocess.TimeoutExpired:
             continue
         if not any(pathlib.Path(f"/proc/{pid}").exists() for pid in pids):
@@ -136,12 +136,12 @@ def start_once(command, environment, directory, args):
     env.setdefault("WEBFRONT_PORT", "0")
     for path in started.values():
         os.makedirs(path, exist_ok=True)
-    process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    application = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
     lines = queue.Queue()
 
     def read():
-        for line in process.stdout:
+        for line in application.stdout:
             lines.put(line)
         lines.put(None)
 
@@ -156,7 +156,7 @@ def start_once(command, environment, directory, args):
             except queue.Empty:
                 raise RuntimeError(f"no {', '.join(sorted(waiting))} after {args.timeout} s:\n{''.join(output)}")
             if line is None:
-                raise RuntimeError(f"the program ended with {process.wait()} before {', '.join(sorted(waiting))}:\n{''.join(output)}")
+                raise RuntimeError(f"the program ended with {application.wait()} before {', '.join(sorted(waiting))}:\n{''.join(output)}")
             output.append(line)
             milestone = parse_milestone(line)
             if milestone:
@@ -169,13 +169,13 @@ def start_once(command, environment, directory, args):
             except queue.Empty:
                 break
             if line is None:
-                raise RuntimeError(f"the program ended with {process.wait()} while it settled:\n{''.join(output)}")
+                raise RuntimeError(f"the program ended with {application.wait()} while it settled:\n{''.join(output)}")
             milestone = parse_milestone(line)
             if milestone:
                 milestones.setdefault(*milestone)
-        memory = sample_memory(process.pid, os.path.basename(command[0]))
+        memory = sample_memory(application.pid, os.path.basename(command[0]))
     finally:
-        stop(process)
+        stop(application)
     return {"milestones": milestones, "memory": memory}
 
 
