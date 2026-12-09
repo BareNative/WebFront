@@ -154,7 +154,9 @@ const Scenario mcpDeferredTools{"A tool may answer later with a ResultTask", [] 
                                         "fail",
                                         [&]() -> webfront::ResultTask<int> {
                                             co_await app.resumeAfter(5ms);
-                                            throw webfront::BridgeError("bench:lost", "the probe moved");
+                                            if (done != -2)  // always: MSVC wants a co_return the compiler can reach
+                                                throw webfront::BridgeError("bench:lost", "the probe moved");
+                                            co_return 0;
                                         },
                                         mcp::expose{.model = true, .description = "Fail later"});
                                     const auto service = mcp::serve(app, {.name = "bench"});
