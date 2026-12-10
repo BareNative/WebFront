@@ -142,25 +142,12 @@ url = "http://127.0.0.1:9100/mcp"
 bearer_token_env_var = "WEBFRONT_MCP_TOKEN"
 ```
 
-VS Code (`.vscode/mcp.json`; VS Code asks for the token and keeps it in its secret storage, so clear the stored value after
-a restart of the application):
+**VS Code 1.150.0 cannot connect without a relay.** It sends `Sec-Fetch-Mode: cors` with its requests, and WebFront refuses
+every `Sec-Fetch-*` header as the mark of a web page (403). VS Code then offers an OAuth login, which WebFront does not
+have: cancel it. No configuration of VS Code changes this.
 
-```json
-{
-  "inputs": [{ "type": "promptString", "id": "webfront-token", "description": "WebFront MCP token", "password": true }],
-  "servers": {
-    "measure": {
-      "type": "http",
-      "url": "http://127.0.0.1:9100/mcp",
-      "headers": { "Authorization": "Bearer ${input:webfront-token}" }
-    }
-  }
-}
-```
-
-What was tried is not the same for each. The Codex and Vibe entries match the connection checks of
-[PROJECT_STATUS](PROJECT_STATUS.md). The Goose entry comes from the source of Goose 1.62.0 and the VS Code one from its
-documentation: neither has been tried.
+The Codex and Vibe entries match the connection checks of [PROJECT_STATUS](PROJECT_STATUS.md). The Goose entry comes from
+the source of Goose 1.62.0 and has not been tried.
 
 ## Views (MCP Apps)
 
