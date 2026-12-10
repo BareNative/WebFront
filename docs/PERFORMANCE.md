@@ -119,3 +119,30 @@ series). On a machine loaded by other builds (load average about 35), 26 of 80 w
 yet, so the window appeared first, between 1.2 and 3.0 s after the start, and the page after it. In each of them the web
 process was late ([its launch](WEBKITGTK.md#launch-of-the-web-process-measured) takes the processor), not the
 presentation.
+
+## Memory
+
+Five seconds after the first display (#862; same machine, WebKitGTK 2.52.6, primed caches, 16 interleaved starts, MiB).
+PSS divides the pages shared with other programs between them, so it moves with what else runs: compare columns of one
+series. USS counts the private pages only.
+
+| | Empty page PSS | USS | Canvas page PSS | USS | Game of Life PSS | USS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Application | 68 | 32 | 65 | 32 | 65 | 32 |
+| `WebKitWebProcess` | 108 | 72 | 113 | 81 | 140 | 107 |
+| `WebKitNetworkProcess` | 21 | 11 | 21 | 11 | 21 | 11 |
+| Total, with `bwrap` and `xdg-dbus-proxy` | 199 | 117 | 200 | 125 | 228 | 152 |
+
+- **The floor of an embedded window is about 200 MiB of PSS** (117 of them private). The Game of Life adds about 30, in
+  the web process: its page, React and the board. The application's own process is the same with any page.
+- Settings tried on the Game of Life, against 228 MiB of PSS (152 USS) and a window shown at 690 ms:
+  - `WEBKIT_DISABLE_DMABUF_RENDERER=1`: 207 (119), window at 644 ms; `WEBKIT_DISABLE_COMPOSITING_MODE=1`: 208 (120),
+    664 ms. The web process loses about 35 MiB and the application's gains a dozen.
+  - `MALLOC_ARENA_MAX=2`: 227 (146), 724 ms: nothing that counts.
+- Tried on 4 starts, against 201 MiB of PSS in their series: WebKit's cache model "document viewer" (200); WebGL, media,
+  Web Audio, the page cache and smooth scrolling disabled (202); hardware acceleration "never" (168);
+  `GSK_RENDERER=cairo` (214) and `GDK_DISABLE=vulkan` (213).
+- **No setting is retained.** Those that save memory give up the GPU: frames then go through main memory
+  ([GPU buffers](WEBKITGTK.md#gpu-buffers)), which an animated page pays at every frame. A page still got a WebGL context
+  with the two variables above; its speed was not measured. An application whose pages are static can set one of them
+  itself before creating its `WebFront`.
