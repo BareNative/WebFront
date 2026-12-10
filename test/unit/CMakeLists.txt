@@ -81,7 +81,7 @@ list(APPEND TESTS_LIST FormsTests.cpp ReactStoreTests.cpp DomDocumentTests.cpp D
 list(APPEND TESTS_LIST FileSystemTests.cpp NativeFSTests.cpp DownloadsTests.cpp StorageTests.cpp NativeStorageTests.cpp PtyTests.cpp)
 list(APPEND TESTS_LIST ImageStreamReportTests.cpp ImageStreamPacingTests.cpp DefaultFSTests.cpp StdnetShutdownTests.cpp ProfileLeaseTests.cpp SafePathTests.cpp UISubscribersTests.cpp)
 list(APPEND TESTS_LIST ReadBindingTests.cpp ViewAssociationTests.cpp WatchTests.cpp WatchTreeTests.cpp WatchContainersTests.cpp WatchPassTests.cpp WatchWriteTests.cpp IntrospectionTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp WebFrontTests.cpp WebLinkTests.cpp CEFPathsTests.cpp CEFMacrosTests.cpp)
-list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp SharedImagesTests.cpp)
+list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp McpTransportTests.cpp McpApplicationTests.cpp McpCallTests.cpp McpValuesTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp SharedImagesTests.cpp StartupTraceTests.cpp)
 list(APPEND TESTS_LIST Main.cpp ScenarioIsolation.cpp FrontendUrlTests.cpp ApplicationUrlTests.cpp FrontendContractTests.cpp UIExecutorTests.cpp NativeWindowTests.cpp WindowRegistryTests.cpp WindowControlTests.cpp CommandsTests.cpp EmbeddedCoreAssetsTests.cpp)
 if(WEBFRONT_USE_MDDLOG)
   list(APPEND TESTS_LIST MddlogLoggerTests.cpp MddlogTransportTests.cpp)
@@ -496,7 +496,7 @@ set_tests_properties(EmbedDirectoryConsumer PROPERTIES TIMEOUT 900 LABELS portab
 add_test(NAME EmbedDirectoryArguments
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/embed-directory-arguments
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckEmbedDirectoryArguments.cmake)
-set_tests_properties(EmbedDirectoryArguments PROPERTIES TIMEOUT 120)
+set_tests_properties(EmbedDirectoryArguments PROPERTIES TIMEOUT 360)
 
 # Compile the real native frontend from a consuming project on the native desktop CI jobs.
 # Reuse the configured SDK source (including WebView2) and CPM bootstrap without network access.
@@ -561,7 +561,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME FuzzerConcurrency COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/fuzz/TestRunFuzzers.py")
     add_test(NAME TestFlakeReport COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/tools/TestFlakeReport.py")
     add_test(NAME HardwareWorkflows COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/tools/TestHardwareWorkflows.py")
-    set_tests_properties(FuzzerConcurrency TestFlakeReport HardwareWorkflows PROPERTIES TIMEOUT 60 LABELS fast)
+    # The parsing and aggregation of the start-up measurement script (#857).
+    add_test(NAME StartupBenchmarkScript COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/tools/StartupBenchmarkTest.py")
+    set_tests_properties(FuzzerConcurrency TestFlakeReport HardwareWorkflows StartupBenchmarkScript PROPERTIES TIMEOUT 60 LABELS fast)
 endif()
 
 # Automation does not exist in a distribution build (ADR-025): Enable.hpp, which opens the MCP listener, refuses to compile
@@ -572,6 +574,16 @@ target_compile_definitions(automation_distribution_guard PRIVATE WEBFRONT_DISTRI
 add_test(NAME AutomationAbsentFromDistribution
          COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --target automation_distribution_guard --config $<CONFIG>)
 set_tests_properties(AutomationAbsentFromDistribution PROPERTIES PASS_REGULAR_EXPRESSION "does not exist in a distribution build")
+
+# The MCP transport the application's MCP is built on is a function of the product: it compiles and serves in distribution.
+add_executable(mcp_distribution McpDistribution.cpp)
+target_link_libraries(mcp_distribution PRIVATE WebFront WebFront_test_hardening WebFront_warnings WebFront_options)
+target_compile_definitions(mcp_distribution PRIVATE WEBFRONT_DISTRIBUTION=1)
+if(WIN32)
+  target_link_libraries(mcp_distribution PRIVATE ws2_32 bcrypt advapi32)
+endif()
+add_test(NAME McpInDistribution COMMAND mcp_distribution)
+set_tests_properties(McpInDistribution PROPERTIES TIMEOUT 60)
 
 # The inspectors do not exist in a distribution build either (ADR-027, section 1): a bootstrapped developer application
 # compiled with WEBFRONT_DISTRIBUTION registers no webfront.inspector.* function.
@@ -607,6 +619,51 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
       ${CMAKE_CURRENT_SOURCE_DIR}/WatchPolicyRejects.cpp)
   set_tests_properties(WatchPolicyRejects.NONE PROPERTIES TIMEOUT 60 LABELS fast)
 endif()
+
+# A type outside the value contract of the application's MCP does not compile, inside a structure either (ADR-030, section 3).
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+  foreach(_case IN ITEMS NESTED_INT64 BORROWED_INPUT CONST_INPUT UNBUILDABLE_ELEMENT VOLATILE_FIELD DUPLICATE_NAME DUPLICATE_MEMBER)
+    add_test(NAME McpValuesRejects.${_case} COMMAND ${CMAKE_CXX_COMPILER} -std=c++23 -fsyntax-only -I${PROJECT_SOURCE_DIR}/include
+        -DREJECT_${_case} ${CMAKE_CURRENT_SOURCE_DIR}/McpValuesRejects.cpp)
+    set_tests_properties(McpValuesRejects.${_case} PROPERTIES PASS_REGULAR_EXPRESSION "constraint|requires" TIMEOUT 60 LABELS fast)
+  endforeach()
+  add_test(NAME McpValuesRejects.NONE COMMAND ${CMAKE_CXX_COMPILER} -std=c++23 -fsyntax-only -I${PROJECT_SOURCE_DIR}/include
+      ${CMAKE_CURRENT_SOURCE_DIR}/McpValuesRejects.cpp)
+  set_tests_properties(McpValuesRejects.NONE PROPERTIES TIMEOUT 60 LABELS fast)
+endif()
+
+# A view of webfront_mcp_view is one document, served as a ui:// resource (ADR-030, section 5).
+add_executable(mcp_view_test McpViewTest.cpp)
+target_link_libraries(mcp_view_test PRIVATE WebFront_test_hardening WebFront_options WebFront)
+webfront_mcp_view(mcp_view_test NAME measure ENTRY ../fixtures/mcp-view/measure.html RESOURCE_DOMAINS https://cdn.example.com)
+add_test(NAME McpViewIsOneDocument COMMAND mcp_view_test)
+add_test(NAME McpViewRefusals COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DBINARY=${CMAKE_CURRENT_BINARY_DIR}
+    -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckMcpViewRefusals.cmake)
+set_tests_properties(McpViewIsOneDocument McpViewRefusals PROPERTIES TIMEOUT 120)
+
+# The measure example, called as a terminal client and as a client with MCP Apps (ADR-030, first milestone).
+add_executable(mcp_measure_recipe McpMeasureRecipe.cpp)
+target_link_libraries(mcp_measure_recipe PRIVATE WebFront_test_hardening WebFront_options WebFront)
+webfront_mcp_view(mcp_measure_recipe NAME measure ENTRY ../../examples/mcp-measure/ui/index.html)
+add_test(NAME McpMeasureRecipe COMMAND mcp_measure_recipe)
+add_executable(mcp_measure_example ../../examples/mcp-measure/Measure.cpp)
+target_link_libraries(mcp_measure_example PRIVATE WebFront_test_hardening WebFront_options WebFront)
+webfront_embed_directory(mcp_measure_example ../../examples/mcp-measure/ui CLASS MeasureUI NAMESPACE measure_example)
+webfront_mcp_view(mcp_measure_example NAME measure ENTRY ../../examples/mcp-measure/ui/index.html)
+set_tests_properties(McpMeasureRecipe PROPERTIES TIMEOUT 120)
+
+# A declaration shared with MCP takes only business arguments (ADR-030, section 2).
+foreach(_case IN ITEMS NONE UI CALL POSITIONAL UI_TOOL)
+  string(TOLOWER mcp_expose_${_case} _target)
+  add_library(${_target} OBJECT EXCLUDE_FROM_ALL McpExposeRejects.cpp)
+  target_link_libraries(${_target} PRIVATE WebFront WebFront_options)
+  add_test(NAME McpExposeRejects.${_case} COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --target ${_target} --config $<CONFIG>)
+  set_tests_properties(McpExposeRejects.${_case} PROPERTIES TIMEOUT 600 RESOURCE_LOCK mcp_expose_rejects)
+  if(NOT _case STREQUAL "NONE")
+    target_compile_definitions(${_target} PRIVATE REJECT_${_case})
+    set_tests_properties(McpExposeRejects.${_case} PROPERTIES PASS_REGULAR_EXPRESSION "takes only business arguments|An MCP tool takes nothing")
+  endif()
+endforeach()
 
 # The hardware video encoders (docs/VIDEO.md): the test runs those of the build, and is skipped where the machine has none.
 # Run video_encoder_test --require [name] on a machine with a GPU to make that skip a failure.

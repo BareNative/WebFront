@@ -1,0 +1,55 @@
+{
+  "comment": "The sources of the reference host of the MCP Apps SDK (modelcontextprotocol/ext-apps v2.1.0, examples/basic-host): not published on npm, so downloaded at configure time from the pinned commit, verified against their integrity, never committed.",
+  "packages": [
+    {
+      "name": "index.html",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/ext-apps/ea3e9d0e624a20bc1c51310292f09d9b8ed17161/examples/basic-host/index.html",
+      "integrity": "sha512-NUO/11S+KA3DqCZ5ILirt7FuueKTkDojo9DiHNj9ZQSLHa6N+GLK4CR89Sa95kcy+o22azKRTswzoDmUuLYGDA=="
+    },
+    {
+      "name": "sandbox.html",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/ext-apps/ea3e9d0e624a20bc1c51310292f09d9b8ed17161/examples/basic-host/sandbox.html",
+      "integrity": "sha512-5zm6z1Qvje8CchMj5O2sP+4vnvKK6YzhTQrvRkRWWRJsua4rNluDX1T1HTz4909JnotIW624GTqOumfYc06OOA=="
+    },
+    {
+      "name": "implementation.ts",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/ext-apps/ea3e9d0e624a20bc1c51310292f09d9b8ed17161/examples/basic-host/src/implementation.ts",
+      "integrity": "sha512-E3Q/4TTQhFXPl9Q1W4uwhC+P52PDbMAkCORdMaYq86zHfox7+wTFXRF1fGm4Ie0sguYDtyxoSNEFwJ3LeVOGTw=="
+    },
+    {
+      "name": "index.tsx",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/ext-apps/ea3e9d0e624a20bc1c51310292f09d9b8ed17161/examples/basic-host/src/index.tsx",
+      "integrity": "sha512-2wrKNwnokkeVNZbA/wVlPmHVhrH7bKPVwFBBHL/1xj0NYfBNltdAvsV3qCYFelUX2y0XE0momjPHOHimF4Tv1Q=="
+    },
+    {
+      "name": "sandbox.ts",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/ext-apps/ea3e9d0e624a20bc1c51310292f09d9b8ed17161/examples/basic-host/src/sandbox.ts",
+      "integrity": "sha512-7Jj2WrJuEcfI7tUphV8/uUk1rQME9tVQWe+vSrhe74Fn58mASuRA1BdczBMr9Bas/+2+DhsXD9KhJoZ3Cyzpjw=="
+    },
+    {
+      "name": "theme.ts",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/ext-apps/ea3e9d0e624a20bc1c51310292f09d9b8ed17161/examples/basic-host/src/theme.ts",
+      "integrity": "sha512-wLokGaJm2cMcLYygLpSoXpW8SNH/5fqXr2HDM2rC6Za3S0oHyNSlWoyKiPAUPsRen95pt7u+AGpiZApGgNw9Pg=="
+    },
+    {
+      "name": "host-styles.ts",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/ext-apps/ea3e9d0e624a20bc1c51310292f09d9b8ed17161/examples/basic-host/src/host-styles.ts",
+      "integrity": "sha512-smQRVesmLWHhYduJATuLkAiZJfOtJ76XLJUdVUyst2UcUjfupC2HpNIZBdm0YdFl7KL1+sVkdXNx7LxcrwPLNg=="
+    },
+    {
+      "name": "global.css",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/ext-apps/ea3e9d0e624a20bc1c51310292f09d9b8ed17161/examples/basic-host/src/global.css",
+      "integrity": "sha512-kaiBSGRX7WCP+aF8ookhl6hNrZvuR5DoJoxDbQ6KTFoqSwi2Lxtpzf84kI0oprk3yzxNMKRBVBnvUIo+sdgiWQ=="
+    },
+    {
+      "name": "index.module.css",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/ext-apps/ea3e9d0e624a20bc1c51310292f09d9b8ed17161/examples/basic-host/src/index.module.css",
+      "integrity": "sha512-/mF3cPwv3z1x6np9255C7RPAl1/wGxMtLswGFajCwpmfcDbEDBUHYZ1D+Xnlny5CSEe/bxp6PkY1g9qRCo9E7g=="
+    },
+    {
+      "name": "vite-env.d.ts",
+      "url": "https://raw.githubusercontent.com/modelcontextprotocol/ext-apps/ea3e9d0e624a20bc1c51310292f09d9b8ed17161/examples/basic-host/src/vite-env.d.ts",
+      "integrity": "sha512-YfMk2A1pnrdrtIxsXu3BviIajnkaEXjPKk9ETM0j4TYfT0XjppyVGHYrjSVg3yzgZ6INJbCXEiOeyadrMP0rrw=="
+    }
+  ]
+}

@@ -80,8 +80,8 @@ Each published version is immutable: 0.3.0 introduced the packed-bitset Life sta
 manifest, `wf restore`, `wf run`, `wf exec`, `wf check` and the complete terminal, and 0.6.0 `wf build`, `wf dev` and `wf test`.
 
 The default configuration is generated in `include/webfront/system/DeveloperReleaseData.hpp`; it contains
-an exact versioned environment URL and the trusted digest. The 1.4.0 release pin selects
-`https://dist.webfront.fr/developer/1.4.0/environment.tgz` (ADR-021). The deployed archive, CORS headers and public
+an exact versioned environment URL and the trusted digest. The 1.5.0 release pin selects
+`https://dist.webfront.fr/developer/1.5.0/environment.tgz` (ADR-021). The deployed archive, CORS headers and public
 smoke test were verified before the pin was merged. Earlier publication gates are recorded for
 [0.6.6](validation/developer-0.6.6-release.md), [0.6.4](validation/developer-0.6.4-release.md) and [0.6.3](validation/developer-0.6.3-release.md).
 Published 0.6.2 introduced installation of the archives of `@types` packages and the manifest directory;
@@ -979,7 +979,8 @@ above). Rows before 0.9 were reconstructed from the header of each tag; 0.4.0 pr
 <!-- compatibility-table:begin -->
 | Library | Environment | Minimum api |
 | --- | --- | --- |
-| unreleased | 1.4.0 | 1 |
+| unreleased | 1.5.0 | 1 |
+| 1.5.0 | 1.5.0 | 1 |
 | 1.4.0 | 1.4.0 | 1 |
 | 1.3.0 | 1.3.0 | 1 |
 | 1.2.0 | 1.2.0 | 1 |
@@ -1143,7 +1144,9 @@ downloads on a machine without network access) kept byte for byte, and from synt
 version under a locked range, an archive that no longer matches its integrity, typed and untyped packages). The test
 application serves it from its own origin and imposes it through the `registry` option. The CEF-off `DeveloperSpecs` case
 generates the synthetic part in memory to test `wf restore`. No CTest case downloads from the public registry. Nothing is
-committed: the archives live in the build directory.
+committed: the archives live in the build directory. The sources of the reference host of the MCP Apps SDK, which the
+`McpReferenceHost` test builds, are on no registry: they are downloaded the same way from a pinned commit
+(`test/web/reference-host-sources.json`), and `WEBFRONT_REGISTRY_DIR` replaces those downloads too.
 
 ```sh
 cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release \

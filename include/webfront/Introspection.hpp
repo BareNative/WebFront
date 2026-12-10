@@ -126,6 +126,7 @@ struct FunctionRecord {
     bool                        takesCaller = false;  // its first parameter is the calling UI
     bool                        deferred    = false;  // it returns a sender (a ResultTask): the answer comes when it completes
     std::string                 access;               // the label of its access requirement, empty without one
+    std::string                 audiences;            // its audiences in the application's MCP, empty when it is no tool
     std::shared_ptr<TimingGate> gate;
     // For the declarations written for the page (wf bindings): set before the record is published, read only afterwards.
     std::string                       wholeSignature;
@@ -264,6 +265,7 @@ struct FunctionInfo {
     std::chrono::nanoseconds totalDuration{0};
     std::chrono::nanoseconds maxDuration{0};
     std::string              access;  ///< The label of its access requirement (webfront::access), empty without one.
+    std::string              mcp;     ///< Its audiences as a tool of the application's MCP ("model, app"), empty when it is none.
 };
 
 /// The bits of a function's flags, in a row of webfront.inspector.functions.
@@ -652,6 +654,7 @@ private:
         info.scope           = record.scope;
         info.takesCaller     = record.takesCaller;
         info.access          = record.access;
+        info.mcp             = record.audiences;
         info.deferred        = record.deferred;
         info.calls           = record.calls.load(std::memory_order_relaxed);
         info.failures        = record.failures.load(std::memory_order_relaxed);

@@ -568,6 +568,35 @@ const Scenario webKitGTKProbeLifecycle{"WebKitGTK probes tolerate host child man
                                            });
                                        }};
 
+const Scenario webKitGTKParallelProbe{"WebKitGTK starts the sandbox probe before the toolkit and requires it afterwards", [] {
+                                          const SandboxEnvironment                 environment;
+                                          const webfront::test::TemporaryDirectory folder;
+                                          then("a probe collected later keeps its diagnostic", [&] {
+                                              SandboxProbe probe(fakeLauncher(folder.path(), "refused", "bwrap: setting up uid map: Permission denied", 1));
+                                              std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the toolkit starts meanwhile
+                                              const auto refusal = probe.failure();
+                                              require(refusal.has_value());
+                                              check(*refusal == "bwrap: setting up uid map: Permission denied");
+                                          });
+                                          then("a refused launcher still refuses the distribution when it is collected", [&] {
+                                              const auto refused = fakeLauncher(folder.path(), "late", "bwrap: no namespaces", 1);
+                                              if (!sandboxLauncherApplies())
+                                                  return;
+                                              SandboxLaunch launch(refused, SandboxMode::distribution);  // starting the probe does not refuse yet
+                                              requireThrows([&] {
+                                                  launch.finish();
+                                              });
+                                          });
+                                          then("a probe abandoned when the toolkit fails is killed at once", [&] {
+                                              const auto path = folder.path() / "abandoned";
+                                              std::ofstream(path) << "#!/bin/sh\nsleep 30\n";
+                                              std::filesystem::permissions(path, std::filesystem::perms::owner_all);
+                                              const auto start = std::chrono::steady_clock::now();
+                                              { const SandboxProbe probe(path); }
+                                              check(std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
+                                          });
+                                      }};
+
 const Scenario webKitGTKContainerFallback{"WebKitGTK distribution rejects WebKit container fallback", [] {
                                               const SandboxEnvironment environment;
                                               then("a successful preflight cannot authorize a later unsandboxed fallback", [] {

@@ -434,6 +434,25 @@ app.shutdown();
 
 The [automation guide](docs/AUTOMATION.md#automating-your-own-application) covers grants, callbacks, discovery, deadlines and the MCP profile.
 
+## Give your application to an assistant
+
+The application you ship can serve its own functions to AI hosts over MCP, and show one of its pages inside their conversation ([MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)). You declare a function once for the window, the model and that view:
+
+```cmake
+webfront_mcp_view(MyApp NAME measure ENTRY ui/measure.html)
+```
+
+```cpp
+#include <webfront/mcp/Application.hpp>
+
+app.cppFunction("measure", measure, webfront::callers::localView,
+                webfront::mcp::expose{.model = true, .app = true, .readOnly = true, .view = "measure", .description = "Measure a pin"});
+
+auto mcp = webfront::mcp::serve(app, {.name = "bench"});
+```
+
+The service listens on the loopback only and each launch draws its own token. It is apart from the developer automation above and works in distribution builds. Not every host shows views: the [tried hosts](docs/PROJECT_STATUS.md) say which do. [Application MCP guide →](docs/APPLICATION_MCP.md) · [Measure example →](examples/mcp-measure/)
+
 ## Capabilities for production projects
 
 Beyond the basic bridge, WebFront provides [owned application coroutines and cancellation](docs/ASYNC_EXECUTION.md), [typed streams and call time limits](docs/ASYNC_EXECUTION.md), opt-in reconnection, [caller policies for C++ functions](docs/CONTENT_POLICY.md), broadcasts to connected browsers, [application spaces](docs/SPACES.md) serving several independent users from one process, [C++ DOM islands](docs/DOM.md), [forms and TypeScript declarations](docs/FORMS.md), [window control, menus, notification icons and global shortcuts](docs/FRONTENDS.md), [C++ state stores](docs/STORE.md) for any UI library, the [React `Island` adapter](docs/REACT.md), and [image streams](docs/IMAGE_STREAMS.md) with [hardware video encoding](docs/VIDEO.md). Adopt these independently; React is not required by the core. Availability of window features and encoders depends on the platform.

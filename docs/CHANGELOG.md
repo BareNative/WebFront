@@ -10,6 +10,29 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+## [1.5.0] - 2026-12-10
+
+WebFront 1.5 ships with developer environment 1.5.0. An application can now serve its own functions to AI hosts over MCP, in
+distribution builds too, and show its pages in their conversation as MCP Apps views; the API of these views is frozen.
+Windows and `wf` processes start faster. No breaking change.
+
+### Added
+
+- An application can serve its own functions to MCP clients: `webfront::mcp::serve`, `cppFunction` with `mcp::expose` and `app.mcpTool`, in distribution builds too, apart from the developer automation ([APPLICATION_MCP](APPLICATION_MCP.md), #841).
+- Tools of the application's MCP may answer later with a `ResultTask`, are stopped by cancellation, delay, session or shutdown, and `setWritesAllowed(false)` refuses writes ([APPLICATION_MCP](APPLICATION_MCP.md#writes), #843).
+- `webfront_mcp_view()` builds an MCP Apps view as one document, which the application's MCP serves as a `ui://` resource ([APPLICATION_MCP](APPLICATION_MCP.md#views-mcp-apps), #844).
+- A view calls the application with `webFront.ready` and `webFront.cppFunction` as the window does, and reads its host with `webFront.host` ([APPLICATION_MCP](APPLICATION_MCP.md#the-page-of-a-view), #845).
+- The `mcp-measure` example shows one measure in the window, to an MCP client and in its view ([APPLICATION_MCP](APPLICATION_MCP.md#example), #846).
+- The `McpReferenceHost` browser test runs the `mcp-measure` example on the reference host of the MCP Apps SDK, view and button included ([APPLICATION_MCP](APPLICATION_MCP.md#example), #872).
+- `WEBFRONT_STARTUP_TRACE=1` also times the application, the navigation and the page of a WebKitGTK window, and `test/tools/StartupBenchmark.py` measures start-up time and memory ([PERFORMANCE](PERFORMANCE.md), #857).
+
+### Changed
+
+- The MCP listener accepts `Sec-Fetch-Mode: cors`, which the `fetch` of Node.js, hence VS Code, adds to its requests; `Origin` and every other `Sec-Fetch-*` stay refused ([ADR-025](adr/ADR-025-mcp-http-dans-l-application.md), #873).
+- ADR-030 is accepted and the API of the MCP Apps views is frozen ([APPLICATION_MCP](APPLICATION_MCP.md#the-frozen-api-of-the-views), #875).
+- A developer application unpacks its cached environment once per launch instead of twice, which shortens the start of every `wf` process by 150 to 200 ms ([PERFORMANCE](PERFORMANCE.md#wf-commands-from-a-script), #863).
+- A WebKitGTK window in distribution mode probes `bwrap` while its libraries load, which takes about 10 ms off the initialization ([WEBKITGTK](WEBKITGTK.md#startup-and-first-display), #858).
+
 ## [1.4.0] - 2026-12-08
 
 WebFront 1.4 ships with developer environment 1.4.0. The bridge carries standard containers and your own structures, streams
@@ -393,7 +416,8 @@ Coroutines and the opt-in developer environment. One **breaking** change to the 
 
 - Fail decoding when a bridge integer is out of the requested C++ range, instead of invoking undefined behavior.
 
-[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/BareNative/WebFront/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/BareNative/WebFront/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/ambroise-leclerc/WebFront/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/ambroise-leclerc/WebFront/compare/v1.1.1...v1.2.0

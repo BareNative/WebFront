@@ -352,86 +352,126 @@ inline std::filesystem::path sandboxLauncherPath() {
 }
 
 /// Match WebKit's container capability probe. Every failure must preserve the distribution requirement.
+///
+/// The probe runs as a child process: the constructor starts it and returns at once, failure() waits for it. The caller can
+/// thus load and initialize the toolkit meanwhile (#858), without a thread that would read the environment while the toolkit
+/// changes it. The result is still required before the first view.
+class SandboxProbe {
+    pid_t                      child   = 0;
+    int                        channel = -1;
+    std::optional<std::string> error;  // the probe could not be started
+
+    void release(bool kill_) noexcept {
+        if (channel >= 0)
+            close(std::exchange(channel, -1));
+        if (!child)
+            return;
+        if (kill_)
+            kill(-child, SIGKILL);
+        int status;
+        while (waitpid(child, &status, 0) < 0 && errno == EINTR) { }
+        child = 0;
+    }
+
+public:
+    explicit SandboxProbe(const std::filesystem::path& launcher) {
+        int report[2];
+        if (pipe2(report, O_CLOEXEC) != 0) {
+            error = "cannot create bubblewrap diagnostic pipe";
+            return;
+        }
+        posix_spawn_file_actions_t actions;
+        posix_spawn_file_actions_init(&actions);
+        posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+        posix_spawn_file_actions_adddup2(&actions, report[1], STDOUT_FILENO);
+        posix_spawn_file_actions_adddup2(&actions, report[1], STDERR_FILENO);
+        posix_spawnattr_t attributes;
+        posix_spawnattr_init(&attributes);
+        sigset_t defaults;
+        sigemptyset(&defaults);
+        sigaddset(&defaults, SIGCHLD);
+        posix_spawnattr_setsigdefault(&attributes, &defaults);
+        posix_spawnattr_setpgroup(&attributes, 0);
+        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP);
+        // The shell owns/reaps the probe child. The application's SIGCHLD handler cannot steal that child's status.
+        // Status travels over the pipe; waiting for the shell is only zombie cleanup, never the success criterion.
+        std::string path        = launcher.string();
+        const char* arguments[] = {"sh",
+                                   "-c",
+                                   "\"$@\"; result=$?; printf '\\nWEBFRONT_PROBE_STATUS=%s\\n' \"$result\"",
+                                   "webfront-probe",
+                                   path.c_str(),
+                                   "--ro-bind",
+                                   "/",
+                                   "/",
+                                   "--proc",
+                                   "/proc",
+                                   "--dev",
+                                   "/dev",
+                                   "--unshare-all",
+                                   "true",
+                                   nullptr};
+        const int   spawned     = posix_spawn(&child, "/bin/sh", &actions, &attributes, const_cast<char* const*>(arguments), ::environ);
+        posix_spawnattr_destroy(&attributes);
+        posix_spawn_file_actions_destroy(&actions);
+        close(report[1]);
+        if (spawned != 0) {
+            close(report[0]);
+            child = 0;
+            error = "cannot spawn bubblewrap probe supervisor";
+            return;
+        }
+        channel = report[0];
+    }
+    SandboxProbe(const SandboxProbe&)            = delete;
+    SandboxProbe& operator=(const SandboxProbe&) = delete;
+    ~SandboxProbe() {
+        release(true);  // an abandoned probe, when the toolkit failed first
+    }
+
+    /// Nothing when the container can be created, else why not. The delay counts from this call; ask once.
+    [[nodiscard]] std::optional<std::string> failure(std::chrono::milliseconds timeout = std::chrono::seconds(3)) {
+        if (error)
+            return error;
+        if (channel < 0)
+            return "bubblewrap probe already collected";
+        fcntl(channel, F_SETFL, O_NONBLOCK);
+        std::string message;
+        bool        ended    = false;
+        const auto  deadline = std::chrono::steady_clock::now() + timeout;
+        while (std::chrono::steady_clock::now() < deadline) {
+            pollfd    descriptor{channel, POLLIN, 0};
+            const int ready = poll(&descriptor, 1, 10);
+            if (ready < 0 && errno != EINTR)
+                break;
+            char       buffer[256];
+            const auto count = read(channel, buffer, sizeof buffer);
+            if (count > 0) {
+                if (message.size() < 4096)
+                    message.append(buffer, static_cast<std::size_t>(count));
+            } else if (count == 0) {
+                ended = true;
+                break;
+            } else if (errno != EINTR && errno != EAGAIN)
+                break;
+        }
+        release(!ended);
+        if (!ended)
+            return "bubblewrap probe timed out or its diagnostic channel failed";
+        constexpr std::string_view marker = "\nWEBFRONT_PROBE_STATUS=";
+        const auto                 result = message.rfind(marker);
+        if (result != std::string::npos && message.substr(result + marker.size()) == "0\n")
+            return std::nullopt;
+        if (result != std::string::npos)
+            message.resize(result);
+        while (!message.empty() && (message.back() == '\n' || message.back() == '\r'))
+            message.pop_back();
+        return message.empty() ? "bubblewrap probe failed without a diagnostic" : message;
+    }
+};
+
 inline std::optional<std::string> sandboxLauncherFailure(const std::filesystem::path& launcher, std::chrono::milliseconds timeout = std::chrono::seconds(3)) {
-    int report[2];
-    if (pipe2(report, O_CLOEXEC) != 0)
-        return "cannot create bubblewrap diagnostic pipe";
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_adddup2(&actions, report[1], STDOUT_FILENO);
-    posix_spawn_file_actions_adddup2(&actions, report[1], STDERR_FILENO);
-    posix_spawnattr_t attributes;
-    posix_spawnattr_init(&attributes);
-    sigset_t defaults;
-    sigemptyset(&defaults);
-    sigaddset(&defaults, SIGCHLD);
-    posix_spawnattr_setsigdefault(&attributes, &defaults);
-    posix_spawnattr_setpgroup(&attributes, 0);
-    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP);
-    // The shell owns/reaps the probe child. The application's SIGCHLD handler cannot steal that child's status.
-    // Status travels over the pipe; waiting for the shell is only zombie cleanup, never the success criterion.
-    std::string path        = launcher.string();
-    const char* arguments[] = {"sh",
-                               "-c",
-                               "\"$@\"; result=$?; printf '\\nWEBFRONT_PROBE_STATUS=%s\\n' \"$result\"",
-                               "webfront-probe",
-                               path.c_str(),
-                               "--ro-bind",
-                               "/",
-                               "/",
-                               "--proc",
-                               "/proc",
-                               "--dev",
-                               "/dev",
-                               "--unshare-all",
-                               "true",
-                               nullptr};
-    pid_t       child       = 0;
-    const int   spawned     = posix_spawn(&child, "/bin/sh", &actions, &attributes, const_cast<char* const*>(arguments), ::environ);
-    posix_spawnattr_destroy(&attributes);
-    posix_spawn_file_actions_destroy(&actions);
-    close(report[1]);
-    if (spawned != 0) {
-        close(report[0]);
-        return "cannot spawn bubblewrap probe supervisor";
-    }
-    fcntl(report[0], F_SETFL, O_NONBLOCK);
-    std::string message;
-    bool        ended    = false;
-    const auto  deadline = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < deadline) {
-        pollfd    descriptor{report[0], POLLIN, 0};
-        const int ready = poll(&descriptor, 1, 10);
-        if (ready < 0 && errno != EINTR)
-            break;
-        char       buffer[256];
-        const auto count = read(report[0], buffer, sizeof buffer);
-        if (count > 0) {
-            if (message.size() < 4096)
-                message.append(buffer, static_cast<std::size_t>(count));
-        } else if (count == 0) {
-            ended = true;
-            break;
-        } else if (errno != EINTR && errno != EAGAIN)
-            break;
-    }
-    close(report[0]);
-    if (!ended)
-        kill(-child, SIGKILL);
-    int status;
-    while (waitpid(child, &status, 0) < 0 && errno == EINTR) { }
-    if (!ended)
-        return "bubblewrap probe timed out or its diagnostic channel failed";
-    constexpr std::string_view marker = "\nWEBFRONT_PROBE_STATUS=";
-    const auto                 result = message.rfind(marker);
-    if (result != std::string::npos && message.substr(result + marker.size()) == "0\n")
-        return std::nullopt;
-    if (result != std::string::npos)
-        message.resize(result);
-    while (!message.empty() && (message.back() == '\n' || message.back() == '\r'))
-        message.pop_back();
-    return message.empty() ? "bubblewrap probe failed without a diagnostic" : message;
+    return SandboxProbe(launcher).failure(timeout);
 }
 
 inline bool webKitContainerFallbackPossible() {
@@ -452,21 +492,44 @@ inline void requireSandboxEnvironment(SandboxMode mode, bool containerFallbackPo
                                  "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS disables it; unset it or set it to 0");
 }
 
-/// Prepare the development policy without mutating the environment. Distribution (or the legacy REQUIRE switch)
-/// rejects an inherited sandbox opt-out and reports a refused launcher before WebKit can abort the process.
+/// The sandbox decision under way: what the policy says at once, and the probe whose answer finish() requires.
+class SandboxLaunch {
+    std::optional<SandboxProbe> probe;
+
+public:
+    /// Rejects an inherited sandbox opt-out in distribution (or under the legacy REQUIRE switch) and starts the probe of the
+    /// launcher, so that finish() can report a refused one before WebKit aborts the process.
+    SandboxLaunch(const std::filesystem::path& launcher, SandboxMode mode) {
+        if (mode == SandboxMode::development && !sandboxRequiredByEnvironment()) {
+            developmentPolicy = true;
+            return;
+        }
+        requireSandboxEnvironment(mode);
+        if (sandboxLauncherApplies())
+            probe.emplace(launcher);
+    }
+
+    bool developmentPolicy = false;  // a flag, not a string: GCC 15 takes one inside std::optional for uninitialized
+
+    /// Waits for the probe and throws when the launcher is refused. No view may be created before it returns.
+    void finish() {
+        if (!probe)
+            return;
+        const auto refusal = probe->failure();
+        probe.reset();
+        if (refusal)
+            throw std::runtime_error("WebKitGTK: the distribution sandbox cannot start (" + *refusal
+                                     + "); install the application's AppArmor profile or use a configured system browser; "
+                                       "see docs/WEBKITGTK.md, \"Distribution\"");
+    }
+};
+
+/// Prepare the development policy without mutating the environment, waiting for the probe at once.
 /// Returns a notice only when the development policy was selected.
 inline std::optional<std::string> prepareSandboxLaunch(const std::filesystem::path& launcher, SandboxMode mode) {
-    if (mode == SandboxMode::development && !sandboxRequiredByEnvironment()) {
-        return "development";
-    }
-    requireSandboxEnvironment(mode);
-    if (!sandboxLauncherApplies())
-        return std::nullopt;
-    if (const auto refusal = sandboxLauncherFailure(launcher))
-        throw std::runtime_error("WebKitGTK: the distribution sandbox cannot start (" + *refusal
-                                 + "); install the application's AppArmor profile or use a configured system browser; "
-                                   "see docs/WEBKITGTK.md, \"Distribution\"");
-    return std::nullopt;
+    SandboxLaunch launch(launcher, mode);
+    launch.finish();
+    return launch.developmentPolicy ? std::optional<std::string>{"development"} : std::nullopt;
 }
 
 // WebKit snapshots the switch when constructing its WebContext/process pool. Restore it before any user callback.

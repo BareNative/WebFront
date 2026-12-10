@@ -118,6 +118,33 @@ The C++ encoder does not copy strings or contiguous numbers: it borrows them unt
 that encodes does before it returns. A range that computes its elements (a view returning strings by value) is refused at
 compile time; store its elements in a container first.
 
+## What crosses the application's MCP
+
+The [MCP of an application](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md) carries a part of the bridge, as JSON
+(contract version 1, `<webfront/mcp/Values.hpp>`). A tool takes nothing, or **one described structure**, and answers
+nothing or one value.
+
+| C++ | In the JSON of a tool |
+| --- | --- |
+| `bool`, `std::string` (UTF-8) | boolean, string |
+| integers of at most 32 bits | integer, within the bounds of the field or of the type |
+| `float`, `double` | finite number, within the bounds of the field |
+| a described structure, nested ones included | object with the names of the fields; an unknown property is refused |
+| `std::optional<T>` | as `T`, or `null`; a field of an argument may be left out |
+| `std::vector<T>` of these | array |
+| a `void` result | a textual acknowledgement, no value |
+
+A result may also be a `std::string_view` or a `const char*`. Anything else does not compile, inside a field or a
+container too: integers wider than 32 bits (`std::size_t` and, where it is 64 bits, `long` among them), typed views, bitsets, maps, sets,
+tuples, variants, streams, a structure that holds itself, an optional of an optional. A function that takes several
+parameters keeps its signature on the bridge and gets an MCP adapter of its own.
+
+The schemas of a tool come from the same descriptions. Its arguments are validated whole before the function runs: an
+unknown or repeated property, a missing field, a number out of its bounds or not finite, a message over 60,000 bytes or
+nested deeper than 32. A structure answered is the `structuredContent`; any other value is `{"value": ...}`, and the
+`outputSchema` says which. The text of the result is the string itself, or the JSON of the value. A result that JSON
+cannot carry (a non-finite number, invalid UTF-8, more than 1 MiB) is an error of the call.
+
 ## Watching these structures
 
 In the developer environment, `app.watch(name, source)` shows any of these containers as a tree in the **Watches**

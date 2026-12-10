@@ -28,6 +28,7 @@
 #include "../unit/BridgeLightPage.hpp"
 #include "../unit/BridgeStructsFixture.hpp"
 #include "../unit/FormsSettings.hpp"
+#include "McpViewFixture.hpp"
 #include "RejectedWebSocketServer.hpp"
 #include "RestartableServer.hpp"
 
@@ -257,6 +258,7 @@ private:
     webfront::test::RestartableServer restartable;
     optional<TaskHandle>              cancelledTask;
     TestState                         state;
+    mcp_view_fixture::Fixture<TestWF> mcpViews;
     // The spaces of spaces-specs.mjs, created by the resolver on the server context; destroyed after the application.
     std::map<std::string, std::unique_ptr<TestWF::Space>, std::less<>> spaces;
     // Accessed only by callbacks on the server context. finish() runs after WfDriver joins app.shutdown().
@@ -768,6 +770,7 @@ private:
     }
 
     void registerBitsetCallbacks() {
+        mcpViews.declare(*webFront);
         webFront->cppFunction("bitsetEcho", [](const bitset<9>& value) {
             return value;
         });
