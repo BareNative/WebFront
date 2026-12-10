@@ -46,36 +46,17 @@ All are in milliseconds since the process was executed, whose clock the kernel g
 | Milestone | Meaning |
 | --- | --- |
 | `frontend initialization`, `frontend initialized` | Libraries loaded, sandbox checked, toolkit initialized |
-| `application constructed` | The server listens |
-| `session creation`, `view created` | The window and its web view |
-| `load started` | The page's address is given to the view |
-| `navigation started`, `navigation committed`, `load finished` | WebKit's own load events |
-| `page navigation start` | The page's `performance.timeOrigin`: the web process runs |
-| `page DOM content loaded` | |
-| `first browser connected` | The first `UI` of the application, in C++ |
-| `page bridge ready` | `webFront.ready` resolved |
-| `page first contentful paint` | The first content on screen, as the engine reports it |
-| `first frame`, `window shown` | Two animation frames after `DOMContentLoaded`; the window becomes opaque |
-
-## Reference measure
-
-`WebFrontLifeEmbedded` as built above, before the other changes of the epic, on a Ryzen 9 3900X (24 threads), WebKitGTK
-6.0 with a radeon GPU, in the headless compositor of the protocol, 12 starts each. **The machine was loaded by other
-builds** (load average about 35 where 24 is every thread busy): the minima approach an idle machine, the medians do not.
-
-| Milestone (ms) | Warm median | Warm minimum | Cold median | Cold minimum |
-| --- | ---: | ---: | ---: | ---: |
-| `application constructed` | 179 | 109 | 139 | 90 |
-| `view created` | 334 | 190 | 244 | 169 |
-| `load started` | 474 | 250 | 354 | 220 |
-| `page navigation start` | 898 | 442 | 1063 | 804 |
-| `page bridge ready` | 1124 | 539 | 1229 | 839 |
-| `page first contentful paint` | 1214 | 661 | 1288 | 991 |
+| `application constructed` | 109 | 89 | 99 | 89 |
+| `view created` | 170 | 159 | 169 | 159 |
+| `load started` | 220 | 200 | 220 | 209 |
+| `page navigation start` | 413 | 375 | 803 | 755 |
+| `page bridge ready` | 449 | 408 | 844 | 789 |
+| `page first contentful paint` | 602 | 552 | 1002 | 942 |
 
 | Memory, 5 s after the display (MiB) | Warm PSS | RSS | USS | Cold PSS | RSS | USS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Application | 54 | 166 | 32 | 97 | 209 | 76 |
-| `WebKitWebProcess` | 126 | 228 | 104 | 149 | 252 | 128 |
-| `WebKitNetworkProcess` | 21 | 62 | 11 | 21 | 62 | 11 |
+| Application | 60 | 165 | 35 | 103 | 208 | 78 |
+| `WebKitWebProcess` | 129 | 228 | 102 | 152 | 251 | 126 |
+| `WebKitNetworkProcess` | 20 | 62 | 11 | 20 | 62 | 11 |
 | `bwrap`, `xdg-dbus-proxy` | 2 | 14 | 2 | 2 | 14 | 2 |
-| Total | 202 | 470 | 148 | 270 | 538 | 215 |
+| Total | 210 | 468 | 149 | 277 | 535 | 216 |
