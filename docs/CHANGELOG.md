@@ -12,7 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ## [1.5.0] - 2026-12-10
 
-WebFront 1.5 keeps developer environment 1.4.0. An application can now serve its own functions to AI hosts over MCP, in
+WebFront 1.5 ships with developer environment 1.5.0. An application can now serve its own functions to AI hosts over MCP, in
 distribution builds too, and show its pages in their conversation as MCP Apps views; the API of these views is frozen.
 Windows and `wf` processes start faster. No breaking change.
 
