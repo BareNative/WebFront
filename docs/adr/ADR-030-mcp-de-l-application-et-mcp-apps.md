@@ -28,7 +28,7 @@ n'engagent que les configurations essayées. L'API publique des vues, listée da
   (version 1.2) ;
 - le premier hôte de bureau accepté est Goose, pas VS Code avec GitHub Copilot. Essayé le 2026-12-10, VS Code 1.150.0 affiche
   la vue et son bouton fonctionne, à travers un relais : il envoie `Sec-Fetch-Mode`, que l'écouteur refusait alors
-  (admis depuis la version 1.4) ;
+  (admis depuis la version 1.4, et VS Code a alors fonctionné sans relais) ;
 - l'essai de Goose passait par un relais local qui ajoutait le jeton ;
 - l'hôte de référence du SDK ne déclare pas l'extension : il reçoit le catalogue textuel (section 5). La recette ajoute la
   déclaration à son client, et un relais ajoute le jeton, une page web n'atteignant pas l'écouteur (section 9) ;

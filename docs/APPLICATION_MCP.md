@@ -163,7 +163,7 @@ agent looked for the token on the machine with shell commands: check that the to
 commands. A `401` or `403` makes VS Code offer an OAuth login, which WebFront does not have: cancel it.
 
 The Codex and Vibe entries match the connection checks of [PROJECT_STATUS](PROJECT_STATUS.md). The Goose entry comes from
-the source of Goose 1.62.0 and has not been tried; the VS Code one has not been tried to the end without a relay.
+the source of Goose 1.62.0 and has not been tried; the VS Code one was tried without a relay on Linux.
 
 ## Views (MCP Apps)
 
