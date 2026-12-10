@@ -349,31 +349,32 @@ From `load started` to the start of the page's navigation, `WebKitWebProcess` is
 
 A user's first start is slower by about 400 ms than the next ones. One cache makes the difference (#861; Game of Life,
 distribution build, Ryzen 9 3900X with a radeon GPU, Mesa 26.2, GTK 4.22, WebKitGTK 2.52.6, 12 interleaved starts per
-case, minima of `page first contentful paint`, on a loaded machine):
+case, medians of `page first contentful paint`, on an idle machine):
 
 | Removed before each start | First paint |
 | --- | ---: |
-| nothing | 553 ms |
-| Mesa's shader cache (`$XDG_CACHE_HOME/mesa_shader_cache`) | 941 ms |
-| radv's built-in shaders (`radv_builtin_shaders`) | 549 ms |
-| WebKit's cache of the application | 545 ms |
-| the application's profile data | 544 ms |
-| the whole cache directory | 942 ms |
+| nothing | 563 ms |
+| Mesa's shader cache (`$XDG_CACHE_HOME/mesa_shader_cache`) | 976 ms |
+| radv's built-in shaders (`radv_builtin_shaders`) | 576 ms |
+| WebKit's cache of the application | 578 ms |
+| the application's profile data | 584 ms |
+| the whole cache directory | 1002 ms |
 
 The shaders are those GTK compiles in the application's process to draw its window, which holds back the navigation of
 the page. Choosing another renderer, with empty caches:
 
 | `GSK_RENDERER` | `load started` to navigation | First paint | Memory (PSS, primed) |
 | --- | ---: | ---: | ---: |
-| unset (GTK's choice) | 553 ms | 944 ms | 204 MiB |
-| `gl` | 564 ms | 930 ms | 218 MiB |
-| `cairo` (no GPU) | 164 ms | 522 ms | 216 MiB |
+| unset (GTK's choice) | 584 ms | 979 ms | 230 MiB |
+| `gl` | 625 ms | 986 ms | 243 MiB |
+| `cairo` (no GPU) | 174 ms | 536 ms | 242 MiB |
 
 - **WebFront sets nothing.** `cairo` removes the delay of the first start, which a user pays once per update of Mesa or of
   the driver, but costs 12 MiB at every start and composes every frame of the window on the processor. An application
   whose first start matters more can set the variable itself before creating its `WebFront`.
 - No setting of the web view shortened it: `WEBKIT_DISABLE_COMPOSITING_MODE`, `WEBKIT_DISABLE_DMABUF_RENDERER`, hardware
-  acceleration "never" and `LIBGL_ALWAYS_SOFTWARE` all left it above 580 ms from `load started` to the navigation.
+  acceleration "never" and `LIBGL_ALWAYS_SOFTWARE` all left it between 560 and 612 ms from `load started` to the
+  navigation, against 574 ms without them.
 - The cache is Mesa's, per user: an application cannot ship it. Another GPU or driver may behave otherwise.
 - GStreamer's registry is a separate cost of a first launch, for pages that use media ([above](#skipping-gstreamer)).
 
