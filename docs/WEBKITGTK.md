@@ -312,8 +312,9 @@ Wayland session (#858; one machine, see [PERFORMANCE](PERFORMANCE.md)):
 
 - **The probe runs beside the two next steps**: it is started first and its result is required before `initialize()`
   returns, so before any view; a refused launcher refuses the start with the same diagnostic, and is reported before a
-  missing display. No thread is added. This removes the probe's time from the start (median of `frontend initialized` 110 to 90 ms with
-  empty caches, 140 to 130 ms with primed ones, interleaved starts on a loaded machine).
+  missing display. No thread is added. This takes about 10 ms off the initialization (median of `frontend initialized` 99
+  to 89 ms with empty caches, 104 to 90 ms with primed ones, 20 interleaved starts each on an idle machine); the later
+  milestones moved less than their spread.
 - **The settings portal is not WebFront's**: GTK asks it synchronously and the desktop's service takes that long to answer
   any caller. `GDK_DEBUG=no-portals` brings `gtk_init_check` to 6 ms, but also takes the portal's settings and file
   dialogs away: it is not set.

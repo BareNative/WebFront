@@ -21,7 +21,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
-- A WebKitGTK window in distribution mode probes `bwrap` while its libraries load, which shortens the start by the probe's time ([WEBKITGTK](WEBKITGTK.md#startup-and-first-display), #858).
+- A WebKitGTK window in distribution mode probes `bwrap` while its libraries load, which takes about 10 ms off the initialization ([WEBKITGTK](WEBKITGTK.md#startup-and-first-display), #858).
 
 ## [1.4.0] - 2026-12-08
 
