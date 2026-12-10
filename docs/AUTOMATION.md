@@ -153,7 +153,8 @@ of a process has its own port, token, MCP sessions, catalogue and private direct
   no page, URL, command line, log, banner or discovery record. Never copy it into the project, its `.mcp.json` included: the
   developer file bridge can read the project.
 - **Web pages.** A request whose `Host` is not exactly `127.0.0.1:PORT` or `localhost:PORT` gets 421 (DNS rebinding); any
-  `Origin`, the application's own included, or any `Sec-Fetch-*` header gets 403; a body that is not `application/json` gets
+  `Origin`, the application's own included, or any `Sec-Fetch-*` header other than `Sec-Fetch-Mode: cors` (which the `fetch`
+  of Node.js, hence VS Code, adds on its own) gets 403; a body that is not `application/json` gets
   415, and a CORS preflight gets 405 without any `Access-Control-*` header. Only `/mcp` is served: every other path, the
   page's files and the OAuth discovery paths included, is 404.
 - **Protocol.** MCP 2025-11-25 Streamable HTTP, reduced: `POST /mcp` with one JSON-RPC message (a batch is refused),

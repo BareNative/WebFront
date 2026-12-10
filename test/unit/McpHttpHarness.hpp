@@ -112,7 +112,11 @@ inline void checkHttpRefusals(unsigned short port, std::string_view token) {
     };
     require(request("POST /mcp", "Host: example.com\r\n" + bearer + json + length) == 421);
     require(request("POST /mcp", host + "Origin: http://127.0.0.1\r\n" + bearer + json + length) == 403);
-    require(request("POST /mcp", host + "Sec-Fetch-Mode: cors\r\n" + bearer + json + length) == 403);
+    require(request("POST /mcp", host + "Sec-Fetch-Site: cross-site\r\n" + bearer + json + length) == 403);
+    require(request("POST /mcp", host + "Sec-Fetch-Mode: no-cors\r\n" + bearer + json + length) == 403);
+    // Sent alone by the `fetch` of Node.js, hence by VS Code: the request reaches the session, with the token only.
+    require(roundTrip(port, post(port, token, initialize, "Sec-Fetch-Mode: cors\r\n")).status == 200);
+    require(request("POST /mcp", host + "Sec-Fetch-Mode: cors\r\n" + json + length) == 401);
     require(request("POST /other", host + bearer + json + length) == 404);
     require(request("GET /mcp", host + bearer) == 405);
     require(request("OPTIONS /mcp", host + bearer) == 405);
