@@ -625,8 +625,8 @@ struct Session : FailureState {
             mediaRegistry = data / "no-media-registry.bin";  // never rewrite the user's own registry
             std::filesystem::create_directories(mediaPlugins);
         }
-        // WebKit launches a web process when the context is created (a spare one) and another from its main loop shortly after
-        // the first load is requested: the variables stay set from here until the page reports that its load started (or
+        // WebKit launches the web process from its main loop shortly after the first load is requested, and may keep a spare one
+        // from the creation of the context: the variables stay set from here until the page reports that its load started (or
         // the delay expires), then are restored. The environment is process-wide, so the application is exposed during that
         // window, as docs/WEBKITGTK.md says; a web process launched later (a process swap) runs without the restriction.
         if (!secondary)

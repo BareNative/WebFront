@@ -214,8 +214,8 @@ every plugin when the registry is cold (the first launch of a user, and after ea
 view does not prevent it, and WebFront cannot know in advance whether a page will use media. An application whose pages
 never use `<audio>`, `<video>` or Web Audio therefore opts out with `WebFrontConfig::window.media = false`: WebKit's
 processes are launched with an empty `GST_PLUGIN_SYSTEM_PATH_1_0` and `GST_PLUGIN_PATH_1_0` and a registry of the
-application's profile (`no-media-registry.bin`, so that the user's own registry is never rewritten). The variables are set from the creation of the view, which makes
-WebKit launch a spare web process, until the page reports that its load started (or the one-second delay expires), then
+application's profile (`no-media-registry.bin`, so that the user's own registry is never rewritten). The variables are set from the creation of the view (WebKit may
+keep a spare web process from then) until the page reports that its load started (or the one-second delay expires), then
 restored. WebKitGTK offers no per-process environment, so **the variables are process-wide during that window**, a few
 hundred milliseconds at the start of the session: a thread that initializes GStreamer in the application during it
 reads the empty plugin directory and keeps that configuration after the restoration, and a process the application
@@ -321,6 +321,28 @@ Wayland session (#858; one machine, see [PERFORMANCE](PERFORMANCE.md)):
 - **Listening before `Frontend::initialize()` would gain nothing**: the server takes a few milliseconds, answers no request
   before `show()` starts its thread, and the load is requested only when the view exists.
 - Disabling Vulkan or choosing a renderer (`GDK_DISABLE=vulkan`, `GSK_RENDERER=gl`) made `gtk_init_check` slower there.
+
+### Launch of the web process (measured)
+
+From `load started` to the start of the page's navigation, `WebKitWebProcess` is launched (#859; same machine, WebKitGTK
+2.52.6, Game of Life, medians with minima in parentheses, interleaved starts on a loaded machine):
+
+| Caches | Distribution (sandbox) | Development (no sandbox) | Starts |
+| --- | ---: | ---: | ---: |
+| primed | 204 ms (168) | 170 ms (124) | 24 each |
+| empty | 583 ms (555) | 554 ms (524) | 12 each |
+
+- **Order**: `WebKitNetworkProcess` is executed while the view is created. The web process comes only after the load is
+  requested: `bwrap` and `xdg-dbus-proxy` for the session bus, then `bwrap` and `WebKitWebProcess`. No spare web process
+  was seen at the creation of the context.
+- **The sandbox costs 30 to 45 ms.** WebFront adds one path to it, the directory of the shared images, only when
+  `window.sharedImages` is used.
+- **Most of the difference between empty and primed caches is not in this process**: it is the compilation of the shaders of the toolkit, in the
+  application's process, which delays the navigation ([#861](https://github.com/BareNative/WebFront/issues/861)).
+- **No public API of WebKitGTK 6.0 prewarms a web process**: only a load launches one. Requesting the load before the
+  window is presented (30 starts primed, 20 empty) moved the minimum of `page navigation start` from 413 to 403 ms
+  (primed) and from 803 to 822 ms (empty), with no better median: not kept.
+- `WEBKIT_DISABLE_COMPOSITING_MODE=1` did not shorten it either (206 ms, 24 starts).
 
 ## Development and distribution
 
