@@ -501,7 +501,7 @@ public:
     /// launcher, so that finish() can report a refused one before WebKit aborts the process.
     SandboxLaunch(const std::filesystem::path& launcher, SandboxMode mode) {
         if (mode == SandboxMode::development && !sandboxRequiredByEnvironment()) {
-            notice = "development";
+            developmentPolicy = true;
             return;
         }
         requireSandboxEnvironment(mode);
@@ -509,7 +509,7 @@ public:
             probe.emplace(launcher);
     }
 
-    std::optional<std::string> notice;  // set when the development policy was selected
+    bool developmentPolicy = false;  // a flag, not a string: GCC 15 takes one inside std::optional for uninitialized
 
     /// Waits for the probe and throws when the launcher is refused. No view may be created before it returns.
     void finish() {
@@ -529,7 +529,7 @@ public:
 inline std::optional<std::string> prepareSandboxLaunch(const std::filesystem::path& launcher, SandboxMode mode) {
     SandboxLaunch launch(launcher, mode);
     launch.finish();
-    return launch.notice;
+    return launch.developmentPolicy ? std::optional<std::string>{"development"} : std::nullopt;
 }
 
 // WebKit snapshots the switch when constructing its WebContext/process pool. Restore it before any user callback.

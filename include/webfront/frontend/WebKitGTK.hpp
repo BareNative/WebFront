@@ -249,7 +249,7 @@ inline void initialize(SandboxMode mode = SandboxMode::development) {
         if (!sandbox)
             return;
         sandbox->finish();
-        if (sandbox->notice)
+        if (sandbox->developmentPolicy)
             log::warn("WebKitGTK development mode: sandbox disabled for native views; select WEBFRONT_DISTRIBUTION for packaged applications");
         else
             log::info("WebKitGTK distribution mode: sandbox required");
