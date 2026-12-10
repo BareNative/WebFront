@@ -81,7 +81,8 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   startup notices) comes with the library.
 - **MCP of an application (opt-in, in distribution too).** `webfront::mcp::serve` serves the functions an application
   exposes on its own loopback listener, and `webfront_mcp_view()` adds MCP Apps views ([guide](APPLICATION_MCP.md),
-  [ADR-030](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md), still proposed). Automated tests cover the protocol as a
+  [ADR-030](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md), accepted; the API of the views is
+  [frozen](APPLICATION_MCP.md#the-frozen-api-of-the-views)). Automated tests cover the protocol as a
   terminal client and as a client with MCP Apps, the view in a frame of the browser suite with a simulated host, and the
   measure example on the reference host of the MCP Apps SDK (`McpReferenceHost`). No
   streams, no push of state, no web or remote host.

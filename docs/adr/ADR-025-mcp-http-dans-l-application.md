@@ -10,6 +10,7 @@
 | 1.3 | 2026-11-22 | Acceptée (livraison en cours) | Ambroise Leclerc | Revue de la PR #636 : `MCP-Protocol-Version` est aussi vérifié pour `DELETE` et pour les réponses du client, et un message refusé ne compte pas comme activité pour l'éviction ; une réponse du client doit être une réponse JSON-RPC 2.0 ; `Accept` est analysé par type de média et qualité ; la garde de distribution couvre l'inclusion de `Enable.hpp`, pas seulement l'appel. | PR #636. |
 | 1.4 | 2026-11-28 | Acceptée (livraison en cours) | Ambroise Leclerc | Le grant `state` ajoute au catalogue les dix lectures `webfront.state.*` de l'ADR-027 (section 10), servies sans exécution ; les opérations `list`, `why` et `info` lisent le lock sous le grant `packages`. | Issue #685. |
 | 1.5 | 2026-12-08 | Proposée | Ambroise Leclerc | Point 8 : séparer les entrées d’automatisation du transport partagé avec le MCP applicatif proposé par l’ADR-030. | PR #834. |
+| 1.6 | 2026-12-10 | Acceptée | Ambroise Leclerc | L'amendement 1.5 du point 8 est accepté avec l'[ADR-030](ADR-030-mcp-de-l-application-et-mcp-apps.md) (version 1.3). | #875 |
 
 ## État et portée
 
@@ -175,7 +176,7 @@ documentation laisse ce choix à l'application (« gate the call »). Protéger 
 sous la même condition de distribution l'inclusion de `Enable.hpp`, l'appel à `enableAutomation` et tout code qui utilise
 l'automatisation. Une application qui oublie l'un d'eux ne compile plus en distribution, au lieu d'expédier un écouteur.
 
-**Amendement proposé (1.5).** La garde couvre tout point d'entrée qui permet d'ouvrir l'automatisation développeur.
+**Amendement 1.5, accepté le 2026-12-10.** La garde couvre tout point d'entrée qui permet d'ouvrir l'automatisation développeur.
 Le transport HTTP commun et le point d'entrée du [MCP applicatif](ADR-030-mcp-de-l-application-et-mcp-apps.md)
 peuvent compiler en distribution. Le transport commun est indépendant du contrôleur, des grants, du catalogue et
 des options d'authentification de l'automatisation. La recette de distribution compile une application avec le
