@@ -69,3 +69,9 @@ if(WEBFRONT_LIFE_ASSETS)
     target_compile_definitions(WebFrontLifeEmbedded PRIVATE WEBFRONT_LIFE_ASSETS_HEADER="${WEBFRONT_LIFE_ASSETS}")
     webfront_setup_frontends_for_target(WebFrontLifeEmbedded)
 endif()
+
+# The floor of the start-up and memory measurements (docs/PERFORMANCE.md): built only when asked for.
+add_executable(WebFrontStartupBaseline EXCLUDE_FROM_ALL startup-baseline/StartupBaseline.cpp)
+target_link_libraries(WebFrontStartupBaseline PRIVATE WebFront WebFront_warnings WebFront_options)
+webfront_embed_directory(WebFrontStartupBaseline startup-baseline/ui CLASS StartupBaselineUI NAMESPACE startup_baseline)
+webfront_setup_frontends_for_target(WebFrontStartupBaseline)
