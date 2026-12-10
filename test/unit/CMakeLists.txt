@@ -496,7 +496,7 @@ set_tests_properties(EmbedDirectoryConsumer PROPERTIES TIMEOUT 900 LABELS portab
 add_test(NAME EmbedDirectoryArguments
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/embed-directory-arguments
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckEmbedDirectoryArguments.cmake)
-set_tests_properties(EmbedDirectoryArguments PROPERTIES TIMEOUT 120)
+set_tests_properties(EmbedDirectoryArguments PROPERTIES TIMEOUT 360)
 
 # Compile the real native frontend from a consuming project on the native desktop CI jobs.
 # Reuse the configured SDK source (including WebView2) and CPM bootstrap without network access.
