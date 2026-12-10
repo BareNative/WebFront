@@ -97,24 +97,25 @@ python3 test/tools/StartupBenchmark.py --program build-baseline/WebFrontStartupB
 
 | Milliseconds | Empty page | Canvas page | Game of Life |
 | --- | ---: | ---: | ---: |
-| `page navigation start` to `page DOM content loaded` | 13 | 16 | 26 |
-| `page DOM content loaded` to `page first contentful paint` | 12 | 11 | 185 |
+| `page navigation start` to `page DOM content loaded` | 12 | 15 | 24 |
+| `page DOM content loaded` to `page first contentful paint` | 12 | 11 | 174 |
 
-- **WebKit's share is about 25 ms** from the start of the navigation to the first paint of an embedded page. The rest is
+- **WebKit's share is about 20 ms** from the start of the navigation to the first paint of an embedded page. The rest is
   the page's work.
 - In the Game of Life, React commits its tree some tens of milliseconds after the DOM is loaded; the page's main thread is then
   busy until its first paint, before the board is drawn (an effect of React, which runs afterwards). Variants of the
-  page, 6 starts each, medians from `DOMContentLoaded` to the first paint: 209 ms unchanged, 185 ms without the canvas,
-  158 ms with one font and no letter spacing, 88 ms with all text at size 0. A page of six of its symbols alone takes 24 ms.
-  Removing the filters, the shadows and the gradients changed nothing (16 starts, 176 against 178 ms).
+  page, 8 starts each, medians from `DOMContentLoaded` to the first paint: 196 ms unchanged, 194 ms without the canvas,
+  173 ms with one font and no letter spacing, 82 ms with all text at size 0. A page of six of its symbols alone takes 21 ms.
+  Removing the filters, the shadows and the gradients changed little (16 starts, 170 against 177 ms).
 - **What a page can do**: the first paint follows the amount of text it renders at once, with its fonts, sizes and symbols
   that need a fallback font. Render what the user sees first and the rest afterwards. WebFront has nothing to change here.
 
 ## Window shown before its page
 
 The window is shown when the page reports its first frame, or after one second ([WEBKITGTK](WEBKITGTK.md#startup-and-first-display)).
-Of 80 interleaved warm starts of the Game of Life on the loaded machine of the reference measure, 26 reached the delay:
-the page had not painted yet, so the window appeared first, between 1.2 and 3.0 s after the start of the program, and the
-page after it. In each of them the web process was late (its navigation started late, [its launch](WEBKITGTK.md#launch-of-the-web-process-measured)
-takes the processor), not the presentation. The fastest of the 80 starts showed its window at 410 ms, well within the
-delay. Whether an idle machine ever reaches it with primed caches was not established: no idle machine was available.
+Of 80 warm starts of the Game of Life on the idle machine, none reached the delay: the window was shown between 399 and
+880 ms after the start of the program (median 570). With empty caches an occasional start reaches it (3 of the 40 of one
+series). On a machine loaded by other builds (load average about 35), 26 of 80 warm starts did: the page had not painted
+yet, so the window appeared first, between 1.2 and 3.0 s after the start, and the page after it. In each of them the web
+process was late ([its launch](WEBKITGTK.md#launch-of-the-web-process-measured) takes the processor), not the
+presentation.
