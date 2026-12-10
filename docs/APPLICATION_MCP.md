@@ -98,6 +98,57 @@ For a client the application starts itself, such as an agent in a `PtyPage` term
 - Destroying the service, or the application's shutdown, closes the listener, revokes the token and removes the
   directory. A restart draws another token, so an old configuration is refused.
 
+## Connecting a host without a relay
+
+The token changes at each launch: leave it out of the host's configuration and out of the URL, and give it to the host
+through its environment or its secret store. With `jq`, from the `mcp.json` whose path the application prints:
+
+```sh
+config=/path/to/mcp.json  # the path the application prints (mcp->configuration())
+export WEBFRONT_MCP_URL="$(jq -r '.mcpServers[].url' "$config")"
+export WEBFRONT_MCP_TOKEN="$(jq -r '.mcpServers[].headers.Authorization | ltrimstr("Bearer ")' "$config")"
+```
+
+Start the host from that shell: it, and what it runs, inherit the token. The port also changes at each launch unless the
+application gives one (`Options::port`); give one for a host whose configuration holds a literal URL.
+
+Goose (`~/.config/goose/config.yaml`; both variables are substituted, so this entry stays valid):
+
+```yaml
+extensions:
+  measure:
+    type: streamable_http
+    name: measure
+    enabled: true
+    uri: ${WEBFRONT_MCP_URL}
+    env_keys: [WEBFRONT_MCP_URL, WEBFRONT_MCP_TOKEN]
+    headers:
+      Authorization: Bearer ${WEBFRONT_MCP_TOKEN}
+```
+
+Vibe (`~/.vibe/config.toml`), and Codex and ChatGPT Desktop (`~/.codex/config.toml`):
+
+```toml
+# Vibe
+[[mcp_servers]]
+name = "measure"
+transport = "streamable-http"
+url = "http://127.0.0.1:9100/mcp"
+api_key_env = "WEBFRONT_MCP_TOKEN"
+
+# Codex
+[mcp_servers.measure]
+url = "http://127.0.0.1:9100/mcp"
+bearer_token_env_var = "WEBFRONT_MCP_TOKEN"
+```
+
+**VS Code 1.150.0 cannot connect without a relay.** It sends `Sec-Fetch-Mode: cors` with its requests, and WebFront refuses
+every `Sec-Fetch-*` header as the mark of a web page (403). VS Code then offers an OAuth login, which WebFront does not
+have: cancel it. No configuration of VS Code changes this.
+
+The Codex and Vibe entries match the connection checks of [PROJECT_STATUS](PROJECT_STATUS.md). The Goose entry comes from
+the source of Goose 1.62.0 and has not been tried.
+
 ## Views (MCP Apps)
 
 A view is a page of the application that a host shows in its conversation. Build it as one document and name it in the
