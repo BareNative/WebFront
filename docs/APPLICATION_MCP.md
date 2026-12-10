@@ -160,6 +160,13 @@ client and from the view of an MCP Apps host, one page serving the window and th
 configuration: give that to your client (it holds the token). The `McpMeasureRecipe` test runs the exchange as a terminal
 client and as a client with MCP Apps. The hosts it has been tried with are listed in [PROJECT_STATUS](PROJECT_STATUS.md).
 
+The `McpReferenceHost` browser test runs the same measure on the reference host of the MCP Apps SDK (`basic-host`,
+`ext-apps` 2.1.0). The test program serves the host's pages and a relay that adds the token to its calls, since a web page
+cannot connect to the loopback listener; the relay is part of the test, not of WebFront. The host is built by `wf` from
+sources and packages pinned by their SHA-512, with two changes: its client declares the MCP Apps extension, which the
+reference host does not do and without which WebFront announces no view, and its sandbox is the other loopback name of
+the test's listener.
+
 The token and the loopback listener keep a browser page out: a host that is itself a web page cannot connect
 ([ADR-030](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md), section 9).
 

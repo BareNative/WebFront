@@ -1143,7 +1143,9 @@ downloads on a machine without network access) kept byte for byte, and from synt
 version under a locked range, an archive that no longer matches its integrity, typed and untyped packages). The test
 application serves it from its own origin and imposes it through the `registry` option. The CEF-off `DeveloperSpecs` case
 generates the synthetic part in memory to test `wf restore`. No CTest case downloads from the public registry. Nothing is
-committed: the archives live in the build directory.
+committed: the archives live in the build directory. The sources of the reference host of the MCP Apps SDK, which the
+`McpReferenceHost` test builds, are on no registry: they are downloaded the same way from a pinned commit
+(`test/web/reference-host-sources.json`), and `WEBFRONT_REGISTRY_DIR` replaces those downloads too.
 
 ```sh
 cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release \

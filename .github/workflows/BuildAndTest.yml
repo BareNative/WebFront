@@ -214,7 +214,7 @@ jobs:
           path: |
             build/bootstrap
             build/registry-archives
-          key: inputs-desktop-${{ runner.os }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json') }}
+          key: inputs-desktop-${{ runner.os }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json', 'test/web/reference-host-sources.json') }}
       - name: Initialize MSVC environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
@@ -635,7 +635,7 @@ jobs:
           path: |
             build-cef/bootstrap
             build-cef/registry-archives
-          key: inputs-web-integration-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json') }}
+          key: inputs-web-integration-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json', 'test/web/reference-host-sources.json') }}
       - uses: ./.github/actions/remove-node
       - uses: ./.github/actions/setup-cmake
         with:
@@ -735,7 +735,7 @@ jobs:
           path: |
             build-webkitgtk/bootstrap
             build-webkitgtk/registry-archives
-          key: inputs-webkitgtk-arm64-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json') }}
+          key: inputs-webkitgtk-arm64-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json', 'test/web/reference-host-sources.json') }}
       - uses: ./.github/actions/remove-node
       - uses: ./.github/actions/setup-cmake
         with:
@@ -798,7 +798,7 @@ jobs:
           path: |
             build-sanitizers/bootstrap
             build-sanitizers/registry-archives
-          key: inputs-sanitizers-${{ runner.os }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json') }}
+          key: inputs-sanitizers-${{ runner.os }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json', 'test/web/reference-host-sources.json') }}
       - uses: ./.github/actions/remove-node
       - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
       - name: Verify compiler cache launcher
@@ -882,7 +882,7 @@ jobs:
           path: |
             build-cef/bootstrap
             build-cef/registry-archives
-          key: inputs-web-integration-${{ runner.os }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json') }}
+          key: inputs-web-integration-${{ runner.os }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json', 'test/web/reference-host-sources.json') }}
       - uses: ./.github/actions/remove-node
       - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
       - name: Verify compiler cache launcher

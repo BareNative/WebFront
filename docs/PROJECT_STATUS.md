@@ -82,17 +82,20 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
 - **MCP of an application (opt-in, in distribution too).** `webfront::mcp::serve` serves the functions an application
   exposes on its own loopback listener, and `webfront_mcp_view()` adds MCP Apps views ([guide](APPLICATION_MCP.md),
   [ADR-030](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md), still proposed). Automated tests cover the protocol as a
-  terminal client and as a client with MCP Apps, and the view in a frame of the browser suite with a simulated host. No
+  terminal client and as a client with MCP Apps, the view in a frame of the browser suite with a simulated host, and the
+  measure example on the reference host of the MCP Apps SDK (`McpReferenceHost`). No
   streams, no push of state, no web or remote host.
 
   | MCP Apps host | Version | Platform | Date | Result |
   | --- | --- | --- | --- | --- |
+  | Reference host of the MCP Apps SDK (`basic-host`, `ext-apps` 2.1.0, `@modelcontextprotocol/client` 2.0.0), through the relay of the test, which adds the token | 2.1.0 | Linux, x86-64, CEF; CI runs it on its browser frontends | 2026-12-10 | Works, automated: `measure` called, textual result, `ui://measure/measure` read and shown, the view's button measures again on the window's simulation. Its client does not declare `io.modelcontextprotocol/ui`: the test adds the declaration. |
   | Goose desktop (extension `streamable_http` through a local relay that added the token; model `qwen2.5-coder:14b` on Ollama) | 1.62.0 | Linux (Ubuntu), x86-64 | 2026-12-09 | Works: `measure` called from the conversation (textual result), `ui://measure/measure` read and shown, the view's button measures again and its pin can be changed (`measure` and `history` called by the view). |
   | ChatGPT Desktop (Codex runtime, `[mcp_servers]` of `~/.codex/config.toml`, HTTP with `Authorization`) | 26.1201.41126 | Linux (Ubuntu), x86-64 | 2026-12-09 | Tool call from the conversation works, the textual result is right (`sample` 3, same simulation as the window); **no view shown**, text only, although the host declares `io.modelcontextprotocol/ui` and reads `ui://measure/measure` (seen through a logging relay that added the token). Not accepted. |
   | Vibe Desktop (`streamable-http` server through a local relay that added the token) | 1.8.0 | macOS, arm64 | 2026-12-09 | Text only: `measure` is called from the conversation (0.802 V on pin 4), but the host declares no `io.modelcontextprotocol/ui` (`capabilities={}`) and never reads `ui://measure/measure`: no view. Not accepted. |
 
-  The reference host of the MCP Apps SDK is a web page: it does not reach the loopback listener without a proxy that
-  adds the token. A desktop host has to be tried by hand before a row is written and the views' API is declared stable.
+  The reference host of the MCP Apps SDK is a web page: it reaches the loopback listener only through a relay that adds
+  the token, which the `McpReferenceHost` test provides for itself. A desktop host has to be tried by hand before a row is
+  written.
 - **Maintaining WebFront.** The repository is itself a `wf` project, selected with
   `--manifest-dir js/developer`. Build and publish its environment using
   [PUBLISHING](../js/developer/tools/PUBLISHING.md). Regenerate the core's versioned headers

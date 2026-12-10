@@ -172,6 +172,9 @@ if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION}
     webfront_require_browser_test_display("${WEBFRONT_WEBTEST_FRONTEND}")
     webfront_provision_registry(_registry_archives "${CMAKE_CURRENT_SOURCE_DIR}/registry-packages.json"
         "${CMAKE_BINARY_DIR}/registry-archives")
+    # The reference host of the MCP Apps SDK, built by McpReferenceHost*: sources published on no registry.
+    webfront_provision_registry(_reference_host_sources "${CMAKE_CURRENT_SOURCE_DIR}/reference-host-sources.json"
+        "${CMAKE_BINARY_DIR}/reference-host-sources")
 endif()
 # The page of the image stream example (docs/IMAGE_STREAMS.md) draws images in the engine, JPEG and typed array.
 if(_browser_tests_available)
@@ -699,6 +702,26 @@ if(_browser_tests_available)
                 set_property(TEST WebFrontCEFHTTPSIntegration APPEND PROPERTY FIXTURES_REQUIRED WebSuiteInstalled ReactAdapterPages)
             endif()
         endif()
+
+        # The recipe of the measure example on the reference host of the MCP Apps SDK (ADR-030): wf installs its packages
+        # from the local registry and builds it, then the test program serves it, relays its calls to the application's MCP
+        # with the token, and drives it in the browser. The project is prepared from the downloaded sources.
+        set(_host_project "${CMAKE_BINARY_DIR}/reference-host")
+        webfront_add_web_step(McpReferenceHostProject PROVIDES McpReferenceHostProject COMMAND ${CMAKE_COMMAND}
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/reference-host -DUPSTREAM=${_reference_host_sources} -DPROJECT=${_host_project}
+            -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareReferenceHost.cmake)
+        webfront_add_driver_test(McpReferenceHostInstall 0 "install" OUTPUT "Installed [0-9]+ packages" PROJECT_DIR "${_host_project}" PINNED
+            OWN_FIXTURES REQUIRES McpReferenceHostProject TestRegistry PROVIDES McpReferenceHostInstalled)
+        webfront_add_driver_test(McpReferenceHostBuild 0 "build" OUTPUT "Build ready" PROJECT_DIR "${_host_project}" PINNED
+            OWN_FIXTURES REQUIRES McpReferenceHostInstalled PROVIDES McpReferenceHostBuilt)
+        webfront_add_test_program(reference_host ReferenceHostTest.cpp WITH_WEBTEST)
+        webfront_embed_directory(reference_host ../../examples/mcp-measure/ui CLASS MeasureUI NAMESPACE measure_example)
+        webfront_mcp_view(reference_host NAME measure ENTRY ../../examples/mcp-measure/ui/index.html)
+        add_test(NAME McpReferenceHost COMMAND ${_developer_xvfb_prefix} $<TARGET_FILE:reference_host>
+            "${_host_project}" "${CMAKE_CURRENT_SOURCE_DIR}/reference-host")
+        webfront_set_browser_test_properties(McpReferenceHost "${CMAKE_CURRENT_SOURCE_DIR}" 120)
+        webfront_use_own_profile(McpReferenceHost reference-host)
+        set_property(TEST McpReferenceHost APPEND PROPERTY FIXTURES_REQUIRED McpReferenceHostBuilt)
 
         # The environment builds itself (#315): the pinned bootstrap environment runs js/developer/scripts on a copy of the
         # sources, with the build dependencies installed from the local registry that the first of them builds. The outputs
