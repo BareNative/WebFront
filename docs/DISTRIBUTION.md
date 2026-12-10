@@ -17,6 +17,7 @@ target_link_libraries(app PRIVATE WebFront::WebFront)
 
 The configuration downloads nothing. It defines `WebFront::WebFront`, `WebFront::Bdd` and the public helpers
 (`webfront_use_native_window`, `webfront_embed_directory`, `webfront_write_agent_guide`, `webfront_write_sbom`,
+`webfront_mcp_view` (see [APPLICATION_MCP](APPLICATION_MCP.md)),
 `webfront_package`, `webfront_use_updater`, `webfront_use_distribution`, `webfront_generate_webkitgtk_profile`,
 `webfront_bdd_discover_tests`). Differences from `add_subdirectory` or CPM:
 
