@@ -427,6 +427,25 @@ app.shutdown();
 
 权限、回调、发现机制、超时和 MCP 配置见[自动化指南](AUTOMATION.md#automating-your-own-application)。
 
+## 把应用交给 AI 助手
+
+交付的应用可以通过 MCP 向 AI 宿主提供自己的函数，并在其对话中显示应用的某个页面（[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)）。一个函数只需声明一次，即可供窗口、模型和该视图使用：
+
+```cmake
+webfront_mcp_view(MyApp NAME measure ENTRY ui/measure.html)
+```
+
+```cpp
+#include <webfront/mcp/Application.hpp>
+
+app.cppFunction("measure", measure, webfront::callers::localView,
+                webfront::mcp::expose{.model = true, .app = true, .readOnly = true, .view = "measure", .description = "Measure a pin"});
+
+auto mcp = webfront::mcp::serve(app, {.name = "bench"});
+```
+
+该服务只监听回环地址，每次启动都生成新的令牌。它与上面的开发自动化相互独立，在发行构建中同样可用。并非所有宿主都会显示视图，请参阅[已试用的宿主](PROJECT_STATUS.md)。[应用 MCP 指南 →](APPLICATION_MCP.md) · [测量示例 →](../examples/mcp-measure/)
+
 ## 生产项目功能
 
 除基本桥接外，WebFront 还提供[由应用管理生命周期的协程及取消机制](ASYNC_EXECUTION.md)、向已连接浏览器广播消息、在单个进程中服务多个独立用户的[应用空间](SPACES.md)、[C++ DOM 岛](DOM.md)、[表单及 TypeScript 声明](FORMS.md)，以及可选的 [React store 和 `Island` 适配器](REACT.md)。各组件可独立采用，核心无需 React。

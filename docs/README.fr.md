@@ -390,6 +390,25 @@ app.shutdown();
 
 Le [guide d'automation](AUTOMATION.md#automating-your-own-application) décrit permissions, découverte, délais et profil MCP.
 
+## Offrir votre application à un assistant
+
+L’application livrée peut exposer ses propres fonctions à des hôtes d’IA par MCP, et afficher l’une de ses pages dans leur conversation ([MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)). Une fonction se déclare une seule fois pour la fenêtre, le modèle et cette vue :
+
+```cmake
+webfront_mcp_view(MyApp NAME measure ENTRY ui/measure.html)
+```
+
+```cpp
+#include <webfront/mcp/Application.hpp>
+
+app.cppFunction("measure", measure, webfront::callers::localView,
+                webfront::mcp::expose{.model = true, .app = true, .readOnly = true, .view = "measure", .description = "Measure a pin"});
+
+auto mcp = webfront::mcp::serve(app, {.name = "bench"});
+```
+
+Le service n’écoute que sur la boucle locale et chaque lancement tire son propre jeton. Il est distinct de l’automatisation de développement ci-dessus et fonctionne en distribution. Tous les hôtes n’affichent pas les vues : les [hôtes essayés](PROJECT_STATUS.md) disent lesquels. [Guide du MCP de l’application →](APPLICATION_MCP.md) · [Exemple de mesure →](../examples/mcp-measure/)
+
 ## Intégrer WebFront dans votre projet
 
 L'implémentation réside dans `include/`. CMake apporte les implémentations C++ de transition et les réglages de plateforme :
