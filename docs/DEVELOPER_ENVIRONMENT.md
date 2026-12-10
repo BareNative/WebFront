@@ -980,6 +980,7 @@ above). Rows before 0.9 were reconstructed from the header of each tag; 0.4.0 pr
 | Library | Environment | Minimum api |
 | --- | --- | --- |
 | unreleased | 1.4.0 | 1 |
+| 1.5.0 | 1.4.0 | 1 |
 | 1.4.0 | 1.4.0 | 1 |
 | 1.3.0 | 1.3.0 | 1 |
 | 1.2.0 | 1.2.0 | 1 |
