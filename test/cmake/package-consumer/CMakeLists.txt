@@ -21,4 +21,6 @@ webfront_write_sbom(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/consumer.spdx.json" NAME
 add_executable(McpView mcp.cpp)
 target_link_libraries(McpView PRIVATE WebFront::WebFront)
 webfront_mcp_view(McpView NAME ping ENTRY view.html)
-add_custom_command(TARGET McpView POST_BUILD COMMAND McpView VERBATIM)
+if(NOT CMAKE_CROSSCOMPILING)
+    add_custom_command(TARGET McpView POST_BUILD COMMAND McpView VERBATIM)
+endif()
