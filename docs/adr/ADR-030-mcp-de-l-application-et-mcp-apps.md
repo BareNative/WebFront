@@ -7,15 +7,33 @@
 | 1.0 | 2026-12-08 | Proposée | Ambroise Leclerc | Issue #833. Décision initiale : WebFront sert, à la demande de l'application et en distribution aussi, un MCP qui expose ses propres fonctions (« MCP de l'application »), distinct de l'automatisation de l'ADR-019/025 ; une fonction se déclare une fois pour trois publics (la page, le modèle, une vue MCP Apps) ; ses arguments sont une structure décrite ; les vues sont des ressources `ui://` produites à la construction ; `WebFront.js` gagne un transport `postMessage` pour elles ; la provenance d'un appel n'est garantie que par la visibilité de l'outil ; le MCP distant reste hors périmètre. | Branche `833-application-mcp` |
 | 1.1 | 2026-12-08 | Proposée | Ambroise Leclerc | Première recette sur la fenêtre et un hôte MCP Apps. Admission par canal, valeurs JavaScript, durée de vie des appels et migration de SiliconForge. | PR #834. |
 | 1.2 | 2026-12-09 | Proposée | Ambroise Leclerc | Implémentation de la vue (#845). La table de conversion est écrite dans le document par le service, depuis son catalogue, et non à la construction ; l'adaptateur est un script JavaScript lisible, que CMake place dans la vue sans `wf`. | Branche `845-mcp-view-adapter` |
+| 1.3 | 2026-12-10 | Acceptée | Ambroise Leclerc | Issue #875 : acceptation après le premier jalon produit. Essais datés dans [PROJECT_STATUS](../PROJECT_STATUS.md) et écarts de l'implémentation consignés ci-dessous. L'API publique des vues est figée : elle ne change que par un amendement de cet ADR. | #875 |
 
 ## État et portée
 
-**Proposée.** WebFront permet déjà à un agent de construire et de tester une UI avec `wf`. Cette décision porte sur le
-produit livré. L’objectif est qu’un auteur puisse présenter une opération C++ dans sa fenêtre, fournir au modèle un résultat
-qu'il peut expliquer et donner à la personne une vue interactive dans la conversation. Le premier jalon vérifie les
-trois usages sur la même mesure. La prise en charge d'un hôte sera annoncée après cet essai.
+**Acceptée le 2026-12-10** (#875), après le premier jalon produit (migration, étape 2). WebFront permet déjà à un agent de
+construire et de tester une UI avec `wf` ; cette décision porte sur le produit livré. L'objectif est qu'un auteur puisse
+présenter une opération C++ dans sa fenêtre, fournir au modèle un résultat qu'il peut expliquer et donner à la personne une
+vue interactive dans la conversation. La prise en charge d'un hôte n'est annoncée qu'après son essai.
 
-L'ADR propose d'amender le point 8 de l'[ADR-025](ADR-025-mcp-http-dans-l-application.md) pour le seul MCP applicatif.
+Les essais sont la matrice des hôtes de [PROJECT_STATUS](../PROJECT_STATUS.md) : la recette automatisée `McpReferenceHost`
+sur l'hôte de référence du SDK, et Goose desktop 1.62.0 sous Linux (2026-12-09), premier hôte de bureau accepté. Elles
+n'engagent que les configurations essayées. L'API publique des vues, listée dans
+[APPLICATION_MCP](../APPLICATION_MCP.md#the-frozen-api-of-the-views), est figée : tout changement passe par un amendement.
+
+**Écarts constatés pendant l'implémentation**, par rapport au texte des versions 1.0 et 1.1 :
+
+- la table de conversion d'une vue est écrite par le service à l'ouverture, depuis son catalogue, et non à la construction
+  (version 1.2) ;
+- le premier hôte de bureau accepté est Goose, pas VS Code avec GitHub Copilot, qui n'est pas essayé ;
+- l'essai de Goose passait par un relais local qui ajoutait le jeton ;
+- l'hôte de référence du SDK ne déclare pas l'extension : il reçoit le catalogue textuel (section 5). La recette ajoute la
+  déclaration à son client, et un relais ajoute le jeton, une page web n'atteignant pas l'écouteur (section 9) ;
+- ChatGPT Desktop 26.1201.41126 déclare l'extension et lit la vue sans l'afficher, son déploiement progressif en
+  décidant ; Vibe Desktop 1.8.0 ne déclare pas l'extension ;
+- la migration du premier consommateur (étape 3) reste à constater.
+
+L'ADR amende le point 8 de l'[ADR-025](ADR-025-mcp-http-dans-l-application.md) pour le seul MCP applicatif.
 L'automatisation développeur reste régie par les ADR-019, 025 et 026. Le pont de la fenêtre garde le codec de
 l'[ADR-003](ADR-003-protocole-binaire-et-bornes.md) et les contrôles de l'[ADR-008](ADR-008-contenu-de-confiance-et-origines.md).
 
@@ -105,7 +123,6 @@ auto mcp = webfront::mcp::serve(app, {.name = "siliconforge", .instructions = te
 ### 2. Enregistrement et admission par canal
 
 Quand le nom, les arguments et le résultat conviennent aux deux interfaces, l'auteur enregistre une fois sa fonction.
-Les noms d'API de cet ADR sont proposés.
 
 ```cpp
 app.cppFunction("measure", measure, webfront::callers::localView,

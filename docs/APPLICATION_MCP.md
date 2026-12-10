@@ -216,6 +216,20 @@ closing the view, does not undo what the server already started.
 A call a view makes by itself, when it loads or on a timer, is not an action of the person: do not present it as one, and
 keep `sendMessage` for what the person did.
 
+## The frozen API of the views
+
+[ADR-030](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md), accepted, freezes this API of the views: it changes only through
+an amendment of that decision.
+
+- CMake: `webfront_mcp_view(<target> NAME <view> ENTRY <page> [CONNECT_DOMAINS …] [RESOURCE_DOMAINS …] [MAX_BYTES <n>])`.
+- C++: `mcp::expose` with `.app` and `.view`; `mcp::View` (`name`, `html`, `connectDomains`, `resourceDomains`) and
+  `mcp::Options::views`.
+- The page: `webFront.ready` and `webFront.cppFunction` as in the window (a view has no stream), the global
+  `webFrontViewTimeout`, and `webFront.host` with `capabilities`, `context`, `info`, `on` (`context`, `input`,
+  `inputpartial`, `result`, `cancel`, `teardown`), `value`, `openLink`, `sendMessage`, `updateModelContext` and
+  `requestDisplayMode`, declared in `js/mcp/WebFrontView.d.ts`.
+- Limits: `MAX_BYTES` of `webfront_mcp_view` and `mcp::Options::resourceLimit`, 2 MiB by default.
+
 ## Example
 
 `examples/mcp-measure/`, built on its own (`cmake -S examples/mcp-measure -B build-measure`, then
