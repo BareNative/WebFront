@@ -4,7 +4,7 @@
 //
 // WebFront — test/cmake
 // Role: A consumer of the installed package serving one tool and its MCP Apps view (CheckInstalledPackage, packages CI).
-// Thread: single | Alloc: unrestricted
+// Thread: ui-loop | Alloc: unrestricted
 // LLM: run at the end of its own build; it must exit by itself
 
 #include <webfront/mcp/Application.hpp>
