@@ -2,12 +2,11 @@
 // Author: Ambroise Leclerc
 // Created: 2026-12-10
 //
-// WebFront — examples
+// WebFront — test tools
 // Role: The smallest embedded window: the floor against which start-up time and memory are measured (docs/PERFORMANCE.md).
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: a measuring baseline, not a tutorial; keep its pages free of frameworks
 
-#include "../PortOption.hpp"
 #include <StartupBaselineUI.hpp>
 #include <webfront/WebFront.hpp>
 
@@ -19,8 +18,8 @@ int main(int argc, char** argv) {
                                   webfront::fs::DefaultFSWith<startup_baseline::StartupBaselineUI>,
                                   webfront::http::DefaultBuffersPolicy,
                                   webfront::frontend::NativeOrBrowserFrontend>;
-    if (!webfront::demo::applyPortOption(argc, argv) || argc > 2) {
-        std::cerr << "Usage: WebFrontStartupBaseline [--port <n>] [index.html | canvas.html]\n";
+    if (argc > 2) {
+        std::cerr << "Usage: WebFrontStartupBaseline [index.html | canvas.html]; WEBFRONT_PORT chooses the port\n";
         return 2;
     }
     try {

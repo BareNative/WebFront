@@ -82,14 +82,17 @@ average 3 to 6 for 24 threads, one virtual machine running).
 
 ## First paint
 
-`WebFrontStartupBaseline` (`examples/startup-baseline/`, not built by default) is an embedded window with a page that
+`WebFrontStartupBaseline` (`test/tools/startup-baseline/`, a project of its own) is an embedded window with a page that
 needs no framework: one line of text, or with the argument `canvas.html` a canvas drawing the 1 024 cells of the Game of
 Life board. Comparing it with the example separates WebKit's share of the first paint from the page's (#860; same machine
 and compositor as above, primed caches, 24 interleaved starts, medians):
 
 ```bash
-cmake --build build-perf --target WebFrontStartupBaseline
-python3 test/tools/StartupBenchmark.py --program build-perf/examples/WebFrontStartupBaseline --runs 10 -- canvas.html
+cmake -S test/tools/startup-baseline -B build-baseline -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_DISTRIBUTION=ON \
+  -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON
+cmake --build build-baseline --parallel
+strip -s build-baseline/WebFrontStartupBaseline
+python3 test/tools/StartupBenchmark.py --program build-baseline/WebFrontStartupBaseline --runs 10 -- canvas.html
 ```
 
 | Milliseconds | Empty page | Canvas page | Game of Life |
