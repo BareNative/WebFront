@@ -146,3 +146,30 @@ series. USS counts the private pages only.
   ([GPU buffers](WEBKITGTK.md#gpu-buffers)), which an animated page pays at every frame. A page still got a WebGL context
   with the two variables above; its speed was not measured. An application whose pages are static can set one of them
   itself before creating its `WebFront`.
+
+## `wf` commands from a script
+
+Each `webfront-wf` process opens a web view and loads the developer environment before its command (#863). Measured on
+the Game of Life project under Xvfb (environment 1.3.1, same machine, loaded, 10 interleaved runs, medians in ms; the
+process time includes `xvfb-run`), before and after the cached environment is unpacked once instead of twice:
+
+| Command | Before the command | | The command | Whole process | |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| | before | after | | before | after |
+| `restore` | 1130 | 942 | 630 | 2044 | 1876 |
+| `build` | 1141 | 974 | 1000 | 2684 | 2338 |
+| `embed` | 1170 | 995 | 1800 | 3485 | 3407 |
+| `check` | 1117 | 991 | 1550 | 2968 | 3041 |
+
+The change removes 125 to 190 ms before every command; the commands themselves are unchanged, and their spread
+(`embed`, `check`) hides part of it in the process time.
+
+- **Before the command** (one traced `restore`): the web view and its page, about 0.5 s; then the environment, about
+  0.4 to 0.5 s: the cached archive is read through the bridge (50 ms), verified against its SHA-512 (20 ms) and
+  unpacked (about 200 ms, now once), the C++ digests the published files (85 ms), and the inspectors are looked up
+  (70 ms). The archive and the packages are still verified at every launch.
+- **`check`** reads 18 MiB of project and library files through the bridge (about 0.2 s); the rest is TypeScript.
+  `build` and `embed` spend theirs in esbuild-wasm. No cache across processes was prototyped: the engine keeps no
+  compiled WebAssembly between runs, and an incremental TypeScript state would be a file of its own in the project.
+- **A script that chains commands pays the start once per command.** An agent keeps one session open instead: the
+  application's [automation](DEVELOPING_WITH_AGENTS.md) runs `wf` operations in a window that stays up.

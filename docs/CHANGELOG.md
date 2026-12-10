@@ -21,6 +21,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
+- A developer application unpacks its cached environment once per launch instead of twice, which shortens the start of every `wf` process by about 150 ms ([PERFORMANCE](PERFORMANCE.md#wf-commands-from-a-script), #863).
 - A WebKitGTK window in distribution mode probes `bwrap` while its libraries load, which takes about 10 ms off the initialization ([WEBKITGTK](WEBKITGTK.md#startup-and-first-display), #858).
 
 ## [1.4.0] - 2026-12-08
