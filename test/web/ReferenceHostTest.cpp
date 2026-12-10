@@ -15,8 +15,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -31,10 +31,13 @@ namespace transport = webfront::mcp::transport;
 
 http::RouteReply reply(std::string body, std::string_view type, http::Response::StatusCode status = http::Response::ok) {
     http::RouteReply answer;
-    answer.status        = status;
-    answer.headers       = {{"Content-Type", std::string(type)}, {"Cache-Control", "no-store"}};
+    answer.status  = status;
+    answer.headers = {
+        { "Content-Type", std::string(type)},
+        {"Cache-Control",        "no-store"}
+    };
     answer.contentLength = body.size();
-    answer.body = [text = std::make_shared<std::string>(std::move(body)), sent = std::size_t{}](std::span<char> buffer) mutable {
+    answer.body          = [text = std::make_shared<std::string>(std::move(body)), sent = std::size_t{}](std::span<char> buffer) mutable {
         const auto count = std::min(buffer.size(), text->size() - sent);
         std::copy_n(text->data() + sent, count, buffer.data());
         sent += count;
@@ -49,7 +52,9 @@ http::RouteReply file(const std::filesystem::path& directory, std::string_view n
     std::ifstream input{directory / name, std::ios::binary};
     if (name.empty() || name.find_first_of("/\\") != std::string_view::npos || name.starts_with(".") || !input)
         return reply("Not found", "text/plain", http::Response::notFound);
-    return reply(std::string{std::istreambuf_iterator<char>{input}, {}}, type);
+    std::ostringstream content;
+    content << input.rdbuf();  // GCC 13 warns of a null dereference in an istreambuf_iterator
+    return reply(std::move(content).str(), type);
 }
 
 /// The Content-Security-Policy that serve.ts of the reference host sends for a view that declares no domain.
@@ -68,10 +73,11 @@ http::RouteReply relay(const http::RouteRequest& request, unsigned short port, c
     for (const std::string_view name : {"Accept", "Content-Type", "Mcp-Session-Id", "MCP-Protocol-Version"})
         if (const auto value = request.request.getHeaderValue(name))
             forwarded += std::string(name) + ": " + *value + "\r\n";
-    forwarded += "\r\n";
-    forwarded += request.body;
+    forwarded        += "\r\n";
+    forwarded        += request.body;
     const auto answer = webfront::test::mcp::roundTrip(port, forwarded);
-    auto       result = reply(answer.body, answer.header("Content-Type").empty() ? "application/json" : answer.header("Content-Type"),
+    auto       result = reply(answer.body,
+                              answer.header("Content-Type").empty() ? "application/json" : answer.header("Content-Type"),
                               static_cast<http::Response::StatusCode>(answer.status));
     if (const auto session = answer.header("Mcp-Session-Id"); !session.empty())
         result.headers.emplace_back("Mcp-Session-Id", session);
