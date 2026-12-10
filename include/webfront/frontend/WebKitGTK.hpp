@@ -242,9 +242,10 @@ inline void initialize(SandboxMode mode = SandboxMode::development) {
     if (prepared && *prepared != mode)
         throw std::runtime_error("WebKitGTK: cannot mix development and distribution frontends in one process");
     // The sandbox probe is a child process: it runs while the libraries are loaded and the toolkit starts.
-    std::optional<SandboxLaunch> sandbox;
+    // On the heap: inside a std::optional, GCC 15 takes the probe for uninitialized.
+    std::unique_ptr<SandboxLaunch> sandbox;
     if (!prepared)
-        sandbox.emplace(sandboxLauncherPath(), mode);
+        sandbox = std::make_unique<SandboxLaunch>(sandboxLauncherPath(), mode);
     const auto acceptSandbox = [&] {
         if (!sandbox)
             return;
