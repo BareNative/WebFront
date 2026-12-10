@@ -338,12 +338,44 @@ From `load started` to the start of the page's navigation, `WebKitWebProcess` is
 - **The sandbox costs about 35 ms.** WebFront adds one path to it, the directory of the shared images, only when
   `window.sharedImages` is used.
 - **Most of the difference between empty and primed caches is not in this process**: it is the compilation of the shaders of the toolkit, in the
-  application's process, which delays the navigation ([#861](https://github.com/BareNative/WebFront/issues/861)).
+  application's process, which delays the navigation ([below](#first-launch-with-empty-caches)).
 - **No public API of WebKitGTK 6.0 prewarms a web process**: only a load launches one. Requesting the load before the
   window is presented (30 starts primed, 20 empty) started the navigation about 20 ms earlier with primed caches (median
   375 to 362 ms; paired difference −20 ms, 95 % between −50 and −5), not the first paint (579 to 559 ms, within the
   spread), and nothing with empty caches: not kept.
 - `WEBKIT_DISABLE_COMPOSITING_MODE=1` did not shorten it either (182 against 174 ms, 30 starts).
+
+### First launch with empty caches
+
+A user's first start is slower by about 400 ms than the next ones. One cache makes the difference (#861; Game of Life,
+distribution build, Ryzen 9 3900X with a radeon GPU, Mesa 26.2, GTK 4.22, WebKitGTK 2.52.6, 12 interleaved starts per
+case, minima of `page first contentful paint`, on a loaded machine):
+
+| Removed before each start | First paint |
+| --- | ---: |
+| nothing | 553 ms |
+| Mesa's shader cache (`$XDG_CACHE_HOME/mesa_shader_cache`) | 941 ms |
+| radv's built-in shaders (`radv_builtin_shaders`) | 549 ms |
+| WebKit's cache of the application | 545 ms |
+| the application's profile data | 544 ms |
+| the whole cache directory | 942 ms |
+
+The shaders are those GTK compiles in the application's process to draw its window, which holds back the navigation of
+the page. Choosing another renderer, with empty caches:
+
+| `GSK_RENDERER` | `load started` to navigation | First paint | Memory (PSS, primed) |
+| --- | ---: | ---: | ---: |
+| unset (GTK's choice) | 553 ms | 944 ms | 204 MiB |
+| `gl` | 564 ms | 930 ms | 218 MiB |
+| `cairo` (no GPU) | 164 ms | 522 ms | 216 MiB |
+
+- **WebFront sets nothing.** `cairo` removes the delay of the first start, which a user pays once per update of Mesa or of
+  the driver, but costs 12 MiB at every start and composes every frame of the window on the processor. An application
+  whose first start matters more can set the variable itself before creating its `WebFront`.
+- No setting of the web view shortened it: `WEBKIT_DISABLE_COMPOSITING_MODE`, `WEBKIT_DISABLE_DMABUF_RENDERER`, hardware
+  acceleration "never" and `LIBGL_ALWAYS_SOFTWARE` all left it above 580 ms from `load started` to the navigation.
+- The cache is Mesa's, per user: an application cannot ship it. Another GPU or driver may behave otherwise.
+- GStreamer's registry is a separate cost of a first launch, for pages that use media ([above](#skipping-gstreamer)).
 
 ## Development and distribution
 
