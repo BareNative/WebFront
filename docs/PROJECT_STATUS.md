@@ -90,8 +90,17 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   | --- | --- | --- | --- | --- |
   | Reference host of the MCP Apps SDK (`basic-host`, `ext-apps` 2.1.0, `@modelcontextprotocol/client` 2.0.0), through the relay of the test, which adds the token | 2.1.0 | Linux, x86-64, CEF; CI runs it on its browser frontends | 2026-12-10 | Works, automated: `measure` called, textual result, `ui://measure/measure` read and shown, the view's button measures again on the window's simulation. Its client does not declare `io.modelcontextprotocol/ui`: the test adds the declaration. |
   | Goose desktop (extension `streamable_http` through a local relay that added the token; model `qwen2.5-coder:14b` on Ollama) | 1.62.0 | Linux (Ubuntu), x86-64 | 2026-12-09 | Works: `measure` called from the conversation (textual result), `ui://measure/measure` read and shown, the view's button measures again and its pin can be changed (`measure` and `history` called by the view). |
-  | ChatGPT Desktop (Codex runtime, `[mcp_servers]` of `~/.codex/config.toml`, HTTP with `Authorization`) | 26.1201.41126 | Linux (Ubuntu), x86-64 | 2026-12-09 | Tool call from the conversation works, the textual result is right (`sample` 3, same simulation as the window); **no view shown**, text only, although the host declares `io.modelcontextprotocol/ui` and reads `ui://measure/measure` (seen through a logging relay that added the token). Not accepted. |
+  | ChatGPT Desktop (Codex runtime, `[mcp_servers]` of `~/.codex/config.toml`, HTTP with `Authorization`) | 26.1201.41126 | Linux (Ubuntu), x86-64 | 2026-12-09 | Tool call from the conversation works, the textual result is right (`sample` 3, same simulation as the window); **no view shown**, text only, although the host declares `io.modelcontextprotocol/ui` and reads `ui://measure/measure` (seen through a logging relay that added the token). Not accepted: the host's rendering is behind a staged rollout, see below. |
   | Vibe Desktop (`streamable-http` server through a local relay that added the token) | 1.8.0 | macOS, arm64 | 2026-12-09 | Text only: `measure` is called from the conversation (0.802 V on pin 4), but the host declares no `io.modelcontextprotocol/ui` (`capabilities={}`) and never reads `ui://measure/measure`: no view. Not accepted. |
+
+  **Why ChatGPT Desktop shows no view** (#874, examined on 2026-12-10). In 26.1201.41126 the application's own code renders
+  MCP Apps views only when the parameter `enable_mcp_apps` of its staged rollout is on, and takes it as off when the rollout
+  does not set it. A server cannot turn it on; no response of WebFront changes it. That this account had it off on
+  2026-12-09 is inferred from the code and the observation, not read from the account. WebFront's side was checked with the
+  runtime bundled in the application (`codex app-server` 0.174.0-alpha.17, token given by `bearer_token_env_var`, no
+  relay): the conversation's session declares the extension and receives `_meta.ui.resourceUri`, the tool call succeeds
+  and `resources/read` returns `ui://measure/measure` as `text/html;profile=mcp-app` with an empty content security
+  policy and no permission. The application itself was not tried again.
 
   The reference host of the MCP Apps SDK is a web page: it reaches the loopback listener only through a relay that adds
   the token, which the `McpReferenceHost` test provides for itself. A desktop host has to be tried by hand before a row is
