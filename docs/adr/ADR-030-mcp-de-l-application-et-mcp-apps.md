@@ -25,7 +25,8 @@ n'engagent que les configurations essayées. L'API publique des vues, listée da
 
 - la table de conversion d'une vue est écrite par le service à l'ouverture, depuis son catalogue, et non à la construction
   (version 1.2) ;
-- le premier hôte de bureau accepté est Goose, pas VS Code avec GitHub Copilot, qui n'est pas essayé ;
+- le premier hôte de bureau accepté est Goose, pas VS Code avec GitHub Copilot. Essayé le 2026-12-10, VS Code 1.150.0 affiche
+  la vue et son bouton fonctionne, mais seulement à travers un relais : il envoie `Sec-Fetch-Mode`, que l'écouteur refuse ;
 - l'essai de Goose passait par un relais local qui ajoutait le jeton ;
 - l'hôte de référence du SDK ne déclare pas l'extension : il reçoit le catalogue textuel (section 5). La recette ajoute la
   déclaration à son client, et un relais ajoute le jeton, une page web n'atteignant pas l'écouteur (section 9) ;
