@@ -11,6 +11,7 @@
 | 1.4 | 2026-11-28 | Acceptée (livraison en cours) | Ambroise Leclerc | Le grant `state` ajoute au catalogue les dix lectures `webfront.state.*` de l'ADR-027 (section 10), servies sans exécution ; les opérations `list`, `why` et `info` lisent le lock sous le grant `packages`. | Issue #685. |
 | 1.5 | 2026-12-08 | Proposée | Ambroise Leclerc | Point 8 : séparer les entrées d’automatisation du transport partagé avec le MCP applicatif proposé par l’ADR-030. | PR #834. |
 | 1.6 | 2026-12-10 | Acceptée | Ambroise Leclerc | L'amendement 1.5 du point 8 est accepté avec l'[ADR-030](ADR-030-mcp-de-l-application-et-mcp-apps.md) (version 1.3). | #875 |
+| 1.7 | 2026-12-10 | Acceptée | Ambroise Leclerc | Point 4, essai de VS Code 1.150.0 (#873) : le `fetch` de Node.js joint `Sec-Fetch-Mode: cors` à chaque requête. Ce seul en-tête, avec cette seule valeur, est admis ; `Origin`, les autres `Sec-Fetch-*` et les autres valeurs restent refusés. | #873 |
 
 ## État et portée
 
@@ -108,7 +109,9 @@ Avant l'authentification, et donc même avec un jeton valide :
 
 - **Host** doit valoir exactement `127.0.0.1:<port>` ou `localhost:<port>` ; sinon 421. Cela écarte le rebinding DNS.
 - **Origin** non vide : 403, quelle que soit sa valeur, y compris l'origine de l'application. Un client MCP natif n'envoie
-  pas d'`Origin` ; un navigateur l'envoie sur tout `POST`. Tout en-tête `Sec-Fetch-*` présent reçoit aussi 403.
+  pas d'`Origin` ; un navigateur l'envoie sur tout `POST`. Tout en-tête `Sec-Fetch-*` présent reçoit aussi 403, sauf
+  `Sec-Fetch-Mode: cors` (amendement 1.7) : le `fetch` de Node.js, donc de VS Code, l'envoie seul. Un navigateur qui joint
+  des `Sec-Fetch-*` à une requête vers la boucle locale envoie aussi `Sec-Fetch-Site`, qui reste refusé, comme `Origin`.
 - **Content-Type** doit être `application/json` : une requête « simple » de formulaire est refusée (415), et la requête de
   pré-vérification `OPTIONS` reçoit 405 sans aucun en-tête CORS. Aucune réponse ne porte `Access-Control-Allow-*`.
 
@@ -214,7 +217,7 @@ Les menaces, actifs et risques résiduels de l'ADR-019 restent valables. Ce qui 
 
 | Menace et gravité | Mesures | Risque résiduel |
 | --- | --- | --- |
-| Rebinding DNS, page web qui vise le port MCP — critique | Écouteur loopback distinct ; Host exact ; tout `Origin` et tout `Sec-Fetch-*` refusés ; `application/json` exigé ; aucun CORS ; jeton exigé en plus. | Un navigateur qui omettrait `Origin` sur un `POST` cross-origin et ignorerait la pré-vérification resterait sans jeton. |
+| Rebinding DNS, page web qui vise le port MCP — critique | Écouteur loopback distinct ; Host exact ; tout `Origin` et tout `Sec-Fetch-*` refusés (hors `Sec-Fetch-Mode: cors` seul, amendement 1.7) ; `application/json` exigé ; aucun CORS ; jeton exigé en plus. | Un navigateur qui omettrait `Origin` sur un `POST` cross-origin et ignorerait la pré-vérification resterait sans jeton. |
 | Client local non autorisé — critique | Jeton de 256 bits, comparaison à temps constant à longueur égale, avant tout traitement ; fichier privé hors projet. | La longueur est observable ; un processus du même utilisateur peut lire `mcp.json`, comme il lisait le fichier du canal JSON-lines. |
 | Fuite du jeton — élevée | Jamais dans le projet, la page, l'URL, la ligne de commande, les journaux, l'affichage ou l'enregistrement ; vie limitée à la session. | Une personne qui copie le fichier dans le projet ou un dépôt l'expose ; la documentation l'interdit, aucun contrôle ne l'empêche. |
 | Exposition réseau — critique | Liaison 127.0.0.1 seule, indépendante de l'adresse et du TLS de l'application ; adresse non configurable. | Un transfert de port établi par l'utilisateur étend l'accès hors de cette décision. |

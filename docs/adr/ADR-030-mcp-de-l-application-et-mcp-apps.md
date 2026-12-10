@@ -8,6 +8,7 @@
 | 1.1 | 2026-12-08 | Proposée | Ambroise Leclerc | Première recette sur la fenêtre et un hôte MCP Apps. Admission par canal, valeurs JavaScript, durée de vie des appels et migration de SiliconForge. | PR #834. |
 | 1.2 | 2026-12-09 | Proposée | Ambroise Leclerc | Implémentation de la vue (#845). La table de conversion est écrite dans le document par le service, depuis son catalogue, et non à la construction ; l'adaptateur est un script JavaScript lisible, que CMake place dans la vue sans `wf`. | Branche `845-mcp-view-adapter` |
 | 1.3 | 2026-12-10 | Acceptée | Ambroise Leclerc | Issue #875 : acceptation après le premier jalon produit. Essais datés dans [PROJECT_STATUS](../PROJECT_STATUS.md) et écarts de l'implémentation consignés ci-dessous. L'API publique des vues est figée : elle ne change que par un amendement de cet ADR. | #875 |
+| 1.4 | 2026-12-10 | Acceptée | Ambroise Leclerc | Le transport partagé admet `Sec-Fetch-Mode: cors` ([ADR-025](ADR-025-mcp-http-dans-l-application.md), amendement 1.7) : VS Code se connecte sans relais. L'API des vues ne change pas. | #873 |
 
 ## État et portée
 
@@ -26,7 +27,8 @@ n'engagent que les configurations essayées. L'API publique des vues, listée da
 - la table de conversion d'une vue est écrite par le service à l'ouverture, depuis son catalogue, et non à la construction
   (version 1.2) ;
 - le premier hôte de bureau accepté est Goose, pas VS Code avec GitHub Copilot. Essayé le 2026-12-10, VS Code 1.150.0 affiche
-  la vue et son bouton fonctionne, mais seulement à travers un relais : il envoie `Sec-Fetch-Mode`, que l'écouteur refuse ;
+  la vue et son bouton fonctionne, à travers un relais : il envoie `Sec-Fetch-Mode`, que l'écouteur refusait alors
+  (admis depuis la version 1.4) ;
 - l'essai de Goose passait par un relais local qui ajoutait le jeton ;
 - l'hôte de référence du SDK ne déclare pas l'extension : il reçoit le catalogue textuel (section 5). La recette ajoute la
   déclaration à son client, et un relais ajoute le jeton, une page web n'atteignant pas l'écouteur (section 9) ;
@@ -175,7 +177,7 @@ ce code. Une erreur de protocole ou un résultat incompatible rejette aussi la P
 
 Le MCP de l'application reprend l'écouteur de l'ADR-025, extrait en composant commun aux deux usages : boucle locale
 seule (point 1), écouteur séparé de la page (point 2), jeton de 256 bits comparé à temps constant (point 3), refus de
-`Host`, `Origin`, `Sec-Fetch-*` et `Content-Type` (point 4), profil Streamable HTTP 2025-11-25 réduit, sessions MCP
+`Host`, `Origin`, `Sec-Fetch-*` (hors `Sec-Fetch-Mode: cors`, amendement 1.7 de l'ADR-025) et `Content-Type` (point 4), profil Streamable HTTP 2025-11-25 réduit, sessions MCP
 bornées et admission bornée (points 6 et 7). Ce qui diffère :
 
 - **Méthodes.** `resources/list` et `resources/read` sont servis, pour les seules ressources `ui://` de la section 5 ;

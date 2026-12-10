@@ -22,6 +22,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
+- The MCP listener accepts `Sec-Fetch-Mode: cors`, which the `fetch` of Node.js, hence VS Code, adds to its requests; `Origin` and every other `Sec-Fetch-*` stay refused ([ADR-025](adr/ADR-025-mcp-http-dans-l-application.md), #873).
 - ADR-030 is accepted and the API of the MCP Apps views is frozen ([APPLICATION_MCP](APPLICATION_MCP.md#the-frozen-api-of-the-views), #875).
 - A developer application unpacks its cached environment once per launch instead of twice, which shortens the start of every `wf` process by 150 to 200 ms ([PERFORMANCE](PERFORMANCE.md#wf-commands-from-a-script), #863).
 - A WebKitGTK window in distribution mode probes `bwrap` while its libraries load, which takes about 10 ms off the initialization ([WEBKITGTK](WEBKITGTK.md#startup-and-first-display), #858).

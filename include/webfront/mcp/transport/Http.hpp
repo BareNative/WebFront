@@ -11,7 +11,7 @@
 //
 // `Server` listens on 127.0.0.1 only, on a port of its own (never the page's), and answers one path, `/mcp`, with the
 // protocol of its facade: JSON responses only, no server stream. Every request is screened on its headers before its body
-// is read: exact `Host` (DNS rebinding), no `Origin` nor `Sec-Fetch-*` (web pages), then a Bearer token compared in
+// is read: exact `Host` (DNS rebinding), no `Origin` nor `Sec-Fetch-*` other than `Sec-Fetch-Mode: cors` (web pages), then a Bearer token compared in
 // constant time, then the media types and the announced length. The token is written with the URL in `mcp.json`, a
 // private client configuration in the facade's private directory. Admission bounds the peers that have not authenticated:
 // a bounded queue of unauthenticated peers with a two-second deadline, and separate workers for the authenticated
@@ -198,10 +198,12 @@ inline Screening screen(const http::Request& request, unsigned short port, std::
     const auto local = ":" + std::to_string(port);
     if (!host || (lower(*host) != "127.0.0.1" + local && lower(*host) != "localhost" + local))
         return {.refusal = refusal(421, "This listener answers 127.0.0.1 and localhost only")};
-    // A browser sends Origin on every POST, and Sec-Fetch-* on every request it makes: no web page may reach the route,
-    // the application's own page included. A native MCP client sends neither.
+    // A browser sends Origin on every POST, and Sec-Fetch-Site beside the other Sec-Fetch-* to a loopback URL: no web page
+    // may reach the route, the application's own page included. A native MCP client sends neither, but the `fetch` of
+    // Node.js, and of the editors built on it (VS Code), adds `Sec-Fetch-Mode: cors` alone: that header and value pass.
     if (detail::present(request, "Origin") || std::ranges::any_of(request.headers, [](const auto& header) {
-            return detail::lower(header.name).starts_with("sec-fetch-");
+            const auto name = detail::lower(header.name);
+            return name.starts_with("sec-fetch-") && !(name == "sec-fetch-mode" && header.value == "cors");
         }))
         return {.refusal = refusal(403, "Requests from web pages are refused")};
     if (request.uri != "/mcp")

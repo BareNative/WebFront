@@ -213,13 +213,18 @@ const Scenario mcpHttpScreening{
                 require(status(screened("POST /mcp HTTP/1.1\r\nAuthorization: Bearer " + token + "\r\n\r\n")) == 421);
                 require(status(screened(post(port, "{}", "Host: 127.0.0.1:4321\r\n"))) == 421);  // repeated
             });
-            then("any Origin, the application's own included, and any Sec-Fetch header are refused with 403, even with the token", [&] {
-                require(status(screened(post(port, "{}", "Origin: http://127.0.0.1:9002\r\n"))) == 403);
-                require(status(screened(post(port, "{}", "Origin: null\r\n"))) == 403);
-                require(status(screened(post(port, "{}", "Sec-Fetch-Site: same-origin\r\n"))) == 403);
-                require(status(screened(post(port, "{}", "Sec-Fetch-Dest: document\r\n"))) == 403);
-                require(status(screened(post(port, "{}", "Sec-Fetch-Mode: no-cors\r\n"))) == 403);
-            });
+            then("any Origin, the application's own included, and any Sec-Fetch header but Sec-Fetch-Mode: cors are refused with 403, even with the token",
+                 [&] {
+                     require(status(screened(post(port, "{}", "Origin: http://127.0.0.1:9002\r\n"))) == 403);
+                     require(status(screened(post(port, "{}", "Origin: null\r\n"))) == 403);
+                     require(status(screened(post(port, "{}", "Sec-Fetch-Site: same-origin\r\n"))) == 403);
+                     require(status(screened(post(port, "{}", "Sec-Fetch-Dest: document\r\n"))) == 403);
+                     require(status(screened(post(port, "{}", "Sec-Fetch-Mode: no-cors\r\n"))) == 403);
+                     require(status(screened(post(port, "{}", "Sec-Fetch-Mode: navigate\r\n"))) == 403);
+                     require(status(screened(post(port, "{}", "Sec-Fetch-Mode: cors\r\nSec-Fetch-Mode: no-cors\r\n"))) == 403);
+                     require(status(screened(post(port, "{}", "Sec-Fetch-Mode: cors\r\nSec-Fetch-Site: same-origin\r\n"))) == 403);
+                     require(status(screened(post(port, "{}", "Sec-Fetch-Mode: cors\r\nOrigin: null\r\n"))) == 403);
+                 });
             then("a CORS preflight and a GET get 405 and no Access-Control header", [&] {
                 const auto preflight = screened("OPTIONS /mcp HTTP/1.1\r\nHost: 127.0.0.1:4321\r\n\r\n");
                 require(status(preflight) == 405);
@@ -783,7 +788,8 @@ const Scenario stableMcp{
                 require(roundTrip(port, request).status == 200);
                 require(roundTrip(port, post(port, initialize, {}, "wrong-token")).status == 200);
                 require(roundTrip(port, post(port, initialize, "Origin: http://evil.test\r\n")).status == 403);
-                require(roundTrip(port, post(port, initialize, "Sec-Fetch-Mode: cors\r\n")).status == 403);
+                require(roundTrip(port, post(port, initialize, "Sec-Fetch-Mode: cors\r\n")).status == 200);
+                require(roundTrip(port, post(port, initialize, "Sec-Fetch-Site: cross-site\r\n")).status == 403);
                 require(roundTrip(port, post(port, initialize, "Sec-Fetch-Dest: document\r\n")).status == 403);
                 auto hostile = request;
                 hostile.replace(hostile.find("127.0.0.1"), 9, "evil.test");
