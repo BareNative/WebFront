@@ -104,6 +104,7 @@ The token changes at each launch: leave it out of the host's configuration and o
 through its environment or its secret store. With `jq`, from the `mcp.json` whose path the application prints:
 
 ```sh
+config=/path/to/mcp.json  # the path the application prints (mcp->configuration())
 export WEBFRONT_MCP_URL="$(jq -r '.mcpServers[].url' "$config")"
 export WEBFRONT_MCP_TOKEN="$(jq -r '.mcpServers[].headers.Authorization | ltrimstr("Bearer ")' "$config")"
 ```
