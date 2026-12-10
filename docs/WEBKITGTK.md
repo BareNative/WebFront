@@ -325,24 +325,25 @@ Wayland session (#858; one machine, see [PERFORMANCE](PERFORMANCE.md)):
 ### Launch of the web process (measured)
 
 From `load started` to the start of the page's navigation, `WebKitWebProcess` is launched (#859; same machine, WebKitGTK
-2.52.6, Game of Life, medians with minima in parentheses, interleaved starts on a loaded machine):
+2.52.6, Game of Life, medians with minima in parentheses, interleaved starts on an idle machine):
 
 | Caches | Distribution (sandbox) | Development (no sandbox) | Starts |
 | --- | ---: | ---: | ---: |
-| primed | 204 ms (168) | 170 ms (124) | 24 each |
-| empty | 583 ms (555) | 554 ms (524) | 12 each |
+| primed | 174 ms (163) | 138 ms (114) | 30 each |
+| empty | 588 ms (524) | 554 ms (475) | 20 each |
 
 - **Order**: `WebKitNetworkProcess` is executed while the view is created. The web process comes only after the load is
   requested: `bwrap` and `xdg-dbus-proxy` for the session bus, then `bwrap` and `WebKitWebProcess`. No spare web process
   was seen at the creation of the context.
-- **The sandbox costs 30 to 45 ms.** WebFront adds one path to it, the directory of the shared images, only when
+- **The sandbox costs about 35 ms.** WebFront adds one path to it, the directory of the shared images, only when
   `window.sharedImages` is used.
 - **Most of the difference between empty and primed caches is not in this process**: it is the compilation of the shaders of the toolkit, in the
   application's process, which delays the navigation ([#861](https://github.com/BareNative/WebFront/issues/861)).
 - **No public API of WebKitGTK 6.0 prewarms a web process**: only a load launches one. Requesting the load before the
-  window is presented (30 starts primed, 20 empty) moved the minimum of `page navigation start` from 413 to 403 ms
-  (primed) and from 803 to 822 ms (empty), with no better median: not kept.
-- `WEBKIT_DISABLE_COMPOSITING_MODE=1` did not shorten it either (206 ms, 24 starts).
+  window is presented (30 starts primed, 20 empty) started the navigation about 20 ms earlier with primed caches (median
+  375 to 362 ms; paired difference −20 ms, 95 % between −50 and −5), not the first paint (579 to 559 ms, within the
+  spread), and nothing with empty caches: not kept.
+- `WEBKIT_DISABLE_COMPOSITING_MODE=1` did not shorten it either (182 against 174 ms, 30 starts).
 
 ## Development and distribution
 
