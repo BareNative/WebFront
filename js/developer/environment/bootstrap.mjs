@@ -50,11 +50,11 @@ export async function environmentFiles(bytes, integrity, supported = defaultSupp
 
 const cachedPath = '.webfront/developer/environment.tgz';
 
+// The cached archive with its verified files, or null: it is verified and unpacked once per launch.
 async function verifiedCache(bridge, integrity, supported) {
     try {
-        const candidate = await readProject(bridge, cachedPath);
-        await environmentFiles(candidate, integrity, supported);
-        return candidate;
+        const bytes = await readProject(bridge, cachedPath);
+        return {bytes, ...await environmentFiles(bytes, integrity, supported)};
     } catch { return null; }
 }
 
@@ -97,14 +97,15 @@ async function publishedMatches(bridge, files) {
 }
 
 export async function bootstrap(bridge, config, fetchImpl = fetch, progress = () => {}) {
-    let bytes = await verifiedCache(bridge, config.integrity, config.supported);
-    const cached = bytes !== null;
+    let archive = await verifiedCache(bridge, config.integrity, config.supported);
+    const cached = archive !== null;
     if (cached) progress('Using verified cached developer environment');
     else {
         progress('Downloading developer environment');
-        bytes = await downloadEnvironment(config, fetchImpl);
+        const bytes = await downloadEnvironment(config, fetchImpl);
+        archive = {bytes, ...await environmentFiles(bytes, config.integrity, config.supported)};
     }
-    const {files, manifest} = await environmentFiles(bytes, config.integrity, config.supported);
+    const {bytes, files, manifest} = archive;
     const starters = pinnedStarters(manifest, new URL(config.environment, location.href));
     // All files and the trusted archive are published only after validation succeeds. A launch from the verified cache
     // whose published files all match it rewrites nothing: the served files are still those of the verified archive.

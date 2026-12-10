@@ -135,6 +135,9 @@ for its `mcp.json`, or read the records of the running instances (project, grant
 in the per-user sessions directory: `~/.local/state/webfront/sessions` on Linux, `~/Library/Application Support/WebFront/sessions`
 on macOS, `%LOCALAPPDATA%\WebFront\sessions` on Windows.
 
+Keep that session for the whole task: its window and developer environment are loaded once, whereas a tool that starts
+a new `wf` process for each command pays about a second before every one ([measures](PERFORMANCE.md#wf-commands-from-a-script)).
+
 **4. Call the tools.** `webfront.session` gives the session ID, `webfront.start` starts an operation and returns its `runId`
 at once, `webfront.result` reads its state and output until it ends, and `webfront.cancel` stops it.
 

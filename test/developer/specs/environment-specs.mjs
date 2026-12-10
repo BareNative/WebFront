@@ -307,6 +307,20 @@ describe('The environment', () => {
         expect(await relaunch()).not.toContain('begin');
     });
 
+    it('a launch from the verified cache unpacks the archive once', async () => {
+        const archive = compress(tar(new Map([['package/environment.json', encode({protocol: 1, entry: 'runtime.mjs'})], ['package/runtime.mjs', encode('export function mount() {}')]])));
+        const bridge = memoryBridge(new Map([['.webfront/developer/environment.tgz', archive]]));
+        const config = {environment: 'https://offline.test/environment.tgz', integrity: await integrity(archive)};
+        const Decompression = globalThis.DecompressionStream;
+        let unpacked = 0;
+        globalThis.DecompressionStream = class extends Decompression {
+            constructor(format) { super(format); unpacked++; }
+        };
+        try { await bootstrap(bridge, config, async () => { throw new Error('Offline'); }); }
+        finally { globalThis.DecompressionStream = Decompression; }
+        expect(unpacked).toBe(1);
+    });
+
     it('a C++ without the digests callback publishes the environment at every launch, as before', async () => {
         const archive = compress(tar(new Map([['package/environment.json', encode({protocol: 1, entry: 'runtime.mjs'})], ['package/runtime.mjs', encode('')]])));
         const storage = new Map([['.webfront/developer/environment.tgz', archive]]);

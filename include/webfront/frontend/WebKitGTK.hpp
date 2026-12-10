@@ -174,6 +174,9 @@ public:
     // Script messages (WebKitGTK 2.40 added the world name; an extra null argument is harmless to older callers' ABI).
     int (*registerMessage)(Object, const char*, const char*) = symbol<decltype(registerMessage)>("webkit_user_content_manager_register_script_message_handler");
     void (*viewBackground)(Object, const float*)             = symbol<decltype(viewBackground)>("webkit_web_view_set_background_color");
+    // The startup trace reads the page's messages; JavaScriptCore is a dependency of the library.
+    char* (*jsText)(Object)   = optionalSymbol<decltype(jsText)>("jsc_value_to_string");
+    void (*freeMemory)(void*) = symbol<decltype(freeMemory)>("g_free");
     // Shared images (SharedImages.hpp): the extension of the web process and the message that gives it the memory.
     void (*extensionsDirectory)(Object, const char*) = symbol<decltype(extensionsDirectory)>("webkit_web_context_set_web_process_extensions_directory");
     void (*extensionsData)(Object, Object)        = symbol<decltype(extensionsData)>("webkit_web_context_set_web_process_extensions_initialization_user_data");
@@ -238,14 +241,31 @@ inline void initialize(SandboxMode mode = SandboxMode::development) {
     static std::optional<SandboxMode> prepared;
     if (prepared && *prepared != mode)
         throw std::runtime_error("WebKitGTK: cannot mix development and distribution frontends in one process");
-    if (!prepared) {
-        if (prepareSandboxLaunch(sandboxLauncherPath(), mode))
+    // The sandbox probe is a child process: it runs while the libraries are loaded and the toolkit starts.
+    // On the heap: inside a std::optional, GCC 15 takes the probe for uninitialized.
+    std::unique_ptr<SandboxLaunch> sandbox;
+    if (!prepared)
+        sandbox = std::make_unique<SandboxLaunch>(sandboxLauncherPath(), mode);
+    const auto acceptSandbox = [&] {
+        if (!sandbox)
+            return;
+        sandbox->finish();
+        if (sandbox->developmentPolicy)
             log::warn("WebKitGTK development mode: sandbox disabled for native views; select WEBFRONT_DISTRIBUTION for packaged applications");
         else
             log::info("WebKitGTK distribution mode: sandbox required");
         prepared = mode;
+        sandbox.reset();
+    };
+    bool displayOpened = false;
+    try {
+        displayOpened = api().init();
+    } catch (...) {
+        acceptSandbox();  // a refused sandbox is reported first, whatever else fails
+        throw;
     }
-    if (!api().init())
+    acceptSandbox();
+    if (!displayOpened)
         throw std::runtime_error("WebKitGTK: cannot open a display; set DISPLAY or WAYLAND_DISPLAY for a working desktop, or run under xvfb-run -a");
 }
 
@@ -445,6 +465,8 @@ struct Session : FailureState {
     /// Profile files of the GStreamer opt-out (`WindowOptions::media == false`); empty otherwise.
     std::filesystem::path          mediaPlugins, mediaRegistry;
     unsigned long                  messageHandler = 0;  // on the content manager, not on the view
+    unsigned long                  startupHandler = 0;  // the page probe of the startup trace, on the content manager
+    unsigned                       tracedLoads    = 0;  // load events already traced, one bit each
     std::shared_ptr<CaptureTarget> captureTarget  = std::make_shared<CaptureTarget>();
     CaptureRegistration            captureRegistration;
 
@@ -493,6 +515,8 @@ struct Session : FailureState {
             a.disconnect(view, handler);
         if (messageHandler)
             a.disconnect(a.contentManager(view), std::exchange(messageHandler, 0));
+        if (startupHandler)
+            a.disconnect(a.contentManager(view), std::exchange(startupHandler, 0));
         a.stop(view);
         release(view);
     }
@@ -601,8 +625,8 @@ struct Session : FailureState {
             mediaRegistry = data / "no-media-registry.bin";  // never rewrite the user's own registry
             std::filesystem::create_directories(mediaPlugins);
         }
-        // WebKit launches a web process when the context is created (a spare one) and another from its main loop shortly after
-        // the first load is requested: the variables stay set from here until the page reports that its load started (or
+        // WebKit launches the web process from its main loop shortly after the first load is requested, and may keep a spare one
+        // from the creation of the context: the variables stay set from here until the page reports that its load started (or
         // the delay expires), then are restored. The environment is process-wide, so the application is exposed during that
         // window, as docs/WEBKITGTK.md says; a web process launched later (a process swap) runs without the restriction.
         if (!secondary)
@@ -641,6 +665,7 @@ struct Session : FailureState {
         applyBackground();
         installViewAssociation();
         installFirstFrameProbe();
+        installStartupProbe();
         registerHandlers();
         // The network session is shared: its downloads are tracked once, by the application's own window.
         if (!secondary)
@@ -761,6 +786,44 @@ struct Session : FailureState {
         a.registerMessage(a.contentManager(view), name, nullptr);
         messageHandler =
             a.connect(a.contentManager(view), "script-message-received::webfrontFirstFrame", reinterpret_cast<Api::Callback>(onFirstFrame), this, nullptr, 0);
+    }
+
+    static void onStartupMilestone(Api::Object, Api::Object value, Session* self) noexcept {
+        const std::unique_ptr<char, void (*)(void*)> text(self->a.jsText(value), self->a.freeMemory);
+        if (!text)
+            return;
+        if (const auto milestone = frontend::detail::parsePageMilestone(text.get()))
+            self->trace.page(*milestone);
+    }
+    /// Only while the startup is traced, and never otherwise: the page reports when its document began, loaded, got its
+    /// bridge and first showed content, so that an application is measured without including anything. The script defines
+    /// `window.webFront` once, as WebFront.js assigns it, to hear its `ready`.
+    void installStartupProbe() {
+        if (!frontend::detail::StartupTrace::enabled() || !a.jsText)
+            return;
+        constexpr const char* name   = "webfrontStartup";
+        const auto            script = a.scriptNew(
+            R"js((function(){if(window.top!==window||!window.performance)return;
+function post(n,t){try{window.webkit.messageHandlers.webfrontStartup.postMessage(n+"@"+Math.round(performance.timeOrigin+t));}catch(e){}}
+post("navigation start",0);
+try{new PerformanceObserver(function(l){l.getEntries().forEach(function(e){if(e.name==="first-contentful-paint")post("first contentful paint",e.startTime);});}).observe({type:"paint",buffered:true});}catch(e){}
+document.addEventListener("DOMContentLoaded",function(){post("DOM content loaded",performance.now());});
+Object.defineProperty(window,"webFront",{configurable:true,enumerable:true,get:function(){return undefined;},set:function(v){
+Object.defineProperty(window,"webFront",{configurable:true,enumerable:true,writable:true,value:v});
+if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},function(){});}});})();)js",
+            1,
+            0,
+            nullptr,
+            nullptr);
+        a.scriptAdd(a.contentManager(view), script);
+        a.scriptUnref(script);
+        a.registerMessage(a.contentManager(view), name, nullptr);
+        startupHandler = a.connect(a.contentManager(view),
+                                   "script-message-received::webfrontStartup",
+                                   reinterpret_cast<Api::Callback>(onStartupMilestone),
+                                   this,
+                                   nullptr,
+                                   0);
     }
 
     void installViewAssociation() {
@@ -914,8 +977,17 @@ struct Session : FailureState {
     static int onContextMenu(Api::Object, Api::Object, Api::Object, Session* self) noexcept {
         return self->policy.options().contextMenusEnabled ? 0 : 1;
     }
+    /// WEBKIT_LOAD_STARTED = 0, COMMITTED = 2, FINISHED = 3; a redirection is not a milestone. The first of each only.
+    void traceLoad(int event) noexcept {
+        const char* milestone = event == 0 ? "navigation started" : event == 2 ? "navigation committed" : event == 3 ? "load finished" : nullptr;
+        if (!milestone || (tracedLoads & (1u << event)))
+            return;
+        tracedLoads |= 1u << event;
+        trace(milestone);
+    }
     static void onLoadChanged(Api::Object, int event, Session* self) noexcept {
         self->launchScope.reset();  // the web process was launched with its environment
+        self->traceLoad(event);
         if (event == 2)             // WEBKIT_LOAD_COMMITTED: slow subresources are not a startup failure.
             self->guard([self] {
                 self->navigationCommitted();

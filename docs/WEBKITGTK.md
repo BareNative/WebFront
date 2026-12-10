@@ -197,9 +197,13 @@ so a dark interface does not flash white once the window is shown; only WebKitGT
 scenario with the trace enabled and fail when the page needs more than 10 s (cold: fresh `HOME` and `XDG_*` directories,
 hence an empty GStreamer registry and font cache) or 5 s (warm: the same directories after a first start) to answer the host.
 The time runs from the start of the program, and each case also requires the window's `window shown` milestone (the close waits 1.5 s for it) and applies the limit to it. The limits only catch a regression of seconds on a loaded runner; they do not qualify the 500 ms and 1 s targets.
-`WEBFRONT_STARTUP_TRACE=1` prints the view's milestones (session creation, view created, load started, first frame,
-window shown) on standard error, in milliseconds since the process was executed; only the first frame notification of
-the session is a milestone (a late one is marked as such), a reload is not. A close request (`requestClose()`) made
+`WEBFRONT_STARTUP_TRACE=1` prints the start's milestones on standard error, in milliseconds since the process was
+executed: those of the application (frontend initialization, application constructed, first browser connected), those of
+the view (session creation, view created, load started, navigation started and committed, load finished, first frame,
+window shown) and those the page reports (navigation start, DOM content loaded, bridge ready, first contentful paint).
+For the last ones the view injects a script into its pages, only while the trace is enabled, which defines
+`window.webFront` once as `WebFront.js` assigns it. Only the first frame notification of the session is a milestone (a
+late one is marked as such), a reload is not. [PERFORMANCE.md](PERFORMANCE.md) measures a start with them. A close request (`requestClose()`) made
 before the window is shown still ends the session.
 
 ### Skipping GStreamer
@@ -210,8 +214,8 @@ every plugin when the registry is cold (the first launch of a user, and after ea
 view does not prevent it, and WebFront cannot know in advance whether a page will use media. An application whose pages
 never use `<audio>`, `<video>` or Web Audio therefore opts out with `WebFrontConfig::window.media = false`: WebKit's
 processes are launched with an empty `GST_PLUGIN_SYSTEM_PATH_1_0` and `GST_PLUGIN_PATH_1_0` and a registry of the
-application's profile (`no-media-registry.bin`, so that the user's own registry is never rewritten). The variables are set from the creation of the view, which makes
-WebKit launch a spare web process, until the page reports that its load started (or the one-second delay expires), then
+application's profile (`no-media-registry.bin`, so that the user's own registry is never rewritten). The variables are set from the creation of the view (WebKit may
+keep a spare web process from then) until the page reports that its load started (or the one-second delay expires), then
 restored. WebKitGTK offers no per-process environment, so **the variables are process-wide during that window**, a few
 hundred milliseconds at the start of the session: a thread that initializes GStreamer in the application during it
 reads the empty plugin directory and keeps that configuration after the restoration, and a process the application
@@ -293,21 +297,86 @@ nothing over 1 MiB, checks a file again when its size or modification time chang
 does not report font stacks: its checks type-check TypeScript, and a new check would change the environment's published
 archive.
 
-### Critical path and prewarming (analysis)
+### Construction of the application (measured)
 
-This is reasoning from the code and the traces of the issue, not a measurement; the reference machine has not been
-used to qualify it. The sequence of a start is: `Frontend::initialize()` (toolkit and GPU initialization, about 90 ms in
-the issue's trace), then the server's bind and listen in the constructor of the application, then at `show()` the
-network session, the context (which launches a spare web process), the view and the load. The server answers no
-request before `show()` starts its thread, and the load is requested only when the view exists, so listening before
-`Frontend::initialize()` would move nothing on the path to the first request: it was not done. What can overlap is the
-launch of the web and network processes with the application's own start, which the creation of the context at
-construction would allow. It is not done because the context and the view take values known only at `show()` (the content
-policy, the view's secret and origin, the window options, and `media`, which sets the environment of the processes at
-creation); a context created earlier would have to be thrown away when any of them differs, and WebKitGTK has no
-per-process environment (see above). A change would need the reference machine to show a gain on the first request
-and a rule for what happens when the options differ, and the same question for WebView2 and WKWebView, whose web
-content starts with the view.
+Time spent before the view exists, in a distribution build of the Game of Life, on a Ryzen 9 3900X with WebKitGTK 6.0 in a
+Wayland session (#858; one machine, see [PERFORMANCE](PERFORMANCE.md)):
+
+| Step | Time |
+| --- | ---: |
+| `bwrap` probe of the sandbox (`sh` then `bwrap --unshare-all true`) | 12 ms |
+| `dlopen` of `libwebkitgtk-6.0.so.4` and its libraries | 26 ms |
+| `gtk_init_check` | 65 ms |
+| of which waiting for the settings portal (`org.freedesktop.portal.Settings.ReadAll`) | 55 ms |
+| the server: routes, bind and listen | under 10 ms |
+
+- **The probe runs beside the two next steps**: it is started first and its result is required before `initialize()`
+  returns, so before any view; a refused launcher refuses the start with the same diagnostic, and is reported before a
+  missing display. No thread is added. This takes about 10 ms off the initialization (median of `frontend initialized` 99
+  to 89 ms with empty caches, 104 to 90 ms with primed ones, 20 interleaved starts each on an idle machine); the later
+  milestones moved less than their spread.
+- **The settings portal is not WebFront's**: GTK asks it synchronously and the desktop's service takes that long to answer
+  any caller. `GDK_DEBUG=no-portals` brings `gtk_init_check` to 6 ms, but also takes the portal's settings and file
+  dialogs away: it is not set.
+- **Listening before `Frontend::initialize()` would gain nothing**: the server takes a few milliseconds, answers no request
+  before `show()` starts its thread, and the load is requested only when the view exists.
+- Disabling Vulkan or choosing a renderer (`GDK_DISABLE=vulkan`, `GSK_RENDERER=gl`) made `gtk_init_check` slower there.
+
+### Launch of the web process (measured)
+
+From `load started` to the start of the page's navigation, `WebKitWebProcess` is launched (#859; same machine, WebKitGTK
+2.52.6, Game of Life, medians with minima in parentheses, interleaved starts on an idle machine):
+
+| Caches | Distribution (sandbox) | Development (no sandbox) | Starts |
+| --- | ---: | ---: | ---: |
+| primed | 174 ms (163) | 138 ms (114) | 30 each |
+| empty | 588 ms (524) | 554 ms (475) | 20 each |
+
+- **Order**: `WebKitNetworkProcess` is executed while the view is created. The web process comes only after the load is
+  requested: `bwrap` and `xdg-dbus-proxy` for the session bus, then `bwrap` and `WebKitWebProcess`. No spare web process
+  was seen at the creation of the context.
+- **The sandbox costs about 35 ms.** WebFront adds one path to it, the directory of the shared images, only when
+  `window.sharedImages` is used.
+- **Most of the difference between empty and primed caches is not in this process**: it is the compilation of the shaders of the toolkit, in the
+  application's process, which delays the navigation ([below](#first-launch-with-empty-caches)).
+- **No public API of WebKitGTK 6.0 prewarms a web process**: only a load launches one. Requesting the load before the
+  window is presented (30 starts primed, 20 empty) started the navigation about 20 ms earlier with primed caches (median
+  375 to 362 ms; paired difference −20 ms, 95 % between −50 and −5), not the first paint (579 to 559 ms, within the
+  spread), and nothing with empty caches: not kept.
+- `WEBKIT_DISABLE_COMPOSITING_MODE=1` did not shorten it either (182 against 174 ms, 30 starts).
+
+### First launch with empty caches
+
+A user's first start is slower by about 400 ms than the next ones. One cache makes the difference (#861; Game of Life,
+distribution build, Ryzen 9 3900X with a radeon GPU, Mesa 26.2, GTK 4.22, WebKitGTK 2.52.6, 12 interleaved starts per
+case, medians of `page first contentful paint`, on an idle machine):
+
+| Removed before each start | First paint |
+| --- | ---: |
+| nothing | 563 ms |
+| Mesa's shader cache (`$XDG_CACHE_HOME/mesa_shader_cache`) | 976 ms |
+| radv's built-in shaders (`radv_builtin_shaders`) | 576 ms |
+| WebKit's cache of the application | 578 ms |
+| the application's profile data | 584 ms |
+| the whole cache directory | 1002 ms |
+
+The shaders are those GTK compiles in the application's process to draw its window, which holds back the navigation of
+the page. Choosing another renderer, with empty caches:
+
+| `GSK_RENDERER` | `load started` to navigation | First paint | Memory (PSS, primed) |
+| --- | ---: | ---: | ---: |
+| unset (GTK's choice) | 584 ms | 979 ms | 230 MiB |
+| `gl` | 625 ms | 986 ms | 243 MiB |
+| `cairo` (no GPU) | 174 ms | 536 ms | 242 MiB |
+
+- **WebFront sets nothing.** `cairo` removes the delay of the first start, which a user pays once per update of Mesa or of
+  the driver, but costs 12 MiB at every start and composes every frame of the window on the processor. An application
+  whose first start matters more can set the variable itself before creating its `WebFront`.
+- No setting of the web view shortened it: `WEBKIT_DISABLE_COMPOSITING_MODE`, `WEBKIT_DISABLE_DMABUF_RENDERER`, hardware
+  acceleration "never" and `LIBGL_ALWAYS_SOFTWARE` all left it between 560 and 612 ms from `load started` to the
+  navigation, against 574 ms without them.
+- The cache is Mesa's, per user: an application cannot ship it. Another GPU or driver may behave otherwise.
+- GStreamer's registry is a separate cost of a first launch, for pages that use media ([above](#skipping-gstreamer)).
 
 ## Development and distribution
 
