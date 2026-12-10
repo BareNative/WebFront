@@ -167,6 +167,10 @@ sources and packages pinned by their SHA-512, with two changes: its client decla
 reference host does not do and without which WebFront announces no view, and its sandbox is the other loopback name of
 the test's listener.
 
+A host may declare the MCP Apps extension and read a view without showing it. ChatGPT Desktop 26.1201.41126 does so
+unless its staged rollout of views is on for the account, which nothing the server sends changes; the textual result of the
+call is then all the person sees, so keep it useful ([PROJECT_STATUS](PROJECT_STATUS.md)).
+
 The token and the loopback listener keep a browser page out: a host that is itself a web page cannot connect
 ([ADR-030](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md), section 9).
 
