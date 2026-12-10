@@ -46,6 +46,25 @@ All are in milliseconds since the process was executed, whose clock the kernel g
 | Milestone | Meaning |
 | --- | --- |
 | `frontend initialization`, `frontend initialized` | Libraries loaded, sandbox checked, toolkit initialized |
+| `application constructed` | The server listens |
+| `session creation`, `view created` | The window and its web view |
+| `load started` | The page's address is given to the view |
+| `navigation started`, `navigation committed`, `load finished` | WebKit's own load events |
+| `page navigation start` | The page's `performance.timeOrigin`: the web process runs |
+| `page DOM content loaded` | |
+| `first browser connected` | The first `UI` of the application, in C++ |
+| `page bridge ready` | `webFront.ready` resolved |
+| `page first contentful paint` | The first content on screen, as the engine reports it |
+| `first frame`, `window shown` | Two animation frames after `DOMContentLoaded`; the window becomes opaque |
+
+## Reference measure
+
+`WebFrontLifeEmbedded` as built above, before the other changes of the epic, on a Ryzen 9 3900X (24 threads), WebKitGTK
+6.0 with a radeon GPU, in the headless compositor of the protocol, 20 starts each, on an otherwise idle desktop (load
+average 3 to 6 for 24 threads, one virtual machine running).
+
+| Milestone (ms) | Warm median | Warm minimum | Cold median | Cold minimum |
+| --- | ---: | ---: | ---: | ---: |
 | `application constructed` | 109 | 89 | 99 | 89 |
 | `view created` | 170 | 159 | 169 | 159 |
 | `load started` | 220 | 200 | 220 | 209 |
