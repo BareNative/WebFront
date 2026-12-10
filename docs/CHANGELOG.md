@@ -10,6 +10,12 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+## [1.5.0] - 2026-12-10
+
+WebFront 1.5 ships with developer environment 1.5.0. An application can now serve its own functions to AI hosts over MCP, in
+distribution builds too, and show its pages in their conversation as MCP Apps views; the API of these views is frozen.
+Windows and `wf` processes start faster. No breaking change.
+
 ### Added
 
 - An application can serve its own functions to MCP clients: `webfront::mcp::serve`, `cppFunction` with `mcp::expose` and `app.mcpTool`, in distribution builds too, apart from the developer automation ([APPLICATION_MCP](APPLICATION_MCP.md), #841).
@@ -410,7 +416,8 @@ Coroutines and the opt-in developer environment. One **breaking** change to the 
 
 - Fail decoding when a bridge integer is out of the requested C++ range, instead of invoking undefined behavior.
 
-[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/BareNative/WebFront/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/BareNative/WebFront/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/ambroise-leclerc/WebFront/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/ambroise-leclerc/WebFront/compare/v1.1.1...v1.2.0
