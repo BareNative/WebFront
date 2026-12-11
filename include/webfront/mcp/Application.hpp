@@ -475,9 +475,9 @@ public:
     /// The request that opens the session, before its message is received.
     void opening(const http::Request& request) {
         for (const auto& name : host->options.sessionHeaders) {
-            const auto values = request.getHeadersValues(name);
-            if (values.size() == 1)
-                headers.emplace(name, values::detail::shown(readable(*values.begin())));
+            const auto sent = request.getHeadersValues(name);
+            if (sent.size() == 1)
+                headers.emplace(name, values::detail::shown(readable(*sent.begin())));
         }
     }
 
@@ -662,8 +662,8 @@ private:
     }
 
     /// Tells the observer of the session, on the application's context. The session opens whether it can or not.
-    void report(std::string version) {
-        SessionReport opened{.session = number, .client = client, .version = std::move(version), .headers = headers};
+    void report(std::string declared) {
+        SessionReport opened{.session = number, .client = client, .version = std::move(declared), .headers = headers};
         try {
             const std::scoped_lock lock{host->mutex};
             if (!host->closed && host->queued < maxQueuedCalls)
