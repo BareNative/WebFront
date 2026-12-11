@@ -600,3 +600,18 @@ const Scenario mcpOwnSchemaTools{
             check(contains(client.call("later", R"({"a":1,"a":2})"), "webfront.malformed"));
         });
     }};
+
+const Scenario mcpOwnSchemaNoResult{"A result limit of zero lets no result of such a tool out", [] {
+                                        using namespace mcpcalltests;
+                                        Running running;
+                                        running.app.mcpTool(
+                                            "empty",
+                                            [](std::string_view) {
+                                                return mcp::JsonResult{};
+                                            },
+                                            mcp::expose{.model = true, .description = "Nothing"},
+                                            mcp::JsonSchema{.input = R"({"type":"object"})"});
+                                        const auto service = mcp::serve(running.app, {.name = "closed", .resultLimit = 0});
+                                        running.start();
+                                        check(contains(Client{*service}.call("empty"), "exceeds 0 bytes"));
+                                    }};
