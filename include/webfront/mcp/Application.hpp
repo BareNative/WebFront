@@ -328,11 +328,20 @@ public:
             return errorResult(code, message);
         };
         try {
-            values::Result value = produce();
-            if (limit && (value.structured.size() > *limit || value.text.size() > *limit))
+            values::Result value  = produce();
+            const auto     within = [this, &value] {
+                return !limit || (value.structured.size() <= *limit && value.text.size() <= *limit);
+            };
+            const auto tooLong = [&] {
                 return failed(bridge_code::generic, "The tool ran, but its result cannot be sent: it exceeds " + std::to_string(*limit) + " bytes");
-            if (limit)
+            };
+            if (!within())
+                return tooLong();
+            if (limit) {
                 detail::checkJsonResult(value, described);  // parsed only once its size is bounded
+                if (!within())                              // the text it was given counts too
+                    return tooLong();
+            }
             report.succeeded = true;
             return "{\"content\":[{\"type\":\"text\",\"text\":" + json::quote(value.text) + "}]"
                    + (value.structured.empty() ? "" : ",\"structuredContent\":" + value.structured) + ",\"isError\":false}";
