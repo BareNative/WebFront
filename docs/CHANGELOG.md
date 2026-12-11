@@ -10,6 +10,17 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+## [1.5.1] - 2026-12-11
+
+WebFront 1.5.1 keeps developer environment 1.5.0. The application's MCP gets tools with their own schemas, a notice of
+each session that opens and a token the application may choose. No breaking change.
+
+### Added
+
+- A tool of the application's MCP may give its own input and output schemas and exchange JSON text, for values the value contract does not describe ([APPLICATION_MCP](APPLICATION_MCP.md#tools-with-their-own-schemas), #890).
+- The application's MCP can tell the application of each session that opens, with the client's declared name, version and chosen headers ([APPLICATION_MCP](APPLICATION_MCP.md#sessions), #891).
+- An application may give the token of its MCP, so that a client configured by a file stays configured across restarts ([APPLICATION_MCP](APPLICATION_MCP.md#the-token), #892).
+
 ## [1.5.0] - 2026-12-10
 
 WebFront 1.5 ships with developer environment 1.5.0. An application can now serve its own functions to AI hosts over MCP, in
@@ -416,7 +427,8 @@ Coroutines and the opt-in developer environment. One **breaking** change to the 
 
 - Fail decoding when a bridge integer is out of the requested C++ range, instead of invoking undefined behavior.
 
-[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/BareNative/WebFront/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/BareNative/WebFront/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/BareNative/WebFront/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/ambroise-leclerc/WebFront/compare/v1.2.0...v1.3.0
