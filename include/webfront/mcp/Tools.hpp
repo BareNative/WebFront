@@ -65,6 +65,19 @@ struct Call {
     }
 };
 
+/// The schemas of a tool whose application writes them, for values the value contract does not describe (maps, a value of
+/// several types, free objects): `mcpTool` with a fourth argument. Both are JSON objects of `"type":"object"`.
+struct JsonSchema {
+    std::string input;     ///< The `inputSchema`. It is announced, not enforced: the function checks its arguments.
+    std::string output{};  ///< The `outputSchema`, empty to announce none; with one, every result has structured content.
+};
+
+/// What such a tool answers.
+struct JsonResult {
+    std::string structured{};  ///< The `structuredContent`, a JSON object, or empty for none.
+    std::string text{};        ///< The text for the model, UTF-8; empty to give `structured`.
+};
+
 namespace detail {
 
 struct DeferredTool;  // DeferredTools.hpp
@@ -76,10 +89,11 @@ struct Tool {
     std::string                                                                    name;
     expose                                                                         exposed;
     std::string                                                                    inputSchema;
-    std::string                                                                    outputSchema;  ///< Empty for `void`.
-    std::function<values::Result(std::string_view arguments, const Call& context)> invoke;        ///< Empty for a deferred tool.
+    std::string                                                                    outputSchema;       ///< Empty for `void`.
+    std::function<values::Result(std::string_view arguments, const Call& context)> invoke;             ///< Empty for a deferred tool.
     std::shared_ptr<const DeferredTool>                                            deferred{};
-    std::string                                                                    shapes{};      ///< `{"in":...,"out":...}` for views.
+    std::string                                                                    shapes{};           ///< `{"in":...,"out":...}` for views.
+    bool                                                                           ownSchema = false;  ///< Schemas of the application (JsonSchema).
 };
 
 /// Whether a function of this signature can be a tool: nothing or one described structure of the value contract, and a

@@ -9,6 +9,7 @@
 | 1.2 | 2026-12-09 | Proposée | Ambroise Leclerc | Implémentation de la vue (#845). La table de conversion est écrite dans le document par le service, depuis son catalogue, et non à la construction ; l'adaptateur est un script JavaScript lisible, que CMake place dans la vue sans `wf`. | Branche `845-mcp-view-adapter` |
 | 1.3 | 2026-12-10 | Acceptée | Ambroise Leclerc | Issue #875 : acceptation après le premier jalon produit. Essais datés dans [PROJECT_STATUS](../PROJECT_STATUS.md) et écarts de l'implémentation consignés ci-dessous. L'API publique des vues est figée : elle ne change que par un amendement de cet ADR. | #875 |
 | 1.4 | 2026-12-10 | Acceptée | Ambroise Leclerc | Le transport partagé admet `Sec-Fetch-Mode: cors` ([ADR-025](ADR-025-mcp-http-dans-l-application.md), amendement 1.7) : VS Code se connecte sans relais. L'API des vues ne change pas. | #873 |
+| 1.5 | 2026-12-11 | Acceptée | Ambroise Leclerc | Issue #890 : un outil `.model` peut fournir ses schémas et échanger du texte JSON (section 3). L'API des vues ne change pas. | #890 |
 
 ## État et portée
 
@@ -172,6 +173,13 @@ l'`outputSchema` décrit exactement cette enveloppe. L'outil fournit aussi un `c
 La vue décode le résultat structuré avec le descripteur du résultat : le booléen `false` et la chaîne `"false"`
 restent distincts. Un résultat `isError` porte le message et le code métier ; l'adaptateur rejette la Promise avec
 ce code. Une erreur de protocole ou un résultat incompatible rejette aussi la Promise.
+
+**Schémas fournis par l'application (version 1.5).** Un outil du seul catalogue MCP peut donner son `inputSchema` et son
+`outputSchema`, recevoir ses arguments en texte JSON et rendre un objet JSON et un texte, pour les valeurs que ce contrat
+ne décrit pas (dictionnaires, valeurs de plusieurs types, objets libres). WebFront vérifie l'enveloppe (objet, membres
+uniques, UTF-8, limites de taille et de profondeur), pas le schéma : la validation des valeurs revient à la fonction,
+ce qui retire pour cet outil la garantie « la validation précède l'appel métier ». Il est `.model` seul : une vue a besoin
+des descripteurs. Le contrat typé reste la voie par défaut.
 
 ### 4. Transport, authentification et remise du jeton
 

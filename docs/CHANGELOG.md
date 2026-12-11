@@ -10,6 +10,10 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+### Added
+
+- A tool of the application's MCP may give its own input and output schemas and exchange JSON text, for values the value contract does not describe ([APPLICATION_MCP](APPLICATION_MCP.md#tools-with-their-own-schemas), #890).
+
 ## [1.5.0] - 2026-12-10
 
 WebFront 1.5 ships with developer environment 1.5.0. An application can now serve its own functions to AI hosts over MCP, in

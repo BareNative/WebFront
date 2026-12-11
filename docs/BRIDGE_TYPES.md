@@ -139,7 +139,10 @@ container too: integers wider than 32 bits (`std::size_t` and, where it is 64 bi
 tuples, variants, streams, a structure that holds itself, an optional of an optional. A function that takes several
 parameters keeps its signature on the bridge and gets an MCP adapter of its own.
 
-The schemas of a tool come from the same descriptions. Its arguments are validated whole before the function runs: an
+A tool whose values are outside this table gives
+[its own schemas](APPLICATION_MCP.md#tools-with-their-own-schemas).
+
+The schemas of a typed tool come from the same descriptions. Its arguments are validated whole before the function runs: an
 unknown or repeated property, a missing field, a number out of its bounds or not finite, a message over 60,000 bytes or
 nested deeper than 32. A structure answered is the `structuredContent`; any other value is `{"value": ...}`, and the
 `outputSchema` says which. The text of the result is the string itself, or the JSON of the value. A result that JSON

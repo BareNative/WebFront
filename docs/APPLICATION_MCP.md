@@ -40,6 +40,34 @@ auto mcp = webfront::mcp::serve(app, {.name = "bench", .version = "1.0.0", .inst
   at least one audience are required. `serve` closes the catalogue: a later declaration throws.
 - A function registered for the page alone is never a tool. Without a call to `serve`, nothing listens.
 
+## Tools with their own schemas
+
+The values of a tool are those of the [value contract](BRIDGE_TYPES.md#what-crosses-the-applications-mcp): described
+structures, no map, no value of several types, no free object. A tool that needs them gives its schemas, as a fourth
+argument of `mcpTool`:
+
+```cpp
+app.mcpTool(
+    "circuit_edit",
+    [](const webfront::mcp::Call& call, std::string_view arguments) {
+        return webfront::mcp::JsonResult{.structured = R"({"revision":3})", .text = {}};
+    },
+    webfront::mcp::expose{.model = true, .description = "Edit the circuit"},
+    webfront::mcp::JsonSchema{.input = R"({"type":"object","properties":{"operations":{"type":"array"}}})"});
+```
+
+- The function takes the arguments as JSON text (`std::string` or `std::string_view`), after an optional
+  `const mcp::Call&`, and returns a `mcp::JsonResult`, or a `webfront::ResultTask` of it.
+- **The schema is announced, not enforced.** WebFront checks that the arguments are a JSON object whose members are named
+  once, within the limits of every message (60,000 bytes, 32 levels); the function checks the rest, with its own JSON
+  library, and treats every value as untrusted.
+- `structured` is the `structuredContent`, a JSON object or empty; `text` is the text for the model, `structured` when
+  empty. A result that is not so, or longer than `Options::resultLimit` (1 MiB by default, for each of the two), is an
+  error of the call. With an output schema every result has structured content; WebFront does not check it against the
+  schema.
+- A schema is a JSON object of `"type":"object"`. Such a tool is of the model alone: `.app` is refused, since a view
+  converts values from the C++ descriptions.
+
 ## Who is admitted
 
 The page keeps the whole access requirement of its function (`callers::Requirement`, composed predicates included). MCP

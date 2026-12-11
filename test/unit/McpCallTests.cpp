@@ -515,3 +515,88 @@ const Scenario mcpCallIdReuse{"An answered call frees its request id, even while
                                       running.stop();
                                   });
                               }};
+
+const Scenario mcpOwnSchemaTools{
+    "A tool whose application writes the schemas takes and answers any JSON object",
+    [] {
+        using namespace mcpcalltests;
+        constexpr std::string_view input  = R"({"type":"object","properties":{"operations":{"type":"array","items":{"type":"object"}}}})";
+        constexpr std::string_view output = R"({"type":"object"})";
+        Running                    running;
+        auto&                      app = running.app;
+        app.mcpTool(
+            "echo",
+            [](std::string_view arguments) {
+                return mcp::JsonResult{.structured = std::string(arguments), .text = {}};
+            },
+            mcp::expose{.model = true, .readOnly = true, .description = "Echo"},
+            mcp::JsonSchema{.input = std::string(input), .output = std::string(output)});
+        app.mcpTool(
+            "later",
+            [&app](const mcp::Call& call, std::string arguments) -> webfront::ResultTask<mcp::JsonResult> {
+                co_await app.resumeAfter(5ms);
+                co_return mcp::JsonResult{.structured = {}, .text = call.tool + " " + arguments};
+            },
+            mcp::expose{.model = true, .description = "Answer later"},
+            mcp::JsonSchema{.input = R"({"type":"object"})"});
+        app.mcpTool(
+            "broken",
+            [](const std::string& arguments) {
+                if (arguments == "{}")
+                    throw webfront::BridgeError("bench:lost", "the probe moved");
+                return mcp::JsonResult{.structured = "[1]", .text = {}};
+            },
+            mcp::expose{.model = true, .description = "Fail"},
+            mcp::JsonSchema{.input = R"({"type":"object"})"});
+        app.mcpTool(
+            "huge",
+            [](std::string_view) {
+                return mcp::JsonResult{.structured = {}, .text = std::string(200, 'x')};
+            },
+            mcp::expose{.model = true, .description = "Too long"},
+            mcp::JsonSchema{.input = R"({"type":"object"})"});
+
+        then("a declaration that cannot be served is refused", [&] {
+            const auto none = [](std::string_view) {
+                return mcp::JsonResult{};
+            };
+            const auto refused = [&](mcp::expose exposed, mcp::JsonSchema schema) {
+                try {
+                    app.mcpTool("refused", none, std::move(exposed), std::move(schema));
+                } catch (const std::invalid_argument&) {
+                    return true;
+                }
+                return false;
+            };
+            const mcp::expose     model{.model = true, .description = "A tool"};
+            const mcp::JsonSchema object{.input = R"({"type":"object"})"};
+            check(refused({.model = true, .app = true, .description = "A tool"}, object));
+            check(refused({.model = true, .description = "A tool", .writesConditionally = true}, object));
+            check(refused(model, {.input = ""}));
+            check(refused(model, {.input = "[]"}));
+            check(refused(model, {.input = R"({"type":"string"})"}));
+            check(refused(model, {.input = R"({"type":"object"})", .output = "{"}));
+        });
+
+        const auto service = mcp::serve(app, {.name = "bench", .resultLimit = 128});
+        running.start();
+        const Client client{*service};
+        then("the schemas are announced as written", [&] {
+            const auto list = client.send(listTools);
+            check(contains(list, std::string(R"("inputSchema":)") + std::string(input)));
+            check(contains(list, std::string(R"("outputSchema":)") + std::string(output)));
+        });
+        then("the arguments reach the function and its result the client, at once or later", [&] {
+            const auto echoed = client.call("echo", R"({"operations":[{"op":"add","at":{"a":"g1"}}],"value":"5"})");
+            check(contains(echoed, R"("structuredContent":{"operations":[{"op":"add","at":{"a":"g1"}}],"value":"5"})"));
+            check(contains(echoed, R"("isError":false)"));
+            check(contains(client.call("later", R"({"n":1})"), R"(later {\"n\":1})"));
+        });
+        then("a failure, a result that cannot be sent and arguments that are no object are errors", [&] {
+            check(contains(client.call("broken"), R"("code":"bench:lost")"));
+            check(contains(client.call("broken", R"({"n":1})"), "not a JSON object"));
+            check(contains(client.call("huge"), "exceeds 128 bytes"));
+            check(contains(client.call("echo", "[]"), "webfront.malformed"));
+            check(contains(client.call("later", R"({"a":1,"a":2})"), "webfront.malformed"));
+        });
+    }};

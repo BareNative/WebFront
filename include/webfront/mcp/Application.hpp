@@ -77,6 +77,8 @@ struct Options {
     std::vector<View> views = {};
     /// The largest answer of `resources/read`, once serialized; a larger view is refused by serve.
     std::size_t resourceLimit = 2 * 1024 * 1024;
+    /// The largest structured content, and the largest text, of a tool with its own schema (mcp::JsonSchema).
+    std::size_t resultLimit = values::resultLimit;
 };
 
 namespace detail {
@@ -310,6 +312,12 @@ public:
         }
     }
 
+    /// The result of `tool` is bounded by Options::resultLimit if it has its own schema; typed results bound themselves.
+    void bound(const Tool& tool) {
+        if (tool.ownSchema)
+            limit = host->options.resultLimit;
+    }
+
     /// The `CallToolResult` of what `produce` gives or throws.
     template <typename Produce>
     std::string result(Produce&& produce) {
@@ -319,7 +327,9 @@ public:
         };
         try {
             const values::Result value = produce();
-            report.succeeded           = true;
+            if (limit != 0 && (value.structured.size() > limit || value.text.size() > limit))
+                return failed(bridge_code::generic, "The tool ran, but its result cannot be sent: it exceeds " + std::to_string(limit) + " bytes");
+            report.succeeded = true;
             return "{\"content\":[{\"type\":\"text\",\"text\":" + json::quote(value.text) + "}]"
                    + (value.structured.empty() ? "" : ",\"structuredContent\":" + value.structured) + ",\"isError\":false}";
         } catch (const values::ValueError& error) {
@@ -338,6 +348,7 @@ private:
     std::shared_ptr<PendingCall>          call;
     CallReport                            report;
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    std::size_t                           limit = 0;  ///< 0 for none.
 };
 
 /// Held by the queued work: a task that is destroyed without having answered still ends its call.
@@ -363,6 +374,7 @@ inline Task performCall(Ticket ticket, std::shared_ptr<Host> host, const Tool* t
     {
         // The observer is told before the client is answered: what a client saw succeed has been reported.
         Reporting reporting{host, ticket.call, context, arguments};
+        reporting.bound(*tool);
         if (!ticket.call->abandonedAs().empty())
             co_return;  // ended while it waited its turn: it never starts
         if (!host->admits(*tool))

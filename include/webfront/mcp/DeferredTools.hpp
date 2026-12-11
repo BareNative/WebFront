@@ -14,8 +14,11 @@
 
 #include <exception>
 #include <functional>
+#include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -87,6 +90,116 @@ Tool makeAnyTool(std::string name, expose exposed, std::shared_ptr<Function> fun
         return tool;
     } else
         return makeTool<Contextual, R, Args...>(std::move(name), std::move(exposed), std::move(function));
+}
+
+/// Whether `schema` is a JSON object whose `type` is `object`, the only schema MCP takes for a tool.
+inline void checkSchema(std::string_view tool, std::string_view which, std::string_view schema) {
+    bool object = false;
+    try {
+        object = transport::Object{schema, std::numeric_limits<std::size_t>::max()}.string("type") == "object";
+    } catch (const std::exception&) { }
+    if (!object)
+        throw std::invalid_argument("The " + std::string(which) + " of the MCP tool '" + std::string(tool) + R"(' is a JSON object of "type":"object")");
+}
+
+/// The arguments of a tool with its own schema: an object whose members are named once. The message names no value.
+inline void checkArguments(std::string_view arguments) {
+    try {
+        [[maybe_unused]] const transport::Object object{arguments};
+    } catch (const std::exception&) {
+        throw values::ValueError("The arguments are a JSON object whose members are named once");
+    }
+}
+
+/// The result of such a tool, checked: what cannot be sent is a std::runtime_error, since the function ran.
+inline values::Result jsonResult(JsonResult produced, bool described) {
+    constexpr auto unbounded = std::numeric_limits<std::size_t>::max();  // Options::resultLimit bounds it
+    const auto     refuse    = [](const char* why) {
+        throw std::runtime_error(std::string("The tool ran, but its result cannot be sent: ") + why);
+    };
+    if (!produced.structured.empty()) {
+        try {
+            [[maybe_unused]] const transport::Object object{produced.structured, unbounded};
+        } catch (const std::exception&) {
+            refuse("the structured content is not a JSON object");
+        }
+    } else if (described)
+        refuse("a tool with an output schema answers a structured content");
+    if (produced.text.empty())
+        produced.text = produced.structured.empty() ? std::string{"Done."} : produced.structured;
+    else {
+        try {
+            transport::validateInput(json::quote(produced.text), unbounded);
+        } catch (const std::exception&) {
+            refuse("the text is not UTF-8");
+        }
+    }
+    return {.structured = std::move(produced.structured), .text = std::move(produced.text)};
+}
+
+/// The task of one call of a tool with its own schema; `arguments` lives as long as the function's task.
+template <bool Contextual, typename Function>
+Task runDeferredJson(std::shared_ptr<Function> function, bool described, std::string arguments, Call context, DeferredTool::Done done) {
+    std::exception_ptr failure;
+    try {
+        checkArguments(arguments);
+        auto sender = [&] {
+            if constexpr (Contextual)
+                return std::invoke(*function, std::as_const(context), std::as_const(arguments));
+            else
+                return std::invoke(*function, std::as_const(arguments));
+        }();
+        auto result = jsonResult(co_await std::move(sender), described);
+        done(&result, nullptr);
+    } catch (...) {
+        failure = std::current_exception();
+    }
+    if (failure)
+        done(nullptr, failure);
+}
+
+/// The tool of `function`, whose application writes the schemas. It takes the arguments as JSON text, after an optional
+/// `const Call&`, and returns a JsonResult or a ResultTask<JsonResult>.
+template <typename Function>
+Tool makeJsonTool(std::string name, expose exposed, JsonSchema schema, std::shared_ptr<Function> function) {
+    constexpr bool contextual = std::is_invocable_v<Function&, const Call&, const std::string&>;
+    static_assert(contextual || std::is_invocable_v<Function&, const std::string&>,
+                  "An MCP tool with its own schema takes its arguments as std::string or std::string_view, after an optional const mcp::Call&");
+    using R = typename std::
+        conditional_t<contextual, std::invoke_result<Function&, const Call&, const std::string&>, std::invoke_result<Function&, const std::string&>>::type;
+    if (exposed.writesConditionally && !contextual)
+        throw std::invalid_argument("The MCP tool '" + name + "' reads the write switch through mcp::Call: it takes `const mcp::Call&` first");
+    if (exposed.app)
+        throw std::invalid_argument("The MCP tool '" + name + "' has its own schema: it is a tool of the model, a view needs described structures");
+    checkSchema(name, "input schema", schema.input);
+    if (!schema.output.empty())
+        checkSchema(name, "output schema", schema.output);
+
+    Tool tool;
+    tool.name            = std::move(name);
+    tool.exposed         = std::move(exposed);
+    tool.inputSchema     = std::move(schema.input);
+    tool.outputSchema    = std::move(schema.output);
+    tool.ownSchema       = true;
+    const bool described = !tool.outputSchema.empty();
+    if constexpr (ResultTaskOf<R>::value) {
+        static_assert(std::same_as<typename ResultTaskOf<R>::Type, JsonResult>, "An MCP tool with its own schema returns a JsonResult");
+        tool.deferred = std::make_shared<const DeferredTool>(
+            DeferredTool{[function = std::move(function), described](std::string arguments, Call context, DeferredTool::Done done) {
+                return runDeferredJson<contextual>(function, described, std::move(arguments), std::move(context), std::move(done));
+            }});
+    } else {
+        static_assert(std::same_as<R, JsonResult>, "An MCP tool with its own schema returns a JsonResult");
+        tool.invoke = [function = std::move(function), described](std::string_view arguments, [[maybe_unused]] const Call& context) {
+            checkArguments(arguments);
+            const std::string owned{arguments};
+            if constexpr (contextual)
+                return jsonResult(std::invoke(*function, context, owned), described);
+            else
+                return jsonResult(std::invoke(*function, owned), described);
+        };
+    }
+    return tool;
 }
 
 }  // namespace webfront::mcp::detail
