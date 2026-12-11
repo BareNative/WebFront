@@ -1,5 +1,5 @@
 [requires]
-webfront/1.5.0
+webfront/1.5.1
 
 [generators]
 CMakeDeps

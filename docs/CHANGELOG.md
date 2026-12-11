@@ -10,6 +10,11 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+## [1.5.1] - 2026-12-11
+
+WebFront 1.5.1 keeps developer environment 1.5.0. The application's MCP gets tools with their own schemas, a notice of
+each session that opens and a token the application may choose. No breaking change.
+
 ### Added
 
 - A tool of the application's MCP may give its own input and output schemas and exchange JSON text, for values the value contract does not describe ([APPLICATION_MCP](APPLICATION_MCP.md#tools-with-their-own-schemas), #890).
@@ -422,7 +427,8 @@ Coroutines and the opt-in developer environment. One **breaking** change to the 
 
 - Fail decoding when a bridge integer is out of the requested C++ range, instead of invoking undefined behavior.
 
-[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/BareNative/WebFront/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/BareNative/WebFront/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/BareNative/WebFront/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/ambroise-leclerc/WebFront/compare/v1.2.0...v1.3.0
