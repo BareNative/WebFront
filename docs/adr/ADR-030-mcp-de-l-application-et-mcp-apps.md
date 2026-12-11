@@ -11,6 +11,7 @@
 | 1.4 | 2026-12-10 | Acceptée | Ambroise Leclerc | Le transport partagé admet `Sec-Fetch-Mode: cors` ([ADR-025](ADR-025-mcp-http-dans-l-application.md), amendement 1.7) : VS Code se connecte sans relais. L'API des vues ne change pas. | #873 |
 | 1.5 | 2026-12-11 | Acceptée | Ambroise Leclerc | Issue #890 : un outil `.model` peut fournir ses schémas et échanger du texte JSON (section 3). L'API des vues ne change pas. | #890 |
 | 1.6 | 2026-12-11 | Acceptée | Ambroise Leclerc | Issue #891 : l'application peut observer l'ouverture d'une session (section 8). | #891 |
+| 1.7 | 2026-12-11 | Acceptée | Ambroise Leclerc | Issue #892 : l'application peut fournir le jeton (section 4). | #892 |
 
 ## État et portée
 
@@ -197,7 +198,9 @@ bornées et admission bornée (points 6 et 7). Ce qui diffère :
   hors projet. L'application peut en plus le remettre **par l'environnement aux clients qu'elle lance elle-même**
   (`mcp->clientEnvironment()`, pour un terminal `PtyPage`) : la raison qui a écarté l'environnement dans l'ADR-025, un
   client lancé avant l'application, ne vaut pas pour eux. Chaque activation tire un nouveau jeton de 256 bits auprès de l'OS.
-  La v1 exclut le jeton fixe et le mode sans authentification de l'ADR-026. À port identique, la configuration de la
+  La v1 exclut le mode sans authentification de l'ADR-026. Depuis la version 1.7,
+  l'application peut fournir le jeton (`Options::token`, règle de forme de l'ADR-026) ; il survit alors au redémarrage et
+  la fermeture ne le révoque pas : à elle de le garder secret et de le changer. Par défaut rien ne change. À port identique, la configuration de la
   première activation doit être refusée après redémarrage. Le secret reste hors journaux, URL et pages. La façade applicative et la façade développeur
   possèdent chacune leur répertoire privé, y compris si elles tournent dans le même processus.
 - **Port.** Attribué par l'OS ou choisi par l'application, avec les règles de #617. `mcp->url()` le donne.

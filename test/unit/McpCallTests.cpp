@@ -692,3 +692,31 @@ const Scenario mcpSessionObserver{"The application is told of each session that 
                                           checkEqual(told.front().headers.at("X-Bench-Client"), "terminal");
                                       });
                                   }};
+
+const Scenario mcpApplicationToken{"The application may give the token its clients present", [] {
+                                       using namespace mcpcalltests;
+                                       Running running;
+                                       auto&   app = running.app;
+                                       app.mcpTool("noop", [] { }, mcp::expose{.model = true, .readOnly = true, .description = "Nothing"});
+                                       then("a token too short, with a space or empty is refused, without being quoted", [&] {
+                                           for (const auto& bad : {std::string(31, 'a'), std::string(31, 'a') + " b", std::string{}}) {
+                                               bool refused = false;
+                                               try {
+                                                   const auto service = mcp::serve(app, {.name = "bench", .token = bad});
+                                               } catch (const std::invalid_argument& error) {
+                                                   refused = bad.empty() || !contains(error.what(), bad);
+                                               }
+                                               check(refused);
+                                           }
+                                       });
+                                       const std::string token   = "chosen-by-the-person-0123456789abcdef";
+                                       const auto        service = mcp::serve(app, {.name = "bench", .token = token});
+                                       running.start();
+                                       const auto url  = service->url();
+                                       const auto port = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
+                                       then("the given token admits, in the environment of the clients too, and no other does", [&] {
+                                           checkEqual(service->clientEnvironment().at("WEBFRONT_MCP_TOKEN"), token);
+                                           check(!openSession(port, token).empty());
+                                           check(roundTrip(port, post(port, token + "x", initialize)).status == 401);
+                                       });
+                                   }};

@@ -126,6 +126,11 @@ before it would start, calls already queued included. A write already started go
 `serve` draws a new 256-bit token and writes the client configuration, `mcp.json`, in a private directory of this service
 (`mcp->configuration()`, mode 0600). Give it to a client that was started apart from the application.
 
+`Options::token` replaces the drawn token by one of the application, 32 to 1024 visible ASCII characters without spaces,
+so that a client configured by a file, with a port also chosen, stays configured across restarts. It must be a secret as
+hard to guess as a drawn one, which the application keeps out of the project and of its arguments: it is not revoked by
+closing the service, and whoever learnt it once keeps it. Authentication cannot be turned off.
+
 For a client the application starts itself, such as an agent in a `PtyPage` terminal, `mcp->clientEnvironment()` gives
 `WEBFRONT_MCP_URL`, `WEBFRONT_MCP_TOKEN` and `WEBFRONT_MCP_CONFIG` to add to the environment of the program.
 

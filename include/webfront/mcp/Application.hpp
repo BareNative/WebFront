@@ -69,6 +69,9 @@ struct Options {
     std::string name;                    ///< The application's name, as the client sees it.
     std::string version      = "1.0.0";  ///< Its version.
     std::string instructions = {};       ///< What the model should know to use its tools.
+    /// The token the clients present, when the application chooses it: 32 to 1024 visible ASCII characters without spaces,
+    /// as hard to guess as the 256 random bits drawn without it. It stays valid across restarts.
+    std::optional<std::string> token = {};
     /// 0 lets the system choose; a chosen port is never replaced (transport::BindError).
     unsigned short port = 0;
     /// The private directory of this service, which must not exist yet; a new one in the temporary directory by default.
@@ -863,7 +866,7 @@ private:
         State(std::shared_ptr<detail::Host> service, const std::filesystem::path& requested)
             : host(std::move(service)),
               directory(requested.empty() ? std::filesystem::temp_directory_path() / ("webfront-app-mcp-" + transport::nonce().substr(0, 32)) : requested),
-              token(transport::nonce()),
+              token(host->options.token ? *host->options.token : transport::nonce()),
               server(std::make_shared<detail::Facade>(host), directory.path, host->options.name, token, host->options.port, host->options.callTimeout) { }
         void close() {
             host->close();
@@ -898,6 +901,8 @@ template <typename App>
     for (const auto& header : options.sessionHeaders)
         if (!detail::reportableHeader(header))
             throw std::invalid_argument("The application's MCP does not report the header '" + header + "'");
+    if (options.token)
+        transport::validateToken(*options.token);  // before anything is created
     auto host     = std::make_shared<detail::Host>();
     host->tools   = app.mcpCatalog().snapshot();
     host->options = std::move(options);
