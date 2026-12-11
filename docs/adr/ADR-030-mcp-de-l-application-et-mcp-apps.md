@@ -10,6 +10,7 @@
 | 1.3 | 2026-12-10 | Acceptée | Ambroise Leclerc | Issue #875 : acceptation après le premier jalon produit. Essais datés dans [PROJECT_STATUS](../PROJECT_STATUS.md) et écarts de l'implémentation consignés ci-dessous. L'API publique des vues est figée : elle ne change que par un amendement de cet ADR. | #875 |
 | 1.4 | 2026-12-10 | Acceptée | Ambroise Leclerc | Le transport partagé admet `Sec-Fetch-Mode: cors` ([ADR-025](ADR-025-mcp-http-dans-l-application.md), amendement 1.7) : VS Code se connecte sans relais. L'API des vues ne change pas. | #873 |
 | 1.5 | 2026-12-11 | Acceptée | Ambroise Leclerc | Issue #890 : un outil `.model` peut fournir ses schémas et échanger du texte JSON (section 3). L'API des vues ne change pas. | #890 |
+| 1.6 | 2026-12-11 | Acceptée | Ambroise Leclerc | Issue #891 : l'application peut observer l'ouverture d'une session (section 8). | #891 |
 
 ## État et portée
 
@@ -277,6 +278,11 @@ la visibilité déclarée ; le nom fourni par le client est déclaratif. Un jour
 succès ou code d'erreur, avec les arguments masqués par défaut. Une décision humaine requise par une opération
 est recueillie par l'application sur un canal qu'elle contrôle. Le registre de développement indique les publics
 déclarés. Les refus d'authentification HTTP n'atteignent pas l'observateur métier.
+
+**Ouverture d'une session (version 1.6).** `Options::onSession` rapporte, sur le contexte de l'application, le numéro de
+session, le nom et la version que le client déclare, et les en-têtes de l'`initialize` que l'application a nommés. Ces
+valeurs sont déclaratives, bornées et nettoyées ; les en-têtes qui portent un secret ou l'identifiant de session sont
+refusés. Elles ne participent pas à l'admission.
 
 ### 9. Hors périmètre : hôtes web et MCP distant
 

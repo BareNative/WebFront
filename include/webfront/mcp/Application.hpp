@@ -56,6 +56,15 @@ struct CallReport {
     std::string                         arguments;  ///< The argument object, empty unless Options::reportArguments.
 };
 
+/// What the observer of a service learns of a session that opened. Every value but the number is what the client declares:
+/// it proves nothing. Each is at most 64 bytes, then "...", without a control character.
+struct SessionReport {
+    std::size_t                        session = 0;  ///< The number CallReport and Call give for it.
+    std::string                        client;       ///< The name the client declares.
+    std::string                        version;      ///< The version the client declares.
+    std::map<std::string, std::string> headers;      ///< Those of Options::sessionHeaders that the client sent once.
+};
+
 struct Options {
     std::string name;                    ///< The application's name, as the client sees it.
     std::string version      = "1.0.0";  ///< Its version.
@@ -79,6 +88,12 @@ struct Options {
     std::size_t resourceLimit = 2 * 1024 * 1024;
     /// The largest structured content, and the largest text, of a tool with its own schema (mcp::JsonSchema).
     std::size_t resultLimit = values::resultLimit;
+    /// Told of every session whose `initialize` succeeded, on the application's server context. It must not throw, and
+    /// what it captures lives as long as the application. Not told of the sessions that open while too many calls wait.
+    std::function<void(const SessionReport&)> onSession = {};
+    /// Headers of the `initialize` request given to onSession, such as one the application wrote in the configuration of
+    /// a client it starts. Credentials and the session identifier are refused by serve.
+    std::vector<std::string> sessionHeaders = {};
 };
 
 namespace detail {
@@ -382,6 +397,40 @@ struct Ticket {
     }
 };
 
+/// A place among the calls waiting for the application's context, for a task that is not a call.
+struct Queued {
+    std::shared_ptr<Host> owner;
+    explicit Queued(std::shared_ptr<Host> host) : owner(std::move(host)) {
+        ++owner->queued;
+    }
+    Queued(Queued&&) noexcept = default;
+    Queued(const Queued&)     = delete;
+    ~Queued() {
+        if (owner)
+            --owner->queued;
+    }
+};
+
+inline Task announce(Queued place, SessionReport report) {
+    try {
+        place.owner->options.onSession(report);
+    } catch (const std::exception& error) {
+        log::warn("The MCP session observer failed: {}", error.what());
+    } catch (...) {
+        log::warn("The MCP session observer failed");
+    }
+    co_return;
+}
+
+/// Whether a header may be reported: never one that carries a credential or the identifier of the session.
+inline bool reportableHeader(std::string_view name) {
+    std::string lower(name);
+    for (char& c : lower)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    return !lower.empty() && lower != "authorization" && lower != "proxy-authorization" && lower != "cookie" && lower != "mcp-session-id";
+}
+
 // The tool lives in `host->tools`, which the task keeps alive.
 inline Task performCall(Ticket ticket, std::shared_ptr<Host> host, const Tool* tool, std::string arguments, Call context) {
     std::string result;
@@ -422,6 +471,15 @@ inline Task performCall(Ticket ticket, std::shared_ptr<Host> host, const Tool* t
 class Conversation {
 public:
     explicit Conversation(std::shared_ptr<Host> service) : host(std::move(service)) { }
+
+    /// The request that opens the session, before its message is received.
+    void opening(const http::Request& request) {
+        for (const auto& name : host->options.sessionHeaders) {
+            const auto values = request.getHeadersValues(name);
+            if (values.size() == 1)
+                headers.emplace(name, values::detail::shown(readable(*values.begin())));
+        }
+    }
 
     transport::Reply receive(std::string_view line) {
         std::string id           = "null";
@@ -509,13 +567,14 @@ public:
     }
 
 private:
-    std::shared_ptr<Host> host;
-    std::size_t           number      = 0;
-    std::string           client      = {};
-    bool                  initialized = false, ready = false, envelopeAccepted = false;
-    bool                  views = false;  // the client declared MCP Apps (ADR-030 section 5)
+    std::shared_ptr<Host>              host;
+    std::size_t                        number = 0;
+    std::string                        client = {};
+    std::map<std::string, std::string> headers{};      // of the request that opened the session
+    bool                               initialized = false, ready = false, envelopeAccepted = false;
+    bool                               views = false;  // the client declared MCP Apps (ADR-030 section 5)
 
-    std::mutex mutex;                     // `calls` and `terminated`
+    std::mutex mutex;                                  // `calls` and `terminated`
     // By the request id, as the client spells it. Owned, not weak: the last weak reference is released inside the standard
     // library, which ThreadSanitizer does not see.
     std::map<std::string, std::shared_ptr<PendingCall>> calls;  // by idKey
@@ -593,11 +652,25 @@ private:
         number              = ++host->sessions;
         initialized         = true;
         const auto& options = host->options;
+        if (options.onSession)
+            report(values::detail::shown(info.string("version")));
         return reply(id,
                      "{\"protocolVersion\":" + json::quote(transport::protocolVersion)
                          + ",\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":" + json::quote(options.name)
                          + ",\"version\":" + json::quote(options.version) + "}"
                          + (options.instructions.empty() ? "" : ",\"instructions\":" + json::quote(options.instructions)) + "}");
+    }
+
+    /// Tells the observer of the session, on the application's context. The session opens whether it can or not.
+    void report(std::string version) {
+        SessionReport opened{.session = number, .client = client, .version = std::move(version), .headers = headers};
+        try {
+            const std::scoped_lock lock{host->mutex};
+            if (!host->closed && host->queued < maxQueuedCalls)
+                host->post(announce(Queued{host}, std::move(opened)));
+        } catch (const std::exception& error) {
+            log::warn("The MCP session observer was not told: {}", error.what());
+        }
     }
 
     [[nodiscard]] std::string resourceList() const {
@@ -822,6 +895,9 @@ template <typename App>
         throw std::invalid_argument("The application's MCP needs the application's name");
     if (options.callTimeout <= std::chrono::milliseconds::zero())
         throw std::invalid_argument("The delay of a call of the application's MCP must be positive");
+    for (const auto& header : options.sessionHeaders)
+        if (!detail::reportableHeader(header))
+            throw std::invalid_argument("The application's MCP does not report the header '" + header + "'");
     auto host     = std::make_shared<detail::Host>();
     host->tools   = app.mcpCatalog().snapshot();
     host->options = std::move(options);

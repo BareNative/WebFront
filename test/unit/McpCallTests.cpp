@@ -638,3 +638,57 @@ const Scenario mcpOwnSchemaTwiceNamed{"A structured content that names a member 
                                           check(contains(answer, "named once"));
                                           check(contains(answer, R"("isError":true)"));
                                       }};
+
+const Scenario mcpSessionObserver{"The application is told of each session that opens, with the headers it asked for", [] {
+                                      using namespace mcpcalltests;
+                                      Running                         running;
+                                      auto&                           app = running.app;
+                                      std::mutex                      mutex;
+                                      std::vector<mcp::SessionReport> told;
+                                      app.mcpTool("noop", [] { }, mcp::expose{.model = true, .readOnly = true, .description = "Nothing"});
+                                      then("a header that carries a credential or the session is refused", [&] {
+                                          for (const auto* header : {"Authorization", "COOKIE", "proxy-authorization", "Mcp-Session-Id", ""}) {
+                                              bool refused = false;
+                                              try {
+                                                  const auto service = mcp::serve(app, {.name = "bench", .sessionHeaders = {header}});
+                                              } catch (const std::invalid_argument&) {
+                                                  refused = true;
+                                              }
+                                              check(refused);
+                                          }
+                                      });
+                                      const auto service = mcp::serve(app,
+                                                                      {
+                                                                          .name = "bench",
+                                                                          .onSession =
+                                                                              [&](const mcp::SessionReport& report) {
+                                                                                  const std::scoped_lock lock{mutex};
+                                                                                  told.push_back(report);
+                                                                                                                     },
+                                                                          .sessionHeaders = {"X-Bench-Client", "X-Absent"}
+                                      });
+                                      running.start();
+                                      const auto url    = service->url();
+                                      const auto port   = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
+                                      const auto token  = service->clientEnvironment().at("WEBFRONT_MCP_TOKEN");
+                                      const auto opened = [&] {
+                                          const std::scoped_lock lock{mutex};
+                                          return told.size();
+                                      };
+                                      then("an initialize is reported with its declarations, and what is refused is not", [&] {
+                                          check(roundTrip(port, post(port, "wrong", initialize)).status == 401);
+                                          check(roundTrip(port, post(port, token, R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})")).status
+                                                == 200);
+                                          const auto first = roundTrip(port, post(port, token, initialize, "x-bench-client: terminal\r\n"));
+                                          check(first.status == 200);
+                                          require(eventually([&] {
+                                              return opened() == 1;
+                                          }));
+                                          const std::scoped_lock lock{mutex};
+                                          checkEqual(told.front().client, "test");
+                                          checkEqual(told.front().version, "1");
+                                          checkEqual(told.front().session, 1U);
+                                          checkEqual(told.front().headers.size(), 1U);
+                                          checkEqual(told.front().headers.at("X-Bench-Client"), "terminal");
+                                      });
+                                  }};

@@ -13,6 +13,7 @@ these entries stays in the GitHub releases and the Git history.
 ### Added
 
 - A tool of the application's MCP may give its own input and output schemas and exchange JSON text, for values the value contract does not describe ([APPLICATION_MCP](APPLICATION_MCP.md#tools-with-their-own-schemas), #890).
+- The application's MCP can tell the application of each session that opens, with the client's declared name, version and chosen headers ([APPLICATION_MCP](APPLICATION_MCP.md#sessions), #891).
 
 ## [1.5.0] - 2026-12-10
 

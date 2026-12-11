@@ -97,6 +97,15 @@ that destroys it.
 `Options::onCall` is told, on the server context (on the thread that ends the call when a stopped call finishes inline), the tool, session, client, audiences, duration and outcome of each call.
 Arguments are left out unless `Options::reportArguments` is set. Refused HTTP requests never reach it.
 
+## Sessions
+
+`Options::onSession` is told, on the server context, of each session whose `initialize` succeeded: its number, the name
+and version the client declares, and the headers named in `Options::sessionHeaders` that the `initialize` request carried
+once. An application that starts a client itself can write such a header in the client's configuration, to know which of
+its clients has joined. These are declarations of the client, cut to 64 bytes, and prove nothing: the token alone admits.
+`Authorization`, `Cookie`, `Proxy-Authorization` and `Mcp-Session-Id` are refused. A session that opens while 64 calls
+wait for the application is not reported.
+
 ## Writes
 
 `mcp->setWritesAllowed(false)` lets a person keep the hand: every tool that writes is refused (`webfront.denied`) just
