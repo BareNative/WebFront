@@ -595,6 +595,7 @@ const Scenario mcpOwnSchemaTools{
         then("a failure, a result that cannot be sent and arguments that are no object are errors", [&] {
             check(contains(client.call("broken"), R"("code":"bench:lost")"));
             check(contains(client.call("broken", R"({"n":1})"), "not a JSON object"));
+            check(contains(client.call("echo", R"({"n":1})"), R"("isError":false)"));
             check(contains(client.call("huge"), "exceeds 128 bytes"));
             check(contains(client.call("echo", "[]"), "webfront.malformed"));
             check(contains(client.call("later", R"({"a":1,"a":2})"), "webfront.malformed"));
@@ -618,3 +619,20 @@ const Scenario mcpOwnSchemaNoResult{"A result limit of zero lets no result of su
                                         running.start();
                                         check(contains(Client{*service}.call("empty"), "exceeds 0 bytes"));
                                     }};
+
+const Scenario mcpOwnSchemaTwiceNamed{"A structured content that names a member twice, at any depth, is not sent", [] {
+                                          using namespace mcpcalltests;
+                                          Running running;
+                                          running.app.mcpTool(
+                                              "twice",
+                                              [](std::string_view) {
+                                                  return mcp::JsonResult{.structured = R"({"items":[{"id":1,"id":2}]})", .text = {}};
+                                              },
+                                              mcp::expose{.model = true, .description = "Twice"},
+                                              mcp::JsonSchema{.input = R"({"type":"object"})"});
+                                          const auto service = mcp::serve(running.app, {.name = "bench"});
+                                          running.start();
+                                          const auto answer = Client{*service}.call("twice");
+                                          check(contains(answer, "named once"));
+                                          check(contains(answer, R"("isError":true)"));
+                                      }};

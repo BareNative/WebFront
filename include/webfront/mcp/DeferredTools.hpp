@@ -106,7 +106,7 @@ inline void checkSchema(std::string_view tool, std::string_view which, std::stri
 /// depth of a message is bounded before this runs.
 inline void checkUniqueMembers(std::string_view value) {
     if (value.starts_with('{')) {
-        const transport::Object object{value};
+        const transport::Object object{value, std::numeric_limits<std::size_t>::max()};  // bounded before
         for (const auto& [name, member] : object.members())
             checkUniqueMembers(member);
     } else if (value.starts_with('[')) {
@@ -136,8 +136,9 @@ inline values::Result jsonResult(JsonResult produced, bool described) {
     if (!produced.structured.empty()) {
         try {
             [[maybe_unused]] const transport::Object object{produced.structured, unbounded};
+            checkUniqueMembers(produced.structured);
         } catch (const std::exception&) {
-            refuse("the structured content is not a JSON object");
+            refuse("the structured content is not a JSON object whose members are named once");
         }
     } else if (described)
         refuse("a tool with an output schema answers a structured content");
