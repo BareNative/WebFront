@@ -366,6 +366,9 @@ public:
                 return rpcError(400, -32600, "Missing Mcp-Session-Id: initialize first");
             const auto created      = nonce().substr(0, 32);
             auto       conversation = std::make_shared<Conversation>(facade->converse(created));
+            // A protocol that reads the headers of the request that opens its session gets them before the message.
+            if constexpr (requires { conversation->mcp->opening(request); })
+                conversation->mcp->opening(request);
             // The session exists only once its protocol accepted initialize: a deferred answer is awaited first.
             Reply first = conversation->mcp->receive(body);
             if (first.wait)

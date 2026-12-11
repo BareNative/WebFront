@@ -515,3 +515,208 @@ const Scenario mcpCallIdReuse{"An answered call frees its request id, even while
                                       running.stop();
                                   });
                               }};
+
+const Scenario mcpOwnSchemaTools{
+    "A tool whose application writes the schemas takes and answers any JSON object",
+    [] {
+        using namespace mcpcalltests;
+        constexpr std::string_view input  = R"({"type":"object","properties":{"operations":{"type":"array","items":{"type":"object"}}}})";
+        constexpr std::string_view output = R"({"type":"object"})";
+        Running                    running;
+        auto&                      app = running.app;
+        app.mcpTool(
+            "echo",
+            [](std::string_view arguments) {
+                return mcp::JsonResult{.structured = std::string(arguments), .text = {}};
+            },
+            mcp::expose{.model = true, .readOnly = true, .description = "Echo"},
+            mcp::JsonSchema{.input = std::string(input), .output = std::string(output)});
+        app.mcpTool(
+            "later",
+            [&app](const mcp::Call& call, std::string arguments) -> webfront::ResultTask<mcp::JsonResult> {
+                co_await app.resumeAfter(5ms);
+                co_return mcp::JsonResult{.structured = {}, .text = call.tool + " " + arguments};
+            },
+            mcp::expose{.model = true, .description = "Answer later"},
+            mcp::JsonSchema{.input = R"({"type":"object"})"});
+        app.mcpTool(
+            "broken",
+            [](const std::string& arguments) {
+                if (arguments == "{}")
+                    throw webfront::BridgeError("bench:lost", "the probe moved");
+                return mcp::JsonResult{.structured = "[1]", .text = {}};
+            },
+            mcp::expose{.model = true, .description = "Fail"},
+            mcp::JsonSchema{.input = R"({"type":"object"})"});
+        app.mcpTool(
+            "huge",
+            [](std::string_view) {
+                return mcp::JsonResult{.structured = {}, .text = std::string(200, 'x')};
+            },
+            mcp::expose{.model = true, .description = "Too long"},
+            mcp::JsonSchema{.input = R"({"type":"object"})"});
+
+        then("a declaration that cannot be served is refused", [&] {
+            const auto none = [](std::string_view) {
+                return mcp::JsonResult{};
+            };
+            const auto refused = [&](mcp::expose exposed, mcp::JsonSchema schema) {
+                try {
+                    app.mcpTool("refused", none, std::move(exposed), std::move(schema));
+                } catch (const std::invalid_argument&) {
+                    return true;
+                }
+                return false;
+            };
+            const mcp::expose     model{.model = true, .description = "A tool"};
+            const mcp::JsonSchema object{.input = R"({"type":"object"})"};
+            check(refused({.model = true, .app = true, .description = "A tool"}, object));
+            check(refused({.model = true, .description = "A tool", .writesConditionally = true}, object));
+            check(refused(model, {.input = ""}));
+            check(refused(model, {.input = "[]"}));
+            check(refused(model, {.input = R"({"type":"string"})"}));
+            check(refused(model, {.input = R"({"type":"object"})", .output = "{"}));
+        });
+
+        const auto service = mcp::serve(app, {.name = "bench", .resultLimit = 128});
+        running.start();
+        const Client client{*service};
+        then("the schemas are announced as written", [&] {
+            const auto list = client.send(listTools);
+            check(contains(list, std::string(R"("inputSchema":)") + std::string(input)));
+            check(contains(list, std::string(R"("outputSchema":)") + std::string(output)));
+        });
+        then("the arguments reach the function and its result the client, at once or later", [&] {
+            const auto echoed = client.call("echo", R"({"operations":[{"op":"add","at":{"a":"g1"}}],"value":"5"})");
+            check(contains(echoed, R"("structuredContent":{"operations":[{"op":"add","at":{"a":"g1"}}],"value":"5"})"));
+            check(contains(echoed, R"("isError":false)"));
+            check(contains(client.call("later", R"({"n":1})"), R"(later {\"n\":1})"));
+        });
+        then("a failure, a result that cannot be sent and arguments that are no object are errors", [&] {
+            check(contains(client.call("broken"), R"("code":"bench:lost")"));
+            check(contains(client.call("broken", R"({"n":1})"), "not a JSON object"));
+            check(contains(client.call("echo", R"({"n":1})"), R"("isError":false)"));
+            check(contains(client.call("huge"), "exceeds 128 bytes"));
+            check(contains(client.call("echo", "[]"), "webfront.malformed"));
+            check(contains(client.call("later", R"({"a":1,"a":2})"), "webfront.malformed"));
+            check(contains(client.call("echo", R"({"operation":{"target":"a","target":"b"}})"), "webfront.malformed"));
+            check(contains(client.call("echo", R"({"operations":[1,[{"op":"a","op":"b"}]]})"), "webfront.malformed"));
+            check(contains(client.call("echo", R"({"operations":[ {"op":"a"}, {"op":"b"} ]})"), R"("isError":false)"));
+        });
+    }};
+
+const Scenario mcpOwnSchemaNoResult{"A result limit of zero lets no result of such a tool out", [] {
+                                        using namespace mcpcalltests;
+                                        Running running;
+                                        running.app.mcpTool(
+                                            "empty",
+                                            [](std::string_view) {
+                                                return mcp::JsonResult{};  // the text WebFront gives it counts
+                                            },
+                                            mcp::expose{.model = true, .description = "Nothing"},
+                                            mcp::JsonSchema{.input = R"({"type":"object"})"});
+                                        const auto service = mcp::serve(running.app, {.name = "closed", .resultLimit = 0});
+                                        running.start();
+                                        check(contains(Client{*service}.call("empty"), "exceeds 0 bytes"));
+                                    }};
+
+const Scenario mcpOwnSchemaTwiceNamed{"A structured content that names a member twice, at any depth, is not sent", [] {
+                                          using namespace mcpcalltests;
+                                          Running running;
+                                          running.app.mcpTool(
+                                              "twice",
+                                              [](std::string_view) {
+                                                  return mcp::JsonResult{.structured = "\n \t"
+                                                                                       R"({"items":[{"id":1,"id":2}]})",
+                                                                         .text       = {}};
+                                              },
+                                              mcp::expose{.model = true, .description = "Twice"},
+                                              mcp::JsonSchema{.input = R"({"type":"object"})"});
+                                          const auto service = mcp::serve(running.app, {.name = "bench"});
+                                          running.start();
+                                          const auto answer = Client{*service}.call("twice");
+                                          check(contains(answer, "named once"));
+                                          check(contains(answer, R"("isError":true)"));
+                                      }};
+
+const Scenario mcpSessionObserver{"The application is told of each session that opens, with the headers it asked for", [] {
+                                      using namespace mcpcalltests;
+                                      Running                         running;
+                                      auto&                           app = running.app;
+                                      std::mutex                      mutex;
+                                      std::vector<mcp::SessionReport> told;
+                                      app.mcpTool("noop", [] { }, mcp::expose{.model = true, .readOnly = true, .description = "Nothing"});
+                                      then("a header that carries a credential or the session is refused", [&] {
+                                          for (const auto* header : {"Authorization", "COOKIE", "proxy-authorization", "Mcp-Session-Id", ""}) {
+                                              bool refused = false;
+                                              try {
+                                                  const auto service = mcp::serve(app, {.name = "bench", .sessionHeaders = {header}});
+                                              } catch (const std::invalid_argument&) {
+                                                  refused = true;
+                                              }
+                                              check(refused);
+                                          }
+                                      });
+                                      const auto service = mcp::serve(app,
+                                                                      {
+                                                                          .name = "bench",
+                                                                          .onSession =
+                                                                              [&](const mcp::SessionReport& report) {
+                                                                                  const std::scoped_lock lock{mutex};
+                                                                                  told.push_back(report);
+                                                                                                                     },
+                                                                          .sessionHeaders = {"X-Bench-Client", "X-Absent"}
+                                      });
+                                      running.start();
+                                      const auto url    = service->url();
+                                      const auto port   = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
+                                      const auto token  = service->clientEnvironment().at("WEBFRONT_MCP_TOKEN");
+                                      const auto opened = [&] {
+                                          const std::scoped_lock lock{mutex};
+                                          return told.size();
+                                      };
+                                      then("an initialize is reported with its declarations, and what is refused is not", [&] {
+                                          check(roundTrip(port, post(port, "wrong", initialize)).status == 401);
+                                          check(roundTrip(port, post(port, token, R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})")).status
+                                                == 200);
+                                          const auto first = roundTrip(port, post(port, token, initialize, "x-bench-client: terminal\r\n"));
+                                          check(first.status == 200);
+                                          require(eventually([&] {
+                                              return opened() == 1;
+                                          }));
+                                          const std::scoped_lock lock{mutex};
+                                          checkEqual(told.front().client, "test");
+                                          checkEqual(told.front().version, "1");
+                                          checkEqual(told.front().session, 1U);
+                                          checkEqual(told.front().headers.size(), 1U);
+                                          checkEqual(told.front().headers.at("X-Bench-Client"), "terminal");
+                                      });
+                                  }};
+
+const Scenario mcpApplicationToken{"The application may give the token its clients present", [] {
+                                       using namespace mcpcalltests;
+                                       Running running;
+                                       auto&   app = running.app;
+                                       app.mcpTool("noop", [] { }, mcp::expose{.model = true, .readOnly = true, .description = "Nothing"});
+                                       then("a token too short, with a space or empty is refused, without being quoted", [&] {
+                                           for (const auto& bad : {std::string(31, 'a'), std::string(31, 'a') + " b", std::string{}}) {
+                                               bool refused = false;
+                                               try {
+                                                   const auto service = mcp::serve(app, {.name = "bench", .token = bad});
+                                               } catch (const std::invalid_argument& error) {
+                                                   refused = bad.empty() || !contains(error.what(), bad);
+                                               }
+                                               check(refused);
+                                           }
+                                       });
+                                       const std::string token   = "chosen-by-the-person-0123456789abcdef";
+                                       const auto        service = mcp::serve(app, {.name = "bench", .token = token});
+                                       running.start();
+                                       const auto url  = service->url();
+                                       const auto port = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
+                                       then("the given token admits, in the environment of the clients too, and no other does", [&] {
+                                           checkEqual(service->clientEnvironment().at("WEBFRONT_MCP_TOKEN"), token);
+                                           check(!openSession(port, token).empty());
+                                           check(roundTrip(port, post(port, token + "x", initialize)).status == 401);
+                                       });
+                                   }};

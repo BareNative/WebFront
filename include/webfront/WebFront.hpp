@@ -1401,6 +1401,22 @@ public:
         }(std::type_identity<typename Traits::DecayedArgs>{});
     }
 
+    /**
+     * @brief Registers a tool of the application's MCP whose schemas the application writes, for values the value contract
+     * does not describe. The function takes the arguments as JSON text (std::string or std::string_view), after an
+     * optional `const webfront::mcp::Call&`, and returns a webfront::mcp::JsonResult or a ResultTask of it. It checks its
+     * arguments itself. The tool is of the model alone.
+     * @throws std::invalid_argument for a reserved or duplicate name, an incomplete declaration, `.app` or a schema that
+     * is not an object
+     * @throws std::logic_error once the MCP catalogue is served
+     */
+    template <typename Function>
+    void mcpTool(std::string name, Function&& function, mcp::expose exposed, mcp::JsonSchema schema) {
+        mcpTools.check(name, exposed);
+        auto shared = std::make_shared<std::decay_t<Function>>(std::forward<Function>(function));
+        mcpTools.add(mcp::detail::makeJsonTool(std::move(name), std::move(exposed), std::move(schema), std::move(shared)));
+    }
+
     /// The tools of this application, which webfront::mcp::serve serves. For that function.
     [[nodiscard]] mcp::detail::Catalog& mcpCatalog() noexcept {
         return mcpTools;
