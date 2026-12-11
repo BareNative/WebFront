@@ -69,9 +69,6 @@ struct Options {
     std::string name;                    ///< The application's name, as the client sees it.
     std::string version      = "1.0.0";  ///< Its version.
     std::string instructions = {};       ///< What the model should know to use its tools.
-    /// The token the clients present, when the application chooses it: 32 to 1024 visible ASCII characters without spaces,
-    /// as hard to guess as the 256 random bits drawn without it. It stays valid across restarts.
-    std::optional<std::string> token = {};
     /// 0 lets the system choose; a chosen port is never replaced (transport::BindError).
     unsigned short port = 0;
     /// The private directory of this service, which must not exist yet; a new one in the temporary directory by default.
@@ -97,6 +94,9 @@ struct Options {
     /// Headers of the `initialize` request given to onSession, such as one the application wrote in the configuration of
     /// a client it starts. Credentials and the session identifier are refused by serve.
     std::vector<std::string> sessionHeaders = {};
+    /// The token the clients present, when the application chooses it: 32 to 1024 visible ASCII characters without spaces,
+    /// as hard to guess as the 256 random bits drawn without it. It stays valid across restarts.
+    std::optional<std::string> token = {};
 };
 
 namespace detail {
