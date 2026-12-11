@@ -314,8 +314,10 @@ public:
 
     /// The result of `tool` is bounded by Options::resultLimit if it has its own schema; typed results bound themselves.
     void bound(const Tool& tool) {
-        if (tool.ownSchema)
-            limit = host->options.resultLimit;
+        if (!tool.ownSchema)
+            return;
+        limit     = host->options.resultLimit;
+        described = !tool.outputSchema.empty();
     }
 
     /// The `CallToolResult` of what `produce` gives or throws.
@@ -326,9 +328,11 @@ public:
             return errorResult(code, message);
         };
         try {
-            const values::Result value = produce();
+            values::Result value = produce();
             if (limit && (value.structured.size() > *limit || value.text.size() > *limit))
                 return failed(bridge_code::generic, "The tool ran, but its result cannot be sent: it exceeds " + std::to_string(*limit) + " bytes");
+            if (limit)
+                detail::checkJsonResult(value, described);  // parsed only once its size is bounded
             report.succeeded = true;
             return "{\"content\":[{\"type\":\"text\",\"text\":" + json::quote(value.text) + "}]"
                    + (value.structured.empty() ? "" : ",\"structuredContent\":" + value.structured) + ",\"isError\":false}";
@@ -347,7 +351,8 @@ private:
     std::shared_ptr<Host>                 host;
     std::shared_ptr<PendingCall>          call;
     CallReport                            report;
-    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point start     = std::chrono::steady_clock::now();
+    bool                                  described = false;
     std::optional<std::size_t>            limit;  ///< None for a typed tool, whose result bounds itself.
 };
 

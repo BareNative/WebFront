@@ -130,9 +130,10 @@ inline void checkArguments(std::string_view arguments) {
     }
 }
 
-/// The result of such a tool, checked: what cannot be sent is a std::runtime_error, since the function ran.
-inline values::Result jsonResult(JsonResult produced, bool described) {
-    constexpr auto unbounded = std::numeric_limits<std::size_t>::max();  // Options::resultLimit bounds it
+/// Checks the result of such a tool, once its size is bounded (Options::resultLimit), and gives it its text: what cannot
+/// be sent is a std::runtime_error, since the function ran. `described` says the tool announces an output schema.
+inline void checkJsonResult(values::Result& produced, bool described) {
+    constexpr auto unbounded = std::numeric_limits<std::size_t>::max();  // the caller bounded it
     const auto     refuse    = [](const char* why) {
         throw std::runtime_error(std::string("The tool ran, but its result cannot be sent: ") + why);
     };
@@ -154,12 +155,11 @@ inline values::Result jsonResult(JsonResult produced, bool described) {
             refuse("the text is not UTF-8");
         }
     }
-    return {.structured = std::move(produced.structured), .text = std::move(produced.text)};
 }
 
 /// The task of one call of a tool with its own schema; `arguments` lives as long as the function's task.
 template <bool Contextual, typename Function>
-Task runDeferredJson(std::shared_ptr<Function> function, bool described, std::string arguments, Call context, DeferredTool::Done done) {
+Task runDeferredJson(std::shared_ptr<Function> function, std::string arguments, Call context, DeferredTool::Done done) {
     std::exception_ptr failure;
     try {
         checkArguments(arguments);
@@ -169,7 +169,8 @@ Task runDeferredJson(std::shared_ptr<Function> function, bool described, std::st
             else
                 return std::invoke(*function, std::as_const(arguments));
         }();
-        auto result = jsonResult(co_await std::move(sender), described);
+        auto           produced = co_await std::move(sender);
+        values::Result result{.structured = std::move(produced.structured), .text = std::move(produced.text)};
         done(&result, nullptr);
     } catch (...) {
         failure = std::current_exception();
@@ -196,27 +197,29 @@ Tool makeJsonTool(std::string name, expose exposed, JsonSchema schema, std::shar
         checkSchema(name, "output schema", schema.output);
 
     Tool tool;
-    tool.name            = std::move(name);
-    tool.exposed         = std::move(exposed);
-    tool.inputSchema     = std::move(schema.input);
-    tool.outputSchema    = std::move(schema.output);
-    tool.ownSchema       = true;
-    const bool described = !tool.outputSchema.empty();
+    tool.name         = std::move(name);
+    tool.exposed      = std::move(exposed);
+    tool.inputSchema  = std::move(schema.input);
+    tool.outputSchema = std::move(schema.output);
+    tool.ownSchema    = true;
     if constexpr (ResultTaskOf<R>::value) {
         static_assert(std::same_as<typename ResultTaskOf<R>::Type, JsonResult>, "An MCP tool with its own schema returns a JsonResult");
         tool.deferred = std::make_shared<const DeferredTool>(
-            DeferredTool{[function = std::move(function), described](std::string arguments, Call context, DeferredTool::Done done) {
-                return runDeferredJson<contextual>(function, described, std::move(arguments), std::move(context), std::move(done));
+            DeferredTool{[function = std::move(function)](std::string arguments, Call context, DeferredTool::Done done) {
+                return runDeferredJson<contextual>(function, std::move(arguments), std::move(context), std::move(done));
             }});
     } else {
         static_assert(std::same_as<R, JsonResult>, "An MCP tool with its own schema returns a JsonResult");
-        tool.invoke = [function = std::move(function), described](std::string_view arguments, [[maybe_unused]] const Call& context) {
+        tool.invoke = [function = std::move(function)](std::string_view arguments, [[maybe_unused]] const Call& context) {
             checkArguments(arguments);
             const std::string owned{arguments};
-            if constexpr (contextual)
-                return jsonResult(std::invoke(*function, context, owned), described);
-            else
-                return jsonResult(std::invoke(*function, owned), described);
+            auto              produced = [&] {
+                if constexpr (contextual)
+                    return std::invoke(*function, context, owned);
+                else
+                    return std::invoke(*function, owned);
+            }();
+            return values::Result{.structured = std::move(produced.structured), .text = std::move(produced.text)};
         };
     }
     return tool;

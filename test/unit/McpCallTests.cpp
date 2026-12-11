@@ -611,7 +611,7 @@ const Scenario mcpOwnSchemaNoResult{"A result limit of zero lets no result of su
                                         running.app.mcpTool(
                                             "empty",
                                             [](std::string_view) {
-                                                return mcp::JsonResult{};
+                                                return mcp::JsonResult{.structured = {}, .text = "x"};
                                             },
                                             mcp::expose{.model = true, .description = "Nothing"},
                                             mcp::JsonSchema{.input = R"({"type":"object"})"});
