@@ -626,7 +626,9 @@ const Scenario mcpOwnSchemaTwiceNamed{"A structured content that names a member 
                                           running.app.mcpTool(
                                               "twice",
                                               [](std::string_view) {
-                                                  return mcp::JsonResult{.structured = R"({"items":[{"id":1,"id":2}]})", .text = {}};
+                                                  return mcp::JsonResult{.structured = "\n \t"
+                                                                                       R"({"items":[{"id":1,"id":2}]})",
+                                                                         .text       = {}};
                                               },
                                               mcp::expose{.model = true, .description = "Twice"},
                                               mcp::JsonSchema{.input = R"({"type":"object"})"});

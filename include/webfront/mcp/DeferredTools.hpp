@@ -12,6 +12,7 @@
 #include "../Task.hpp"
 #include "Tools.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -105,6 +106,8 @@ inline void checkSchema(std::string_view tool, std::string_view which, std::stri
 /// Refuses an object, at any depth of `value`, that names a member twice: two readers could take different ones. The
 /// depth of a message is bounded before this runs.
 inline void checkUniqueMembers(std::string_view value) {
+    // A whole result may be preceded by the white space of JSON: its first character says what it is.
+    value.remove_prefix(std::min(value.find_first_not_of(" \t\r\n"), value.size()));
     if (value.starts_with('{')) {
         const transport::Object object{value, std::numeric_limits<std::size_t>::max()};  // bounded before
         for (const auto& [name, member] : object.members())
