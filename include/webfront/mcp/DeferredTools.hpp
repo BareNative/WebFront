@@ -102,10 +102,26 @@ inline void checkSchema(std::string_view tool, std::string_view which, std::stri
         throw std::invalid_argument("The " + std::string(which) + " of the MCP tool '" + std::string(tool) + R"(' is a JSON object of "type":"object")");
 }
 
+/// Refuses an object, at any depth of `value`, that names a member twice: two readers could take different ones. The
+/// depth of a message is bounded before this runs.
+inline void checkUniqueMembers(std::string_view value) {
+    if (value.starts_with('{')) {
+        const transport::Object object{value};
+        for (const auto& [name, member] : object.members())
+            checkUniqueMembers(member);
+    } else if (value.starts_with('[')) {
+        json::Reader reader{value};
+        reader.array([&] {
+            checkUniqueMembers(reader.rawValue());
+        });
+    }
+}
+
 /// The arguments of a tool with its own schema: an object whose members are named once. The message names no value.
 inline void checkArguments(std::string_view arguments) {
     try {
-        [[maybe_unused]] const transport::Object object{arguments};
+        [[maybe_unused]] const transport::Object object{arguments};  // an object, whatever else it is
+        checkUniqueMembers(arguments);
     } catch (const std::exception&) {
         throw values::ValueError("The arguments are a JSON object whose members are named once");
     }

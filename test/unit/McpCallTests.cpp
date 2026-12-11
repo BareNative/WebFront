@@ -598,6 +598,9 @@ const Scenario mcpOwnSchemaTools{
             check(contains(client.call("huge"), "exceeds 128 bytes"));
             check(contains(client.call("echo", "[]"), "webfront.malformed"));
             check(contains(client.call("later", R"({"a":1,"a":2})"), "webfront.malformed"));
+            check(contains(client.call("echo", R"({"operation":{"target":"a","target":"b"}})"), "webfront.malformed"));
+            check(contains(client.call("echo", R"({"operations":[1,[{"op":"a","op":"b"}]]})"), "webfront.malformed"));
+            check(contains(client.call("echo", R"({"operations":[ {"op":"a"}, {"op":"b"} ]})"), R"("isError":false)"));
         });
     }};
 
