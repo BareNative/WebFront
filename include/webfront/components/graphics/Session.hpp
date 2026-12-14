@@ -209,9 +209,22 @@ public:
             detach();
     }
 
+    /// Keeps the state until a detach asked from another thread is carried out: if its posting fails after the last handle
+    /// is gone, the next notification of the container still finds the session.
+    void keepUntilDetached(std::shared_ptr<SessionState> self) noexcept {
+        std::lock_guard lock(keeping);
+        if (!detached)
+            keeper = std::move(self);
+    }
+
     void detach() noexcept {
-        if (detached.exchange(true))
-            return;
+        std::shared_ptr<SessionState> last;  // destroyed when this returns, after everything else
+        {
+            std::lock_guard lock(keeping);
+            last = std::move(keeper);
+            if (detached.exchange(true))
+                return;
+        }
         surface->detach();
         unmount();
     }
@@ -237,9 +250,11 @@ public:
     CreationTicket                  creations{0};  // the latest creation requested or announced
     unsigned                        leaving{0};    // unmounts running, during which host code may call back
     // Read from any thread.
-    std::atomic<bool>   detached{false};
-    std::atomic<bool>   detachAsked{false};
-    std::atomic<ViewId> viewId{0};
+    std::atomic<bool>             detached{false};
+    std::atomic<bool>             detachAsked{false};
+    std::mutex                    keeping;
+    std::shared_ptr<SessionState> keeper;
+    std::atomic<ViewId>           viewId{0};
 };
 
 inline std::expected<std::shared_ptr<SessionState>, SessionError> MountEvents::current(bool& stale) const {
@@ -390,6 +405,7 @@ class Session {
             return;
         }
         // Remembered first: if the request cannot be posted, the next operation on the interface thread carries it out.
+        held->keepUntilDetached(held);
         held->detachAsked = true;
         detail::postToInterface(held->executor, held->loopSession, [held] {
             held->detach();
@@ -435,8 +451,10 @@ public:
             return std::unexpected(AttachFailure{AttachError::detached, "the session is detached", {}});
         if (!state->onInterfaceThread())
             return std::unexpected(AttachFailure{AttachError::wrongThread, "remount() belongs to the interface thread", {}});
-        state->honourPendingDetach();
-        if (!state || state->detached)
+        // Host code runs from here on and may destroy this handle: only the local owner is used.
+        const auto kept = state;
+        kept->honourPendingDetach();
+        if (kept->detached)
             return std::unexpected(AttachFailure{AttachError::detached, "the session is detached", {}});
         if (!container)
             return std::unexpected(AttachFailure{AttachError::invalidContainer, "no container was given", {}});
@@ -445,8 +463,6 @@ public:
             return std::unexpected(AttachFailure{AttachError::noInterfaceLoop, "the loop the session was attached in has ended", {}});
         if (state->remounting || state->leaving != 0)
             return std::unexpected(AttachFailure{AttachError::reentrant, "the session is already leaving or changing its container", {}});
-        // Host code runs below and may destroy this handle: the state lives until the operation returns.
-        const auto kept  = state;
         kept->remounting = true;
         const std::unique_ptr<bool, void (*)(bool*)> done{&kept->remounting, [](bool* running) {
                                                               *running = false;

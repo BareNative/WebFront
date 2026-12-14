@@ -490,6 +490,28 @@ const Scenario failedPosting{"A detach that could not be posted is carried out b
                                  });
                              }};
 
+const Scenario destroyedWithFailedPosting{"A session destroyed elsewhere is still released when the posting failed", {"graphics"}, [] {
+                                              TestLoop   loop;
+                                              const auto container = TestContainer::make();
+                                              auto       attached  = Session::attach(loop.executor(), container, viewportOptions());
+                                              require(attached.has_value());
+                                              std::optional<Session> session{std::move(*attached)};
+
+                                              given("the last handle destroyed on another thread while the wake fails", [&] {
+                                                  loop.failNextWake();
+                                                  elsewhere([&] {
+                                                      session.reset();
+                                                      return true;
+                                                  });
+                                                  then("the next notification of the container releases everything", [&] {
+                                                      const auto receiver = container->events();
+                                                      require(receiver != nullptr);
+                                                      static_cast<void>(receiver->containerLost());
+                                                      require(nothingHeld(*container));
+                                                  });
+                                              });
+                                          }};
+
 namespace {
 void noLaunch(const std::string&) { }
 }  // namespace
