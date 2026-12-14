@@ -456,6 +456,19 @@ add_test(NAME AddSubdirectoryConsumer
             -DENABLE_CACHE=OFF "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
             -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
 set_tests_properties(AddSubdirectoryConsumer PROPERTIES TIMEOUT 600 LABELS portability)
+# The graphics contract (ADR-031) used out of the tree with a host of the application's own, without any graphics SDK,
+# beside a unit with Bridge.hpp alone and an application without graphics (#912).
+add_test(NAME GraphicsConsumer
+    COMMAND ${CMAKE_CTEST_COMMAND}
+        --build-and-test ${PROJECT_SOURCE_DIR}/test/cmake/graphics-consumer ${CMAKE_CURRENT_BINARY_DIR}/graphics-consumer-build
+        --build-generator ${CMAKE_GENERATOR}
+        --build-config $<CONFIG>
+        --build-options -DWEBFRONT_SOURCE_DIR=${PROJECT_SOURCE_DIR} -DCPM_MODULE=${CPM_DOWNLOAD_LOCATION} ${_consumer_dependency_args}
+            -DWEBFRONT_AUTODETECT_NATIVE=OFF
+            -DENABLE_CACHE=OFF "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
+            -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+        --test-command graphics_consumer)
+set_tests_properties(GraphicsConsumer PROPERTIES TIMEOUT 600 LABELS portability)
 # find_package(WebFront) from an installed copy of this build: a consumer builds Hello World with no network (#762).
 add_test(NAME InstalledPackageConsumer
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DBUILD=${CMAKE_BINARY_DIR} -DCONFIG=$<CONFIG>
