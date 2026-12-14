@@ -491,6 +491,56 @@ const Scenario offerChangesTheSession{"A surface is discarded when asking the of
                                           });
                                       }};
 
+const Scenario releaseDuringFailure{"A surface announced by the release of a refused one keeps its place", {"graphics"}, [] {
+                                        Scene      scene;
+                                        const auto receiver = scene.container->events();
+                                        require(receiver != nullptr);
+                                        const Offer usual = scene.container->offered;
+                                        Generation  later = 0;
+                                        auto        old   = scene.container->makeSurface();
+                                        old.release       = [&, release = std::move(old.release)] {
+                                            release();
+                                            scene.container->offered = usual;
+                                            if (const auto announced = scene.container->present())
+                                                later = *announced;
+                                        };
+                                        require(receiver->surfaceAvailable(std::move(old)).has_value());
+
+                                        given("a recreation the container can no longer serve", [&] {
+                                            scene.container->offered = Offer::combining({Composition::overlay},
+                                                                                        {Presentation::nativeTarget},
+                                                                                        {InputRouting::page});
+                                            require(!scene.container->present().has_value());
+                                            then("the obsolete failure does not replace the newer state", [&] {
+                                                require(later != 0);
+                                                require(scene.surface().snapshot().generation == later);
+                                                require(scene.surface().snapshot().diagnostic.empty());
+                                            });
+                                        });
+                                    }};
+
+const Scenario releaseDuringWait{"A wait is not idle when a release made a surface available again", {"graphics"}, [] {
+                                     Scene      scene;
+                                     const auto receiver = scene.container->events();
+                                     require(receiver != nullptr);
+                                     auto surface    = scene.container->makeSurface();
+                                     surface.release = [&, release = std::move(surface.release)] {
+                                         release();
+                                         require(scene.container->present().has_value());
+                                     };
+                                     const auto generation = receiver->surfaceAvailable(std::move(surface));
+                                     require(generation.has_value());
+                                     Submission work{scene.surface()};
+                                     require(scene.container->loseSurface(*generation));
+                                     work.complete();  // the release is now posted; the wait runs it
+
+                                     given("a wait that runs that release", [&] {
+                                         then("it says the session presents again", [&] {
+                                             require(*scene.session->awaitIdle(1s) == IdleStatus::presenting);
+                                         });
+                                     });
+                                 }};
+
 const Scenario viewReplacement{"Leaving a container revokes its surface and the new one presents without the page", {"graphics"}, [] {
                                    Scene      scene;
                                    const auto first = scene.container->present();

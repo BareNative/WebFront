@@ -203,6 +203,12 @@ public:
         --leaving;
     }
 
+    /// Carries out a detach asked from another thread whose posting failed or has not run yet. Interface thread.
+    void honourPendingDetach() noexcept {
+        if (detachAsked && !detached)
+            detach();
+    }
+
     void detach() noexcept {
         if (detached.exchange(true))
             return;
@@ -232,6 +238,7 @@ public:
     unsigned                        leaving{0};    // unmounts running, during which host code may call back
     // Read from any thread.
     std::atomic<bool>   detached{false};
+    std::atomic<bool>   detachAsked{false};
     std::atomic<ViewId> viewId{0};
 };
 
@@ -241,6 +248,7 @@ inline std::expected<std::shared_ptr<SessionState>, SessionError> MountEvents::c
         return std::unexpected(SessionError::detached);
     if (!session->onInterfaceThread())
         return std::unexpected(SessionError::wrongThread);
+    session->honourPendingDetach();
     stale = session->detached || session->mounts != mount;
     return session;
 }
@@ -306,8 +314,8 @@ inline std::expected<Generation, SessionError> MountEvents::surfaceAvailable(Nat
     if (owner.creations != claimed)
         return refuse(SessionError::superseded);
     if (!provided) {
-        owner.surface->drop("the configuration is no longer offered");
-        owner.surface->fail("the container no longer offers " + (owner.selection ? toString(owner.selection->configuration) : std::string{}));
+        // One transition: the old surface's release must find the failure already published, not overwrite a later state.
+        owner.surface->reject("the container no longer offers " + (owner.selection ? toString(owner.selection->configuration) : std::string{}));
         return refuse(SessionError::capabilitiesChanged);
     }
     return owner.surface->publish(std::move(offered));
@@ -364,32 +372,43 @@ class Session {
 
     explicit Session(std::shared_ptr<detail::SessionState> value) : state(std::move(value)) { }
 
-    void release() noexcept {
-        if (!state)
+    /// Releases a session taken out of its handle: host destructors run here and may destroy the handle, so nothing of it
+    /// is read afterwards.
+    static void release(std::shared_ptr<detail::SessionState> held) noexcept {
+        if (!held)
             return;
         try {
-            requestDetach();
+            Session{}.requestDetachOf(held);
         } catch (...) {
             // Allocation failed posting the request: the session is released with its state.
         }
-        state.reset();
+    }
+
+    static void requestDetachOf(const std::shared_ptr<detail::SessionState>& held) {
+        if (held->onInterfaceThread()) {
+            held->detach();
+            return;
+        }
+        // Remembered first: if the request cannot be posted, the next operation on the interface thread carries it out.
+        held->detachAsked = true;
+        detail::postToInterface(held->executor, held->loopSession, [held] {
+            held->detach();
+        });
     }
 
 public:
     Session()                   = default;
     Session(Session&&) noexcept = default;
     Session& operator=(Session&& other) noexcept {
-        if (this != &other) {
-            release();
-            state = std::move(other.state);
-        }
+        if (this != &other)
+            release(std::exchange(state, std::move(other.state)));
         return *this;
     }
     Session(const Session&)            = delete;
     Session& operator=(const Session&) = delete;
     /// Detaches: at once on the interface thread, else posted to it.
     ~Session() {
-        release();
+        release(std::move(state));
     }
 
     /// Mounts a view in `container`, on the interface thread of `loop`, and returns before the loop turns again.
@@ -416,6 +435,9 @@ public:
             return std::unexpected(AttachFailure{AttachError::detached, "the session is detached", {}});
         if (!state->onInterfaceThread())
             return std::unexpected(AttachFailure{AttachError::wrongThread, "remount() belongs to the interface thread", {}});
+        state->honourPendingDetach();
+        if (!state || state->detached)
+            return std::unexpected(AttachFailure{AttachError::detached, "the session is detached", {}});
         if (!container)
             return std::unexpected(AttachFailure{AttachError::invalidContainer, "no container was given", {}});
         // A later loop, even on this thread, is not the one that posted work is bound to: the session stays with its own.
@@ -451,16 +473,8 @@ public:
 
     /// Detaches from any thread: at once on the interface thread, else when the loop runs the request.
     void requestDetach() {
-        if (!state)
-            return;
-        if (state->onInterfaceThread()) {
-            const auto kept = state;  // releasing the view runs host code, which may destroy this handle
-            kept->detach();
-            return;
-        }
-        detail::postToInterface(state->executor, state->loopSession, [session = state] {
-            session->detach();
-        });
+        if (const auto kept = state)  // releasing the view runs host code, which may destroy this handle
+            requestDetachOf(kept);
     }
 
     /// True until detached. Any thread.
@@ -483,6 +497,9 @@ public:
             return std::unexpected(SessionError::detached);
         if (!state->onInterfaceThread())
             return std::unexpected(SessionError::wrongThread);
+        state->honourPendingDetach();
+        if (!state)
+            return std::unexpected(SessionError::detached);
         const auto kept = state->surface;  // a release run here is host code, which may destroy this handle
         return kept->awaitIdle(timeout);
     }

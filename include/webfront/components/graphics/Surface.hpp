@@ -154,6 +154,23 @@ public:
         notify();
     }
 
+    /// Revokes the current surface, if any, and publishes why its replacement was refused.
+    void reject(std::string why) {
+        {
+            std::lock_guard lock(mutex);
+            if (detached)
+                return;
+            if (current) {
+                revokeLocked(current);
+                current.reset();
+            }
+            diagnostic = std::move(why);
+            changedLocked();
+        }
+        reap();
+        notify();
+    }
+
     /// Takes a release the session will never lend: it runs on the interface thread, at once if called there.
     void discard(std::function<void()> release) {
         {
@@ -236,21 +253,39 @@ public:
     }
 
     [[nodiscard]] IdleStatus awaitIdle(std::chrono::milliseconds timeout) {
-        std::unique_lock lock(mutex);
-        if (current && !suspended && !detached)
-            return IdleStatus::presenting;
-        const auto here = std::this_thread::get_id();
-        const auto held = [&](const std::shared_ptr<Slot>& slot) {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        const auto here     = std::this_thread::get_id();
+        const auto held     = [&](const std::shared_ptr<Slot>& slot) {
             return slot && std::ranges::find(slot->holders, here) != slot->holders.end();
         };
-        if (held(current) || std::ranges::any_of(draining, held))
-            return IdleStatus::wouldDeadlock;
-        const bool idle = changed.wait_for(lock, timeout, [&] {
+        const auto quiet = [&] {
             return draining.empty() && (!current || current->borrows == 0);
-        });
-        lock.unlock();
+        };
+        // A release is host code, which may announce or resume a surface: what is found is judged again after each.
+        for (;;) {
+            {
+                std::unique_lock lock(mutex);
+                if (current && !suspended && !detached)
+                    return IdleStatus::presenting;
+                if (held(current) || std::ranges::any_of(draining, held))
+                    return IdleStatus::wouldDeadlock;
+                if (quiet() && releasable.empty())
+                    return IdleStatus::idle;
+                if (!quiet() && !changed.wait_until(lock, deadline, [&] {
+                        return quiet() || (current && !suspended && !detached);
+                    }))
+                    break;
+            }
+            reap();
+            if (std::chrono::steady_clock::now() >= deadline) {
+                std::lock_guard lock(mutex);
+                if (current && !suspended && !detached)
+                    return IdleStatus::presenting;
+                return quiet() && releasable.empty() ? IdleStatus::idle : IdleStatus::timedOut;
+            }
+        }
         reap();
-        return idle ? IdleStatus::idle : IdleStatus::timedOut;
+        return IdleStatus::timedOut;
     }
 
     // ---- any thread ----
