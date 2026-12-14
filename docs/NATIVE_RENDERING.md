@@ -91,20 +91,21 @@ The application holds the `Session` outside the Activity (or the scene's view co
 1. `onCreate`: `Session::attach` with the adapter's container. `surfaceCreated`: take `ANativeWindow_acquire`, then
    `surfaceAvailable`. A UIKit scene announces its `CAMetalLayer` the same way.
 2. `onPause` / `sceneDidEnterBackground`: `suspend()`; new borrows are refused.
-3. `surfaceDestroyed`: suspend, then `surfaceLost`, then **wait until idle before returning**. Suspending first matters
-   when the notification is for an earlier generation and a newer surface is current: `awaitIdle` would otherwise answer
-   `presenting` at once while the old borrow is still in use. It is already done after `onPause`; if the application was
-   not paused, call `resume()` afterwards.
+3. `surfaceDestroyed`: suspend, then `surfaceLost`, then **wait until idle before returning**. `events` is what the
+   callback's container received, `current` what the adapter's current container received; they differ for a late callback
+   of a container that a remount left. Such a container's notifications are ignored, its surface already revoked, but the
+   engine may still hold a borrow of it: without suspending the current one, `awaitIdle` would answer `presenting` at
+   once. It is already suspended after `onPause`; if the application was not paused, call `current->resume()` afterwards.
 
 ```cpp
-static_cast<void>(events->suspend());                       // nothing is lent while this callback waits
-static_cast<void>(events->surfaceLost(generation, "surfaceDestroyed"));
+static_cast<void>(current->suspend());                      // the adapter's current container: nothing is lent meanwhile
+static_cast<void>(events->surfaceLost(generation, "surfaceDestroyed"));  // ignored if that container was left
 for (;;) {
     const auto status = session.awaitIdle(std::chrono::milliseconds(100));
     if (status == IdleStatus::idle)
         break;                                               // the only answer that allows returning
-    if (!status)
-        std::abort();                                        // wrong thread or empty handle: nothing was waited for
+    if (status != IdleStatus::timedOut)
+        std::abort();                                        // nothing was waited for: returning would be unsafe
     log("the engine still holds a borrow of the surface");
 }
 ```
