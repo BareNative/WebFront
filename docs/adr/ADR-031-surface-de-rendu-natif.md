@@ -130,9 +130,10 @@ toolkit), qu'il rend dans `release` : un moteur qui enfreindrait ces règles re�
 à un objet détruit. Cette référence ne dispense pas d'attendre.
 
 `awaitIdle` ne compte que les emprunts de surface. L'inactivité du GPU qu'UIKit demande en arrière-plan couvre aussi les
-autres travaux du moteur : à la suspension, le moteur (réveillé par l'état publié) cesse de soumettre, et l'adaptateur
-appelle, après `awaitIdle`, l'attente d'inactivité que l'application lui fournit pour ses propres files. WebFront ne
-peut pas la connaître.
+autres travaux du moteur, que WebFront ne connaît pas. L'application fournit à l'adaptateur une opération de
+**quiescence** qui ne rend la main qu'une fois le moteur arrêté : il a accusé réception de la suspension, n'entamera
+aucune soumission avant la reprise, et ses files sont vides. Attendre les files sans cet accusé laisserait une
+soumission partir juste après. L'adaptateur l'appelle, après `awaitIdle`, avant de rendre la main au système.
 
 Pour ne pas créer d'attente circulaire, un thread qui détient un emprunt **n'attend jamais le thread d'interface**
 (`invokeOnUIThread` en particulier). Le délai borne l'erreur si cette règle est enfreinte.
@@ -151,7 +152,7 @@ non ; les générations révoquées qui ont encore des emprunts se vident indép
 | attachée | suspension | suspendue | emprunts refusés |
 | suspendue | reprise | non suspendue | emprunts acceptés si présentable |
 | attachée | conteneur perdu (recréation attendue) | attachée, sans vue ni surface | vue détruite, preuve révoquée, `g` révoquée |
-| attachée | remontage dans un conteneur | nouvelle vue, sans surface | ancienne vue et abonnement détruits avant les nouveaux |
+| attachée | remontage dans un conteneur | nouvelle vue, sans surface | `g` révoquée ; ancienne vue et abonnement détruits avant les nouveaux |
 | attachée | conteneur fermé, `detach`, destruction | détachée | tout est révoqué puis libéré |
 | détachée | `detach`, événement | détachée | sans effet |
 
