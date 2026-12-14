@@ -13,6 +13,7 @@
 #include <webfront/components/graphics/TestHost.hpp>
 #include <webfront/testing/Bdd.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <optional>
 #include <string>
@@ -101,6 +102,12 @@ struct Host {
     }
 };
 
+/// What a connection holds once the view of `host` presented its proof.
+webfront::ViewGrant connectionOf(const webfront::ViewProofs& proofs, const Host& host) {
+    const auto match = proofs.match(host.container->requests.back().launch.secret);
+    return {match.view, match.proof, std::make_shared<std::atomic<bool>>(true)};
+}
+
 struct Application {
     TestLoop                 loop;
     std::vector<std::string> trace;
@@ -148,6 +155,7 @@ const Scenario androidSameView{"An Activity loses its surface while rendering, r
                                    auto        session = application.attach(activity, proofs);
                                    Engine      engine{session.surface(), {}};
                                    const auto  view = session.view();
+                                   const auto  page = connectionOf(*proofs, activity);
 
                                    activity.surfaceCreated(screen(360, 800, 3));
                                    require(application.published() == Trace{"available 1080x2400"});
@@ -172,7 +180,7 @@ const Scenario androidSameView{"An Activity loses its surface while rendering, r
                                            engine.end();
                                            require(engine.presented == 1);
                                            require(session.view() == view);
-                                           require(session.access(view).has_value());
+                                           require(session.access(page).has_value());
                                            require(activity.container->resources().watched == 1);
                                        });
                                    });
@@ -201,6 +209,7 @@ const Scenario androidRecreated{"An Activity recreated replaces the view and kee
                                     auto        session = application.attach(before, proofs);
                                     Engine      engine{session.surface(), {}};
                                     const auto  oldView = session.view();
+                                    const auto  oldPage = connectionOf(*proofs, before);
                                     before.surfaceCreated(screen(360, 800, 3));
                                     require(engine.begin());
                                     application.published();
@@ -220,7 +229,7 @@ const Scenario androidRecreated{"An Activity recreated replaces the view and kee
                                             engine.end();
                                             require(engine.presented == 1);
                                             require(session.view() != oldView);
-                                            require(session.access(oldView).error() == ViewAccessError::replacedView);
+                                            require(session.access(oldPage).error() == ViewAccessError::replacedView);
                                             require(!proofs->active(oldView));
                                             require(proofs->active(session.view()));
                                             require(before.container->resources().views == 0);
@@ -287,7 +296,7 @@ const Scenario twoScenes{
             require(second.presented == 1);
 
             // sceneDidDisconnect, then what was still on its way from that scene.
-            const auto view = one.view();
+            const auto view = connectionOf(*proofs, *scene);
             require(scene->events->containerClosed().has_value());
             require(!one.attached());
             require(scene->events->resume().has_value());
