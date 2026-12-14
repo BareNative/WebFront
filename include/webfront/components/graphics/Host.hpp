@@ -151,7 +151,9 @@ public:
     /// The host could not create a surface: the reason is published. Ignored for a stale ticket.
     virtual SessionResult surfaceFailed(std::string why, CreationTicket ticket) = 0;
     /// The geometry, visibility or refresh rate of the surface of `generation` changed. Ignored for an earlier generation.
-    virtual SessionResult geometryChanged(Generation generation, const Geometry& geometry) = 0;
+    /// A host whose notifications may arrive out of order numbers what it captured, increasing for one surface: a number
+    /// not greater than the last accepted one is ignored. 0 means the notifications are delivered in order.
+    virtual SessionResult geometryChanged(Generation generation, const Geometry& geometry, std::uint64_t sequence) = 0;
     /// Borrows are refused until resume(); a borrow in use stays valid.
     virtual SessionResult suspend() = 0;
     virtual SessionResult resume()  = 0;
