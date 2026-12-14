@@ -122,8 +122,8 @@ struct Configuration {
         case Composition::uiTexture:
             if (value.presentation != Presentation::nativeTarget)
                 return "the engine composites the interface texture itself, so it presents a native target";
-            if (value.input != InputRouting::regions)
-                return "an interface rendered to a texture receives no input of its own: route it by regions";
+            if (value.input == InputRouting::toolkit)
+                return "a toolkit delivers nothing to an interface rendered to a texture: the host injects it, in the page or by regions";
             break;
     }
     return std::nullopt;

@@ -103,6 +103,12 @@ const Scenario capabilitiesNegotiation{
                 {       Composition::uiTexture, Presentation::nativeTarget,    InputRouting::page},
                 {       Composition::uiTexture, Presentation::nativeTarget, InputRouting::toolkit},
             };
+            then("a host that renders the page offscreen and injects the input may offer a texture with page input", [&] {
+                const Configuration offscreen{Composition::uiTexture, Presentation::nativeTarget, InputRouting::page};
+                const auto          selection = negotiate({.configurations = {offscreen}}, {.preferred = offscreen, .fallbacks = {}});
+                require(selection.has_value());
+                require(selection->configuration == offscreen);
+            });
             then("each one has a reason", [&] {
                 for (const auto& configuration : impossible)
                     check(incompatibility(configuration).has_value());
