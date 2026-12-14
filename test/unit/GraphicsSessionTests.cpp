@@ -367,6 +367,25 @@ const Scenario destroyedFromCallback{"A host callback may destroy the session in
                                          });
                                      }};
 
+const Scenario reentrantRemount{"A remount asked while a remount releases the old view is refused", {"graphics"}, [] {
+                                    TestLoop   loop;
+                                    const auto before  = TestContainer::make();
+                                    const auto after   = TestContainer::make();
+                                    auto       session = Session::attach(loop.executor(), before, viewportOptions());
+                                    require(session.has_value());
+                                    std::optional<AttachError> nested;
+                                    after->duringMount = [&] {
+                                        if (const auto again = session->remount(before); !again)
+                                            nested = again.error().error;
+                                    };
+                                    then("the outer remount succeeds and only its view remains", [&] {
+                                        require(session->remount(after).has_value());
+                                        require(nested == AttachError::reentrant);
+                                        require(nothingHeld(*before));
+                                        require(after->resources().views == 1);
+                                    });
+                                }};
+
 namespace {
 void noLaunch(const std::string&) { }
 }  // namespace
