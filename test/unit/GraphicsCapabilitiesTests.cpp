@@ -24,14 +24,12 @@ constexpr Configuration overlayByRegions{Composition::overlay, Presentation::nat
 constexpr Configuration viewport{Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit};
 
 Offer desktopOffer() {
-    return {
-        .compositions  = {Composition::adjacentViewport, Composition::overlay},
-        .presentations = {Presentation::nativeTarget, Presentation::cpuImageCopy},
-        .inputs        = {InputRouting::toolkit, InputRouting::page, InputRouting::regions}
-    };
+    return Offer::combining({Composition::adjacentViewport, Composition::overlay},
+                            {Presentation::nativeTarget, Presentation::cpuImageCopy},
+                            {InputRouting::toolkit, InputRouting::page, InputRouting::regions});
 }
 Offer viewportOnlyOffer() {
-    return {.compositions = {Composition::adjacentViewport}, .presentations = {Presentation::nativeTarget}, .inputs = {InputRouting::toolkit}};
+    return {.configurations = {viewport}};
 }
 
 struct SurfaceFrontend {
@@ -100,10 +98,10 @@ const Scenario capabilitiesNegotiation{
         given("combinations that make no sense", [&] {
             const std::vector<Configuration> impossible{
                 {Composition::adjacentViewport, Presentation::nativeTarget,    InputRouting::page},
-                {         Composition::overlay, Presentation::nativeTarget, InputRouting::toolkit},
                 {       Composition::uiTexture,  Presentation::imageImport, InputRouting::regions},
                 {       Composition::uiTexture, Presentation::cpuImageCopy, InputRouting::regions},
                 {       Composition::uiTexture, Presentation::nativeTarget,    InputRouting::page},
+                {       Composition::uiTexture, Presentation::nativeTarget, InputRouting::toolkit},
             };
             then("each one has a reason", [&] {
                 for (const auto& configuration : impossible)
@@ -142,10 +140,24 @@ const Scenario capabilitiesNegotiation{
                 require(!offerOf<PlainFrontend>().supportsGraphics());
             });
         });
-        given("an offer with no presentation", [&] {
-            const Offer offer{.compositions = {Composition::overlay}, .presentations = {}, .inputs = {InputRouting::page}};
+        given("a host whose viewport is native but whose overlay only imports images", [&] {
+            const Configuration importedOverlay{Composition::overlay, Presentation::imageImport, InputRouting::page};
+            const Offer         offer{
+                .configurations = {viewport, importedOverlay}
+            };
+            then("a combination it does not offer is refused, although each of its choices appears", [&] {
+                const auto selection = negotiate(offer,
+                                                 {
+                                                     .preferred = {Composition::overlay, Presentation::nativeTarget, InputRouting::page},
+                                                     .fallbacks = {}
+                });
+                require(!selection.has_value());
+                check(selection.error().message().find("does not offer this combination") != std::string::npos);
+            });
+        });
+        given("an offer with no configuration", [&] {
             then("it offers no graphics at all", [&] {
-                require(!offer.supportsGraphics());
+                require(!Offer{}.supportsGraphics());
             });
         });
     }};

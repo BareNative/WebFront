@@ -24,6 +24,7 @@
 #pragma once
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -113,13 +114,11 @@ struct Configuration {
 [[nodiscard]] constexpr std::optional<std::string_view> incompatibility(const Configuration& value) noexcept {
     switch (value.composition) {
         case Composition::adjacentViewport:
-            if (value.input != InputRouting::toolkit)
-                return "an adjacent viewport does not overlap the page, so the toolkit delivers its input";
+            if (value.input == InputRouting::page)
+                return "the page receives no input over a viewport beside it, so it cannot relay the scene's";
             break;
         case Composition::overlay:
-            if (value.input == InputRouting::toolkit)
-                return "a page drawn over the scene would take every input: route it in the page or by regions";
-            break;
+            break;  // a toolkit can hit-test a transparent page: the host's offer says whether it does
         case Composition::uiTexture:
             if (value.presentation != Presentation::nativeTarget)
                 return "the engine composites the interface texture itself, so it presents a native target";
@@ -130,35 +129,10 @@ struct Configuration {
     return std::nullopt;
 }
 
-/// @brief A set of values of one of the enumerations above.
-template <typename Enum>
-class Choices {
-    std::uint32_t bits{0};
-
-public:
-    constexpr Choices() = default;
-    constexpr Choices(std::initializer_list<Enum> values) noexcept {
-        for (const Enum value : values)
-            add(value);
-    }
-    constexpr Choices& add(Enum value) noexcept {
-        bits |= std::uint32_t{1} << static_cast<unsigned>(value);
-        return *this;
-    }
-    [[nodiscard]] constexpr bool contains(Enum value) const noexcept {
-        return (bits & (std::uint32_t{1} << static_cast<unsigned>(value))) != 0;
-    }
-    [[nodiscard]] constexpr bool empty() const noexcept {
-        return bits == 0;
-    }
-    friend constexpr bool operator==(const Choices&, const Choices&) = default;
-};
-
-/// @brief What a container can provide to one session. A default-constructed offer provides nothing.
+/// @brief What a container can provide to one session: complete configurations, not separate choices, because a host
+/// that can do each value of a list may not do every combination of them. A default-constructed offer provides nothing.
 struct Offer {
-    Choices<Composition>  compositions{};
-    Choices<Presentation> presentations{};
-    Choices<InputRouting> inputs{};
+    std::vector<Configuration> configurations{};
     /// Set when there is no graphics support at all, and why.
     std::string unavailable{};
 
@@ -167,8 +141,22 @@ struct Offer {
         offer.unavailable = std::move(why);
         return offer;
     }
+    /// Every possible combination of these choices, for a host whose values are independent.
+    [[nodiscard]] static Offer
+    combining(std::initializer_list<Composition> compositions, std::initializer_list<Presentation> presentations, std::initializer_list<InputRouting> inputs) {
+        Offer offer;
+        for (const auto composition : compositions)
+            for (const auto presentation : presentations)
+                for (const auto input : inputs)
+                    if (const Configuration configuration{composition, presentation, input}; !incompatibility(configuration))
+                        offer.configurations.push_back(configuration);
+        return offer;
+    }
+    [[nodiscard]] bool provides(const Configuration& configuration) const noexcept {
+        return std::ranges::find(configurations, configuration) != configurations.end();
+    }
     [[nodiscard]] bool supportsGraphics() const noexcept {
-        return unavailable.empty() && !compositions.empty() && !presentations.empty() && !inputs.empty();
+        return unavailable.empty() && !configurations.empty();
     }
 };
 
@@ -227,16 +215,25 @@ struct Refusal {
 namespace detail {
 
 [[nodiscard]] inline std::vector<std::string> missingFrom(const Offer& offer, const Configuration& configuration) {
+    if (offer.provides(configuration))
+        return {};
     std::vector<std::string> reasons;
-    const auto               lacks = [&](std::string_view what) {
+    const auto               has = [&](auto member) {
+        return std::ranges::any_of(offer.configurations, [&](const Configuration& offered) {
+            return offered.*member == configuration.*member;
+        });
+    };
+    const auto lacks = [&](std::string_view what) {
         reasons.push_back("the host offers no " + std::string(what));
     };
-    if (!offer.compositions.contains(configuration.composition))
+    if (!has(&Configuration::composition))
         lacks(toString(configuration.composition));
-    if (!offer.presentations.contains(configuration.presentation))
+    if (!has(&Configuration::presentation))
         lacks(toString(configuration.presentation));
-    if (!offer.inputs.contains(configuration.input))
+    if (!has(&Configuration::input))
         lacks(toString(configuration.input));
+    if (reasons.empty())
+        reasons.emplace_back("the host does not offer this combination");
     return reasons;
 }
 
