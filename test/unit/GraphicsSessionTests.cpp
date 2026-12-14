@@ -315,6 +315,17 @@ const Scenario restartedLoop{"Work posted for a loop that ended does not run on 
                                  auto       session   = Session::attach(loop.executor(), container, viewportOptions());
                                  require(session.has_value());
 
+                                 given("a loop restarted", [&] {
+                                     loop.restart();
+                                     then("the session refuses to mount in it", [&] {
+                                         const auto again = session->remount(container);
+                                         require(!again.has_value());
+                                         require(again.error().error == AttachError::noInterfaceLoop);
+                                         require(container->resources().views == 1);
+                                         require(session->detach().has_value());
+                                         require(nothingHeld(*container));
+                                     });
+                                 });
                                  given("a detach requested from another thread, then a loop restarted", [&] {
                                      elsewhere([&] {
                                          session->requestDetach();
@@ -322,14 +333,12 @@ const Scenario restartedLoop{"Work posted for a loop that ended does not run on 
                                      });
                                      loop.restart();
                                      loop.runUntilIdle();
-                                     then("nothing was destroyed in the new loop, and the thread that attached can still detach", [&] {
+                                     then("the posted work did not run, and the next operation of that thread carries the request out", [&] {
                                          require(session->attached());
                                          require(container->resources().views == 1);
                                          const auto again = session->remount(container);
                                          require(!again.has_value());
-                                         require(again.error().error == AttachError::noInterfaceLoop);
-                                         require(container->resources().views == 1);
-                                         require(session->detach().has_value());
+                                         require(again.error().error == AttachError::detached);
                                          require(nothingHeld(*container));
                                      });
                                  });
@@ -440,6 +449,46 @@ const Scenario detachedByOffer{"Nothing is mounted when asking the offer detache
                                        require(nothingHeld(*before));
                                    });
                                }};
+
+const Scenario destroyedByMoveAssignment{"A host resource may destroy the handle while it is being assigned", {"graphics"}, [] {
+                                             TestLoop               loop;
+                                             const auto             container = TestContainer::make();
+                                             std::optional<Session> session;
+                                             container->duringViewDestruction = [&session] {
+                                                 session.reset();
+                                             };
+                                             auto attached = Session::attach(loop.executor(), container, viewportOptions());
+                                             require(attached.has_value());
+                                             session.emplace(std::move(*attached));
+                                             *session = Session{};
+                                             then("the handle is gone and nothing is held", [&] {
+                                                 require(!session.has_value());
+                                                 require(nothingHeld(*container));
+                                             });
+                                         }};
+
+const Scenario failedPosting{"A detach that could not be posted is carried out by the next operation of the host", {"graphics"}, [] {
+                                 TestLoop   loop;
+                                 const auto container = TestContainer::make();
+                                 auto       session   = Session::attach(loop.executor(), container, viewportOptions());
+                                 require(session.has_value());
+
+                                 given("a loop whose wake fails once", [&] {
+                                     loop.failNextWake();
+                                     elsewhere([&] {
+                                         session->requestDetach();
+                                         return true;
+                                     });
+                                     loop.runUntilIdle();
+                                     then("the next notification of the container detaches the session", [&] {
+                                         const auto receiver = container->events();
+                                         require(receiver != nullptr);
+                                         static_cast<void>(receiver->containerLost());
+                                         require(!session->attached());
+                                         require(nothingHeld(*container));
+                                     });
+                                 });
+                             }};
 
 namespace {
 void noLaunch(const std::string&) { }

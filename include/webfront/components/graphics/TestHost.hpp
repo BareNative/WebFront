@@ -39,11 +39,18 @@ class TestLoop {
     frontend::UIExecutorHost host;
     std::atomic<std::size_t> wakes{0};
     std::size_t              turned{0};
+    std::atomic<bool>        wakeFails{false};
+
+    void wake() {
+        if (wakeFails.exchange(false))
+            throw std::runtime_error("the test loop refuses to wake");
+        ++wakes;
+    }
 
 public:
     TestLoop() {
         host.attach([this] {
-            ++wakes;
+            wake();
         });
     }
     TestLoop(const TestLoop&)            = delete;
@@ -75,12 +82,16 @@ public:
     [[nodiscard]] std::size_t turns() const noexcept {
         return turned;
     }
+    /// The next wake throws, as a host whose notification fails: the work it was for is given up with that error.
+    void failNextWake() noexcept {
+        wakeFails = true;
+    }
     /// Ends this loop and attaches a new one to the same executor on the calling thread, as a host that restarts its loop.
     void restart() {
         host.close();
         wakes = 0;
         host.attach([this] {
-            ++wakes;
+            wake();
         });
     }
     /// Ends the loop, as a window closing would: pending work is abandoned.
