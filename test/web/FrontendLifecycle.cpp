@@ -203,6 +203,46 @@ int checkViewAssociation() {
     return 0;
 }
 
+// The page of a view a host mounted presents that view's proof (ADR-031) through the real engine and WebFront.js: the
+// launch script gives it to the document, and it is presented again when the link is established again.
+int checkHostedViewAssociation() {
+    constexpr std::uint64_t    hostedView = 42;
+    App                        app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
+    const auto                 proofs = app.viewProofs();
+    std::mutex                 mutex;
+    std::vector<std::uint64_t> connected;
+    std::string                failure;
+    bool                       done = false;
+    app.cppFunction("hosted.script", [&] {
+        return webfront::viewLaunchScript(proofs->issue(hostedView));
+    });
+    app.cppFunction("hosted.connected", [&](App::UI ui) {
+        const std::scoped_lock lock{mutex};
+        connected.push_back(ui.isEmbeddedView() ? ui.viewId() : 0);
+    });
+    app.cppFunction("hosted.failed", [&](std::string reason) {
+        {
+            const std::scoped_lock lock{mutex};
+            failure = std::move(reason);
+        }
+        app.requestClose();
+    });
+    app.cppFunction("hosted.done", [&] {
+        {
+            const std::scoped_lock lock{mutex};
+            done = true;
+        }
+        app.requestClose();
+    });
+    app.show("hosted-view.html");
+    const std::scoped_lock lock{mutex};
+    if (!done)
+        throw std::runtime_error("The hosted view page did not finish: " + failure);
+    if (connected != std::vector<std::uint64_t>{hostedView, hostedView})
+        throw std::runtime_error("The hosted view was not associated before and after reconnecting");
+    return 0;
+}
+
 // The server bound to ::1 written in full (#831): the engine names the page [::1], which is the application's own origin.
 int checkExpandedIPv6Bind() {
     constexpr auto     address = "0:0:0:0:0:0:0:1";
@@ -1668,6 +1708,7 @@ int run(std::string_view mode) {
             return checkHostThread<App>();
         });
     cases.emplace("view-association", checkViewAssociation);
+    cases.emplace("hosted-view", checkHostedViewAssociation);
     cases.emplace("ipv6-bind", checkExpandedIPv6Bind);
     cases.emplace("stage-report", checkStageReport);
     const auto selected = cases.find(mode);
