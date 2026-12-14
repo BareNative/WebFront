@@ -112,20 +112,10 @@ struct Configuration {
 
 /// @brief Why no host can ever provide this configuration, or nothing when the combination makes sense.
 [[nodiscard]] constexpr std::optional<std::string_view> incompatibility(const Configuration& value) noexcept {
-    switch (value.composition) {
-        case Composition::adjacentViewport:
-            if (value.input == InputRouting::page)
-                return "the page receives no input over a viewport beside it, so it cannot relay the scene's";
-            break;
-        case Composition::overlay:
-            break;  // a toolkit can hit-test a transparent page: the host's offer says whether it does
-        case Composition::uiTexture:
-            if (value.presentation != Presentation::nativeTarget)
-                return "the engine composites the interface texture itself, so it presents a native target";
-            if (value.input == InputRouting::toolkit)
-                return "a toolkit delivers nothing to an interface rendered to a texture: the host injects it, in the page or by regions";
-            break;
-    }
+    // Which input a host can route is its own business, said by its offer: a page can capture a pointer beside it, and an
+    // offscreen view can be fed by a toolkit. Only two compositors on the same interface make no sense anywhere.
+    if (value.composition == Composition::uiTexture && value.presentation != Presentation::nativeTarget)
+        return "the engine composites the interface texture itself, so it presents a native target";
     return std::nullopt;
 }
 

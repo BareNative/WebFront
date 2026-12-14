@@ -97,16 +97,16 @@ const Scenario capabilitiesNegotiation{
         });
         given("combinations that make no sense", [&] {
             const std::vector<Configuration> impossible{
-                {Composition::adjacentViewport, Presentation::nativeTarget,    InputRouting::page},
-                {       Composition::uiTexture,  Presentation::imageImport, InputRouting::regions},
-                {       Composition::uiTexture, Presentation::cpuImageCopy, InputRouting::regions},
-                {       Composition::uiTexture, Presentation::nativeTarget, InputRouting::toolkit},
+                {Composition::uiTexture,  Presentation::imageImport, InputRouting::regions},
+                {Composition::uiTexture, Presentation::cpuImageCopy,    InputRouting::page},
             };
-            then("a host that renders the page offscreen and injects the input may offer a texture with page input", [&] {
-                const Configuration offscreen{Composition::uiTexture, Presentation::nativeTarget, InputRouting::page};
-                const auto          selection = negotiate({.configurations = {offscreen}}, {.preferred = offscreen, .fallbacks = {}});
-                require(selection.has_value());
-                require(selection->configuration == offscreen);
+            then("every routing is left to the host's offer", [&] {
+                for (const auto composition : {Composition::adjacentViewport, Composition::overlay, Composition::uiTexture})
+                    for (const auto input : {InputRouting::toolkit, InputRouting::page, InputRouting::regions}) {
+                        const Configuration routed{composition, Presentation::nativeTarget, input};
+                        const auto          selection = negotiate({.configurations = {routed}}, {.preferred = routed, .fallbacks = {}});
+                        check(selection.has_value());
+                    }
             });
             then("each one has a reason", [&] {
                 for (const auto& configuration : impossible)
