@@ -264,6 +264,7 @@ inline std::expected<std::shared_ptr<SessionState>, SessionError> MountEvents::c
         return std::unexpected(SessionError::detached);
     if (!session->onInterfaceThread())
         return std::unexpected(SessionError::wrongThread);
+    session->surface->reap();  // releases whose posting failed
     session->honourPendingDetach();
     stale = session->detached || session->mounts != mount;
     return session;

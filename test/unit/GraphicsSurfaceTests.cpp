@@ -559,6 +559,34 @@ const Scenario destroyedByReleaseWhileWaiting{"A release run by a wait may destr
                                                   });
                                               }};
 
+const Scenario releaseAfterFailedWake{"A release whose posting failed is tried again, then run by the next event of the host", {"graphics"}, [] {
+                                          Scene      scene;
+                                          const auto generation = scene.container->present();
+                                          require(generation.has_value());
+                                          Submission work{scene.surface()};
+                                          require(scene.container->loseSurface(*generation));
+                                          scene.loop.runUntilIdle();  // the loss notification: the release then needs a wake of its own
+
+                                          given("one failed wake", [&] {
+                                              scene.loop.failWakes(1);
+                                              work.complete();
+                                              then("the release still runs", [&] {
+                                                  scene.loop.runUntilIdle();
+                                                  require(scene.container->resources().released == 1);
+                                              });
+                                          });
+                                          given("a wake that keeps failing", [&] {
+                                              scene.loop.failWakes(3);
+                                              work.complete();
+                                              scene.loop.runUntilIdle();
+                                              then("the next event of the host runs it", [&] {
+                                                  require(scene.container->resources().released == 0);
+                                                  require(scene.container->suspend());
+                                                  require(scene.container->resources().released == 1);
+                                              });
+                                          });
+                                      }};
+
 const Scenario viewReplacement{"Leaving a container revokes its surface and the new one presents without the page", {"graphics"}, [] {
                                    Scene      scene;
                                    const auto first = scene.container->present();

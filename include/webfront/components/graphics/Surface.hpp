@@ -323,9 +323,14 @@ public:
                 work(*this);
                 return;
             }
-            postToInterface(executor, loopSession, [core = shared_from_this(), work = std::move(work)] {
-                work(*core);
-            });
+            // A wake that fails is tried again; past that, the next event of the host or the next wait runs the releases.
+            postToInterface(
+                executor,
+                loopSession,
+                [core = shared_from_this(), work = std::move(work)] {
+                    work(*core);
+                },
+                3);
         } catch (...) {
             // Allocation failed: a pending release stays in the queue for the next interface operation.
         }
