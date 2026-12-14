@@ -117,6 +117,8 @@ public:
             offer = target->offer();
         } catch (const std::exception& error) {
             return AttachFailure{AttachError::hostFailure, error.what(), {}};
+        } catch (...) {
+            return AttachFailure{AttachError::hostFailure, "the container threw while asked its offer", {}};
         }
         // The first mount negotiates; a later one only checks that the configuration obtained is still offered, which keeps
         // the choice: a container that offers more does not change it.
@@ -163,6 +165,8 @@ public:
                 return failure("the container closed while being watched");
         } catch (const std::exception& error) {
             return failure(error.what());
+        } catch (...) {
+            return failure("the container threw while mounting the view");
         }
         view         = std::move(mounted);
         subscription = std::move(watching);
@@ -377,6 +381,9 @@ public:
             return std::unexpected(AttachFailure{AttachError::wrongThread, "remount() belongs to the interface thread", {}});
         if (!container)
             return std::unexpected(AttachFailure{AttachError::invalidContainer, "no container was given", {}});
+        // A later loop, even on this thread, is not the one that posted work is bound to: the session stays with its own.
+        if (state->executor.session() != state->loopSession)
+            return std::unexpected(AttachFailure{AttachError::noInterfaceLoop, "the loop the session was attached in has ended", {}});
         state->unmount();
         if (auto failure = state->mount(std::move(container)))
             return std::unexpected(std::move(*failure));
