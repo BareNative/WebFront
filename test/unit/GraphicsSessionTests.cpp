@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-14
+//
+// WebFront — tests/unit
+// Role: Attaching and detaching a graphics session in a host's loop and in WebFront's, with a deterministic host.
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: ADR-031; resource counters must return to their initial value on every path
+
+// Attaching a graphics session to a container of a host's loop (#907, ADR-031).
+
+#include <webfront/components/graphics/Session.hpp>
+#include <webfront/components/graphics/TestHost.hpp>
+#include <webfront/frontend/Frontend.hpp>
+#include <webfront/testing/Bdd.hpp>
+
+#include <atomic>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+
+using namespace webfront::bdd;
+using namespace webfront::graphics;
+using namespace webfront::graphics::testing;
+
+namespace {
+AttachOptions viewportOptions() {
+    return {
+        .capabilities = {.preferred = {Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit}, .fallbacks = {}},
+        .url          = "app://scene/index.html"
+    };
+}
+
+bool nothingHeld(const TestContainer& container) {
+    return container.resources().views == 0 && container.resources().subscriptions == 0;
+}
+
+/// Runs `work` on another thread and returns its result.
+template <typename Function>
+auto elsewhere(Function work) {
+    decltype(work()) result{};
+    std::thread      thread([&] {
+        result = work();
+    });
+    thread.join();
+    return result;
+}
+}  // namespace
+
+const Scenario sessionAttaches{"A graphics session mounts a view in the container of a host's loop", {"graphics"}, [] {
+                                   TestLoop   loop;
+                                   const auto container = TestContainer::make();
+
+                                   given("a loop the host drives", [&] {
+                                       when("attach() is called on the interface thread", [&] {
+                                           auto session = Session::attach(loop.executor(), container, viewportOptions());
+                                           then("the view is mounted before the next turn of the loop", [&] {
+                                               require(session.has_value());
+                                               require(loop.turns() == 0);
+                                               require(session->attached());
+                                               require(session->view() != 0);
+                                               require(container->resources().views == 1);
+                                               require(container->resources().subscriptions == 1);
+                                               require(container->requests.size() == 1);
+                                               require(container->requests.front().url == "app://scene/index.html");
+                                               require(container->requests.front().view == session->view());
+                                               require(container->requests.front().configuration == viewportOptions().capabilities.preferred);
+                                               require(!session->selection().fallback);
+                                           });
+                                           then("detaching releases everything, and detaching again does nothing", [&] {
+                                               require(session->detach().has_value());
+                                               require(!session->attached());
+                                               require(session->view() == 0);
+                                               require(nothingHeld(*container));
+                                               require(session->detach().has_value());
+                                               require(nothingHeld(*container));
+                                           });
+                                           then("a destroyed handle detaches", [&] {
+                                               session = Session::attach(loop.executor(), TestContainer::make(), viewportOptions());
+                                               require(nothingHeld(*container));
+                                           });
+                                           then("a handle dropped on another thread releases on the interface thread", [&] {
+                                               std::thread([handle = std::move(*session)]() mutable {
+                                                   const Session last = std::move(handle);
+                                               }).join();
+                                               require(container->resources().views == 1);
+                                               require(loop.runUntilIdle() > 0);
+                                               require(nothingHeld(*container));
+                                           });
+                                           then("detach() and remount() are refused off the interface thread", [&] {
+                                               const auto refused = elsewhere([&] {
+                                                   return session->detach();
+                                               });
+                                               require(!refused.has_value());
+                                               require(refused.error() == SessionError::wrongThread);
+                                               require(container->resources().views == 1);
+                                           });
+                                           then("a request to detach from another thread waits for the loop", [&] {
+                                               elsewhere([&] {
+                                                   session->requestDetach();
+                                                   return true;
+                                               });
+                                               require(session->attached());
+                                               loop.runUntilIdle();
+                                               require(!session->attached());
+                                               require(nothingHeld(*container));
+                                           });
+                                       });
+                                   });
+                                   given("attach() called where it must not be", [&] {
+                                       then("off the interface thread it is refused and allocates nothing", [&] {
+                                           const auto failure = elsewhere([&] {
+                                               auto result = Session::attach(loop.executor(), container, viewportOptions());
+                                               return result ? AttachError::hostFailure : result.error().error;
+                                           });
+                                           require(failure == AttachError::wrongThread);
+                                           require(nothingHeld(*container));
+                                           require(container->requests.empty());
+                                       });
+                                       then("without a running loop it is refused", [&] {
+                                           loop.close();
+                                           const auto result = Session::attach(loop.executor(), container, viewportOptions());
+                                           require(!result.has_value());
+                                           require(result.error().error == AttachError::noInterfaceLoop);
+                                       });
+                                       then("without a container it is refused", [&] {
+                                           const auto result = Session::attach(loop.executor(), nullptr, viewportOptions());
+                                           require(!result.has_value());
+                                           require(result.error().error == AttachError::invalidContainer);
+                                       });
+                                   });
+                                   given("a container that does not offer what is asked", [&] {
+                                       container->offered = Offer::none("a headless host");
+                                       const auto result  = Session::attach(loop.executor(), container, viewportOptions());
+                                       then("nothing is allocated and the refusal says why", [&] {
+                                           require(!result.has_value());
+                                           require(result.error().error == AttachError::capabilities);
+                                           require(result.error().refusal.has_value());
+                                           require(result.error().refusal->error == CapabilityError::noGraphicsSupport);
+                                           require(container->requests.empty());
+                                       });
+                                   });
+                               }};
+
+const Scenario sessionFailures{"A failed attachment leaves nothing behind", {"graphics"}, [] {
+                                   TestLoop   loop;
+                                   const auto container = TestContainer::make();
+
+                                   const auto attach = [&] {
+                                       return Session::attach(loop.executor(), container, viewportOptions());
+                                   };
+                                   given("a view that cannot be mounted", [&] {
+                                       container->failMount = true;
+                                       const auto result    = attach();
+                                       then("the attachment fails and a second try succeeds", [&] {
+                                           require(!result.has_value());
+                                           require(result.error().error == AttachError::hostFailure);
+                                           require(nothingHeld(*container));
+                                           container->failMount = false;
+                                           require(attach().has_value());
+                                           require(nothingHeld(*container));  // the temporary handle detached
+                                       });
+                                   });
+                                   given("a container that cannot be watched", [&] {
+                                       container->failWatch = true;
+                                       const auto result    = attach();
+                                       then("the view already mounted is released", [&] {
+                                           require(!result.has_value());
+                                           require(container->resources().mounted == 1);
+                                           require(nothingHeld(*container));
+                                           container->failWatch = false;
+                                           auto retry           = attach();
+                                           require(retry.has_value());
+                                           require(container->resources().views == 1);
+                                       });
+                                   });
+                                   given("a container that closes while it is being watched", [&] {
+                                       container->duringWatch = [&] {
+                                           container->close();
+                                       };
+                                       const auto result = attach();
+                                       then("the attachment fails and releases what it acquired", [&] {
+                                           require(!result.has_value());
+                                           require(nothingHeld(*container));
+                                       });
+                                   });
+                               }};
+
+const Scenario twoSessions{"Two sessions in two containers live and end independently", {"graphics"}, [] {
+                               TestLoop   loop;
+                               const auto first  = TestContainer::make();
+                               const auto second = TestContainer::make();
+                               auto       a      = Session::attach(loop.executor(), first, viewportOptions());
+                               auto       b      = Session::attach(loop.executor(), second, viewportOptions());
+                               require(a.has_value());
+                               require(b.has_value());
+
+                               given("two views", [&] {
+                                   require(a->view() != b->view());
+                                   when("the first container closes while the second is in use", [&] {
+                                       require(first->close());
+                                       then("only the first session is detached", [&] {
+                                           require(!a->attached());
+                                           require(b->attached());
+                                           require(nothingHeld(*first));
+                                           require(second->resources().views == 1);
+                                           require(second->resources().subscriptions == 1);
+                                       });
+                                       then("detaching it again, or late notifications of it, change nothing", [&] {
+                                           require(a->detach().has_value());
+                                           require(!first->close());  // nothing watches any more
+                                           require(second->resources().views == 1);
+                                       });
+                                   });
+                               });
+                           }};
+
+const Scenario containerRecreated{"A lost container keeps the session, which remounts in the new one", {"graphics"}, [] {
+                                      TestLoop   loop;
+                                      const auto before  = TestContainer::make();
+                                      auto       session = Session::attach(loop.executor(), before, viewportOptions());
+                                      require(session.has_value());
+                                      const ViewId firstView = session->view();
+
+                                      given("a lost container", [&] {
+                                          const auto stale = before->events();
+                                          require(before->lose());
+                                          require(session->attached());
+                                          require(session->view() == 0);
+                                          require(nothingHeld(*before));
+                                          when("the session is remounted in a new container", [&] {
+                                              const auto after = TestContainer::make();
+                                              require(session->remount(after).has_value());
+                                              then("it has a new view and the old container's late notifications are ignored", [&] {
+                                                  require(session->view() != 0);
+                                                  require(session->view() != firstView);
+                                                  require(after->resources().views == 1);
+                                                  require(stale->containerClosed().has_value());
+                                                  require(session->attached());
+                                                  require(session->view() != 0);
+                                              });
+                                          });
+                                          when("the new container no longer offers the configuration", [&] {
+                                              const auto other = TestContainer::make();
+                                              other->offered   = Offer::combining({Composition::overlay}, {Presentation::nativeTarget}, {InputRouting::page});
+                                              const auto again = session->remount(other);
+                                              then("the session stays attached without a view and says so", [&] {
+                                                  require(!again.has_value());
+                                                  require(again.error().error == AttachError::capabilities);
+                                                  require(session->attached());
+                                                  require(session->view() == 0);
+                                                  require(nothingHeld(*other));
+                                              });
+                                          });
+                                      });
+                                      given("a detached session", [&] {
+                                          require(session->detach().has_value());
+                                          then("it cannot be remounted", [&] {
+                                              const auto again = session->remount(TestContainer::make());
+                                              require(!again.has_value());
+                                              require(again.error().error == AttachError::detached);
+                                          });
+                                      });
+                                  }};
+
+namespace {
+void noLaunch(const std::string&) { }
+}  // namespace
+
+const Scenario webFrontLoop{"A session attaches inside the loop that WebFront runs", {"graphics"}, [] {
+                                using Browser               = webfront::frontend::BrowserWithUILoopFrontend;
+                                const auto             view = TestContainer::make();
+                                std::optional<Session> session;
+                                std::atomic<bool>      attached{false};
+
+                                given("the frontend's loop, as show() runs it", [&] {
+                                    // No assertion off the main thread: the client records its result and always asks the loop to stop.
+                                    std::jthread client([&] {
+                                        if (waitUntil([&] {
+                                                return Browser::uiExecutor().available();
+                                            }))
+                                            webfront::frontend::invokeOnUIThread(Browser::uiExecutor(), [&] {
+                                                auto result = Session::attach(Browser::uiExecutor(), view, viewportOptions());
+                                                attached    = result.has_value();
+                                                if (result)
+                                                    session.emplace(std::move(*result));
+                                            });
+                                        Browser::requestStop();
+                                    });
+                                    Browser::loop("127.0.0.1", "9002", "index.html", noLaunch);
+                                    client.join();
+                                    then("the view was mounted and the loop ran on without being started again", [&] {
+                                        require(attached.load());
+                                        require(session.has_value());
+                                        require(session->attached());
+                                        require(view->resources().views == 1);
+                                    });
+                                    then("once the loop has ended the session is detached on the same thread", [&] {
+                                        require(session->detach().has_value());
+                                        require(nothingHeld(*view));
+                                    });
+                                });
+                            }};
