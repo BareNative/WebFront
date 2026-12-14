@@ -104,6 +104,7 @@ public:
         NativeSurface surface;
         std::size_t   borrows{0};
         bool          revoked{false};
+        std::uint64_t sequence{0};  // of the last numbered geometry accepted
     };
     using Listener = std::function<void(const SurfaceSnapshot&)>;
 
@@ -164,10 +165,14 @@ public:
     }
 
     /// Takes the geometry of the surface of `generation`; an earlier one, or no change, publishes nothing.
-    void reshape(Generation generation, const Geometry& value) {
+    void reshape(Generation generation, const Geometry& value, std::uint64_t sequence) {
         {
             std::lock_guard lock(mutex);
-            if (detached || !current || current->generation != generation || geometry == value)
+            if (detached || !current || current->generation != generation || (sequence != 0 && sequence <= current->sequence))
+                return;
+            if (sequence != 0)
+                current->sequence = sequence;
+            if (geometry == value)
                 return;
             geometry = value;
             changedLocked();

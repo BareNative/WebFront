@@ -79,7 +79,7 @@ public:
     std::expected<CreationTicket, SessionError> surfaceRequested() override;
     std::expected<Generation, SessionError>     surfaceAvailable(NativeSurface offered) override;
     SessionResult                               surfaceLost(Generation generation, std::string why) override;
-    SessionResult                               geometryChanged(Generation generation, const Geometry& geometry) override;
+    SessionResult                               geometryChanged(Generation generation, const Geometry& geometry, std::uint64_t sequence) override;
     SessionResult                               surfaceFailed(std::string why, CreationTicket ticket) override;
     SessionResult                               suspend() override;
     SessionResult                               resume() override;
@@ -355,7 +355,7 @@ inline SessionResult MountEvents::surfaceLost(Generation generation, std::string
     return {};
 }
 
-inline SessionResult MountEvents::geometryChanged(Generation generation, const Geometry& geometry) {
+inline SessionResult MountEvents::geometryChanged(Generation generation, const Geometry& geometry, std::uint64_t sequence) {
     bool       stale   = false;
     const auto session = current(stale);
     if (!session)
@@ -364,7 +364,7 @@ inline SessionResult MountEvents::geometryChanged(Generation generation, const G
         return {};
     if (!geometry.valid())
         return std::unexpected(SessionError::invalidGeometry);
-    (*session)->surface->reshape(generation, geometry);
+    (*session)->surface->reshape(generation, geometry, sequence);
     return {};
 }
 

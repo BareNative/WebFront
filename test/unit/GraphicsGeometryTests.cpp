@@ -146,6 +146,16 @@ const Scenario publication{"The state starts coherent and follows the display", 
                                        require(stage.seen.back().geometry->bounds.width == 500);
                                    });
                                });
+                               given("numbered changes delivered out of order", [&] {
+                                   require(stage.container->reshape(generation, at(0, 200, 1), 2));
+                                   require(stage.container->reshape(generation, at(0, 100, 1), 1));
+                                   require(stage.container->reshape(generation, at(0, 100, 1), 2));
+                                   then("the older ones are ignored", [&] {
+                                       require(stage.surface().snapshot().geometry->bounds.width == 200);
+                                       require(stage.container->reshape(generation, at(0, 300, 1), 3));
+                                       require(stage.surface().snapshot().geometry->bounds.width == 300);
+                                   });
+                               });
                                given("a surface replaced", [&] {
                                    const auto second = stage.show(at(0, 640, 1));
                                    then("a late change of the old one cannot overwrite the new", [&] {
