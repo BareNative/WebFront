@@ -204,6 +204,12 @@ public:
         return webFront->viewIdOf(webLinkId, generation);
     }
 
+    /// What this connection holds of its view, to keep with work done later on its behalf (graphics::Session::defer):
+    /// empty once the connection is gone or when it proved no hosted view.
+    [[nodiscard]] ViewGrant viewGrant() const {
+        return webFront->viewGrantOf(webLinkId, generation);
+    }
+
     /// The native window this connection's view lives in, for a native dialog's parent (ADR-020). Only the view of an
     /// embedded frontend has one: any other connection (the system browser, a remote client, a loopback peer) gets
     /// `notEmbedded`, so a dialog never attaches to a window that is not the caller's. Otherwise the answers and the
@@ -1199,6 +1205,14 @@ private:
         std::scoped_lock lock{linksMutex};
         const auto       found = webLinks.find(id);
         return found != webLinks.end() && found->second.generation == generation && !found->second.closed ? found->second.viewId : 0;
+    }
+
+    [[nodiscard]] ViewGrant viewGrantOf(WebLinkId id, WebLinkGeneration generation) const {
+        std::scoped_lock lock{linksMutex};
+        const auto       found = webLinks.find(id);
+        if (found == webLinks.end() || found->second.generation != generation || found->second.closed || found->second.viewId == 0)
+            return {};
+        return {found->second.viewId, found->second.viewProof, found->second.open};
     }
 
     [[nodiscard]] frontend::NativeWindowResult nativeWindowOf(WebLinkId id, WebLinkGeneration generation) const {
@@ -2460,6 +2474,8 @@ private:
             std::scoped_lock lock{linksMutex};
             released.swap(webLinks);
         }
+        for (const auto& [id, connection] : released)
+            connection.open->store(false);
         // Their closure is not reported during shutdown: what the inspectors kept for them is freed here.
         for (const auto& [id, connection] : released)
             forgetInspectorSession(connection.generation);
@@ -2752,6 +2768,8 @@ private:
         std::vector<detail::BroadcastCall<Net>> deferred;                    // sendToStartedLinks() calls while starting
         bool                                    viewAssociated = false;      // presented the launch secret of an embedded view
         std::uint64_t                           viewId         = 0;          // the hosted view whose proof it presented
+        std::uint64_t                           viewProof      = 0;          // and which proof of that view
+        std::shared_ptr<std::atomic<bool>>      open           = std::make_shared<std::atomic<bool>>(true);  // for ViewGrant
         bool                                    loopbackPeer   = false;      // peer address was the loopback (read only with trustLoopbackClients)
         std::shared_ptr<detail::DeferredCalls>  deferredCalls  = std::make_shared<detail::DeferredCalls>();  // calls a callback answers later
         std::shared_ptr<SpaceState>             space{};   // the space the page was loaded in; null outside the spaces
@@ -2760,7 +2778,7 @@ private:
     };
     /// Whether the connection is still the view of an embedded frontend: a hosted view loses it when its proof is revoked.
     [[nodiscard]] bool provenView(const Connection& connection) const {
-        return connection.viewAssociated && (connection.viewId == 0 || hostedViews->active(connection.viewId));
+        return connection.viewAssociated && (connection.viewId == 0 || hostedViews->active(connection.viewId, connection.viewProof));
     }
     std::map<WebLinkId, Connection>                webLinks;
     WebLinkId                                      idsCounter{0};
@@ -2875,6 +2893,7 @@ private:
             case WebLinkEvent::Code::linked: {
                 std::optional<WebLinkGeneration> bindKey;
                 bool                             local = false;
+                std::function<bool()>            stillLocal;  // a hosted view stops being local with its proof
                 std::shared_ptr<SpaceState>      space;
                 {
                     std::scoped_lock lock{linksMutex};
@@ -2883,7 +2902,13 @@ private:
                         found->second.pageId = event.page;
                         space                = found->second.space;
                         // Raised once, never lowered: the secret is judged at the single handshake WebLink dispatches.
-                        found->second.viewId         = hostedViews->match(event.text);
+                        const auto hosted            = hostedViews->match(event.text);
+                        found->second.viewId         = hosted.view;
+                        found->second.viewProof      = hosted.proof;
+                        if (hosted.view != 0)
+                            stillLocal = [proofs = hostedViews, hosted] {
+                                return proofs->active(hosted.view, hosted.proof);
+                            };
                         found->second.viewAssociated = found->second.viewAssociated || found->second.viewId != 0
                                                        || detail::viewSecretMatches(viewSecret, event.text);
                         bindKey                      = found->second.generation;
@@ -2904,7 +2929,7 @@ private:
                 if (bindKey) {
                     // The page swaps this one-time secret for the cookie that binds its reads to its browser client.
                     try {
-                        ui.jsFunction("wfBind.exchange")(readBinding->open(*bindKey, local));
+                        ui.jsFunction("wfBind.exchange")(readBinding->open(*bindKey, local, std::move(stillLocal)));
                     } catch (const std::exception& error) {
                         log::error("The read binding could not be offered to a browser: {}", error.what());
                     }
@@ -2937,6 +2962,7 @@ private:
                         if (space && !found->second.closed)
                             spaceEmptied = --space->pages == 0 && space->alive;
                         found->second.closed = true;
+                        found->second.open->store(false);
                         found->second.deferred.clear();
                         closedGeneration = found->second.generation;
                         stoppedCalls     = found->second.deferredCalls;

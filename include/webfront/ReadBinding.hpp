@@ -275,9 +275,10 @@ public:
         return transport;
     }
 
-    /// A connection starts. `local` is true only for the view of an embedded frontend. Returns the one-time secret
-    /// that the page exchanges for its cookie.
-    [[nodiscard]] std::string open(ConnectionKey key, bool local) {
+    /// A connection starts. `local` is true only for the view of an embedded frontend; `stillLocal`, when given, is asked
+    /// at each use whether it still is (a hosted view whose proof was revoked is not), and must not call back. Returns
+    /// the one-time secret that the page exchanges for its cookie.
+    [[nodiscard]] std::string open(ConnectionKey key, bool local, std::function<bool()> stillLocal = {}) {
         auto             secret = automation::channel::nonce();
         Released         released;
         std::scoped_lock lock{mutex};
@@ -285,7 +286,7 @@ public:
             return secret;              // nothing is registered: the exchange of this secret finds no connection
         if (connections.contains(key))  // a key opened twice starts over: the old secret, client link and grants die
             dropConnection(key, released);
-        connections[key]  = Connection{.local = local, .client = {}, .exchange = secret};
+        connections[key]  = Connection{.local = local, .stillLocal = std::move(stillLocal), .client = {}, .exchange = secret};
         exchanges[secret] = key;
         return secret;
     }
@@ -332,7 +333,7 @@ public:
         const auto connection = connections.find(key);
         if (stopped || connection == connections.end())
             throw ReadRefused("The connection is closed");
-        if (!connection->second.local && transport == RemoteFileTransport::refused)
+        if (!connection->second.isLocal() && transport == RemoteFileTransport::refused)
             throw ReadRefused("This connection is not the view of an embedded frontend: declare WebFrontConfig::remoteFileTransport to read files");
         Grant record{.owner        = key,
                      .route        = std::string(routeId),
@@ -429,9 +430,14 @@ private:
     using Released = std::vector<std::shared_ptr<const std::any>>;
 
     struct Connection {
-        bool        local = false;
-        std::string client;    // empty until the exchange
-        std::string exchange;  // the one-time secret, until used
+        bool                  local = false;
+        std::function<bool()> stillLocal;
+        std::string           client;    // empty until the exchange
+        std::string           exchange;  // the one-time secret, until used
+
+        [[nodiscard]] bool isLocal() const {
+            return local && (!stillLocal || stillLocal());
+        }
     };
     struct Client {
         std::string             secret;
@@ -597,7 +603,7 @@ private:
         const auto connection = connections.find(grant.owner);
         if (connection == connections.end())
             return std::nullopt;
-        if (!connection->second.local && transport == RemoteFileTransport::refused)
+        if (!connection->second.isLocal() && transport == RemoteFileTransport::refused)
             return std::nullopt;
         if (!grant.transferable) {
             // Any one of the presented cookies may designate the owner's client (concurrent exchanges leave several).

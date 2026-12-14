@@ -17,6 +17,7 @@
 #include <webfront/WebFront.hpp>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -70,6 +71,15 @@ public:
         socket.send(HostStdnet::ConstBuffer(frame.data(), frame.size()));
     }
 };
+
+bool refusedRead(const HostApp::UI& ui, const webfront::ReadRoute& route) {
+    try {
+        static_cast<void>(ui.grantRead(route, "file"));
+        return false;
+    } catch (const webfront::ReadRefused&) {
+        return true;
+    }
+}
 
 /// Runs the application's server and records the browsers that connected and left.
 class Served {
@@ -126,6 +136,12 @@ private:
 };
 
 const std::string samePage = "0123456789abcdef0123456789abcdef";
+
+/// What a connection that presented the proof `secret` would hold, while it stays open.
+webfront::ViewGrant grantOf(const webfront::ViewProofs& proofs, const std::string& secret) {
+    const auto match = proofs.match(secret);
+    return {match.view, match.proof, std::make_shared<std::atomic<bool>>(true)};
+}
 }  // namespace
 
 const Scenario viewProofRegistry{"A view's proof is its own and ends when revoked", {"graphics"}, [] {
@@ -137,19 +153,22 @@ const Scenario viewProofRegistry{"A view's proof is its own and ends when revoke
                                      then("each secret names its view", [&] {
                                          require(first.secret != second.secret);
                                          require(first.origin == "http://127.0.0.1:9002");
-                                         require(proofs.match(first.secret) == 1);
-                                         require(proofs.match(second.secret) == 2);
-                                         require(proofs.match("") == 0);
-                                         require(proofs.match(first.secret.substr(1)) == 0);
+                                         require(proofs.match(first.secret).view == 1);
+                                         require(proofs.match(second.secret).view == 2);
+                                         require(proofs.match("").view == 0);
+                                         require(proofs.match(first.secret.substr(1)).view == 0);
                                          require(!webfront::viewLaunchScript(first).empty());
                                      });
                                      then("a revoked or replaced proof names nothing", [&] {
                                          proofs.revoke(1);
-                                         require(proofs.match(first.secret) == 0);
+                                         require(proofs.match(first.secret).view == 0);
                                          require(!proofs.active(1));
+                                         const auto old     = proofs.match(second.secret);
                                          const auto renewed = proofs.issue(2);
-                                         require(proofs.match(second.secret) == 0);
-                                         require(proofs.match(renewed.secret) == 2);
+                                         require(proofs.match(second.secret).view == 0);
+                                         require(proofs.match(renewed.secret).view == 2);
+                                         require(!proofs.active(2, old.proof));
+                                         require(proofs.active(2, proofs.match(renewed.secret).proof));
                                      });
                                  }};
 
@@ -162,15 +181,16 @@ const Scenario sessionViews{"A session answers only its current view and drops t
                                 auto       two    = Session::attach(loop.executor(), second, proven(proofs));
                                 require(one.has_value() && two.has_value());
                                 const auto viewOne = one->view();
-                                const auto viewTwo = two->view();
+                                const auto holdOne = grantOf(*proofs, first->requests.front().launch.secret);
+                                const auto holdTwo = grantOf(*proofs, second->requests.front().launch.secret);
 
                                 given("two views", [&] {
                                     then("each has its own proof and reaches only its session", [&] {
                                         require(first->requests.front().launch.secret != second->requests.front().launch.secret);
-                                        require(proofs->match(first->requests.front().launch.secret) == viewOne);
-                                        require(one->access(viewOne).has_value());
-                                        require(one->access(viewTwo).error() == ViewAccessError::foreignView);
-                                        require(one->access(0).error() == ViewAccessError::notAView);
+                                        require(proofs->match(first->requests.front().launch.secret).view == viewOne);
+                                        require(one->access(holdOne).has_value());
+                                        require(one->access(holdTwo).error() == ViewAccessError::foreignView);
+                                        require(one->access({}).error() == ViewAccessError::notAView);
                                     });
                                     then("a surface lost and recreated leaves the view and its proof", [&] {
                                         const auto generation = first->present();
@@ -178,13 +198,35 @@ const Scenario sessionViews{"A session answers only its current view and drops t
                                         require(first->loseSurface(*generation));
                                         require(first->present().has_value());
                                         require(one->view() == viewOne);
-                                        require(one->access(viewOne).has_value());
+                                        require(one->access(holdOne).has_value());
                                         require(proofs->active(viewOne));
+                                    });
+                                    then("a proof revoked or renewed by the host refuses its holders", [&] {
+                                        proofs->revoke(viewOne);
+                                        require(one->access(holdOne).error() == ViewAccessError::replacedView);
+                                        const auto renewed = proofs->issue(viewOne);
+                                        require(one->access(holdOne).error() == ViewAccessError::replacedView);
+                                        require(one->access(grantOf(*proofs, renewed.secret)).has_value());
+                                    });
+                                    then("work deferred for a connection that then closes is dropped", [&] {
+                                        const auto open = std::make_shared<std::atomic<bool>>(true);
+                                        auto       hold = holdOne;
+                                        hold.open       = open;
+                                        bool ran        = false;
+                                        require(one->defer(hold,
+                                                           [&] {
+                                                               ran = true;
+                                                           })
+                                                    .has_value());
+                                        *open = false;
+                                        loop.runUntilIdle();
+                                        require(!ran);
+                                        require(one->access(hold).error() == ViewAccessError::notAView);
                                     });
                                     then("deferred work of the current view runs on the interface thread", [&] {
                                         std::thread::id ran;
                                         std::thread([&] {
-                                            require(one->defer(viewOne,
+                                            require(one->defer(holdOne,
                                                                [&] {
                                                                    ran = std::this_thread::get_id();
                                                                })
@@ -196,7 +238,7 @@ const Scenario sessionViews{"A session answers only its current view and drops t
                                 });
                                 given("work deferred, then the view replaced", [&] {
                                     bool ran = false;
-                                    require(one->defer(viewOne,
+                                    require(one->defer(holdOne,
                                                        [&] {
                                                            ran = true;
                                                        })
@@ -206,11 +248,11 @@ const Scenario sessionViews{"A session answers only its current view and drops t
                                     then("it is dropped, the old view is refused and the other session is untouched", [&] {
                                         require(!ran);
                                         require(one->view() != viewOne);
-                                        require(one->access(viewOne).error() == ViewAccessError::replacedView);
-                                        require(one->defer(viewOne, [] { }).error() == ViewAccessError::replacedView);
+                                        require(one->access(holdOne).error() == ViewAccessError::replacedView);
+                                        require(one->defer(holdOne, [] { }).error() == ViewAccessError::replacedView);
                                         require(!proofs->active(viewOne));
-                                        require(one->access(one->view()).has_value());
-                                        require(two->access(viewTwo).has_value());
+                                        require(one->access(grantOf(*proofs, first->requests.back().launch.secret)).has_value());
+                                        require(two->access(holdTwo).has_value());
                                     });
                                 });
                                 given("a container lost, then a detach", [&] {
@@ -219,10 +261,10 @@ const Scenario sessionViews{"A session answers only its current view and drops t
                                     require(receiver->containerLost().has_value());
                                     then("the view is revoked, and after the detach every view is refused", [&] {
                                         require(!proofs->active(viewOne));
-                                        require(one->access(viewOne).error() == ViewAccessError::replacedView);
+                                        require(one->access(holdOne).error() == ViewAccessError::replacedView);
                                         require(one->detach().has_value());
-                                        require(one->access(viewOne).error() == ViewAccessError::detached);
-                                        require(two->access(viewTwo).has_value());
+                                        require(one->access(holdOne).error() == ViewAccessError::detached);
+                                        require(two->access(holdTwo).has_value());
                                     });
                                 });
                                 given("a mount that fails", [&] {
@@ -231,7 +273,7 @@ const Scenario sessionViews{"A session answers only its current view and drops t
                                     const auto refused = Session::attach(loop.executor(), broken, proven(proofs));
                                     then("its proof is revoked", [&] {
                                         require(!refused.has_value());
-                                        require(proofs->match(broken->requests.front().launch.secret) == 0);
+                                        require(proofs->match(broken->requests.front().launch.secret).view == 0);
                                     });
                                 });
                             }};
@@ -246,6 +288,10 @@ const Scenario connectionsAndViews{"Only a connection that presents the proof of
                                        auto       two    = Session::attach(loop.executor(), second, proven(proofs));
                                        require(one.has_value() && two.has_value());
                                        const auto secretOne = first->requests.front().launch.secret;
+                                       const auto files     = served.app.addReadRoute("/webfront/services/graphics-test/",
+                                                                                      [](const webfront::http::RouteRequest&, const webfront::ReadGrant&) {
+                                                                                      return webfront::http::RouteReply{};
+                                                                                      });
                                        require(first->requests.front().launch.origin == "http://127.0.0.1:" + std::string(served.app.port()));
 
                                        std::optional<ProvenPage> pageOne;
@@ -259,6 +305,7 @@ const Scenario connectionsAndViews{"Only a connection that presents the proof of
                                            require(uiOne.isEmbeddedView());
                                            require(uiOne.isLocalClient());
                                            require(!uiOne.nativeWindow().has_value());
+                                           require(!refusedRead(uiOne, files));
                                            require(one->accessFor(uiOne).has_value());
                                            require(two->accessFor(uiOne).error() == ViewAccessError::foreignView);
                                            require(two->accessFor(uiTwo).has_value());
@@ -284,6 +331,8 @@ const Scenario connectionsAndViews{"Only a connection that presents the proof of
                                            require(!uiOne.isEmbeddedView());
                                            require(!uiOne.isLocalClient());
                                            require(one->accessFor(uiOne).error() == ViewAccessError::replacedView);
+                                           require(refusedRead(uiOne, files));
+                                           require(!refusedRead(uiTwo, files));
                                            ProvenPage late{served.app.port(), secretOne, samePage};
                                            const auto ui = served.ui(2);
                                            require(!ui.isEmbeddedView());
