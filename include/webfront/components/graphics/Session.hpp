@@ -261,15 +261,19 @@ public:
             options.proofs->revoke(gone);
     }
 
-    [[nodiscard]] std::expected<void, ViewAccessError> access(ViewId view_) const {
-        if (view_ == 0)
+    [[nodiscard]] std::expected<void, ViewAccessError> access(const ViewGrant& grant) const {
+        if (grant.view == 0)
             return std::unexpected(ViewAccessError::notAView);
         std::lock_guard lock(viewsMutex);
-        if (!former.contains(view_) && view_ != proven)
+        if (!former.contains(grant.view) && grant.view != proven)
             return std::unexpected(ViewAccessError::foreignView);
         if (detached)
             return std::unexpected(ViewAccessError::detached);
-        if (view_ != proven)
+        if (grant.view != proven)
+            return std::unexpected(ViewAccessError::replacedView);
+        if (!grant.connected())
+            return std::unexpected(ViewAccessError::notAView);
+        if (!options.proofs || !options.proofs->active(grant.view, grant.proof))
             return std::unexpected(ViewAccessError::replacedView);
         return {};
     }
@@ -615,29 +619,30 @@ public:
         return kept->surface->awaitIdle(timeout);
     }
 
-    /// Whether the view `view` is this session's current one. Any thread. Host operations (remount, detach, awaitIdle and
-    /// the container's events) stay reserved to the interface thread; a view only reaches what the application lets it
-    /// reach after this check.
-    [[nodiscard]] std::expected<void, ViewAccessError> access(ViewId view) const {
+    /// Whether the holder of `grant` is this session's current view. Any thread. Host operations (remount, detach,
+    /// awaitIdle and the container's events) stay reserved to the interface thread; a view only reaches what the
+    /// application lets it reach after this check.
+    [[nodiscard]] std::expected<void, ViewAccessError> access(const ViewGrant& grant) const {
         if (!state)
             return std::unexpected(ViewAccessError::detached);
-        return state->access(view);
+        return state->access(grant);
     }
-    /// access() for the view of a caller, `ui.viewId()`: a page identifier or a loopback address grants nothing.
+    /// access() for a caller, with `ui.viewGrant()`: a page identifier or a loopback address grants nothing.
     template <typename UI>
     [[nodiscard]] std::expected<void, ViewAccessError> accessFor(const UI& ui) const {
-        return access(ui.viewId());
+        return access(ui.viewGrant());
     }
-    /// Runs `work` on the interface thread on behalf of `view`, from any thread. Refused at once when access() is; dropped
-    /// without running when the view is replaced or the session detached before the loop reaches it.
-    std::expected<void, ViewAccessError> defer(ViewId view, std::function<void()> work) const {
-        if (auto allowed = access(view); !allowed)
+    /// Runs `work` on the interface thread on behalf of the holder of `grant`, from any thread. Refused at once when
+    /// access() is; dropped without running when the view is replaced, its proof revoked, the connection closed or the
+    /// session detached before the loop reaches it.
+    std::expected<void, ViewAccessError> defer(const ViewGrant& grant, std::function<void()> work) const {
+        if (auto allowed = access(grant); !allowed)
             return allowed;
         detail::postToInterface(
             state->executor,
             state->loopSession,
-            [session = std::weak_ptr{state}, view, work = std::move(work)] {
-                if (const auto held = session.lock(); held && held->access(view))
+            [session = std::weak_ptr{state}, grant, work = std::move(work)] {
+                if (const auto held = session.lock(); held && held->access(grant))
                     work();
             },
             3);

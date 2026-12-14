@@ -71,7 +71,8 @@ surface change, et la surface peut disparaître puis revenir sans que la vue se 
   `n` ; un `pageId` identique, une adresse de boucle locale ou la connexion d'une vue remplacée ne donnent aucun droit
   sur la surface. Le secret unique de l'application (ADR-020) ne distingue pas deux vues et n'en donne aucun. La preuve
   d'une vue est délivrée par `app.viewProofs()` ; révoquée, la connexion perd aussi la qualité de vue intégrée et de
-  client local. Une vue montée par un hôte n'a pas de `NativeWindow` : la fenêtre du frontend n'est pas la sienne.
+  client local, y compris pour ses lectures de fichiers déjà ouvertes. L'accès se juge sur ce que détient la
+  connexion (`ui.viewGrant()` : vue, preuve, connexion ouverte), rejugé quand un travail différé s'exécute. Une vue montée par un hôte n'a pas de `NativeWindow` : la fenêtre du frontend n'est pas la sienne.
 
 ### 4. Capacités, demandées et obtenues
 
