@@ -407,9 +407,13 @@ class Session {
         // Remembered first: if the request cannot be posted, the next operation on the interface thread carries it out.
         held->keepUntilDetached(held);
         held->detachAsked = true;
-        detail::postToInterface(held->executor, held->loopSession, [held] {
-            held->detach();
-        });
+        // A wake that fails once usually succeeds the next time. When it keeps failing, nothing can reach the interface
+        // thread: the state stays reachable for the next notification of the container.
+        for (int attempt = 0; attempt < 3; ++attempt)
+            if (detail::postToInterface(held->executor, held->loopSession, [held] {
+                    held->detach();
+                }))
+                return;
     }
 
 public:

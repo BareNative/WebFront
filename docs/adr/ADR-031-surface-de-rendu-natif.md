@@ -118,7 +118,6 @@ attente **bornée** (`awaitIdle(délai)`) sur le thread d'interface :
 - `idle` : aucun emprunt en cours, les surfaces révoquées sont libérées ;
 - `timedOut` : le délai est écoulé ; rien n'est libéré sous un emprunt, et le diagnostic est à la disposition de
   l'hôte ;
-- `wouldDeadlock` : le thread appelant détient lui-même un emprunt ;
 - `presenting` : la surface est encore disponible ; il faut d'abord la suspendre ou la perdre.
 
 `timedOut` n'autorise pas le retour d'un rappel qui retire la surface. Sur Android, l'adaptateur **atteint `idle` avant
@@ -136,7 +135,9 @@ aucune soumission avant la reprise, et ses files sont vides. Attendre les files 
 soumission partir juste après. L'adaptateur l'appelle, après `awaitIdle`, avant de rendre la main au système.
 
 Pour ne pas créer d'attente circulaire, un thread qui détient un emprunt **n'attend jamais le thread d'interface**
-(`invokeOnUIThread` en particulier). Le délai borne l'erreur si cette règle est enfreinte.
+(`invokeOnUIThread` en particulier). Le délai borne l'erreur si cette règle est enfreinte. Un emprunt tenu par le thread
+qui attend donne `timedOut` : la session ne prétend pas le détecter, un emprunt pouvant changer de thread sans qu'elle
+le voie.
 
 ### 7. Table des transitions
 

@@ -269,8 +269,8 @@ const Scenario hostDeadline{"A host that must release synchronously waits a boun
                                     auto lease = scene.surface().borrow();
                                     require(lease.has_value());
                                     require(scene.container->suspend());
-                                    then("waiting would never end and is refused", [&] {
-                                        require(*scene.session->awaitIdle(10s) == IdleStatus::wouldDeadlock);
+                                    then("the wait is bounded and releases nothing under the borrow", [&] {
+                                        require(*scene.session->awaitIdle(1ms) == IdleStatus::timedOut);
                                         lease->release();
                                         require(*scene.session->awaitIdle(1ms) == IdleStatus::idle);
                                     });
@@ -391,31 +391,6 @@ const Scenario overlappingCreations{"A creation that completes after a later one
                                             });
                                         });
                                     }};
-
-const Scenario movedLease{"The deadlock detection follows a lease to the thread that holds it", {"graphics"}, [] {
-                              Scene      scene;
-                              const auto generation = scene.container->present();
-                              require(generation.has_value());
-
-                              given("a borrow taken on the interface thread and handed to the render thread", [&] {
-                                  auto lease = scene.surface().borrow();
-                                  require(lease.has_value());
-                                  std::binary_semaphore taken{0};
-                                  std::binary_semaphore finish{0};
-                                  std::thread           render([&, moved = &*lease] {
-                                      const Lease owned{std::move(*moved)};
-                                      taken.release();
-                                      finish.acquire();
-                                  });
-                                  taken.acquire();
-                                  require(scene.container->suspend());
-                                  then("waiting times out rather than claiming a deadlock", [&] {
-                                      require(*scene.session->awaitIdle(1ms) == IdleStatus::timedOut);
-                                  });
-                                  finish.release();
-                                  render.join();
-                              });
-                          }};
 
 const Scenario refusedFromAnotherThread{"A surface announced from the wrong thread is still released, on the interface thread", {"graphics"}, [] {
                                             Scene      scene;

@@ -80,10 +80,9 @@ struct SurfaceSnapshot {
 
 /// @brief What awaitIdle() found.
 enum class IdleStatus : std::uint8_t {
-    idle,           ///< Nothing is borrowed and the revoked surfaces are released.
-    timedOut,       ///< Something is still borrowed: nothing was released under it.
-    wouldDeadlock,  ///< The calling thread holds a borrow.
-    presenting,     ///< The surface is still available: suspend or lose it first.
+    idle,        ///< Nothing is borrowed and the revoked surfaces are released.
+    timedOut,    ///< Something is still borrowed: nothing was released under it.
+    presenting,  ///< The surface is still available: suspend or lose it first.
 };
 
 namespace detail {
@@ -91,11 +90,10 @@ namespace detail {
 class SurfaceCore final : public std::enable_shared_from_this<SurfaceCore> {
 public:
     struct Slot {
-        Generation                   generation{0};
-        NativeSurface                surface;
-        std::size_t                  borrows{0};
-        bool                         revoked{false};
-        std::vector<std::thread::id> holders{};  // the thread of each borrow, to refuse a wait that would never end
+        Generation    generation{0};
+        NativeSurface surface;
+        std::size_t   borrows{0};
+        bool          revoked{false};
     };
     using Listener = std::function<void(const SurfaceSnapshot&)>;
 
@@ -182,17 +180,6 @@ public:
         });
     }
 
-    /// The thread now holding a borrow, after its lease was moved there.
-    void hand(std::shared_ptr<Slot> const& slot, std::thread::id& holder) noexcept {
-        const auto here = std::this_thread::get_id();
-        if (holder == here)
-            return;
-        std::lock_guard lock(mutex);
-        if (const auto found = std::ranges::find(slot->holders, holder); found != slot->holders.end())
-            *found = here;
-        holder = here;
-    }
-
     void fail(std::string why) {
         {
             std::lock_guard lock(mutex);
@@ -254,11 +241,7 @@ public:
 
     [[nodiscard]] IdleStatus awaitIdle(std::chrono::milliseconds timeout) {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
-        const auto here     = std::this_thread::get_id();
-        const auto held     = [&](const std::shared_ptr<Slot>& slot) {
-            return slot && std::ranges::find(slot->holders, here) != slot->holders.end();
-        };
-        const auto quiet = [&] {
+        const auto quiet    = [&] {
             return draining.empty() && (!current || current->borrows == 0);
         };
         // A release is host code, which may announce or resume a surface: what is found is judged again after each.
@@ -267,8 +250,6 @@ public:
                 std::unique_lock lock(mutex);
                 if (current && !suspended && !detached)
                     return IdleStatus::presenting;
-                if (held(current) || std::ranges::any_of(draining, held))
-                    return IdleStatus::wouldDeadlock;
                 if (quiet() && releasable.empty())
                     return IdleStatus::idle;
                 if (!quiet() && !changed.wait_until(lock, deadline, [&] {
@@ -290,12 +271,7 @@ public:
 
     // ---- any thread ----
 
-    struct Borrowed {
-        std::shared_ptr<Slot> slot;
-        std::thread::id       thread;
-    };
-
-    [[nodiscard]] std::expected<Borrowed, BorrowError> borrow() {
+    [[nodiscard]] std::expected<std::shared_ptr<Slot>, BorrowError> borrow() {
         std::lock_guard lock(mutex);
         if (detached)
             return std::unexpected(BorrowError::detached);
@@ -303,23 +279,19 @@ public:
             return std::unexpected(BorrowError::noSurface);
         if (suspended)
             return std::unexpected(BorrowError::suspended);
-        const auto here = std::this_thread::get_id();
-        current->holders.push_back(here);
         ++current->borrows;
-        return Borrowed{current, here};
+        return current;
     }
 
-    void giveBack(const Borrowed& borrowed) noexcept {
+    void giveBack(const std::shared_ptr<Slot>& borrowed) noexcept {
         bool release = false;
         {
             std::lock_guard lock(mutex);
-            auto&           slot = *borrowed.slot;
-            if (const auto found = std::ranges::find(slot.holders, borrowed.thread); found != slot.holders.end())
-                slot.holders.erase(found);
+            auto&           slot = *borrowed;
             --slot.borrows;
             if (slot.revoked && slot.borrows == 0) {
                 releasable.push_back(std::move(slot.surface.release));
-                std::erase(draining, borrowed.slot);
+                std::erase(draining, borrowed);
                 release = true;
             }
             changed.notify_all();
@@ -438,21 +410,18 @@ private:
 
 /// @brief A borrow of one generation of the surface. Movable, returned by release() or the destructor, from any thread.
 class Lease {
-    std::shared_ptr<detail::SurfaceCore> core;
-    detail::SurfaceCore::Borrowed        borrowed;
+    std::shared_ptr<detail::SurfaceCore>       core;
+    std::shared_ptr<detail::SurfaceCore::Slot> slot;
 
 public:
     Lease() = default;
-    Lease(std::shared_ptr<detail::SurfaceCore> surface, detail::SurfaceCore::Borrowed value) : core(std::move(surface)), borrowed(std::move(value)) { }
-    Lease(Lease&& other) noexcept : core(std::move(other.core)), borrowed(std::move(other.borrowed)) {
-        take();
-    }
+    Lease(std::shared_ptr<detail::SurfaceCore> surface, std::shared_ptr<detail::SurfaceCore::Slot> value) : core(std::move(surface)), slot(std::move(value)) { }
+    Lease(Lease&& other) noexcept : core(std::move(other.core)), slot(std::move(other.slot)) { }
     Lease& operator=(Lease&& other) noexcept {
         if (this != &other) {
             release();
-            core     = std::move(other.core);
-            borrowed = std::move(other.borrowed);
-            take();
+            core = std::move(other.core);
+            slot = std::move(other.slot);
         }
         return *this;
     }
@@ -465,32 +434,25 @@ public:
     /// False once the surface was revoked or the session suspended: start no further submission. A borrow already in use
     /// stays valid until it is returned.
     [[nodiscard]] bool current() const {
-        return core && core->isCurrent(borrowed.slot);
+        return core && core->isCurrent(slot);
     }
     [[nodiscard]] Generation generation() const noexcept {
-        return core ? borrowed.slot->generation : 0;
+        return core ? slot->generation : 0;
     }
     [[nodiscard]] SurfaceKind kind() const noexcept {
-        return core ? borrowed.slot->surface.kind : SurfaceKind::test;
+        return core ? slot->surface.kind : SurfaceKind::test;
     }
     /// The native object, valid while this borrow is held; null once returned.
     [[nodiscard]] void* native() const noexcept {
-        return core ? borrowed.slot->surface.handle : nullptr;
+        return core ? slot->surface.handle : nullptr;
     }
     /// Returns the borrow; without effect the second time.
     void release() noexcept {
         if (!core)
             return;
         const auto held = std::exchange(core, nullptr);
-        held->giveBack(borrowed);
-        borrowed = {};
-    }
-
-private:
-    /// The borrow now belongs to the thread that received the lease: awaitIdle() judges a deadlock on it.
-    void take() noexcept {
-        if (core)
-            core->hand(borrowed.slot, borrowed.thread);
+        held->giveBack(slot);
+        slot.reset();
     }
 };
 
