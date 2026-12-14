@@ -384,8 +384,10 @@ public:
         // A later loop, even on this thread, is not the one that posted work is bound to: the session stays with its own.
         if (state->executor.session() != state->loopSession)
             return std::unexpected(AttachFailure{AttachError::noInterfaceLoop, "the loop the session was attached in has ended", {}});
-        state->unmount();
-        if (auto failure = state->mount(std::move(container)))
+        // Host code runs below and may destroy this handle: the state lives until the operation returns.
+        const auto kept = state;
+        kept->unmount();
+        if (auto failure = kept->mount(std::move(container)))
             return std::unexpected(std::move(*failure));
         return {};
     }
@@ -396,7 +398,8 @@ public:
             return {};
         if (!state->onInterfaceThread())
             return std::unexpected(SessionError::wrongThread);
-        state->detach();
+        const auto kept = state;  // releasing the view runs host code, which may destroy this handle
+        kept->detach();
         return {};
     }
 

@@ -349,6 +349,24 @@ const Scenario foreignExceptions{"A host that throws something else than an exce
                                      });
                                  }};
 
+const Scenario destroyedFromCallback{"A host callback may destroy the session in the middle of a remount", {"graphics"}, [] {
+                                         TestLoop   loop;
+                                         const auto before   = TestContainer::make();
+                                         const auto after    = TestContainer::make();
+                                         auto       attached = Session::attach(loop.executor(), before, viewportOptions());
+                                         require(attached.has_value());
+                                         std::optional<Session> session{std::move(*attached)};
+                                         after->duringMount = [&session] {
+                                             session.reset();
+                                         };
+                                         const auto result = session->remount(after);
+                                         then("the remount fails and nothing is held", [&] {
+                                             require(!result.has_value());
+                                             require(nothingHeld(*before));
+                                             require(nothingHeld(*after));
+                                         });
+                                     }};
+
 namespace {
 void noLaunch(const std::string&) { }
 }  // namespace
