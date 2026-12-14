@@ -112,7 +112,7 @@ La révocation (perte, remplacement, détachement) est **asynchrone** : elle ref
 libère la surface quand le dernier emprunt est rendu. L'interface n'attend pas.
 
 Certains systèmes exigent davantage : Android demande que la surface ne serve plus au retour de `surfaceDestroyed`,
-UIKit que le GPU soit inactif en arrière-plan. L'hôte peut alors, après avoir suspendu ou perdu la surface, appeler une
+UIKit que l'application n'utilise plus le GPU en arrière-plan. L'hôte peut alors, après avoir suspendu ou perdu la surface, appeler une
 attente **bornée** (`awaitIdle(délai)`) sur le thread d'interface :
 
 - `idle` : aucun emprunt en cours, les surfaces révoquées sont libérées ;
@@ -121,13 +121,18 @@ attente **bornée** (`awaitIdle(délai)`) sur le thread d'interface :
 - `wouldDeadlock` : le thread appelant détient lui-même un emprunt ;
 - `presenting` : la surface est encore disponible ; il faut d'abord la suspendre ou la perdre.
 
-`timedOut` n'autorise pas l'adaptateur à laisser le système détruire une surface encore utilisée. L'adaptateur
-prend, quand il annonce la surface, **sa propre référence native** (`ANativeWindow_acquire`, rétention de la
-`CAMetalLayer`, référence sur l'objet du toolkit), qu'il rend dans `release` : l'objet reste valide tant qu'un
-emprunt le tient, et une soumission sur une surface que le système a détachée échoue par une erreur du GPU, pas par un
-accès à un objet détruit. Sur un système qui détruit la surface au retour du rappel sans référence possible,
-l'adaptateur répète l'attente jusqu'à `idle` (le délai sert à journaliser un moteur fautif) ; un hôte qui ne peut ni
-l'un ni l'autre n'offre pas de présentation native.
+`timedOut` n'autorise pas le retour d'un rappel qui retire la surface. Sur Android, l'adaptateur **atteint `idle` avant
+de rendre la main à `surfaceDestroyed`** : il répète l'attente, et le délai ne sert qu'à journaliser un moteur fautif ;
+un moteur qui ne rend jamais ses emprunts bloque le thread d'interface, comme il le bloquerait sans WebFront. Un hôte
+qui ne peut pas attendre n'offre pas de présentation native. En plus, l'adaptateur prend, quand il annonce la surface,
+**sa propre référence native** (`ANativeWindow_acquire`, rétention de la `CAMetalLayer`, référence sur l'objet du
+toolkit), qu'il rend dans `release` : un moteur qui enfreindrait ces règles reçoit une erreur du GPU plutôt qu'un accès
+à un objet détruit. Cette référence ne dispense pas d'attendre.
+
+`awaitIdle` ne compte que les emprunts de surface. L'inactivité du GPU qu'UIKit demande en arrière-plan couvre aussi les
+autres travaux du moteur : à la suspension, le moteur (réveillé par l'état publié) cesse de soumettre, et l'adaptateur
+appelle, après `awaitIdle`, l'attente d'inactivité que l'application lui fournit pour ses propres files. WebFront ne
+peut pas la connaître.
 
 Pour ne pas créer d'attente circulaire, un thread qui détient un emprunt **n'attend jamais le thread d'interface**
 (`invokeOnUIThread` en particulier). Le délai borne l'erreur si cette règle est enfreinte.
@@ -234,8 +239,8 @@ sequenceDiagram
 
 Examinées avec #498 et #904, à éprouver sur l'hôte simulé (#911) puis sur appareils (#904) :
 
-1. Une attente bornée sur le thread d'interface suffit à `surfaceDestroyed` et à l'arrière-plan UIKit ; un moteur qui
-   tient un emprunt le rend en quelques millisecondes.
+1. Une attente sur le thread d'interface suffit à `surfaceDestroyed` et, avec l'inactivité du moteur, à
+   l'arrière-plan UIKit ; un moteur qui tient un emprunt le rend en quelques millisecondes.
 2. La session survit à la recréation d'une Activity, pourvu que l'application la détienne hors de l'Activity.
 3. Deux scènes UIKit sont deux sessions indépendantes, sans état partagé.
 4. L'hôte peut annoncer les marges sûres et la rotation avec la géométrie.
