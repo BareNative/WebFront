@@ -434,9 +434,11 @@ public:
     Lease(Lease&& other) noexcept : core(std::move(other.core)), slot(std::move(other.slot)) { }
     Lease& operator=(Lease&& other) noexcept {
         if (this != &other) {
-            release();
-            core = std::move(other.core);
-            slot = std::move(other.slot);
+            // The old borrow is returned last: its release may destroy this lease, which is then already settled.
+            const auto previousCore = std::exchange(core, std::move(other.core));
+            const auto previousSlot = std::exchange(slot, std::move(other.slot));
+            if (previousCore)
+                previousCore->giveBack(previousSlot);
         }
         return *this;
     }
@@ -465,9 +467,10 @@ public:
     void release() noexcept {
         if (!core)
             return;
-        const auto held = std::exchange(core, nullptr);
-        held->giveBack(slot);
-        slot.reset();
+        // Returning the last borrow may run the native release here, which may destroy this lease: nothing is read after.
+        const auto held     = std::exchange(core, nullptr);
+        const auto returned = std::exchange(slot, nullptr);
+        held->giveBack(returned);
     }
 };
 
