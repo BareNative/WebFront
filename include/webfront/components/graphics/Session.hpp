@@ -159,6 +159,7 @@ public:
             mounted.reset();
             selection = previous;
             if (mounts == mountNumber) {
+                view.reset();
                 surface->drop("the mount failed");
                 container.reset();
             }
@@ -170,6 +171,7 @@ public:
                 return failure("the container mounted no view");
             if (abandoned())
                 return failure("the container closed while mounting the view");
+            view     = std::move(mounted);
             watching = target->watch(notifications);
             if (!watching)
                 return failure("the container could not be watched");
@@ -180,7 +182,6 @@ public:
         } catch (...) {
             return failure("the container threw while mounting the view");
         }
-        view         = std::move(mounted);
         subscription = std::move(watching);
         events       = std::move(notifications);
         viewId       = request.view;
@@ -409,11 +410,13 @@ class Session {
         held->detachAsked = true;
         // A wake that fails once usually succeeds the next time. When it keeps failing, nothing can reach the interface
         // thread: the state stays reachable for the next notification of the container.
-        for (int attempt = 0; attempt < 3; ++attempt)
-            if (detail::postToInterface(held->executor, held->loopSession, [held] {
-                    held->detach();
-                }))
-                return;
+        detail::postToInterface(
+            held->executor,
+            held->loopSession,
+            [held] {
+                held->detach();
+            },
+            3);
     }
 
 public:
@@ -517,11 +520,10 @@ public:
             return std::unexpected(SessionError::detached);
         if (!state->onInterfaceThread())
             return std::unexpected(SessionError::wrongThread);
-        state->honourPendingDetach();
-        if (!state)
-            return std::unexpected(SessionError::detached);
-        const auto kept = state->surface;  // a release run here is host code, which may destroy this handle
-        return kept->awaitIdle(timeout);
+        // Releases run from here on are host code, which may destroy this handle: only local owners are used.
+        const auto kept = state;
+        kept->honourPendingDetach();
+        return kept->surface->awaitIdle(timeout);
     }
 
     /// The configuration obtained. Interface thread; empty on a moved-from handle.

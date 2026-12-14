@@ -516,6 +516,49 @@ const Scenario releaseDuringWait{"A wait is not idle when a release made a surfa
                                      });
                                  }};
 
+const Scenario notificationAfterFailedWake{"A failed wake does not silence the listener", {"graphics"}, [] {
+                                               Scene scene;
+                                               scene.loop.failWakes(3);
+                                               std::thread([&] {
+                                                   static_cast<void>(scene.session->surface().borrow());
+                                               }).join();
+                                               require(scene.container->present().has_value());
+
+                                               given("a notification whose every posting failed", [&] {
+                                                   scene.loop.runUntilIdle();
+                                                   require(scene.seen.empty());
+                                                   then("the next change is delivered", [&] {
+                                                       require(scene.container->suspend());
+                                                       scene.loop.runUntilIdle();
+                                                       require(scene.seen.size() == 1);
+                                                       require(scene.seen.back().state == SurfaceState::suspended);
+                                                   });
+                                               });
+                                           }};
+
+const Scenario destroyedByReleaseWhileWaiting{"A release run by a wait may destroy the session", {"graphics"}, [] {
+                                                  Scene      scene;
+                                                  const auto receiver = scene.container->events();
+                                                  require(receiver != nullptr);
+                                                  auto surface    = scene.container->makeSurface();
+                                                  surface.release = [&, release = std::move(surface.release)] {
+                                                      release();
+                                                      scene.session.reset();
+                                                  };
+                                                  const auto generation = receiver->surfaceAvailable(std::move(surface));
+                                                  require(generation.has_value());
+                                                  Submission work{scene.surface()};
+                                                  require(scene.container->loseSurface(*generation));
+                                                  work.complete();
+
+                                                  given("a wait that runs that release", [&] {
+                                                      then("it returns without touching the destroyed handle", [&] {
+                                                          require(scene.session->awaitIdle(1s).has_value());
+                                                          require(!scene.session.has_value());
+                                                      });
+                                                  });
+                                              }};
+
 const Scenario viewReplacement{"Leaving a container revokes its surface and the new one presents without the page", {"graphics"}, [] {
                                    Scene      scene;
                                    const auto first = scene.container->present();

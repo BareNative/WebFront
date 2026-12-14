@@ -11,7 +11,6 @@
 
 #include "../../frontend/UIExecutor.hpp"
 
-#include <atomic>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -19,6 +18,16 @@
 #include <utility>
 
 namespace webfront::graphics::detail {
+
+/// Runs `work` on the interface thread of the loop `session`; it is dropped, on whatever thread notices, when no loop can
+/// run it. A later loop of the same executor, possibly on another thread, never runs work meant for this one. A posting
+/// that fails because the loop could not be woken, at once or later with the wake of another thread, is tried again while
+/// `attempts` remain; `givenUp` is then told that the work will never run.
+inline void postToInterface(const frontend::UIExecutor&               executor,
+                            const std::optional<frontend::UISession>& session,
+                            std::function<void()>                     work,
+                            unsigned                                  attempts = 1,
+                            std::function<void()>                     givenUp  = {});
 
 /// One posted piece of work, which frees itself when its operation completes, whatever the outcome.
 struct InterfaceJob {
@@ -29,38 +38,62 @@ struct InterfaceJob {
         void set_value() noexcept {
             const std::unique_ptr<InterfaceJob> owned{job};
             try {
-                owned->work();
+                if (owned->executor.session() == owned->session)
+                    owned->work();
+                else if (owned->givenUp)
+                    owned->givenUp();
             } catch (...) {
                 // Posted work has no caller to tell.
             }
         }
         void set_error(std::exception_ptr) noexcept {
             const std::unique_ptr<InterfaceJob> owned{job};
-            *owned->failed = true;
+            try {
+                if (owned->attempts > 1)
+                    postToInterface(owned->executor, owned->session, std::move(owned->work), owned->attempts - 1, std::move(owned->givenUp));
+                else if (owned->givenUp)
+                    owned->givenUp();
+            } catch (...) {
+                // Allocation failed: the work is dropped, as when no loop can run it.
+            }
         }
         void set_stopped() noexcept {
             const std::unique_ptr<InterfaceJob> owned{job};
+            try {
+                if (owned->givenUp)
+                    owned->givenUp();
+            } catch (...) {
+                // As above.
+            }
         }
     };
-    std::shared_ptr<std::atomic<bool>> failed{std::make_shared<std::atomic<bool>>(false)};
-    std::function<void()>              work;
+    frontend::UIExecutor                                                                                       executor;
+    std::optional<frontend::UISession>                                                                         session;
+    std::function<void()>                                                                                      work;
+    unsigned                                                                                                   attempts;
+    std::function<void()>                                                                                      givenUp;
     frontend::ex::connect_result_t<decltype(std::declval<const frontend::UIExecutor&>().schedule()), Receiver> operation;
 
-    InterfaceJob(const frontend::UIExecutor& loop, std::function<void()> function)
-        : work(std::move(function)), operation(frontend::ex::connect(loop.schedule(), Receiver{this})) { }
+    InterfaceJob(const frontend::UIExecutor&               loop,
+                 const std::optional<frontend::UISession>& expected,
+                 std::function<void()>                     function,
+                 unsigned                                  tries,
+                 std::function<void()>                     abandoned)
+        : executor(loop),
+          session(expected),
+          work(std::move(function)),
+          attempts(tries),
+          givenUp(std::move(abandoned)),
+          operation(frontend::ex::connect(loop.schedule(), Receiver{this})) { }
 };
 
-/// Runs `work` on the interface thread of the loop `session`; it is dropped, on whatever thread notices, when no loop can
-/// run it. A later loop of the same executor, possibly on another thread, never runs work meant for this one.
-/// False when the posting failed before this returns (the loop could not be woken): it may be tried again.
-inline bool postToInterface(const frontend::UIExecutor& executor, const std::optional<frontend::UISession>& session, std::function<void()> work) {
-    auto*      job    = new InterfaceJob(executor, [executor, session, work = std::move(work)] {
-        if (executor.session() == session)
-            work();
-    });
-    const auto failed = job->failed;  // the job frees itself, possibly before start() returns
+inline void postToInterface(const frontend::UIExecutor&               executor,
+                            const std::optional<frontend::UISession>& session,
+                            std::function<void()>                     work,
+                            unsigned                                  attempts,
+                            std::function<void()>                     givenUp) {
+    auto* job = new InterfaceJob(executor, session, std::move(work), attempts, std::move(givenUp));
     frontend::ex::start(job->operation);
-    return !*failed;
 }
 
 }  // namespace webfront::graphics::detail

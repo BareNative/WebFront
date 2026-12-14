@@ -369,9 +369,19 @@ private:
             notificationPending = true;
         }
         try {
-            postToInterface(executor, loopSession, [core = shared_from_this()] {
-                core->deliver();
-            });
+            // A posting that can never run leaves no notification pending, so that the next change asks again.
+            const auto self = shared_from_this();
+            postToInterface(
+                executor,
+                loopSession,
+                [self] {
+                    self->deliver();
+                },
+                3,
+                [self] {
+                    std::lock_guard lock(self->mutex);
+                    self->notificationPending = false;
+                });
         } catch (...) {
             std::lock_guard lock(mutex);
             notificationPending = false;

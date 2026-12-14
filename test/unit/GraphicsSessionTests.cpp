@@ -529,6 +529,52 @@ const Scenario retriedPosting{"A posting that fails once is tried again", {"grap
                                   });
                               }};
 
+const Scenario failedWithAnothersWake{"A posting queued behind a wake that fails later is tried again", {"graphics"}, [] {
+                                          TestLoop   loop;
+                                          const auto first  = TestContainer::make();
+                                          const auto second = TestContainer::make();
+                                          auto       one    = Session::attach(loop.executor(), first, viewportOptions());
+                                          auto       two    = Session::attach(loop.executor(), second, viewportOptions());
+                                          require(one.has_value() && two.has_value());
+
+                                          given("a detach queued while another thread's wake is about to fail", [&] {
+                                              loop.failWakes(1);
+                                              loop.duringNextWake([&] {
+                                                  elsewhere([&] {
+                                                      two->requestDetach();  // queued behind the wake in flight: returns before it fails
+                                                      return true;
+                                                  });
+                                              });
+                                              elsewhere([&] {
+                                                  one->requestDetach();
+                                                  return true;
+                                              });
+                                              loop.runUntilIdle();
+                                              then("both sessions are released without any notification of a container", [&] {
+                                                  require(nothingHeld(*first));
+                                                  require(nothingHeld(*second));
+                                              });
+                                          });
+                                      }};
+
+const Scenario closedWhileWatched{"A container closed from inside watch() releases the view before the notification returns", {"graphics"}, [] {
+                                      TestLoop    loop;
+                                      const auto  container  = TestContainer::make();
+                                      std::size_t viewsAfter = 1;
+                                      container->duringWatch = [&] {
+                                          const auto receiver = container->events();
+                                          require(receiver != nullptr);
+                                          require(receiver->containerLost().has_value());
+                                          viewsAfter = container->resources().views;
+                                      };
+                                      const auto result = Session::attach(loop.executor(), container, viewportOptions());
+                                      then("nothing is left mounted", [&] {
+                                          require(viewsAfter == 0);
+                                          require(!result.has_value());
+                                          require(nothingHeld(*container));
+                                      });
+                                  }};
+
 namespace {
 void noLaunch(const std::string&) { }
 }  // namespace

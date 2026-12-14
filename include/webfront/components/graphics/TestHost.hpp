@@ -42,7 +42,11 @@ class TestLoop {
     std::size_t              turned{0};
     std::atomic<unsigned>    wakeFailures{0};
 
+    std::function<void()> beforeWake{};
+
     void wake() {
+        if (beforeWake)
+            std::exchange(beforeWake, {})();
         if (wakeFailures != 0) {
             --wakeFailures;
             throw std::runtime_error("the test loop refuses to wake");
@@ -84,6 +88,10 @@ public:
     }
     [[nodiscard]] std::size_t turns() const noexcept {
         return turned;
+    }
+    /// Runs `during` inside the next wake, on the posting thread and before it fails if failWakes() asks so.
+    void duringNextWake(std::function<void()> during) {
+        beforeWake = std::move(during);
     }
     /// The next `count` wakes throw, as a host whose notification fails: the work each was for is given up with that error.
     void failWakes(unsigned count) noexcept {
