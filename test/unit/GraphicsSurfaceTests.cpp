@@ -435,6 +435,62 @@ const Scenario refusedFromAnotherThread{"A surface announced from the wrong thre
                                             });
                                         }};
 
+const Scenario reentrantRelease{"A surface release that calls back cannot damage the session", {"graphics"}, [] {
+                                    Scene      scene;
+                                    const auto receiver = scene.container->events();
+                                    require(receiver != nullptr);
+                                    std::optional<AttachError> nested;
+                                    auto                       surface = scene.container->makeSurface();
+                                    surface.release                    = [&, release = std::move(surface.release)] {
+                                        release();
+                                        if (const auto again = scene.session->remount(scene.container); !again)
+                                            nested = again.error().error;
+                                    };
+                                    require(receiver->surfaceAvailable(std::move(surface)).has_value());
+
+                                    given("a lost container whose release asks for a remount", [&] {
+                                        require(receiver->containerLost().has_value());
+                                        then("the remount is refused and can be asked afterwards", [&] {
+                                            require(nested == AttachError::reentrant);
+                                            require(scene.container->resources().views == 0);
+                                            require(scene.session->remount(scene.container).has_value());
+                                            require(scene.container->resources().views == 1);
+                                        });
+                                    });
+                                }};
+
+const Scenario offerChangesTheSession{"A surface is discarded when asking the offer changed the session", {"graphics"}, [] {
+                                          Scene      scene;
+                                          const auto receiver = scene.container->events();
+                                          require(receiver != nullptr);
+
+                                          given("a container closed while asked its offer", [&] {
+                                              scene.container->duringOffer = [&] {
+                                                  require(scene.container->close());
+                                              };
+                                              const auto result = receiver->surfaceAvailable(scene.container->makeSurface());
+                                              then("the surface is released and nothing is lent", [&] {
+                                                  require(result.error() == SessionError::detached);
+                                                  require(scene.container->resources().surfaces == 0);
+                                                  require(scene.surface().borrow().error() == BorrowError::detached);
+                                              });
+                                          });
+                                          given("a later surface announced while asked its offer", [&] {
+                                              Generation later             = 0;
+                                              scene.container->duringOffer = [&] {
+                                                  const auto announced = scene.container->present();
+                                                  require(announced.has_value());
+                                                  later = *announced;
+                                              };
+                                              const auto result = receiver->surfaceAvailable(scene.container->makeSurface());
+                                              then("the later one stays", [&] {
+                                                  require(result.error() == SessionError::superseded);
+                                                  require(scene.surface().snapshot().generation == later);
+                                                  require(scene.container->resources().surfaces == 1);
+                                              });
+                                          });
+                                      }};
+
 const Scenario viewReplacement{"Leaving a container revokes its surface and the new one presents without the page", {"graphics"}, [] {
                                    Scene      scene;
                                    const auto first = scene.container->present();
