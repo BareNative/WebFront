@@ -325,11 +325,29 @@ const Scenario restartedLoop{"Work posted for a loop that ended does not run on 
                                      then("nothing was destroyed in the new loop, and the thread that attached can still detach", [&] {
                                          require(session->attached());
                                          require(container->resources().views == 1);
+                                         const auto again = session->remount(container);
+                                         require(!again.has_value());
+                                         require(again.error().error == AttachError::noInterfaceLoop);
+                                         require(container->resources().views == 1);
                                          require(session->detach().has_value());
                                          require(nothingHeld(*container));
                                      });
                                  });
                              }};
+
+const Scenario foreignExceptions{"A host that throws something else than an exception still fails the attachment cleanly", {"graphics"}, [] {
+                                     TestLoop   loop;
+                                     const auto container   = TestContainer::make();
+                                     container->duringWatch = [] {
+                                         throw 42;  // NOLINT: what a foreign toolkit may do
+                                     };
+                                     const auto result = Session::attach(loop.executor(), container, viewportOptions());
+                                     then("the attachment fails and nothing is held", [&] {
+                                         require(!result.has_value());
+                                         require(result.error().error == AttachError::hostFailure);
+                                         require(nothingHeld(*container));
+                                     });
+                                 }};
 
 namespace {
 void noLaunch(const std::string&) { }
