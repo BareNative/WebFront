@@ -224,6 +224,22 @@ public:
             return std::unexpected(SessionError::detached);
         return receiver->surfaceAvailable(makeSurface());
     }
+    /// A full HD view at scale 1, the geometry a test starts from.
+    [[nodiscard]] static Geometry makeGeometry() {
+        return {
+            .bounds    = {.x = 0, .y = 0, .width = 1920, .height = 1080},
+            .scale     = 1,
+            .rotation  = Rotation::none,
+            .safeArea  = {},
+            .visible   = true,
+            .refreshHz = 60
+        };
+    }
+    /// Reports the geometry of the surface of `generation`; false when the session refused it or nothing is watching.
+    bool reshape(Generation generation, const Geometry& geometry) {
+        const auto receiver = events();
+        return receiver && receiver->geometryChanged(generation, geometry).has_value();
+    }
     /// The surface present() announces, to be sent by the test itself (late or to another receiver).
     [[nodiscard]] NativeSurface makeSurface() {
         ++counts->surfaces;
