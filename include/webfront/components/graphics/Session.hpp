@@ -58,6 +58,13 @@ struct AttachOptions {
 
 namespace detail {
 
+/// Runs `work` on the interface thread of the loop `session`; it is dropped, on whatever thread notices, when no loop can
+/// run it. A later loop of the same executor, possibly on another thread, never runs work meant for this one. A posting
+/// that fails because the loop could not be woken, at once or later with the wake of another thread, is tried again while
+/// `attempts` remain.
+inline void
+postToInterface(const frontend::UIExecutor& executor, const std::optional<frontend::UISession>& session, std::function<void()> work, unsigned attempts = 1);
+
 /// One posted piece of work, which frees itself when its operation completes, whatever the outcome.
 struct InterfaceJob {
     struct Receiver {
@@ -67,38 +74,39 @@ struct InterfaceJob {
         void set_value() noexcept {
             const std::unique_ptr<InterfaceJob> owned{job};
             try {
-                owned->work();
+                if (owned->executor.session() == owned->session)
+                    owned->work();
             } catch (...) {
                 // Posted work has no caller to tell.
             }
         }
         void set_error(std::exception_ptr) noexcept {
             const std::unique_ptr<InterfaceJob> owned{job};
-            *owned->failed = true;
+            try {
+                if (owned->attempts > 1)
+                    postToInterface(owned->executor, owned->session, std::move(owned->work), owned->attempts - 1);
+            } catch (...) {
+                // Allocation failed: the work is dropped, as when no loop can run it.
+            }
         }
         void set_stopped() noexcept {
             const std::unique_ptr<InterfaceJob> owned{job};
         }
     };
+    frontend::UIExecutor                                                                                       executor;
+    std::optional<frontend::UISession>                                                                         session;
     std::function<void()>                                                                                      work;
-    std::shared_ptr<std::atomic<bool>>                                                                         failed;
+    unsigned                                                                                                   attempts;
     frontend::ex::connect_result_t<decltype(std::declval<const frontend::UIExecutor&>().schedule()), Receiver> operation;
 
-    InterfaceJob(const frontend::UIExecutor& loop, std::function<void()> function)
-        : work(std::move(function)), failed(std::make_shared<std::atomic<bool>>(false)), operation(frontend::ex::connect(loop.schedule(), Receiver{this})) { }
+    InterfaceJob(const frontend::UIExecutor& loop, const std::optional<frontend::UISession>& expected, std::function<void()> function, unsigned tries)
+        : executor(loop), session(expected), work(std::move(function)), attempts(tries), operation(frontend::ex::connect(loop.schedule(), Receiver{this})) { }
 };
 
-/// Runs `work` on the interface thread of the loop `session`; it is dropped, on whatever thread notices, when no loop can
-/// run it. A later loop of the same executor, possibly on another thread, never runs work meant for this one. False when
-/// the posting failed before this returns (the loop could not be woken): it may be tried again.
-inline bool postToInterface(const frontend::UIExecutor& executor, const std::optional<frontend::UISession>& session, std::function<void()> work) {
-    auto*      job    = new InterfaceJob(executor, [executor, session, work = std::move(work)] {
-        if (executor.session() == session)
-            work();
-    });
-    const auto failed = job->failed;  // the job frees itself, possibly before start() returns
+inline void
+postToInterface(const frontend::UIExecutor& executor, const std::optional<frontend::UISession>& session, std::function<void()> work, unsigned attempts) {
+    auto* job = new InterfaceJob(executor, session, std::move(work), attempts);
     frontend::ex::start(job->operation);
-    return !*failed;
 }
 
 class SessionState;
@@ -178,6 +186,8 @@ public:
             watching.reset();
             mounted.reset();
             if (mounts == mountNumber)
+                view.reset();
+            if (mounts == mountNumber)
                 container.reset();
             return AttachFailure{AttachError::hostFailure, std::move(why), {}};
         };
@@ -187,6 +197,7 @@ public:
                 return failure("the container mounted no view");
             if (abandoned())
                 return failure("the container closed while mounting the view");
+            view     = std::move(mounted);
             watching = target->watch(notifications);
             if (!watching)
                 return failure("the container could not be watched");
@@ -197,7 +208,6 @@ public:
         } catch (...) {
             return failure("the container threw while mounting the view");
         }
-        view         = std::move(mounted);
         subscription = std::move(watching);
         events       = std::move(notifications);
         selection    = std::move(chosen);
@@ -327,11 +337,13 @@ class Session {
         held->detachAsked = true;
         // A wake that fails once usually succeeds the next time. When it keeps failing, nothing can reach the interface
         // thread: the state stays reachable for the next notification of the container.
-        for (int attempt = 0; attempt < 3; ++attempt)
-            if (detail::postToInterface(held->executor, held->loopSession, [held] {
-                    held->detach();
-                }))
-                return;
+        detail::postToInterface(
+            held->executor,
+            held->loopSession,
+            [held] {
+                held->detach();
+            },
+            3);
     }
 
 public:
