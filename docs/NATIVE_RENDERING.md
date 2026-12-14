@@ -63,12 +63,16 @@ if (!session)
 ```cpp
 auto surface = session->surface();                          // copyable, any thread
 for (std::uint64_t seen = 0; running;) {
-    const auto state = surface.wait(seen, std::chrono::milliseconds(100));  // no busy loop while hidden
+    if (auto lease = surface.borrow(); lease && lease->current()) {
+        void* target = lease->native();                     // read before the lease moves
+        engine.present(target, std::move(*lease));          // paced by the swapchain; released when the fence signals
+        continue;
+    }
+    // Nothing to draw into (no surface, suspended, hidden): sleep until the state changes instead of looping.
+    const auto state = surface.wait(seen, std::chrono::milliseconds(100));
     seen             = state.revision;
     if (state.state == SurfaceState::detached)
         break;
-    if (auto lease = surface.borrow(); lease && lease->current())
-        engine.present(lease->native(), std::move(*lease));  // released when the fence signals
 }
 ```
 
