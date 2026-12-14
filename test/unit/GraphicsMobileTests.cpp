@@ -223,6 +223,19 @@ const Scenario androidRecreated{"An Activity recreated replaces the view and kee
                                         require(session.remount(after.container).has_value());
                                         after.listen();
                                         after.surfaceCreated(screen(400, 900, 2.625));
+                                        then("the new view follows a rotation, and the old container's geometry is ignored", [&] {
+                                            application.published();
+                                            require(
+                                                after.events->geometryChanged(after.generation, screen(900, 400, 2.625, {}, Rotation::quarter), 0).has_value());
+                                            require(application.published() == Trace{"available 2363x1050"});
+                                            require(before.events->geometryChanged(before.generation, screen(10, 10, 1), 0).has_value());
+                                            require(application.published().empty());
+                                            const auto state = session.surface().snapshot();
+                                            require(state.geometry->rotation == Rotation::quarter);
+                                            require(engine.begin());
+                                            engine.end();
+                                            require(engine.presented == 1);
+                                        });
                                         then("the new container starts active, and only the new view is served", [&] {
                                             require(application.published() == Trace{"available 1050x2363"});
                                             require(engine.begin());
@@ -329,14 +342,18 @@ const Scenario twoScenes{
             require(second.presented == 1);
 
             // sceneDidDisconnect, then what was still on its way from that scene.
-            const auto view = connectionOf(*proofs, *scene);
+            const auto survivor = two.surface().snapshot();
+            const auto view     = connectionOf(*proofs, *scene);
             require(scene->events->containerClosed().has_value());
             require(!one.attached());
             require(scene->events->resume().has_value());
             require(scene->events->geometryChanged(scene->generation, screen(10, 10, 1), 0).has_value());
             require(!scene->events->surfaceAvailable(scene->container->makeSurface()).has_value());
-            application.published();
-
+            const auto after = two.surface().snapshot();
+            require(after.generation == survivor.generation && after.revision == survivor.revision);
+            require(after.state == SurfaceState::available);
+            require(after.geometry->pixels().width == 2048 && after.geometry->pixels().height == 1536);
+            require(after.geometry->safeArea.left == 0);
             require(one.access(view).error() == ViewAccessError::detached);
             require(two.access(view).error() == ViewAccessError::foreignView);
             require(!first.begin());
