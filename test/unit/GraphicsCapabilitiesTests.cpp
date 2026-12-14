@@ -100,7 +100,6 @@ const Scenario capabilitiesNegotiation{
                 {Composition::adjacentViewport, Presentation::nativeTarget,    InputRouting::page},
                 {       Composition::uiTexture,  Presentation::imageImport, InputRouting::regions},
                 {       Composition::uiTexture, Presentation::cpuImageCopy, InputRouting::regions},
-                {       Composition::uiTexture, Presentation::nativeTarget,    InputRouting::page},
                 {       Composition::uiTexture, Presentation::nativeTarget, InputRouting::toolkit},
             };
             then("a host that renders the page offscreen and injects the input may offer a texture with page input", [&] {
