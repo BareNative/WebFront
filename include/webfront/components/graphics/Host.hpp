@@ -58,8 +58,9 @@ struct NativeSurface {
     /// The ticket of the creation this surface answers, from ContainerEvents::surfaceRequested(); 0 for a surface the
     /// host did not have to create asynchronously.
     CreationTicket ticket{0};
-    /// The geometry the surface starts with, when the host knows it: it is then published with the surface.
-    std::optional<Geometry> geometry{};
+    /// The geometry the surface starts with, published with it. Left empty, the surface is not presentable until
+    /// geometryChanged() says otherwise.
+    Geometry geometry{};
 };
 
 /// @brief Why an operation on a session was refused.

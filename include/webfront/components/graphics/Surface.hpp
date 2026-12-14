@@ -79,12 +79,12 @@ struct SurfaceSnapshot {
     SurfaceState  state{SurfaceState::none};
     /// Why there is no surface, or why the last recreation failed; empty otherwise.
     std::string diagnostic{};
-    /// The geometry of the current surface, when the host gave one.
+    /// The geometry of the current surface; empty when there is none.
     std::optional<Geometry> geometry{};
 
     /// Whether a frame can be borrowed and would be seen.
     [[nodiscard]] bool presentable() const noexcept {
-        return state == SurfaceState::available && (!geometry || geometry->presentable());
+        return state == SurfaceState::available && geometry && geometry->presentable();
     }
 };
 
@@ -118,7 +118,7 @@ public:
             std::lock_guard lock(mutex);
             auto            slot = std::make_shared<Slot>();
             slot->generation     = ++generations;
-            geometry             = std::exchange(surface.geometry, std::nullopt);
+            geometry             = surface.geometry;
             slot->surface        = std::move(surface);
             generation           = slot->generation;
             if (current)
@@ -313,7 +313,7 @@ public:
             return std::unexpected(BorrowError::noSurface);
         if (suspended)
             return std::unexpected(BorrowError::suspended);
-        if (geometry && !geometry->presentable())
+        if (!geometry || !geometry->presentable())
             return std::unexpected(BorrowError::notPresentable);
         ++current->borrows;
         return current;
@@ -340,7 +340,7 @@ public:
 
     [[nodiscard]] bool isCurrent(const std::shared_ptr<Slot>& slot) const {
         std::lock_guard lock(mutex);
-        return !detached && !suspended && slot == current && !slot->revoked && (!geometry || geometry->presentable());
+        return !detached && !suspended && slot == current && !slot->revoked && geometry && geometry->presentable();
     }
 
     [[nodiscard]] SurfaceSnapshot snapshot() const {

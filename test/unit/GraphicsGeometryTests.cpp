@@ -95,6 +95,8 @@ const Scenario conversion{"Logical units become pixels by rounding each edge", {
                                       require(!at(0, 1, 0).valid());
                                       require(!at(std::numeric_limits<double>::quiet_NaN(), 1, 1).valid());
                                       require(!at(1e12, 1, 1).valid());
+                                      require(at(0, 1, std::numeric_limits<double>::infinity()).pixels() == PixelRect{});
+                                      require(!at(std::numeric_limits<double>::quiet_NaN(), 1, 1).presentable());
                                       auto rate      = at(0, 1, 1);
                                       rate.refreshHz = 0;
                                       require(!rate.valid());
@@ -153,6 +155,17 @@ const Scenario publication{"The state starts coherent and follows the display", 
                                    });
                                });
                            }};
+
+const Scenario withoutGeometry{"A surface announced without geometry is not presentable until the host gives one", {"graphics"}, [] {
+                                   Stage      stage;
+                                   const auto generation = stage.show({});
+                                   then("nothing is lent", [&] {
+                                       require(stage.surface().borrow().error() == BorrowError::notPresentable);
+                                       require(!stage.surface().snapshot().presentable());
+                                       require(stage.container->reshape(generation, TestContainer::makeGeometry()));
+                                       require(stage.surface().borrow().has_value());
+                                   });
+                               }};
 
 const Scenario occlusion{"A surface that would not be seen is not lent and costs no active loop", {"graphics"}, [] {
                              Stage      stage;

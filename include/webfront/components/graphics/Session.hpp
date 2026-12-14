@@ -320,7 +320,7 @@ inline std::expected<Generation, SessionError> MountEvents::surfaceAvailable(Nat
     auto& owner = **session;
     if (offered.handle == nullptr)
         return refuse(SessionError::invalidSurface);
-    if (offered.geometry && !offered.geometry->valid())
+    if (!offered.geometry.valid())
         return refuse(SessionError::invalidGeometry);
     if (offered.ticket != 0 && offered.ticket != owner.creations)
         return refuse(SessionError::superseded);

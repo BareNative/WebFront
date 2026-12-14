@@ -247,16 +247,21 @@ public:
         auto       done    = std::make_shared<bool>(false);
         auto       counted = counts;
         const auto at      = std::this_thread::get_id();
-        return {.kind = SurfaceKind::test, .handle = object.get(), .release = [counted, object, done, at] {
-                    if (std::exchange(*done, true)) {
-                        ++counted->releasedTwice;
-                        return;
-                    }
-                    if (std::this_thread::get_id() != at)
-                        ++counted->releasedAbroad;
-                    --counted->surfaces;
-                    ++counted->released;
-                }};
+        return {.kind   = SurfaceKind::test,
+                .handle = object.get(),
+                .release =
+                    [counted, object, done, at] {
+                        if (std::exchange(*done, true)) {
+                            ++counted->releasedTwice;
+                            return;
+                        }
+                        if (std::this_thread::get_id() != at)
+                            ++counted->releasedAbroad;
+                        --counted->surfaces;
+                        ++counted->released;
+                    },
+                .ticket   = 0,
+                .geometry = makeGeometry()};
     }
     /// Reports the surface of `generation` as destroyed; false when nothing is watching.
     bool loseSurface(Generation generation, std::string why = "the test destroyed the surface") {

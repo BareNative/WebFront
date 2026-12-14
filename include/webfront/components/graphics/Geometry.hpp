@@ -61,7 +61,10 @@ struct Geometry {
     bool operator==(const Geometry&) const = default;
 
     /// The pixels covered. Each edge is rounded to the nearest pixel on its own, then the size is their difference.
+    /// Empty for values that are not valid().
     [[nodiscard]] PixelRect pixels() const noexcept {
+        if (!valid())
+            return {};
         const auto edge = [this](double logical) {
             return static_cast<std::int32_t>(std::floor(logical * scale + 0.5));
         };
