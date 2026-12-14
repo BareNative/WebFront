@@ -91,12 +91,22 @@ The application holds the `Session` outside the Activity (or the scene's view co
 1. `onCreate`: `Session::attach` with the adapter's container. `surfaceCreated`: take `ANativeWindow_acquire`, then
    `surfaceAvailable`. A UIKit scene announces its `CAMetalLayer` the same way.
 2. `onPause` / `sceneDidEnterBackground`: `suspend()`; new borrows are refused.
-3. `surfaceDestroyed`: `surfaceLost`, then **wait until idle before returning**:
+3. `surfaceDestroyed`: suspend, then `surfaceLost`, then **wait until idle before returning**. Suspending first matters
+   when the notification is for an earlier generation and a newer surface is current: `awaitIdle` would otherwise answer
+   `presenting` at once while the old borrow is still in use. It is already done after `onPause`; if the application was
+   not paused, call `resume()` afterwards.
 
 ```cpp
+static_cast<void>(events->suspend());                       // nothing is lent while this callback waits
 static_cast<void>(events->surfaceLost(generation, "surfaceDestroyed"));
-while (session.awaitIdle(std::chrono::milliseconds(100)) == IdleStatus::timedOut)
+for (;;) {
+    const auto status = session.awaitIdle(std::chrono::milliseconds(100));
+    if (status == IdleStatus::idle)
+        break;                                               // the only answer that allows returning
+    if (!status)
+        std::abort();                                        // wrong thread or empty handle: nothing was waited for
     log("the engine still holds a borrow of the surface");
+}
 ```
 
 4. The Activity is recreated. Either the adapter keeps the view outside the Activity and keeps its container, and only
