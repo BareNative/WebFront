@@ -90,7 +90,12 @@ The application holds the `Session` outside the Activity (or the scene's view co
 
 1. `onCreate`: `Session::attach` with the adapter's container. `surfaceCreated`: take `ANativeWindow_acquire`, then
    `surfaceAvailable`. A UIKit scene announces its `CAMetalLayer` the same way.
-2. `onPause` / `sceneDidEnterBackground`: `suspend()`; new borrows are refused.
+2. `onPause` / `sceneDidEnterBackground`: `suspend()`; new borrows are refused. Suspending waits for nothing. An
+   Activity still gets `surfaceDestroyed` when its surface goes; a scene may stay in the background without ever losing
+   its layer, and UIKit requires the GPU to be unused by the time the callback returns. So `sceneDidEnterBackground`
+   suspends, then **waits until idle** (the loop of step 3), then runs the engine's quiescence before returning.
+   `awaitIdle` counts surface borrows only: quiescence is the application's own operation, which returns once the engine
+   acknowledged the suspension, will submit nothing before the resume, and its queues are empty.
 3. `surfaceDestroyed`: suspend, then `surfaceLost`, then **wait until idle before returning**. `events` is what the
    callback's container received, `current` what the adapter's current container received; they differ for a late callback
    of a container that a remount left. Such a container's notifications are ignored, its surface already revoked, but the
@@ -116,9 +121,7 @@ for (;;) {
 5. `onResume`: `resume()`. A new mount starts active: a suspension belongs to the container it was asked for.
 6. The system removes the scene: `containerClosed()`. Late notifications of a former container change nothing.
 
-UIKit also requires that the GPU is not used in the background. `awaitIdle` counts surface borrows only: after it, the
-adapter calls the application's own quiescence operation, which returns once the engine acknowledged the suspension,
-will submit nothing before the resume, and its queues are empty. Two scenes are two sessions with no shared state.
+Two scenes are two sessions with no shared state.
 
 ## Release deadlines
 
