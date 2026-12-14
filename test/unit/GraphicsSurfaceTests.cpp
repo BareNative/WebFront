@@ -639,6 +639,39 @@ const Scenario destroyedByReleaseAtRemount{"A release run by a pending detach ma
                                                });
                                            }};
 
+const Scenario destroyedByItsOwnReturn{"A native release may destroy the owner of the lease being returned", {"graphics"}, [] {
+                                           Scene      scene;
+                                           const auto receiver = scene.container->events();
+                                           require(receiver != nullptr);
+                                           std::optional<Lease> owner;
+                                           auto                 surface = scene.container->makeSurface();
+                                           surface.release              = [&, release = std::move(surface.release)] {
+                                               release();
+                                               owner.reset();
+                                           };
+                                           const auto generation = receiver->surfaceAvailable(std::move(surface));
+                                           require(generation.has_value());
+                                           auto lease = scene.surface().borrow();
+                                           require(lease.has_value());
+                                           owner.emplace(std::move(*lease));
+                                           require(scene.container->loseSurface(*generation));
+
+                                           given("a lease returned on the interface thread", [&] {
+                                               owner->release();
+                                               then("its owner is gone and the surface released once", [&] {
+                                                   require(!owner.has_value());
+                                                   require(scene.container->resources().released == 1);
+                                               });
+                                           });
+                                           given("a lease overwritten on the interface thread", [&] {
+                                               *owner = Lease{};
+                                               then("the same holds", [&] {
+                                                   require(!owner.has_value());
+                                                   require(scene.container->resources().released == 1);
+                                               });
+                                           });
+                                       }};
+
 const Scenario viewReplacement{"Leaving a container revokes its surface and the new one presents without the page", {"graphics"}, [] {
                                    Scene      scene;
                                    const auto first = scene.container->present();
