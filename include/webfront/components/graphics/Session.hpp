@@ -85,9 +85,13 @@ struct InterfaceJob {
         : work(std::move(function)), operation(frontend::ex::connect(loop.schedule(), Receiver{this})) { }
 };
 
-/// Runs `work` on the interface thread; it is dropped, on whatever thread notices, when no loop can run it.
-inline void postToInterface(const frontend::UIExecutor& executor, std::function<void()> work) {
-    auto* job = new InterfaceJob(executor, std::move(work));
+/// Runs `work` on the interface thread of the loop `session`; it is dropped, on whatever thread notices, when no loop can
+/// run it. A later loop of the same executor, possibly on another thread, never runs work meant for this one.
+inline void postToInterface(const frontend::UIExecutor& executor, const std::optional<frontend::UISession>& session, std::function<void()> work) {
+    auto* job = new InterfaceJob(executor, [executor, session, work = std::move(work)] {
+        if (executor.session() == session)
+            work();
+    });
     frontend::ex::start(job->operation);
 }
 
@@ -106,7 +110,7 @@ public:
 
 class SessionState final : public std::enable_shared_from_this<SessionState> {
 public:
-    SessionState(frontend::UIExecutor loop, AttachOptions asked) : executor(std::move(loop)), options(std::move(asked)) { }
+    SessionState(frontend::UIExecutor loop, AttachOptions asked) : executor(std::move(loop)), options(std::move(asked)), loopSession(executor.session()) { }
     SessionState(const SessionState&)            = delete;
     SessionState& operator=(const SessionState&) = delete;
     SessionState(SessionState&&)                 = delete;
@@ -134,18 +138,24 @@ public:
         } catch (const std::exception& error) {
             return AttachFailure{AttachError::hostFailure, error.what(), {}};
         }
-        auto negotiated = negotiate(offer, options.capabilities);
-        if (!negotiated) {
-            auto message = negotiated.error().message();
-            return AttachFailure{AttachError::capabilities, std::move(message), std::move(negotiated.error())};
+        // The first mount negotiates; a later one only checks that the configuration obtained is still offered, which keeps
+        // the choice: a container that offers more does not change it.
+        std::optional<Selection> chosen = selection;
+        if (chosen) {
+            if (!offer.provides(chosen->configuration))
+                return AttachFailure{AttachError::capabilitiesChanged, "the container no longer offers " + toString(chosen->configuration), {}};
+        } else {
+            auto negotiated = negotiate(offer, options.capabilities);
+            if (!negotiated) {
+                auto message = negotiated.error().message();
+                return AttachFailure{AttachError::capabilities, std::move(message), std::move(negotiated.error())};
+            }
+            chosen = std::move(*negotiated);
         }
-        if (selection && negotiated->configuration != selection->configuration)
-            return AttachFailure{AttachError::capabilitiesChanged,
-                                 "the container offers " + toString(negotiated->configuration) + " instead of " + toString(selection->configuration),
-                                 {}};
-        request = {.view = nextViewId(), .url = options.url, .configuration = negotiated->configuration};
+        request = {.view = nextViewId(), .url = options.url, .configuration = chosen->configuration};
 
-        // The container is remembered first: a notification it sends while mounting is judged against this mount.
+        // The container is remembered first: a notification it sends while mounting is judged against this mount. It is
+        // the host's: the session does not keep it alive.
         container = target;
         std::unique_ptr<MountedView>  mounted;
         std::unique_ptr<Subscription> watching;
@@ -177,7 +187,7 @@ public:
         view         = std::move(mounted);
         subscription = std::move(watching);
         events       = std::move(notifications);
-        selection    = std::move(*negotiated);
+        selection    = std::move(chosen);
         viewId       = request.view;
         return std::nullopt;
     }
@@ -187,9 +197,9 @@ public:
         ++mounts;
         viewId = 0;
         events.reset();
+        container.reset();
         auto watching = std::move(subscription);
         auto mounted  = std::move(view);
-        auto held     = std::move(container);
         watching.reset();
         mounted.reset();
     }
@@ -205,16 +215,17 @@ public:
         return ++last;
     }
 
-    frontend::UIExecutor  executor;
-    AttachOptions         options;
-    const std::thread::id interfaceThread{std::this_thread::get_id()};
+    frontend::UIExecutor                     executor;
+    AttachOptions                            options;
+    const std::optional<frontend::UISession> loopSession;  // the loop the view was mounted in
+    const std::thread::id                    interfaceThread{std::this_thread::get_id()};
     // Interface thread only.
-    std::shared_ptr<SurfaceContainer> container;
-    std::unique_ptr<MountedView>      view;
-    std::unique_ptr<Subscription>     subscription;
-    std::shared_ptr<MountEvents>      events;
-    std::optional<Selection>          selection;  // the configuration the session was given; fixed by the first mount
-    std::uint64_t                     mounts{0};
+    std::weak_ptr<SurfaceContainer> container;  // the host's: never kept alive
+    std::unique_ptr<MountedView>    view;
+    std::unique_ptr<Subscription>   subscription;
+    std::shared_ptr<MountEvents>    events;
+    std::optional<Selection>        selection;  // the configuration the session was given; fixed by the first mount
+    std::uint64_t                   mounts{0};
     // Read from any thread.
     std::atomic<bool>   detached{false};
     std::atomic<ViewId> viewId{0};
@@ -330,7 +341,7 @@ public:
             state->detach();
             return;
         }
-        detail::postToInterface(state->executor, [session = state] {
+        detail::postToInterface(state->executor, state->loopSession, [session = state] {
             session->detach();
         });
     }

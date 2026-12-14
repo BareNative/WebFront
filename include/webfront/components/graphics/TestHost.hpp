@@ -75,6 +75,14 @@ public:
     [[nodiscard]] std::size_t turns() const noexcept {
         return turned;
     }
+    /// Ends this loop and attaches a new one to the same executor on the calling thread, as a host that restarts its loop.
+    void restart() {
+        host.close();
+        wakes = 0;
+        host.attach([this] {
+            ++wakes;
+        });
+    }
     /// Ends the loop, as a window closing would: pending work is abandoned.
     void close() noexcept {
         host.close();

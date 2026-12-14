@@ -248,7 +248,7 @@ const Scenario containerRecreated{"A lost container keeps the session, which rem
                                               const auto again = session->remount(other);
                                               then("the session stays attached without a view and says so", [&] {
                                                   require(!again.has_value());
-                                                  require(again.error().error == AttachError::capabilities);
+                                                  require(again.error().error == AttachError::capabilitiesChanged);
                                                   require(session->attached());
                                                   require(session->view() == 0);
                                                   require(nothingHeld(*other));
@@ -264,6 +264,72 @@ const Scenario containerRecreated{"A lost container keeps the session, which rem
                                           });
                                       });
                                   }};
+
+const Scenario obtainedConfiguration{"A remount keeps the configuration the session obtained", {"graphics"}, [] {
+                                         TestLoop            loop;
+                                         const Configuration fallback{Composition::overlay, Presentation::nativeTarget, InputRouting::page};
+                                         const Configuration preferred{Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit};
+                                         const auto          before = TestContainer::make();
+                                         before->offered            = {.configurations = {fallback}};
+                                         auto session               = Session::attach(loop.executor(),
+                                                                                      before,
+                                                                                      {
+                                                                                          .capabilities = {.preferred = preferred, .fallbacks = {fallback}},
+                                                                                          .url          = "app://a"
+                                         });
+                                         require(session.has_value());
+                                         require(session->selection().fallback);
+
+                                         given("a new container that also offers the preferred configuration", [&] {
+                                             const auto after = TestContainer::make();
+                                             after->offered   = {
+                                                 .configurations = {preferred, fallback}
+                                             };
+                                             then("the fallback already obtained is kept", [&] {
+                                                 require(session->remount(after).has_value());
+                                                 require(session->selection().configuration == fallback);
+                                                 require(after->requests.front().configuration == fallback);
+                                             });
+                                         });
+                                     }};
+
+const Scenario borrowedContainer{"A session never keeps a host's container alive", {"graphics"}, [] {
+                                     TestLoop loop;
+                                     auto     container = TestContainer::make();
+                                     auto     session   = Session::attach(loop.executor(), container, viewportOptions());
+                                     require(session.has_value());
+                                     const std::weak_ptr<TestContainer> watched = container;
+                                     given("a host that drops its container", [&] {
+                                         container.reset();
+                                         then("the container is destroyed, and the session still detaches what it mounted", [&] {
+                                             require(watched.expired());
+                                             require(session->attached());
+                                             require(session->detach().has_value());
+                                         });
+                                     });
+                                 }};
+
+const Scenario restartedLoop{"Work posted for a loop that ended does not run on the next one", {"graphics"}, [] {
+                                 TestLoop   loop;
+                                 const auto container = TestContainer::make();
+                                 auto       session   = Session::attach(loop.executor(), container, viewportOptions());
+                                 require(session.has_value());
+
+                                 given("a detach requested from another thread, then a loop restarted", [&] {
+                                     elsewhere([&] {
+                                         session->requestDetach();
+                                         return true;
+                                     });
+                                     loop.restart();
+                                     loop.runUntilIdle();
+                                     then("nothing was destroyed in the new loop, and the thread that attached can still detach", [&] {
+                                         require(session->attached());
+                                         require(container->resources().views == 1);
+                                         require(session->detach().has_value());
+                                         require(nothingHeld(*container));
+                                     });
+                                 });
+                             }};
 
 namespace {
 void noLaunch(const std::string&) { }
