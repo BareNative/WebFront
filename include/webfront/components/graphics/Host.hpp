@@ -93,6 +93,9 @@ public:
 };
 
 /// @brief A container of a host, able to receive one session's view and surface.
+/// The session never keeps a container alive. The host calls containerLost() or containerClosed() before destroying one,
+/// which releases the view and the subscription while it is still valid; since it cannot be forced to, what mountView()
+/// and watch() return must also stay destructible once the container is gone.
 class SurfaceContainer {
 public:
     SurfaceContainer()                                   = default;

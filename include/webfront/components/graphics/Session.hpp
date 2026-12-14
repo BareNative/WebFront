@@ -40,6 +40,7 @@ enum class AttachError : std::uint8_t {
     capabilities,         ///< The container does not offer what is asked: see `refusal`.
     capabilitiesChanged,  ///< A new container no longer offers the configuration the session was given.
     hostFailure,          ///< The container refused to mount or to watch, or closed while doing it.
+    reentrant,            ///< Asked from a host callback of a mount or remount that is still running.
     detached,             ///< The session has been detached.
 };
 
@@ -230,6 +231,7 @@ public:
     std::shared_ptr<MountEvents>    events;
     std::optional<Selection>        selection;  // the configuration the session was given; fixed by the first mount
     std::uint64_t                   mounts{0};
+    bool                            remounting{false};
     // Read from any thread.
     std::atomic<bool>   detached{false};
     std::atomic<ViewId> viewId{0};
@@ -324,9 +326,18 @@ public:
         // A later loop, even on this thread, is not the one that posted work is bound to: the session stays with its own.
         if (state->executor.session() != state->loopSession)
             return std::unexpected(AttachFailure{AttachError::noInterfaceLoop, "the loop the session was attached in has ended", {}});
+        if (state->remounting)
+            return std::unexpected(AttachFailure{AttachError::reentrant, "a remount of this session is already running", {}});
         // Host code runs below and may destroy this handle: the state lives until the operation returns.
-        const auto kept = state;
+        const auto kept  = state;
+        kept->remounting = true;
+        const std::unique_ptr<bool, void (*)(bool*)> done{&kept->remounting, [](bool* running) {
+                                                              *running = false;
+                                                          }};
         kept->unmount();
+        // Releasing the old view ran host code, which may have detached the session.
+        if (kept->detached)
+            return std::unexpected(AttachFailure{AttachError::detached, "the session was detached while leaving its container", {}});
         if (auto failure = kept->mount(std::move(container)))
             return std::unexpected(std::move(*failure));
         return {};
