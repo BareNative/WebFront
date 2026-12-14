@@ -159,9 +159,13 @@ public:
             mounted.reset();
             selection = previous;
             if (mounts == mountNumber) {
+                // The mount is over before any host code runs: a surface announced from its cleanup is refused.
+                ++mounts;
+                ++leaving;
+                container.reset();
                 view.reset();
                 surface->drop("the mount failed");
-                container.reset();
+                --leaving;
             }
             return AttachFailure{AttachError::hostFailure, std::move(why), {}};
         };
@@ -446,7 +450,7 @@ public:
             return std::unexpected(AttachFailure{AttachError::invalidContainer, "no container was given", {}});
         auto session = std::make_shared<detail::SessionState>(loop, std::move(options));
         if (auto failure = session->mount(std::move(container))) {
-            session->detached = true;
+            session->detach();  // releases any surface the container announced before the mount failed
             return std::unexpected(std::move(*failure));
         }
         return Session{std::move(session)};
@@ -467,9 +471,9 @@ public:
         if (!container)
             return std::unexpected(AttachFailure{AttachError::invalidContainer, "no container was given", {}});
         // A later loop, even on this thread, is not the one that posted work is bound to: the session stays with its own.
-        if (state->executor.session() != state->loopSession)
+        if (kept->executor.session() != kept->loopSession)
             return std::unexpected(AttachFailure{AttachError::noInterfaceLoop, "the loop the session was attached in has ended", {}});
-        if (state->remounting || state->leaving != 0)
+        if (kept->remounting || kept->leaving != 0)
             return std::unexpected(AttachFailure{AttachError::reentrant, "the session is already leaving or changing its container", {}});
         kept->remounting = true;
         const std::unique_ptr<bool, void (*)(bool*)> done{&kept->remounting, [](bool* running) {

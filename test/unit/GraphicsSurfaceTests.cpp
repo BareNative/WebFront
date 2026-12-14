@@ -18,6 +18,7 @@
 #include <chrono>
 #include <optional>
 #include <semaphore>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -586,6 +587,57 @@ const Scenario releaseAfterFailedWake{"A release whose posting failed is tried a
                                               });
                                           });
                                       }};
+
+const Scenario announcedDuringFailedMount{"A surface announced while a failed mount is cleaned up is not retained", {"graphics"}, [] {
+                                              Scene      scene;
+                                              const auto container   = TestContainer::make();
+                                              bool       again       = false;
+                                              container->duringWatch = [&] {
+                                                  const auto receiver = container->events();
+                                                  require(receiver != nullptr);
+                                                  auto surface    = container->makeSurface();
+                                                  surface.release = [&, receiver, release = std::move(surface.release)] {
+                                                      release();
+                                                      again = receiver->surfaceAvailable(container->makeSurface()).has_value();
+                                                  };
+                                                  require(receiver->surfaceAvailable(std::move(surface)).has_value());
+                                                  throw std::runtime_error("the watch fails after announcing");
+                                              };
+                                              const auto result = Session::attach(scene.loop.executor(), container, surfaceOptions());
+
+                                              then("the attachment fails and every surface is released", [&] {
+                                                  require(!result.has_value());
+                                                  require(!again);
+                                                  scene.loop.runUntilIdle();
+                                                  require(container->resources().surfaces == 0);
+                                                  require(container->resources().released == 2);
+                                              });
+                                          }};
+
+const Scenario destroyedByReleaseAtRemount{"A release run by a pending detach may destroy the handle being remounted", {"graphics"}, [] {
+                                               Scene      scene;
+                                               const auto receiver = scene.container->events();
+                                               require(receiver != nullptr);
+                                               auto surface    = scene.container->makeSurface();
+                                               surface.release = [&, release = std::move(surface.release)] {
+                                                   release();
+                                                   scene.session.reset();
+                                               };
+                                               require(receiver->surfaceAvailable(std::move(surface)).has_value());
+                                               scene.loop.failWakes(3);
+                                               std::thread([&] {
+                                                   scene.session->requestDetach();
+                                               }).join();
+
+                                               given("a remount that carries the request out", [&] {
+                                                   const auto result = scene.session->remount(scene.container);
+                                                   then("it answers detached without touching the destroyed handle", [&] {
+                                                       require(!result.has_value());
+                                                       require(!scene.session.has_value());
+                                                       require(scene.container->resources().views == 0);
+                                                   });
+                                               });
+                                           }};
 
 const Scenario viewReplacement{"Leaving a container revokes its surface and the new one presents without the page", {"graphics"}, [] {
                                    Scene      scene;
