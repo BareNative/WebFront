@@ -1,0 +1,390 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-14
+//
+// WebFront — tests/unit
+// Role: Surface generations, borrows and asynchronous revocation, with a simulated engine and deterministic barriers.
+// Thread: worker-safe | Alloc: unrestricted
+// LLM: ADR-031 sections 6 and 7; every surface is released once, on the interface thread, after its last borrow
+
+// Revoking and recreating a surface without blocking the interface thread (#908, ADR-031). The engine is the test's own
+// threads; each interleaving is forced by semaphores, never by a delay.
+
+#include <webfront/components/graphics/Session.hpp>
+#include <webfront/components/graphics/TestHost.hpp>
+#include <webfront/testing/Bdd.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <optional>
+#include <semaphore>
+#include <thread>
+#include <utility>
+#include <vector>
+
+using namespace webfront::bdd;
+using namespace webfront::graphics;
+using namespace webfront::graphics::testing;
+using namespace std::chrono_literals;
+
+namespace {
+AttachOptions surfaceOptions(std::vector<SurfaceSnapshot>* seen = nullptr) {
+    AttachOptions options{
+        .capabilities = {.preferred = {Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit}, .fallbacks = {}},
+        .url          = "app://scene",
+        .listener     = {}
+    };
+    if (seen)
+        options.listener = [seen](const SurfaceSnapshot& state) {
+            seen->push_back(state);
+        };
+    return options;
+}
+
+/// An engine thread that borrows the surface, waits for the test, then returns the borrow.
+class Submission {
+    std::binary_semaphore borrowed{0};
+    std::binary_semaphore finish{0};
+    std::thread           thread;
+
+public:
+    std::atomic<bool> started{false};
+    std::atomic<bool> currentAfterSignal{true};
+    std::atomic<bool> nativeAfterSignal{false};
+
+    explicit Submission(Surface surface) {
+        thread = std::thread([this, surface] {
+            auto lease = surface.borrow();
+            started    = lease.has_value();
+            borrowed.release();
+            finish.acquire();
+            if (lease) {
+                currentAfterSignal = lease->current();
+                nativeAfterSignal  = lease->native() != nullptr;
+                lease->release();
+                lease->release();  // without effect
+            }
+        });
+        borrowed.acquire();
+    }
+    Submission(const Submission&)            = delete;
+    Submission& operator=(const Submission&) = delete;
+    Submission(Submission&&)                 = delete;
+    Submission& operator=(Submission&&)      = delete;
+    /// Lets the GPU work end: the borrow is returned on the engine thread.
+    void complete() {
+        finish.release();
+        thread.join();
+    }
+    ~Submission() {
+        if (thread.joinable())
+            complete();
+    }
+};
+
+struct Scene {
+    TestLoop                       loop;
+    std::shared_ptr<TestContainer> container = TestContainer::make();
+    std::vector<SurfaceSnapshot>   seen;
+    std::optional<Session>         session;
+
+    Scene() {
+        auto attached = Session::attach(loop.executor(), container, surfaceOptions(&seen));
+        require(attached.has_value());
+        session.emplace(std::move(*attached));
+    }
+    [[nodiscard]] Surface surface() const {
+        return session->surface();
+    }
+};
+}  // namespace
+
+const Scenario surfaceAppears{"A surface is borrowed once it is announced", {"graphics"}, [] {
+                                  Scene scene;
+                                  given("a session without a surface", [&] {
+                                      require(scene.surface().borrow().error() == BorrowError::noSurface);
+                                      require(scene.surface().snapshot().state == SurfaceState::none);
+                                      when("the host announces one", [&] {
+                                          const auto generation = scene.container->present();
+                                          require(generation.has_value());
+                                          then("it can be borrowed at once, without waiting for any page or connection", [&] {
+                                              auto lease = scene.surface().borrow();
+                                              require(lease.has_value());
+                                              require(lease->generation() == *generation);
+                                              require(lease->native() != nullptr);
+                                              require(lease->current());
+                                              require(scene.surface().snapshot().state == SurfaceState::available);
+                                          });
+                                          then("the application is notified on the next turn, with the latest state", [&] {
+                                              require(scene.seen.empty());
+                                              scene.loop.runUntilIdle();
+                                              require(scene.seen.size() == 1);
+                                              require(scene.seen.back().state == SurfaceState::available);
+                                              require(scene.seen.back().generation == *generation);
+                                          });
+                                          then("a suspended session refuses new borrows and a resumed one accepts them", [&] {
+                                              auto lease = scene.surface().borrow();
+                                              require(scene.container->suspend());
+                                              require(scene.surface().borrow().error() == BorrowError::suspended);
+                                              require(!lease->current());
+                                              require(lease->native() != nullptr);  // a borrow in use stays valid
+                                              require(scene.container->resume());
+                                              require(lease->current());
+                                              require(scene.surface().borrow().has_value());
+                                          });
+                                      });
+                                  });
+                              }};
+
+const Scenario lossDuringSubmission{"A surface lost during a submission is released once, after the submission", {"graphics"}, [] {
+                                        Scene      scene;
+                                        const auto first = scene.container->present();
+                                        require(first.has_value());
+                                        Submission work{scene.surface()};
+                                        require(work.started.load());
+
+                                        given("a submission in flight", [&] {
+                                            require(scene.container->loseSurface(*first, "the device was removed"));
+                                            then("new borrows are refused at once and nothing is released yet", [&] {
+                                                require(scene.surface().borrow().error() == BorrowError::noSurface);
+                                                require(scene.surface().snapshot().diagnostic == "the device was removed");
+                                                require(scene.container->resources().released == 0);
+                                                scene.loop.runUntilIdle();
+                                                require(scene.container->resources().released == 0);
+                                                work.complete();
+                                                require(!work.currentAfterSignal.load());
+                                                require(work.nativeAfterSignal.load());
+                                                then("the release runs on the interface thread, once", [&] {
+                                                    require(scene.container->resources().released == 0);  // posted by the engine thread
+                                                    scene.loop.runUntilIdle();
+                                                    require(scene.container->resources().released == 1);
+                                                    require(scene.container->resources().releasedTwice == 0);
+                                                    require(scene.container->resources().releasedAbroad == 0);
+                                                    require(scene.container->resources().surfaces == 0);
+                                                });
+                                            });
+                                        });
+                                        given("a new surface before the old submission ends", [&] {
+                                            require(scene.container->loseSurface(*first));
+                                            const auto second = scene.container->present();
+                                            require(second.has_value());
+                                            then("the new generation is borrowed while the old one drains, and each is released once", [&] {
+                                                require(*second > *first);
+                                                auto lease = scene.surface().borrow();
+                                                require(lease.has_value());
+                                                require(lease->generation() == *second);
+                                                work.complete();
+                                                scene.loop.runUntilIdle();
+                                                require(scene.container->resources().released == 1);
+                                                require(scene.container->resources().surfaces == 1);
+                                                lease->release();
+                                                require(scene.container->loseSurface(*second));
+                                                require(scene.container->resources().released == 2);
+                                                require(scene.container->resources().releasedTwice == 0);
+                                            });
+                                        });
+                                        given("a notification about the earlier generation", [&] {
+                                            require(scene.container->loseSurface(*first));
+                                            const auto second = scene.container->present();
+                                            require(second.has_value());
+                                            work.complete();
+                                            scene.loop.runUntilIdle();
+                                            then("it is ignored", [&] {
+                                                require(scene.container->loseSurface(*first));
+                                                require(scene.surface().snapshot().generation == *second);
+                                                require(scene.surface().borrow().has_value());
+                                            });
+                                        });
+                                    }};
+
+const Scenario closingDuringSubmission{"A close racing a submission releases everything without a circular wait", {"graphics"}, [] {
+                                           Scene      scene;
+                                           const auto generation = scene.container->present();
+                                           require(generation.has_value());
+                                           Submission work{scene.surface()};
+                                           require(work.started.load());
+
+                                           given("a container closed while the engine submits", [&] {
+                                               require(scene.container->close());
+                                               then("the session is detached and the interface thread was not blocked", [&] {
+                                                   require(!scene.session->attached());
+                                                   require(scene.surface().borrow().error() == BorrowError::detached);
+                                                   require(scene.container->resources().views == 0);
+                                                   require(scene.container->resources().released == 0);
+                                                   require(scene.session->detach().has_value());
+                                                   require(scene.session->detach().has_value());
+                                                   work.complete();
+                                                   scene.loop.runUntilIdle();
+                                                   require(scene.container->resources().released == 1);
+                                                   require(scene.container->resources().releasedTwice == 0);
+                                               });
+                                           });
+                                           given("a session dropped while the engine still holds the surface", [&] {
+                                               const Surface surface = scene.surface();
+                                               scene.session.reset();
+                                               then("the late end of the work releases the surface on the interface thread", [&] {
+                                                   require(surface.borrow().error() == BorrowError::detached);
+                                                   work.complete();
+                                                   scene.loop.runUntilIdle();
+                                                   require(scene.container->resources().released == 1);
+                                                   require(scene.container->resources().releasedAbroad == 0);
+                                               });
+                                           });
+                                       }};
+
+const Scenario hostDeadline{"A host that must release synchronously waits a bounded time", {"graphics"}, [] {
+                                Scene      scene;
+                                const auto generation = scene.container->present();
+                                require(generation.has_value());
+
+                                given("an available surface", [&] {
+                                    then("waiting is refused: it must be suspended or lost first", [&] {
+                                        const auto status = scene.session->awaitIdle(1ms);
+                                        require(status.has_value());
+                                        require(*status == IdleStatus::presenting);
+                                    });
+                                });
+                                given("a submission that ends after the surface is lost", [&] {
+                                    Submission work{scene.surface()};
+                                    require(scene.container->loseSurface(*generation));
+                                    then("a short wait times out and releases nothing", [&] {
+                                        const auto status = scene.session->awaitIdle(1ms);
+                                        require(*status == IdleStatus::timedOut);
+                                        require(scene.container->resources().released == 0);
+                                        work.complete();
+                                        require(*scene.session->awaitIdle(1s) == IdleStatus::idle);
+                                        require(scene.container->resources().released == 1);  // released before the callback returns
+                                    });
+                                    then("a wait that the submission ends releases before returning", [&] {
+                                        std::thread finisher([&] {
+                                            work.complete();
+                                        });
+                                        const auto  status = scene.session->awaitIdle(10s);
+                                        finisher.join();
+                                        require(*status == IdleStatus::idle);
+                                        require(scene.container->resources().released == 1);
+                                    });
+                                });
+                                given("a surface borrowed by the interface thread itself", [&] {
+                                    auto lease = scene.surface().borrow();
+                                    require(lease.has_value());
+                                    require(scene.container->suspend());
+                                    then("waiting would never end and is refused", [&] {
+                                        require(*scene.session->awaitIdle(10s) == IdleStatus::wouldDeadlock);
+                                        lease->release();
+                                        require(*scene.session->awaitIdle(1ms) == IdleStatus::idle);
+                                    });
+                                });
+                                given("a suspended surface still borrowed by the engine", [&] {
+                                    Submission work{scene.surface()};
+                                    require(scene.container->suspend());
+                                    then("waiting returns once the borrow is returned, without releasing the surface", [&] {
+                                        require(*scene.session->awaitIdle(1ms) == IdleStatus::timedOut);
+                                        work.complete();
+                                        require(*scene.session->awaitIdle(1s) == IdleStatus::idle);
+                                        require(scene.container->resources().released == 0);
+                                    });
+                                });
+                                given("a caller off the interface thread", [&] {
+                                    then("it is refused", [&] {
+                                        std::optional<SessionError> error;
+                                        std::thread([&] {
+                                            if (auto status = scene.session->awaitIdle(1ms); !status)
+                                                error = status.error();
+                                        }).join();
+                                        require(error == SessionError::wrongThread);
+                                    });
+                                });
+                            }};
+
+const Scenario recreationRevalidates{"A recreated surface is accepted only if the configuration is still offered", {"graphics"}, [] {
+                                         Scene      scene;
+                                         const auto first = scene.container->present();
+                                         require(first.has_value());
+
+                                         given("a container that no longer offers the configuration", [&] {
+                                             scene.container->offered = Offer::combining({Composition::overlay},
+                                                                                         {Presentation::nativeTarget},
+                                                                                         {InputRouting::page});
+                                             const auto again         = scene.container->present();
+                                             then("the new surface is refused and released, the old one is revoked and the reason is published", [&] {
+                                                 require(!again.has_value());
+                                                 require(again.error() == SessionError::capabilitiesChanged);
+                                                 require(scene.surface().borrow().error() == BorrowError::noSurface);
+                                                 require(!scene.surface().snapshot().diagnostic.empty());
+                                                 require(scene.container->resources().released == 2);
+                                                 require(scene.session->attached());
+                                                 scene.container->offered = TestContainer().offered;
+                                                 require(scene.container->present().has_value());
+                                                 require(scene.surface().borrow().has_value());
+                                             });
+                                         });
+                                         given("a surface without a handle", [&] {
+                                             const auto receiver = scene.container->events();
+                                             require(receiver != nullptr);
+                                             const auto refused = receiver->surfaceAvailable({});
+                                             then("it is refused", [&] {
+                                                 require(refused.error() == SessionError::invalidSurface);
+                                                 require(scene.surface().snapshot().generation == *first);
+                                             });
+                                         });
+                                         given("a surface announced after the session was detached", [&] {
+                                             const auto receiver = scene.container->events();
+                                             require(scene.session->detach().has_value());
+                                             const auto late = receiver->surfaceAvailable(scene.container->makeSurface());
+                                             then("it is released at once", [&] {
+                                                 require(!late.has_value());
+                                                 require(scene.container->resources().surfaces == 0);
+                                             });
+                                         });
+                                         given("a surface creation that failed", [&] {
+                                             const auto receiver = scene.container->events();
+                                             require(receiver != nullptr);
+                                             require(receiver->surfaceFailed("no memory for the swapchain").has_value());
+                                             then("the reason is published", [&] {
+                                                 require(scene.surface().snapshot().diagnostic == "no memory for the swapchain");
+                                             });
+                                         });
+                                     }};
+
+const Scenario viewReplacement{"Leaving a container revokes its surface and the new one presents without the page", {"graphics"}, [] {
+                                   Scene      scene;
+                                   const auto first = scene.container->present();
+                                   require(first.has_value());
+                                   Submission work{scene.surface()};
+
+                                   given("a remount while the engine submits", [&] {
+                                       const auto next = TestContainer::make();
+                                       require(scene.session->remount(next).has_value());
+                                       then("the old surface drains and the new generation presents as soon as it is announced", [&] {
+                                           require(scene.surface().borrow().error() == BorrowError::noSurface);
+                                           require(scene.container->resources().released == 0);
+                                           const auto second = next->present();
+                                           require(second.has_value());
+                                           require(*second > *first);
+                                           require(scene.surface().borrow().has_value());
+                                           work.complete();
+                                           scene.loop.runUntilIdle();
+                                           require(scene.container->resources().released == 1);
+                                       });
+                                   });
+                               }};
+
+const Scenario closedLoopKeepsReleases{"A release is never run off the interface thread when the loop has closed", {"graphics"}, [] {
+                                           Scene      scene;
+                                           const auto generation = scene.container->present();
+                                           require(generation.has_value());
+                                           Submission work{scene.surface()};
+                                           require(scene.container->loseSurface(*generation));
+                                           scene.loop.close();
+                                           work.complete();
+
+                                           given("a borrow returned after the loop closed", [&] {
+                                               then("nothing is released until the interface thread asks", [&] {
+                                                   require(scene.container->resources().released == 0);
+                                                   require(*scene.session->awaitIdle(1ms) == IdleStatus::idle);
+                                                   require(scene.container->resources().released == 1);
+                                                   require(scene.container->resources().releasedAbroad == 0);
+                                               });
+                                           });
+                                       }};

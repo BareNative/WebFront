@@ -29,6 +29,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -91,10 +92,14 @@ public:
 
 /// @brief What a container has been asked to hold, and what it still holds.
 struct Resources {
-    std::size_t views{0};          ///< Mounted and not destroyed.
-    std::size_t subscriptions{0};  ///< Watching and not dropped.
-    std::size_t mounted{0};        ///< Views ever mounted.
-    std::size_t watched{0};        ///< Subscriptions ever made.
+    std::size_t views{0};           ///< Mounted and not destroyed.
+    std::size_t subscriptions{0};   ///< Watching and not dropped.
+    std::size_t surfaces{0};        ///< Announced and not released.
+    std::size_t mounted{0};         ///< Views ever mounted.
+    std::size_t watched{0};         ///< Subscriptions ever made.
+    std::size_t released{0};        ///< Surfaces released.
+    std::size_t releasedTwice{0};   ///< Releases beyond the first: always 0 for a correct session.
+    std::size_t releasedAbroad{0};  ///< Releases off the interface thread: always 0 while the loop runs.
 };
 
 /// @brief A container that does what the test tells it to.
@@ -178,6 +183,45 @@ public:
         if (duringWatch)
             duringWatch();
         return subscription;
+    }
+
+    /// Announces a new surface, whose release is counted; the generation, or why the session refused it.
+    std::expected<Generation, SessionError> present() {
+        const auto receiver = events();
+        if (!receiver)
+            return std::unexpected(SessionError::detached);
+        return receiver->surfaceAvailable(makeSurface());
+    }
+    /// The surface present() announces, to be sent by the test itself (late or to another receiver).
+    [[nodiscard]] NativeSurface makeSurface() {
+        ++counts->surfaces;
+        auto       object  = std::make_shared<int>(0);
+        auto       done    = std::make_shared<bool>(false);
+        auto       counted = counts;
+        const auto at      = std::this_thread::get_id();
+        return {.kind = SurfaceKind::test, .handle = object.get(), .release = [counted, object, done, at] {
+                    if (std::exchange(*done, true)) {
+                        ++counted->releasedTwice;
+                        return;
+                    }
+                    if (std::this_thread::get_id() != at)
+                        ++counted->releasedAbroad;
+                    --counted->surfaces;
+                    ++counted->released;
+                }};
+    }
+    /// Reports the surface of `generation` as destroyed; false when nothing is watching.
+    bool loseSurface(Generation generation, std::string why = "the test destroyed the surface") {
+        const auto receiver = events();
+        return receiver && receiver->surfaceLost(generation, std::move(why)).has_value();
+    }
+    bool suspend() {
+        const auto receiver = events();
+        return receiver && receiver->suspend().has_value();
+    }
+    bool resume() {
+        const auto receiver = events();
+        return receiver && receiver->resume().has_value();
     }
 
     /// The receiver of the latest watch, empty when the session dropped it.

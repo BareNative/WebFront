@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -27,10 +28,36 @@ namespace webfront::graphics {
 /// @brief A view's identifier: unique in the process and never reused, 0 meaning no view.
 using ViewId = std::uint64_t;
 
+/// @brief A surface's number within its session: increasing and never reused, 0 meaning no surface. A notification or a
+/// borrow names it, so that one meant for an earlier surface is recognized even if the native address was reused.
+using Generation = std::uint64_t;
+
+/// @brief What the handle of a native surface points to.
+enum class SurfaceKind : std::uint8_t {
+    test,                 ///< No toolkit: a test's own object.
+    win32Window,          ///< `HWND`.
+    cocoaLayer,           ///< `CAMetalLayer*` of a macOS view.
+    x11Window,            ///< X11 `Window`, carried in the pointer.
+    waylandSurface,       ///< `wl_surface*`.
+    gtkWidget,            ///< `GtkWidget*`.
+    androidNativeWindow,  ///< `ANativeWindow*`.
+    uiKitLayer,           ///< `CAMetalLayer*` of a UIKit view.
+};
+
+/// @brief A surface the host announces. The host holds its own native reference on `handle` until `release` runs.
+struct NativeSurface {
+    SurfaceKind kind{SurfaceKind::test};
+    void*       handle{nullptr};
+    /// Called exactly once, on the interface thread, after the surface was revoked and every borrow returned.
+    std::function<void()> release{};
+};
+
 /// @brief Why an operation on a session was refused.
 enum class SessionError : std::uint8_t {
-    wrongThread,  ///< Not called on the interface thread.
-    detached,     ///< The session has been detached.
+    wrongThread,          ///< Not called on the interface thread.
+    detached,             ///< The session has been detached.
+    invalidSurface,       ///< A surface without a handle.
+    capabilitiesChanged,  ///< The container no longer offers the configuration the session was given.
 };
 
 [[nodiscard]] constexpr std::string_view toString(SessionError error) noexcept {
@@ -39,6 +66,10 @@ enum class SessionError : std::uint8_t {
             return "not on the interface thread";
         case SessionError::detached:
             return "the session is detached";
+        case SessionError::invalidSurface:
+            return "the surface has no handle";
+        case SessionError::capabilitiesChanged:
+            return "the container no longer offers the configuration";
     }
     return "unknown session error";
 }
@@ -90,6 +121,17 @@ public:
     virtual SessionResult containerLost() = 0;
     /// The container is gone for good (the window closed, the scene was removed): the session is detached.
     virtual SessionResult containerClosed() = 0;
+
+    /// A surface is ready to present into; it replaces the current one, which is revoked. The session takes `surface` in
+    /// every case: when it is refused, its release() has run before this returns.
+    virtual std::expected<Generation, SessionError> surfaceAvailable(NativeSurface surface) = 0;
+    /// The surface of `generation` is destroyed; `why` goes into the diagnostic. Ignored for an earlier generation.
+    virtual SessionResult surfaceLost(Generation generation, std::string why) = 0;
+    /// The host could not create a surface: the reason is published.
+    virtual SessionResult surfaceFailed(std::string why) = 0;
+    /// Borrows are refused until resume(); a borrow in use stays valid.
+    virtual SessionResult suspend() = 0;
+    virtual SessionResult resume()  = 0;
 };
 
 /// @brief A container of a host, able to receive one session's view and surface.
