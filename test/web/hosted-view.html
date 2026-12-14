@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hosted view association</title>
+<script>
+    // A host's adapter runs the script of its view's proof at the start of each document (ADR-031). The page plays that
+    // adapter on its second load: the script C++ issued runs here, before WebFront.js takes the proof.
+    const hosted = sessionStorage.getItem("hostedViewScript");
+    if (hosted) new Function(hosted)();
+    // Keeps the bridge's socket, to lose the link as a network would.
+    const sockets = [];
+    window.WebSocket = class extends WebSocket {
+        constructor(...args) {
+            super(...args);
+            sockets.push(this);
+        }
+    };
+</script>
+<script src="WebFront.js"></script>
+<script>
+    (async () => {
+        const call = (name, ...args) => webFront.cppFunction(name)(...args);
+        try {
+            await webFront.ready;
+            if ("__webfrontView" in window) throw new Error("the proof is still readable by the page");
+            if (!hosted) {
+                const script = await call("hosted.script");
+                const foreign = {};
+                foreign.top = foreign;
+                new Function("window", "location", script)(foreign, {origin: location.origin + "0"});
+                if ("__webfrontView" in foreign) throw new Error("a foreign origin received the proof");
+                sessionStorage.setItem("hostedViewScript", script);
+                location.reload();
+                return;
+            }
+            await call("hosted.connected");
+            webFront.reconnect = {delay: 50};
+            const again = new Promise(resolve => webFront.onReconnect(resolve));
+            sockets[sockets.length - 1].close();
+            await again;
+            await call("hosted.connected");
+            sessionStorage.removeItem("hostedViewScript");
+            await call("hosted.done");
+        } catch (error) {
+            sessionStorage.removeItem("hostedViewScript");
+            await call("hosted.failed", String(error)).catch(() => {});
+        }
+    })();
+</script>
