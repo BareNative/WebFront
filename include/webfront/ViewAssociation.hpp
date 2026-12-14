@@ -23,8 +23,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace webfront {
 
@@ -94,4 +100,56 @@ inline std::string newViewSecret() {
 }
 
 }  // namespace detail
+
+/// The script a host's adapter runs at the start of the documents of a view it mounts, so that WebFront.js presents the
+/// view's proof: empty when there is no secret or the launch is not well formed.
+[[nodiscard]] inline std::string viewLaunchScript(const ViewLaunch& launch) {
+    return detail::viewSecretScript(launch.secret, launch.origin);
+}
+
+/// The proofs of the views a host mounts itself (ADR-031): one secret per view, matched in the WebSocket handshake like
+/// the launch secret and revoked with the view. Thread-safe.
+class ViewProofs {
+    mutable std::mutex                    mutex;
+    std::string                           origin;
+    std::map<std::uint64_t, std::string> secrets;
+
+public:
+    /// The origin the views' documents are served from, given with every proof issued afterwards.
+    void serveFrom(std::string applicationOrigin) {
+        std::lock_guard lock(mutex);
+        origin = std::move(applicationOrigin);
+    }
+
+    /// A new proof for the view `view`, which replaces any proof it already had. 0 names no view.
+    [[nodiscard]] ViewLaunch issue(std::uint64_t view) {
+        if (view == 0)
+            throw std::invalid_argument("webfront::ViewProofs: 0 names no view");
+        auto            secret = detail::newViewSecret();
+        std::lock_guard lock(mutex);
+        secrets[view] = secret;
+        return {std::move(secret), origin};
+    }
+
+    void revoke(std::uint64_t view) noexcept {
+        std::lock_guard lock(mutex);
+        secrets.erase(view);
+    }
+
+    [[nodiscard]] bool active(std::uint64_t view) const noexcept {
+        std::lock_guard lock(mutex);
+        return secrets.contains(view);
+    }
+
+    /// The view whose proof `presented` is, or 0. Every proof is compared, each in constant time.
+    [[nodiscard]] std::uint64_t match(std::string_view presented) const noexcept {
+        std::lock_guard lock(mutex);
+        std::uint64_t   found = 0;
+        for (const auto& [view, secret] : secrets)
+            if (detail::viewSecretMatches(secret, presented))
+                found = view;
+        return found;
+    }
+};
+
 }  // namespace webfront

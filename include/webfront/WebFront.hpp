@@ -197,6 +197,13 @@ public:
         return webFront->isEmbeddedView(webLinkId, generation);
     }
 
+    /// The view this connection proved to be, among those a host mounted with BasicWF::viewProofs(); 0 for any other
+    /// connection (the application's own view, the system browser, a remote client) and once the connection is gone. It
+    /// stays after the view is replaced, when isEmbeddedView() turns false: a graphics session tells the two apart.
+    [[nodiscard]] std::uint64_t viewId() const {
+        return webFront->viewIdOf(webLinkId, generation);
+    }
+
     /// The native window this connection's view lives in, for a native dialog's parent (ADR-020). Only the view of an
     /// embedded frontend has one: any other connection (the system browser, a remote client, a loopback peer) gets
     /// `notEmbedded`, so a dialog never attaches to a window that is not the caller's. Otherwise the answers and the
@@ -1051,6 +1058,14 @@ public:
             return {};
     }
 
+    /// The proofs a host's own views present (ADR-031): pass them to graphics::Session::attach(). A connection that
+    /// presents one is an embedded view of this application (UI::isEmbeddedView, UI::viewId) until the proof is revoked.
+    /// The documents of such a view are those this server serves.
+    [[nodiscard]] std::shared_ptr<ViewProofs> viewProofs() {
+        hostedViews->serveFrom(detail::browserOrigin(httpAddress, httpPort, networking::secureTransport<Net>));
+        return hostedViews;
+    }
+
     /// The native window of the frontend (see frontend/NativeWindow.hpp), or a handle that answers `unsupported` for a
     /// frontend without one. It names the window, not a connection: UI::nativeWindow() also checks that the caller's view
     /// is that window.
@@ -1177,11 +1192,18 @@ private:
     [[nodiscard]] bool isEmbeddedView(WebLinkId id, WebLinkGeneration generation) const {
         std::scoped_lock lock{linksMutex};
         const auto       found = webLinks.find(id);
-        return found != webLinks.end() && found->second.generation == generation && !found->second.closed && found->second.viewAssociated;
+        return found != webLinks.end() && found->second.generation == generation && !found->second.closed && provenView(found->second);
+    }
+
+    [[nodiscard]] std::uint64_t viewIdOf(WebLinkId id, WebLinkGeneration generation) const {
+        std::scoped_lock lock{linksMutex};
+        const auto       found = webLinks.find(id);
+        return found != webLinks.end() && found->second.generation == generation && !found->second.closed ? found->second.viewId : 0;
     }
 
     [[nodiscard]] frontend::NativeWindowResult nativeWindowOf(WebLinkId id, WebLinkGeneration generation) const {
-        if (!isEmbeddedView(id, generation))
+        // A view a host mounted is not in the frontend's window: a dialog never attaches to a window that is not the caller's.
+        if (!isEmbeddedView(id, generation) || viewIdOf(id, generation) != 0)
             return std::unexpected(frontend::NativeWindowError::notEmbedded);
         return nativeWindow().get();
     }
@@ -1208,7 +1230,7 @@ private:
         std::scoped_lock lock{linksMutex};
         const auto       found = webLinks.find(id);
         return found != webLinks.end() && found->second.generation == generation && !found->second.closed
-               && (found->second.viewAssociated || (trustLoopbackClients && found->second.loopbackPeer));
+               && (provenView(found->second) || (trustLoopbackClients && found->second.loopbackPeer));
     }
 
     /// The UI of the connection that now owns `id` (generation 0, reaching nothing, when none does).
@@ -2255,8 +2277,8 @@ private:
             for (const auto& [id, connection] : webLinks) {
                 inspect::BrowserInfo info;
                 info.id           = id;
-                info.embeddedView = !connection.closed && connection.viewAssociated;
-                info.localClient  = !connection.closed && (connection.viewAssociated || (trustLoopbackClients && connection.loopbackPeer));
+                info.embeddedView = !connection.closed && provenView(connection);
+                info.localClient  = !connection.closed && (provenView(connection) || (trustLoopbackClients && connection.loopbackPeer));
                 info.started      = connection.stage == Connection::Stage::started;
                 info.closed       = connection.closed;
                 info.caller       = caller != nullptr && *caller == UI{const_cast<BasicWF&>(*this), id, connection.generation};
@@ -2703,6 +2725,7 @@ private:
     ContentPolicy                           contentPolicy;
     WindowOptions                           windowOptions;
     const std::string                       viewSecret = detail::newViewSecret();  // this launch's proof of an embedded view
+    const std::shared_ptr<ViewProofs>       hostedViews = std::make_shared<ViewProofs>();
     const bool                              trustLoopbackClients;
     const bool                              ptyPagesAllowed;
     const std::chrono::milliseconds         defaultCallTimeout;
@@ -2728,12 +2751,17 @@ private:
         Stage                                   stage = Stage::handshaking;  // starting while its onUIStarted handlers run
         std::vector<detail::BroadcastCall<Net>> deferred;                    // sendToStartedLinks() calls while starting
         bool                                    viewAssociated = false;      // presented the launch secret of an embedded view
+        std::uint64_t                           viewId         = 0;          // the hosted view whose proof it presented
         bool                                    loopbackPeer   = false;      // peer address was the loopback (read only with trustLoopbackClients)
         std::shared_ptr<detail::DeferredCalls>  deferredCalls  = std::make_shared<detail::DeferredCalls>();  // calls a callback answers later
         std::shared_ptr<SpaceState>             space{};   // the space the page was loaded in; null outside the spaces
         std::string                             path{};    // the path of the upgrade, within the space (UI::path)
         std::string                             pageId{};  // what the page announced in its handshake (UI::pageId)
     };
+    /// Whether the connection is still the view of an embedded frontend: a hosted view loses it when its proof is revoked.
+    [[nodiscard]] bool provenView(const Connection& connection) const {
+        return connection.viewAssociated && (connection.viewId == 0 || hostedViews->active(connection.viewId));
+    }
     std::map<WebLinkId, Connection>                webLinks;
     WebLinkId                                      idsCounter{0};
     WebLinkGeneration                              generationCounter{0};  // guarded by linksMutex; the first connection is 1
@@ -2855,7 +2883,9 @@ private:
                         found->second.pageId = event.page;
                         space                = found->second.space;
                         // Raised once, never lowered: the secret is judged at the single handshake WebLink dispatches.
-                        found->second.viewAssociated = found->second.viewAssociated || detail::viewSecretMatches(viewSecret, event.text);
+                        found->second.viewId         = hostedViews->match(event.text);
+                        found->second.viewAssociated = found->second.viewAssociated || found->second.viewId != 0
+                                                       || detail::viewSecretMatches(viewSecret, event.text);
                         bindKey                      = found->second.generation;
                         local                        = found->second.viewAssociated;  // the only local transport (ADR-020, rule 3)
                     }
