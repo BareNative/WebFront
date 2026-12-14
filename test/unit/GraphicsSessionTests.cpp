@@ -403,6 +403,44 @@ const Scenario destroyedWhileDetaching{"A host resource may destroy the session 
                                            });
                                        }};
 
+const Scenario remountWhileLeaving{"A remount asked while a lost container is released is refused", {"graphics"}, [] {
+                                       TestLoop                   loop;
+                                       const auto                 container = TestContainer::make();
+                                       std::optional<Session>     session;
+                                       std::optional<AttachError> nested;
+                                       container->duringSubscriptionDestruction = [&] {
+                                           if (session)
+                                               if (const auto again = session->remount(container); !again)
+                                                   nested = again.error().error;
+                                       };
+                                       auto attached = Session::attach(loop.executor(), container, viewportOptions());
+                                       require(attached.has_value());
+                                       session.emplace(std::move(*attached));
+                                       const auto receiver = container->events();
+                                       require(receiver != nullptr);
+                                       require(receiver->containerLost().has_value());
+                                       then("the nested remount is refused and nothing is held", [&] {
+                                           require(nested == AttachError::reentrant);
+                                           require(nothingHeld(*container));
+                                       });
+                                   }};
+
+const Scenario detachedByOffer{"Nothing is mounted when asking the offer detached the session", {"graphics"}, [] {
+                                   TestLoop   loop;
+                                   const auto before  = TestContainer::make();
+                                   const auto after   = TestContainer::make();
+                                   auto       session = Session::attach(loop.executor(), before, viewportOptions());
+                                   require(session.has_value());
+                                   after->duringOffer = [&] {
+                                       require(session->detach().has_value());
+                                   };
+                                   then("the remount fails without mounting", [&] {
+                                       require(!session->remount(after).has_value());
+                                       require(after->resources().mounted == 0);
+                                       require(nothingHeld(*before));
+                                   });
+                               }};
+
 namespace {
 void noLaunch(const std::string&) { }
 }  // namespace

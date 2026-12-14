@@ -141,6 +141,9 @@ public:
         } catch (...) {
             return AttachFailure{AttachError::hostFailure, "the container threw while asked its offer", {}};
         }
+        // offer() is host code: nothing is mounted if it detached the session or left the container.
+        if (mounts != mountNumber || detached)
+            return AttachFailure{AttachError::hostFailure, "the container closed while asked its offer", {}};
         // The first mount negotiates; a later one only checks that the configuration obtained is still offered, which keeps
         // the choice: a container that offers more does not change it.
         std::optional<Selection> chosen = selection;
@@ -198,8 +201,10 @@ public:
     }
 
     /// Releases what mount() acquired: the subscription first, so that no notification reaches a session being emptied.
+    /// Everything leaves the session before any host code runs, and that code cannot remount until this returns.
     void unmount() noexcept {
         ++mounts;
+        ++leaving;
         viewId = 0;
         events.reset();
         container.reset();
@@ -207,6 +212,7 @@ public:
         auto mounted  = std::move(view);
         watching.reset();
         mounted.reset();
+        --leaving;
     }
 
     void detach() noexcept {
@@ -232,6 +238,7 @@ public:
     std::optional<Selection>        selection;  // the configuration the session was given; fixed by the first mount
     std::uint64_t                   mounts{0};
     bool                            remounting{false};
+    unsigned                        leaving{0};  // unmounts running, during which host code may call back
     // Read from any thread.
     std::atomic<bool>   detached{false};
     std::atomic<ViewId> viewId{0};
@@ -326,8 +333,8 @@ public:
         // A later loop, even on this thread, is not the one that posted work is bound to: the session stays with its own.
         if (state->executor.session() != state->loopSession)
             return std::unexpected(AttachFailure{AttachError::noInterfaceLoop, "the loop the session was attached in has ended", {}});
-        if (state->remounting)
-            return std::unexpected(AttachFailure{AttachError::reentrant, "a remount of this session is already running", {}});
+        if (state->remounting || state->leaving != 0)
+            return std::unexpected(AttachFailure{AttachError::reentrant, "the session is already leaving or changing its container", {}});
         // Host code runs below and may destroy this handle: the state lives until the operation returns.
         const auto kept  = state;
         kept->remounting = true;

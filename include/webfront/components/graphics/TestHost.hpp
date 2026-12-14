@@ -123,9 +123,10 @@ class TestContainer final : public SurfaceContainer {
 
     class Watch final : public Subscription {
         std::shared_ptr<Resources> counts;
+        std::function<void()>      gone;
 
     public:
-        explicit Watch(std::shared_ptr<Resources> value) : counts(std::move(value)) {
+        explicit Watch(std::shared_ptr<Resources> value, std::function<void()> destroyed) : counts(std::move(value)), gone(std::move(destroyed)) {
             ++counts->subscriptions;
             ++counts->watched;
         }
@@ -135,6 +136,8 @@ class TestContainer final : public SurfaceContainer {
         Watch& operator=(Watch&&)      = delete;
         ~Watch() override {
             --counts->subscriptions;
+            if (gone)
+                gone();
         }
     };
 
@@ -146,7 +149,9 @@ public:
     bool  failWatch = false;  ///< watch() returns nullptr.
     /// Run inside mountView() and watch(), as a toolkit that notifies while being called.
     std::function<void()> duringMount{};
-    std::function<void()> duringViewDestruction{};  ///< Run by the destructor of a view mounted since.
+    std::function<void()> duringViewDestruction{};          ///< Run by the destructor of a view mounted since.
+    std::function<void()> duringSubscriptionDestruction{};  ///< Run by the destructor of a later subscription.
+    std::function<void()> duringOffer{};                    ///< Run once, when the offer is next asked.
     std::function<void()> duringWatch{};
 
     /// The requests mountView() received, in order.
@@ -163,6 +168,8 @@ public:
     }
 
     [[nodiscard]] Offer offer() override {
+        if (duringOffer)
+            std::exchange(duringOffer, {})();
         return offered;
     }
     [[nodiscard]] std::unique_ptr<MountedView> mountView(const ViewRequest& request) override {
@@ -178,7 +185,7 @@ public:
         if (failWatch)
             return nullptr;
         watchers.push_back(std::move(events));
-        auto subscription = std::make_unique<Watch>(counts);
+        auto subscription = std::make_unique<Watch>(counts, duringSubscriptionDestruction);
         if (duringWatch)
             duringWatch();
         return subscription;
