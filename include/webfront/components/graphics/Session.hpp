@@ -201,7 +201,7 @@ public:
                 container.reset();
                 forgetView();
                 view.reset();
-                surface->drop("the mount failed");
+                surface->leave("the mount failed");
                 --leaving;
             }
             return AttachFailure{AttachError::hostFailure, std::move(why), {}};
@@ -240,7 +240,7 @@ public:
         container.reset();
         auto watching = std::move(subscription);
         auto mounted  = std::move(view);
-        surface->drop("the container was left");
+        surface->leave("the container was left");
         watching.reset();
         mounted.reset();
         --leaving;
