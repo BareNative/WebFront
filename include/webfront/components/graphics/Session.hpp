@@ -268,7 +268,7 @@ inline std::expected<Generation, SessionError> MountEvents::surfaceAvailable(Nat
     try {
         if (const auto container = owner.container.lock())
             provided = owner.selection && container->offer().provides(owner.selection->configuration);
-    } catch (const std::exception&) {
+    } catch (...) {
         provided = false;
     }
     if (!provided) {
