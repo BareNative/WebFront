@@ -24,9 +24,11 @@ constexpr Configuration overlayByRegions{Composition::overlay, Presentation::nat
 constexpr Configuration viewport{Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit};
 
 Offer desktopOffer() {
-    return {.compositions  = {Composition::adjacentViewport, Composition::overlay},
-            .presentations = {Presentation::nativeTarget, Presentation::cpuImageCopy},
-            .inputs        = {InputRouting::toolkit, InputRouting::page, InputRouting::regions}};
+    return {
+        .compositions  = {Composition::adjacentViewport, Composition::overlay},
+        .presentations = {Presentation::nativeTarget, Presentation::cpuImageCopy},
+        .inputs        = {InputRouting::toolkit, InputRouting::page, InputRouting::regions}
+    };
 }
 Offer viewportOnlyOffer() {
     return {.compositions = {Composition::adjacentViewport}, .presentations = {Presentation::nativeTarget}, .inputs = {InputRouting::toolkit}};
@@ -40,96 +42,110 @@ struct SurfaceFrontend {
 struct PlainFrontend { };
 }  // namespace
 
-const Scenario capabilitiesNegotiation{"Graphics capabilities are selected before anything is allocated", {"graphics"}, [] {
-    given("a host that offers overlays and viewports", [&] {
-        const auto offer = desktopOffer();
-        when("the preferred configuration is offered", [&] {
-            const auto selection = negotiate(offer, {.preferred = overlayByRegions, .fallbacks = {viewport}});
-            then("it is selected and reported as not a fallback", [&] {
-                require(selection.has_value());
-                require(selection->configuration == overlayByRegions);
-                require(!selection->fallback);
-                require(selection->rejected.empty());
+const Scenario capabilitiesNegotiation{
+    "Graphics capabilities are selected before anything is allocated",
+    {"graphics"},
+    [] {
+        given("a host that offers overlays and viewports", [&] {
+            const auto offer = desktopOffer();
+            when("the preferred configuration is offered", [&] {
+                const auto selection = negotiate(offer, {.preferred = overlayByRegions, .fallbacks = {viewport}});
+                then("it is selected and reported as not a fallback", [&] {
+                    require(selection.has_value());
+                    require(selection->configuration == overlayByRegions);
+                    require(!selection->fallback);
+                    require(selection->rejected.empty());
+                });
+            });
+            when("the application asks for an imported image and lists no fallback", [&] {
+                const auto selection = negotiate(offer,
+                                                 {
+                                                     .preferred = {Composition::overlay, Presentation::imageImport, InputRouting::regions},
+                                                     .fallbacks = {}
+                });
+                then("it is refused although a CPU copy is offered", [&] {
+                    require(!selection.has_value());
+                    require(selection.error().error == CapabilityError::unsupported);
+                    check(selection.error().message().find("no image import") != std::string::npos);
+                });
+            });
+            when("the application lists the CPU copy as a fallback", [&] {
+                const Configuration copied{Composition::overlay, Presentation::cpuImageCopy, InputRouting::regions};
+                const auto          selection = negotiate(offer,
+                                                          {
+                                                              .preferred = {Composition::overlay, Presentation::imageImport, InputRouting::regions},
+                                                              .fallbacks = {copied}
+                });
+                then("the fallback is selected, and said so", [&] {
+                    require(selection.has_value());
+                    require(selection->configuration == copied);
+                    require(selection->fallback);
+                    require(selection->rejected.size() == 1);
+                    check(selection->rejected.front().reasons.front().find("image import") != std::string::npos);
+                });
+            });
+            when("the fallbacks are listed in order", [&] {
+                const Configuration first{Composition::adjacentViewport, Presentation::cpuImageCopy, InputRouting::toolkit};
+                const auto          selection = negotiate(offer,
+                                                          {
+                                                              .preferred = {Composition::uiTexture, Presentation::nativeTarget, InputRouting::regions},
+                                                              .fallbacks = {first, viewport}
+                });
+                then("the first one offered wins", [&] {
+                    require(selection.has_value());
+                    require(selection->configuration == first);
+                });
             });
         });
-        when("the application asks for an imported image and lists no fallback", [&] {
-            const auto selection = negotiate(offer, {.preferred = {Composition::overlay, Presentation::imageImport, InputRouting::regions}, .fallbacks = {}});
-            then("it is refused although a CPU copy is offered", [&] {
+        given("combinations that make no sense", [&] {
+            const std::vector<Configuration> impossible{
+                {Composition::adjacentViewport, Presentation::nativeTarget,    InputRouting::page},
+                {         Composition::overlay, Presentation::nativeTarget, InputRouting::toolkit},
+                {       Composition::uiTexture,  Presentation::imageImport, InputRouting::regions},
+                {       Composition::uiTexture, Presentation::cpuImageCopy, InputRouting::regions},
+                {       Composition::uiTexture, Presentation::nativeTarget,    InputRouting::page},
+            };
+            then("each one has a reason", [&] {
+                for (const auto& configuration : impossible)
+                    check(incompatibility(configuration).has_value());
+                check(!incompatibility(viewport).has_value());
+                check(!incompatibility(overlayByRegions).has_value());
+            });
+            then("a request that lists one is refused whole, even as a fallback of an offered configuration", [&] {
+                const auto selection = negotiate(desktopOffer(), {.preferred = viewport, .fallbacks = {impossible.front()}});
                 require(!selection.has_value());
-                require(selection.error().error == CapabilityError::unsupported);
-                check(selection.error().message().find("no image import") != std::string::npos);
+                require(selection.error().error == CapabilityError::incompatible);
+                require(selection.error().rejected.size() == 1);
             });
         });
-        when("the application lists the CPU copy as a fallback", [&] {
-            const Configuration copied{Composition::overlay, Presentation::cpuImageCopy, InputRouting::regions};
-            const auto          selection =
-                negotiate(offer, {.preferred = {Composition::overlay, Presentation::imageImport, InputRouting::regions}, .fallbacks = {copied}});
-            then("the fallback is selected, and said so", [&] {
-                require(selection.has_value());
-                require(selection->configuration == copied);
-                require(selection->fallback);
-                require(selection->rejected.size() == 1);
-                check(selection->rejected.front().reasons.front().find("image import") != std::string::npos);
+        given("two sessions on different hosts", [&] {
+            const Request request{.preferred = overlayByRegions, .fallbacks = {viewport}};
+            const auto    desktop = negotiate(desktopOffer(), request);
+            const auto    phone   = negotiate(viewportOnlyOffer(), request);
+            then("each obtains what its host offers", [&] {
+                require(desktop.has_value());
+                require(phone.has_value());
+                require(desktop->configuration == overlayByRegions);
+                require(phone->configuration == viewport);
+                require(phone->fallback);
             });
         });
-        when("the fallbacks are listed in order", [&] {
-            const Configuration first{Composition::adjacentViewport, Presentation::cpuImageCopy, InputRouting::toolkit};
-            const auto selection = negotiate(offer, {.preferred = {Composition::uiTexture, Presentation::nativeTarget, InputRouting::regions}, .fallbacks = {first, viewport}});
-            then("the first one offered wins", [&] {
-                require(selection.has_value());
-                require(selection->configuration == first);
+        given("a frontend without graphics support", [&] {
+            const auto selection = negotiate(offerOf<webfront::frontend::DefaultBrowserFrontend>(), {.preferred = viewport, .fallbacks = {}});
+            then("the refusal says why", [&] {
+                require(!selection.has_value());
+                require(selection.error().error == CapabilityError::noGraphicsSupport);
+                check(selection.error().message().find("no native rendering surface") != std::string::npos);
+            });
+            then("a frontend that declares an offer gives it", [&] {
+                require(offerOf<SurfaceFrontend>().supportsGraphics());
+                require(!offerOf<PlainFrontend>().supportsGraphics());
             });
         });
-    });
-    given("combinations that make no sense", [&] {
-        const std::vector<Configuration> impossible{
-            {Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::page},
-            {Composition::overlay, Presentation::nativeTarget, InputRouting::toolkit},
-            {Composition::uiTexture, Presentation::imageImport, InputRouting::regions},
-            {Composition::uiTexture, Presentation::cpuImageCopy, InputRouting::regions},
-            {Composition::uiTexture, Presentation::nativeTarget, InputRouting::page},
-        };
-        then("each one has a reason", [&] {
-            for (const auto& configuration : impossible)
-                check(incompatibility(configuration).has_value());
-            check(!incompatibility(viewport).has_value());
-            check(!incompatibility(overlayByRegions).has_value());
+        given("an offer with no presentation", [&] {
+            const Offer offer{.compositions = {Composition::overlay}, .presentations = {}, .inputs = {InputRouting::page}};
+            then("it offers no graphics at all", [&] {
+                require(!offer.supportsGraphics());
+            });
         });
-        then("a request that lists one is refused whole, even as a fallback of an offered configuration", [&] {
-            const auto selection = negotiate(desktopOffer(), {.preferred = viewport, .fallbacks = {impossible.front()}});
-            require(!selection.has_value());
-            require(selection.error().error == CapabilityError::incompatible);
-            require(selection.error().rejected.size() == 1);
-        });
-    });
-    given("two sessions on different hosts", [&] {
-        const Request request{.preferred = overlayByRegions, .fallbacks = {viewport}};
-        const auto    desktop = negotiate(desktopOffer(), request);
-        const auto    phone   = negotiate(viewportOnlyOffer(), request);
-        then("each obtains what its host offers", [&] {
-            require(desktop.has_value());
-            require(phone.has_value());
-            require(desktop->configuration == overlayByRegions);
-            require(phone->configuration == viewport);
-            require(phone->fallback);
-        });
-    });
-    given("a frontend without graphics support", [&] {
-        const auto selection = negotiate(offerOf<webfront::frontend::DefaultBrowserFrontend>(), {.preferred = viewport, .fallbacks = {}});
-        then("the refusal says why", [&] {
-            require(!selection.has_value());
-            require(selection.error().error == CapabilityError::noGraphicsSupport);
-            check(selection.error().message().find("no native rendering surface") != std::string::npos);
-        });
-        then("a frontend that declares an offer gives it", [&] {
-            require(offerOf<SurfaceFrontend>().supportsGraphics());
-            require(!offerOf<PlainFrontend>().supportsGraphics());
-        });
-    });
-    given("an offer with no presentation", [&] {
-        const Offer offer{.compositions = {Composition::overlay}, .presentations = {}, .inputs = {InputRouting::page}};
-        then("it offers no graphics at all", [&] {
-            require(!offer.supportsGraphics());
-        });
-    });
-}};
+    }};

@@ -11,8 +11,10 @@
 //
 // A container offers, an application asks, and negotiate() selects before anything is allocated:
 // @code
-// auto selection = webfront::graphics::negotiate(container.offer(), {.preferred = {Composition::overlay, Presentation::nativeTarget, InputRouting::regions},
-//                                                                  .fallbacks = {{Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit}}});
+// using namespace webfront::graphics;
+// const Request request{.preferred = {Composition::overlay, Presentation::nativeTarget, InputRouting::regions},
+//                       .fallbacks = {{Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit}}};
+// auto selection = negotiate(container.offer(), request);
 // if (!selection)
 //     log(selection.error().message());  // why each configuration was refused
 // @endcode
@@ -57,25 +59,34 @@ enum class InputRouting : std::uint8_t {
 
 [[nodiscard]] constexpr std::string_view toString(Composition value) noexcept {
     switch (value) {
-        case Composition::adjacentViewport: return "adjacent viewport";
-        case Composition::overlay: return "overlay";
-        case Composition::uiTexture: return "interface texture";
+        case Composition::adjacentViewport:
+            return "adjacent viewport";
+        case Composition::overlay:
+            return "overlay";
+        case Composition::uiTexture:
+            return "interface texture";
     }
     return "unknown composition";
 }
 [[nodiscard]] constexpr std::string_view toString(Presentation value) noexcept {
     switch (value) {
-        case Presentation::nativeTarget: return "native target";
-        case Presentation::imageImport: return "image import";
-        case Presentation::cpuImageCopy: return "CPU image copy";
+        case Presentation::nativeTarget:
+            return "native target";
+        case Presentation::imageImport:
+            return "image import";
+        case Presentation::cpuImageCopy:
+            return "CPU image copy";
     }
     return "unknown presentation";
 }
 [[nodiscard]] constexpr std::string_view toString(InputRouting value) noexcept {
     switch (value) {
-        case InputRouting::toolkit: return "toolkit input";
-        case InputRouting::page: return "page input";
-        case InputRouting::regions: return "region input";
+        case InputRouting::toolkit:
+            return "toolkit input";
+        case InputRouting::page:
+            return "page input";
+        case InputRouting::regions:
+            return "region input";
     }
     return "unknown input routing";
 }
