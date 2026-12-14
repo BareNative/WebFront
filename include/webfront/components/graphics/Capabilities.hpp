@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-14
+//
+// WebFront — components/graphics
+// Role: The capabilities a native rendering surface offers, asks for and obtains, with explicit fallbacks only (ADR-031).
+// Thread: worker-safe | Alloc: unrestricted
+// LLM: optional component, no graphics SDK; negotiate() never picks a configuration the application did not list
+
+// Capabilities of a native rendering surface (ADR-031, section 4).
+//
+// A container offers, an application asks, and negotiate() selects before anything is allocated:
+// @code
+// auto selection = webfront::graphics::negotiate(container.offer(), {.preferred = {Composition::overlay, Presentation::nativeTarget, InputRouting::regions},
+//                                                                  .fallbacks = {{Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit}}});
+// if (!selection)
+//     log(selection.error().message());  // why each configuration was refused
+// @endcode
+// Only the preferred configuration and the fallbacks the application listed can be selected, in that order: a CPU copy,
+// a video or an external browser is never chosen for it.
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace webfront::graphics {
+
+/// @brief How the web interface and the scene share the screen.
+enum class Composition : std::uint8_t {
+    adjacentViewport,  ///< The scene has its own rectangle beside the page.
+    overlay,           ///< The page is drawn over the scene.
+    uiTexture,         ///< The interface is rendered to a texture that the engine composites into its scene.
+};
+
+/// @brief Who puts the engine's images on screen.
+enum class Presentation : std::uint8_t {
+    nativeTarget,  ///< The engine presents into a native surface of the host (a swapchain of its own).
+    imageImport,   ///< The host's compositor imports the engine's images, without a CPU copy.
+    cpuImageCopy,  ///< The host copies the engine's images through CPU memory. Only when the application asks for it.
+};
+
+/// @brief Who decides where an input goes.
+enum class InputRouting : std::uint8_t {
+    toolkit,  ///< The toolkit delivers each input to the view or widget under it.
+    page,     ///< The page receives the inputs over its view and relays the scene's actions.
+    regions,  ///< The host routes natively, from the interactive regions the page publishes.
+};
+
+[[nodiscard]] constexpr std::string_view toString(Composition value) noexcept {
+    switch (value) {
+        case Composition::adjacentViewport: return "adjacent viewport";
+        case Composition::overlay: return "overlay";
+        case Composition::uiTexture: return "interface texture";
+    }
+    return "unknown composition";
+}
+[[nodiscard]] constexpr std::string_view toString(Presentation value) noexcept {
+    switch (value) {
+        case Presentation::nativeTarget: return "native target";
+        case Presentation::imageImport: return "image import";
+        case Presentation::cpuImageCopy: return "CPU image copy";
+    }
+    return "unknown presentation";
+}
+[[nodiscard]] constexpr std::string_view toString(InputRouting value) noexcept {
+    switch (value) {
+        case InputRouting::toolkit: return "toolkit input";
+        case InputRouting::page: return "page input";
+        case InputRouting::regions: return "region input";
+    }
+    return "unknown input routing";
+}
+
+/// @brief A complete choice: composition, presentation and input routing.
+struct Configuration {
+    Composition  composition{Composition::adjacentViewport};
+    Presentation presentation{Presentation::nativeTarget};
+    InputRouting input{InputRouting::toolkit};
+
+    friend constexpr bool operator==(const Configuration&, const Configuration&) = default;
+};
+
+[[nodiscard]] inline std::string toString(const Configuration& value) {
+    std::string text{toString(value.composition)};
+    text += ", ";
+    text += toString(value.presentation);
+    text += ", ";
+    text += toString(value.input);
+    return text;
+}
+
+/// @brief Why no host can ever provide this configuration, or nothing when the combination makes sense.
+[[nodiscard]] constexpr std::optional<std::string_view> incompatibility(const Configuration& value) noexcept {
+    switch (value.composition) {
+        case Composition::adjacentViewport:
+            if (value.input != InputRouting::toolkit)
+                return "an adjacent viewport does not overlap the page, so the toolkit delivers its input";
+            break;
+        case Composition::overlay:
+            if (value.input == InputRouting::toolkit)
+                return "a page drawn over the scene would take every input: route it in the page or by regions";
+            break;
+        case Composition::uiTexture:
+            if (value.presentation != Presentation::nativeTarget)
+                return "the engine composites the interface texture itself, so it presents a native target";
+            if (value.input != InputRouting::regions)
+                return "an interface rendered to a texture receives no input of its own: route it by regions";
+            break;
+    }
+    return std::nullopt;
+}
+
+/// @brief A set of values of one of the enumerations above.
+template <typename Enum>
+class Choices {
+    std::uint32_t bits{0};
+
+public:
+    constexpr Choices() = default;
+    constexpr Choices(std::initializer_list<Enum> values) noexcept {
+        for (const Enum value : values)
+            add(value);
+    }
+    constexpr Choices& add(Enum value) noexcept {
+        bits |= std::uint32_t{1} << static_cast<unsigned>(value);
+        return *this;
+    }
+    [[nodiscard]] constexpr bool contains(Enum value) const noexcept {
+        return (bits & (std::uint32_t{1} << static_cast<unsigned>(value))) != 0;
+    }
+    [[nodiscard]] constexpr bool empty() const noexcept {
+        return bits == 0;
+    }
+    friend constexpr bool operator==(const Choices&, const Choices&) = default;
+};
+
+/// @brief What a container can provide to one session. A default-constructed offer provides nothing.
+struct Offer {
+    Choices<Composition>  compositions{};
+    Choices<Presentation> presentations{};
+    Choices<InputRouting> inputs{};
+    /// Set when there is no graphics support at all, and why.
+    std::string unavailable{};
+
+    [[nodiscard]] static Offer none(std::string why) {
+        Offer offer;
+        offer.unavailable = std::move(why);
+        return offer;
+    }
+    [[nodiscard]] bool supportsGraphics() const noexcept {
+        return unavailable.empty() && !compositions.empty() && !presentations.empty() && !inputs.empty();
+    }
+};
+
+/// @brief What the application wants: one configuration, and the others it accepts instead, in order of preference.
+struct Request {
+    Configuration              preferred{};
+    std::vector<Configuration> fallbacks{};
+};
+
+/// @brief A configuration that was not provided, and every reason why.
+struct Rejection {
+    Configuration            configuration{};
+    std::vector<std::string> reasons{};
+};
+
+enum class CapabilityError : std::uint8_t {
+    noGraphicsSupport,  ///< The host has no native surface at all.
+    incompatible,       ///< The request lists a combination that no host can provide.
+    unsupported,        ///< Nothing listed is offered.
+};
+
+/// @brief The selected configuration, known before anything is allocated.
+struct Selection {
+    Configuration configuration{};
+    /// True when it is not the preferred one.
+    bool fallback{false};
+    /// The preferred and fallback configurations that were refused before this one.
+    std::vector<Rejection> rejected{};
+};
+
+/// @brief Why a request cannot be provided.
+struct Refusal {
+    CapabilityError        error{CapabilityError::unsupported};
+    std::vector<Rejection> rejected{};
+
+    /// A diagnostic that names each listed configuration and what it lacks.
+    [[nodiscard]] std::string message() const {
+        std::string text = error == CapabilityError::noGraphicsSupport ? "no native rendering surface"
+                           : error == CapabilityError::incompatible    ? "incompatible configuration requested"
+                                                                       : "no requested configuration is offered";
+        for (std::size_t index = 0; index < rejected.size(); ++index) {
+            text += index == 0 ? ": " : "; ";
+            text += toString(rejected[index].configuration);
+            text += " (";
+            for (std::size_t reason = 0; reason < rejected[index].reasons.size(); ++reason) {
+                if (reason != 0)
+                    text += ", ";
+                text += rejected[index].reasons[reason];
+            }
+            text += ')';
+        }
+        return text;
+    }
+};
+
+namespace detail {
+
+[[nodiscard]] inline std::vector<std::string> missingFrom(const Offer& offer, const Configuration& configuration) {
+    std::vector<std::string> reasons;
+    const auto               lacks = [&](std::string_view what) {
+        reasons.push_back("the host offers no " + std::string(what));
+    };
+    if (!offer.compositions.contains(configuration.composition))
+        lacks(toString(configuration.composition));
+    if (!offer.presentations.contains(configuration.presentation))
+        lacks(toString(configuration.presentation));
+    if (!offer.inputs.contains(configuration.input))
+        lacks(toString(configuration.input));
+    return reasons;
+}
+
+}  // namespace detail
+
+/// Selects the first listed configuration that the offer provides. A request with an impossible combination is refused
+/// whole, wherever it is listed: it is a mistake of the application, not a limit of the host.
+[[nodiscard]] inline std::expected<Selection, Refusal> negotiate(const Offer& offer, const Request& request) {
+    std::vector<Configuration> listed{request.preferred};
+    listed.insert(listed.end(), request.fallbacks.begin(), request.fallbacks.end());
+
+    Refusal impossible{.error = CapabilityError::incompatible, .rejected = {}};
+    for (const auto& configuration : listed)
+        if (const auto why = incompatibility(configuration))
+            impossible.rejected.push_back({configuration, {std::string(*why)}});
+    if (!impossible.rejected.empty())
+        return std::unexpected(std::move(impossible));
+
+    if (!offer.supportsGraphics()) {
+        Refusal refusal{.error = CapabilityError::noGraphicsSupport, .rejected = {}};
+        for (const auto& configuration : listed)
+            refusal.rejected.push_back({configuration, {offer.unavailable.empty() ? "the host offers no native surface" : offer.unavailable}});
+        return std::unexpected(std::move(refusal));
+    }
+
+    Selection selection;
+    for (std::size_t index = 0; index < listed.size(); ++index) {
+        auto reasons = detail::missingFrom(offer, listed[index]);
+        if (reasons.empty()) {
+            selection.configuration = listed[index];
+            selection.fallback      = index != 0;
+            return selection;
+        }
+        selection.rejected.push_back({listed[index], std::move(reasons)});
+    }
+    return std::unexpected(Refusal{.error = CapabilityError::unsupported, .rejected = std::move(selection.rejected)});
+}
+
+/// The offer a frontend declares with `static Offer graphicsOffer()`. A frontend that declares none has no native surface.
+template <typename Frontend>
+[[nodiscard]] Offer offerOf() {
+    if constexpr (requires {
+                      { Frontend::graphicsOffer() } -> std::same_as<Offer>;
+                  })
+        return Frontend::graphicsOffer();
+    else
+        return Offer::none("this frontend offers no native rendering surface");
+}
+
+}  // namespace webfront::graphics
