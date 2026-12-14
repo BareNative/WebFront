@@ -340,12 +340,100 @@ const Scenario recreationRevalidates{"A recreated surface is accepted only if th
                                          given("a surface creation that failed", [&] {
                                              const auto receiver = scene.container->events();
                                              require(receiver != nullptr);
-                                             require(receiver->surfaceFailed("no memory for the swapchain").has_value());
+                                             const auto ticket = receiver->surfaceRequested();
+                                             require(ticket.has_value());
+                                             require(receiver->surfaceFailed("no memory for the swapchain", *ticket).has_value());
                                              then("the reason is published", [&] {
                                                  require(scene.surface().snapshot().diagnostic == "no memory for the swapchain");
                                              });
                                          });
                                      }};
+
+const Scenario announcedWhileWatched{"A container may announce its existing surface as soon as it is watched", {"graphics"}, [] {
+                                         Scene      scene;
+                                         const auto container   = TestContainer::make();
+                                         container->duringWatch = [&container] {
+                                             require(container->present().has_value());
+                                         };
+                                         then("the first attachment lends it", [&] {
+                                             auto attached = Session::attach(scene.loop.executor(), container, surfaceOptions());
+                                             require(attached.has_value());
+                                             require(attached->surface().borrow().has_value());
+                                             require(container->resources().released == 0);
+                                         });
+                                     }};
+
+const Scenario overlappingCreations{"A creation that completes after a later one is discarded", {"graphics"}, [] {
+                                        Scene      scene;
+                                        const auto receiver = scene.container->events();
+                                        require(receiver != nullptr);
+                                        const auto first  = receiver->surfaceRequested();
+                                        const auto second = receiver->surfaceRequested();
+                                        require(first.has_value() && second.has_value());
+
+                                        given("the later creation completing first", [&] {
+                                            auto surface       = scene.container->makeSurface();
+                                            surface.ticket     = *second;
+                                            const auto current = receiver->surfaceAvailable(std::move(surface));
+                                            require(current.has_value());
+                                            when("the earlier one completes", [&] {
+                                                auto late   = scene.container->makeSurface();
+                                                late.ticket = *first;
+                                                then("its surface is released and the newer one stays", [&] {
+                                                    require(receiver->surfaceAvailable(std::move(late)).error() == SessionError::superseded);
+                                                    require(scene.container->resources().released == 1);
+                                                    require(scene.surface().snapshot().generation == *current);
+                                                });
+                                                then("its failure says nothing", [&] {
+                                                    require(receiver->surfaceFailed("too late", *first).error() == SessionError::superseded);
+                                                    require(scene.surface().snapshot().diagnostic.empty());
+                                                });
+                                            });
+                                        });
+                                    }};
+
+const Scenario movedLease{"The deadlock detection follows a lease to the thread that holds it", {"graphics"}, [] {
+                              Scene      scene;
+                              const auto generation = scene.container->present();
+                              require(generation.has_value());
+
+                              given("a borrow taken on the interface thread and handed to the render thread", [&] {
+                                  auto lease = scene.surface().borrow();
+                                  require(lease.has_value());
+                                  std::binary_semaphore taken{0};
+                                  std::binary_semaphore finish{0};
+                                  std::thread           render([&, moved = &*lease] {
+                                      const Lease owned{std::move(*moved)};
+                                      taken.release();
+                                      finish.acquire();
+                                  });
+                                  taken.acquire();
+                                  require(scene.container->suspend());
+                                  then("waiting times out rather than claiming a deadlock", [&] {
+                                      require(*scene.session->awaitIdle(1ms) == IdleStatus::timedOut);
+                                  });
+                                  finish.release();
+                                  render.join();
+                              });
+                          }};
+
+const Scenario refusedFromAnotherThread{"A surface announced from the wrong thread is still released, on the interface thread", {"graphics"}, [] {
+                                            Scene      scene;
+                                            const auto receiver = scene.container->events();
+                                            require(receiver != nullptr);
+                                            std::optional<SessionError> error;
+                                            std::thread([&, surface = scene.container->makeSurface()]() mutable {
+                                                if (auto result = receiver->surfaceAvailable(std::move(surface)); !result)
+                                                    error = result.error();
+                                            }).join();
+                                            then("it is refused, then released once by the loop", [&] {
+                                                require(error == SessionError::wrongThread);
+                                                require(scene.container->resources().released == 0);
+                                                scene.loop.runUntilIdle();
+                                                require(scene.container->resources().released == 1);
+                                                require(scene.container->resources().releasedAbroad == 0);
+                                            });
+                                        }};
 
 const Scenario viewReplacement{"Leaving a container revokes its surface and the new one presents without the page", {"graphics"}, [] {
                                    Scene      scene;

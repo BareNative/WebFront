@@ -157,7 +157,10 @@ non ; les générations révoquées qui ont encore des emprunts se vident indép
 | détachée | `detach`, événement | détachée | sans effet |
 
 Une recréation dont la capacité retenue n'est plus offerte est un échec signalé (`capabilitiesChanged`) : la surface
-n'est pas prêtée, et l'application décide. Un échec de montage annule ce qui était acquis, sans toucher au conteneur.
+n'est pas prêtée, et l'application décide. Une création asynchrone prend un **ticket**
+avant de commencer : son résultat, surface ou échec, est écarté si une autre création a été demandée ou annoncée depuis.
+La session prend toute surface annoncée, même refusée ou annoncée d'un mauvais thread : `release` est alors exécutée
+sur le thread d'interface. Un échec de montage annule ce qui était acquis, sans toucher au conteneur.
 
 ### 8. Géométrie et réveil du moteur
 

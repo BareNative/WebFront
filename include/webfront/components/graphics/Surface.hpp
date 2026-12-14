@@ -154,6 +154,28 @@ public:
         notify();
     }
 
+    /// Takes a release the session will never lend: it runs on the interface thread, at once if called there.
+    void discard(std::function<void()> release) {
+        {
+            std::lock_guard lock(mutex);
+            releasable.push_back(std::move(release));
+        }
+        onInterface([](SurfaceCore& core) {
+            core.reap();
+        });
+    }
+
+    /// The thread now holding a borrow, after its lease was moved there.
+    void hand(std::shared_ptr<Slot> const& slot, std::thread::id& holder) noexcept {
+        const auto here = std::this_thread::get_id();
+        if (holder == here)
+            return;
+        std::lock_guard lock(mutex);
+        if (const auto found = std::ranges::find(slot->holders, holder); found != slot->holders.end())
+            *found = here;
+        holder = here;
+    }
+
     void fail(std::string why) {
         {
             std::lock_guard lock(mutex);
@@ -387,12 +409,15 @@ class Lease {
 public:
     Lease() = default;
     Lease(std::shared_ptr<detail::SurfaceCore> surface, detail::SurfaceCore::Borrowed value) : core(std::move(surface)), borrowed(std::move(value)) { }
-    Lease(Lease&& other) noexcept : core(std::move(other.core)), borrowed(std::move(other.borrowed)) { }
+    Lease(Lease&& other) noexcept : core(std::move(other.core)), borrowed(std::move(other.borrowed)) {
+        take();
+    }
     Lease& operator=(Lease&& other) noexcept {
         if (this != &other) {
             release();
             core     = std::move(other.core);
             borrowed = std::move(other.borrowed);
+            take();
         }
         return *this;
     }
@@ -424,6 +449,13 @@ public:
         const auto held = std::exchange(core, nullptr);
         held->giveBack(borrowed);
         borrowed = {};
+    }
+
+private:
+    /// The borrow now belongs to the thread that received the lease: awaitIdle() judges a deadlock on it.
+    void take() noexcept {
+        if (core)
+            core->hand(borrowed.slot, borrowed.thread);
     }
 };
 

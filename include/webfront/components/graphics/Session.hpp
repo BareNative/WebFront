@@ -67,18 +67,21 @@ class SessionState;
 
 /// The events of one mount: a container that keeps them after the session moved on reaches nothing.
 class MountEvents final : public ContainerEvents {
-    std::weak_ptr<SessionState> state;
-    std::uint64_t               mount;
+    std::weak_ptr<SessionState>        state;
+    const std::shared_ptr<SurfaceCore> surface;  // takes a refused surface even once the session is gone
+    std::uint64_t                      mount;
 
 public:
-    MountEvents(std::weak_ptr<SessionState> session, std::uint64_t mountNumber) : state(std::move(session)), mount(mountNumber) { }
-    SessionResult                           containerLost() override;
-    SessionResult                           containerClosed() override;
-    std::expected<Generation, SessionError> surfaceAvailable(NativeSurface surface) override;
-    SessionResult                           surfaceLost(Generation generation, std::string why) override;
-    SessionResult                           surfaceFailed(std::string why) override;
-    SessionResult                           suspend() override;
-    SessionResult                           resume() override;
+    MountEvents(std::weak_ptr<SessionState> session, std::shared_ptr<SurfaceCore> core, std::uint64_t mountNumber)
+        : state(std::move(session)), surface(std::move(core)), mount(mountNumber) { }
+    SessionResult                               containerLost() override;
+    SessionResult                               containerClosed() override;
+    std::expected<CreationTicket, SessionError> surfaceRequested() override;
+    std::expected<Generation, SessionError>     surfaceAvailable(NativeSurface offered) override;
+    SessionResult                               surfaceLost(Generation generation, std::string why) override;
+    SessionResult                               surfaceFailed(std::string why, CreationTicket ticket) override;
+    SessionResult                               suspend() override;
+    SessionResult                               resume() override;
 
 private:
     /// The session this mount still speaks for, or why not. A mount the session left is nobody's: `stale` is then set.
@@ -142,15 +145,20 @@ public:
         container = target;
         std::unique_ptr<MountedView>  mounted;
         std::unique_ptr<Subscription> watching;
-        auto                          notifications = std::make_shared<MountEvents>(weak_from_this(), mountNumber);
-        const auto                    abandoned     = [&] {
+        auto                          notifications = std::make_shared<MountEvents>(weak_from_this(), surface, mountNumber);
+        // Known before the host can announce a surface, which watch() may do at once; undone if the mount fails.
+        const std::optional<Selection> previous  = std::exchange(selection, chosen);
+        const auto                     abandoned = [&] {
             return mounts != mountNumber || detached;
         };
         const auto failure = [&](std::string why) {
             watching.reset();
             mounted.reset();
-            if (mounts == mountNumber)
+            selection = previous;
+            if (mounts == mountNumber) {
+                surface->drop("the mount failed");
                 container.reset();
+            }
             return AttachFailure{AttachError::hostFailure, std::move(why), {}};
         };
         try {
@@ -172,7 +180,6 @@ public:
         view         = std::move(mounted);
         subscription = std::move(watching);
         events       = std::move(notifications);
-        selection    = std::move(chosen);
         viewId       = request.view;
         return std::nullopt;
     }
@@ -215,6 +222,7 @@ public:
     std::optional<Selection>        selection;  // the configuration the session was given; fixed by the first mount
     std::uint64_t                   mounts{0};
     bool                            remounting{false};
+    CreationTicket                  creations{0};  // the latest creation requested or announced
     // Read from any thread.
     std::atomic<bool>   detached{false};
     std::atomic<ViewId> viewId{0};
@@ -250,22 +258,34 @@ inline SessionResult MountEvents::containerClosed() {
     return {};
 }
 
+inline std::expected<CreationTicket, SessionError> MountEvents::surfaceRequested() {
+    bool       stale   = false;
+    const auto session = current(stale);
+    if (!session)
+        return std::unexpected(session.error());
+    if (stale)
+        return std::unexpected(SessionError::detached);
+    return ++(*session)->creations;
+}
+
 inline std::expected<Generation, SessionError> MountEvents::surfaceAvailable(NativeSurface offered) {
     bool       stale   = false;
     const auto session = current(stale);
     const auto refuse  = [&](SessionError why) -> std::expected<Generation, SessionError> {
-        // The session takes the surface in every case: refused, it releases it here, on the thread the host called on.
-        if (offered.release)
-            offered.release();
+        // The session takes the surface in every case: refused, it is released on the interface thread.
+        surface->discard(std::move(offered.release));
         return std::unexpected(why);
     };
     if (!session)
-        return session.error() == SessionError::wrongThread ? std::unexpected(session.error()) : refuse(session.error());
+        return refuse(session.error());
     if (stale)
         return refuse(SessionError::detached);
     auto& owner = **session;
     if (offered.handle == nullptr)
         return refuse(SessionError::invalidSurface);
+    if (offered.ticket != 0 && offered.ticket != owner.creations)
+        return refuse(SessionError::superseded);
+    ++owner.creations;
     bool provided = false;
     try {
         if (const auto container = owner.container.lock())
@@ -291,13 +311,16 @@ inline SessionResult MountEvents::surfaceLost(Generation generation, std::string
     return {};
 }
 
-inline SessionResult MountEvents::surfaceFailed(std::string why) {
+inline SessionResult MountEvents::surfaceFailed(std::string why, CreationTicket ticket) {
     bool       stale   = false;
     const auto session = current(stale);
     if (!session)
         return std::unexpected(session.error());
-    if (!stale)
-        (*session)->surface->fail(std::move(why));
+    if (stale)
+        return {};
+    if (ticket != (*session)->creations)
+        return std::unexpected(SessionError::superseded);
+    (*session)->surface->fail(std::move(why));
     return {};
 }
 
