@@ -473,8 +473,8 @@ const Scenario failedPosting{"A detach that could not be posted is carried out b
                                  auto       session   = Session::attach(loop.executor(), container, viewportOptions());
                                  require(session.has_value());
 
-                                 given("a loop whose wake fails once", [&] {
-                                     loop.failNextWake();
+                                 given("a loop whose wake keeps failing", [&] {
+                                     loop.failWakes(3);
                                      elsewhere([&] {
                                          session->requestDetach();
                                          return true;
@@ -497,8 +497,8 @@ const Scenario destroyedWithFailedPosting{"A session destroyed elsewhere is stil
                                               require(attached.has_value());
                                               std::optional<Session> session{std::move(*attached)};
 
-                                              given("the last handle destroyed on another thread while the wake fails", [&] {
-                                                  loop.failNextWake();
+                                              given("the last handle destroyed on another thread while the wake keeps failing", [&] {
+                                                  loop.failWakes(3);
                                                   elsewhere([&] {
                                                       session.reset();
                                                       return true;
@@ -511,6 +511,23 @@ const Scenario destroyedWithFailedPosting{"A session destroyed elsewhere is stil
                                                   });
                                               });
                                           }};
+
+const Scenario retriedPosting{"A posting that fails once is tried again", {"graphics"}, [] {
+                                  TestLoop   loop;
+                                  const auto container = TestContainer::make();
+                                  auto       attached  = Session::attach(loop.executor(), container, viewportOptions());
+                                  require(attached.has_value());
+                                  std::optional<Session> session{std::move(*attached)};
+                                  loop.failWakes(1);
+                                  elsewhere([&] {
+                                      session.reset();
+                                      return true;
+                                  });
+                                  loop.runUntilIdle();
+                                  then("the loop releases everything without any notification of the container", [&] {
+                                      require(nothingHeld(*container));
+                                  });
+                              }};
 
 namespace {
 void noLaunch(const std::string&) { }

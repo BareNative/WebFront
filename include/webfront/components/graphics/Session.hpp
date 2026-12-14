@@ -74,26 +74,31 @@ struct InterfaceJob {
         }
         void set_error(std::exception_ptr) noexcept {
             const std::unique_ptr<InterfaceJob> owned{job};
+            *owned->failed = true;
         }
         void set_stopped() noexcept {
             const std::unique_ptr<InterfaceJob> owned{job};
         }
     };
     std::function<void()>                                                                                      work;
+    std::shared_ptr<std::atomic<bool>>                                                                         failed;
     frontend::ex::connect_result_t<decltype(std::declval<const frontend::UIExecutor&>().schedule()), Receiver> operation;
 
     InterfaceJob(const frontend::UIExecutor& loop, std::function<void()> function)
-        : work(std::move(function)), operation(frontend::ex::connect(loop.schedule(), Receiver{this})) { }
+        : work(std::move(function)), failed(std::make_shared<std::atomic<bool>>(false)), operation(frontend::ex::connect(loop.schedule(), Receiver{this})) { }
 };
 
 /// Runs `work` on the interface thread of the loop `session`; it is dropped, on whatever thread notices, when no loop can
-/// run it. A later loop of the same executor, possibly on another thread, never runs work meant for this one.
-inline void postToInterface(const frontend::UIExecutor& executor, const std::optional<frontend::UISession>& session, std::function<void()> work) {
-    auto* job = new InterfaceJob(executor, [executor, session, work = std::move(work)] {
+/// run it. A later loop of the same executor, possibly on another thread, never runs work meant for this one. False when
+/// the posting failed before this returns (the loop could not be woken): it may be tried again.
+inline bool postToInterface(const frontend::UIExecutor& executor, const std::optional<frontend::UISession>& session, std::function<void()> work) {
+    auto*      job    = new InterfaceJob(executor, [executor, session, work = std::move(work)] {
         if (executor.session() == session)
             work();
     });
+    const auto failed = job->failed;  // the job frees itself, possibly before start() returns
     frontend::ex::start(job->operation);
+    return !*failed;
 }
 
 class SessionState;
@@ -320,9 +325,13 @@ class Session {
         // Remembered first: if the request cannot be posted, the next operation on the interface thread carries it out.
         held->keepUntilDetached(held);
         held->detachAsked = true;
-        detail::postToInterface(held->executor, held->loopSession, [held] {
-            held->detach();
-        });
+        // A wake that fails once usually succeeds the next time. When it keeps failing, nothing can reach the interface
+        // thread: the state stays reachable for the next notification of the container.
+        for (int attempt = 0; attempt < 3; ++attempt)
+            if (detail::postToInterface(held->executor, held->loopSession, [held] {
+                    held->detach();
+                }))
+                return;
     }
 
 public:
