@@ -294,6 +294,18 @@ const Scenario androidRecreatedKeepingView{"An Activity recreated around a view 
                                                        require(holder.container->resources().watched == 1);
                                                        require(holder.container->resources().surfaces == 1);
                                                    });
+                                                   then("the next Activity may be rotated: the same view follows the new surface's geometry", [&] {
+                                                       holder.surfaceCreated(screen(900, 400, 2.625, {}, Rotation::quarter));
+                                                       require(holder.events->resume().has_value());
+                                                       require(application.published().back() == "available 2363x1050");
+                                                       require(session.surface().snapshot().geometry->rotation == Rotation::quarter);
+                                                       require(engine.begin());
+                                                       engine.end();
+                                                       require(engine.presented == 1);
+                                                       require(session.view() == view);
+                                                       require(session.access(page).has_value());
+                                                       require(holder.container->resources().surfaces == 1);
+                                                   });
                                                });
                                            }};
 
