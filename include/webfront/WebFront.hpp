@@ -1217,8 +1217,14 @@ private:
 
     [[nodiscard]] frontend::NativeWindowResult nativeWindowOf(WebLinkId id, WebLinkGeneration generation) const {
         // A view a host mounted is not in the frontend's window: a dialog never attaches to a window that is not the caller's.
-        if (!isEmbeddedView(id, generation) || viewIdOf(id, generation) != 0)
-            return std::unexpected(frontend::NativeWindowError::notEmbedded);
+        // Judged under one lock: a connection closing meanwhile must not turn a hosted view into one of the frontend's.
+        {
+            std::scoped_lock lock{linksMutex};
+            const auto       found = webLinks.find(id);
+            if (found == webLinks.end() || found->second.generation != generation || found->second.closed || !provenView(found->second)
+                || found->second.viewId != 0)
+                return std::unexpected(frontend::NativeWindowError::notEmbedded);
+        }
         return nativeWindow().get();
     }
 
