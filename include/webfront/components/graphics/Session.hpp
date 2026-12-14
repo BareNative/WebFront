@@ -359,7 +359,8 @@ public:
         if (!state)
             return;
         if (state->onInterfaceThread()) {
-            state->detach();
+            const auto kept = state;  // releasing the view runs host code, which may destroy this handle
+            kept->detach();
             return;
         }
         detail::postToInterface(state->executor, state->loopSession, [session = state] {

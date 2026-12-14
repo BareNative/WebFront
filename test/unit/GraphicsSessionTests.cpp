@@ -386,6 +386,23 @@ const Scenario reentrantRemount{"A remount asked while a remount releases the ol
                                     });
                                 }};
 
+const Scenario destroyedWhileDetaching{"A host resource may destroy the session while it is being released", {"graphics"}, [] {
+                                           TestLoop               loop;
+                                           const auto             container = TestContainer::make();
+                                           std::optional<Session> session;
+                                           container->duringViewDestruction = [&session] {
+                                               session.reset();
+                                           };
+                                           auto attached = Session::attach(loop.executor(), container, viewportOptions());
+                                           require(attached.has_value());
+                                           session.emplace(std::move(*attached));
+                                           session->requestDetach();
+                                           then("the handle is gone and nothing is held", [&] {
+                                               require(!session.has_value());
+                                               require(nothingHeld(*container));
+                                           });
+                                       }};
+
 namespace {
 void noLaunch(const std::string&) { }
 }  // namespace
