@@ -108,9 +108,10 @@ class TestContainer final : public SurfaceContainer {
 
     class View final : public MountedView {
         std::shared_ptr<Resources> counts;
+        std::function<void()>      gone;
 
     public:
-        explicit View(std::shared_ptr<Resources> value) : counts(std::move(value)) {
+        explicit View(std::shared_ptr<Resources> value, std::function<void()> destroyed) : counts(std::move(value)), gone(std::move(destroyed)) {
             ++counts->views;
             ++counts->mounted;
         }
@@ -120,6 +121,8 @@ class TestContainer final : public SurfaceContainer {
         View& operator=(View&&)      = delete;
         ~View() override {
             --counts->views;
+            if (gone)
+                gone();
         }
     };
 
@@ -148,6 +151,7 @@ public:
     bool  failWatch = false;  ///< watch() returns nullptr.
     /// Run inside mountView() and watch(), as a toolkit that notifies while being called.
     std::function<void()> duringMount{};
+    std::function<void()> duringViewDestruction{};  ///< Run by the destructor of a view mounted since.
     std::function<void()> duringWatch{};
 
     /// The requests mountView() received, in order.
@@ -170,7 +174,7 @@ public:
         requests.push_back(request);
         if (failMount)
             throw std::runtime_error("the test container refuses to mount a view");
-        auto view = std::make_unique<View>(counts);
+        auto view = std::make_unique<View>(counts, duringViewDestruction);
         if (duringMount)
             duringMount();
         return view;
