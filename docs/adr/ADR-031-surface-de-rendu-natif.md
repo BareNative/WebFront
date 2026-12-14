@@ -263,6 +263,9 @@ tardive), avec et sans remplacement de la vue, sans JNI, UIKit, GPU ni serveur.
 
 - **Écart corrigé :** une suspension survivait au remontage, et le nouveau conteneur restait suspendu sans l'avoir
   demandé. La suspension appartient au conteneur : un nouveau montage commence actif, et l'hôte le suspend s'il l'est.
+- **Recréation d'Activity :** deux formes, toutes deux représentables. L'adaptateur qui garde la vue hors de l'Activity
+  garde le conteneur et ne signale que la surface détruite puis recréée ; la vue et sa preuve sont conservées. S'il la
+  détruit, il signale `containerLost` puis l'application appelle `remount`.
 - **Retenu :** `surfaceDestroyed` se traduit par `surfaceLost` puis `awaitIdle` répété jusqu'à `idle` ; l'application
   détient la session hors de l'Activity ; les hypothèses 2 à 4 tiennent sur l'hôte simulé.
 - **Reste à #904 :** l'hypothèse 1 (durée réelle d'un emprunt, quiescence d'un GPU en arrière-plan) et l'hypothèse 5

@@ -251,6 +251,39 @@ const Scenario androidRecreated{"An Activity recreated replaces the view and kee
                                     });
                                 }};
 
+const Scenario androidRecreatedKeepingView{"An Activity recreated around a view its adapter keeps changes only the surface", {"graphics"}, [] {
+                                               Application application;
+                                               Host        holder;  // the adapter's container, held by the application: it outlives the Activities
+                                               const auto  proofs  = std::make_shared<webfront::ViewProofs>();
+                                               auto        session = application.attach(holder, proofs);
+                                               Engine      engine{session.surface(), {}};
+                                               const auto  view = session.view();
+                                               const auto  page = connectionOf(*proofs, holder);
+                                               holder.surfaceCreated(screen(360, 800, 3));
+                                               require(engine.begin());
+                                               application.published();
+
+                                               given("onPause, surfaceDestroyed and onDestroy, without losing the container", [&] {
+                                                   require(holder.events->suspend().has_value());
+                                                   surfaceDestroyed(session, holder, [&] {
+                                                       engine.end();
+                                                   });
+                                                   then("the next Activity receives the same view, and only a new surface", [&] {
+                                                       holder.surfaceCreated(screen(400, 900, 2.625));
+                                                       require(holder.events->resume().has_value());
+                                                       require(application.published().back() == "available 1050x2363");
+                                                       require(engine.begin());
+                                                       engine.end();
+                                                       require(engine.presented == 1);
+                                                       require(session.view() == view);
+                                                       require(session.access(page).has_value());
+                                                       require(holder.container->resources().mounted == 1);
+                                                       require(holder.container->resources().watched == 1);
+                                                       require(holder.container->resources().surfaces == 1);
+                                                   });
+                                               });
+                                           }};
+
 const Scenario twoScenes{
     "Two UIKit scenes are two sessions: one is suspended then removed without touching the other",
     {"graphics"},
