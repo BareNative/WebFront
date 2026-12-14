@@ -54,8 +54,8 @@ crée aucun thread.
 | Vue web montée | la session | jusqu'au détachement, au remontage ou à la perte du conteneur | destruction de la vue montée, sur le thread d'interface |
 | Abonnement aux événements du conteneur | la session | comme la vue | destruction de l'abonnement |
 | Preuve de vue | la session | comme la vue | révocation au remontage et au détachement |
-| Surface d'une **génération** | l'hôte la crée, la session la prête | de l'annonce à la perte | fonction `release` fournie par l'hôte, appelée **une seule fois**, après le dernier emprunt, sur le thread d'interface |
-| Emprunt d'une surface | le moteur | le temps d'une soumission | destruction ou `release()` de l'emprunt, depuis tout thread |
+| Surface d'une **génération** (et la référence native que l'adaptateur a prise) | l'hôte la crée, la session la prête | de l'annonce au dernier emprunt après la perte | fonction `release` fournie par l'hôte, appelée **une seule fois**, après le dernier emprunt, sur le thread d'interface |
+| Emprunt d'une surface | le moteur | jusqu'à la fin des travaux CPU et GPU qui l'utilisent | destruction ou `release()` de l'emprunt, depuis tout thread |
 | Connexion WebLink | le serveur (ADR-006) | du handshake à la fermeture | par le serveur |
 
 Une session n'est **pas** une connexion, ni une génération : une vue peut perdre sa connexion et la retrouver sans que la
@@ -102,7 +102,9 @@ d'interface et rend la main avant le tour de boucle suivant : il ne lance aucune
 ### 6. Emprunts et révocation
 
 Le moteur ne garde jamais un pointeur natif. Il emprunte la surface de la génération courante, soumet, puis rend
-l'emprunt. L'emprunt est refusé si la session est détachée, sans surface, suspendue, non présentable (invisible ou de
+l'emprunt. L'emprunt couvre **tout ce qui utilise la surface**, l'exécution sur le GPU et la présentation comprises :
+il est rendu quand la clôture (fence, sémaphore) signale leur fin, pas au retour de la soumission côté CPU. Il se
+déplace et se rend depuis n'importe quel thread à cette fin. L'emprunt est refusé si la session est détachée, sans surface, suspendue, non présentable (invisible ou de
 taille nulle) ou si la génération est en révocation. Un emprunt en cours reste valable jusqu'à son retour ; le moteur
 consulte `current()` avant toute nouvelle soumission.
 
@@ -114,10 +116,18 @@ UIKit que le GPU soit inactif en arrière-plan. L'hôte peut alors, après avoir
 attente **bornée** (`awaitIdle(délai)`) sur le thread d'interface :
 
 - `idle` : aucun emprunt en cours, les surfaces révoquées sont libérées ;
-- `timedOut` : le délai est écoulé ; rien n'est libéré sous un emprunt, la libération aura lieu au retour de celui-ci,
-  et le diagnostic est à la disposition de l'hôte ;
+- `timedOut` : le délai est écoulé ; rien n'est libéré sous un emprunt, et le diagnostic est à la disposition de
+  l'hôte ;
 - `wouldDeadlock` : le thread appelant détient lui-même un emprunt ;
 - `presenting` : la surface est encore disponible ; il faut d'abord la suspendre ou la perdre.
+
+`timedOut` n'autorise pas l'adaptateur à laisser le système détruire une surface encore utilisée. L'adaptateur
+prend, quand il annonce la surface, **sa propre référence native** (`ANativeWindow_acquire`, rétention de la
+`CAMetalLayer`, référence sur l'objet du toolkit), qu'il rend dans `release` : l'objet reste valide tant qu'un
+emprunt le tient, et une soumission sur une surface que le système a détachée échoue par une erreur du GPU, pas par un
+accès à un objet détruit. Sur un système qui détruit la surface au retour du rappel sans référence possible,
+l'adaptateur répète l'attente jusqu'à `idle` (le délai sert à journaliser un moteur fautif) ; un hôte qui ne peut ni
+l'un ni l'autre n'offre pas de présentation native.
 
 Pour ne pas créer d'attente circulaire, un thread qui détient un emprunt **n'attend jamais le thread d'interface**
 (`invokeOnUIThread` en particulier). Le délai borne l'erreur si cette règle est enfreinte.
@@ -234,8 +244,10 @@ Examinées avec #498 et #904, à éprouver sur l'hôte simulé (#911) puis sur a
 
 ## Incidences sur les décisions existantes
 
-- **ADR-006** : aucune nouvelle tâche. La libération native passe par le thread d'interface ; une boucle close
-  libère sur le thread appelant, faute de thread d'interface.
+- **ADR-006** : aucune nouvelle tâche. La libération native a lieu sur le thread d'interface, et jamais ailleurs.
+  L'hôte ferme donc sa boucle après `detach` et après que `awaitIdle` a répondu `idle`. S'il la ferme plus tôt, les
+  libérations restantes attendent une opération du thread d'interface sur la session (`awaitIdle`, `detach`) ; celles
+  qu'aucune ne demande ne sont pas exécutées, plutôt que d'appeler le toolkit depuis un autre thread.
 - **ADR-007** : `show()`, les frontends et leurs options sont inchangés. Un frontend déclarera au besoin ce qu'il
   offre ; sans déclaration, il n'offre rien.
 - **ADR-020** : les règles de `NativeWindow` et de la preuve de vue sont conservées. La preuve devient délivrable par
