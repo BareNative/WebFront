@@ -428,12 +428,21 @@ endif()
 if(DEFINED CMAKE_CXX_SCAN_FOR_MODULES)
     list(APPEND _consumer_dependency_args -DCMAKE_CXX_SCAN_FOR_MODULES:BOOL=${CMAKE_CXX_SCAN_FOR_MODULES})
 endif()
-# The same for the caller's Ninja job pools: a memory-bounded runner (docs/JETSON_RUNNER.md) admits one compiler at a time.
-foreach(_pool_variable CMAKE_JOB_POOLS CMAKE_JOB_POOL_COMPILE)
-    if(DEFINED ${_pool_variable})
-        list(APPEND _consumer_dependency_args "-D${_pool_variable}:STRING=${${_pool_variable}}")
+# The same for the pool the caller compiles in: a memory-bounded runner (docs/JETSON_RUNNER.md) admits one compiler at a time.
+# Only that pool's definition is forwarded, from the global property or else CMAKE_JOB_POOLS, which a list of pools would split.
+if(DEFINED CMAKE_JOB_POOL_COMPILE AND NOT CMAKE_JOB_POOL_COMPILE STREQUAL "")
+    get_property(_job_pools GLOBAL PROPERTY JOB_POOLS)
+    if(NOT _job_pools)
+        set(_job_pools "${CMAKE_JOB_POOLS}")
     endif()
-endforeach()
+    foreach(_job_pool IN LISTS _job_pools)
+        string(FIND "${_job_pool}" "${CMAKE_JOB_POOL_COMPILE}=" _job_pool_at)
+        if(_job_pool_at EQUAL 0)
+            list(APPEND _consumer_dependency_args "-DCMAKE_JOB_POOLS:STRING=${_job_pool}"
+                "-DCMAKE_JOB_POOL_COMPILE:STRING=${CMAKE_JOB_POOL_COMPILE}")
+        endif()
+    endforeach()
+endif()
 # Exercise public frontend helpers across directory scopes and the default detection in a real parent project.
 add_test(NAME FrontendConsumerConfiguration
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
