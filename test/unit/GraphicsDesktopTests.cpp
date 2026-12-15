@@ -379,3 +379,72 @@ const Scenario desktopLossDuringReplacement{"A loss reported while the old surfa
                                                     });
                                                 });
                                             }};
+
+const Scenario desktopEventsDuringReplacement{"A resize, a close or a newer surface reported while the old one is released land on the right generation",
+                                              {"graphics"},
+                                              [] {
+                                                  given("a release that reports events of the window", [] {
+                                                      then("a resize is delivered to the new generation", [] {
+                                                          auto     counts = std::make_shared<AdapterResources>();
+                                                          auto     window = std::make_shared<FakeWindow>(AdapterKind::full, counts);
+                                                          TestLoop loop;
+                                                          auto     attached = attachDesktop(loop.executor(), window, windowOptions());
+                                                          loop.runUntilIdle();
+                                                          auto outcome = attached.get();
+                                                          require(outcome.has_value());
+                                                          auto& session = *outcome;
+                                                          auto  first   = window->makeSurface();
+                                                          first.release = [window, base = first.release] {
+                                                              base();
+                                                              window->windowResized(sizeOf(700, 400));
+                                                          };
+                                                          require(window->windowSurface(std::move(first)).has_value());
+                                                          require(window->windowSurface(window->makeSurface()).has_value());
+                                                          const auto state = session.surface().snapshot();
+                                                          require(state.geometry.has_value());
+                                                          checkEqual(state.geometry->pixels().width, 700.0);
+                                                          loop.close();
+                                                      });
+                                                      then("a loss of the replaced surface does not revoke a surface announced after it", [] {
+                                                          auto     counts = std::make_shared<AdapterResources>();
+                                                          auto     window = std::make_shared<FakeWindow>(AdapterKind::full, counts);
+                                                          TestLoop loop;
+                                                          auto     attached = attachDesktop(loop.executor(), window, windowOptions());
+                                                          loop.runUntilIdle();
+                                                          auto outcome = attached.get();
+                                                          require(outcome.has_value());
+                                                          auto& session = *outcome;
+                                                          auto  first   = window->makeSurface();
+                                                          bool  nested  = false;
+                                                          first.release = [&nested, window, base = first.release] {
+                                                              base();
+                                                              window->windowSurfaceLost("the target was reset");
+                                                              if (!std::exchange(nested, true))
+                                                                  static_cast<void>(window->windowSurface(window->makeSurface()));
+                                                          };
+                                                          require(window->windowSurface(std::move(first)).has_value());
+                                                          require(window->windowSurface(window->makeSurface()).has_value());
+                                                          check(nested);
+                                                          check(session.surface().borrow().has_value());
+                                                          loop.close();
+                                                      });
+                                                      then("a window closed meanwhile keeps no generation", [] {
+                                                          auto     counts = std::make_shared<AdapterResources>();
+                                                          auto     window = std::make_shared<FakeWindow>(AdapterKind::full, counts);
+                                                          TestLoop loop;
+                                                          auto     attached = attachDesktop(loop.executor(), window, windowOptions());
+                                                          loop.runUntilIdle();
+                                                          auto outcome = attached.get();
+                                                          require(outcome.has_value());
+                                                          auto first    = window->makeSurface();
+                                                          first.release = [window, base = first.release] {
+                                                              base();
+                                                              window->windowClosed();
+                                                          };
+                                                          require(window->windowSurface(std::move(first)).has_value());
+                                                          static_cast<void>(window->windowSurface(window->makeSurface()));
+                                                          checkEqual(window->windowGeneration(), Generation{0});
+                                                          loop.close();
+                                                      });
+                                                  });
+                                              }};

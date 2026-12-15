@@ -39,7 +39,9 @@ public:
     virtual void submit(const Frame& frame, void* target, std::function<void()> done) = 0;
     /// Makes a `submit()` that blocks, and the next ones, return soon: called when the presenter stops, from another thread, so
     /// that closing a window never waits for a swapchain. A frame already submitted still calls `done` when the GPU is done with it.
-    virtual void interrupt() noexcept { }
+    /// Required: an engine whose `submit` can block must unblock the one in progress and those that race with the stop, or the
+    /// presenter waits for its swapchain. An engine that never blocks implements it as a no-op.
+    virtual void interrupt() noexcept = 0;
 };
 
 /// @brief An engine with no GPU: it records what it was asked and finishes each frame when told, or at once.
@@ -47,7 +49,7 @@ class SimulatedEngine final : public Engine {
 public:
     struct Submission {
         std::uint64_t sequence{};
-        void*         target{};
+        bool          targeted{false};  ///< Whether a target was lent; the pointer itself is not kept past the borrow.
         std::uint32_t passes{};
         std::uint64_t tick{};
     };
@@ -59,7 +61,7 @@ public:
     void submit(const Frame& frame, void* target, std::function<void()> done) override {
         {
             const std::scoped_lock lock{mutex};
-            log.push_back({frame.sequence, target, frame.passes, frame.tick});
+            log.push_back({frame.sequence, target != nullptr, frame.passes, frame.tick});
             if (manualCompletion) {
                 waiting.push_back(std::move(done));
                 return;
