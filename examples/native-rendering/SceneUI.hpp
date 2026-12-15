@@ -114,20 +114,31 @@ class TelemetryHub {
 public:
     using UI = typename App::UI;
 
-    void attach(UI ui) {
+    /// `valid` says whether the page still is the view of the session: it is asked at every publication, and a page that is not
+    /// any more stops receiving (the link of a replaced or revoked view may stay open).
+    void attach(UI ui, std::function<bool()> valid) {
         const std::scoped_lock lock{mutex};
-        receiver = std::move(ui);
+        receiver   = std::move(ui);
+        stillValid = std::move(valid);
     }
     /// The function to give to the presenter: its calls are fire-and-forget and ignore a page that is gone.
     [[nodiscard]] std::function<void(const Telemetry&)> publisher() {
         return [this](const Telemetry& value) {
-            std::optional<UI> target;
+            std::optional<UI>     target;
+            std::function<bool()> valid;
             {
                 const std::scoped_lock lock{mutex};
                 target = receiver;
+                valid  = stillValid;
             }
             if (!target)
                 return;
+            if (valid && !valid()) {
+                const std::scoped_lock lock{mutex};
+                receiver.reset();
+                stillValid = nullptr;
+                return;
+            }
             try {
                 target->jsFunction(
                     "nativeScene.onTelemetry")(value.submitted, value.completed, value.droppedOnLoss, value.generation, value.inFlight, value.lastFrameMs);
@@ -138,9 +149,18 @@ public:
     }
 
 private:
-    std::mutex        mutex;
-    std::optional<UI> receiver;
+    std::mutex            mutex;
+    std::optional<UI>     receiver;
+    std::function<bool()> stillValid;
 };
+
+/// A whole number of the page, checked before it becomes an integer: the bridge would truncate a typed parameter (64.9 would be 64).
+/// Throws `std::invalid_argument`, which rejects the page's Promise.
+inline std::uint32_t wholeNumber(double value, double most, const char* what) {
+    if (!std::isfinite(value) || value != std::floor(value) || value < 0 || value > most)
+        throw std::invalid_argument(std::string(what) + " must be a whole number in range");
+    return static_cast<std::uint32_t>(value);
+}
 
 /// Registers the commands. `commands` and `hub` must outlive `app`.
 template <typename App>
@@ -153,7 +173,9 @@ void install(App& app, SceneCommands& commands, TelemetryHub<App>& hub) {
     app.cppFunction("scene.attach", [&commands, &hub](UI ui) {
         if (const auto allowed = commands.check(ui.viewGrant()); !allowed)
             throw std::runtime_error(allowed.error());
-        hub.attach(std::move(ui));
+        hub.attach(ui, [&commands, grant = ui.viewGrant()] {
+            return commands.check(grant).has_value();
+        });
     });
     app.cppFunction("scene.camera", [carry](UI ui, double azimuth, double elevation, double distance) {
         carry(ui,
@@ -161,13 +183,11 @@ void install(App& app, SceneCommands& commands, TelemetryHub<App>& hub) {
                   {azimuth, elevation, distance}
         });
     });
-    app.cppFunction("scene.load", [carry](UI ui, std::uint32_t load) {
-        carry(ui, SetLoad{load});
+    app.cppFunction("scene.load", [carry](UI ui, double load) {
+        carry(ui, SetLoad{wholeNumber(load, 4294967295.0, "load")});
     });
-    app.cppFunction("scene.mode", [carry](UI ui, std::uint32_t mode) {
-        if (mode > static_cast<std::uint32_t>(lastMode))
-            throw std::invalid_argument("unknown mode");
-        carry(ui, SetMode{static_cast<Mode>(mode)});
+    app.cppFunction("scene.mode", [carry](UI ui, double mode) {
+        carry(ui, SetMode{static_cast<Mode>(wholeNumber(mode, static_cast<double>(lastMode), "mode"))});
     });
     app.cppFunction("scene.pause", [carry](UI ui, bool paused) {
         carry(ui, SetPaused{paused});
