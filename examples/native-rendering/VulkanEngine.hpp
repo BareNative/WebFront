@@ -643,7 +643,8 @@ private:
     bool prepare(HWND target, VkExtent2D& size, bool& cancelled) {
         if (!ensureDevice())
             return false;
-        if (window != target) {
+        if (window != target || surfaceLost) {  // a window that is another one, or a surface the system took back: the surface is made again
+            surfaceLost = false;
             vkDeviceWaitIdle(device);
             destroySwapchain();
             VkWin32SurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
@@ -729,9 +730,10 @@ private:
         if (acquired == VK_ERROR_OUT_OF_DATE_KHR || acquired == VK_ERROR_SURFACE_LOST_KHR) {
             // A resize between the size check and the acquisition is normal: the frame is dropped, neither shown nor a failure, and the next
             // one makes another swapchain.
-            stale     = true;
-            slot.busy = false;
-            cancelled = true;
+            stale       = true;
+            surfaceLost = surfaceLost || acquired == VK_ERROR_SURFACE_LOST_KHR;
+            slot.busy   = false;
+            cancelled   = true;
             return false;
         }
         if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
@@ -797,9 +799,10 @@ private:
         const auto shown              = vkQueuePresentKHR(queue, &presenting);
         if (shown == VK_SUCCESS || shown == VK_SUBOPTIMAL_KHR)
             ++shared->presented;
-        else if (shown == VK_ERROR_OUT_OF_DATE_KHR || shown == VK_ERROR_SURFACE_LOST_KHR)
-            stale = true;  // the frame was copied but not shown: the swapchain is made again for the next one
-        else
+        else if (shown == VK_ERROR_OUT_OF_DATE_KHR || shown == VK_ERROR_SURFACE_LOST_KHR) {
+            stale       = true;  // the frame was copied but not shown: the swapchain is made again for the next one
+            surfaceLost = surfaceLost || shown == VK_ERROR_SURFACE_LOST_KHR;
+        } else
             shared->fail("vkQueuePresentKHR failed (" + std::to_string(shown) + ")");
         if (shown == VK_SUBOPTIMAL_KHR)
             stale = true;
@@ -880,6 +883,7 @@ private:
     std::vector<VkImage>     images;
     std::vector<VkSemaphore> renderDone;
     bool                     stale{false};
+    bool                     surfaceLost{false};
 };
 
 namespace vulkan {
