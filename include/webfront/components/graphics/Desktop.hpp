@@ -94,8 +94,13 @@ class DesktopContainer : public SurfaceContainer {
     CreationTicket        tokens{0};
     Generation            current{0};
     std::uint64_t         sequence{0};
-    /// Counts the publications and the replacements of the watch, to see that one happened during a call into the session.
+    /// Counts the committed publications and the replacements of the watch, to see that one happened during a call into the session.
+    /// A publication the session refused is not one.
     std::uint64_t changes{0};
+    /// Publications in progress (one per nested call), and the loss reported meanwhile: it is replayed on the generation the
+    /// publication ends with, because the session does not know the new generation before the old surface is released.
+    unsigned                   publishing{0};
+    std::optional<std::string> lostWhilePublishing;
 
     /// The session's ticket for an answer to `ticket`: 0 for a surface that was not asked for, empty when it answers another creation.
     [[nodiscard]] std::optional<CreationTicket> answered(CreationTicket ticket) const {
@@ -118,6 +123,7 @@ public:
         issued.reset();
         current  = 0;
         sequence = 0;
+        lostWhilePublishing.reset();
         ++changes;
         return std::make_unique<Watch>(link);
     }
@@ -142,18 +148,25 @@ public:
                 surface.release();
             return std::nullopt;
         }
-        surface.ticket        = *answer;
-        const auto before     = ++changes;
-        auto       generation = target->surfaceAvailable(std::move(surface));
-        if (!generation)
-            return std::nullopt;
-        // Releasing the previous surface may have run a callback of the window that announced a newer one, or replaced the watch: the
-        // newest generation stays the current one.
-        if (changes == before) {
+        surface.ticket    = *answer;
+        const auto before = changes;
+        ++publishing;
+        auto generation = target->surfaceAvailable(std::move(surface));
+        --publishing;
+        // Releasing the previous surface may have run a callback of the window that announced a newer one (which counted), or
+        // replaced the watch: the newest generation stays the current one. A nested announcement the session refused changed nothing.
+        if (generation && changes == before) {
             current  = *generation;
             sequence = 0;
+            ++changes;
         }
-        return *generation;
+        if (publishing == 0 && lostWhilePublishing) {
+            // The toolkit reported the loss of the surface while the previous one was released: the session knew no generation for it.
+            auto why = std::exchange(lostWhilePublishing, std::nullopt);
+            if (current != 0)
+                static_cast<void>(target->surfaceLost(std::exchange(current, 0), std::move(*why)));
+        }
+        return generation ? std::optional<Generation>{*generation} : std::nullopt;
     }
     /// The toolkit could not make the surface: the reason is published, unless a later creation superseded this one.
     void windowSurfaceFailed(std::string why, CreationTicket ticket = 0) {
@@ -164,6 +177,10 @@ public:
     /// The current surface is gone (the target was destroyed, the compositor reset it): engines stop submitting and the
     /// release runs after the last borrow.
     void windowSurfaceLost(std::string why) {
+        if (publishing > 0) {
+            lostWhilePublishing = std::move(why);
+            return;
+        }
         if (const auto target = events(); target && current != 0)
             static_cast<void>(target->surfaceLost(std::exchange(current, 0), std::move(why)));
     }
