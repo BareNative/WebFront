@@ -28,10 +28,12 @@
 #include "UIExecutor.hpp"
 #include "WebKitGTK.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -142,18 +144,32 @@ public:
     void (*builderWidth)(Object, unsigned)                                = optionalSymbol<decltype(builderWidth)>("gdk_dmabuf_texture_builder_set_width");
     void (*builderHeight)(Object, unsigned)                               = optionalSymbol<decltype(builderHeight)>("gdk_dmabuf_texture_builder_set_height");
     void (*builderFourcc)(Object, std::uint32_t)                          = optionalSymbol<decltype(builderFourcc)>("gdk_dmabuf_texture_builder_set_fourcc");
-    void (*builderModifier)(Object, std::uint64_t)    = optionalSymbol<decltype(builderModifier)>("gdk_dmabuf_texture_builder_set_modifier");
-    void (*builderPremultiplied)(Object, int)         = optionalSymbol<decltype(builderPremultiplied)>("gdk_dmabuf_texture_builder_set_premultiplied");
-    void (*builderPlanes)(Object, unsigned)           = optionalSymbol<decltype(builderPlanes)>("gdk_dmabuf_texture_builder_set_n_planes");
-    void (*builderFd)(Object, unsigned, int)          = optionalSymbol<decltype(builderFd)>("gdk_dmabuf_texture_builder_set_fd");
-    void (*builderOffset)(Object, unsigned, unsigned) = optionalSymbol<decltype(builderOffset)>("gdk_dmabuf_texture_builder_set_offset");
-    void (*builderStride)(Object, unsigned, unsigned) = optionalSymbol<decltype(builderStride)>("gdk_dmabuf_texture_builder_set_stride");
+    void (*builderModifier)(Object, std::uint64_t)            = optionalSymbol<decltype(builderModifier)>("gdk_dmabuf_texture_builder_set_modifier");
+    void (*builderPremultiplied)(Object, int)                 = optionalSymbol<decltype(builderPremultiplied)>("gdk_dmabuf_texture_builder_set_premultiplied");
+    void (*builderPlanes)(Object, unsigned)                   = optionalSymbol<decltype(builderPlanes)>("gdk_dmabuf_texture_builder_set_n_planes");
+    void (*builderFd)(Object, unsigned, int)                  = optionalSymbol<decltype(builderFd)>("gdk_dmabuf_texture_builder_set_fd");
+    void (*builderOffset)(Object, unsigned, unsigned)         = optionalSymbol<decltype(builderOffset)>("gdk_dmabuf_texture_builder_set_offset");
+    void (*builderStride)(Object, unsigned, unsigned)         = optionalSymbol<decltype(builderStride)>("gdk_dmabuf_texture_builder_set_stride");
     Object (*builderBuild)(Object,
                            void (*)(void*),
                            void*,
-                           webkitgtk::Api::Error**)   = optionalSymbol<decltype(builderBuild)>("gdk_dmabuf_texture_builder_build");
-    int (*mainIteration)(Object, int)                 = symbol<decltype(mainIteration)>("g_main_context_iteration");
-    void (*formatsUnref)(Object)                      = optionalSymbol<decltype(formatsUnref)>("gdk_dmabuf_formats_unref");
+                           webkitgtk::Api::Error**)           = optionalSymbol<decltype(builderBuild)>("gdk_dmabuf_texture_builder_build");
+    Object (*overlayNew)()                                    = symbol<decltype(overlayNew)>("gtk_overlay_new");
+    void (*overlaySetChild)(Object, Object)                   = symbol<decltype(overlaySetChild)>("gtk_overlay_set_child");
+    void (*overlayAdd)(Object, Object)                        = symbol<decltype(overlayAdd)>("gtk_overlay_add_overlay");
+    void (*overlayRemove)(Object, Object)                     = symbol<decltype(overlayRemove)>("gtk_overlay_remove_overlay");
+    Object (*widgetPaintable)(Object)                         = symbol<decltype(widgetPaintable)>("gtk_widget_paintable_new");
+    void (*paintableSnapshot)(Object, Object, double, double) = symbol<decltype(paintableSnapshot)>("gdk_paintable_snapshot");
+    Object (*snapshotNew)()                                   = symbol<decltype(snapshotNew)>("gtk_snapshot_new");
+    Object (*snapshotNode)(Object)                            = symbol<decltype(snapshotNode)>("gtk_snapshot_free_to_node");
+    Object (*renderTexture)(Object, Object, const void*)      = symbol<decltype(renderTexture)>("gsk_renderer_render_texture");
+    void (*nodeUnref)(Object)                                 = symbol<decltype(nodeUnref)>("gsk_render_node_unref");
+    Object (*widgetPick)(Object, double, double, int)         = symbol<decltype(widgetPick)>("gtk_widget_pick");
+    int (*isAncestor)(Object, Object)                         = symbol<decltype(isAncestor)>("gtk_widget_is_ancestor");
+    void (*loadHtml)(Object, const char*, const char*)        = symbol<decltype(loadHtml)>("webkit_web_view_load_html");
+    int (*isLoading)(Object)                                  = symbol<decltype(isLoading)>("webkit_web_view_is_loading");
+    int (*mainIteration)(Object, int)                         = symbol<decltype(mainIteration)>("g_main_context_iteration");
+    void (*formatsUnref)(Object)                              = optionalSymbol<decltype(formatsUnref)>("gdk_dmabuf_formats_unref");
 };
 
 inline Gtk& gtk() {
@@ -466,7 +482,10 @@ struct Counters {
 };
 
 /// @brief How the web view sits with the scene.
-enum class Layout : std::uint8_t { panel };
+enum class Layout : std::uint8_t {
+    panel,    ///< The web view is a column beside the scene (adjacent viewport).
+    overlay,  ///< The web view is drawn over the scene in a GtkOverlay, with a transparent background (overlay), once qualified.
+};
 
 struct Options {
     std::string title{"WebFront native rendering"};
@@ -532,17 +551,44 @@ public:
     graphics::Offer offer() override {
         if (!settings.refuseImages.empty())
             return graphics::Offer::none(settings.refuseImages);
+        const bool overlay = settings.layout == Layout::overlay;
+        if (overlay && !overlayProven)
+            return graphics::Offer::none(overlayWhy);
         graphics::Offer result;
         const auto      formats = host->validatedFormats();
         for (const auto presentation : {graphics::Presentation::imageImport, graphics::Presentation::cpuImageCopy}) {
             if (presentation == graphics::Presentation::imageImport && formats.empty())
                 continue;
-            result.configurations.push_back({graphics::Composition::adjacentViewport, presentation, graphics::InputRouting::toolkit});
+            // The page covers the scene, so it receives the inputs and relays the scene's actions: `toolkit` routing would
+            // deliver to the view whatever the scene is.
+            result.configurations.push_back(
+                overlay ? graphics::Configuration{graphics::Composition::overlay, presentation, graphics::InputRouting::page}
+                        : graphics::Configuration{graphics::Composition::adjacentViewport, presentation, graphics::InputRouting::toolkit});
         }
         return result;
     }
 
     std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override;
+
+    /// What a measured overlay showed: the pixels at two places of the window as the renderer composited them.
+    struct OverlayProof {
+        std::uint32_t scene{0};    ///< Where the page is transparent: must be the scene's colour.
+        std::uint32_t control{0};  ///< Under the page's opaque control: must be the control's colour.
+        bool          sceneThrough{false};
+        bool          controlOver{false};
+        bool          pageOwnsInput{false};  ///< The toolkit gives the page, not the scene, a point over a transparent area.
+        std::string   diagnostic{};
+    };
+    /// Qualifies the overlay layout on this window and display: loads a probe page with a transparent background and an opaque
+    /// control over a scene of a known colour, renders the widget tree and reads the pixels back. `overlay` is offered only if the
+    /// scene shows through the page, the control is drawn over the scene, and the page receives the inputs. On the interface
+    /// thread, with the window shown. The outcome stays in `overlayProof()`; a refusal has its reason there and in `offer()`.
+    ///
+    /// `probePage` replaces the page of the proof: for a test that must see a page which hides the scene refused.
+    std::expected<OverlayProof, std::string>         qualifyOverlay(std::string probePage = {});
+    [[nodiscard]] const std::optional<OverlayProof>& overlayProof() const noexcept {
+        return overlayResult;
+    }
 
     /// Shows the window.
     void show() {
@@ -678,7 +724,7 @@ public:
     /// Gives the picture this size, in logical units, and the window the room for it beside the panel.
     void resize(int width, int height) {
         api().widgetSizeRequest(picture, width, height);
-        api().windowSize(window, width + settings.panelWidth, height);
+        api().windowSize(window, width + (settings.layout == Layout::overlay ? 0 : settings.panelWidth), height);
     }
     /// The size of the picture, in logical units, as GTK allocated it.
     [[nodiscard]] std::pair<int, int> pictureSize() {
@@ -709,13 +755,17 @@ private:
         window  = a.windowNew();
         a.windowTitle(window, settings.title.c_str());
         a.windowSize(window, settings.width, settings.height);
-        content = a.refSink(a.boxNew(0 /*GTK_ORIENTATION_HORIZONTAL*/, 0));
-        picture = a.refSink(g.pictureNew());
+        const bool overlay = settings.layout == Layout::overlay;
+        content            = a.refSink(overlay ? g.overlayNew() : a.boxNew(0 /*GTK_ORIENTATION_HORIZONTAL*/, 0));
+        picture            = a.refSink(g.pictureNew());
         if (g.pictureFit)
             g.pictureFit(picture, 0 /*GTK_CONTENT_FIT_FILL: the engine draws the size of the widget*/);
         g.hexpand(picture, 1);
         g.vexpand(picture, 1);
-        a.boxAppend(content, picture);
+        if (overlay)
+            g.overlaySetChild(content, picture);
+        else
+            a.boxAppend(content, picture);
         a.windowChild(window, content);
         host->attach(picture, g.displayDefault());
         closeHandler   = a.connect(window, "close-request", reinterpret_cast<webkitgtk::Api::Callback>(onCloseRequest), this, nullptr, 0);
@@ -879,12 +929,15 @@ private:
     bool                                    announced{false};
     std::optional<graphics::CreationTicket> pendingTicket;
     std::optional<graphics::Geometry>       published;
+    bool                                    overlayProven{false};
+    std::string                             overlayWhy{"the overlay layout is not qualified on this display: call qualifyOverlay()"};
+    std::optional<OverlayProof>             overlayResult;
 };
 
 /// @brief The web view of a window: loads the plan's URL, with the proof, and obeys the content policy.
 class View final : public graphics::MountedView {
 public:
-    View(Window& window, graphics::ViewLoad plan, webfront::detail::BoundContentPolicy rules)
+    View(Window& window, graphics::ViewLoad plan, webfront::detail::BoundContentPolicy rules, std::string html = {})
         : owner(&window), policy(std::move(rules)), alive(window.alive()) {
         auto&          a       = Window::api();
         const auto     data    = webkitgtk::profileDirectory("XDG_DATA_HOME", ".local/share");
@@ -905,19 +958,36 @@ public:
         }
         counters = window.held;
         ++counters->views;
-        a.widgetSizeRequest(view, window.settings.panelWidth, -1);
+        overlay = window.settings.layout == Layout::overlay;
+        if (overlay) {
+            const float transparent[4] = {0, 0, 0, 0};  // GdkRGBA: the scene shows through where the page paints nothing
+            a.viewBackground(view, transparent);
+        } else
+            a.widgetSizeRequest(view, window.settings.panelWidth, -1);
         a.widgetVexpand(view, 1);
+        if (overlay)
+            detail::gtk().hexpand(view, 1);
         policyHandler = a.connect(view, "decide-policy", reinterpret_cast<webkitgtk::Api::Callback>(onPolicy), this, nullptr, 0);
-        a.boxAppend(window.content, view);
-        a.load(view, plan.url.c_str());
+        if (overlay)
+            detail::gtk().overlayAdd(window.content, view);
+        else
+            a.boxAppend(window.content, view);
+        if (html.empty())
+            a.load(view, plan.url.c_str());
+        else
+            detail::gtk().loadHtml(view, html.c_str(), nullptr);
     }
     View(const View&)            = delete;
     View& operator=(const View&) = delete;
     ~View() override {
         auto& a = Window::api();
         a.disconnect(view, policyHandler);
-        if (*alive && owner->content)
-            detail::gtk().boxRemove(owner->content, view);
+        if (*alive && owner->content) {
+            if (overlay)
+                detail::gtk().overlayRemove(owner->content, view);
+            else
+                detail::gtk().boxRemove(owner->content, view);
+        }
         a.stop(view);
         a.unref(view);
         --counters->views;
@@ -961,6 +1031,7 @@ private:
     Window::Object                       view{nullptr};
     unsigned long                        policyHandler{0};
     std::shared_ptr<Counters>            counters;
+    bool                                 overlay{false};
 };
 
 inline std::unique_ptr<graphics::MountedView> Window::mountView(const graphics::ViewRequest& request) {
@@ -969,6 +1040,122 @@ inline std::unique_ptr<graphics::MountedView> Window::mountView(const graphics::
     if (!plan)
         throw std::runtime_error(plan.error());
     return std::make_unique<View>(*this, std::move(*plan), std::move(rules));
+}
+
+inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(std::string probePage) {
+    const auto refused = [&](std::string reason) -> std::expected<OverlayProof, std::string> {
+        overlayProven = false;
+        overlayWhy    = reason;
+        return std::unexpected(std::move(reason));
+    };
+    if (settings.layout != Layout::overlay)
+        return refused("this window uses the panel layout; create it with Layout::overlay");
+    auto&      g    = detail::gtk();
+    auto&      a    = api();
+    const auto size = pictureSize();
+    if (size.first < 64 || size.second < 64)
+        return refused("the window is not shown or too small to qualify the overlay");
+    // The scene: pixels of a known colour in the picture (what an engine's image is for the compositor).
+    constexpr std::uint32_t   sceneColour = 0xFF2040C0, controlColour = 0xFFE01010;  // A, R, G, B of the pixels as read back
+    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size.first) * static_cast<std::size_t>(size.second) * 4);
+    for (std::size_t offset = 0; offset < pixels.size(); offset += 4)
+        std::memcpy(pixels.data() + offset, &sceneColour, 4);
+    GenerationSink sink(host, host->newEpoch());
+    if (const auto shown = sink.presentCpu(
+            {static_cast<std::uint32_t>(size.first), static_cast<std::uint32_t>(size.second), static_cast<std::size_t>(size.first) * 4, pixels.data()});
+        !shown)
+        return refused("the scene could not be shown: " + shown.error());
+    // The page: transparent, with one opaque control of known colour at (10, 10), 40 by 40.
+    const std::string html =
+        !probePage.empty()
+            ? std::move(probePage)
+            : "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
+              "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;background:#e01010'></button>"
+              "</body></html>";
+    webfront::detail::BoundContentPolicy rules{"http://127.0.0.1:9002/"};
+    View                                 probe{
+        *this,
+        graphics::ViewLoad{.url = "about:blank", .startScript = {}},
+        std::move(rules),
+        html
+    };
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    const auto turn  = [&] {
+        if (!pump())
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+    while (g.isLoading(probe.widget()) && std::chrono::steady_clock::now() < limit)
+        turn();
+    for (int frame = 0; frame < 60 && std::chrono::steady_clock::now() < limit; ++frame)
+        turn();  // WebKit paints a frame or two after the load, and the scene's texture is shown at the next one
+    OverlayProof proof;
+    const auto   renderer = g.nativeRenderer ? g.nativeRenderer(window) : nullptr;
+    if (!renderer)
+        return refused("this GTK cannot render the window to a texture to check the overlay");
+    // A window that was just shown draws nothing until its first frame: wait for it, within the same bound.
+    Object node = nullptr;
+    while (!node) {
+        if (g.widgetWidth(content) > 0 && g.widgetHeight(content) > 0) {
+            const auto paintable = g.widgetPaintable(content);
+            const auto snapshot  = g.snapshotNew();
+            g.paintableSnapshot(paintable, snapshot, g.widgetWidth(content), g.widgetHeight(content));
+            node = g.snapshotNode(snapshot);
+            a.unref(paintable);
+        }
+        if (node || std::chrono::steady_clock::now() >= limit)
+            break;
+        turn();
+    }
+    if (!node)
+        return refused("the window drew nothing to check");
+    const auto texture = g.renderTexture(renderer, node, nullptr);
+    g.nodeUnref(node);
+    if (!texture)
+        return refused("the renderer could not render the window to a texture");
+    const int                 width = g.textureWidth(texture), height = g.textureHeight(texture);
+    std::vector<std::uint8_t> read(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
+    g.textureDownload(texture, read.data(), static_cast<std::size_t>(width) * 4);
+    a.unref(texture);
+    host->clearIfCurrent(host->currentEpoch());  // the probe's scene goes: the engine's own images replace it
+    const double scale = g.widgetWidth(content) > 0 ? static_cast<double>(width) / g.widgetWidth(content) : 1.0;
+    const auto   at    = [&](double x, double y) {
+        std::uint32_t value{};
+        const auto    column = std::min(width - 1, static_cast<int>(x * scale));
+        const auto    row    = std::min(height - 1, static_cast<int>(y * scale));
+        std::memcpy(&value, read.data() + (static_cast<std::size_t>(row) * static_cast<std::size_t>(width) + static_cast<std::size_t>(column)) * 4, 4);
+        return value;
+    };
+    proof.scene      = at(size.first / 2.0, size.second / 2.0);
+    proof.control    = at(30, 30);
+    const auto close = [](std::uint32_t found, std::uint32_t wanted) {
+        for (int shift = 0; shift < 24; shift += 8)
+            if (std::abs(static_cast<int>((found >> shift) & 0xFF) - static_cast<int>((wanted >> shift) & 0xFF)) > 6)
+                return false;
+        return true;
+    };
+    proof.sceneThrough = close(proof.scene, sceneColour);
+    proof.controlOver  = close(proof.control, controlColour);
+    // Who the toolkit gives a point over a transparent part of the page: the page (the scene gets no input from GTK).
+    const auto picked    = g.widgetPick(content, size.first / 2.0, size.second / 2.0, 0);
+    const auto onControl = g.widgetPick(content, 30, 30, 0);
+    const auto isPage    = [&](void* widget) {
+        return widget && (widget == probe.widget() || g.isAncestor(widget, probe.widget()));
+    };
+    proof.pageOwnsInput = isPage(picked) && isPage(onControl);
+    std::string why;
+    if (!proof.sceneThrough)
+        why += "the scene does not show through the transparent page (read " + std::to_string(proof.scene) + "); ";
+    if (!proof.controlOver)
+        why += "the control is not drawn over the scene (read " + std::to_string(proof.control) + "); ";
+    if (!proof.pageOwnsInput)
+        why += "the page does not receive the inputs over it; ";
+    proof.diagnostic = why;
+    overlayResult    = proof;
+    if (!why.empty())
+        return refused(why);
+    overlayProven = true;
+    overlayWhy.clear();
+    return proof;
 }
 
 }  // namespace webfront::frontend::gtksurface

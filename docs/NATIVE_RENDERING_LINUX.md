@@ -52,6 +52,41 @@ publishes comes from the picture widget: its size in logical units, the scale of
 zero-sized) and the refresh rate of the monitor the surface is on, republished at each frame tick when it changed. A resize
 republishes a new revision of the same generation; closing the window (`close-request`) ends the session before the widgets go.
 
+## Overlay: the page over the scene
+
+`Options::layout = Layout::overlay` puts the web view in a `GtkOverlay` above the picture, with a transparent background
+(`webkit_web_view_set_background_color`), so the scene shows through where the page paints nothing (#931). Such a window
+offers nothing (`offer().unavailable` says why) until `qualifyOverlay()` ran on this window and display. It loads a probe page
+(a transparent document with one opaque 40 x 40 control) over a scene of a known colour, renders the widget tree to a texture
+with the window's renderer, reads the pixels back, and offers `Composition::overlay` only if
+
+1. the pixel where the page is transparent is the scene's colour,
+2. the pixel under the control is the control's colour (the page is over the scene), and
+3. `gtk_widget_pick` gives the page, not the picture, the point over both a transparent area and the control.
+
+The offered configurations are `overlay` with `imageImport` or `cpuImageCopy` and `InputRouting::page`; never `toolkit`.
+The page covers the whole scene, so GTK delivers every pointer and key event to it, transparent areas included, and the
+scene receives none: the page relays the actions that concern the scene through the bridge. A transparent area does not
+let events through to the picture, and this layout does not try to make it. An application that needs the scene to receive
+the pointer directly lists the adjacent layout as its fallback; a window that failed qualification offers nothing, and the
+adjacent window of the same display still offers its own configuration.
+
+The proof is not decoration: a probe page with an opaque background is refused by the same code (`overlay` test mode), and the
+fixture of the desktop adapters passes on an overlay window (`conformance-overlay`).
+
+| Environment | Overlay |
+| --- | --- |
+| Wayland, GL renderer | qualified; conformance passes |
+| Wayland, Vulkan renderer | qualified |
+| Xvfb, GL renderer | qualified; conformance passes |
+| Xvfb, software Cairo renderer | qualified; conformance passes |
+
+Not verified: a real pointer or key event on the control (the proof checks which widget GTK picks, not a delivered click), a
+HUD animated at the compositor's cadence, a page that blocks its JavaScript while the scene keeps moving (see
+[presentation measure](PRESENTATION_MEASURE.md): its `--block-js` run covers the engine side, simulated), and window
+managers or compositors other than the ones above. The refresh rate published with the geometry is the monitor's; it says
+nothing about the cadence a compositor actually gives a transparent web view over a moving scene.
+
 ## What was validated
 
 | Environment | Result |
@@ -83,6 +118,6 @@ cmake --build build-gtk --target webkitgtk_surface
 ctest --test-dir build-gtk -R WebKitGTKSurface --output-on-failure
 ```
 
-`conformance`, `cpu-copy`, `import-refused` and `absent` run everywhere; `import-dmabuf` skips (code 77) on a machine that
+`conformance`, `conformance-overlay`, `overlay`, `cpu-copy`, `import-refused` and `absent` run everywhere (the conformance of the overlay skips, code 77, where the overlay cannot be qualified); `import-dmabuf` skips (code 77) on a machine that
 cannot allocate or import a DMA-BUF, and then proves instead that `imageImport` is not offered. Set
 `WEBFRONT_TEST_DMABUF=gbm` or `udmabuf` to require one allocator.
