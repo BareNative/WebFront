@@ -200,8 +200,6 @@ struct Summary {
         StageSummary item;
         item.stage  = stage;
         item.source = trace.sources[index];
-        if (summary.periodMs > 0)
-            item.missedIntervals = 0;
         std::vector<double>          intervals;
         std::optional<std::uint64_t> previousSequence;
         std::optional<Nanoseconds>   previousStamp;
@@ -217,8 +215,12 @@ struct Summary {
             if (previousSequence && frame.sequence == *previousSequence + 1) {
                 const double ms = static_cast<double>(*stamp - *previousStamp) / 1e6;
                 intervals.push_back(ms);
-                if (summary.periodMs > 0 && ms > 1.5 * summary.periodMs)
-                    ++*item.missedIntervals;
+                if (summary.periodMs > 0) {
+                    if (!item.missedIntervals)
+                        item.missedIntervals = 0;  // an interval was evaluated: zero is a measurement from here on
+                    if (ms > 1.5 * summary.periodMs)
+                        ++*item.missedIntervals;
+                }
             }
             previousSequence = frame.sequence;
             previousStamp    = stamp;
