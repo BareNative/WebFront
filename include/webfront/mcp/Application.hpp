@@ -55,6 +55,10 @@ struct CallReport {
     bool                                succeeded = false;
     std::string                         code;       ///< The error code, empty on success.
     std::string                         arguments;  ///< The argument object, empty unless Options::reportArguments.
+    /// The execution of a script this call belongs to, 0 for none (ADR-032): the number of a call the script made (`nested`)
+    /// or of the call that ran the script.
+    std::size_t execution = 0;
+    bool        nested    = false;  ///< Made by a script, not by a client.
 };
 
 /// What the observer of a service learns of a session that opened. Every value but the number is what the client declares:
@@ -135,13 +139,38 @@ class PendingCall {
 public:
     /// Publishes the result of the call; only the first end counts.
     void complete(std::string result) {
+        std::function<void(const std::string&)> told;
+        std::string                             copy;
         {
             const std::scoped_lock lock{mutex};
             if (answer)
                 return;
             answer = std::move(result);
+            if (observer) {
+                told     = std::exchange(observer, {});
+                copy     = *answer;
+                notified = true;
+            }
         }
         changed.notify_all();
+        if (told)
+            told(copy);
+    }
+    /// Tells `listener` the answer, once, on the thread that publishes it (or this one when it already was): the way to
+    /// follow a call without a thread that waits for it (the calls of a script, ADR-032). It must be short and must not
+    /// throw. A call has one observer, which does not read the answer through `wait`.
+    void observe(std::function<void(const std::string&)> listener) {
+        std::string copy;
+        {
+            const std::scoped_lock lock{mutex};
+            if (!answer || notified) {
+                observer = std::move(listener);
+                return;
+            }
+            copy     = *answer;
+            notified = true;
+        }
+        listener(copy);
     }
     /// Ends the call without its result: it does not start if it has not, its task is asked to stop, a late result is
     /// dropped. From any thread, the one of the call included.
@@ -185,16 +214,25 @@ private:
     /// which runs the stop callbacks of the task on this thread: they are short, like those of any `std::stop_token`.
     /// Leaves `lock` released.
     void end(std::unique_lock<std::mutex>& lock, std::string_view code, std::string_view message) {
-        std::optional<TaskHandle> stop;
+        std::optional<TaskHandle>               stop;
+        std::function<void(const std::string&)> told;
+        std::string                             copy;
         if (!answer) {
             ended  = code;
             answer = errorResult(code, message);
             stop   = task;
+            if (observer) {
+                told     = std::exchange(observer, {});
+                copy     = *answer;
+                notified = true;
+            }
         }
         lock.unlock();
         changed.notify_all();
         if (stop)
             stop->requestStop();  // outside the lock: the stop may complete the task at once
+        if (told)
+            told(copy);
     }
 
     std::mutex                 mutex;
@@ -203,6 +241,8 @@ private:
     std::string                ended;
     std::optional<TaskHandle>  task;
     std::atomic<bool>          answered{false};
+    std::function<void(const std::string&)> observer;
+    bool                       notified = false;
 };
 
 /// The calls waiting for the application's context at once. A call that timed out stays queued until the application
@@ -278,17 +318,35 @@ struct Host {
     bool                                     closed = false;
     std::atomic<std::size_t>                 sessions{0};
     std::atomic<std::size_t>                 queued{0};  ///< The tasks of calls that were posted and not yet destroyed.
+    /// The scripts that run (ADR-032), by number, each with what stops it. Under `mutex`; an execution leaves it before it
+    /// reports its end.
+    std::map<std::size_t, std::function<void(std::string_view code, std::string_view message)>> executions;
+    std::size_t                                                                                 lastExecution = 0;
+    std::condition_variable                                                                     executionsEnded;
 
-    /// Refuses further calls and ends those that wait.
+    /// How long closing waits for the scripts it stopped to report their end.
+    static constexpr std::chrono::seconds executionJoin{5};
+
+    /// Refuses further calls, stops the scripts and ends the calls that wait.
     void close() {
-        std::set<std::shared_ptr<PendingCall>> ending;
+        std::set<std::shared_ptr<PendingCall>>                                  ending;
+        std::vector<std::function<void(std::string_view, std::string_view)>> scripts;
         {
             const std::scoped_lock lock{mutex};
             closed = true;
             ending = pending;
+            for (const auto& [number, stop] : executions)
+                scripts.push_back(stop);
         }
+        for (const auto& stop : scripts)
+            stop(bridge_code::cancelled, "The MCP service closed; the effect of the script is unknown");
         for (const auto& call : ending)
             call->abandon(bridge_code::cancelled, "The MCP service closed; the effect of the call is unknown");
+        std::unique_lock lock{mutex};
+        if (!executionsEnded.wait_for(lock, executionJoin, [this] {
+                return executions.empty();
+            }))
+            log::warn("The MCP service closed while {} script(s) had not ended: their engine did not stop", executions.size());
     }
 
     /// Whether the write switch lets this tool start now. A tool that writes on a condition checks it itself.
@@ -306,6 +364,8 @@ public:
         report.session    = context.session;
         report.client     = context.client;
         report.visibility = context.visibility;
+        report.execution  = context.execution;
+        report.nested     = context.execution != 0;
         if (host->options.reportArguments)
             report.arguments = arguments;
     }
@@ -827,6 +887,11 @@ public:
     /// serves: the declarations of an agent's own code mode, or of the executor (ADR-032). It changes nothing in the catalogue.
     [[nodiscard]] std::string declarations(const DeclarationOptions& options = {}) const {
         return detail::declarationsOf(*state->host->tools, state->host->options.name, options);
+    }
+    /// What the service shares with the components that run beside its tools, such as the execution of scripts
+    /// (webfront/mcp/Code.hpp). It is not part of the contract an application uses.
+    [[nodiscard]] std::shared_ptr<detail::Host> shared() const {
+        return state->host;
     }
     /// The private client configuration (`mcp.json`), which holds the token.
     [[nodiscard]] const std::filesystem::path& configuration() const {
