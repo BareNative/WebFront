@@ -120,23 +120,28 @@ public:
         const std::scoped_lock lock{mutex};
         receiver   = std::move(ui);
         stillValid = std::move(valid);
+        ++attachments;
     }
     /// The function to give to the presenter: its calls are fire-and-forget and ignore a page that is gone.
     [[nodiscard]] std::function<void(const Telemetry&)> publisher() {
         return [this](const Telemetry& value) {
             std::optional<UI>     target;
             std::function<bool()> valid;
+            std::uint64_t         revision = 0;
             {
                 const std::scoped_lock lock{mutex};
-                target = receiver;
-                valid  = stillValid;
+                target   = receiver;
+                valid    = stillValid;
+                revision = attachments;
             }
             if (!target)
                 return;
             if (valid && !valid()) {
                 const std::scoped_lock lock{mutex};
-                receiver.reset();
-                stillValid = nullptr;
+                if (attachments == revision) {  // a view attached meanwhile is not the one that was checked
+                    receiver.reset();
+                    stillValid = nullptr;
+                }
                 return;
             }
             try {
@@ -152,6 +157,7 @@ private:
     std::mutex            mutex;
     std::optional<UI>     receiver;
     std::function<bool()> stillValid;
+    std::uint64_t         attachments{0};
 };
 
 /// A whole number of the page, checked before it becomes an integer: the bridge would truncate a typed parameter (64.9 would be 64).

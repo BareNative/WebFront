@@ -58,9 +58,26 @@ struct Options {
     std::filesystem::path output;
 };
 
+/// An environment variable, read where `std::getenv` is deprecated (MSVC, C4996, an error under /WX).
+[[nodiscard]] std::optional<std::string> environment(const char* name) {
+#ifdef _MSC_VER
+    char*       value = nullptr;
+    std::size_t size  = 0;
+    if (_dupenv_s(&value, &size, name) != 0 || !value)
+        return std::nullopt;
+    std::string result{value};
+    std::free(value);
+    return result;
+#else
+    if (const char* value = std::getenv(name))
+        return std::string{value};
+    return std::nullopt;
+#endif
+}
+
 [[nodiscard]] measure::DisplayKind detectDisplay() {
-    if (const char* declared = std::getenv("WEBFRONT_DISPLAY_KIND")) {
-        const std::string_view text = declared;
+    if (const auto declared = environment("WEBFRONT_DISPLAY_KIND")) {
+        const std::string_view text = *declared;
         if (text == "physical")
             return measure::DisplayKind::physical;
         if (text == "virtual-machine")
@@ -68,7 +85,7 @@ struct Options {
         if (text == "xvfb")
             return measure::DisplayKind::xvfb;
     }
-    if (const char* authority = std::getenv("XAUTHORITY"); authority && std::string_view{authority}.find("xvfb") != std::string_view::npos)
+    if (const auto authority = environment("XAUTHORITY"); authority && authority->find("xvfb") != std::string::npos)
         return measure::DisplayKind::xvfb;
     std::ifstream cpuinfo{"/proc/cpuinfo"};
     for (std::string line; std::getline(cpuinfo, line);)
@@ -165,8 +182,8 @@ std::optional<Options> parse(int argc, char** argv) {
 /// A page that receives the telemetry on its own thread; with `block` it stops for a second in the middle.
 class SimulatedPage {
 public:
-    explicit SimulatedPage(bool block, std::chrono::steady_clock::time_point blockAt)
-        : blocking(block), at(blockAt), worker([this] {
+    explicit SimulatedPage(bool block)
+        : blocking(block), worker([this] {
               run();
           }) { }
     SimulatedPage(const SimulatedPage&)            = delete;
@@ -178,6 +195,16 @@ public:
         }
         changed.notify_all();
         worker.join();
+    }
+    /// Sets when the stall happens (from the real start of the measured window) and wakes the page for it, whether or not a message
+    /// arrives.
+    void arm(std::chrono::steady_clock::time_point when) {
+        {
+            const std::scoped_lock lock{mutex};
+            at    = when;
+            armed = true;
+        }
+        changed.notify_all();
     }
     /// Never waits: a value replaces the one still queued, as the bridge's own queue is drained later by the page.
     void receive(const nativerender::Telemetry& value) {
@@ -205,10 +232,10 @@ private:
         bool             blocked = false;
         for (;;) {
             const auto due = [&] {
-                return blocking && !blocked && std::chrono::steady_clock::now() >= at;
+                return blocking && armed && !blocked && std::chrono::steady_clock::now() >= at;
             };
             // The stall comes at its time whether or not a telemetry message arrives: the page is woken for it.
-            if (blocking && !blocked)
+            if (blocking && armed && !blocked)
                 changed.wait_until(lock, at, [&] {
                     return done || pending;
                 });
@@ -236,6 +263,7 @@ private:
     unsigned                               replaced{0};
     bool                                   done{false};
     bool                                   stalled{false};
+    bool                                   armed{false};
     std::jthread                           worker;
 };
 
@@ -282,8 +310,7 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
 
     const auto    start    = std::chrono::steady_clock::now();
     const auto    measured = start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(options.warmup));
-    SimulatedPage page{options.blockJs,
-                       measured + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(options.seconds / 2))};
+    SimulatedPage page{options.blockJs};
 
     std::mutex              recorded;
     std::vector<FrameEvent> events;
@@ -328,6 +355,8 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
     const auto measuredFrom = nowNs();
     const auto finish       = began + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(options.seconds));
     const auto cpuStart     = processCpuSeconds();
+    // The stall is in the middle of the window that is measured, whenever that window really started.
+    page.arm(began + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(options.seconds / 2)));
     for (unsigned step = 0; std::chrono::steady_clock::now() < finish; ++step) {
         const auto stamp  = nowNs();
         const auto posted = controls.post(SetCamera{
@@ -359,13 +388,17 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
         std::ranges::sort(events, {}, &FrameEvent::sequence);
         std::uint64_t answered = 0;
         for (const auto& event : events) {
-            if (event.produced < measuredFrom || event.completed > measuredTo)
+            if (event.produced < measuredFrom || event.produced > measuredTo)
                 continue;
+            // A frame made in the window keeps the stamps that are in it; one that ends after the window is not presented, as far as
+            // this run can say.
             measure::FrameRecord frame;
-            frame.sequence                                                   = event.sequence;
-            frame.at[static_cast<std::size_t>(measure::Stage::production)]   = event.produced;
-            frame.at[static_cast<std::size_t>(measure::Stage::submission)]   = event.submitted;
-            frame.at[static_cast<std::size_t>(measure::Stage::presentation)] = event.completed;
+            frame.sequence                                                 = event.sequence;
+            frame.at[static_cast<std::size_t>(measure::Stage::production)] = event.produced;
+            if (event.submitted <= measuredTo)
+                frame.at[static_cast<std::size_t>(measure::Stage::submission)] = event.submitted;
+            if (event.completed <= measuredTo)
+                frame.at[static_cast<std::size_t>(measure::Stage::presentation)] = event.completed;
             // The first frame made with a revision answers the input that created it.
             if (event.settingsRevision > answered)
                 if (const auto input = inputAt.find(event.settingsRevision); input != inputAt.end())

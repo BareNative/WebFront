@@ -591,7 +591,7 @@ private:
 };
 
 /// @brief The GTK 4 window of the contract.
-class Window final : public graphics::DesktopContainer {
+class Window final : public graphics::DesktopContainer, public std::enable_shared_from_this<Window> {
 public:
     using Object = void*;
 
@@ -627,6 +627,8 @@ public:
     graphics::Offer offer() override {
         if (!settings.refuseImages.empty())
             return graphics::Offer::none(settings.refuseImages);
+        if (!window)
+            return graphics::Offer::none("the window is closed");
         const bool overlay = settings.layout == Layout::overlay;
         if (qualifying)
             return graphics::Offer::none("the overlay is being qualified: attach again when it has finished");
@@ -1025,6 +1027,12 @@ private:
         *aliveFlag = false;
         auto& a    = api();
         if (window) {
+            // A window that goes with its session attached ends the session's use of it, as a close request does.
+            try {
+                windowClosed();
+            } catch (...) {
+                // The session's own teardown is not this window's to report.
+            }
             a.disconnect(window, closeHandler);
             a.disconnect(window, destroyHandler);
             if (picture) {
@@ -1230,10 +1238,14 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
     };
     if (settings.layout != Layout::overlay)
         return declined("this window uses the panel layout; create it with Layout::overlay");
+    if (qualifying)
+        return declined("the overlay is already being qualified");
     if (watched() || announced || pendingTicket)
         return declined("a session is attached to this window: qualify the overlay before attaching it");
-    auto&      g    = detail::gtk();
-    const auto size = pictureSize();
+    // The pumping below can run a callback that lets go of the application's last reference: the probe keeps the window alive.
+    const auto keepAlive = shared_from_this();
+    auto&      g         = detail::gtk();
+    const auto size      = pictureSize();
     if (size.first < 128 || size.second < 128)
         return declined("the window is not shown or too small (under 128 logical units) to qualify the overlay");
     // No session attaches while the probe covers the window: the offer says so until the probe is gone.
@@ -1294,8 +1306,25 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
                 if (proof.sceneThrough && proof.controlOver)
                     break;
             }
-            if (std::chrono::steady_clock::now() >= limit)
+            if (!window || std::chrono::steady_clock::now() >= limit)
                 break;
+        }
+        // A colour match is not transparency (an opaque page of the scene's colour matches too): the scene changes, the page stays,
+        // and the sample must follow it while the control stays what it was.
+        if (why.empty() && proof.sceneThrough && proof.controlOver) {
+            constexpr std::uint32_t secondColour = 0xFFC04020;
+            for (std::size_t offset = 0; offset < pixels.size(); offset += 4)
+                std::memcpy(pixels.data() + offset, &secondColour, 4);
+            host->showPixels(size.first, size.second, pixels.data());
+            bool followed = false;
+            for (const auto again = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                 window && std::chrono::steady_clock::now() < again && !followed;) {
+                for (const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(200); std::chrono::steady_clock::now() < until;)
+                    turn();
+                if (const auto drawn = renderContent(std::chrono::seconds(2)))
+                    followed = sameColour(drawn->at(sceneX, sceneY), secondColour) && sameColour(drawn->at(30, 30), controlColour);
+            }
+            proof.sceneThrough = followed;
         }
         // Who the toolkit gives a point over a transparent part of the page, and one over the control: the page, never the scene.
         const auto isPage = [&](void* widget) {

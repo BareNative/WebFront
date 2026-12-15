@@ -257,7 +257,7 @@ const Scenario engineOutlivesItsSurface{"The engine keeps its lease until the GP
                                                         return engine.onGpu() == 2;
                                                     });
                                                     check(presenter.telemetry().generation == static_cast<std::uint32_t>(*again));
-                                                    check(engine.submissions().size() == 4 && engine.submissions().back().target != nullptr);
+                                                    check(engine.submissions().size() == 4 && engine.submissions().back().targeted);
                                                     require(container->close());
                                                     loop.runUntilIdle();
                                                     drain();

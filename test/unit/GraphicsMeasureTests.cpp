@@ -323,3 +323,14 @@ const Scenario exportsKeepTheClockAndTheUnmeasured{"The export names its clock a
                                                            });
                                                        });
                                                    }};
+
+const Scenario unmeasuredStageHasNullMissedIntervals{"A stage without two consecutive stamps does not claim zero late intervals", {"graphics-measure"}, [] {
+                                                         given("a trace with a cadence whose display stage has no stamp", [] {
+                                                             then("only the stages with intervals report a count", [] {
+                                                                 const auto summary = summarize(regular(6, 16 * ms, {Stage::production, Stage::submission}));
+                                                                 check(of(summary, Stage::production).missedIntervals.has_value());
+                                                                 check(!of(summary, Stage::display).missedIntervals.has_value());
+                                                                 check(!of(summary, Stage::presentation).missedIntervals.has_value());
+                                                             });
+                                                         });
+                                                     }};
