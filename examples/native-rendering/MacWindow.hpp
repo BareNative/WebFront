@@ -66,7 +66,7 @@ runMacWindow(double seconds, std::uint32_t load, double rate, std::function<std:
     const auto environment = window->environment();
     if (!environment.metal) {
         std::cerr << "no Metal: " << environment.diagnostic << '\n';
-        return 1;
+        return 77;  // skipped: a machine without a GPU is not a failure of the example
     }
     std::cout << "Metal device " << environment.device << ", scale " << environment.scale << '\n';
     window->show();

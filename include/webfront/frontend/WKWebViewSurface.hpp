@@ -126,6 +126,14 @@ inline id systemMetalDevice() {
     return create ? create() : nullptr;
 }
 
+/// Whether this machine has a Metal device (a virtualized runner may have none): tests and examples that need one skip without it.
+inline bool metalAvailable() {
+    const auto device = systemMetalDevice();
+    if (device)
+        msg<void>(device, "release");
+    return device != nullptr;
+}
+
 /// Makes the classes of QuartzCore known to the runtime: AppKit loads it, but this does not depend on that.
 inline bool quartzCoreLoaded() {
     static const bool loaded = dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_LAZY | RTLD_LOCAL) != nullptr;
@@ -325,6 +333,7 @@ public:
         published.reset();
         detachLayer();
         windowSurfaceLost(std::move(why));
+        schedule();  // a host that owns its loop gets the next turn that makes the new surface
     }
     /// A new session replaces the one the window served: it starts from no surface.
     [[nodiscard]] std::unique_ptr<graphics::Subscription> watch(std::weak_ptr<graphics::ContainerEvents> events) override {
@@ -784,6 +793,15 @@ private:
                     decision(view->admits(action) ? 1 : 0);
                 },
                 "v@:@@@?");
+            // A redirect does not necessarily produce another navigation-action callback: the response is checked too.
+            detail::addMethod(
+                cls,
+                "webView:decidePolicyForNavigationResponse:decisionHandler:",
+                +[](id self, SEL, id, id response, void (^decision)(long)) {
+                    auto* view = static_cast<View*>(detail::ownerOf(self));
+                    decision(view && view->admitsResponse(response) ? 1 : 0);
+                },
+                "v@:@@@?");
             // A page may not open another window: the views of a session are the ones the host mounts.
             detail::addMethod(
                 cls,
@@ -793,6 +811,16 @@ private:
                 },
                 "@@:@@@@");
         });
+    }
+    bool admitsResponse(id response) {
+        if (!msg<BOOL>(response, "isForMainFrame"))
+            return true;
+        const auto url  = msg(msg(response, "response"), "URL");
+        const auto text = detail::utf8(url ? msg(url, "absoluteString") : nullptr);
+        if ((ownHtml && (text == "about:blank" || text.empty())) || policy.allowsNavigation(text))
+            return true;
+        ++blocked;
+        return false;
     }
     bool admits(id action) {
         const auto url   = msg(msg(action, "request"), "URL");

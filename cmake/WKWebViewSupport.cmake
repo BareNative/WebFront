@@ -33,6 +33,7 @@ function(webfront_add_wkwebview_tests)
         foreach(mode conformance present resize zero-size close-in-flight target-lost page scale command absent)
             add_test(NAME WKWebViewSurface-${mode} COMMAND wkwebview_surface ${mode})
             webfront_set_browser_test_properties("WKWebViewSurface-${mode}" "${webtest_source_dir}" 90)
+            set_property(TEST "WKWebViewSurface-${mode}" APPEND PROPERTY SKIP_RETURN_CODE 77)  # no Metal device (a virtualized runner)
         endforeach()
     endif()
     # Measurement is manual; the short contract checks remain ordinary browser tests.

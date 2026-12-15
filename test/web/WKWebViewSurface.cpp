@@ -577,6 +577,8 @@ int absent() {
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
     try {
+        if (mode != "absent" && !cocoa::detail::metalAvailable())
+            throw Skip{"this machine has no Metal device"};
         if (mode == "conformance")
             return conformance();
         if (mode == "present")

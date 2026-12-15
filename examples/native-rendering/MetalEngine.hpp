@@ -171,7 +171,9 @@ private:
     };
 
     /// The CPU part: the pixels of the frame at the drawable size, as BGRA.
-    void render(const Frame& frame, int width, int height, std::vector<std::uint32_t>& pixels) const {
+    /// False when the engine was interrupted meanwhile (the frame is then dropped). The camera of the controls is not applied: the Boing
+    /// Ball scene has a fixed one, in every engine of the example.
+    bool render(const Frame& frame, int width, int height, std::vector<std::uint32_t>& pixels) const {
         pixels.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
         boing::Scene scene = frame.ball;
         scene.width        = width;
@@ -179,7 +181,7 @@ private:
         scene.samples      = 1;
         std::atomic<int> nextRow{0};
         const auto       rows = [&] {
-            for (int y = nextRow++; y < height; y = nextRow++)
+            for (int y = nextRow++; y < height && !stopping(); y = nextRow++)
                 for (int x = 0; x < width; ++x) {
                     const std::uint32_t rgba                                                                            = boing::pixel(scene, x, y);
                     pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] = (rgba & 0xFF00FF00U)
@@ -194,7 +196,14 @@ private:
             for (unsigned worker = 1; worker < std::max(1U, settings.threads); ++worker)
                 workers.emplace_back(rows);
             rows();
+            if (stopping())
+                return false;
         }
+        return true;
+    }
+    bool stopping() const {
+        const std::scoped_lock lock{shared->mutex};
+        return shared->interrupted;
     }
 
     /// Records and commits the frame; false when it could not reach the GPU (the caller then finishes it as failed).
@@ -225,23 +234,33 @@ private:
         if (send<BOOL>(layer, "framebufferOnly"))
             send<void, BOOL>(layer, "setFramebufferOnly:", false);  // the drawable is the target of a copy
         const auto size   = send<CGSize>(layer, "drawableSize");
-        const int  width  = static_cast<int>(size.width);
-        const int  height = static_cast<int>(size.height);
+        int        width  = static_cast<int>(size.width);
+        int        height = static_cast<int>(size.height);
         if (width < 1 || height < 1) {
             shared->fail("the layer has no pixel");
             return false;
         }
         std::vector<std::uint32_t> pixels;
-        render(frame, width, height, pixels);
+        if (!render(frame, width, height, pixels))
+            return false;  // interrupted: the lease goes back through the failure path
         const auto drawable = send(layer, "nextDrawable");
         if (!drawable) {
             shared->fail("the layer gave no drawable");
             return false;
         }
         const auto texture = send(drawable, "texture");
-        const auto copyW   = std::min<unsigned long>(static_cast<unsigned long>(width), send<unsigned long>(texture, "width"));
-        const auto copyH   = std::min<unsigned long>(static_cast<unsigned long>(height), send<unsigned long>(texture, "height"));
-        const auto source  = send(device, "newBufferWithBytes:length:options:", pixels.data(), pixels.size() * sizeof(std::uint32_t), 0UL);
+        // The window may have changed size while the CPU rendered: the image is made again at the size of the drawable, never a corner.
+        const auto textureW = static_cast<int>(send<unsigned long>(texture, "width"));
+        const auto textureH = static_cast<int>(send<unsigned long>(texture, "height"));
+        if (textureW != width || textureH != height) {
+            if (textureW < 1 || textureH < 1 || !render(frame, textureW, textureH, pixels))
+                return false;
+            width  = textureW;
+            height = textureH;
+        }
+        const auto copyW  = std::min<unsigned long>(static_cast<unsigned long>(width), send<unsigned long>(texture, "width"));
+        const auto copyH  = std::min<unsigned long>(static_cast<unsigned long>(height), send<unsigned long>(texture, "height"));
+        const auto source = send(device, "newBufferWithBytes:length:options:", pixels.data(), pixels.size() * sizeof(std::uint32_t), 0UL);
         if (!source) {
             shared->fail("the device gave no buffer for the frame");
             return false;
