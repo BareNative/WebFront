@@ -253,7 +253,9 @@ inline void makeSurface(AdapterDriver& driver, Session& session, Findings& findi
             driver->pump();
             const auto after = session->surface().snapshot();
             findings.expect(after.revision > before.revision, "a resize published no new revision");
-            findings.expect(after.geometry && after.geometry->pixels().width == 640 && after.geometry->pixels().height == 360,
+            // The size that was asked for is in the toolkit's logical units; the pixels are that times the display's scale, which is
+            // not the fixture's to know (a fractional scale gives 960 pixels for 640 units).
+            findings.expect(after.geometry && after.geometry->bounds.width == 640 && after.geometry->bounds.height == 360,
                             "the published geometry is not the resized one");
             findings.expect(after.generation == before.generation, "a resize replaced the surface");
         }
