@@ -205,6 +205,14 @@ const Scenario engineOutlivesItsSurface{"The engine keeps its lease until the GP
                                             Controls        controls;
                                             Presenter       presenter{session->surface(), engine, controls, quickly()};
                                             presenter.start();
+                                            // Finishes the frames of the GPU until the presenter has none in flight: a frame that the worker was about to
+                                            // submit when the surface was revoked is waited for, not missed.
+                                            const auto drain = [&] {
+                                                requireEventually([&] {
+                                                    while (engine.complete()) { }
+                                                    return presenter.telemetry().inFlight == 0;
+                                                });
+                                            };
                                             given("a presenter on a presentable surface whose frames the GPU does not finish", [&] {
                                                 const auto generation = container->present();
                                                 require(generation.has_value());
@@ -217,9 +225,10 @@ const Scenario engineOutlivesItsSurface{"The engine keeps its lease until the GP
                                                     checkEqual(engine.submissions().size(), std::size_t{2});
                                                     checkEqual(presenter.telemetry().inFlight, 2U);
                                                     checkEqual(container->resources().surfaces, std::size_t{1});
-                                                    while (engine.complete()) { }
+                                                    // Revoked first: no frame is submitted while the GPU's are finished one by one.
                                                     require(container->close());
                                                     loop.runUntilIdle();
+                                                    drain();
                                                 });
                                                 then("a lost surface stops the submissions, and is released once, after the last frame", [&] {
                                                     require(container->loseSurface(*generation));
@@ -249,13 +258,13 @@ const Scenario engineOutlivesItsSurface{"The engine keeps its lease until the GP
                                                     });
                                                     check(presenter.telemetry().generation == static_cast<std::uint32_t>(*again));
                                                     check(engine.submissions().size() == 4 && engine.submissions().back().target != nullptr);
-                                                    while (engine.complete()) { }
                                                     require(container->close());
                                                     loop.runUntilIdle();
+                                                    drain();
                                                 });
                                                 // The surface is closed by now, so no frame is submitted any more: what the GPU still holds finishes,
                                                 // and only then does the presenter have nothing in flight to wait for.
-                                                while (engine.complete()) { }
+                                                drain();
                                                 check(presenter.stop(5s));
                                                 check(session->awaitIdle(2s).value() == IdleStatus::idle);
                                                 checkEqual(container->resources().surfaces, std::size_t{0});
@@ -501,3 +510,79 @@ const Scenario surfaceRevokedWhileFrameIsPrepared{"A surface revoked while the f
                                                           });
                                                       });
                                                   }};
+
+namespace {
+struct RecordingUI {
+    struct Calls {
+        std::atomic<int> sent{0};
+    };
+    std::shared_ptr<Calls> calls = std::make_shared<Calls>();
+    auto                   jsFunction(const char*) const {
+        return [calls = calls](auto&&...) {
+            ++calls->sent;
+        };
+    }
+};
+struct RecordingApp {
+    using UI = RecordingUI;
+};
+}  // namespace
+
+const Scenario telemetryStopsForAViewThatIsNotCurrent{"The telemetry goes to the attached view only while it is the view of the session",
+                                                      {"native-rendering"},
+                                                      [] {
+                                                          given("a page attached to the hub", [] {
+                                                              then("it receives until its grant is no longer valid, then never again", [] {
+                                                                  TelemetryHub<RecordingApp> hub;
+                                                                  RecordingUI                page;
+                                                                  bool                       current = true;
+                                                                  hub.attach(page, [&] {
+                                                                      return current;
+                                                                  });
+                                                                  hub.publisher()(Telemetry{});
+                                                                  checkEqual(page.calls->sent.load(), 1);
+                                                                  current = false;
+                                                                  hub.publisher()(Telemetry{});
+                                                                  current = true;  // a view that comes back with the same link is not trusted again
+                                                                  hub.publisher()(Telemetry{});
+                                                                  checkEqual(page.calls->sent.load(), 1);
+                                                              });
+                                                          });
+                                                      }};
+
+const Scenario pageNumbersAreWhole{"A number of the page is checked before it becomes an integer", {"native-rendering"}, [] {
+                                       given("the values a page may send", [] {
+                                           then("only whole numbers in range are accepted", [] {
+                                               checkEqual(wholeNumber(64.0, 64.0, "load"), 64U);
+                                               const auto refused = [](double value, double most) {
+                                                   try {
+                                                       static_cast<void>(wholeNumber(value, most, "load"));
+                                                       return false;
+                                                   } catch (const std::invalid_argument&) {
+                                                       return true;
+                                                   }
+                                               };
+                                               check(refused(64.9, 100.0));
+                                               check(refused(-1.0, 100.0));
+                                               check(refused(101.0, 100.0));
+                                               check(refused(std::numeric_limits<double>::quiet_NaN(), 100.0));
+                                               check(refused(std::numeric_limits<double>::infinity(), 100.0));
+                                           });
+                                       });
+                                   }};
+
+const Scenario interruptionIsLatched{"An interruption before a submission makes that submission return at once", {"native-rendering"}, [] {
+                                         given("an engine whose frames take ten seconds, interrupted before the frame arrives", [] {
+                                             then("the frame returns without waiting for its delay", [] {
+                                                 SimulatedEngine engine{false, 10s};
+                                                 engine.interrupt();
+                                                 const auto started = std::chrono::steady_clock::now();
+                                                 bool       done    = false;
+                                                 engine.submit(Frame{}, nullptr, [&] {
+                                                     done = true;
+                                                 });
+                                                 check(done);
+                                                 check(std::chrono::steady_clock::now() - started < 2s);
+                                             });
+                                         });
+                                     }};
