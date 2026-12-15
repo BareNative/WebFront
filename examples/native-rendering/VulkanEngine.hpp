@@ -76,6 +76,7 @@ namespace vulkan {
         X(vkAcquireNextImageKHR)                                                                                                                               \
         X(vkQueuePresentKHR)                                                                                                                                   \
         X(vkQueueSubmit)                                                                                                                                       \
+        X(vkQueueWaitIdle)                                                                                                                                     \
         X(vkCreateCommandPool)                                                                                                                                 \
         X(vkDestroyCommandPool)                                                                                                                                \
         X(vkAllocateCommandBuffers)                                                                                                                            \
@@ -234,7 +235,8 @@ public:
             const std::scoped_lock lock{shared->mutex};
             gated = false;
         }
-        const std::scoped_lock lock{gpu};
+        // Not under `gpu`: the thread that waits for the queue to go idle holds it while a held frame waits for this very event. `device` and
+        // `gate` are set before any frame can be held, and only destroyed with the engine.
         if (device && gate)
             vkSetEvent(device, gate);
     }
@@ -840,6 +842,12 @@ private:
             }
             if (waited != VK_SUCCESS)
                 shared->fail("a frame never completed on the GPU (" + std::to_string(waited) + ")");
+            // The fence says the copy ended, not that the presentation did: the queue goes idle before the lease can go back, so that the
+            // window is never destroyed under a presentation still in the queue (no present-wait extension is assumed).
+            if (waited == VK_SUCCESS) {
+                const std::scoped_lock lock{gpu};
+                vkQueueWaitIdle(queue);
+            }
             {
                 const std::scoped_lock lock{gpu};
                 slots[next.slot].busy = false;
