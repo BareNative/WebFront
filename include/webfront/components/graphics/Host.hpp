@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "../../ViewAssociation.hpp"
 #include "Capabilities.hpp"
 #include "Geometry.hpp"
 
@@ -98,6 +99,9 @@ struct ViewRequest {
     ViewId        view{};
     std::string   url{};
     Configuration configuration{};
+    /// The proof the view must present, when the session was given ViewProofs: run viewLaunchScript(launch) at the start
+    /// of the view's documents. Never give it to a system browser. Empty without ViewProofs.
+    ViewLaunch launch{};
 };
 
 /// @brief The view a container mounted. Destroying it removes the view from the container, on the interface thread.

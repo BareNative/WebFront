@@ -28,6 +28,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -46,6 +47,28 @@ enum class AttachError : std::uint8_t {
     detached,             ///< The session has been detached.
 };
 
+/// @brief Why a view is refused what it asks of a session.
+enum class ViewAccessError : std::uint8_t {
+    notAView,      ///< The connection proved no hosted view: the system browser, a remote client, a closed connection.
+    foreignView,   ///< The view of another session.
+    replacedView,  ///< A view this session mounted before a remount or a container loss.
+    detached,      ///< The session has been detached.
+};
+
+[[nodiscard]] constexpr std::string_view toString(ViewAccessError error) noexcept {
+    switch (error) {
+        case ViewAccessError::notAView:
+            return "the caller is not a view";
+        case ViewAccessError::foreignView:
+            return "the view belongs to another session";
+        case ViewAccessError::replacedView:
+            return "the view was replaced";
+        case ViewAccessError::detached:
+            return "the session is detached";
+    }
+    return "unknown view access error";
+}
+
 struct AttachFailure {
     AttachError            error{AttachError::hostFailure};
     std::string            message{};
@@ -56,6 +79,9 @@ struct AttachFailure {
 struct AttachOptions {
     Request     capabilities{};
     std::string url{};
+    /// Where each mounted view's proof is issued and revoked, e.g. BasicWF::viewProofs(). Without it, no view can prove
+    /// to be the session's.
+    std::shared_ptr<ViewProofs> proofs{};
     /// Called on the interface thread, after the state changed, with its latest value. Changes made before it runs are
     /// delivered together. It may detach or remount the session.
     std::function<void(const SurfaceSnapshot&)> listener{};
@@ -142,7 +168,16 @@ public:
             }
             chosen = std::move(*negotiated);
         }
-        request = {.view = nextViewId(), .url = options.url, .configuration = chosen->configuration};
+        request = {.view = nextViewId(), .url = options.url, .configuration = chosen->configuration, .launch = {}};
+        if (options.proofs) {
+            try {
+                request.launch = options.proofs->issue(request.view);
+            } catch (const std::exception& error) {
+                return AttachFailure{AttachError::hostFailure, error.what(), {}};
+            }
+        }
+        // The view may connect as soon as it is mounted: it is the session's from now on.
+        proven = request.view;
 
         // The container is remembered first: a notification it sends while mounting is judged against this mount. It is
         // the host's: the session does not keep it alive.
@@ -164,6 +199,7 @@ public:
                 ++mounts;
                 ++leaving;
                 container.reset();
+                forgetView();
                 view.reset();
                 surface->drop("the mount failed");
                 --leaving;
@@ -199,6 +235,7 @@ public:
         ++mounts;
         ++leaving;
         viewId = 0;
+        forgetView();
         events.reset();
         container.reset();
         auto watching = std::move(subscription);
@@ -207,6 +244,38 @@ public:
         watching.reset();
         mounted.reset();
         --leaving;
+    }
+
+    /// Revokes the current view's proof and remembers the view as one this session replaced.
+    void forgetView() noexcept {
+        ViewId gone = 0;
+        try {
+            std::lock_guard lock(viewsMutex);
+            gone = proven.exchange(0);
+            if (gone != 0)
+                former.insert(gone);
+        } catch (const std::exception&) {
+            // Remembering failed: the view is then reported foreign rather than replaced, and refused either way.
+        }
+        if (gone != 0 && options.proofs)
+            options.proofs->revoke(gone);
+    }
+
+    [[nodiscard]] std::expected<void, ViewAccessError> access(const ViewGrant& grant) const {
+        if (grant.view == 0)
+            return std::unexpected(ViewAccessError::notAView);
+        std::lock_guard lock(viewsMutex);
+        if (!former.contains(grant.view) && grant.view != proven)
+            return std::unexpected(ViewAccessError::foreignView);
+        if (detached)
+            return std::unexpected(ViewAccessError::detached);
+        if (grant.view != proven)
+            return std::unexpected(ViewAccessError::replacedView);
+        if (!grant.connected())
+            return std::unexpected(ViewAccessError::notAView);
+        if (!options.proofs || !options.proofs->active(grant.view, grant.proof))
+            return std::unexpected(ViewAccessError::replacedView);
+        return {};
     }
 
     /// Carries out a detach asked from another thread whose posting failed or has not run yet. Interface thread.
@@ -261,6 +330,9 @@ public:
     std::mutex                    keeping;
     std::shared_ptr<SessionState> keeper;
     std::atomic<ViewId>           viewId{0};
+    std::atomic<ViewId>           proven{0};  // the view being or already mounted, whose proof is active
+    mutable std::mutex            viewsMutex;
+    std::set<ViewId>              former;     // views this session mounted and left
 };
 
 inline std::expected<std::shared_ptr<SessionState>, SessionError> MountEvents::current(bool& stale) const {
@@ -545,6 +617,36 @@ public:
         const auto kept = state;
         kept->honourPendingDetach();
         return kept->surface->awaitIdle(timeout);
+    }
+
+    /// Whether the holder of `grant` is this session's current view. Any thread. Host operations (remount, detach,
+    /// awaitIdle and the container's events) stay reserved to the interface thread; a view only reaches what the
+    /// application lets it reach after this check.
+    [[nodiscard]] std::expected<void, ViewAccessError> access(const ViewGrant& grant) const {
+        if (!state)
+            return std::unexpected(ViewAccessError::detached);
+        return state->access(grant);
+    }
+    /// access() for a caller, with `ui.viewGrant()`: a page identifier or a loopback address grants nothing.
+    template <typename UI>
+    [[nodiscard]] std::expected<void, ViewAccessError> accessFor(const UI& ui) const {
+        return access(ui.viewGrant());
+    }
+    /// Runs `work` on the interface thread on behalf of the holder of `grant`, from any thread. Refused at once when
+    /// access() is; dropped without running when the view is replaced, its proof revoked, the connection closed or the
+    /// session detached before the loop reaches it.
+    std::expected<void, ViewAccessError> defer(const ViewGrant& grant, std::function<void()> work) const {
+        if (auto allowed = access(grant); !allowed)
+            return allowed;
+        detail::postToInterface(
+            state->executor,
+            state->loopSession,
+            [session = std::weak_ptr{state}, grant, work = std::move(work)] {
+                if (const auto held = session.lock(); held && held->access(grant))
+                    work();
+            },
+            3);
+        return {};
     }
 
     /// The configuration obtained. Interface thread; empty on a moved-from handle.

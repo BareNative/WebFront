@@ -69,7 +69,10 @@ surface change, et la surface peut disparaître puis revenir sans que la vue se 
 - Une **vue** a un identifiant unique dans le processus, jamais réutilisé, et son propre secret de lancement, remis par
   l'hôte à la vue qu'il monte, comme `open()` le fait pour un frontend intégré. Une connexion qui le présente est la vue
   `n` ; un `pageId` identique, une adresse de boucle locale ou la connexion d'une vue remplacée ne donnent aucun droit
-  sur la surface. Le secret unique de l'application (ADR-020) ne distingue pas deux vues et n'en donne aucun.
+  sur la surface. Le secret unique de l'application (ADR-020) ne distingue pas deux vues et n'en donne aucun. La preuve
+  d'une vue est délivrée par `app.viewProofs()` ; révoquée, la connexion perd aussi la qualité de vue intégrée et de
+  client local, y compris pour ses lectures de fichiers déjà ouvertes. L'accès se juge sur ce que détient la
+  connexion (`ui.viewGrant()` : vue, preuve, connexion ouverte), rejugé quand un travail différé s'exécute. Une vue montée par un hôte n'a pas de `NativeWindow` : la fenêtre du frontend n'est pas la sienne.
 
 ### 4. Capacités, demandées et obtenues
 
@@ -175,7 +178,7 @@ reçoit l'état le plus récent ; les notifications en attente sont fusionnées.
 
 Les refus sont des valeurs (`std::expected`), pas des exceptions : capacités (`unsupported`, `incompatible`, sans
 support), attachement (`wrongThread`, `noUILoop`, échec du conteneur), emprunt (`detached`, `noSurface`, `suspended`,
-`notPresentable`), accès depuis une vue (`notAView`, `foreignView`, `replacedView`, `detached`, `wrongThread`). Une
+`notPresentable`), accès depuis une vue (`notAView`, `foreignView`, `replacedView`, `detached`). Une
 exception d'un rappel de l'hôte pendant l'attachement devient un échec d'attachement avec son message.
 
 ## Séquence sur ordinateur, boucle de WebFront
