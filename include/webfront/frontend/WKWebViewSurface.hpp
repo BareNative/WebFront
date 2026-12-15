@@ -589,8 +589,10 @@ private:
     /// Places the two panes in the content view and makes the layer follow the scene view.
     void                                           layoutPanes();
     [[nodiscard]] std::optional<detail::Composite> compositeContent() {
-        const auto bounds = detail::boundsOf(content);
-        const auto rep    = msg(content, "bitmapImageRepForCachingDisplayInRect:", bounds);
+        // The bitmap is autoreleased and large: a loop that is not AppKit's must not keep every one of them.
+        cocoa::Owned pool(msg(classNamed("NSAutoreleasePool"), "new"));
+        const auto   bounds = detail::boundsOf(content);
+        const auto   rep    = msg(content, "bitmapImageRepForCachingDisplayInRect:", bounds);
         if (!rep)
             return std::nullopt;
         msg<void>(content, "cacheDisplayInRect:toBitmapImageRep:", bounds, rep);
@@ -762,7 +764,8 @@ private:
     id                                        delegate{nullptr};
     id                                        layer{nullptr};    ///< The CAMetalLayer of the current surface, owned by the scene view.
     id                                        device{nullptr};   ///< The MTLDevice of the layers; null when there is none (and `metalWhy` says why).
-    id                                        webView{nullptr};  ///< The web view mounted, null before one is.
+    id                                        webView{nullptr};  ///< The web view on top, null before one is mounted.
+    std::vector<id>                           views;             ///< The web views mounted, the one on top last.
     std::string                               metalWhy;
     bool                                      closedFlag{false};
     bool                                      holding{false};
@@ -839,8 +842,11 @@ public:
         msg<void>(view, "setNavigationDelegate:", navigation);
         counters = owner.held;
         ++counters->views;
+        // A view mounted over another (a test's page over the session's) hides the one below without taking it from its owner: the
+        // session's view keeps its proof, and shows again when the one above goes.
         if (owner.webView)
-            msg<void>(owner.webView, "removeFromSuperview");  // one web view per window: a new one replaces the one before
+            msg<void, BOOL>(owner.webView, "setHidden:", true);
+        owner.views.push_back(view);
         msg<void>(owner.content, "addSubview:", view);
         owner.webView = view;
         owner.layoutPanes();
@@ -858,8 +864,12 @@ public:
         msg<void>(view, "setNavigationDelegate:", static_cast<id>(nullptr));
         msg<void>(view, "stopLoading");
         msg<void>(view, "removeFromSuperview");
-        if (*alive && window->webView == view)
-            window->webView = nullptr;
+        if (*alive) {
+            std::erase(window->views, view);
+            window->webView = window->views.empty() ? nullptr : window->views.back();
+            if (window->webView)
+                msg<void, BOOL>(window->webView, "setHidden:", false);
+        }
         msg<void>(navigation, "release");
         msg<void>(view, "release");
         --counters->views;
@@ -1102,7 +1112,11 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
             proof.controlOver  = (*first)[3];
             second             = measure(0.75, 0.25, 0.125);  // the scene changes, the page stays
         }
-        if (first && second) {
+        if (first && !second)
+            why = "the window cannot be composited for the proof (the second capture failed)";
+        if (first && second && detail::sameColour((*first)[0], (*second)[0], 40))
+            why = "the proof is inconclusive: the scene did not change between the two captures";
+        if (first && second && why.empty()) {
             const bool distinct = !detail::sameColour((*first)[0], (*second)[0], 40);
             proof.transparent   = distinct && detail::sameColour((*first)[1], (*first)[0]) && detail::sameColour((*second)[1], (*second)[0]);
             proof.controlDrawn  = !detail::sameColour((*first)[3], (*first)[2], 40) && detail::sameColour((*first)[3], (*second)[3]);

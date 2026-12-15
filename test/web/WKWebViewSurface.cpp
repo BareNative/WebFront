@@ -88,6 +88,17 @@ void transparentByKvc(void* webView) {
     cocoa::msg<void>(static_cast<id>(webView), "setValue:forKey:", no, key.value);
 }
 
+/// Qualifies the overlay of a window made transparent by the positive control. Only a measured opaque view is a platform limitation (the
+/// control does not work on this system): the test then skips. Any other refusal is a defect of the proof, and fails.
+void qualifyControlOrSkip(cocoa::Window& window) {
+    const auto proof = window.qualifyOverlay();
+    if (proof)
+        return;
+    if (proof.error().find("does not show through") != std::string::npos)
+        throw Skip{"the positive control is not transparent on this machine: " + proof.error()};
+    throw Failure{"the overlay proof failed on the positive control: " + proof.error()};
+}
+
 /// The window of the contract, as the conformance fixture turns it.
 class CocoaDriver final : public gfx::AdapterDriver {
 public:
@@ -103,8 +114,7 @@ public:
         window->holdSurface(true);  // the fixture decides when the surface is made
         settle(*window);
         if (overlay && kind == gfx::AdapterKind::full)
-            if (const auto proof = window->qualifyOverlay(); !proof)
-                throw Skip{"the overlay is not qualified with the positive control on this machine: " + proof.error()};
+            qualifyControlOrSkip(*window);
     }
     [[nodiscard]] gfx::Request request() const override {
         if (overlay)
@@ -711,9 +721,9 @@ int overlayControl() {
     options.configureView = transparentByKvc;
     auto window           = cocoa::Window::create(options);
     settle(*window);
-    const auto proof = window->qualifyOverlay();
-    if (!proof)
-        throw Skip{"the positive control is not transparent on this machine: " + proof.error()};
+    qualifyControlOrSkip(*window);
+    const auto proof = window->overlayProof();
+    require(proof.has_value(), "no proof was kept");
     std::cout << "positive control qualified: scene alone " << std::hex << proof->sceneAlone << " through " << proof->sceneThrough << ", control "
               << proof->controlAlone << " -> " << proof->controlOver << std::dec << '\n';
     require(proof->transparent && proof->controlDrawn && proof->pageOwnsInput, "an incomplete proof was accepted");
@@ -743,8 +753,7 @@ int overlayDeclined() {
     options.configureView = transparentByKvc;
     auto window           = cocoa::Window::create(options);
     settle(*window);
-    if (const auto proof = window->qualifyOverlay(); !proof)
-        throw Skip{"the positive control is not transparent on this machine: " + proof.error()};
+    qualifyControlOrSkip(*window);
     auto attached = gfx::attachDesktop(
         window->interfaceLoop().executor(),
         window,
@@ -780,11 +789,12 @@ HudRun hudRun(bool overlay, bool animated) {
     options.layout = overlay ? cocoa::Layout::overlay : cocoa::Layout::panel;
     if (overlay)
         options.configureView = transparentByKvc;
+    else
+        options.width += options.panelWidth;  // the same scene size in both layouts: the engine shades the same pixels
     auto window = cocoa::Window::create(options);
     settle(*window);
     if (overlay)
-        if (const auto proof = window->qualifyOverlay(); !proof)
-            throw Skip{"the positive control is not transparent on this machine: " + proof.error()};
+        qualifyControlOrSkip(*window);
     auto attached = gfx::attachDesktop(
         window->interfaceLoop().executor(),
         window,
@@ -815,10 +825,12 @@ HudRun hudRun(bool overlay, bool animated) {
         "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
         "<button id='go' style='position:absolute;left:10px;top:10px;width:80px;height:40px'>go</button>"
         "<input id='box' style='position:absolute;left:10px;top:70px;width:120px'>"
+        "<div id='tick' style='position:absolute;right:60px;top:10px;color:#fff;font:20px monospace'>0</div>"
         "<div id='box2' style='position:absolute;left:10px;top:110px;width:120px;height:60px;overflow:auto'><div style='height:600px'>x</div></div>"
         "<script>window.clicks=0;window.ticks=0;document.getElementById('go').onclick=()=>{window.clicks++};";
     if (animated)
-        hud += "(function t(){window.ticks++;requestAnimationFrame(t)})();";
+        hud += "(function t(){window.ticks++;document.getElementById('tick').textContent=window.ticks;"
+               "document.getElementById('tick').style.transform='translateX('+(window.ticks%50)+'px)';requestAnimationFrame(t)})();";
     hud       += "</script></body>";
     auto  html = window->mountHtml(hud);
     auto& view = static_cast<cocoa::View&>(*html);
@@ -835,6 +847,18 @@ HudRun hudRun(bool overlay, bool animated) {
     presenter.start();
     HudRun result;
     window->pumpFor(1500ms);
+    if (animated) {
+        // The visible counter of the page moves while the engine presents under it.
+        const auto first = view.evaluate("String(window.ticks)");
+        window->pumpFor(500ms);
+        const auto later    = view.evaluate("String(window.ticks)");
+        const bool advanced = first && later && std::stol(*later) > std::stol(*first);
+        if (!advanced && showsNothing())
+            std::cout << "NOT VERIFIED: WebKit does not run animation frames of a window nobody can see (" << first.value_or("?") << " -> "
+                      << later.value_or("?") << ")\n";
+        else
+            require(advanced, "the animation of the HUD did not advance: " + first.value_or("?") + " -> " + later.value_or("?"));
+    }
     // Input: a click on the control, typing in the field and a scroll of the scroller, delivered as AppKit does, to the view under the point.
     auto*      nativeWindow  = window->nativeWindow();
     const auto windowNumber  = cocoa::msg<long>(nativeWindow, "windowNumber");
