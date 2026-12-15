@@ -972,7 +972,7 @@ public:
             default:
                 break;
         }
-        if (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN) {
+        if (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN || message == WM_XBUTTONDOWN) {
             SetCapture(state->focusTarget);
             SetFocus(state->focusTarget);
             state->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -1357,9 +1357,9 @@ inline void Window::layoutPanes() {
 inline bool Window::ensureCompositor(std::string& why) {
     if (dcompRoot)
         return true;
-    const auto module = LoadLibraryW(L"dcomp.dll");
-    using Create      = HRESULT(WINAPI*)(IUnknown*, REFIID, void**);
-    const auto create = module ? reinterpret_cast<Create>(reinterpret_cast<void*>(GetProcAddress(module, "DCompositionCreateDevice"))) : nullptr;
+    static const HMODULE module = LoadLibraryW(L"dcomp.dll");  // one reference for the process, however many overlay windows come and go
+    using Create                = HRESULT(WINAPI*)(IUnknown*, REFIID, void**);
+    const auto create           = module ? reinterpret_cast<Create>(reinterpret_cast<void*>(GetProcAddress(module, "DCompositionCreateDevice"))) : nullptr;
     if (!create) {
         why = "DirectComposition is not available on this system (dcomp.dll)";
         return false;
