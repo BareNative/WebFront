@@ -141,7 +141,9 @@ int main() {
     ViewRequest request;
     request.url = "http://127.0.0.1:9002/";
     expect(planViewLoad(request, webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002/"}).has_value());
-    auto desktop = attachDesktop(loop.executor(), std::make_shared<Container>(), {});
+    // The session keeps the container weakly: this owner outlives it, so its release writes into live counters.
+    const auto owner   = std::make_shared<Container>();
+    auto       desktop = attachDesktop(loop.executor(), owner, {});
     expect(desktop.wait_for(0s) != std::future_status::ready);  // posted, not run by the caller
     turn();
     expect(desktop.wait_for(0s) == std::future_status::ready && desktop.get().has_value());
