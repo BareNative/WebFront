@@ -69,3 +69,15 @@ if(WEBFRONT_LIFE_ASSETS)
     target_compile_definitions(WebFrontLifeEmbedded PRIVATE WEBFRONT_LIFE_ASSETS_HEADER="${WEBFRONT_LIFE_ASSETS}")
     webfront_setup_frontends_for_target(WebFrontLifeEmbedded)
 endif()
+
+# Native rendering (docs/NATIVE_RENDERING_EXAMPLE.md), on request: the Boing Ball presented into a surface of a host, with an
+# engine that needs no GPU here. The configuration of an ordinary build never asks for a graphics SDK.
+if(WEBFRONT_ENABLE_NATIVE_RENDERING)
+    add_executable(WebFrontNativeRendering native-rendering/NativeRendering.cpp)
+    target_link_libraries(WebFrontNativeRendering PRIVATE WebFront WebFront_warnings WebFront_options)
+    webfront_link_graphics(WebFrontNativeRendering)
+    if(WEBFRONT_ENABLE_TESTING)
+        add_test(NAME NativeRenderingExample COMMAND WebFrontNativeRendering --mode all --seconds 0.2)
+        set_tests_properties(NativeRenderingExample PROPERTIES TIMEOUT 60 LABELS fast)
+    endif()
+endif()
