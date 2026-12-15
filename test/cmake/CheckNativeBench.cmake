@@ -44,3 +44,18 @@ execute_process(COMMAND "${BENCH}" --warmup 0 --seconds 0.2 --repeat 1 --mode pa
 if(unwritable EQUAL 0)
     message(FATAL_ERROR "the bench succeeded with an output directory that is a file")
 endif()
+
+# The stall that --block-js asks for runs at the middle of the window even when the page has no telemetry to wake it (static-hud sends
+# one message), and the campaign says that it ran; the clock and the unmeasured missed intervals are in the export.
+execute_process(COMMAND "${BENCH}" --warmup 0 --seconds 3 --repeat 1 --mode static-hud --block-js --output "${OUTPUT}/stalled"
+    RESULT_VARIABLE stalledStatus OUTPUT_QUIET ERROR_VARIABLE stalledError)
+if(NOT stalledStatus EQUAL 0)
+    message(FATAL_ERROR "the --block-js campaign failed: ${stalledError}")
+endif()
+file(READ "${OUTPUT}/stalled/campaign.json" stalled)
+if(NOT stalled MATCHES "\"scriptStalled\":true")
+    message(FATAL_ERROR "the campaign does not say that the stall ran")
+endif()
+if(NOT stalled MATCHES "\"clock\":\"std::chrono::steady_clock\"")
+    message(FATAL_ERROR "the campaign does not name the clock of its stamps")
+endif()

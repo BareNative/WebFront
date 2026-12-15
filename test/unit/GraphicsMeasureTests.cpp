@@ -109,9 +109,9 @@ const Scenario missedAreCounted{
                 checkEqual(of(summary, Stage::presentation).recorded, std::size_t{19});
             });
             then("only the interval over 1.5 periods is late, and the two intervals around the missing frame are not intervals", [&] {
-                checkEqual(of(summary, Stage::submission).missedIntervals, std::size_t{1});
+                checkEqual(of(summary, Stage::submission).missedIntervals.value_or(99), std::size_t{1});
                 // 19 stamped frames: 17 intervals, because 6->8 spans the missing frame 7
-                checkEqual(of(summary, Stage::presentation).missedIntervals, std::size_t{1});
+                checkEqual(of(summary, Stage::presentation).missedIntervals.value_or(99), std::size_t{1});
                 require(of(summary, Stage::presentation).intervalMs.has_value());
                 checkEqual(of(summary, Stage::presentation).intervalMs->max, 18.0);
             });
@@ -303,3 +303,23 @@ const Scenario exportsIgnoreTheLocale{"The numbers of the exports use a decimal 
                                               });
                                           });
                                       }};
+
+const Scenario exportsKeepTheClockAndTheUnmeasured{"The export names its clock and says null for what a missing cadence leaves unmeasured",
+                                                   {"graphics-measure"},
+                                                   [] {
+                                                       given("a trace without a target cadence", [] {
+                                                           then("missed intervals are null, not zero, and the clock is exported", [] {
+                                                               auto trace      = regular(5, 16 * ms, {Stage::production, Stage::submission});
+                                                               trace.targetHz  = 0;
+                                                               trace.clock     = "std::chrono::steady_clock";
+                                                               const auto json = toJson(summarize(trace));
+                                                               check(json.find("\"clock\":\"std::chrono::steady_clock\"") != std::string::npos);
+                                                               check(json.find("\"missedIntervals\":null") != std::string::npos);
+                                                               check(json.find("\"missedIntervals\":0") == std::string::npos);
+                                                           });
+                                                           then("with a cadence a run without late intervals says zero", [] {
+                                                               const auto json = toJson(summarize(regular(5, 16 * ms, {Stage::production})));
+                                                               check(json.find("\"missedIntervals\":0") != std::string::npos);
+                                                           });
+                                                       });
+                                                   }};
