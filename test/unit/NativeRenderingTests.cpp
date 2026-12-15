@@ -253,8 +253,10 @@ const Scenario engineOutlivesItsSurface{"The engine keeps its lease until the GP
                                                     require(container->close());
                                                     loop.runUntilIdle();
                                                 });
-                                                check(presenter.stop(5s));
+                                                // The surface is closed by now, so no frame is submitted any more: what the GPU still holds finishes,
+                                                // and only then does the presenter have nothing in flight to wait for.
                                                 while (engine.complete()) { }
+                                                check(presenter.stop(5s));
                                                 check(session->awaitIdle(2s).value() == IdleStatus::idle);
                                                 checkEqual(container->resources().surfaces, std::size_t{0});
                                             });
