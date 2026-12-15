@@ -828,9 +828,16 @@ private:
             }
             VkResult waited = VK_TIMEOUT;
             VkFence  fence  = slots[next.slot].fence;
-            // Bounded waits: a lost device must not hold the engine forever.
-            for (int attempt = 0; attempt < 600 && waited == VK_TIMEOUT; ++attempt)
+            // A timeout is not an answer: the command may still use the image, the staging buffer and the window. Only a signaled fence or an
+            // error of the device (lost, out of memory) ends a frame; when the engine itself is going away the frame is abandoned unreleased.
+            for (;;) {
                 waited = vkWaitForFences(device, 1, &fence, VK_TRUE, 100'000'000ULL);
+                if (waited != VK_TIMEOUT)
+                    break;
+                const std::scoped_lock lock{shared->mutex};
+                if (shared->stopWaiter)
+                    return;
+            }
             if (waited != VK_SUCCESS)
                 shared->fail("a frame never completed on the GPU (" + std::to_string(waited) + ")");
             {

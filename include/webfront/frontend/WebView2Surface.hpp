@@ -16,9 +16,9 @@
 // generation, at the next turn. Closing the window hides it and keeps the HWND until the engine returned its last borrow
 // (`release` destroys the HWND, on the interface thread); the window itself is destroyed with this object.
 //
-// Geometry follows the monitor: the thread is per-monitor DPI aware (v2), the size is the scene's client area in logical units
-// (1/96 inch) and the scale is the DPI of the window over 96. The web view is a windowed WebView2: it is never over the scene
-// (the overlay of #927 is a separate layout).
+// Geometry follows the monitor: the windows are per-monitor DPI aware (v2; the thread has that context only while the adapter works, the host's own windows
+// keep theirs), the size is the scene's client area in logical units (1/96 inch) and the scale is the DPI of the window over 96. The web view is a windowed
+// WebView2: it is never over the scene (the overlay of #927 is a separate layout).
 
 #pragma once
 
@@ -97,6 +97,21 @@ namespace detail {
 
 inline constexpr UINT messageDrain = WM_APP + 0x5A1;  ///< The interface loop has work.
 inline constexpr UINT messageTick  = WM_APP + 0x5A2;  ///< Look again at the window's size and visibility.
+
+/// Makes the calling thread per-monitor DPI aware (v2) for the windows it creates and gives back the context it had: the host's own
+/// windows keep the coordinate system the application chose.
+class DpiScope {
+    DPI_AWARENESS_CONTEXT previous;
+
+public:
+    DpiScope() : previous(SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) { }
+    DpiScope(const DpiScope&)            = delete;
+    DpiScope& operator=(const DpiScope&) = delete;
+    ~DpiScope() {
+        if (previous)
+            SetThreadDpiAwarenessContext(previous);
+    }
+};
 
 inline constexpr wchar_t windowClass[] = L"WebFrontSurfaceWindow";
 inline constexpr wchar_t sceneClass[]  = L"WebFrontSurfaceScene";
@@ -302,7 +317,8 @@ public:
     }
     /// The size of the scene window, in physical pixels, as the layout gave it.
     [[nodiscard]] std::pair<int, int> scenePixels() const {
-        RECT area{};
+        const detail::DpiScope dpiScope;
+        RECT                   area{};
         if (scene)
             GetClientRect(scene, &area);
         return {static_cast<int>(area.right - area.left), static_cast<int>(area.bottom - area.top)};
@@ -347,7 +363,7 @@ private:
         wv2::check(apartment, "STA COM initialization");
         comInitialized = true;
         // Per-monitor DPI v2 for this thread, before any window: the layout, the geometry and WebView2 then agree on pixels.
-        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        const detail::DpiScope dpiScope;
         if (settings.withoutBackend)
             backendWhy = "the WebView2 runtime is absent (simulated for the test)";
         else
@@ -488,7 +504,8 @@ private:
     }
 
     void center() {
-        RECT outer{};
+        const detail::DpiScope dpiScope;
+        RECT                   outer{};
         GetWindowRect(top, &outer);
         const auto  monitor = MonitorFromWindow(top, MONITOR_DEFAULTTOPRIMARY);
         MONITORINFO info{};
@@ -507,8 +524,9 @@ private:
         return static_cast<int>(std::lround(static_cast<double>(settings.panelWidth) * scaleOfWindow()));
     }
     void resizeScene(int width, int height) {
-        const auto scale = scaleOfWindow();
-        RECT       wanted{0, 0, static_cast<LONG>(std::lround(width * scale)) + panelPixels(), static_cast<LONG>(std::lround(height * scale))};
+        const detail::DpiScope dpiScope;
+        const auto             scale = scaleOfWindow();
+        RECT                   wanted{0, 0, static_cast<LONG>(std::lround(width * scale)) + panelPixels(), static_cast<LONG>(std::lround(height * scale))};
         AdjustWindowRectExForDpi(&wanted,
                                  static_cast<DWORD>(GetWindowLongPtrW(top, GWL_STYLE)),
                                  FALSE,
@@ -577,7 +595,8 @@ private:
     }
 
     [[nodiscard]] HWND makeScene() {
-        RECT area{};
+        const detail::DpiScope dpiScope;
+        RECT                   area{};
         GetClientRect(top, &area);
         const auto handle = CreateWindowExW(0,
                                             detail::sceneClass,
@@ -600,6 +619,7 @@ private:
     }
 
     void tickOnce() {
+        const detail::DpiScope dpiScope;
         if (closedFlag || holding || !top || !backendWhy.empty())
             return;
         // The scene window may be made before its geometry is known: a window shown with no size yet is not ready.
@@ -848,6 +868,7 @@ private:
     };
 
     void start(const std::filesystem::path& folder) {
+        const DpiScope             dpiScope;
         const std::weak_ptr<State> weak    = state;
         const auto                 started = CreateCoreWebView2EnvironmentWithOptions(
             nullptr,
@@ -867,6 +888,7 @@ private:
     }
 
     static void environmentCreated(const std::shared_ptr<State>& self, const std::weak_ptr<State>& weak, HRESULT result, ICoreWebView2Environment* created) {
+        const DpiScope dpiScope;
         if (FAILED(result) || !created) {
             fail(self, "the WebView2 environment could not be created (HRESULT " + std::to_string(static_cast<unsigned>(result)) + ")");
             return;
@@ -897,6 +919,7 @@ private:
     }
 
     static void controllerCreated(const std::shared_ptr<State>& self, const std::weak_ptr<State>& weak, HRESULT result, ICoreWebView2Controller* created) {
+        const DpiScope dpiScope;
         if (FAILED(result) || !created) {
             fail(self, "the WebView2 controller could not be created (HRESULT " + std::to_string(static_cast<unsigned>(result)) + ")");
             return;
@@ -999,6 +1022,7 @@ inline std::optional<std::string> Window::evaluate(const std::string& script, st
 }
 
 inline void Window::layoutPanes() {
+    const detail::DpiScope dpiScope;
     if (closedFlag || !top || layingOut)
         return;
     layingOut = true;
