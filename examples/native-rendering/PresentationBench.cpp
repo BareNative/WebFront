@@ -77,6 +77,19 @@ struct Options {
     return measure::DisplayKind::unknown;
 }
 
+/// The value of an option read whole: "nan", "inf", trailing text or a number out of range is an invalid value, not a conversion
+/// that is undefined further on.
+double number(const std::string& text) {
+    if (const auto value = nativerender::parseFinite(text))
+        return *value;
+    throw std::invalid_argument("number");
+}
+unsigned count(const std::string& text, std::uint32_t limit) {
+    if (const auto value = nativerender::parseCount(text, limit))
+        return *value;
+    throw std::invalid_argument("count");
+}
+
 std::optional<Options> parse(int argc, char** argv) {
     Options options;
     options.display = detectDisplay();
@@ -107,17 +120,17 @@ std::optional<Options> parse(int argc, char** argv) {
                 }
                 options.modes = {*mode};
             } else if (argument == "--warmup") {
-                options.warmup = std::stod(*text);
+                options.warmup = number(*text);
             } else if (argument == "--seconds") {
-                options.seconds = std::stod(*text);
+                options.seconds = number(*text);
             } else if (argument == "--rate") {
-                options.rate = std::stod(*text);
+                options.rate = number(*text);
             } else if (argument == "--repeat") {
-                options.repeat = static_cast<unsigned>(std::stoul(*text));
+                options.repeat = count(*text, 1000);
             } else if (argument == "--load") {
-                options.load = static_cast<unsigned>(std::stoul(*text));
+                options.load = count(*text, nativerender::maxLoad);
             } else if (argument == "--gpu-us") {
-                options.gpuMicroseconds = static_cast<unsigned>(std::stoul(*text));
+                options.gpuMicroseconds = count(*text, 1'000'000);
             } else if (argument == "--output") {
                 options.output = *text;
             } else if (argument == "--display") {
@@ -140,8 +153,9 @@ std::optional<Options> parse(int argc, char** argv) {
             return std::nullopt;
         }
     }
-    if (options.warmup < 0 || options.seconds <= 0 || options.seconds > 3600 || options.rate < 1 || options.rate > 1000 || options.repeat < 1
-        || options.repeat > 1000 || options.load < 1 || options.load > nativerender::maxLoad || (options.blockJs && options.seconds < 3)) {
+    if (options.warmup < 0 || options.warmup > 3600 || options.seconds <= 0 || options.seconds > 3600 || options.rate < 1 || options.rate > 1000
+        || options.repeat < 1 || options.repeat > 1000 || options.load < 1 || options.load > nativerender::maxLoad
+        || (options.blockJs && options.seconds < 3)) {
         std::cerr << "--warmup >= 0, --seconds in (0, 3600] (at least 3 with --block-js), --rate in [1, 1000], --repeat in [1, 1000], --load in [1, 64]\n";
         return std::nullopt;
     }
@@ -219,8 +233,14 @@ std::int64_t nowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-double processCpuSeconds() {
+/// The CPU time of the process, or nothing where the C library does not give it: Microsoft's `clock()` is elapsed time, which would
+/// report a full core for an engine that sleeps.
+std::optional<double> processCpuSeconds() {
+#ifdef _WIN32
+    return std::nullopt;
+#else
     return static_cast<double>(std::clock()) / CLOCKS_PER_SEC;
+#endif
 }
 
 RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
@@ -277,8 +297,7 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
         events.push_back(event);
     };
 
-    const double cpuBefore = processCpuSeconds();
-    Presenter    presenter{session->surface(), engine, controls, presenting};
+    Presenter presenter{session->surface(), engine, controls, presenting};
     presenter.start();
     if (!container->present()) {
         std::cerr << "the host refused its surface\n";
@@ -288,8 +307,8 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
     // The input: a camera change every 100 ms from the measured window on, each stamped when it is posted.
     std::map<std::uint64_t, std::int64_t> inputAt;
     std::this_thread::sleep_until(measured);
-    const auto   measuredFrom = nowNs();
-    const double cpuStart     = processCpuSeconds();
+    const auto measuredFrom = nowNs();
+    const auto cpuStart     = processCpuSeconds();
     for (unsigned step = 0; std::chrono::steady_clock::now() < finish; ++step) {
         const auto stamp  = nowNs();
         const auto posted = controls.post(SetCamera{
@@ -297,17 +316,17 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
         });
         if (posted)
             inputAt[*posted] = stamp;
-        std::this_thread::sleep_for(100ms);
+        std::this_thread::sleep_until(std::min(std::chrono::steady_clock::now() + 100ms, finish));  // never past the window
     }
-    const double cpuEnd     = processCpuSeconds();
-    const auto   measuredTo = nowNs();
+    const auto cpuEnd = processCpuSeconds();
+    // The window is the one that was asked for, not the moment the loop noticed that it was over.
+    const auto measuredTo = measuredFrom + static_cast<std::int64_t>(options.seconds * 1e9);
     static_cast<void>(container->close());
     loop.runUntilIdle();
     if (!presenter.stop() || session->awaitIdle(2s).value_or(webfront::graphics::IdleStatus::timedOut) != webfront::graphics::IdleStatus::idle) {
         std::cerr << "the engine did not give the surface back\n";
         std::exit(1);
     }
-    static_cast<void>(cpuBefore);
 
     measure::Trace trace;
     trace.name     = std::string{toString(mode)} + "#" + std::to_string(repetition);
@@ -336,8 +355,8 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
         }
     }
     const double wall = static_cast<double>(measuredTo - measuredFrom) / 1e9;
-    if (wall > 0)
-        trace.cpuPercent = 100.0 * (cpuEnd - cpuStart) / wall;
+    if (wall > 0 && cpuStart && cpuEnd)
+        trace.cpuPercent = 100.0 * (*cpuEnd - *cpuStart) / wall;
     return {trace, measure::summarize(trace), page.replacedValues()};
 }
 
@@ -363,12 +382,30 @@ void print(const measure::Summary& summary, unsigned replaced) {
 }
 }  // namespace
 
+/// Writes a whole file and says which one failed: an unwritable destination must not leave a campaign that looks complete.
+bool writeFile(const std::filesystem::path& path, const std::string& content) {
+    std::ofstream out{path, std::ios::binary};
+    out << content;
+    out.close();
+    if (!out) {
+        std::cerr << "cannot write " << path.string() << '\n';
+        return false;
+    }
+    return true;
+}
+
 int main(int argc, char** argv) {
     const auto options = parse(argc, argv);
     if (!options)
         return 2;
-    if (!options->output.empty())
-        std::filesystem::create_directories(options->output);
+    if (!options->output.empty()) {
+        std::error_code failure;
+        std::filesystem::create_directories(options->output, failure);
+        if (failure) {
+            std::cerr << "cannot create " << options->output.string() << ": " << failure.message() << '\n';
+            return 1;
+        }
+    }
     std::string all = "{\"format\":\"webfront.presentation-campaign.v1\",\"host\":\"test-host\",\"engine\":\"simulated\",\"parameters\":{\"warmupSeconds\":"
                       + measure::detail::number(options->warmup) + ",\"seconds\":" + measure::detail::number(options->seconds) + ",\"repeat\":"
                       + std::to_string(options->repeat) + ",\"rateHz\":" + measure::detail::number(options->rate) + ",\"load\":" + std::to_string(options->load)
@@ -383,12 +420,13 @@ int main(int argc, char** argv) {
             first = false;
             if (!options->output.empty()) {
                 const auto stem = std::string{toString(mode)} + "-" + std::to_string(repetition);
-                std::ofstream{options->output / (stem + ".csv")} << measure::samplesCsv(result.trace);
-                std::ofstream{options->output / (stem + ".json")} << measure::toJson(result.summary) << '\n';
+                if (!writeFile(options->output / (stem + ".csv"), measure::samplesCsv(result.trace))
+                    || !writeFile(options->output / (stem + ".json"), measure::toJson(result.summary) + "\n"))
+                    return 1;
             }
         }
     all += "]}\n";
-    if (!options->output.empty())
-        std::ofstream{options->output / "campaign.json"} << all;
+    if (!options->output.empty() && !writeFile(options->output / "campaign.json", all))
+        return 1;
     return 0;
 }
