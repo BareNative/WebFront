@@ -21,6 +21,7 @@
 
     #include <atomic>
     #include <chrono>
+    #include <condition_variable>
     #include <cstdio>
     #include <functional>
     #include <iostream>
@@ -81,15 +82,21 @@ runMacWindow(double seconds, std::uint32_t load, double rate, std::function<std:
 
     Controls                      controls{Settings{.load = load}};
     std::mutex                    holder;
+    std::condition_variable       published;
     std::shared_ptr<gfx::Session> current;  // what the commands of the page use; each keeps it while it runs
     SceneCommands                 commands{[&] {
-                               const std::scoped_lock lock{holder};
+                               // The page may connect while the window is still attaching: its command waits for the session.
+                               std::unique_lock lock{holder};
+                               published.wait_for(lock, 10s, [&] {
+                                   return current != nullptr;
+                               });
                                return current;
                                            },
                                            controls,
                                            [](Mode mode) {
                                std::cout << "mode " << toString(mode) << ": this window lays the page out beside the scene (the panel)\n";
-                                           }};
+                                           },
+                                           {Mode::panel}};
     TelemetryHub<App>             hub;
     App                           app{webfront::WebFrontConfig{.port = "0"}};
     install(app, commands, hub);
@@ -123,6 +130,7 @@ runMacWindow(double seconds, std::uint32_t load, double rate, std::function<std:
         const std::scoped_lock lock{holder};
         current = session;
     }
+    published.notify_all();
 
     MetalEngine        engine;
     Presenter::Options presenting;

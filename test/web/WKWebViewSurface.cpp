@@ -369,6 +369,32 @@ int closeInFlight() {
 }
 
 /// The layer is lost: engines stop, a command in flight finishes on the old layer, a new layer of a new generation is made.
+/// A second session on the window of a first one: the first loses its surface at once, and only the second serves the window.
+int replacedSession() {
+    auto run   = start();
+    auto lease = run.session.surface().borrow();
+    require(lease.has_value(), "no borrow");
+    auto attached = gfx::attachDesktop(run.window->interfaceLoop().executor(), run.window, attachOptions());
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return attached.wait_for(0s) == std::future_status::ready;
+                      }),
+            "the second attachment never completed");
+    auto second = attached.get();
+    require(second.has_value(), "the second attachment failed");
+    require(!lease->current(), "the lease of the replaced session is still current");
+    require(!run.session.surface().snapshot().presentable(), "the replaced session still has a presentable surface");
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return second->surface().snapshot().presentable();
+                      }),
+            "the second session never got a surface");
+    run.window->close();
+    run.window->pump();
+    require(!second->surface().snapshot().presentable(), "the surface outlived the close of the window");
+    return 0;
+}
+
 int targetLost() {
     auto                      run = start();
     nativerender::MetalEngine engine;
@@ -593,6 +619,8 @@ int main(int argc, char** argv) {
             return zeroSize();
         if (mode == "close-in-flight")
             return closeInFlight();
+        if (mode == "replaced-session")
+            return replacedSession();
         if (mode == "target-lost")
             return targetLost();
         if (mode == "page")
@@ -603,7 +631,7 @@ int main(int argc, char** argv) {
             return command();
         if (mode == "absent")
             return absent();
-        std::cerr << "usage: wkwebview_surface conformance|present|resize|zero-size|close-in-flight|target-lost|page|scale|command|absent\n";
+        std::cerr << "usage: wkwebview_surface conformance|present|resize|zero-size|close-in-flight|target-lost|replaced-session|page|scale|command|absent\n";
         return 2;
     } catch (const Skip& skip) {
         std::cout << "Skipped: " << skip.why << '\n';

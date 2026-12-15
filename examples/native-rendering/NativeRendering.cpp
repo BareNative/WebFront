@@ -133,6 +133,10 @@ int main(int argc, char** argv) {
         return 2;
     if (options->window) {
 #if defined(__APPLE__) && defined(WEBFRONT_EMBED_WKWEBVIEW)
+        if (options->modes != std::vector<nativerender::Mode>{nativerender::Mode::panel}) {
+            std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
+            return 2;
+        }
         return runMacWindow(options->seconds, options->load, options->rate);
 #else
         std::cerr << "--window needs macOS and a build with -DWEBFRONT_EMBED_WKWEBVIEW=ON (docs/NATIVE_RENDERING_MACOS.md)\n";

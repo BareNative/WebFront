@@ -337,6 +337,8 @@ public:
     }
     /// A new session replaces the one the window served: it starts from no surface.
     [[nodiscard]] std::unique_ptr<graphics::Subscription> watch(std::weak_ptr<graphics::ContainerEvents> events) override {
+        if (watched())
+            windowLost();  // the session that was served loses its surface, view and proof: the window serves the new one alone
         resetAnnouncement();
         auto subscription = DesktopContainer::watch(std::move(events));
         schedule();
