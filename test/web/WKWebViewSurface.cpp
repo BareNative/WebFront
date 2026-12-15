@@ -83,6 +83,9 @@ bool pumpUntil(cocoa::Window& window, Done&& done, std::chrono::milliseconds wit
 /// The positive control of the overlay: a test applies the non-public setting that makes a WKWebView transparent, so that the proof can
 /// be seen to pass on a view that really is. The product never does this (docs/NATIVE_RENDERING_MACOS_OVERLAY.md).
 void transparentByKvc(void* webView) {
+    // A WebKit that no longer has the key would raise: the control is then absent, and the tests that need it skip.
+    if (!cocoa::msg<BOOL>(static_cast<id>(webView), "respondsToSelector:", sel_registerName("_setDrawsBackground:")))
+        return;
     const auto no = cocoa::msg(cocoa::classNamed("NSNumber"), "numberWithBool:", static_cast<BOOL>(false));
     cw::Owned  key(cw::string("drawsBackground"));
     cocoa::msg<void>(static_cast<id>(webView), "setValue:forKey:", no, key.value);
@@ -544,6 +547,20 @@ int page() {
         },
         5s);
     require(view.refused() > before, "a navigation outside the application's origin was not refused");
+    // A page mounted over the session's view hides it, and the window is resized meanwhile: when the page goes, the view below is
+    // laid out again for the new size.
+    {
+        run.window->resize(900, 560);
+        run.window->pumpFor(300ms);
+        const auto sizedOver = run.window->paneFrames().second;
+        html.reset();
+        run.window->pumpFor(100ms);
+        const auto restored = run.window->paneFrames().second;
+        require(restored.size.width > 0 && restored.size.width == sizedOver.size.width && restored.size.height == sizedOver.size.height,
+                "the view restored below a page was not laid out again for the new size");
+        require(run.window->viewAt(restored.origin.x + 5, 100) == "web", "the restored view of the session is not under the point");
+        run.window->resize(1100, 640);
+    }
     return 0;
 }
 
@@ -738,6 +755,10 @@ int overlayControl() {
     require(!hidden.has_value() && hidden.error().find("does not show through") != std::string::npos, "an opaque page was qualified as an overlay");
     require(hidden.error().find("control is not drawn") == std::string::npos, "the control was not rendered by the probe: " + hidden.error());
     require(!window->offer().supportsGraphics(), "the overlay stayed offered after a failed proof");
+    // An opaque page with no control: nothing proves that the page was drawn, and the control is refused.
+    const auto bare = window->qualifyOverlay("<!doctype html><html style='background:#00ff00'><body style='margin:0;background:#00ff00'></body></html>");
+    require(!bare.has_value(), "an opaque page without a control was qualified as an overlay");
+    require(bare.error().find("control is not drawn") != std::string::npos, "the missing control was not reported: " + bare.error());
     // An opaque page painted with the colour of the scene matches a colour check: only a scene that changes shows it.
     const auto camouflaged = window->qualifyOverlay(probeWith("#2040c0"));
     require(!camouflaged.has_value() && camouflaged.error().find("does not show through") != std::string::npos,

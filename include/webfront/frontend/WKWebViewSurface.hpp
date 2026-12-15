@@ -867,8 +867,10 @@ public:
         if (*alive) {
             std::erase(window->views, view);
             window->webView = window->views.empty() ? nullptr : window->views.back();
-            if (window->webView)
+            if (window->webView) {
                 msg<void, BOOL>(window->webView, "setHidden:", false);
+                window->layoutPanes();  // the window may have been resized while the one above covered it
+            }
         }
         msg<void>(navigation, "release");
         msg<void>(view, "release");
@@ -1075,7 +1077,7 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
         const auto   limit = std::chrono::steady_clock::now() + std::chrono::seconds(12);
         while (probe.loading() && std::chrono::steady_clock::now() < limit)
             wait(std::chrono::milliseconds(50));
-        const auto measure = [&](double red, double green, double blue) -> std::optional<std::array<std::uint32_t, 4>> {
+        const auto measure = [&](double red, double green, double blue) -> std::optional<std::array<std::uint32_t, 5>> {
             setScene(red, green, blue);
             wait(std::chrono::milliseconds(300));
             msg<void, BOOL>(webView, "setHidden:", true);
@@ -1085,21 +1087,23 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
             const auto shown = composite();
             if (!alone || !shown)
                 return std::nullopt;
-            return std::array<std::uint32_t, 4>{alone->at(sceneX, sceneY),
+            // The fifth value is the page beside the control: a control is drawn only if it differs from the page around it.
+            return std::array<std::uint32_t, 5>{alone->at(sceneX, sceneY),
                                                 shown->at(sceneX, sceneY),
                                                 alone->at(controlX, controlY),
-                                                shown->at(controlX, controlY)};
+                                                shown->at(controlX, controlY),
+                                                shown->at(controlX + 40, controlY)};
         };
         // WebKit paints a frame or two after the load: measure again until the page has painted, or the time is out.
-        std::optional<std::array<std::uint32_t, 4>> first, second;
+        std::optional<std::array<std::uint32_t, 5>> first, second;
         for (;;) {
             wait(std::chrono::milliseconds(700));
             first = measure(0.125, 0.25, 0.75);
             if (!first) {
                 why = "the window cannot be composited for the proof";
             } else {
-                why.clear();                                        // an earlier readback that failed does not count once a later one worked
-                if (!detail::sameColour((*first)[2], (*first)[3]))  // the control painted: the page is drawn
+                why.clear();                                            // an earlier readback that failed does not count once a later one worked
+                if (!detail::sameColour((*first)[3], (*first)[4], 40))  // the control painted: it differs from the page around it
                     break;
             }
             if (std::chrono::steady_clock::now() >= limit)
@@ -1119,7 +1123,8 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
         if (first && second && why.empty()) {
             const bool distinct = !detail::sameColour((*first)[0], (*second)[0], 40);
             proof.transparent   = distinct && detail::sameColour((*first)[1], (*first)[0]) && detail::sameColour((*second)[1], (*second)[0]);
-            proof.controlDrawn  = !detail::sameColour((*first)[3], (*first)[2], 40) && detail::sameColour((*first)[3], (*second)[3]);
+            proof.controlDrawn  = !detail::sameColour((*first)[3], (*first)[2], 40) && !detail::sameColour((*first)[3], (*first)[4], 40)
+                                  && detail::sameColour((*first)[3], (*second)[3]);
         }
         // viewAt() takes the coordinates of AppKit, from the lower left: the probe's are from the top.
         proof.pageOwnsInput = viewAt(sceneX, area.size.height - sceneY) == "web" && viewAt(controlX, area.size.height - controlY) == "web";
