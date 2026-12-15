@@ -58,7 +58,10 @@ The engine tells the page about itself in one coalesced message, `nativeScene.on
 the last value winning. It is a fire-and-forget call from C++ to JavaScript: an engine whose page never answers keeps
 presenting.
 
-The executable of this example is the headless loop: it runs the engine on the simulated host in each layout and prints what the
+On macOS, `--window` is the real stage: the AppKit window of [the macOS adapter](NATIVE_RENDERING_MACOS.md), the page of the commands
+served to its web view, and `MetalEngine`, which presents the scene into the window's `CAMetalLayer`.
+
+The executable of this example is, without `--window`, the headless loop: it runs the engine on the simulated host in each layout and prints what the
 presenter did. It does not serve `scenePage` itself, because it has no window to put a web view in. The path that a web view
 takes (`install()`, the page's commands, the telemetry to the attached view, the refusal of a view that was replaced) is
 exercised by `NativeRenderingTests.cpp` against a real `WebFront` application and the session of the simulated host; an

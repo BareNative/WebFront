@@ -10,8 +10,8 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
-A contract to present an application's own GPU scene into a surface of a host, and its first adapter, a GTK 4 window on
-Linux. No breaking change.
+A contract to present an application's own GPU scene into a surface of a host, and its first adapters, a GTK 4 window on
+Linux and an AppKit window with a Metal layer on macOS. No breaking change.
 
 ### Added
 
@@ -21,6 +21,7 @@ Linux. No breaking change.
 - A protocol and a bench to compare presentation paths: traces with production, submission, presentation and display stages, percentiles, missed intervals, input latency, unavailable measures and JSON and CSV exports ([PRESENTATION_MEASURE](PRESENTATION_MEASURE.md), #925).
 - A GTK 4 and WebKitGTK 6 window that lends an image sink to native rendering: pixel copy always, DMA-BUF import only once validated on the display, geometry by revision, loss and close handled ([NATIVE_RENDERING_LINUX](NATIVE_RENDERING_LINUX.md), #930).
 - The GTK 4 window can draw the page over the scene (`Layout::overlay`): offered only after a measured proof that the scene shows through the transparent page and that the control is over it, with page input routing, and refused with its reason otherwise ([NATIVE_RENDERING_LINUX](NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene), #931).
+- A macOS window with a `CAMetalLayer` beside a WKWebView that lends the layer to native rendering (`cocoaLayer`), with Retina scale, resize, zero size, loss and close during a Metal command handled, and an example engine that presents through Metal ([NATIVE_RENDERING_MACOS](NATIVE_RENDERING_MACOS.md), #928).
 - A view a host mounts itself can prove which view it is, and its rights end with its proof ([NATIVE_RENDERING](NATIVE_RENDERING.md#views-and-access), #910).
 
 ## [1.5.1] - 2026-12-11

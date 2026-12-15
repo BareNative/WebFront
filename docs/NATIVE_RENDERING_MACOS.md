@@ -1,0 +1,123 @@
+# Native rendering on macOS: AppKit, Metal and WKWebView
+
+[Back to native rendering](NATIVE_RENDERING.md)
+
+`include/webfront/frontend/WKWebViewSurface.hpp` is the macOS adapter of the [native rendering contract](NATIVE_RENDERING.md)
+(ADR-031, #928). It is a `DesktopContainer`: an `NSWindow` whose content view holds two sibling AppKit views on the main
+thread, a **scene view** whose layer is a `CAMetalLayer` that the window owns, and the `WKWebView` that the session mounts
+beside it. It is built with `WEBFRONT_EMBED_WKWEBVIEW=ON` (macOS 13.3 or later) and, for its test and example,
+`WEBFRONT_ENABLE_NATIVE_RENDERING=ON`.
+
+Like the WKWebView frontend it drives Cocoa through the Objective-C runtime: no `.mm` file, no Cocoa or Metal header, nothing
+to link. Metal and QuartzCore are loaded with `dlopen`; the only Metal call the adapter makes is
+`MTLCreateSystemDefaultDevice`, to give the layer its device.
+
+```cpp
+using namespace webfront::frontend::cocoasurface;
+auto window = Window::create();          // main thread; throws without a WindowServer session. orUnavailable() offers nothing and says why
+window->show();
+auto attachment = webfront::graphics::attachDesktop(window->interfaceLoop().executor(), window, options);
+// ... the engine borrows the layer, presents Metal drawables into it, and gives every lease back ...
+window->runUntilClosed();                // returns once the window closed; the application then waits for its engines:
+session->awaitIdle(5s);                  // the window never stops a loop that borrows still need
+```
+
+`pump()` / `pumpFor()` turn the AppKit loop for a program that has none. The window also reacts to AppKit's own notifications
+(resize, screen, scale, occlusion, close), so an application that runs `[NSApp run]` itself should publish geometry without
+them; that case is **not covered by a test**.
+
+## What the surface is
+
+The window lends a surface of kind `SurfaceKind::cocoaLayer` whose handle is the `CAMetalLayer*`. The layer has the window's
+`MTLDevice` (the system default), the pixel format `BGRA8Unorm`, `framebufferOnly = NO` (an engine may copy into its drawables)
+and a drawable size that follows the scene view: its size in points times the backing scale factor of the window. The engine
+creates its own `MTLCommandQueue` from `[layer device]`, asks the layer for drawables, presents them, and gives the lease back
+**after the last command that uses a drawable completed**, not after it was committed.
+
+| Configuration offered | When |
+| --- | --- |
+| adjacent viewport, native target, toolkit input | always, on a machine with a Metal device |
+| anything else | never: no `imageImport`, no `cpuImageCopy`, no overlay (the page over the scene is #929) |
+
+A machine with no Metal device, or a window created with `Options::withoutMetal`, offers nothing and says why
+(`offer().unavailable`); `negotiate()` and a refused attachment carry that sentence. The application lists its fallbacks
+explicitly, as the contract requires.
+
+A generation is one `CAMetalLayer`. Its native reference is held by the surface until `release` runs (exactly once, on the
+main thread, after the revocation and the last borrow), so an engine that still holds a lease when the window closes keeps a
+valid layer until it returns it. A lost target (`dropTarget()`: the layer or the device went away) revokes the generation and
+makes a new layer, of a new generation, at the next turn.
+
+## Geometry
+
+Published by revision from what AppKit reports, and only when it changed: the size of the scene view in points, the backing scale
+factor of its window (Retina), whether the window is visible (shown, not miniaturized, and `occlusionState` says visible), and the
+maximum refresh rate of its screen (`NSScreen.maximumFramesPerSecond`). A resize, a change of scale or of screen, an occlusion and
+a miniaturization each republish it; the layer's frame, its `contentsScale` and its drawable size follow. A scene of zero width or
+height is not presentable: borrows are refused as `notPresentable`, the layer keeps its last non-zero drawable size (Metal gives no
+drawable for zero pixels) and the same generation presents again once the scene has a size.
+
+The web view is a column of `Options::panelWidth` points beside the scene; the scene takes the rest. Both are laid out on every
+resize of the window.
+
+## The web view
+
+The view the session mounts loads the URL of the session after the application's content policy admitted it, and every later
+navigation is judged by the same policy (`BoundContentPolicy::allowsNavigation`); a page cannot open another window. It has a data
+store of its own, in memory, so what a page keeps reaches neither a profile nor the application's WKWebView frontend. The proof of
+the view (`viewLaunchScript`) runs at the start of each of its documents, which is what lets `ui.viewGrant()` tell the view of a
+session from any other connection.
+
+## The example
+
+```bash
+cmake -S . -B build -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON
+cmake --build build --target WebFrontNativeRendering
+./build/examples/WebFrontNativeRendering --window --seconds 10      # --seconds 0: until the window is closed
+```
+
+`--window` opens the window, serves the page of the commands with a WebFront application that has no frontend of its own (the
+window is the example's), mounts it in the panel, and presents the Boing Ball with `MetalEngine`
+(`examples/native-rendering/MetalEngine.hpp`). **What is on the GPU, and what is not:** the pixels of a frame are ray traced on the
+CPU, as in the host-loop example, at the drawable size; a blit command of the engine's own queue copies them into the drawable,
+which the same command buffer presents. The swapchain, the queue, the drawable lifetime, the completion and the presentation are
+Metal's and the engine's; the shading is **not** a GPU shader. A Metal compute port of the scene is future work.
+
+## Vulkan
+
+A Vulkan engine on macOS (MoltenVK) would take the same `CAMetalLayer*` as its `VkSurfaceKHR` (`VK_EXT_metal_surface`), so the
+adapter does not stand in its way: it needs nothing but the layer. It is not required, not tested here and not a supported path;
+Metal is the one this repository validates.
+
+## What was validated
+
+Machine: Apple M2, macOS 27, Retina (scale 2), one screen; the tests in `test/web/WKWebViewSurface.cpp`, each a real window with
+a real `CAMetalLayer`, the real `WKWebView`, and the real Metal engine where a frame is needed.
+
+| Mode (`ctest -R WKWebViewSurface`) | What it proves |
+| --- | --- |
+| `conformance` | the fixture of the desktop adapters: deferred creation, refusal and recovery, loss of the target, resize, closing during a borrow, two windows |
+| `present` | 12 frames of the example engine complete on the GPU and the display takes them (the layer's presented handler sees a presentation time); the drawable size is the scene in pixels |
+| `resize` | the panel keeps its width, the scene takes the rest, the geometry is republished at each size, the drawable follows, a frame goes to the new size, the page is laid out in the panel (`innerWidth`) |
+| `zero-size` | a scene of no width is not presentable, borrows are refused for that reason, the generation survives, the drawable is never given zero pixels |
+| `close-in-flight` | a command that waits on the GPU (an `MTLSharedEvent` the test signals) is in flight when the window closes: the lease stops being current, the session detaches, the layer is **not** released and `awaitIdle` times out; once the command completes the layer is released exactly once and everything is returned |
+| `target-lost` | the lease of a lost layer stops being current, the layer is released only after its command, a new generation presents |
+| `page` | a click delivered to the panel reaches the page; a navigation outside the application's origin is refused |
+| `scale` | the geometry carries the backing scale factor, an unchanged geometry is not republished, a move to another screen is followed when a second screen exists (**not exercised on this machine: one screen**) |
+| `command` | the page of the example, served by a real WebFront application to the web view the window mounted, proves it is that view and sets the camera of the scene that the Metal engine presents; a value out of range rejects the page's Promise and changes nothing |
+| `absent` | no Metal device: the window offers nothing and says so, `negotiate()` carries the sentence, the attachment fails as a refusal of the capabilities |
+
+`NativeRenderingWindow` runs the example for three seconds: a 3 s run presented 162 frames, 160 of them shown by the display at
+60 Hz.
+
+A session whose screen is locked or whose display sleeps shows no window: AppKit reports the window occluded and the display takes
+no frame. The adapter then offers no surface, as it should. The tests and the example detect that session, make the window count
+as visible (`Options::ignoreOcclusion`) and **say that the display took no frame**: every mode except the displayed-frame count of
+`present` is verified in such a session, and that count is checked only where the screen is unlocked.
+
+What this does not prove:
+
+- The [presentation measure](PRESENTATION_MEASURE.md) (#925) has not been run on this path: its bench drives the test host. The
+  figures above are counts, not a latency or a displayed rate.
+- A move between two screens, a change of scale by the system and a display with a refresh rate other than 60 Hz.
+- A real Vulkan engine (see above), a Metal compute shader, and the sandbox of a distributed macOS application.

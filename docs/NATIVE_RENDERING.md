@@ -224,7 +224,8 @@ assert(container->resources().views == 0);
 | Use from another CMake project, with its own host | `GraphicsConsumer` |
 | The desktop path (`Desktop.hpp`) and its conformance fixture, on the test host | unit tests, and out of the tree by `GraphicsConsumer` |
 | GTK 4 and WebKitGTK 6 window: conformance fixture, pixel copy, DMA-BUF import with a GPU buffer ([Linux guide](NATIVE_RENDERING_LINUX.md)) | real window on Wayland and under Xvfb; **no engine renders into it yet** |
-| A displayed rate, or a Windows, macOS, Android or iOS surface | **not verified** |
+| macOS AppKit window with a `CAMetalLayer` beside a WKWebView: conformance fixture, resize, zero size, closing with a command in flight, lost target, page and commands, absence of Metal ([macOS guide](NATIVE_RENDERING_MACOS.md)) | real window, real Metal engine (CPU ray tracing presented through Metal); Apple M2, one screen |
+| A displayed rate, or a Windows, Android or iOS surface | **not verified** |
 
 ## Public surface
 

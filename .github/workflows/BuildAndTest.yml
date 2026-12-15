@@ -380,7 +380,7 @@ jobs:
             options: -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2
           - platform: macos-clang-wkwebview
             os: macos-26
-            options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
+            options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -430,7 +430,7 @@ jobs:
             os: macos-26
             build_type: Release
             test_env: {}
-            options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
+            options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
     runs-on: ${{ matrix.os }}
     steps: *desktop-steps
 

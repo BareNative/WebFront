@@ -39,13 +39,25 @@ public:
     /// `layout` runs on the interface thread when the mode changes: the host moves its web view. `session` and `controls`
     /// must outlive the commands.
     SceneCommands(webfront::graphics::Session& viewSession, Controls& sharedControls, std::function<void(Mode)> onLayout)
-        : session(viewSession), controls(sharedControls), layout(std::move(onLayout)) { }
+        : SceneCommands(
+              [&viewSession] {
+                  return &viewSession;
+              },
+              sharedControls,
+              std::move(onLayout)) { }
+    /// For an application whose commands are registered before its session exists (the server starts before the window mounts its
+    /// view): `source` gives the session, or null while there is none, and a command then fails like one of a replaced view.
+    SceneCommands(std::function<webfront::graphics::Session*()> source, Controls& sharedControls, std::function<void(Mode)> onLayout)
+        : session(std::move(source)), controls(sharedControls), layout(std::move(onLayout)) { }
 
     /// The refusal, if any, is the text of the rejection the page receives.
     [[nodiscard]] std::expected<void, std::string> submit(const webfront::ViewGrant& grant, const Command& command) const {
         if (auto valid = controls.check(command); !valid)
             return std::unexpected(valid.error());
-        const auto allowed = session.defer(grant, [shared = &controls, onLayout = layout, command] {
+        auto* const current = session();
+        if (!current)
+            return std::unexpected("the scene has no session yet");
+        const auto allowed = current->defer(grant, [shared = &controls, onLayout = layout, command] {
             if (shared->post(command))
                 if (const auto* mode = std::get_if<SetMode>(&command); mode && onLayout)
                     onLayout(mode->mode);
@@ -56,15 +68,18 @@ public:
     }
     /// Whether the holder of `grant` is the view of the session.
     [[nodiscard]] std::expected<void, std::string> check(const webfront::ViewGrant& grant) const {
-        if (const auto allowed = session.access(grant); !allowed)
+        auto* const current = session();
+        if (!current)
+            return std::unexpected("the scene has no session yet");
+        if (const auto allowed = current->access(grant); !allowed)
             return std::unexpected(std::string(toString(allowed.error())));
         return {};
     }
 
 private:
-    webfront::graphics::Session& session;
-    Controls&                    controls;
-    std::function<void(Mode)>    layout;
+    std::function<webfront::graphics::Session*()> session;
+    Controls&                                     controls;
+    std::function<void(Mode)>                     layout;
 };
 
 /// The page: controls and a read-out, with every call's rejection shown, never left unhandled.

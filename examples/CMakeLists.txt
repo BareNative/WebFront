@@ -83,6 +83,11 @@ if(WEBFRONT_ENABLE_NATIVE_RENDERING)
     if(WEBFRONT_ENABLE_TESTING)
         add_test(NAME NativeRenderingExample COMMAND WebFrontNativeRendering --mode all --seconds 0.2)
         set_tests_properties(NativeRenderingExample PROPERTIES TIMEOUT 60 LABELS fast)
+        # The real stage on macOS: an AppKit window, the Metal engine and the page (docs/NATIVE_RENDERING_MACOS.md).
+        if(APPLE AND WEBFRONT_EMBED_WKWEBVIEW)
+            add_test(NAME NativeRenderingWindow COMMAND WebFrontNativeRendering --window --seconds 3)
+            set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90)
+        endif()
         # One short campaign proves the command and its result files; it measures nothing.
         add_test(NAME NativeBenchCommand COMMAND ${CMAKE_COMMAND} -DBENCH=$<TARGET_FILE:WebFrontNativeBench> -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/native-bench
             -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckNativeBench.cmake)

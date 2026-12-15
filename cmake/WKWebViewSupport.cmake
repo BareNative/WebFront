@@ -25,6 +25,16 @@ function(webfront_add_wkwebview_tests)
         add_test(NAME WKWebViewLifecycle-${mode} COMMAND wkwebview_lifecycle ${mode})
         webfront_set_browser_test_properties("WKWebViewLifecycle-${mode}" "${webtest_source_dir}" 90)
     endforeach()
+    # The surface of the native rendering contract (ADR-031): a real AppKit window with a Metal layer lends it to an engine.
+    if(WEBFRONT_ENABLE_NATIVE_RENDERING)
+        add_executable(wkwebview_surface "${webtest_source_dir}/WKWebViewSurface.cpp")
+        target_link_libraries(wkwebview_surface PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
+        add_dependencies(webtest wkwebview_surface)
+        foreach(mode conformance present resize zero-size close-in-flight target-lost page scale command absent)
+            add_test(NAME WKWebViewSurface-${mode} COMMAND wkwebview_surface ${mode})
+            webfront_set_browser_test_properties("WKWebViewSurface-${mode}" "${webtest_source_dir}" 90)
+        endforeach()
+    endif()
     # Measurement is manual; the short contract checks remain ordinary browser tests.
     add_executable(wkwebview_transport_benchmark EXCLUDE_FROM_ALL "${webtest_source_dir}/WKWebViewTransportBenchmark.cpp")
     add_executable(wkwebview_transport_contracts "${webtest_source_dir}/WKWebViewTransportBenchmark.cpp")
@@ -53,7 +63,7 @@ function(webfront_add_wkwebview_tests)
     # Stable agent bundles avoid one anonymous executable tile per test process in the Dock.
     # The path is normalized: a second spelling of the template would be a duplicate Ninja output.
     get_filename_component(_wk_plist "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../test/cmake/WKWebViewTestInfo.plist.in" ABSOLUTE)
-    foreach(target webtest frontend_lifecycle wkwebview_lifecycle wkwebview_class_images wkwebview_transport_benchmark wkwebview_transport_contracts)
+    foreach(target webtest frontend_lifecycle wkwebview_lifecycle wkwebview_surface wkwebview_class_images wkwebview_transport_benchmark wkwebview_transport_contracts)
         string(REPLACE "_" "-" identifier "${target}")
         set_target_properties(${target} PROPERTIES
             MACOSX_BUNDLE TRUE
