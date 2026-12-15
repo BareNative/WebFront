@@ -4,7 +4,7 @@
 //
 // WebFront — examples
 // Role: A frontend that only serves: the window of the native rendering example belongs to the example, not to the application.
-// Thread: any | Alloc: unrestricted
+// Thread: thread-safe | Alloc: unrestricted
 // LLM: example; shared by the macOS and Windows stages, which load the page in the web view their window mounts
 
 #pragma once
