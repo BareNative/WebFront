@@ -19,6 +19,7 @@
 #pragma once
 
 #include "../WebFront.hpp"
+#include "Declarations.hpp"
 #include "DeferredTools.hpp"
 #include "Tools.hpp"
 #include "transport/Credentials.hpp"
@@ -822,6 +823,11 @@ public:
     [[nodiscard]] const std::string& url() const {
         return state->server.url();
     }
+    /// The TypeScript declarations of the tools a script may call (`tools.<name>(input)`), from the catalogue this service
+    /// serves: the declarations of an agent's own code mode, or of the executor (ADR-032). It changes nothing in the catalogue.
+    [[nodiscard]] std::string declarations(const DeclarationOptions& options = {}) const {
+        return detail::declarationsOf(*state->host->tools, state->host->options.name, options);
+    }
     /// The private client configuration (`mcp.json`), which holds the token.
     [[nodiscard]] const std::filesystem::path& configuration() const {
         return state->server.configuration();
@@ -910,6 +916,13 @@ template <typename App>
         return app.spawn(std::move(task));
     };
     host->writes->store(host->options.writesAllowed);
+#if !(defined(WEBFRONT_DISTRIBUTION) && WEBFRONT_DISTRIBUTION)
+    // Development only: a tool of the model whose result has no announced shape leaves a program to guess it (ADR-032).
+    for (const auto& name : detail::toolsWithoutOutputSchema(*host->tools))
+        log::warn("The MCP tool '{}' announces no outputSchema: a script that calls it has to guess the shape of its result "
+                  "(give mcp::JsonSchema::output)",
+                  name);
+#endif
     auto views = detail::registeredViews();
     views.insert(views.end(), host->options.views.begin(), host->options.views.end());
     for (const auto& view : views) {

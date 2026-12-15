@@ -615,11 +615,14 @@ if(_browser_tests_available)
         # The TypeScript declaration that C++ generates from a type description (#383), which ui/settings.ts imports:
         # wf check verifies the starter's module, that one and the declaration.
         # Built with webtest: the CEF job and the documented commands build only webtest and the driver.
-        add_dependencies(webtest forms_declaration)
+        add_dependencies(webtest forms_declaration mcp_declarations)
         webfront_add_web_step(JourneyDeclaration REQUIRES JourneyConfigured PROVIDES JourneyDeclared
             COMMAND $<TARGET_FILE:forms_declaration> "${_journey}/ui/generated/settings.d.ts")
-        webfront_add_journey_step(JourneyCheck 0 "check" OUTPUT "No type errors in 3 project files \\(TypeScript 5\\.9\\.3\\)"
-            REQUIRES JourneyDeclared PROVIDES JourneyChecked)
+        # The declarations of the tools of an application's MCP for a script (ADR-032, #945), with the script that uses them.
+        webfront_add_web_step(JourneyMcpDeclarations REQUIRES JourneyDeclared PROVIDES JourneyMcpDeclared
+            COMMAND $<TARGET_FILE:mcp_declarations> "${_journey}/ui/generated/mcp-tools.d.ts")
+        webfront_add_journey_step(JourneyCheck 0 "check" OUTPUT "No type errors in 5 project files \\(TypeScript 5\\.9\\.3\\)"
+            REQUIRES JourneyMcpDeclared PROVIDES JourneyChecked)
         webfront_add_journey_step(JourneyTest 0 "test" OUTPUT "PASSED: 2 specs" REQUIRES JourneyChecked PROVIDES JourneyTested)
         webfront_add_journey_step(JourneyBuild 0 "build" OUTPUT "Build ready" REQUIRES JourneyTested PROVIDES JourneyBuilt)
         webfront_add_journey_step(JourneyEmbed 0 "embed|LifeUI" OUTPUT "Generated generated/LifeUI.hpp" REQUIRES JourneyBuilt PROVIDES JourneyEmbedded)
