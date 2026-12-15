@@ -37,6 +37,9 @@ public:
     /// Starts drawing `frame` into `target`, which stays valid until `done` runs. `done` is called exactly once, on any thread,
     /// when the GPU (and the presentation) no longer use `target`: not when this function returns. May block, as a swapchain does.
     virtual void submit(const Frame& frame, void* target, std::function<void()> done) = 0;
+    /// Makes a `submit()` that blocks, and the next ones, return soon: called when the presenter stops, from another thread, so
+    /// that closing a window never waits for a swapchain. A frame already submitted still calls `done` when the GPU is done with it.
+    virtual void interrupt() noexcept { }
 };
 
 /// @brief An engine with no GPU: it records what it was asked and finishes each frame when told, or at once.
@@ -62,9 +65,21 @@ public:
                 return;
             }
         }
-        if (gpu.count() > 0)
-            std::this_thread::sleep_for(gpu);
+        if (gpu.count() > 0) {
+            std::unique_lock lock{mutex};
+            const auto       seen = interruptions;
+            wake.wait_for(lock, gpu, [&] {
+                return interruptions != seen;
+            });
+        }
         done();
+    }
+    void interrupt() noexcept override {
+        {
+            const std::scoped_lock lock{mutex};
+            ++interruptions;
+        }
+        wake.notify_all();
     }
 
     /// Finishes the oldest frame still on the GPU; false when none.
@@ -93,6 +108,8 @@ private:
     bool                              manualCompletion;
     std::chrono::microseconds         gpu;
     mutable std::mutex                mutex;
+    std::condition_variable           wake;
+    std::uint64_t                     interruptions{0};
     std::deque<std::function<void()>> waiting;
     std::vector<Submission>           log;
 };

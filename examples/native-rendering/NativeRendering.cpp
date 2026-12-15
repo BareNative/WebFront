@@ -74,17 +74,32 @@ std::optional<Options> parse(int argc, char** argv) {
                 const auto text = value();
                 if (!text)
                     return std::nullopt;
-                options.load = static_cast<std::uint32_t>(std::stoul(std::string{*text}));
+                const auto load = nativerender::parseCount(*text, nativerender::maxLoad);
+                if (!load || *load < 1) {
+                    std::cerr << "--load must be a whole number from 1 to " << nativerender::maxLoad << '\n';
+                    return std::nullopt;
+                }
+                options.load = *load;
             } else if (argument == "--seconds") {
                 const auto text = value();
                 if (!text)
                     return std::nullopt;
-                options.seconds = std::stod(std::string{*text});
+                const auto seconds = nativerender::parseFinite(*text);
+                if (!seconds) {
+                    std::cerr << "--seconds is not a finite number\n";
+                    return std::nullopt;
+                }
+                options.seconds = *seconds;
             } else if (argument == "--rate") {
                 const auto text = value();
                 if (!text)
                     return std::nullopt;
-                options.rate = std::stod(std::string{*text});
+                const auto rate = nativerender::parseFinite(*text);
+                if (!rate) {
+                    std::cerr << "--rate is not a finite number\n";
+                    return std::nullopt;
+                }
+                options.rate = *rate;
             } else {
                 std::cerr << "unknown option " << argument << '\n';
                 return std::nullopt;

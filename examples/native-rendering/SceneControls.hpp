@@ -16,6 +16,7 @@
 
 #include "../host-loop/BoingScene.hpp"
 
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -70,6 +71,26 @@ struct Camera {
 };
 
 inline constexpr std::uint32_t maxLoad = 64;
+
+/// @brief A finite number read from the whole of `text`, for the command lines of the example and its bench: no sign of a partial
+/// parse, no "nan" or "inf", which would reach a conversion to an integer that is not defined for them.
+[[nodiscard]] inline std::optional<double> parseFinite(std::string_view text) noexcept {
+    double     value{};
+    const auto end           = text.data() + text.size();
+    const auto [stop, error] = std::from_chars(text.data(), end, value);
+    if (error != std::errc{} || stop != end || !std::isfinite(value))
+        return std::nullopt;
+    return value;
+}
+/// @brief A whole number from the whole of `text`, at most `limit`.
+[[nodiscard]] inline std::optional<std::uint32_t> parseCount(std::string_view text, std::uint32_t limit) noexcept {
+    std::uint32_t value{};
+    const auto    end        = text.data() + text.size();
+    const auto [stop, error] = std::from_chars(text.data(), end, value);
+    if (error != std::errc{} || stop != end || value > limit)
+        return std::nullopt;
+    return value;
+}
 
 struct Settings {
     Camera        camera{};
