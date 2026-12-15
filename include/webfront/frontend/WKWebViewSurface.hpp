@@ -1129,6 +1129,12 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
         // viewAt() takes the coordinates of AppKit, from the lower left: the probe's are from the top.
         proof.pageOwnsInput = viewAt(sceneX, area.size.height - sceneY) == "web" && viewAt(controlX, area.size.height - controlY) == "web";
     }
+    // The coordinates of the samples are those of the size the proof started with: a window resized meanwhile says nothing.
+    {
+        const auto now = detail::boundsOf(content);
+        if (now.size.width != area.size.width || now.size.height != area.size.height)
+            return declined("the window changed size while the overlay was being qualified: qualify it again");
+    }
     if (why.empty()) {
         if (!proof.transparent)
             why += "the scene does not show through the page: with the page shown the window reads " + std::to_string(proof.sceneThrough)

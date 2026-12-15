@@ -97,7 +97,9 @@ void qualifyControlOrSkip(cocoa::Window& window) {
     const auto proof = window.qualifyOverlay();
     if (proof)
         return;
-    if (proof.error().find("does not show through") != std::string::npos)
+    // A platform limitation is an opacity and nothing else: the control was drawn and the page owns the input.
+    const auto& kept = window.overlayProof();
+    if (kept && kept->controlDrawn && kept->pageOwnsInput && !kept->transparent)
         throw Skip{"the positive control is not transparent on this machine: " + proof.error()};
     throw Failure{"the overlay proof failed on the positive control: " + proof.error()};
 }
@@ -973,6 +975,13 @@ HudRun hudRun(bool overlay, bool animated) {
     presenter.stop();
     require(session.awaitIdle(5s).has_value(), "the engine did not give the layer back");
     result.shown = engine.presentedFrames();
+    require(engine.failedFrames() == 0, "a frame of the engine failed under the HUD: " + engine.lastFailure());
+    // The display took frames, except where it cannot (a locked screen, a paravirtual GPU).
+    const bool virtualGpu = window->environment().device.find("Paravirtual") != std::string::npos;
+    if (showsNothing() || virtualGpu)
+        std::cout << "NOT VERIFIED: no display frame is counted here (" << (virtualGpu ? "paravirtual GPU" : "no window can be seen") << ")\n";
+    else
+        require(result.shown > 0, "the display took no frame under the HUD");
     return result;
 }
 
