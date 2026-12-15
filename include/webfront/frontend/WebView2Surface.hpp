@@ -35,6 +35,8 @@
     #include <chrono>
     #include <cmath>
     #include <cstdint>
+    #include <cstdio>
+    #include <cstdlib>
     #include <exception>
     #include <filesystem>
     #include <functional>
@@ -47,7 +49,9 @@
     #include <utility>
     #include <vector>
 
+    #include <dcomp.h>
     #include <dwmapi.h>
+    #include <windowsx.h>
 
     #pragma comment(lib, "dwmapi.lib")
 
@@ -77,6 +81,13 @@ struct Counters {
     std::atomic<std::size_t> releasedAbroad{0};  ///< Releases off the interface thread: always 0.
 };
 
+/// @brief How the web view sits with the scene.
+enum class Layout : std::uint8_t {
+    panel,    ///< The web view is a column beside the scene (adjacent viewport), a windowed WebView2.
+    overlay,  ///< The web view covers the scene, with a transparent page: a WebView2 composition tree above the scene window (offered only once
+              ///< `qualifyOverlay()` measured it).
+};
+
 struct Options {
     std::wstring title{L"WebFront native rendering"};
     int          width{1100};      ///< Of the content, in logical units: the scene and the panel.
@@ -85,7 +96,11 @@ struct Options {
     /// Not empty: the window offers no surface and says this, as a host that cannot present (a conformance fixture, or a policy).
     std::string refuseSurface{};
     /// Behave as a machine without the WebView2 runtime: the offer is empty and says so. For tests of the diagnostic.
-    bool withoutBackend{false};
+    bool   withoutBackend{false};
+    Layout layout{Layout::panel};
+    /// Overlay only: leave the page with the opaque background WebView2 gives it, so that the measure of `qualifyOverlay()` can be seen to
+    /// refuse a page that hides the scene. Never for an application.
+    bool opaquePage{false};
     /// The folder of the web views' profile; empty: a folder of its own, made and removed with the window. A folder the runtime cannot
     /// use makes the view fail (its `failure()` says why) and leaves the scene working: what a test of that failure gives.
     std::filesystem::path profileFolder{};
@@ -196,10 +211,44 @@ public:
             return graphics::Offer::none("the window is closed");
         if (!backendWhy.empty())
             return graphics::Offer::none(backendWhy);
+        if (qualifying)
+            return graphics::Offer::none("the overlay is being qualified: attach again when it has finished");
         graphics::Offer result;
+        if (settings.layout == Layout::overlay) {
+            if (!overlayProven)
+                return graphics::Offer::none(overlayWhy);
+            // The page covers the scene, so it receives the inputs and relays the scene's actions.
+            result.configurations.push_back({graphics::Composition::overlay, graphics::Presentation::nativeTarget, graphics::InputRouting::page});
+            return result;
+        }
         result.configurations.push_back({graphics::Composition::adjacentViewport, graphics::Presentation::nativeTarget, graphics::InputRouting::toolkit});
         return result;
     }
+
+    /// What a measured overlay showed: the pixels of the desktop as Windows composed them, with the web view hidden and shown.
+    struct OverlayProof {
+        std::uint32_t sceneAlone{0};         ///< Where the page is transparent, the web view hidden: the scene (0xRRGGBB).
+        std::uint32_t sceneThrough{0};       ///< The same place with the web view shown: the scene again, if the page is transparent.
+        std::uint32_t controlAlone{0};       ///< Under the control of the page, the web view hidden.
+        std::uint32_t controlOver{0};        ///< The same place with the web view shown: the control.
+        bool          transparent{false};    ///< The scene shows through the page, and follows when it changes.
+        bool          controlDrawn{false};   ///< The control is drawn over the scene, in a colour that does not change with it.
+        bool          pageOwnsInput{false};  ///< The window gives the page, not the scene, a point over a transparent area and one over the control.
+    };
+    /// Qualifies the overlay layout on this machine: shows a scene of a known colour in the scene window, mounts a transparent page with
+    /// one opaque control over it, reads the pixels Windows composed (the desktop, in this process, no permission) with the web view hidden
+    /// and shown, then again after the scene changed colour. `overlay` is offered only if the scene shows through and follows, the control
+    /// stays what it was over it, and the window gives the pointer to the page. On the interface thread, with the window shown and no
+    /// session attached; the window is made topmost for the measure. A machine whose desktop cannot be read (a locked screen, a session
+    /// with no display) refuses with the sentence that says the measure could not be made. The outcome stays in `overlayProof()`.
+    /// `probePage` replaces the page of the proof: its control is the one at (10, 10) in logical units, 40 wide.
+    std::expected<OverlayProof, std::string>         qualifyOverlay(std::string probePage = {});
+    [[nodiscard]] const std::optional<OverlayProof>& overlayProof() const noexcept {
+        return overlayResult;
+    }
+    /// The colour (0xRRGGBB) the desktop shows at a point of the client area, in pixels, as Windows composed it; empty when the desktop
+    /// cannot be read. With the web view shown or hidden (a test or a diagnostic of the measure).
+    [[nodiscard]] std::optional<std::uint32_t> colourAt(int x, int y, bool withWebView);
 
     std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override;
     /// Mounts a view that shows `html` (a test, a diagnostic page); it is subject to the same rules as `mountView()` for what it navigates to.
@@ -452,6 +501,37 @@ private:
                     self->onWindowChange();
                     return 0;
                 }
+                case WM_MOUSEMOVE:
+                case WM_LBUTTONDOWN:
+                case WM_LBUTTONUP:
+                case WM_LBUTTONDBLCLK:
+                case WM_RBUTTONDOWN:
+                case WM_RBUTTONUP:
+                case WM_RBUTTONDBLCLK:
+                case WM_MBUTTONDOWN:
+                case WM_MBUTTONUP:
+                case WM_MBUTTONDBLCLK:
+                case WM_XBUTTONDOWN:
+                case WM_XBUTTONUP:
+                case WM_MOUSEWHEEL:
+                case WM_MOUSEHWHEEL:
+                case WM_MOUSELEAVE:
+                    if (self->forwardMouse(message, wParam, lParam))
+                        return 0;
+                    break;
+                case WM_POINTERDOWN:
+                case WM_POINTERUPDATE:
+                case WM_POINTERUP:
+                case WM_POINTERENTER:
+                case WM_POINTERLEAVE:
+                case WM_POINTERCAPTURECHANGED:
+                    if (self->forwardPointer(message, wParam))
+                        return 0;
+                    break;
+                case WM_SETCURSOR:
+                    if (LOWORD(lParam) == HTCLIENT && self->applyCursor())
+                        return TRUE;
+                    break;
                 case WM_ERASEBKGND:
                     return 1;
                 case WM_CLOSE:
@@ -468,13 +548,23 @@ private:
         return DefWindowProcW(handle, message, wParam, lParam);
     }
     static LRESULT CALLBACK sceneProcedure(HWND handle, UINT message, WPARAM wParam, LPARAM lParam) {
+        const auto* owner = reinterpret_cast<const Window*>(GetWindowLongPtrW(GetParent(handle), GWLP_USERDATA));
         if (message == WM_PAINT) {
-            // The engine draws; a paint request only has to be satisfied, or Windows asks again forever.
+            // The engine draws; a paint request only has to be satisfied, or Windows asks again forever. The measure of the overlay
+            // gives the window a colour to show instead of an engine.
             PAINTSTRUCT paint;
-            BeginPaint(handle, &paint);
+            const auto  context = BeginPaint(handle, &paint);
+            if (owner && owner->probeColour) {
+                const auto brush = CreateSolidBrush(*owner->probeColour);
+                FillRect(context, &paint.rcPaint, brush);
+                DeleteObject(brush);
+            }
             EndPaint(handle, &paint);
             return 0;
         }
+        // Over the page, the scene window is transparent to the pointer: the page owns the input, and the top window relays it.
+        if (message == WM_NCHITTEST && owner && owner->settings.layout == Layout::overlay)
+            return HTTRANSPARENT;
         return DefWindowProcW(handle, message, wParam, lParam);
     }
 
@@ -525,6 +615,8 @@ private:
     }
 
     [[nodiscard]] int panelPixels() const {
+        if (settings.layout == Layout::overlay)
+            return 0;  // the page covers the scene: no column
         return static_cast<int>(std::lround(static_cast<double>(settings.panelWidth) * scaleOfWindow()));
     }
     void resizeScene(int width, int height) {
@@ -564,6 +656,15 @@ private:
 
     /// Places the scene and the web view in the client area.
     void layoutPanes();
+
+    /// The relay of the overlay: the page owns the pointer over the whole scene, so the window gives it every mouse and pointer message.
+    bool forwardMouse(UINT message, WPARAM wParam, LPARAM lParam);
+    bool forwardPointer(UINT message, WPARAM wParam);
+    bool applyCursor();
+    /// The composition device, its target on the top window and its root visual, made on the first view of an overlay window.
+    bool ensureCompositor(std::string& why);
+    /// The colour the desktop shows at a point of the client area (pixels), by reading it from the screen.
+    [[nodiscard]] std::optional<std::uint32_t> readDesktop(int x, int y) const;
 
     void resetAnnouncement() {
         announced = false;
@@ -737,6 +838,15 @@ private:
     bool                                      holding{false};
     bool                                      announced{false};
     bool                                      layingOut{false};
+    bool                                      qualifying{false};
+    bool                                      overlayProven{false};
+    bool                                      trackingMouse{false};
+    std::string                               overlayWhy{"the overlay layout is not qualified on this machine: call qualifyOverlay()"};
+    std::optional<OverlayProof>               overlayResult;
+    std::optional<COLORREF>                   probeColour;
+    ComPtr<IDCompositionDevice>               dcompDevice;
+    ComPtr<IDCompositionTarget>               dcompTarget;
+    ComPtr<IDCompositionVisual>               dcompRoot;
     std::optional<graphics::CreationTicket>   pendingTicket;
     std::optional<graphics::Geometry>         published;
 };
@@ -780,7 +890,17 @@ public:
         state->parent   = owner.top;
         state->devTools = owner.settings.contentPolicy.devToolsEnabled;
         state->menus    = owner.settings.contentPolicy.contextMenusEnabled;
-        counters        = owner.held;
+        if (owner.settings.layout == Layout::overlay) {
+            std::string why;
+            if (!owner.ensureCompositor(why))
+                throw std::runtime_error(why);
+            state->composition = true;
+            state->opaque      = owner.settings.opaquePage;
+            state->dcompDevice = owner.dcompDevice;
+            state->dcompRoot   = owner.dcompRoot;
+            state->focusTarget = owner.top;
+        }
+        counters = owner.held;
         ++counters->views;
         // A view mounted over another hides the one below without taking it from its owner.
         if (!owner.views.empty())
@@ -803,6 +923,11 @@ public:
         state->closed = true;
         if (state->controller)
             state->controller->Close();
+        if (state->dcompRoot && state->dcompVisual) {
+            state->dcompRoot->RemoveVisual(state->dcompVisual.Get());
+            state->dcompDevice->Commit();
+        }
+        state->compositionController.Reset();
         state->controller.Reset();
         state->view.Reset();
         if (*alive) {
@@ -824,6 +949,112 @@ public:
         state->visible = visible;
         if (state->controller)
             state->controller->put_IsVisible(visible ? TRUE : FALSE);
+    }
+    /// Gives the page a mouse message of the window, as the host of a composition controller must; false when this view is not drawn by composition.
+    bool sendMouse(UINT message, WPARAM wParam, LPARAM lParam) {
+        if (!state->compositionController || !state->visible)
+            return false;
+        POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        UINT  data = 0;
+        switch (message) {
+            case WM_MOUSEWHEEL:
+            case WM_MOUSEHWHEEL:
+                ScreenToClient(state->focusTarget, &at);  // the wheel carries screen coordinates
+                data = static_cast<UINT>(GET_WHEEL_DELTA_WPARAM(wParam));
+                break;
+            case WM_XBUTTONDOWN:
+            case WM_XBUTTONUP:
+                data = GET_XBUTTON_WPARAM(wParam);
+                break;
+            case WM_MOUSELEAVE:
+                at = {0, 0};
+                break;
+            default:
+                break;
+        }
+        if (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN) {
+            SetCapture(state->focusTarget);
+            SetFocus(state->focusTarget);
+            state->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        } else if ((message == WM_LBUTTONUP || message == WM_RBUTTONUP || message == WM_MBUTTONUP)
+                   && !(GET_KEYSTATE_WPARAM(wParam) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON))) {
+            ReleaseCapture();
+        }
+        const auto keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(
+            GET_KEYSTATE_WPARAM(wParam) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_SHIFT | MK_CONTROL | MK_XBUTTON1 | MK_XBUTTON2));
+        return SUCCEEDED(state->compositionController->SendMouseInput(static_cast<COREWEBVIEW2_MOUSE_EVENT_KIND>(message), keys, data, at));
+    }
+    /// Gives the page a touch or pen message (a mouse pointer arrives as mouse messages); false for anything else.
+    bool sendPointer(UINT message, WPARAM wParam) {
+        if (!state->compositionController || !state->environment3 || !state->visible)
+            return false;
+        const UINT32       id = GET_POINTERID_WPARAM(wParam);
+        POINTER_INPUT_TYPE type{};
+        if (!GetPointerType(id, &type) || (type != PT_TOUCH && type != PT_PEN))
+            return false;
+        ComPtr<ICoreWebView2PointerInfo> info;
+        if (FAILED(state->environment3->CreateCoreWebView2PointerInfo(&info)))
+            return false;
+        POINTER_INFO       common{};
+        POINTER_TOUCH_INFO touch{};
+        POINTER_PEN_INFO   pen{};
+        if (type == PT_TOUCH ? !GetPointerTouchInfo(id, &touch) : !GetPointerPenInfo(id, &pen))
+            return false;
+        common            = type == PT_TOUCH ? touch.pointerInfo : pen.pointerInfo;
+        const auto client = [&](POINT screen) {
+            ScreenToClient(state->focusTarget, &screen);
+            return screen;
+        };
+        info->put_PointerKind(static_cast<DWORD>(type));
+        info->put_PointerId(common.pointerId);
+        info->put_FrameId(common.frameId);
+        info->put_PointerFlags(common.pointerFlags);
+        RECT deviceRect{}, displayRect{};
+        GetPointerDeviceRects(common.sourceDevice, &deviceRect, &displayRect);
+        info->put_PointerDeviceRect(deviceRect);
+        info->put_DisplayRect(displayRect);
+        info->put_PixelLocation(client(common.ptPixelLocation));
+        info->put_HimetricLocation(common.ptHimetricLocation);
+        info->put_PixelLocationRaw(client(common.ptPixelLocationRaw));
+        info->put_HimetricLocationRaw(common.ptHimetricLocationRaw);
+        info->put_Time(common.dwTime);
+        info->put_HistoryCount(common.historyCount);
+        info->put_InputData(common.InputData);
+        info->put_KeyStates(common.dwKeyStates);
+        info->put_PerformanceCount(common.PerformanceCount);
+        info->put_ButtonChangeKind(static_cast<INT32>(common.ButtonChangeType));
+        if (type == PT_TOUCH) {
+            info->put_TouchFlags(touch.touchFlags);
+            info->put_TouchMask(touch.touchMask);
+            RECT       contact     = touch.rcContact;
+            RECT       raw         = touch.rcContactRaw;
+            const auto topLeft     = client({contact.left, contact.top});
+            const auto bottomRight = client({contact.right, contact.bottom});
+            contact                = {topLeft.x, topLeft.y, bottomRight.x, bottomRight.y};
+            info->put_TouchContact(contact);
+            info->put_TouchContactRaw(raw);
+            info->put_TouchOrientation(touch.orientation);
+            info->put_TouchPressure(touch.pressure);
+        } else {
+            info->put_PenFlags(pen.penFlags);
+            info->put_PenMask(pen.penMask);
+            info->put_PenPressure(pen.pressure);
+            info->put_PenRotation(pen.rotation);
+            info->put_PenTiltX(pen.tiltX);
+            info->put_PenTiltY(pen.tiltY);
+        }
+        if (message == WM_POINTERDOWN) {
+            SetFocus(state->focusTarget);
+            state->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        }
+        return SUCCEEDED(state->compositionController->SendPointerInput(static_cast<COREWEBVIEW2_POINTER_EVENT_KIND>(message), info.Get()));
+    }
+    /// The cursor the page asks for, empty when the page does not draw by composition.
+    [[nodiscard]] HCURSOR cursor() const {
+        HCURSOR shape = nullptr;
+        if (state->compositionController && SUCCEEDED(state->compositionController->get_Cursor(&shape)))
+            return shape;
+        return nullptr;
     }
     [[nodiscard]] bool loading() const {
         return !state->loaded;
@@ -866,21 +1097,28 @@ public:
 
 private:
     struct State {
-        webfront::detail::BoundContentPolicy  policy{"http://127.0.0.1:9002/", ContentPolicy{}};
-        std::wstring                          url, script, html;
-        bool                                  ownHtml{false};
-        bool                                  devTools{false}, menus{false};
-        HWND                                  parent{nullptr};
-        ComPtr<ICoreWebView2Environment>      environment;
-        ComPtr<ICoreWebView2Controller>       controller;
-        ComPtr<ICoreWebView2>                 view;
-        RECT                                  bounds{0, 0, 1, 1};
-        bool                                  visible{true};
-        bool                                  closed{false};
-        bool                                  loaded{false};
-        std::size_t                           refused{0};
-        std::string                           failure;
-        std::chrono::steady_clock::time_point started{std::chrono::steady_clock::now()};
+        webfront::detail::BoundContentPolicy policy{"http://127.0.0.1:9002/", ContentPolicy{}};
+        std::wstring                         url, script, html;
+        bool                                 ownHtml{false};
+        bool                                 devTools{false}, menus{false};
+        HWND                                 parent{nullptr};
+        ComPtr<ICoreWebView2Environment>     environment;
+        ComPtr<ICoreWebView2Controller>      controller;
+        bool                                 composition{false};  ///< An overlay view: a composition controller drawn by the window's DirectComposition tree.
+        bool                                 opaque{false};
+        ComPtr<ICoreWebView2CompositionController> compositionController;
+        ComPtr<ICoreWebView2Environment3>          environment3;
+        ComPtr<IDCompositionDevice>                dcompDevice;
+        ComPtr<IDCompositionVisual>                dcompRoot, dcompVisual;
+        HWND                                       focusTarget{nullptr};
+        ComPtr<ICoreWebView2>                      view;
+        RECT                                       bounds{0, 0, 1, 1};
+        bool                                       visible{true};
+        bool                                       closed{false};
+        bool                                       loaded{false};
+        std::size_t                                refused{0};
+        std::string                                failure;
+        std::chrono::steady_clock::time_point      started{std::chrono::steady_clock::now()};
     };
 
     void start(const std::filesystem::path& folder) {
@@ -918,6 +1156,32 @@ private:
                     controller->Close();
                 return S_OK;
             });
+        if (self->composition) {
+            // An overlay: no window of its own for the page, which a composition tree of the top window draws over the scene.
+            if (FAILED(created->QueryInterface(IID_PPV_ARGS(&self->environment3))) || !self->environment3) {
+                fail(self, "this WebView2 runtime cannot host a view by composition (no ICoreWebView2Environment3)");
+                return;
+            }
+            const auto made = self->environment3->CreateCoreWebView2CompositionController(
+                self->parent,
+                Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>([weak](HRESULT                             outcome,
+                                                                                                      ICoreWebView2CompositionController* composed) -> HRESULT {
+                    const auto                      target = weak.lock();
+                    ComPtr<ICoreWebView2Controller> base;
+                    if (composed)
+                        composed->QueryInterface(IID_PPV_ARGS(&base));
+                    if (target && !target->closed) {
+                        target->compositionController = composed;
+                        controllerCreated(target, weak, outcome, base.Get());
+                    } else if (base) {
+                        base->Close();
+                    }
+                    return S_OK;
+                }).Get());
+            if (FAILED(made))
+                fail(self, "the WebView2 composition controller could not be created (HRESULT " + std::to_string(static_cast<unsigned>(made)) + ")");
+            return;
+        }
         HRESULT started = E_NOINTERFACE;
         // A private session where the runtime has it: what a page keeps stays out of the profile folder.
         ComPtr<ICoreWebView2Environment10> modern;
@@ -942,6 +1206,30 @@ private:
         }
         self->controller = created;
         created->put_Bounds(self->bounds);
+        created->put_IsVisible(self->visible ? TRUE : FALSE);
+        if (self->composition) {
+            // The page is drawn by a visual of the window's tree, above the scene window, and transparent unless a test asks otherwise.
+            if (FAILED(self->dcompDevice->CreateVisual(&self->dcompVisual)) || FAILED(self->dcompRoot->AddVisual(self->dcompVisual.Get(), TRUE, nullptr))
+                || FAILED(self->compositionController->put_RootVisualTarget(self->dcompVisual.Get())) || FAILED(self->dcompDevice->Commit())) {
+                fail(self, "the visual of the page could not be put in the composition tree");
+                return;
+            }
+            ComPtr<ICoreWebView2Controller2> second;
+            if (!self->opaque && SUCCEEDED(created->QueryInterface(IID_PPV_ARGS(&second))))
+                second->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{0, 0, 0, 0});
+            EventRegistrationToken focus{};
+            // The page gives the focus back (Tab out of its last control): to the window, not to nothing.
+            created->add_MoveFocusRequested(
+                Callback<ICoreWebView2MoveFocusRequestedEventHandler>([weak](ICoreWebView2Controller*,
+                                                                             ICoreWebView2MoveFocusRequestedEventArgs* args) -> HRESULT {
+                    if (const auto target = weak.lock()) {
+                        args->put_Handled(TRUE);
+                        SetFocus(target->focusTarget);
+                    }
+                    return S_OK;
+                }).Get(),
+                &focus);
+        }
         created->put_IsVisible(self->visible ? TRUE : FALSE);
         if (FAILED(created->get_CoreWebView2(&self->view)) || !self->view) {
             fail(self, "the controller has no browser");
@@ -1046,7 +1334,8 @@ inline void Window::layoutPanes() {
     GetClientRect(top, &area);
     const auto column = std::clamp<int>(panelPixels(), 0, static_cast<int>(area.right));
     const auto sceneW = static_cast<int>(area.right) - column;
-    panel             = {sceneW, 0, area.right, area.bottom};
+    // An overlay covers the whole scene; a panel is the column beside it.
+    panel = settings.layout == Layout::overlay ? area : RECT{sceneW, 0, area.right, area.bottom};
     if (scene)
         SetWindowPos(scene, nullptr, 0, 0, std::max(sceneW, 0), static_cast<int>(area.bottom), SWP_NOZORDER | SWP_NOACTIVATE);
     for (auto* view : views)
@@ -1054,6 +1343,226 @@ inline void Window::layoutPanes() {
     layingOut = false;
 }
 
+
+inline bool Window::ensureCompositor(std::string& why) {
+    if (dcompRoot)
+        return true;
+    const auto module = LoadLibraryW(L"dcomp.dll");
+    using Create      = HRESULT(WINAPI*)(IUnknown*, REFIID, void**);
+    const auto create = module ? reinterpret_cast<Create>(reinterpret_cast<void*>(GetProcAddress(module, "DCompositionCreateDevice"))) : nullptr;
+    if (!create) {
+        why = "DirectComposition is not available on this system (dcomp.dll)";
+        return false;
+    }
+    const detail::DpiScope dpiScope;
+    if (FAILED(create(nullptr, IID_PPV_ARGS(&dcompDevice))) || FAILED(dcompDevice->CreateTargetForHwnd(top, TRUE, &dcompTarget))
+        || FAILED(dcompDevice->CreateVisual(&dcompRoot)) || FAILED(dcompTarget->SetRoot(dcompRoot.Get())) || FAILED(dcompDevice->Commit())) {
+        dcompRoot.Reset();
+        dcompTarget.Reset();
+        dcompDevice.Reset();
+        why = "the DirectComposition tree of the window could not be made";
+        return false;
+    }
+    return true;
+}
+
+inline bool Window::forwardMouse(UINT message, WPARAM wParam, LPARAM lParam) {
+    if (settings.layout != Layout::overlay || views.empty() || closedFlag)
+        return false;
+    if (message == WM_MOUSEMOVE && !trackingMouse) {
+        TRACKMOUSEEVENT track{sizeof track, TME_LEAVE, top, 0};
+        trackingMouse = TrackMouseEvent(&track) != 0;
+    } else if (message == WM_MOUSELEAVE) {
+        trackingMouse = false;
+    }
+    return views.back()->sendMouse(message, wParam, lParam);
+}
+
+inline bool Window::forwardPointer(UINT message, WPARAM wParam) {
+    if (settings.layout != Layout::overlay || views.empty() || closedFlag)
+        return false;
+    return views.back()->sendPointer(message, wParam);
+}
+
+inline bool Window::applyCursor() {
+    if (settings.layout != Layout::overlay || views.empty())
+        return false;
+    if (const auto shape = views.back()->cursor()) {
+        SetCursor(shape);
+        return true;
+    }
+    return false;
+}
+
+inline std::optional<std::uint32_t> Window::readDesktop(int x, int y) const {
+    POINT at{x, y};
+    ClientToScreen(top, &at);
+    const auto screen = GetDC(nullptr);
+    if (!screen)
+        return std::nullopt;
+    const auto                   memory = CreateCompatibleDC(screen);
+    const auto                   bitmap = CreateCompatibleBitmap(screen, 1, 1);
+    std::optional<std::uint32_t> result;
+    if (memory && bitmap) {
+        const auto previous = SelectObject(memory, bitmap);
+        if (BitBlt(memory, 0, 0, 1, 1, screen, at.x, at.y, SRCCOPY | CAPTUREBLT)) {
+            if (const auto pixel = GetPixel(memory, 0, 0); pixel != CLR_INVALID)
+                result = (static_cast<std::uint32_t>(GetRValue(pixel)) << 16) | (static_cast<std::uint32_t>(GetGValue(pixel)) << 8) | GetBValue(pixel);
+        }
+        SelectObject(memory, previous);
+    }
+    if (bitmap)
+        DeleteObject(bitmap);
+    if (memory)
+        DeleteDC(memory);
+    ReleaseDC(nullptr, screen);
+    return result;
+}
+
+inline std::optional<std::uint32_t> Window::colourAt(int x, int y, bool withWebView) {
+    const detail::DpiScope dpiScope;
+    if (views.empty())
+        return readDesktop(x, y);
+    views.back()->setVisible(withWebView);
+    pumpFor(std::chrono::milliseconds(300));  // Windows composes the change on its own schedule
+    const auto colour = readDesktop(x, y);
+    views.back()->setVisible(true);
+    pumpFor(std::chrono::milliseconds(100));
+    return colour;
+}
+
+namespace detail {
+inline bool sameColour(std::uint32_t first, std::uint32_t second, int tolerance) {
+    for (const int shift : {16, 8, 0})
+        if (std::abs(static_cast<int>((first >> shift) & 0xFF) - static_cast<int>((second >> shift) & 0xFF)) > tolerance)
+            return false;
+    return true;
+}
+inline std::string hex(std::uint32_t colour) {
+    char text[16];
+    std::snprintf(text, sizeof text, "#%06X", colour & 0xFFFFFF);
+    return text;
+}
+}  // namespace detail
+
+inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(std::string probePage) {
+    const detail::DpiScope dpiScope;
+    // A measure that cannot start leaves what was proven (or refused) as it was.
+    const auto declined = [](std::string reason) -> std::expected<OverlayProof, std::string> {
+        return std::unexpected(std::move(reason));
+    };
+    if (settings.layout != Layout::overlay)
+        return declined("this window lays the page out beside the scene: there is no overlay to qualify");
+    if (closedFlag || !top)
+        return declined("the window is closed");
+    if (!backendWhy.empty())
+        return declined(backendWhy);
+    if (qualifying)
+        return declined("the overlay is being qualified");
+    if (watched() || !views.empty())
+        return declined("the overlay cannot be measured while a session or a view is attached: qualify it before attaching");
+    if (!shown())
+        return declined("the overlay cannot be measured: the window is not visible");
+    const auto refuse = [&](std::string reason, OverlayProof proof) -> std::expected<OverlayProof, std::string> {
+        overlayProven = false;
+        overlayWhy    = reason;
+        overlayResult = proof;
+        return std::unexpected(std::move(reason));
+    };
+    constexpr std::uint32_t sceneOne = 0x2040C0, sceneTwo = 0x20C040, controlColour = 0xE01010;
+    qualifying = true;
+    OverlayProof proof;
+    const bool   wasTopmost = (GetWindowLongPtrW(top, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    SetWindowPos(top, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    HWND                                   probeScene = nullptr;
+    std::unique_ptr<graphics::MountedView> page;
+    struct Restore {
+        std::function<void()> run;
+        ~Restore() {
+            run();
+        }
+    } restore{[&] {
+        page.reset();
+        probeColour.reset();
+        if (probeScene && scene == probeScene) {
+            DestroyWindow(probeScene);
+            scene = nullptr;
+        }
+        if (top)
+            SetWindowPos(top, wasTopmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        qualifying = false;
+    }};
+    probeScene  = makeScene();
+    probeColour = RGB((sceneOne >> 16) & 0xFF, (sceneOne >> 8) & 0xFF, sceneOne & 0xFF);
+    InvalidateRect(probeScene, nullptr, TRUE);
+    if (probePage.empty())
+        probePage =
+            "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
+            "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;background:#e01010'></button></body></html>";
+    page       = mountHtml(std::move(probePage));
+    auto& view = static_cast<detail::View&>(*page);
+    for (const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+         (view.loading() || !view.created()) && view.failure().empty() && std::chrono::steady_clock::now() < limit;)
+        pumpFor(std::chrono::milliseconds(20));
+    if (!view.failure().empty() || view.loading())
+        return declined("the probe page could not be loaded: " + (view.failure().empty() ? std::string{"timed out"} : view.failure()));
+    pumpFor(std::chrono::milliseconds(400));
+    RECT area{};
+    GetClientRect(top, &area);
+    const auto scale  = scaleOfWindow();
+    const int  sceneX = std::max(20, static_cast<int>(area.right) - static_cast<int>(60 * scale)), sceneY = static_cast<int>(area.bottom) / 2;
+    const int  controlX = static_cast<int>(30 * scale), controlY = static_cast<int>(30 * scale);
+    const auto read = [&](bool withView, std::uint32_t& scenePoint, std::uint32_t& controlPoint) {
+        const auto first  = colourAt(sceneX, sceneY, withView);
+        const auto second = colourAt(controlX, controlY, withView);
+        if (!first || !second)
+            return false;
+        scenePoint   = *first;
+        controlPoint = *second;
+        return true;
+    };
+    if (!read(false, proof.sceneAlone, proof.controlAlone) || !read(true, proof.sceneThrough, proof.controlOver))
+        return declined("the overlay cannot be measured: the desktop cannot be read from this process (no display?)");
+    if (!detail::sameColour(proof.sceneAlone, sceneOne, 24))
+        return declined("the overlay cannot be measured here: the desktop shows " + detail::hex(proof.sceneAlone) + " where the scene of colour "
+                        + detail::hex(sceneOne) + " is (a locked screen, a session with no display, or a window covered by another)");
+    if (!detail::sameColour(proof.sceneThrough, proof.sceneAlone, 24))
+        return refuse("the scene does not show through the page: the scene reads " + detail::hex(proof.sceneAlone) + " and the window "
+                          + detail::hex(proof.sceneThrough) + " where the page is transparent (the web view is opaque)",
+                      proof);
+    if (detail::sameColour(proof.controlOver, proof.controlAlone, 24) || !detail::sameColour(proof.controlOver, controlColour, 48))
+        return refuse("the control of the page is not drawn over the scene: it reads " + detail::hex(proof.controlOver) + " where " + detail::hex(controlColour)
+                          + " is expected",
+                      proof);
+    // The scene changes: what shows through must follow, and the control must not move. An opaque page painted with the colour of the scene
+    // passes a colour check and fails here.
+    probeColour = RGB((sceneTwo >> 16) & 0xFF, (sceneTwo >> 8) & 0xFF, sceneTwo & 0xFF);
+    InvalidateRect(probeScene, nullptr, TRUE);
+    pumpFor(std::chrono::milliseconds(300));
+    std::uint32_t changedScene = 0, changedControl = 0;
+    if (!read(true, changedScene, changedControl))
+        return declined("the overlay cannot be measured: the desktop cannot be read from this process (no display?)");
+    if (!detail::sameColour(changedScene, sceneTwo, 24))
+        return refuse("the scene does not show through the page: the scene changed to " + detail::hex(sceneTwo) + " and the window reads "
+                          + detail::hex(changedScene),
+                      proof);
+    if (!detail::sameColour(changedControl, proof.controlOver, 24))
+        return refuse("the control of the page changed with the scene: " + detail::hex(proof.controlOver) + " then " + detail::hex(changedControl), proof);
+    proof.transparent  = true;
+    proof.controlDrawn = true;
+    // The pointer: the scene window gives a point to the page, never keeps it.
+    POINT overScene{sceneX, sceneY}, overControl{controlX, controlY};
+    ClientToScreen(top, &overScene);
+    ClientToScreen(top, &overControl);
+    proof.pageOwnsInput = SendMessageW(probeScene, WM_NCHITTEST, 0, MAKELPARAM(overScene.x, overScene.y)) == HTTRANSPARENT
+                          && SendMessageW(probeScene, WM_NCHITTEST, 0, MAKELPARAM(overControl.x, overControl.y)) == HTTRANSPARENT;
+    if (!proof.pageOwnsInput)
+        return refuse("the window does not give the pointer to the page over the scene", proof);
+    overlayProven = true;
+    overlayWhy.clear();
+    overlayResult = proof;
+    return proof;
+}
 }  // namespace webfront::frontend::win32surface
 
 #endif

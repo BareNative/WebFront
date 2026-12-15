@@ -35,7 +35,7 @@ uses its image completed**, not after it was submitted.
 | Configuration offered | When |
 | --- | --- |
 | adjacent viewport, native target, toolkit input | when the WebView2 runtime is installed |
-| anything else | never: no `imageImport`, no `cpuImageCopy`, no overlay (the page over the scene is #927) |
+| anything else | never: no `imageImport`, no `cpuImageCopy`, no overlay unless it was measured ([NATIVE_RENDERING_WINDOWS_OVERLAY](NATIVE_RENDERING_WINDOWS_OVERLAY.md)) |
 
 A machine without the WebView2 runtime, or a window created with `Options::withoutBackend`, offers nothing and says why
 (`offer().unavailable`); `negotiate()` and a refused attachment carry that sentence. The application lists its fallbacks
@@ -118,5 +118,5 @@ What this does not prove:
   latency or a displayed rate.
 - A move between monitors of different DPI, a change of DPI by the system, touch input, a refresh rate other than the monitor's
   and a monitor that goes away.
-- A Direct3D engine, a GPU shader, and the page drawn over the scene (the overlay is #927).
+- A Direct3D engine, a GPU shader, and routing by regions over the page (the overlay itself is [NATIVE_RENDERING_WINDOWS_OVERLAY](NATIVE_RENDERING_WINDOWS_OVERLAY.md), regions are #902).
 - A run on a GitHub-hosted runner: those have no GPU, so the Vulkan modes skip there (exit 77) and the others run.
