@@ -17,6 +17,7 @@ endif()
 
 option(BUILD_SHARED_LIBS "Enable compilation of shared libraries" OFF)
 option(WEBFRONT_BUILD_EXAMPLES "Build the example applications" ${WEBFRONT_IS_TOP_LEVEL})
+option(WEBFRONT_ENABLE_NATIVE_RENDERING "Build the native rendering example and the surface adapters whose dependencies are found (docs/NATIVE_RENDERING.md)" OFF)
 option(WEBFRONT_DISTRIBUTION "Require WebKitGTK sandboxing for distribution (development disables it by default)" OFF)
 option(WEBFRONT_GZIP_DIFFERENTIAL "Build test-only gzip/zlib differential checks" OFF)
 option(WEBFRONT_USE_MDDLOG "Use the compiled mddlog diagnostic adapter" OFF)
@@ -185,6 +186,8 @@ include(WebFrontPackage)
 include(WebFrontUpdater)
 # webfront_link_video(): what the optional hardware video encoders need (docs/VIDEO.md).
 include(WebFrontVideo)
+# webfront_link_graphics(): native rendering surfaces, opt in (docs/NATIVE_RENDERING.md).
+include(WebFrontGraphics)
 include(WebFrontSharedImages)
 
 if(WEBFRONT_ENABLE_TESTING OR WEBFRONT_ENABLE_FUZZING)
