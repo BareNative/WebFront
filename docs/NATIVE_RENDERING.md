@@ -84,6 +84,27 @@ for (std::uint64_t seen = 0; running;) {
 A host that creates its surface asynchronously asks `surfaceRequested()` first and passes the ticket to the result: a
 creation that completes after a later one is refused (`superseded`) and released.
 
+## Desktop adapters
+
+`Desktop.hpp` is the path the desktop adapters (GTK 4, Win32, Cocoa) share, so that each one writes only its toolkit
+(#923). It adds no dependency, starts no loop and keeps no window: `show()` keeps its contract and a host with its own loop
+keeps it too.
+
+| Piece | What it does |
+| --- | --- |
+| `DesktopContainer` | The `SurfaceContainer` an adapter derives from. It keeps the session's events and numbers the creations of the surface (tickets), the geometry notifications (sequences) and the generation. The adapter implements `offer()` and `mountView()` and reports its window's life: `windowSurfaceRequested()`, `windowSurface()`, `windowSurfaceFailed()`, `windowSurfaceLost()`, `windowResized()`, `windowSuspended()`/`windowResumed()`, `windowClosed()`, `windowLost()`. A report with no session watching is ignored, and the surface that goes with it is released at once. |
+| `planViewLoad()` | Judges the URL of `ViewRequest` with the application's `BoundContentPolicy`, as an embedded frontend judges a navigation, and gives the script of the view's proof (`viewLaunchScript(request.launch)`) to run at the start of its documents. The adapter applies `allowsNavigation()` to every later navigation. |
+| `attachDesktop()` | Attaches a session on the interface thread of a loop, from any thread, and returns a `std::future`. It never runs the attachment itself nor a loop: the future is ready after the loop turned. A loop that cannot run it answers `AttachError::noInterfaceLoop`. |
+| `adapterConformance()` | The fixture every adapter passes (`AdapterConformance.hpp`): deferred creation, refusal and recovery, an offer of nothing, loss of the target, resize, closing during a borrow and the end of the loop after the release, and two windows that do not disturb each other. It needs no test framework: it returns what it found wrong. |
+
+An adapter provides an `AdapterDriver` over its toolkit and runs the fixture. The test host does so without a GPU
+(`test/unit/GraphicsDesktopTests.cpp`); the real adapters run the same scenarios in a real window.
+
+Configuring: `webfront_link_graphics(<target>)` (`cmake/WebFrontGraphics.cmake`) marks a program as hosting surfaces and links
+the adapter of its platform when one was built; `-DWEBFRONT_ENABLE_NATIVE_RENDERING=ON` asks for the adapters and the
+native rendering example, and is off by default: the ordinary configuration needs no graphics SDK, and `GraphicsConsumer`
+checks that the headers need none either.
+
 ## Sequence 2: a mobile view that is recreated
 
 The application holds the `Session` outside the Activity (or the scene's view controller).
@@ -199,6 +220,7 @@ assert(container->resources().views == 0);
 | Android Activity and two UIKit scenes | simulated on the test host; **no device, emulator, JNI or UIKit** |
 | Proof of a hosted view through WebFront.js, reconnection included | real engine: the `hosted-view` lifecycle case of the embedded frontends |
 | Use from another CMake project, with its own host | `GraphicsConsumer` |
+| The desktop path (`Desktop.hpp`) and its conformance fixture, on the test host | unit tests, and out of the tree by `GraphicsConsumer` |
 | A native surface on a real toolkit, a GPU, or any display rate | **not verified**: no adapter exists yet |
 
 ## Public surface
@@ -209,6 +231,8 @@ assert(container->resources().views == 0);
 | `Host.hpp` | `ViewId`, `Generation`, `CreationTicket`, `SurfaceKind`, `NativeSurface`, `SessionError`, `SessionResult`, `ViewRequest`, `MountedView`, `Subscription`, `ContainerEvents`, `SurfaceContainer` |
 | `Geometry.hpp` | `LogicalRect`, `PixelRect`, `Insets`, `Rotation`, `Geometry` |
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
+| `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
+| `AdapterConformance.hpp` | `AdapterKind`, `AdapterResources`, `AdapterDriver`, `AdapterFactory`, `adapterConformance` |
 | `Session.hpp` | `AttachError`, `ViewAccessError`, `AttachFailure`, `AttachOptions`, `Session` |
 | `TestHost.hpp` | `testing::TestLoop`, `testing::TestContainer`, `testing::Resources` |
 | `webfront/ViewAssociation.hpp` | `ViewLaunch`, `viewLaunchScript`, `ViewProofs`, `ViewMatch`, `ViewGrant` |

@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-15
+//
+// WebFront — components/graphics
+// Role: The common path of a desktop window adapter: its view load plan, its container events and a non-blocking attach (ADR-031).
+// Thread: ui-loop | Alloc: heap-init
+// LLM: optional component, no graphics SDK; DesktopContainer is for adapters, never owns a loop, a window or a GPU object
+
+// What the three desktop adapters (GTK 4, Win32, Cocoa) share, so that each writes only its toolkit (#923, ADR-031):
+//
+//  - `planViewLoad()` turns the request of `SurfaceContainer::mountView()` into what the adapter loads: the URL, judged by
+//    the application's content policy like any navigation of an embedded frontend, and the script that gives the view its
+//    proof (`viewLaunchScript`), to run at the start of the view's documents.
+//  - `DesktopContainer` is the `SurfaceContainer` an adapter derives from. It keeps the session's events, numbers
+//    the asynchronous creations of the surface (tickets), the geometry notifications (sequences) and the generation, and turns the window's
+//    life (a surface made, refused, lost, resized, the window closed) into the calls of `ContainerEvents`. The adapter
+//    implements `offer()` and `mountView()` and calls the `window*` functions from its toolkit's callbacks.
+//  - `attachDesktop()` attaches a session from any thread: the attachment runs on the interface thread of the loop, and the
+//    caller gets a future, so nothing waits for the loop and no second loop starts.
+//
+// `adapterConformance()` (AdapterConformance.hpp) is the fixture that every adapter passes.
+
+#pragma once
+
+#include "../../ContentPolicy.hpp"
+#include "../../ViewAssociation.hpp"
+#include "Host.hpp"
+#include "InterfaceWork.hpp"
+#include "Session.hpp"
+
+#include <cstdint>
+#include <exception>
+#include <expected>
+#include <future>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+
+namespace webfront::graphics {
+
+/// @brief What a desktop adapter loads in the view it mounts.
+struct ViewLoad {
+    std::string url{};
+    /// Run at the start of every document of the view; empty when the session has no proof to give. Never for a system browser.
+    std::string startScript{};
+};
+
+/// @brief The plan of a view: its URL if the content policy admits it, with the script of its proof.
+/// The adapter then applies the same policy to every later navigation (`BoundContentPolicy::allowsNavigation`), as the
+/// embedded frontends do. An empty or refused URL is the adapter's failure to report: `mountView()` throws it.
+[[nodiscard]] inline std::expected<ViewLoad, std::string> planViewLoad(const ViewRequest& request, const webfront::detail::BoundContentPolicy& policy) {
+    if (request.url.empty())
+        return std::unexpected("the view has no URL to load");
+    if (!policy.allowsNavigation(request.url))
+        return std::unexpected("the content policy does not admit the URL of the view");
+    return ViewLoad{request.url, viewLaunchScript(request.launch)};
+}
+
+/// @brief A container whose window is a toolkit's: the adapter derives from it and reports its window's life.
+/// Every function is called on the interface thread, from a callback of the toolkit. A report with no session watching
+/// (before `watch()`, after the session left) is ignored; the surface that goes with it is released at once, on the calling thread,
+/// which is the interface thread.
+class DesktopContainer : public SurfaceContainer {
+    /// What a subscription ends: shared, so that it stays destructible once the container is gone.
+    struct Link {
+        std::weak_ptr<ContainerEvents> events;
+    };
+
+    class Watch final : public Subscription {
+        std::shared_ptr<Link> link;
+
+    public:
+        explicit Watch(std::shared_ptr<Link> value) : link(std::move(value)) { }
+        Watch(const Watch&)            = delete;
+        Watch& operator=(const Watch&) = delete;
+        Watch(Watch&&)                 = delete;
+        Watch& operator=(Watch&&)      = delete;
+        ~Watch() override {
+            link->events.reset();
+        }
+    };
+
+    std::shared_ptr<Link> link = std::make_shared<Link>();
+    Generation            current{0};
+    std::uint64_t         sequence{0};
+
+    [[nodiscard]] std::shared_ptr<ContainerEvents> events() const {
+        return link->events.lock();
+    }
+
+public:
+    /// Keeps the events for the window functions below. A later watch replaces the earlier one.
+    [[nodiscard]] std::unique_ptr<Subscription> watch(std::weak_ptr<ContainerEvents> events) override {
+        link         = std::make_shared<Link>();
+        link->events = std::move(events);
+        current      = 0;
+        sequence     = 0;
+        return std::make_unique<Watch>(link);
+    }
+
+    /// The window starts creating its surface and will answer later: the ticket to give to `windowSurface()` or
+    /// `windowSurfaceFailed()`. Empty when nothing watches or the session refused it.
+    [[nodiscard]] std::optional<CreationTicket> windowSurfaceRequested() {
+        if (const auto target = events())
+            if (auto ticket = target->surfaceRequested())
+                return *ticket;
+        return std::nullopt;
+    }
+    /// The surface is made. `ticket` is the one `windowSurfaceRequested()` gave, 0 for a surface that was not created asynchronously.
+    /// Returns its generation; a stale or refused surface is released by the session, and nothing is returned.
+    std::optional<Generation> windowSurface(NativeSurface surface, CreationTicket ticket = 0) {
+        surface.ticket    = ticket;
+        const auto target = events();
+        if (!target) {
+            if (surface.release)
+                surface.release();
+            return std::nullopt;
+        }
+        auto generation = target->surfaceAvailable(std::move(surface));
+        if (!generation)
+            return std::nullopt;
+        current  = *generation;
+        sequence = 0;
+        return *generation;
+    }
+    /// The toolkit could not make the surface: the reason is published, unless a later creation superseded this one.
+    void windowSurfaceFailed(std::string why, CreationTicket ticket = 0) {
+        if (const auto target = events())
+            static_cast<void>(target->surfaceFailed(std::move(why), ticket));
+    }
+    /// The current surface is gone (the target was destroyed, the compositor reset it): engines stop submitting and the
+    /// release runs after the last borrow.
+    void windowSurfaceLost(std::string why) {
+        if (const auto target = events(); target && current != 0)
+            static_cast<void>(target->surfaceLost(std::exchange(current, 0), std::move(why)));
+    }
+    /// The size, scale, visibility or rate of the current surface changed. Each notification is numbered here, in the order of
+    /// the toolkit's callbacks.
+    void windowResized(const Geometry& geometry) {
+        if (const auto target = events(); target && current != 0)
+            static_cast<void>(target->geometryChanged(current, geometry, ++sequence));
+    }
+    void windowSuspended() {
+        if (const auto target = events())
+            static_cast<void>(target->suspend());
+    }
+    void windowResumed() {
+        if (const auto target = events())
+            static_cast<void>(target->resume());
+    }
+    /// The user (or the application) closed the window: the session detaches. The toolkit keeps the window until it has
+    /// destroyed it; the loop closes only after the engine returned its borrows (`Session::awaitIdle`).
+    void windowClosed() {
+        current = 0;
+        if (const auto target = events())
+            static_cast<void>(target->containerClosed());
+    }
+    /// The window is gone but may be recreated: the view and proof go, the session stays for `Session::remount`.
+    void windowLost() {
+        current = 0;
+        if (const auto target = events())
+            static_cast<void>(target->containerLost());
+    }
+    /// The generation of the current surface, 0 without one.
+    [[nodiscard]] Generation windowGeneration() const noexcept {
+        return current;
+    }
+};
+
+/// @brief The outcome of `attachDesktop()`.
+using DesktopAttachment = std::expected<Session, AttachFailure>;
+
+/// @brief Attaches a session to `container` on the interface thread of `loop`. Callable from any thread; returns at once.
+/// The future is ready after the loop ran the attachment, which never starts a loop of its own. A loop that cannot run it
+/// (none attached, closed, replaced) gives `AttachError::noInterfaceLoop`. The session may be kept on any thread: letting go of it
+/// elsewhere posts the detachment to the interface thread.
+[[nodiscard]] inline std::future<DesktopAttachment>
+attachDesktop(const frontend::UIExecutor& loop, std::shared_ptr<SurfaceContainer> container, AttachOptions options) {
+    auto promise = std::make_shared<std::promise<DesktopAttachment>>();
+    auto result  = promise->get_future();
+    if (!loop.available()) {
+        promise->set_value(std::unexpected(AttachFailure{AttachError::noInterfaceLoop, "no interface loop runs", {}}));
+        return result;
+    }
+    const auto session = loop.session();
+    // The work owns the container and the options until it runs; an abandoned one answers with the same failure.
+    auto owned = std::make_shared<std::pair<std::shared_ptr<SurfaceContainer>, AttachOptions>>(std::move(container), std::move(options));
+    detail::postToInterface(
+        loop,
+        session,
+        [loop, promise, owned] {
+            promise->set_value(Session::attach(loop, std::move(owned->first), std::move(owned->second)));
+        },
+        3,
+        [promise] {
+            try {
+                promise->set_value(std::unexpected(AttachFailure{AttachError::noInterfaceLoop, "the interface loop ended before the attachment ran", {}}));
+            } catch (const std::future_error&) {
+                // Answered already.
+            }
+        });
+    return result;
+}
+
+}  // namespace webfront::graphics
