@@ -1063,6 +1063,7 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
                                                   "background:#e01010'></button></body></html>";
     OverlayProof      proof;
     std::string       why;
+    bool              probeReplaced = false;
     {
         setScene(0.125, 0.25, 0.75);
         webfront::detail::BoundContentPolicy rules{"http://127.0.0.1:9002/", settings.contentPolicy};
@@ -1127,8 +1128,14 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
                                   && detail::sameColour((*first)[3], (*second)[3]);
         }
         // viewAt() takes the coordinates of AppKit, from the lower left: the probe's are from the top.
+        probeReplaced       = webView != probe.native();
         proof.pageOwnsInput = viewAt(sceneX, area.size.height - sceneY) == "web" && viewAt(controlX, area.size.height - controlY) == "web";
     }
+    // The nested event loop may have closed the window, or put another view over the probe: the measures are then not the probe's.
+    if (closedFlag)
+        return declined("the window was closed while the overlay was being qualified");
+    if (probeReplaced)
+        return declined("another view was mounted while the overlay was being qualified: qualify it again");
     // The coordinates of the samples are those of the size the proof started with: a window resized meanwhile says nothing.
     {
         const auto now = detail::boundsOf(content);

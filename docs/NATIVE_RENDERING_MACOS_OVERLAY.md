@@ -17,7 +17,7 @@ Measured on an Apple M2, macOS 27.2.1, Retina, one screen, with `qualifyOverlay(
 
 So the overlay is **not offered**: `Window::offer()` is empty and carries the sentence of the proof ("the scene does not show
 through the page: ... the web view is opaque with the public API"), `negotiate()` fails with it, `attachDesktop()` refuses, and an
-application that declared the panel as its fallback gets the panel. WebFront never depends on `drawsBackground` by KVC and never
+application chooses the panel itself: an overlay window that was refused offers nothing, so the fallback is a **panel window** (`Layout::panel`) that the application creates and attaches instead, as `overlay-refused` does; a fallback in the request only helps against the offer of a window that can provide it. WebFront never depends on `drawsBackground` by KVC and never
 infers transparency from `underPageBackgroundColor` alone.
 
 ## How the proof is made (public API only)
