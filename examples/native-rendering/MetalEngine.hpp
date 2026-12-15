@@ -100,8 +100,9 @@ public:
             }
             ++shared->inFlightFrames;
         }
-        if (!present(frame, static_cast<id>(target), done))
-            Shared::finish(shared, false, std::move(done));
+        bool cancelled = false;
+        if (!present(frame, static_cast<id>(target), done, cancelled))
+            Shared::finish(shared, false, std::move(done), cancelled);  // a cancelled frame is neither shown nor a failure
     }
     void interrupt() noexcept override {
         {
@@ -152,11 +153,9 @@ private:
         std::atomic<std::uint64_t> completed{0};
         std::atomic<std::uint64_t> failed{0};
 
-        static void finish(const std::shared_ptr<Shared>& state, bool ok, const std::function<void()>& done) {
-            if (!ok)
-                ++state->failed;
-            else
-                ++state->completed;
+        static void finish(const std::shared_ptr<Shared>& state, bool ok, const std::function<void()>& done, bool cancelled = false) {
+            if (!cancelled)
+                ++(ok ? state->completed : state->failed);
             {
                 const std::scoped_lock lock{state->mutex};
                 --state->inFlightFrames;
@@ -207,7 +206,7 @@ private:
     }
 
     /// Records and commits the frame; false when it could not reach the GPU (the caller then finishes it as failed).
-    bool present(const Frame& frame, id layer, const std::function<void()>& done) {
+    bool present(const Frame& frame, id layer, const std::function<void()>& done, bool& cancelled) {
         using namespace metal;
         const auto pool = send(classNamed("NSAutoreleasePool"), "new");
         struct Drain {
@@ -241,8 +240,10 @@ private:
             return false;
         }
         std::vector<std::uint32_t> pixels;
-        if (!render(frame, width, height, pixels))
-            return false;  // interrupted: the lease goes back through the failure path
+        if (!render(frame, width, height, pixels)) {
+            cancelled = true;  // interrupted: the lease goes back, nothing failed
+            return false;
+        }
         const auto drawable = send(layer, "nextDrawable");
         if (!drawable) {
             shared->fail("the layer gave no drawable");
@@ -253,8 +254,14 @@ private:
         const auto textureW = static_cast<int>(send<unsigned long>(texture, "width"));
         const auto textureH = static_cast<int>(send<unsigned long>(texture, "height"));
         if (textureW != width || textureH != height) {
-            if (textureW < 1 || textureH < 1 || !render(frame, textureW, textureH, pixels))
+            if (textureW < 1 || textureH < 1) {
+                shared->fail("the drawable has no pixel");
                 return false;
+            }
+            if (!render(frame, textureW, textureH, pixels)) {
+                cancelled = true;
+                return false;
+            }
             width  = textureW;
             height = textureH;
         }
@@ -265,7 +272,12 @@ private:
             shared->fail("the device gave no buffer for the frame");
             return false;
         }
-        const auto         commands  = send(queue, "commandBuffer");
+        const auto commands = send(queue, "commandBuffer");
+        if (!commands) {
+            send<void>(source, "release");
+            shared->fail("the queue gave no command buffer");
+            return false;
+        }
         id                 waitFor   = nullptr;
         unsigned long long waitValue = 0;
         {

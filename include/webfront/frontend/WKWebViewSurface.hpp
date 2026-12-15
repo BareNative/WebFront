@@ -767,7 +767,7 @@ public:
     }
     /// Runs `script` in the page and returns its value as text, pumping the loop meanwhile; empty on failure or timeout.
     [[nodiscard]] std::optional<std::string> evaluate(const std::string& script, std::chrono::milliseconds within = std::chrono::seconds(10)) {
-        return window->evaluateIn(view, script, within);
+        return *alive ? window->evaluateIn(view, script, within) : std::nullopt;
     }
     /// Whether the page is still loading its main document.
     [[nodiscard]] bool loading() const {

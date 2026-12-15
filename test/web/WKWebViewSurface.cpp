@@ -525,13 +525,17 @@ int command() {
                      "[name=telemetry]').textContent.startsWith('waiting'))",
                      "true"))
             return "the page of the example never received the telemetry of the engine";
-        static_cast<void>(window.evaluate("void webFront.cppFunction('scene.camera')(0.9, 0.5, 7)", 2s));
+        static_cast<void>(window.evaluate("window.cameraDone = 'pending'; webFront.cppFunction('scene.camera')(0.9, 0.5, 7).then(() => { window.cameraDone = "
+                                          "'ok'; }, (e) => { window.cameraDone = String(e); })",
+                                          2s));
         const auto changed = pumpUntil(window, [&] {
             const auto camera = controls.snapshot().first.camera;
             return camera.azimuth == 0.9 && camera.elevation == 0.5 && camera.distance == 7;
         });
         if (!changed)
             return "the command of the page did not reach the controls of the engine";
+        if (!waitFor("window.cameraDone", "ok"))
+            return "the Promise of the camera command did not settle as fulfilled";
         // A value out of range is refused at once, in the page: its Promise rejects and the scene is left as it was.
         static_cast<void>(window.evaluate("globalThis.refusal = 'pending'; webFront.cppFunction('scene.camera')(0.9, 0.5, 1e9).then(() => { globalThis.refusal "
                                           "= 'accepted'; }, () => { globalThis.refusal = 'rejected'; })",
