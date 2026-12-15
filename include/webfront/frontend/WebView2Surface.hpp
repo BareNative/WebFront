@@ -1433,10 +1433,16 @@ inline std::optional<std::uint32_t> Window::colourAt(int x, int y, bool withWebV
     const detail::DpiScope dpiScope;
     if (views.empty())
         return readDesktop(x, y);
-    views.back()->setVisible(withWebView);
+    auto* const covered = views.back();
+    const auto  alive   = [&] {
+        return std::ranges::find(views, covered) != views.end();  // a pump may close the window or detach the session that owns the view
+    };
+    covered->setVisible(withWebView);
     pumpFor(std::chrono::milliseconds(300));  // Windows composes the change on its own schedule
+    if (!alive())
+        return std::nullopt;
     const auto colour = readDesktop(x, y);
-    views.back()->setVisible(true);
+    covered->setVisible(true);
     pumpFor(std::chrono::milliseconds(100));
     return colour;
 }
