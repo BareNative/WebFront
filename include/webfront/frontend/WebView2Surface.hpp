@@ -1162,10 +1162,8 @@ private:
                 fail(self, "this WebView2 runtime cannot host a view by composition (no ICoreWebView2Environment3)");
                 return;
             }
-            const auto made = self->environment3->CreateCoreWebView2CompositionController(
-                self->parent,
-                Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>([weak](HRESULT                             outcome,
-                                                                                                      ICoreWebView2CompositionController* composed) -> HRESULT {
+            const auto handler = Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>(
+                [weak](HRESULT outcome, ICoreWebView2CompositionController* composed) -> HRESULT {
                     const auto                      target = weak.lock();
                     ComPtr<ICoreWebView2Controller> base;
                     if (composed)
@@ -1177,7 +1175,19 @@ private:
                         base->Close();
                     }
                     return S_OK;
-                }).Get());
+                });
+            HRESULT made = E_NOINTERFACE;
+            // A private session where the runtime has it, as for the panel: what a page keeps stays out of the profile folder.
+            ComPtr<ICoreWebView2Environment10> modern;
+            if (SUCCEEDED(created->QueryInterface(IID_PPV_ARGS(&modern)))) {
+                ComPtr<ICoreWebView2ControllerOptions> options;
+                if (SUCCEEDED(modern->CreateCoreWebView2ControllerOptions(&options))) {
+                    options->put_IsInPrivateModeEnabled(TRUE);
+                    made = modern->CreateCoreWebView2CompositionControllerWithOptions(self->parent, options.Get(), handler.Get());
+                }
+            }
+            if (FAILED(made))
+                made = self->environment3->CreateCoreWebView2CompositionController(self->parent, handler.Get());
             if (FAILED(made))
                 fail(self, "the WebView2 composition controller could not be created (HRESULT " + std::to_string(static_cast<unsigned>(made)) + ")");
             return;
