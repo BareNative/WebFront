@@ -440,7 +440,7 @@ function(webfront_add_browser_tests target frontend assets_directory lifecycle_t
         if(WEBFRONT_FRONTEND_${frontend}_XVFB_LINUX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
             set(lifecycle_command "${XVFB_RUN_EXECUTABLE}" -a ${lifecycle_command})
         endif()
-        set(lifecycle_modes no-bridge early-close rejected-ready navigation-failure path-encoding content-policy navigation-allow-list view-association stage-report ipv6-bind)
+        set(lifecycle_modes no-bridge early-close rejected-ready navigation-failure path-encoding content-policy navigation-allow-list view-association hosted-view stage-report ipv6-bind)
         list(APPEND lifecycle_modes ui-executor native-window second-open host-close second-window)
         list(APPEND lifecycle_modes window-services window-persistence)
         # A closed secondary window disconnects at once, window after window: WKWebView's page outlived its window (#702),

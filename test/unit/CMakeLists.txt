@@ -83,6 +83,8 @@ list(APPEND TESTS_LIST ImageStreamReportTests.cpp ImageStreamPacingTests.cpp Def
 list(APPEND TESTS_LIST ReadBindingTests.cpp ViewAssociationTests.cpp WatchTests.cpp WatchTreeTests.cpp WatchContainersTests.cpp WatchPassTests.cpp WatchWriteTests.cpp IntrospectionTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp WebFrontTests.cpp WebLinkTests.cpp CEFPathsTests.cpp CEFMacrosTests.cpp)
 list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp McpTransportTests.cpp McpApplicationTests.cpp McpCallTests.cpp McpValuesTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp SharedImagesTests.cpp StartupTraceTests.cpp)
 list(APPEND TESTS_LIST Main.cpp ScenarioIsolation.cpp FrontendUrlTests.cpp ApplicationUrlTests.cpp FrontendContractTests.cpp UIExecutorTests.cpp NativeWindowTests.cpp WindowRegistryTests.cpp WindowControlTests.cpp CommandsTests.cpp EmbeddedCoreAssetsTests.cpp)
+# The optional native rendering surface (ADR-031).
+list(APPEND TESTS_LIST GraphicsCapabilitiesTests.cpp GraphicsSessionTests.cpp GraphicsSurfaceTests.cpp GraphicsGeometryTests.cpp GraphicsViewTests.cpp GraphicsMobileTests.cpp GraphicsDesktopTests.cpp)
 if(WEBFRONT_USE_MDDLOG)
   list(APPEND TESTS_LIST MddlogLoggerTests.cpp MddlogTransportTests.cpp)
 endif()
@@ -469,6 +471,19 @@ add_test(NAME AddSubdirectoryConsumer
             -DENABLE_CACHE=OFF "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
             -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
 set_tests_properties(AddSubdirectoryConsumer PROPERTIES TIMEOUT 600 LABELS portability RESOURCE_LOCK consumer_build)
+# The graphics contract (ADR-031) used out of the tree with a host of the application's own, without any graphics SDK,
+# beside a unit with Bridge.hpp alone and an application without graphics (#912).
+add_test(NAME GraphicsConsumer
+    COMMAND ${CMAKE_CTEST_COMMAND}
+        --build-and-test ${PROJECT_SOURCE_DIR}/test/cmake/graphics-consumer ${CMAKE_CURRENT_BINARY_DIR}/graphics-consumer-build
+        --build-generator ${CMAKE_GENERATOR}
+        --build-config $<CONFIG>
+        --build-options -DWEBFRONT_SOURCE_DIR=${PROJECT_SOURCE_DIR} -DCPM_MODULE=${CPM_DOWNLOAD_LOCATION} ${_consumer_dependency_args}
+            -DWEBFRONT_AUTODETECT_NATIVE=OFF
+            -DENABLE_CACHE=OFF "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
+            -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+        --test-command graphics_consumer)
+set_tests_properties(GraphicsConsumer PROPERTIES TIMEOUT 600 LABELS portability RESOURCE_LOCK consumer_build)
 # find_package(WebFront) from an installed copy of this build: a consumer builds Hello World with no network (#762).
 add_test(NAME InstalledPackageConsumer
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DBUILD=${CMAKE_BINARY_DIR} -DCONFIG=$<CONFIG>

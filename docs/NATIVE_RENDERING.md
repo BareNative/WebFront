@@ -1,0 +1,242 @@
+# Native rendering surfaces
+
+`include/webfront/components/graphics/` is an optional component: the contract by which an application presents its
+own scene, with its own GPU device and at its own rate, into a surface of a host, beside or under a web interface
+([ADR-031](adr/ADR-031-surface-de-rendu-natif.md)). Nothing else of WebFront includes it, and it needs no graphics
+SDK, JNI, UIKit nor CEF.
+
+**What this delivers is the contract, not a port.** No frontend of WebFront offers a surface yet (#901), there is no
+input routing (#902), no interface texture (#903), no Android or iOS adapter (#904), and no display rate has been
+measured. See [what is verified](#what-is-verified).
+
+## Who does what
+
+| Object | Owner | Released by |
+| --- | --- | --- |
+| GPU device, queues, swapchain, presentation policy | the engine (the application) | the engine |
+| Interface loop and container (widget, Activity layout, UIKit scene) | the host | the host, never WebFront |
+| Session, mounted view, subscription, view proof | the application, through `Session` | `detach()` or its destructor |
+| Surface of one **generation** | made by the host, lent by the session | the host's `release`, once, after the last borrow, on the interface thread |
+| Borrow (`Lease`) | the engine | `release()` or its destructor, on any thread |
+
+A session is not a connection nor a generation: a view may lose its connection and get it back while the surface stays,
+and a surface may disappear and return while the view stays.
+
+A host implements `SurfaceContainer` (`Host.hpp`): `offer()` says what it can do, `mountView()` mounts a web view that
+loads the URL it is given, `watch()` reports the container's notifications. Every one is called on the interface thread.
+Its loop is one a `frontend::UIExecutorHost` serves: `attach(wake)` on the interface thread, `drain()` when woken.
+
+## Threads
+
+| Thread | What runs there |
+| --- | --- |
+| Interface | `attach`, `remount`, `detach`, `awaitIdle`, the container's events, the session's listener, native releases |
+| Engine | `borrow`, submission, returning the lease, `wait`; WebFront creates none |
+| Server | the `cppFunction` callbacks of the views |
+
+A host operation called elsewhere is refused (`wrongThread`). `requestDetach()` and `defer()` are accepted from any
+thread and run on the interface thread. `attach` returns before the next turn of the loop and starts none. A thread that
+holds a lease must never wait for the interface thread (`invokeOnUIThread`): it would wait for itself.
+
+## Sequence 1: a desktop window
+
+```cpp
+#include <webfront/components/graphics/Session.hpp>
+
+using namespace webfront::graphics;
+
+AttachOptions options;
+options.capabilities.preferred = {Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit};
+options.url                    = pageUrl;
+options.proofs                 = app.viewProofs();          // only for a view that must reach guarded functions
+options.listener               = [](const SurfaceSnapshot& state) { log(state.diagnostic); };
+
+auto session = Session::attach(loop.executor(), myContainer, std::move(options));  // interface thread
+if (!session)
+    return report(session.error().message);                 // why, including each refused configuration
+```
+
+1. The host's adapter announces the surface: `events->surfaceAvailable({.kind, .handle, .release, .geometry})`. It first
+   takes its own reference on the native object and gives it back in `release`.
+2. The engine, on its thread, borrows, draws and returns the lease once the GPU no longer uses the surface:
+
+```cpp
+auto surface = session->surface();                          // copyable, any thread
+for (std::uint64_t seen = 0; running;) {
+    if (auto lease = surface.borrow(); lease && lease->current()) {
+        void* target = lease->native();                     // read before the lease moves
+        engine.present(target, std::move(*lease));          // paced by the swapchain; released when the fence signals
+        continue;
+    }
+    // Nothing to draw into (no surface, suspended, hidden): sleep until the state changes instead of looping.
+    const auto state = surface.wait(seen, std::chrono::milliseconds(100));
+    seen             = state.revision;
+    if (state.state == SurfaceState::detached)
+        break;
+}
+```
+
+3. A resize is `geometryChanged(generation, geometry, sequence)`; a lost swapchain target is `surfaceLost(generation, why)`
+   then a new `surfaceAvailable`. Lost or replaced generations refuse new borrows at once; `current()` turns false.
+4. The user closes the window: `containerClosed()`. The view and the subscription are destroyed, every surface is
+   released when its last lease returns, the handle answers `attached() == false`.
+
+A host that creates its surface asynchronously asks `surfaceRequested()` first and passes the ticket to the result: a
+creation that completes after a later one is refused (`superseded`) and released.
+
+## Desktop adapters
+
+`Desktop.hpp` is the path the desktop adapters (GTK 4, Win32, Cocoa) share, so that each one writes only its toolkit
+(#923). It adds no dependency, starts no loop and keeps no window: `show()` keeps its contract and a host with its own loop
+keeps it too.
+
+| Piece | What it does |
+| --- | --- |
+| `DesktopContainer` | The `SurfaceContainer` an adapter derives from. It keeps the session's events and numbers the creations of the surface (tickets), the geometry notifications (sequences) and the generation. The adapter implements `offer()` and `mountView()` and reports its window's life: `windowSurfaceRequested()`, `windowSurface()`, `windowSurfaceFailed()`, `windowSurfaceLost()`, `windowResized()`, `windowSuspended()`/`windowResumed()`, `windowClosed()`, `windowLost()`. A report with no session watching is ignored, and the surface that goes with it is released at once. |
+| `planViewLoad()` | Judges the URL of `ViewRequest` with the application's `BoundContentPolicy`, as an embedded frontend judges a navigation, and gives the script of the view's proof (`viewLaunchScript(request.launch)`) to run at the start of its documents. The adapter applies `allowsNavigation()` to every later navigation. |
+| `attachDesktop()` | Attaches a session on the interface thread of a loop, from any thread, and returns a `std::future`. It never runs the attachment itself nor a loop: the future is ready after the loop turned. A loop that cannot run it answers `AttachError::noInterfaceLoop`. |
+| `adapterConformance()` | The fixture every adapter passes (`AdapterConformance.hpp`): deferred creation, refusal and recovery, an offer of nothing, loss of the target, resize, closing during a borrow and the end of the loop after the release, and two windows that do not disturb each other. It needs no test framework: it returns what it found wrong. |
+
+An adapter provides an `AdapterDriver` over its toolkit and runs the fixture. The test host does so without a GPU
+(`test/unit/GraphicsDesktopTests.cpp`); the real adapters run the same scenarios in a real window.
+
+Configuring: `webfront_link_graphics(<target>)` (`cmake/WebFrontGraphics.cmake`) marks a program as hosting surfaces and links
+the adapter of its platform when one was built; `-DWEBFRONT_ENABLE_NATIVE_RENDERING=ON` asks for the adapters and the
+native rendering example, and is off by default: the ordinary configuration needs no graphics SDK, and `GraphicsConsumer`
+checks that the headers need none either.
+
+## Sequence 2: a mobile view that is recreated
+
+The application holds the `Session` outside the Activity (or the scene's view controller).
+
+1. `onCreate`: `Session::attach` with the adapter's container. `surfaceCreated`: take `ANativeWindow_acquire`, then
+   `surfaceAvailable`. A UIKit scene announces its `CAMetalLayer` the same way.
+2. `onPause` / `sceneDidEnterBackground`: `suspend()`; new borrows are refused. Suspending waits for nothing. An
+   Activity still gets `surfaceDestroyed` when its surface goes; a scene may stay in the background without ever losing
+   its layer, and UIKit requires the GPU to be unused by the time the callback returns. So `sceneDidEnterBackground`
+   suspends, then **waits until idle** (the loop of step 3), then runs the engine's quiescence before returning.
+   `awaitIdle` counts surface borrows only: quiescence is the application's own operation, which returns once the engine
+   acknowledged the suspension, will submit nothing before the resume, and its queues are empty.
+3. `surfaceDestroyed`: suspend, then `surfaceLost`, then **wait until idle before returning**. `events` is what the
+   callback's container received, `current` what the adapter's current container received; they differ for a late callback
+   of a container that a remount left. Such a container's notifications are ignored, its surface already revoked, but the
+   engine may still hold a borrow of it: without suspending the current one, `awaitIdle` would answer `presenting` at
+   once. It is already suspended after `onPause`; if the application was not paused, call `current->resume()` afterwards.
+
+```cpp
+static_cast<void>(current->suspend());                      // the adapter's current container: nothing is lent meanwhile
+static_cast<void>(events->surfaceLost(generation, "surfaceDestroyed"));  // ignored if that container was left
+for (;;) {
+    const auto status = session.awaitIdle(std::chrono::milliseconds(100));
+    if (status == IdleStatus::idle)
+        break;                                               // the only answer that allows returning
+    if (status != IdleStatus::timedOut)
+        std::abort();                                        // nothing was waited for: returning would be unsafe
+    log("the engine still holds a borrow of the surface");
+}
+```
+
+4. The Activity is recreated. Either the adapter keeps the view outside the Activity and keeps its container, and only
+   announces the new surface: view and proof are unchanged. Or the view dies with the Activity: `containerLost()`, then
+   `session.remount(newContainer)`, which mounts a new view with a new proof, on the same configuration.
+5. `onResume`: `resume()`. A new mount starts active: a suspension belongs to the container it was asked for.
+6. The system removes the scene: `containerClosed()`. Late notifications of a former container change nothing.
+
+Two scenes are two sessions with no shared state.
+
+## Release deadlines
+
+- Revocation is asynchronous: losing, replacing or detaching never waits for the engine.
+- `awaitIdle(timeout)` is the only wait, for a host whose system demands it. `idle`: nothing is borrowed and revoked
+  surfaces are released. `timedOut`: nothing was released under a borrow, and returning from a callback that removes the
+  surface is not safe: wait again. `presenting`: the surface is still available; suspend or lose it first.
+- A release runs exactly once, on the interface thread. Close the loop only after `detach()` and `idle`: releases left
+  when a loop ends run at the next interface operation of the session, and are otherwise not run at all, rather than
+  called from another thread. If every wake of the loop fails and both the session and the container's events are gone,
+  a queued release is not run either.
+
+## Capabilities and fallbacks
+
+A configuration is a composition (`adjacentViewport`, `overlay`, `uiTexture`), a presentation (`nativeTarget`,
+`imageImport`, `cpuImageCopy`) and an input routing (`toolkit`, `page`, `regions`). The container offers, the
+application asks for one and lists the fallbacks it accepts, in order. Only those can be selected: WebFront never moves
+to a CPU copy, a video or an external browser by itself. The selection is `session.selection()`; a refusal names each
+configuration and what it lacks. A remount requires the same configuration (`capabilitiesChanged` otherwise).
+
+A host without graphics support answers `Offer::none(why)`: the application keeps its other way to show images
+([image streams](IMAGE_STREAMS.md), [video](VIDEO.md)) if it chooses to.
+
+## Diagnostics
+
+| Value | Meaning | What to do |
+| --- | --- | --- |
+| `AttachError::noInterfaceLoop`, `wrongThread`, `invalidContainer` | misuse of `attach` or `remount` | fix the caller |
+| `AttachError::capabilities`, `capabilitiesChanged` | the offer does not cover the request | read `message`, add a fallback or drop graphics |
+| `AttachError::hostFailure` | the container threw, mounted nothing or closed meanwhile | read `message` |
+| `AttachError::reentrant`, `detached` | remount from inside a remount, or after the detach | call later, or attach again |
+| `SessionError` from a container event | wrong thread, detached session, surface without handle, stale or invalid input | the adapter logs it; a refused surface is released |
+| `BorrowError::noSurface`, `suspended`, `notPresentable`, `detached` | nothing to draw into | wait on `Surface::wait` |
+| `SurfaceSnapshot::diagnostic` | why there is no surface, or why its recreation failed | show or log it |
+| `ViewAccessError::notAView`, `foreignView`, `replacedView`, `detached` | the caller has no right on this session | refuse the request |
+
+## Views and access
+
+A native view reaches guarded functions only by proving which view it is. `app.viewProofs()` issues one proof per mounted
+view; the adapter runs `viewLaunchScript(request.launch)` at the start of the view's documents, as an embedded frontend
+does. Never give it to a system browser. A page identifier or a loopback address grants nothing.
+
+```cpp
+app.cppFunction("scene.orbit", [&](App::UI ui, double angle) {
+    if (auto allowed = session.defer(ui.viewGrant(), [&, angle] { scene.orbit(angle); }); !allowed)
+        throw std::runtime_error(std::string(toString(allowed.error())));
+});
+```
+
+`accessFor(ui)` answers whether the caller is the current view of this session. `defer` runs work on the interface
+thread on the caller's behalf, and drops it if the view was replaced, its proof revoked, its connection closed or the
+session detached first. Revoking a proof also ends the connection's standing as an embedded, local client. A view a host
+mounted has no `NativeWindow`. A `cppFunction` that does not check is as open as any other.
+
+## Testing without a toolkit
+
+`TestHost.hpp` gives `testing::TestLoop` (turned by the test) and `testing::TestContainer` (injectable failures and
+resource counters). A project outside the tree can also write its own host, as
+`test/cmake/graphics-consumer/host.cpp` does.
+
+```cpp
+webfront::graphics::testing::TestLoop loop;
+auto container = webfront::graphics::testing::TestContainer::make();
+auto session   = webfront::graphics::Session::attach(loop.executor(), container, {});
+container->close();
+loop.runUntilIdle();
+assert(container->resources().views == 0);
+```
+
+## What is verified
+
+| | Status |
+| --- | --- |
+| Contract on the test host: window, loss during a frame, rotation, remount, failures, concurrency | simulated, unit tests on Linux, macOS and Windows |
+| Android Activity and two UIKit scenes | simulated on the test host; **no device, emulator, JNI or UIKit** |
+| Proof of a hosted view through WebFront.js, reconnection included | real engine: the `hosted-view` lifecycle case of the embedded frontends |
+| Use from another CMake project, with its own host | `GraphicsConsumer` |
+| The desktop path (`Desktop.hpp`) and its conformance fixture, on the test host | unit tests, and out of the tree by `GraphicsConsumer` |
+| A native surface on a real toolkit, a GPU, or any display rate | **not verified**: no adapter exists yet |
+
+## Public surface
+
+| Header | Public names |
+| --- | --- |
+| `Capabilities.hpp` | `Composition`, `Presentation`, `InputRouting`, `Configuration`, `incompatibility`, `Offer`, `Request`, `Rejection`, `CapabilityError`, `Selection`, `Refusal`, `negotiate`, `toString` |
+| `Host.hpp` | `ViewId`, `Generation`, `CreationTicket`, `SurfaceKind`, `NativeSurface`, `SessionError`, `SessionResult`, `ViewRequest`, `MountedView`, `Subscription`, `ContainerEvents`, `SurfaceContainer` |
+| `Geometry.hpp` | `LogicalRect`, `PixelRect`, `Insets`, `Rotation`, `Geometry` |
+| `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
+| `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
+| `AdapterConformance.hpp` | `AdapterKind`, `AdapterResources`, `AdapterDriver`, `AdapterFactory`, `adapterConformance` |
+| `Session.hpp` | `AttachError`, `ViewAccessError`, `AttachFailure`, `AttachOptions`, `Session` |
+| `TestHost.hpp` | `testing::TestLoop`, `testing::TestContainer`, `testing::Resources` |
+| `webfront/ViewAssociation.hpp` | `ViewLaunch`, `viewLaunchScript`, `ViewProofs`, `ViewMatch`, `ViewGrant` |
+
+With `BasicWF::viewProofs()`, `UI::viewId()` and `UI::viewGrant()`. Names in a `detail` namespace are not part of it.
+WebFront is before 1.0 of this component: the adapters of #901 to #904 may still require changes, which the
+[changelog](CHANGELOG.md) will record.
