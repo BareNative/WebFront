@@ -221,6 +221,7 @@ inline void makeSurface(AdapterDriver& driver, Session& session, Findings& findi
         if (session) {
             detail::makeSurface(*driver, *session, findings);
             auto lease = session->surface().borrow();
+            findings.expect(lease.has_value(), "a presentable surface could not be borrowed, so the loss of the target was not exercised");
             if (lease) {
                 const auto generation = lease->generation();
                 driver->loseTarget();
@@ -269,8 +270,15 @@ inline void makeSurface(AdapterDriver& driver, Session& session, Findings& findi
             findings.expect(driver->resources().views == 0, "the view outlived the window");
             findings.expect(lease && !lease->current(), "a borrow of a closed window stayed current");
             findings.expect(driver->resources().surfaces == 1, "the surface was released under a borrow");
-            if (lease)
-                lease->release();
+            findings.expect(lease.has_value(), "a presentable surface could not be borrowed");
+            if (lease) {
+                // The engine returns its lease from its own thread: the release still runs on the interface thread, once.
+                std::thread engine([&lease] {
+                    lease->release();
+                });
+                engine.join();
+                findings.expect(driver->resources().releasedAbroad == 0, "the surface was released on the thread that returned the lease");
+            }
             driver->pump();
             findings.expect(driver->resources().surfaces == 0 && driver->resources().released == 1, "the surface was not released once after the borrow");
             driver->endLoop();
