@@ -19,6 +19,8 @@
 #include "../../frontend/UIExecutor.hpp"
 #include "Capabilities.hpp"
 #include "Host.hpp"
+#include "InterfaceWork.hpp"
+#include "Surface.hpp"
 
 #include <atomic>
 #include <exception>
@@ -54,77 +56,45 @@ struct AttachFailure {
 struct AttachOptions {
     Request     capabilities{};
     std::string url{};
+    /// Called on the interface thread, after the state changed, with its latest value. Changes made before it runs are
+    /// delivered together. It may detach or remount the session.
+    std::function<void(const SurfaceSnapshot&)> listener{};
 };
 
 namespace detail {
-
-/// Runs `work` on the interface thread of the loop `session`; it is dropped, on whatever thread notices, when no loop can
-/// run it. A later loop of the same executor, possibly on another thread, never runs work meant for this one. A posting
-/// that fails because the loop could not be woken, at once or later with the wake of another thread, is tried again while
-/// `attempts` remain.
-inline void
-postToInterface(const frontend::UIExecutor& executor, const std::optional<frontend::UISession>& session, std::function<void()> work, unsigned attempts = 1);
-
-/// One posted piece of work, which frees itself when its operation completes, whatever the outcome.
-struct InterfaceJob {
-    struct Receiver {
-        using receiver_concept = frontend::ex::receiver_tag;
-        InterfaceJob* job;
-
-        void set_value() noexcept {
-            const std::unique_ptr<InterfaceJob> owned{job};
-            try {
-                if (owned->executor.session() == owned->session)
-                    owned->work();
-            } catch (...) {
-                // Posted work has no caller to tell.
-            }
-        }
-        void set_error(std::exception_ptr) noexcept {
-            const std::unique_ptr<InterfaceJob> owned{job};
-            try {
-                if (owned->attempts > 1)
-                    postToInterface(owned->executor, owned->session, std::move(owned->work), owned->attempts - 1);
-            } catch (...) {
-                // Allocation failed: the work is dropped, as when no loop can run it.
-            }
-        }
-        void set_stopped() noexcept {
-            const std::unique_ptr<InterfaceJob> owned{job};
-        }
-    };
-    frontend::UIExecutor                                                                                       executor;
-    std::optional<frontend::UISession>                                                                         session;
-    std::function<void()>                                                                                      work;
-    unsigned                                                                                                   attempts;
-    frontend::ex::connect_result_t<decltype(std::declval<const frontend::UIExecutor&>().schedule()), Receiver> operation;
-
-    InterfaceJob(const frontend::UIExecutor& loop, const std::optional<frontend::UISession>& expected, std::function<void()> function, unsigned tries)
-        : executor(loop), session(expected), work(std::move(function)), attempts(tries), operation(frontend::ex::connect(loop.schedule(), Receiver{this})) { }
-};
-
-inline void
-postToInterface(const frontend::UIExecutor& executor, const std::optional<frontend::UISession>& session, std::function<void()> work, unsigned attempts) {
-    auto* job = new InterfaceJob(executor, session, std::move(work), attempts);
-    frontend::ex::start(job->operation);
-}
 
 class SessionState;
 
 /// The events of one mount: a container that keeps them after the session moved on reaches nothing.
 class MountEvents final : public ContainerEvents {
-    std::weak_ptr<SessionState> state;
-    std::uint64_t               mount;
+    std::weak_ptr<SessionState>        state;
+    const std::shared_ptr<SurfaceCore> surface;  // takes a refused surface even once the session is gone
+    std::uint64_t                      mount;
 
 public:
-    MountEvents(std::weak_ptr<SessionState> session, std::uint64_t mountNumber) : state(std::move(session)), mount(mountNumber) { }
-    SessionResult containerLost() override;
-    SessionResult containerClosed() override;
+    MountEvents(std::weak_ptr<SessionState> session, std::shared_ptr<SurfaceCore> core, std::uint64_t mountNumber)
+        : state(std::move(session)), surface(std::move(core)), mount(mountNumber) { }
+    SessionResult                               containerLost() override;
+    SessionResult                               containerClosed() override;
+    std::expected<CreationTicket, SessionError> surfaceRequested() override;
+    std::expected<Generation, SessionError>     surfaceAvailable(NativeSurface offered) override;
+    SessionResult                               surfaceLost(Generation generation, std::string why) override;
+    SessionResult                               surfaceFailed(std::string why, CreationTicket ticket) override;
+    SessionResult                               suspend() override;
+    SessionResult                               resume() override;
+
+private:
+    /// The session this mount still speaks for, or why not. A mount the session left is nobody's: `stale` is then set.
+    [[nodiscard]] std::expected<std::shared_ptr<SessionState>, SessionError> current(bool& stale) const;
 };
 
 class SessionState final : public std::enable_shared_from_this<SessionState> {
 public:
-    SessionState(frontend::UIExecutor loop, AttachOptions asked) : executor(std::move(loop)), options(std::move(asked)), loopSession(executor.session()) { }
+    SessionState(frontend::UIExecutor loop, AttachOptions asked)
+        : executor(std::move(loop)),
+          options(std::move(asked)),
+          loopSession(executor.session()),
+          surface(std::make_shared<SurfaceCore>(executor, options.listener)) { }
     SessionState(const SessionState&)            = delete;
     SessionState& operator=(const SessionState&) = delete;
     SessionState(SessionState&&)                 = delete;
@@ -178,17 +148,25 @@ public:
         container = target;
         std::unique_ptr<MountedView>  mounted;
         std::unique_ptr<Subscription> watching;
-        auto                          notifications = std::make_shared<MountEvents>(weak_from_this(), mountNumber);
-        const auto                    abandoned     = [&] {
+        auto                          notifications = std::make_shared<MountEvents>(weak_from_this(), surface, mountNumber);
+        // Known before the host can announce a surface, which watch() may do at once; undone if the mount fails.
+        const std::optional<Selection> previous  = std::exchange(selection, chosen);
+        const auto                     abandoned = [&] {
             return mounts != mountNumber || detached;
         };
         const auto failure = [&](std::string why) {
             watching.reset();
             mounted.reset();
-            if (mounts == mountNumber)
-                view.reset();
-            if (mounts == mountNumber)
+            selection = previous;
+            if (mounts == mountNumber) {
+                // The mount is over before any host code runs: a surface announced from its cleanup is refused.
+                ++mounts;
+                ++leaving;
                 container.reset();
+                view.reset();
+                surface->drop("the mount failed");
+                --leaving;
+            }
             return AttachFailure{AttachError::hostFailure, std::move(why), {}};
         };
         try {
@@ -210,7 +188,6 @@ public:
         }
         subscription = std::move(watching);
         events       = std::move(notifications);
-        selection    = std::move(chosen);
         viewId       = request.view;
         return std::nullopt;
     }
@@ -225,6 +202,7 @@ public:
         container.reset();
         auto watching = std::move(subscription);
         auto mounted  = std::move(view);
+        surface->drop("the container was left");
         watching.reset();
         mounted.reset();
         --leaving;
@@ -252,6 +230,7 @@ public:
             if (detached.exchange(true))
                 return;
         }
+        surface->detach();
         unmount();
     }
 
@@ -263,6 +242,7 @@ public:
     frontend::UIExecutor                     executor;
     AttachOptions                            options;
     const std::optional<frontend::UISession> loopSession;  // the loop the view was mounted in
+    const std::shared_ptr<SurfaceCore>       surface;
     const std::thread::id                    interfaceThread{std::this_thread::get_id()};
     // Interface thread only.
     std::weak_ptr<SurfaceContainer> container;  // the host's: never kept alive
@@ -272,7 +252,8 @@ public:
     std::optional<Selection>        selection;  // the configuration the session was given; fixed by the first mount
     std::uint64_t                   mounts{0};
     bool                            remounting{false};
-    unsigned                        leaving{0};  // unmounts running, during which host code may call back
+    CreationTicket                  creations{0};  // the latest creation requested or announced
+    unsigned                        leaving{0};    // unmounts running, during which host code may call back
     // Read from any thread.
     std::atomic<bool>             detached{false};
     std::atomic<bool>             detachAsked{false};
@@ -281,29 +262,126 @@ public:
     std::atomic<ViewId>           viewId{0};
 };
 
-inline SessionResult MountEvents::containerLost() {
-    const auto session = state.lock();
+inline std::expected<std::shared_ptr<SessionState>, SessionError> MountEvents::current(bool& stale) const {
+    auto session = state.lock();
     if (!session)
         return std::unexpected(SessionError::detached);
     if (!session->onInterfaceThread())
         return std::unexpected(SessionError::wrongThread);
+    session->surface->reap();  // releases whose posting failed
     session->honourPendingDetach();
-    if (session->detached || session->mounts != mount)
-        return {};  // a late notification of a container the session left
-    session->unmount();
+    stale = session->detached || session->mounts != mount;
+    return session;
+}
+
+inline SessionResult MountEvents::containerLost() {
+    bool       stale   = false;
+    const auto session = current(stale);
+    if (!session)
+        return std::unexpected(session.error());
+    if (!stale)
+        (*session)->unmount();
     return {};
 }
 
 inline SessionResult MountEvents::containerClosed() {
-    const auto session = state.lock();
+    bool       stale   = false;
+    const auto session = current(stale);
     if (!session)
+        return std::unexpected(session.error());
+    if (!stale)
+        (*session)->detach();
+    return {};
+}
+
+inline std::expected<CreationTicket, SessionError> MountEvents::surfaceRequested() {
+    bool       stale   = false;
+    const auto session = current(stale);
+    if (!session)
+        return std::unexpected(session.error());
+    if (stale)
         return std::unexpected(SessionError::detached);
-    if (!session->onInterfaceThread())
-        return std::unexpected(SessionError::wrongThread);
-    session->honourPendingDetach();
-    if (session->detached || session->mounts != mount)
+    return ++(*session)->creations;
+}
+
+inline std::expected<Generation, SessionError> MountEvents::surfaceAvailable(NativeSurface offered) {
+    bool       stale   = false;
+    const auto session = current(stale);
+    const auto refuse  = [&](SessionError why) -> std::expected<Generation, SessionError> {
+        // The session takes the surface in every case: refused, it is released on the interface thread.
+        surface->discard(std::move(offered.release));
+        return std::unexpected(why);
+    };
+    if (!session)
+        return refuse(session.error());
+    if (stale)
+        return refuse(SessionError::detached);
+    auto& owner = **session;
+    if (offered.handle == nullptr)
+        return refuse(SessionError::invalidSurface);
+    if (offered.ticket != 0 && offered.ticket != owner.creations)
+        return refuse(SessionError::superseded);
+    const CreationTicket claimed  = ++owner.creations;
+    bool                 provided = false;
+    try {
+        if (const auto container = owner.container.lock())
+            provided = owner.selection && container->offer().provides(owner.selection->configuration);
+    } catch (...) {
+        provided = false;
+    }
+    // offer() is host code: it may have closed or left the container, or announced a later surface.
+    if (owner.detached || owner.mounts != mount)
+        return refuse(SessionError::detached);
+    if (owner.creations != claimed)
+        return refuse(SessionError::superseded);
+    if (!provided) {
+        // One transition: the old surface's release must find the failure already published, not overwrite a later state.
+        owner.surface->reject("the container no longer offers " + (owner.selection ? toString(owner.selection->configuration) : std::string{}));
+        return refuse(SessionError::capabilitiesChanged);
+    }
+    return owner.surface->publish(std::move(offered));
+}
+
+inline SessionResult MountEvents::surfaceLost(Generation generation, std::string why) {
+    bool       stale   = false;
+    const auto session = current(stale);
+    if (!session)
+        return std::unexpected(session.error());
+    if (!stale)
+        (*session)->surface->lose(generation, std::move(why));
+    return {};
+}
+
+inline SessionResult MountEvents::surfaceFailed(std::string why, CreationTicket ticket) {
+    bool       stale   = false;
+    const auto session = current(stale);
+    if (!session)
+        return std::unexpected(session.error());
+    if (stale)
         return {};
-    session->detach();
+    if (ticket != (*session)->creations)
+        return std::unexpected(SessionError::superseded);
+    (*session)->surface->fail(std::move(why));
+    return {};
+}
+
+inline SessionResult MountEvents::suspend() {
+    bool       stale   = false;
+    const auto session = current(stale);
+    if (!session)
+        return std::unexpected(session.error());
+    if (!stale)
+        (*session)->surface->setSuspended(true);
+    return {};
+}
+
+inline SessionResult MountEvents::resume() {
+    bool       stale   = false;
+    const auto session = current(stale);
+    if (!session)
+        return std::unexpected(session.error());
+    if (!stale)
+        (*session)->surface->setSuspended(false);
     return {};
 }
 
@@ -372,7 +450,7 @@ public:
             return std::unexpected(AttachFailure{AttachError::invalidContainer, "no container was given", {}});
         auto session = std::make_shared<detail::SessionState>(loop, std::move(options));
         if (auto failure = session->mount(std::move(container))) {
-            session->detached = true;
+            session->detach();  // releases any surface the container announced before the mount failed
             return std::unexpected(std::move(*failure));
         }
         return Session{std::move(session)};
@@ -393,9 +471,9 @@ public:
         if (!container)
             return std::unexpected(AttachFailure{AttachError::invalidContainer, "no container was given", {}});
         // A later loop, even on this thread, is not the one that posted work is bound to: the session stays with its own.
-        if (state->executor.session() != state->loopSession)
+        if (kept->executor.session() != kept->loopSession)
             return std::unexpected(AttachFailure{AttachError::noInterfaceLoop, "the loop the session was attached in has ended", {}});
-        if (state->remounting || state->leaving != 0)
+        if (kept->remounting || kept->leaving != 0)
             return std::unexpected(AttachFailure{AttachError::reentrant, "the session is already leaving or changing its container", {}});
         kept->remounting = true;
         const std::unique_ptr<bool, void (*)(bool*)> done{&kept->remounting, [](bool* running) {
@@ -435,6 +513,24 @@ public:
     [[nodiscard]] ViewId view() const noexcept {
         return state ? state->viewId.load() : 0;
     }
+    /// The surface the engine borrows. Copyable; it outlives the session and then answers `detached`.
+    [[nodiscard]] Surface surface() const {
+        return state ? Surface{state->surface} : Surface{};
+    }
+
+    /// For a host whose system requires the surface to be unused when a callback returns: waits, at most `timeout`, until
+    /// no borrow remains on a revoked or suspended surface, and releases what is then due (ADR-031, section 6).
+    [[nodiscard]] std::expected<IdleStatus, SessionError> awaitIdle(std::chrono::milliseconds timeout) {
+        if (!state)
+            return std::unexpected(SessionError::detached);
+        if (!state->onInterfaceThread())
+            return std::unexpected(SessionError::wrongThread);
+        // Releases run from here on are host code, which may destroy this handle: only local owners are used.
+        const auto kept = state;
+        kept->honourPendingDetach();
+        return kept->surface->awaitIdle(timeout);
+    }
+
     /// The configuration obtained. Interface thread; empty on a moved-from handle.
     [[nodiscard]] Selection selection() const {
         return state && state->selection ? *state->selection : Selection{};
