@@ -513,6 +513,7 @@ private:
                 case WM_MBUTTONDBLCLK:
                 case WM_XBUTTONDOWN:
                 case WM_XBUTTONUP:
+                case WM_XBUTTONDBLCLK:
                 case WM_MOUSEWHEEL:
                 case WM_MOUSEHWHEEL:
                 case WM_MOUSELEAVE:
@@ -964,6 +965,7 @@ public:
                 break;
             case WM_XBUTTONDOWN:
             case WM_XBUTTONUP:
+            case WM_XBUTTONDBLCLK:
                 data = GET_XBUTTON_WPARAM(wParam);
                 break;
             case WM_MOUSELEAVE:
@@ -976,8 +978,8 @@ public:
             SetCapture(state->focusTarget);
             SetFocus(state->focusTarget);
             state->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-        } else if ((message == WM_LBUTTONUP || message == WM_RBUTTONUP || message == WM_MBUTTONUP)
-                   && !(GET_KEYSTATE_WPARAM(wParam) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON))) {
+        } else if ((message == WM_LBUTTONUP || message == WM_RBUTTONUP || message == WM_MBUTTONUP || message == WM_XBUTTONUP)
+                   && !(GET_KEYSTATE_WPARAM(wParam) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2))) {
             ReleaseCapture();
         }
         const auto keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(
