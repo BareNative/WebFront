@@ -4,7 +4,7 @@
 //
 // WebFront — components/graphics
 // Role: What the surface of a host that shows the engine's images offers: DMA-BUF import without a CPU copy, or an explicit copy.
-// Thread: any | Alloc: unrestricted
+// Thread: thread-safe | Alloc: unrestricted
 // LLM: optional component, no graphics SDK; the handle of a SurfaceKind::imageSink surface is an ImageSink*
 
 // A toolkit that cannot give an engine a native target (GTK 4 has no widget a foreign swapchain can present into) lends a
