@@ -249,6 +249,18 @@ if(_browser_tests_available)
     endif()
 endif()
 
+# The scripts of an agent in the Worker of a sandboxed frame of a real view (ADR-032, #948): what they reach through the page
+# and the bridge-free relay, what the policy of the document refuses with its witnesses, an endless loop and the next script.
+if(_browser_tests_available)
+    webfront_add_test_program(code_sandbox CodeSandboxTest.cpp WITH_WEBTEST)
+    webfront_optional_window_test_runner(_code_sandbox_runner _code_sandbox_windows)
+    if(_code_sandbox_windows)
+        add_test(NAME CodeSandbox COMMAND ${_code_sandbox_runner} $<TARGET_FILE:code_sandbox>)
+        webfront_set_browser_test_properties(CodeSandbox "${CMAKE_CURRENT_SOURCE_DIR}" 120)
+        webfront_use_own_profile(CodeSandbox code-sandbox)
+    endif()
+endif()
+
 # A copy of the sources that the scripts of the repository run on (#315); the registry and the environment are built in it.
 set(_self_project "${CMAKE_CURRENT_BINARY_DIR}/self-build-project")
 set(_registry "${_self_project}/build-registry")

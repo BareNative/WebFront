@@ -471,7 +471,7 @@ const Scenario mcpCodeEnd{"Whatever ends an execution stops its engine and its c
                               });
                               then("the delay is an end like another", [&] {
                                   running.watch.release = false;
-                                  engine->program       = [&](const std::shared_ptr<code::Channel>&) {};
+                                  engine->program       = [&](const std::shared_ptr<code::Channel>&) { };
                                   const auto before     = told.count();
                                   const auto execution  = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
                                   execution->expire();

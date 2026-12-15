@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2026-12-15 | Proposée | Ambroise Leclerc | Décision initiale : l'application peut offrir à un agent d'exécuter un script JavaScript qui appelle les outils de son MCP ; le script tourne dans un Worker, dans un iframe isolé, dans une vue web de l'application ; aucun autre moteur (#943, épique #942). | Branche `943-adr-032-code-mode` |
 | 1.1 | 2026-12-16 | Proposée | Ambroise Leclerc | Exécuteur C++ (#947) : l'interface du moteur (`Engine`, `Channel`), une exécution qui rapporte une seule fois, les codes d'erreur (ceux du pont quand ils disent la cause, `webfront.code.*` sinon), `Call::execution` et `CallReport::execution` et `nested`, l'échéance appliquée par l'appelant qui attend. | Branche `947-code-executor` |
+| 1.2 | 2026-12-16 | Proposée | Ambroise Leclerc | Bac à sable dans la page (#948) : protocole entre le Worker, le cadre, la page et le C++ ; document, politique et nonce servis par un relais ; scripts livrés comme littéraux d'un en-tête hors du cœur ; premiers essais sous WebKitGTK. | Branche `948-code-sandbox` |
 
 ## État et portée
 
@@ -162,6 +163,31 @@ de l'exécution) et même rapport à `onCall`, où `CallReport::execution` le re
 d'un appel de client. L'échéance est appliquée par l'appelant qui attend l'exécution (`Reply::later`) : elle ne dépend
 d'aucune minuterie de la page. La fermeture du service arrête les exécutions et attend, pour une durée bornée, qu'elles aient
 rapporté leur fin avant de rendre la main : l'application joint ses exécutions avant de détruire ses dépendances.
+
+**Le bac à sable dans la page (#948).** `mcp/CodeView.hpp` réalise le moteur. Un relais par application sert le document
+`/webfront/code/sandbox.html` avec sa `Content-Security-Policy` (`default-src 'none'`, un `script-src` à nonce frais à chaque
+réponse, `worker-src blob:`, `connect-src 'none'`, `sandbox allow-scripts`) et enregistre trois fonctions du pont que seule
+la page appelle : `webfront.code.call`, `.log` et `.done`. Les scripts de la page (`scripts::runner`), du document
+(`scripts::sandbox`) et du Worker (`scripts::workerMain`) sont des littéraux de cet en-tête : une application qui ne
+l'inclut pas ne les sert pas, et les ressources du cœur (ADR-016) ne changent pas. La page injecte son script avec
+`UI::addScript` au démarrage d'une exécution ; elle crée un `<iframe sandbox="allow-scripts" hidden>` neuf, n'accepte un
+message que de la fenêtre de ce cadre et que s'il porte la clé de l'exécution, borne ce qu'elle relaie et supprime le cadre
+à la fin, ce qui termine son Worker. Le script reçoit `tools` (une fonction asynchrone par outil, qui rejette avec une
+`ToolError` portant le `code`) et `console` (un journal borné). Le script est le corps d'une fonction `async` : `return`
+et `await` y sont permis, et son résultat est `JSON.stringify` ; un résultat qui n'est pas sérialisable (référence
+circulaire, `BigInt`) termine l'exécution avec `webfront.code.script` et le message qui le dit, un résultat absent vaut
+`null`, et les arguments d'un appel qui ne sont pas du JSON rejettent cet appel avec `webfront.malformed`.
+
+La page ne décide de rien : le C++ ne sert un appel que s'il vient du `UI` pour lequel le moteur a été créé. Le relais
+retire aussi du Worker les globales que la politique refuse (`fetch`, `WebSocket`, `indexedDB`, `Worker`…) : c'est une
+seconde ligne, jamais la première, et les essais la désactivent (`ViewRelay::hardenGlobals(false)`) pour montrer que la
+politique seule refuse le réseau, avec pour témoin que la page atteint le serveur par les mêmes requêtes.
+
+**Premiers constats (2026-12-16).** Sous WebKitGTK et sous CEF, la politique seule refuse `fetch`, `XMLHttpRequest`,
+`WebSocket`, `EventSource`, `importScripts` et `indexedDB`, et la page atteint le serveur par les mêmes requêtes (le témoin).
+Elle ne couvre pas `CacheStorage` : `caches.open` réussit dans l'origine opaque sous WebKitGTK, et échoue sous CEF. Le
+durcissement des globales le retire, et la matrice des moteurs (#951) dit ce que chacun fait, WKWebView et WebView2 compris,
+qui ne sont pas encore essayés.
 
 ## Modèle de menace
 

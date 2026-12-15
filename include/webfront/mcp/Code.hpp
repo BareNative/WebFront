@@ -325,7 +325,7 @@ public:
 
 private:
     Execution(std::shared_ptr<webfront::mcp::detail::Host> service, std::shared_ptr<Engine> run, Request asked, Done told)
-        : host(std::move(service)), engine(std::move(run)), request(std::move(asked)), onEnd(std::move(told)) {}
+        : host(std::move(service)), engine(std::move(run)), request(std::move(asked)), onEnd(std::move(told)) { }
 
     [[nodiscard]] bool callable(const webfront::mcp::detail::Tool& tool) const {
         if (!tool.exposed.model)
