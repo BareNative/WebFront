@@ -103,6 +103,10 @@ struct Options {
     /// The token the clients present, when the application chooses it: 32 to 1024 visible ASCII characters without spaces,
     /// as hard to guess as the 256 random bits drawn without it. It stays valid across restarts.
     std::optional<std::string> token = {};
+    /// Whether the catalogue of a client shows a tool and lets it call it, by the client's name as `initialize` gave it. Empty:
+    /// every client sees every tool. It runs for each listing and call, on the application's server context, and must not throw
+    /// (the tools that run an agent's script use it, mcp/CodeTools.hpp).
+    std::function<bool(std::string_view tool, std::string_view client)> offerTool = {};
 };
 
 namespace detail {
@@ -753,6 +757,8 @@ private:
 
     /// A session without MCP Apps has a textual catalogue: the tools of the model, without `_meta.ui`.
     [[nodiscard]] bool offered(const Tool& tool) const {
+        if (host->options.offerTool && !host->options.offerTool(tool.name, client))
+            return false;
         return views || tool.exposed.model;
     }
 

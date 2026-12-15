@@ -32,6 +32,8 @@ namespace webfront::mcp {
 struct DeclarationOptions {
     /// Only the tools that never write (`readOnly`), for a script that must not change anything.
     bool readOnlyOnly = false;
+    /// Tools to leave out, such as the tools that run scripts (a script never calls one).
+    std::vector<std::string> without{};
 };
 
 namespace declarations {
@@ -280,7 +282,7 @@ namespace detail {
 
 /// The tools a script may call: those of the model, and only those that never write when `readOnlyOnly`.
 inline bool callableByCode(const Tool& tool, const DeclarationOptions& options) {
-    return tool.exposed.model && (!options.readOnlyOnly || tool.exposed.readOnly);
+    return tool.exposed.model && (!options.readOnlyOnly || tool.exposed.readOnly) && std::ranges::find(options.without, tool.name) == options.without.end();
 }
 
 /// Whether the arguments of a tool may all be left out (so is the parameter).

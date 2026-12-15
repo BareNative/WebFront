@@ -74,7 +74,7 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-029](ADR-029-en-tete-leger-du-bridge.md) | A light header for the units that only use the bridge: a type-erased boundary to the unit that instantiates the application | Accepted | 2026-12-05 | 1.1 — 2026-12-06 |
 | [ADR-030](ADR-030-mcp-de-l-application-et-mcp-apps.md) | An opt-in application MCP for distribution and interactive MCP Apps views. The first milestone exercises one measurement in the application window, a desktop host and a text client. Page and MCP admission are independent; typed adapters preserve each public contract. | Accepted | 2026-12-08 | 1.4 — 2026-12-10 |
 | [ADR-031](ADR-031-surface-de-rendu-natif.md) | Hosting a native rendering surface without owning the host's loop or GPU: an optional graphics component, sessions separate from connections and surface generations, per-view launch proofs, capabilities negotiated before allocation with explicit fallbacks, borrows with asynchronous revocation and a bounded wait for hosts that must release synchronously | Accepted | 2026-12-14 | 1.1 — 2026-12-14 |
-| [ADR-032](ADR-032-execution-de-code-par-l-agent.md) | Letting an agent run a script that calls the application's MCP tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine | Proposed | 2026-12-15 | 1.2 — 2026-12-16 |
+| [ADR-032](ADR-032-execution-de-code-par-l-agent.md) | Letting an agent run a script that calls the application's MCP tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine | Proposed | 2026-12-15 | 1.3 — 2026-12-16 |
 
 Numbering follows the reading topics; milestones and individual file histories provide
 the chronology, which does not follow the numerical order.

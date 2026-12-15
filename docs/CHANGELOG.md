@@ -16,6 +16,7 @@ breaking change.
 ### Added
 
 - TypeScript declarations of an application's MCP catalogue (`mcp::typeScriptDeclarations`, `Service::declarations`), and a development warning for a tool of the model that announces no `outputSchema`; the served catalogue does not change ([APPLICATION_MCP](APPLICATION_MCP.md#results-for-a-program-as-well-as-for-a-model), #945).
+- The tools `code_read`, `code_run` and `code_api` of an application's MCP, activated explicitly and offered by client (`mcp/CodeTools.hpp`, `mcp::Options::offerTool`; [APPLICATION_MCP](APPLICATION_MCP.md#the-tools-that-run-scripts), ADR-032, #950).
 - The sandbox of an agent's script (`mcp/CodeView.hpp`), a Worker in a sandboxed frame of a web view relayed by the page, and the choice of the view that runs it from the proof of the view, with a refusal that says nothing ran when there is none (`mcp/CodeRunner.hpp`, [APPLICATION_MCP](APPLICATION_MCP.md#where-an-agents-script-runs), ADR-032, #948, #949).
 - ADR-032 proposes that an application's MCP can run an agent's script, which calls the exposed tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine ([ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md), #943).
 - An optional contract of native rendering surfaces: capabilities with explicit fallbacks, sessions on a host's loop, borrowed surfaces and a test host ([NATIVE_RENDERING](NATIVE_RENDERING.md), ADR-031, #900).
