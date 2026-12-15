@@ -861,7 +861,8 @@ HudRun hudRun(bool overlay, bool animated) {
         }
     };
     // The HUD covers the scene in the overlay: a point over a transparent area belongs to the page.
-    require(window->viewAt(300, 300) == (overlay ? "web" : "scene") || !overlay, "a transparent point of the overlay is not the page's");
+    if (overlay)
+        require(window->viewAt(300, 300) == "web", "a transparent point of the overlay is not the page's");
     const double buttonX = overlay ? 50 : window->paneFrames().second.origin.x + 50;
     click(point(buttonX, 30));
     const auto clicks = view.evaluate("String(window.clicks)");
@@ -890,15 +891,14 @@ HudRun hudRun(bool overlay, bool animated) {
         }
         window->pumpFor(100ms);
     }
-    const auto typed        = view.evaluate("document.getElementById('box').value");
-    result.inputs          += " typed:" + typed.value_or("none");
-    const auto beforeScroll = engine.completedFrames();
-    // The JS block: the page's script holds its process for a second; frames of the engine keep completing meanwhile.
-    static_cast<void>(view.evaluate("setTimeout(()=>{const t=Date.now();while(Date.now()<t+1000);},0);'ok'", 2s));
+    const auto typed = view.evaluate("document.getElementById('box').value");
+    result.inputs   += " typed:" + typed.value_or("none");
+    // The JS block: the page's script holds its process for a second; the call returns only once it ran, and frames of the engine
+    // completed meanwhile.
     const auto blockStart = engine.completedFrames();
-    window->pumpFor(900ms);
+    const auto blocked    = view.evaluate("(()=>{const t=Date.now();while(Date.now()<t+1000);return 'blocked'})()", 10s);
+    require(blocked && *blocked == "blocked", "the blocking script did not run: " + blocked.value_or("no answer"));
     result.duringBlock = static_cast<std::uint32_t>(engine.completedFrames() - blockStart);
-    static_cast<void>(beforeScroll);
     // A resize keeps both the scene and the HUD usable.
     window->resize(900, 560);
     window->pumpFor(700ms);
@@ -906,6 +906,22 @@ HudRun hudRun(bool overlay, bool animated) {
     require(resized.first >= 1 && resized.second >= 1, "the scene has no size after the resize");
     if (overlay)
         require(window->paneFrames().second.size.width >= 900 - 1, "the HUD does not follow the window");
+    // The scene behind the page: with the web view hidden and shown, a point the page leaves transparent reads the same. AppKit may
+    // not composite a CAMetalLayer into this readback: a blank scene is then reported, not counted as a pass.
+    if (overlay) {
+        const auto   bounds = cocoa::rectOf(cocoa::msg(nativeWindow, "contentView"), "bounds");
+        const double x = bounds.size.width - 40, y = bounds.size.height / 2;
+        const auto   alone = window->colourAt(x, y, false);
+        const auto   shown = window->colourAt(x, y, true);
+        require(alone && shown, "the window could not be composited");
+        result.inputs += " scene:" + std::to_string(*alone) + "/" + std::to_string(*shown);
+        if (*alone == 0xFFFFFF || *alone == 0)
+            std::cout << "NOT VERIFIED: AppKit does not composite the Metal layer into this readback (blank scene); the pixels behind the page are proven with "
+                         "the probe\n";
+        else
+            require(cocoa::detail::sameColour(*alone, *shown, 20),
+                    "the page hides the scene: alone " + std::to_string(*alone) + ", with the page " + std::to_string(*shown));
+    }
     const auto done = presenter.telemetry();
     result.frames   = done.completed;
     window->pumpFor(1000ms);

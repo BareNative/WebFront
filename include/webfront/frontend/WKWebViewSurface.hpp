@@ -825,13 +825,22 @@ public:
         view = msg(msg(classNamed("WKWebView"), "alloc"), "initWithFrame:configuration:", detail::boundsOf(owner.content), configuration.value);
         if (!view)
             throw std::runtime_error("WKWebViewSurface: cannot create the web view");
+        if (owner.settings.configureView) {
+            try {
+                owner.settings.configureView(view);
+            } catch (...) {
+                msg<void>(view, "release");  // nothing else is made yet: the failed view leaves nothing behind
+                view = nullptr;
+                throw;
+            }
+        }
         navigation = msg(msg(reinterpret_cast<id>(delegateClass()), "alloc"), "init");
         detail::setOwner(navigation, this);
         msg<void>(view, "setNavigationDelegate:", navigation);
-        if (owner.settings.configureView)
-            owner.settings.configureView(view);
         counters = owner.held;
         ++counters->views;
+        if (owner.webView)
+            msg<void>(owner.webView, "removeFromSuperview");  // one web view per window: a new one replaces the one before
         msg<void>(owner.content, "addSubview:", view);
         owner.webView = view;
         owner.layoutPanes();
@@ -1008,6 +1017,16 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
         }
     } qualifyingNow{qualifying};
 
+    struct ProbeScene {
+        Window& owner;
+        ~ProbeScene() {
+            if (owner.probeLayer) {
+                msg<void>(owner.sceneView, "setLayer:", static_cast<id>(nullptr));  // the probe's scene goes: the engine's own layer comes later
+                msg<void>(owner.probeLayer, "release");
+                owner.probeLayer = nullptr;
+            }
+        }
+    } probeScene{*this};
     // The scene: a plain layer of a known colour in the scene view, which no engine uses while the probe runs.
     const auto setScene = [&](double red, double green, double blue) {
         if (!probeLayer) {
@@ -1066,10 +1085,13 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
         for (;;) {
             wait(std::chrono::milliseconds(700));
             first = measure(0.125, 0.25, 0.75);
-            if (!first)
+            if (!first) {
                 why = "the window cannot be composited for the proof";
-            else if (!detail::sameColour((*first)[2], (*first)[3]))  // the control painted: the page is drawn
-                break;
+            } else {
+                why.clear();                                        // an earlier readback that failed does not count once a later one worked
+                if (!detail::sameColour((*first)[2], (*first)[3]))  // the control painted: the page is drawn
+                    break;
+            }
             if (std::chrono::steady_clock::now() >= limit)
                 break;
         }
@@ -1085,12 +1107,8 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
             proof.transparent   = distinct && detail::sameColour((*first)[1], (*first)[0]) && detail::sameColour((*second)[1], (*second)[0]);
             proof.controlDrawn  = !detail::sameColour((*first)[3], (*first)[2], 40) && detail::sameColour((*first)[3], (*second)[3]);
         }
-        proof.pageOwnsInput = viewAt(sceneX, sceneY) == "web" && viewAt(controlX, controlY) == "web";
-    }
-    msg<void>(sceneView, "setLayer:", static_cast<id>(nullptr));  // the probe's scene goes: the engine's own layer comes later
-    if (probeLayer) {
-        msg<void>(probeLayer, "release");
-        probeLayer = nullptr;
+        // viewAt() takes the coordinates of AppKit, from the lower left: the probe's are from the top.
+        proof.pageOwnsInput = viewAt(sceneX, area.size.height - sceneY) == "web" && viewAt(controlX, area.size.height - controlY) == "web";
     }
     if (why.empty()) {
         if (!proof.transparent)
