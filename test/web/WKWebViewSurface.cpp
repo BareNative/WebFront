@@ -233,8 +233,12 @@ int present() {
         },
         5s);
     std::cout << engine.completedFrames() << " frames completed, " << engine.presentedFrames() << " shown by the display\n";
-    if (showsNothing())
-        std::cout << "NOT VERIFIED: this session shows no window (a locked screen, a sleeping display), so the display took no frame\n";
+    // A virtual machine's paravirtual GPU has no display that reports presentation times: frames complete, none is "shown".
+    const bool virtualGpu = env.device.find("Paravirtual") != std::string::npos;
+    if (showsNothing() || virtualGpu)
+        std::cout << "NOT VERIFIED: "
+                  << (virtualGpu ? "this machine has a paravirtual GPU" : "this session shows no window (a locked screen, a sleeping display)")
+                  << ", so no display frame is counted\n";
     else
         require(engine.presentedFrames() > 0, "the display took no frame: the window is hidden or occluded, or the layer is not on screen");
     // The layer is the one the session lent, and its drawable size is the scene in pixels.
