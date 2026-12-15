@@ -252,9 +252,9 @@ int resize() {
                       }),
             "the page never loaded: " + view.failure());
     for (const auto [width, height] : {
-             std::pair{700, 420},
-             std::pair{900, 500},
-             std::pair{520, 360}
+             std::pair{600, 420}, // each fits a 1024-pixel desktop with the panel beside it: a window is never larger than the screen
+             std::pair{540, 380},
+             std::pair{480, 340}
     }) {
         run.window->resize(width, height);
         require(pumpUntil(*run.window,
@@ -262,7 +262,9 @@ int resize() {
                               const auto g = run.session.surface().snapshot().geometry;
                               return g && static_cast<int>(g->bounds.width) == width && static_cast<int>(g->bounds.height) == height;
                           }),
-                "the geometry of " + std::to_string(width) + "x" + std::to_string(height) + " was never published");
+                "the geometry of " + std::to_string(width) + "x" + std::to_string(height) + " was never published (the scene is "
+                    + std::to_string(run.window->scenePixels().first) + "x" + std::to_string(run.window->scenePixels().second) + " pixels at scale "
+                    + std::to_string(run.window->environment().scale) + ")");
         const auto panel = run.window->panelRect();
         const auto scale = run.session.surface().snapshot().geometry->scale;
         require(panel.right - panel.left == static_cast<int>(360 * scale + 0.5), "the panel does not keep its width");
@@ -589,9 +591,9 @@ int swapchain() {
             "the first frame did not complete: " + engine->lastFailure());
     const auto first = engine->swapchainsMade();
     for (const auto [width, height] : {
-             std::pair{700, 420},
-             std::pair{900, 500},
-             std::pair{520, 360}
+             std::pair{600, 420}, // each fits a 1024-pixel desktop with the panel beside it: a window is never larger than the screen
+             std::pair{540, 380},
+             std::pair{480, 340}
     }) {
         run.window->resize(width, height);
         require(pumpUntil(*run.window,

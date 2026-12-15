@@ -769,6 +769,7 @@ namespace detail {
 /// @brief The WebView2 of a window: its environment and controller are created asynchronously, then it loads what it was given.
 class View final : public graphics::MountedView {
 public:
+    static constexpr std::chrono::seconds makeTimeout{15};
     View(Window& owner, graphics::ViewLoad plan, webfront::detail::BoundContentPolicy rules, std::string html = {})
         : window(&owner), alive(owner.alive()), state(std::make_shared<State>()) {
         state->policy   = std::move(rules);
@@ -833,7 +834,11 @@ public:
     [[nodiscard]] std::size_t refused() const noexcept {
         return state->refused;
     }
-    [[nodiscard]] const std::string& failure() const noexcept {
+    /// Why the view could not be made, empty while it may still come. A runtime that answers neither way within `makeTimeout` is a failure
+    /// too: a page that waits for a controller that never comes must say so.
+    [[nodiscard]] const std::string& failure() const {
+        if (state->failure.empty() && !state->controller && !state->closed && std::chrono::steady_clock::now() - state->started > makeTimeout)
+            state->failure = "the WebView2 runtime made neither an environment nor a controller within " + std::to_string(makeTimeout.count()) + " s";
         return state->failure;
     }
     /// Runs `script` and gives the value; nullopt on failure or on timeout, pumping the loop meanwhile.
@@ -861,20 +866,21 @@ public:
 
 private:
     struct State {
-        webfront::detail::BoundContentPolicy policy{"http://127.0.0.1:9002/", ContentPolicy{}};
-        std::wstring                         url, script, html;
-        bool                                 ownHtml{false};
-        bool                                 devTools{false}, menus{false};
-        HWND                                 parent{nullptr};
-        ComPtr<ICoreWebView2Environment>     environment;
-        ComPtr<ICoreWebView2Controller>      controller;
-        ComPtr<ICoreWebView2>                view;
-        RECT                                 bounds{0, 0, 1, 1};
-        bool                                 visible{true};
-        bool                                 closed{false};
-        bool                                 loaded{false};
-        std::size_t                          refused{0};
-        std::string                          failure;
+        webfront::detail::BoundContentPolicy  policy{"http://127.0.0.1:9002/", ContentPolicy{}};
+        std::wstring                          url, script, html;
+        bool                                  ownHtml{false};
+        bool                                  devTools{false}, menus{false};
+        HWND                                  parent{nullptr};
+        ComPtr<ICoreWebView2Environment>      environment;
+        ComPtr<ICoreWebView2Controller>       controller;
+        ComPtr<ICoreWebView2>                 view;
+        RECT                                  bounds{0, 0, 1, 1};
+        bool                                  visible{true};
+        bool                                  closed{false};
+        bool                                  loaded{false};
+        std::size_t                           refused{0};
+        std::string                           failure;
+        std::chrono::steady_clock::time_point started{std::chrono::steady_clock::now()};
     };
 
     void start(const std::filesystem::path& folder) {
