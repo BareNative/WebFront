@@ -67,9 +67,8 @@ public:
         }
         if (gpu.count() > 0) {
             std::unique_lock lock{mutex};
-            const auto       seen = interruptions;
             wake.wait_for(lock, gpu, [&] {
-                return interruptions != seen;
+                return interrupted;
             });
         }
         done();
@@ -77,7 +76,7 @@ public:
     void interrupt() noexcept override {
         {
             const std::scoped_lock lock{mutex};
-            ++interruptions;
+            interrupted = true;  // latched: a submission that starts after the interruption returns at once too
         }
         wake.notify_all();
     }
@@ -109,7 +108,7 @@ private:
     std::chrono::microseconds         gpu;
     mutable std::mutex                mutex;
     std::condition_variable           wake;
-    std::uint64_t                     interruptions{0};
+    bool                              interrupted{false};
     std::deque<std::function<void()>> waiting;
     std::vector<Submission>           log;
 };

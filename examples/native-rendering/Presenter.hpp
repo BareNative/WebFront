@@ -133,6 +133,16 @@ private:
                 if (state.stopping)
                     return;
             }
+            {
+                // Capacity first: a lease is borrowed only for a frame that is about to be prepared, so a revocation has nothing to
+                // wait for that did not touch the surface.
+                std::unique_lock lock{state.mutex};
+                state.changed.wait(lock, [&] {
+                    return state.stopping || state.telemetry.inFlight < state.options.maxInFlight;
+                });
+                if (state.stopping)
+                    return;
+            }
             auto lease = state.surface.borrow();
             if (!lease) {
                 // Nothing to draw into: sleep until the state changes instead of looping.
@@ -142,14 +152,6 @@ private:
                     return;
                 publishDue(state);
                 continue;
-            }
-            {
-                std::unique_lock lock{state.mutex};
-                state.changed.wait(lock, [&] {
-                    return state.stopping || state.telemetry.inFlight < state.options.maxInFlight || !lease->current();
-                });
-                if (state.stopping)
-                    return;
             }
             const auto dropped = [&] {
                 const std::scoped_lock lock{state.mutex};
