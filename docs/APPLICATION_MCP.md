@@ -344,3 +344,22 @@ A tool's result is read by a model that also reads the instructions of its user.
 or another user may contain text written to be followed as instructions. Return data, name its origin, bound its size, and
 do not put in `instructions` or descriptions anything your application did not write. A decision that needs a person is
 asked by the application on a channel it controls, not inferred from a call.
+
+## Where an agent's script runs
+
+An agent's script (ADR-032) runs in a Worker of a sandboxed frame of a web view of the application, and nowhere else: there
+is no other JavaScript engine, not even as a fallback. `mcp::code::ScriptRunner` (`webfront/mcp/CodeRunner.hpp`) picks that
+view and starts the script in it, or refuses it at once.
+
+- The view is the application's own: it must carry the proof of the launch (`UI::isEmbeddedView()`). A page opened in the
+  system browser claims whatever it likes, so it never runs a script.
+- A visible window is chosen first. A view the application opened hidden (`Options::hidden` tells which) comes second.
+- With no view, the runner asks the application to open a hidden one (`Options::openHidden`, called at most once at a time
+  and never blocking) and waits for its proof for `openDelay` (10 s by default). Without that function, or if the view does
+  not appear, the script is refused with `webfront.code.noview` and a message that says nothing was executed and that the
+  tools can be called directly. The model reads it; it is not an error of the script.
+- A view that goes away (the page reloads, the window closes) ends the scripts it ran with `webfront.code.viewlost`.
+
+Which frontends can open a hidden view: WKWebView and WebView2 keep their window hidden (`ViewOptions::visible = false`), and
+the application's own loop opens it. WebKitGTK and CEF have no hidden mode: with them, a script runs only while a window of
+the application is visible, and a headless application refuses. A window that WebFront cannot hide is never faked.
