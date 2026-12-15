@@ -781,6 +781,8 @@ public:
             start(owner.profileFolder());
         } catch (...) {
             std::erase(owner.views, this);
+            if (!owner.views.empty())
+                owner.views.back()->setVisible(true);  // the view below was hidden for this one, which never came
             --counters->views;
             throw;
         }
