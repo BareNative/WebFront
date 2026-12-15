@@ -203,7 +203,9 @@ int scene() {
     require(snapshot.generation != 0, "no surface");
     const auto top   = run.window->nativeWindow();
     const auto scene = run.window->sceneWindow();
-    require(scene != nullptr && scene != top && GetParent(scene) == top, "the scene is not a child window of its own");
+    // An explicit throw rather than `require()`: the analyzer of the CI does not know that `require` does not return.
+    if (scene == nullptr || scene == top || GetParent(scene) != top)
+        throw Failure{"the scene is not a child window of its own"};
     wchar_t name[64]{};
     GetClassNameW(scene, name, 64);
     require(std::wstring_view{name} == win32::detail::sceneClass, "the scene window is not of the class of the adapter");
