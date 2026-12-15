@@ -235,6 +235,7 @@ assert(container->resources().views == 0);
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
 | `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
 | `AdapterConformance.hpp` | `AdapterKind`, `AdapterResources`, `AdapterDriver`, `AdapterFactory`, `adapterConformance` |
+| `Measure.hpp` | `measure::Stage`, `Source`, `DisplayKind`, `FrameRecord`, `Trace`, `Summary`, `summarize`, `toJson`, `samplesCsv`, `frameBudgetMs` ([PRESENTATION_MEASURE](PRESENTATION_MEASURE.md)) |
 | `Session.hpp` | `AttachError`, `ViewAccessError`, `AttachFailure`, `AttachOptions`, `Session` |
 | `TestHost.hpp` | `testing::TestLoop`, `testing::TestContainer`, `testing::Resources` |
 | `webfront/ViewAssociation.hpp` | `ViewLaunch`, `viewLaunchScript`, `ViewProofs`, `ViewMatch`, `ViewGrant` |

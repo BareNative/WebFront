@@ -25,6 +25,16 @@
 
 namespace nativerender {
 
+/// @brief What the presenter knows of one frame, when the engine says it is finished. Times are nanoseconds of the steady clock.
+struct FrameEvent {
+    std::uint64_t sequence{};
+    std::uint64_t settingsRevision{};  ///< The revision of the settings the frame was made with: the first frame of a revision answers its command.
+    std::int64_t  produced{};          ///< The frame's content is known.
+    std::int64_t  submitted{};         ///< Just before the engine's submit.
+    std::int64_t  completed{};         ///< The engine says the GPU is done.
+    std::uint32_t generation{};
+};
+
 /// @brief Draws into the surface of a session from its own thread, as the contract asks of an engine:
 ///  - with no presentable surface (none yet, lost, suspended, hidden) it sleeps on `Surface::wait`: no loop spins;
 ///  - each lease is kept until the engine says the GPU is done with the frame, not until `submit` returns;
@@ -39,7 +49,9 @@ public:
         std::chrono::microseconds             frameInterval{};  ///< Pause after a frame; 0 leaves the pace to the engine.
         std::chrono::milliseconds             idleWait{50};     ///< How often a sleeping thread looks at the stop request.
         std::chrono::milliseconds             telemetryEvery{100};
-        std::function<void(const Telemetry&)> publish{};        ///< Called by the engine thread, at most each `telemetryEvery`.
+        std::function<void(const Telemetry&)> publish{};
+        /// Called for every finished frame, on the thread that finished it. It must not block: it is on the engine's path.
+        std::function<void(const FrameEvent&)> observe{};  ///< Called by the engine thread, at most each `telemetryEvery`.
     };
 
     Presenter(webfront::graphics::Surface surface, Engine& engine, Controls& controls, Options options)
@@ -94,6 +106,10 @@ private:
         Telemetry                   telemetry{};
     };
 
+    static std::int64_t nowNanoseconds() {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
     static void publishDue(State& state) {
         if (!state.options.publish)
             return;
@@ -135,13 +151,14 @@ private:
                 state.coalescer.push(state.telemetry);
                 continue;  // the lease goes back here; the next borrow is refused until a new surface comes
             }
-            const auto settings = state.controls.snapshot().first;
+            const auto [settings, settingsRevision] = state.controls.snapshot();
+            const auto revision                     = settingsRevision;  // a structured binding cannot be captured
             if (!settings.paused)
                 ++tick;
-            const auto frame   = frameAt(++sequence, tick, settings, state.options.width, state.options.height);
-            const auto started = std::chrono::steady_clock::now();
-            const auto held    = std::make_shared<webfront::graphics::Lease>(std::move(*lease));
-            void*      target  = held->native();
+            const auto frame    = frameAt(++sequence, tick, settings, state.options.width, state.options.height);
+            const auto produced = nowNanoseconds();
+            const auto held     = std::make_shared<webfront::graphics::Lease>(std::move(*lease));
+            void*      target   = held->native();
             {
                 const std::scoped_lock lock{state.mutex};
                 ++state.telemetry.submitted;
@@ -149,17 +166,33 @@ private:
                 state.telemetry.generation = static_cast<std::uint32_t>(held->generation());
                 state.coalescer.push(state.telemetry);
             }
+            const auto started   = std::chrono::steady_clock::now();
+            const auto submitted = nowNanoseconds();
             // The completion owns the lease and the state: it may run on another thread, after this one ended.
-            state.engine.submit(frame, target, [owner = state.shared_from_this(), held, started] {
-                held->release();
-                const auto             took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-                const std::scoped_lock lock{owner->mutex};
-                --owner->telemetry.inFlight;
-                ++owner->telemetry.completed;
-                owner->telemetry.lastFrameMs = took;
-                owner->coalescer.push(owner->telemetry);
-                owner->changed.notify_all();
-            });
+            state.engine.submit(frame,
+                                target,
+                                [owner = state.shared_from_this(),
+                                 held,
+                                 started,
+                                 submitted,
+                                 produced,
+                                 revision,
+                                 sequence,
+                                 generation = static_cast<std::uint32_t>(held->generation())] {
+                                    const auto finished = nowNanoseconds();
+                                    held->release();
+                                    const auto took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+                                    {
+                                        const std::scoped_lock lock{owner->mutex};
+                                        --owner->telemetry.inFlight;
+                                        ++owner->telemetry.completed;
+                                        owner->telemetry.lastFrameMs = took;
+                                        owner->coalescer.push(owner->telemetry);
+                                        owner->changed.notify_all();
+                                    }
+                                    if (owner->options.observe)
+                                        owner->options.observe({sequence, revision, produced, submitted, finished, generation});
+                                });
             publishDue(state);
             if (state.options.frameInterval.count() > 0) {
                 std::unique_lock lock{state.mutex};
