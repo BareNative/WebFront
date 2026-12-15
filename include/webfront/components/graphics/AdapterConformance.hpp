@@ -130,7 +130,7 @@ inline AttachOptions conformanceOptions(const AdapterDriver& driver) {
 }
 
 /// Attaches as an application would, from the interface thread, and checks that nothing waited for the loop.
-inline std::optional<Session> attachAndCheck(AdapterDriver& driver, Findings& findings, bool expectSuccess = true) {
+inline std::optional<Session> attachAndCheck(AdapterDriver& driver, Findings& findings, bool expectSuccess = true, std::string* refusal = nullptr) {
     auto       future = attachDesktop(driver.loop(), driver.container(), conformanceOptions(driver));
     const bool ready  = future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     findings.expect(!ready, "attachDesktop() returned a result before the loop turned: it must not run the attachment itself");
@@ -143,6 +143,12 @@ inline std::optional<Session> attachAndCheck(AdapterDriver& driver, Findings& fi
     auto outcome = future.get();
     if (!outcome) {
         findings.expect(!expectSuccess, "the attachment failed: " + outcome.error().message);
+        if (refusal) {
+            // A refusal of the offer is a refusal of the capabilities, with the reason the container gave, not another failure.
+            findings.expect(outcome.error().error == AttachError::capabilities,
+                            "the attachment failed for another reason than the capabilities: " + outcome.error().message);
+            *refusal = outcome.error().message;
+        }
         return std::nullopt;
     }
     findings.expect(expectSuccess, "the attachment succeeded where a refusal was expected");
@@ -200,9 +206,13 @@ inline void makeSurface(AdapterDriver& driver, Session& session, Findings& findi
 
     findings.begin("explicit refusal of the offer");
     {
-        auto driver  = make(AdapterKind::noGraphics);
-        auto session = detail::attachAndCheck(*driver, findings, false);
+        auto        driver = make(AdapterKind::noGraphics);
+        std::string why;
+        auto        session = detail::attachAndCheck(*driver, findings, false, &why);
         findings.expect(!session.has_value(), "a toolkit with nothing to offer attached");
+        const auto reason = driver->container()->offer().unavailable;
+        findings.expect(!reason.empty() && why.find(reason) != std::string::npos,
+                        "the refusal does not carry the reason the container gave for offering nothing");
         findings.expect(driver->resources().views == 0, "a refused attachment left a view");
     }
 

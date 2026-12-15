@@ -30,3 +30,17 @@ list(LENGTH lines count)
 if(count LESS 5)
     message(FATAL_ERROR "the trace of the panel mode has no frames")
 endif()
+
+# An invalid value or an unwritable destination is a failure that automation sees, not a campaign that looks complete.
+foreach(bad IN ITEMS "--rate;nan" "--seconds;inf" "--load;8x" "--repeat;1000000000000")
+    execute_process(COMMAND "${BENCH}" ${bad} RESULT_VARIABLE rejected OUTPUT_QUIET ERROR_QUIET)
+    if(rejected EQUAL 0)
+        message(FATAL_ERROR "the bench accepted ${bad}")
+    endif()
+endforeach()
+file(WRITE "${OUTPUT}/not-a-directory" "a file where the output directory is asked")
+execute_process(COMMAND "${BENCH}" --warmup 0 --seconds 0.2 --repeat 1 --mode panel --output "${OUTPUT}/not-a-directory"
+    RESULT_VARIABLE unwritable OUTPUT_QUIET ERROR_QUIET)
+if(unwritable EQUAL 0)
+    message(FATAL_ERROR "the bench succeeded with an output directory that is a file")
+endif()
