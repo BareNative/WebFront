@@ -11,7 +11,7 @@ these entries stays in the GitHub releases and the Git history.
 ## Unreleased
 
 A contract to present an application's own GPU scene into a surface of a host, and its first adapters, a GTK 4 window on
-Linux and an AppKit window with a Metal layer on macOS. No breaking change.
+Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a scene HWND beside WebView2 on Windows. No breaking change.
 
 ### Added
 
@@ -30,6 +30,7 @@ Linux and an AppKit window with a Metal layer on macOS. No breaking change.
 - The GTK 4 window can draw the page over the scene (`Layout::overlay`): offered only after a measured proof that the scene shows through the transparent page and that the control is over it, with page input routing, and refused with its reason otherwise ([NATIVE_RENDERING_LINUX](NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene), #931).
 - A macOS window with a `CAMetalLayer` beside a WKWebView that lends the layer to native rendering (`cocoaLayer`), with Retina scale, resize, zero size, loss and close during a Metal command handled, and an example engine that presents through Metal ([NATIVE_RENDERING_MACOS](NATIVE_RENDERING_MACOS.md), #928).
 - The macOS window measures whether a WKWebView can be drawn over the scene with public API only, refuses the overlay with the measure (the view stays opaque on macOS 27) and keeps the panel as the explicit fallback; a test hook proves the proof on a transparent view ([NATIVE_RENDERING_MACOS_OVERLAY](NATIVE_RENDERING_MACOS_OVERLAY.md), #929).
+- A Win32 window with a scene HWND beside a windowed WebView2 that lends the HWND to native rendering (`win32Window`), with per-monitor DPI, resize, zero size, hide, loss and close during a GPU command handled, and an example Vulkan engine that presents through a swapchain ([NATIVE_RENDERING_WINDOWS](NATIVE_RENDERING_WINDOWS.md), #926).
 - A view a host mounts itself can prove which view it is, and its rights end with its proof ([NATIVE_RENDERING](NATIVE_RENDERING.md#views-and-access), #910).
 
 ## [1.5.1] - 2026-12-11

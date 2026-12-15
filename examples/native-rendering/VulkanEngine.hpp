@@ -1,0 +1,881 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-15
+//
+// WebFront — examples
+// Role: The Vulkan engine of the example on Windows: the Boing Ball of a frame presented through a swapchain made on the HWND the adapter lends.
+// Thread: worker-safe | Alloc: unrestricted
+// LLM: Vulkan loaded from vulkan-1.dll at run time (headers only, nothing linked); the ray tracing stays on the CPU, Vulkan presents; done() runs when the
+// fence signaled
+
+// What this engine does on the GPU, and what it does not (docs/NATIVE_RENDERING_WINDOWS.md):
+//  - the frame's pixels are ray traced on the CPU, as in the host-loop example (`boing::pixel`), at the size of the surface;
+//  - they are copied into the image the swapchain gave by a transfer command of the engine's own queue, which then presents it.
+// So the instance, the device, the surface of the HWND, the swapchain, the images, the synchronization and the presentation are Vulkan's
+// and the engine's, with no pixel through the bridge; the shading is not a GPU shader. `done` runs when the fence of the command
+// signaled, which is when the image no longer needs the window from this engine. The swapchain and the surface of a window are
+// destroyed, after the device went idle, when the engine is given another window, at `retire()` and at destruction: never while a
+// frame still uses them. A presentation counts as "presented" when the swapchain accepted it, which is not a frame seen on a screen.
+
+#pragma once
+
+#include "Engine.hpp"
+#include "SceneControls.hpp"
+
+#if defined(_WIN32) && defined(WEBFRONT_VULKAN_ENGINE)
+
+    #include "../../include/webfront/system/WindowsCompat.hpp"
+
+    #include <algorithm>
+    #include <array>
+    #include <atomic>
+    #include <chrono>
+    #include <condition_variable>
+    #include <cstdint>
+    #include <cstring>
+    #include <functional>
+    #include <memory>
+    #include <mutex>
+    #include <string>
+    #include <thread>
+    #include <vector>
+
+    #define VK_NO_PROTOTYPES
+    #define VK_USE_PLATFORM_WIN32_KHR
+    #include <vulkan/vulkan.h>
+
+namespace nativerender {
+
+namespace vulkan {
+
+// The functions the engine calls, loaded by name. The X-lists keep the table, the loader and the checks in one place.
+    #define WF_VK_INSTANCE_FUNCTIONS(X)                                                                                                                        \
+        X(vkDestroyInstance)                                                                                                                                   \
+        X(vkEnumeratePhysicalDevices)                                                                                                                          \
+        X(vkGetPhysicalDeviceProperties)                                                                                                                       \
+        X(vkGetPhysicalDeviceQueueFamilyProperties)                                                                                                            \
+        X(vkGetPhysicalDeviceMemoryProperties)                                                                                                                 \
+        X(vkEnumerateDeviceExtensionProperties)                                                                                                                \
+        X(vkCreateDevice)                                                                                                                                      \
+        X(vkGetDeviceProcAddr)                                                                                                                                 \
+        X(vkDestroySurfaceKHR)                                                                                                                                 \
+        X(vkGetPhysicalDeviceSurfaceSupportKHR)                                                                                                                \
+        X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR)                                                                                                           \
+        X(vkGetPhysicalDeviceSurfaceFormatsKHR)                                                                                                                \
+        X(vkGetPhysicalDeviceSurfacePresentModesKHR)                                                                                                           \
+        X(vkCreateWin32SurfaceKHR)                                                                                                                             \
+        X(vkGetPhysicalDeviceWin32PresentationSupportKHR)
+
+    #define WF_VK_DEVICE_FUNCTIONS(X)                                                                                                                          \
+        X(vkDestroyDevice)                                                                                                                                     \
+        X(vkGetDeviceQueue)                                                                                                                                    \
+        X(vkDeviceWaitIdle)                                                                                                                                    \
+        X(vkCreateSwapchainKHR)                                                                                                                                \
+        X(vkDestroySwapchainKHR)                                                                                                                               \
+        X(vkGetSwapchainImagesKHR)                                                                                                                             \
+        X(vkAcquireNextImageKHR)                                                                                                                               \
+        X(vkQueuePresentKHR)                                                                                                                                   \
+        X(vkQueueSubmit)                                                                                                                                       \
+        X(vkCreateCommandPool)                                                                                                                                 \
+        X(vkDestroyCommandPool)                                                                                                                                \
+        X(vkAllocateCommandBuffers)                                                                                                                            \
+        X(vkResetCommandBuffer)                                                                                                                                \
+        X(vkBeginCommandBuffer)                                                                                                                                \
+        X(vkEndCommandBuffer)                                                                                                                                  \
+        X(vkCmdPipelineBarrier)                                                                                                                                \
+        X(vkCmdCopyBufferToImage)                                                                                                                              \
+        X(vkCmdWaitEvents)                                                                                                                                     \
+        X(vkCreateFence)                                                                                                                                       \
+        X(vkDestroyFence)                                                                                                                                      \
+        X(vkWaitForFences)                                                                                                                                     \
+        X(vkResetFences)                                                                                                                                       \
+        X(vkCreateSemaphore)                                                                                                                                   \
+        X(vkDestroySemaphore)                                                                                                                                  \
+        X(vkCreateEvent)                                                                                                                                       \
+        X(vkDestroyEvent)                                                                                                                                      \
+        X(vkSetEvent)                                                                                                                                          \
+        X(vkResetEvent)                                                                                                                                        \
+        X(vkCreateBuffer)                                                                                                                                      \
+        X(vkDestroyBuffer)                                                                                                                                     \
+        X(vkGetBufferMemoryRequirements)                                                                                                                       \
+        X(vkAllocateMemory)                                                                                                                                    \
+        X(vkFreeMemory)                                                                                                                                        \
+        X(vkBindBufferMemory)                                                                                                                                  \
+        X(vkMapMemory)                                                                                                                                         \
+        X(vkUnmapMemory)
+
+/// @brief The loader of Vulkan on this machine, or why there is none.
+struct Loader {
+    HMODULE                        module{nullptr};
+    PFN_vkGetInstanceProcAddr      getInstanceProcAddr{nullptr};
+    PFN_vkCreateInstance           createInstance{nullptr};
+    PFN_vkEnumerateInstanceVersion enumerateVersion{nullptr};
+    std::string                    why;
+
+    static const Loader& get() {
+        static const Loader loader = [] {
+            Loader result;
+            result.module = LoadLibraryW(L"vulkan-1.dll");
+            if (!result.module) {
+                result.why = "vulkan-1.dll is not installed: no Vulkan loader on this machine";
+                return result;
+            }
+            result.getInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+                reinterpret_cast<void*>(GetProcAddress(result.module, "vkGetInstanceProcAddr")));
+            if (!result.getInstanceProcAddr) {
+                result.why = "vulkan-1.dll has no vkGetInstanceProcAddr";
+                return result;
+            }
+            result.createInstance = reinterpret_cast<PFN_vkCreateInstance>(result.getInstanceProcAddr(nullptr, "vkCreateInstance"));
+            if (!result.createInstance)
+                result.why = "the Vulkan loader cannot create an instance";
+            return result;
+        }();
+        return loader;
+    }
+};
+
+/// Whether this machine has a Vulkan loader and a device that can present to a window; the reason when it has not. Makes and destroys an instance.
+inline std::string unavailableReason();
+
+}  // namespace vulkan
+
+/// @brief Presents the scene into a swapchain made on the HWND it is lent (`SurfaceKind::win32Window`): the `target` of `submit()`.
+class VulkanEngine final : public Engine {
+public:
+    struct Options {
+        unsigned threads{std::max(1U, std::thread::hardware_concurrency())};  ///< For the CPU ray tracing of a frame.
+        unsigned maxInFlight{2};                                              ///< Frames whose fence has not signaled.
+    };
+
+    VulkanEngine() : VulkanEngine(Options{}) { }
+    explicit VulkanEngine(Options options) : settings(options), shared(std::make_shared<Shared>()) {
+        if (settings.maxInFlight < 1)
+            settings.maxInFlight = 1;
+        if (settings.maxInFlight > slots.size())
+            settings.maxInFlight = static_cast<unsigned>(slots.size());
+    }
+    VulkanEngine(const VulkanEngine&)            = delete;
+    VulkanEngine& operator=(const VulkanEngine&) = delete;
+    ~VulkanEngine() override {
+        interrupt();
+        releaseFrames();
+        {
+            std::unique_lock lock{shared->mutex};
+            shared->changed.wait_for(lock, std::chrono::seconds(5), [&] {
+                return shared->inFlightFrames == 0;
+            });
+            shared->stopWaiter = true;
+        }
+        shared->changed.notify_all();
+        if (waiter.joinable())
+            waiter.join();
+        destroyAll();
+    }
+
+    void submit(const Frame& frame, void* target, std::function<void()> done) override {
+        {
+            std::unique_lock lock{shared->mutex};
+            shared->changed.wait(lock, [&] {
+                return shared->interrupted || shared->inFlightFrames < settings.maxInFlight;
+            });
+            if (shared->interrupted) {
+                lock.unlock();
+                done();
+                return;
+            }
+            ++shared->inFlightFrames;
+        }
+        bool cancelled = false;
+        if (!present(frame, static_cast<HWND>(target), done, cancelled))
+            finish(false, std::move(done), cancelled);  // a cancelled frame is neither shown nor a failure
+    }
+    void interrupt() noexcept override {
+        {
+            const std::scoped_lock lock{shared->mutex};
+            shared->interrupted = true;
+        }
+        shared->changed.notify_all();
+    }
+
+    /// Makes the instance and the device now, so that a machine without a Vulkan driver is known before the first frame: empty when
+    /// the engine can present, else the reason.
+    [[nodiscard]] std::string probe() {
+        const std::scoped_lock lock{gpu};
+        if (ensureDevice())
+            return {};
+        return lastFailure();
+    }
+    /// Destroys the swapchain and the surface of the window the engine presented into, once the device is idle: what an application does
+    /// when its window is about to go. Never needed between frames of the same window.
+    void retire() {
+        const std::scoped_lock lock{gpu};
+        if (device)
+            vkDeviceWaitIdle(device);
+        destroySwapchain();
+    }
+    /// Frames submitted from now on wait on the GPU, in their command buffer, until `releaseFrames()` sets the event they wait for: a
+    /// command in flight that a test or a diagnostic holds as long as it needs.
+    void holdFrames() {
+        {
+            const std::scoped_lock lock{shared->mutex};
+            gated = true;
+        }
+        const std::scoped_lock lock{gpu};
+        if (!ensureDevice())
+            return;
+        if (!gate)
+            gate = makeEvent();
+        else
+            vkResetEvent(device, gate);
+    }
+    void releaseFrames() {
+        {
+            const std::scoped_lock lock{shared->mutex};
+            gated = false;
+        }
+        const std::scoped_lock lock{gpu};
+        if (device && gate)
+            vkSetEvent(device, gate);
+    }
+    /// Frames the swapchain accepted for presentation (not frames seen on a screen), frames whose fence signaled, and frames that did not
+    /// reach the GPU (no surface, no size) or ended with an error.
+    [[nodiscard]] std::uint64_t presentedFrames() const noexcept {
+        return shared->presented.load();
+    }
+    [[nodiscard]] std::uint64_t completedFrames() const noexcept {
+        return shared->completed.load();
+    }
+    [[nodiscard]] std::uint64_t failedFrames() const noexcept {
+        return shared->failed.load();
+    }
+    [[nodiscard]] std::uint64_t swapchainsMade() const noexcept {
+        return shared->swapchains.load();
+    }
+    [[nodiscard]] std::string lastFailure() const {
+        const std::scoped_lock lock{shared->mutex};
+        return shared->failure;
+    }
+    /// The name of the physical device the engine uses, empty before the first frame.
+    [[nodiscard]] std::string deviceName() const {
+        const std::scoped_lock lock{shared->mutex};
+        return shared->device;
+    }
+
+private:
+    struct Shared {
+        mutable std::mutex         mutex;
+        std::condition_variable    changed;
+        unsigned                   inFlightFrames{0};
+        bool                       interrupted{false};
+        bool                       stopWaiter{false};
+        std::string                failure;
+        std::string                device;
+        std::atomic<std::uint64_t> presented{0};
+        std::atomic<std::uint64_t> completed{0};
+        std::atomic<std::uint64_t> failed{0};
+        std::atomic<std::uint64_t> swapchains{0};
+        void                       fail(std::string why) {
+            const std::scoped_lock lock{mutex};
+            failure = std::move(why);
+        }
+    };
+    /// One frame in flight: its command, its fence, and the buffer the pixels are copied from.
+    struct Slot {
+        VkCommandBuffer commands{nullptr};
+        VkFence         fence{nullptr};
+        VkSemaphore     acquired{nullptr};
+        VkBuffer        staging{nullptr};
+        VkDeviceMemory  memory{nullptr};
+        VkDeviceSize    capacity{0};
+        void*           mapped{nullptr};
+        bool            busy{false};
+    };
+    struct Pending {
+        std::size_t           slot;
+        std::function<void()> done;
+    };
+
+    void finish(bool ok, const std::function<void()>& done, bool cancelled = false) {
+        if (!cancelled)
+            ++(ok ? shared->completed : shared->failed);
+        {
+            const std::scoped_lock lock{shared->mutex};
+            --shared->inFlightFrames;
+        }
+        shared->changed.notify_all();
+        done();
+    }
+
+    /// The CPU part: the pixels of the frame at the size of the surface, in the byte order of the swapchain format. False when the
+    /// engine was interrupted meanwhile (the frame is then dropped).
+    bool render(const Frame& frame, int width, int height, std::uint32_t* pixels, bool swapRedBlue) const {
+        boing::Scene scene = frame.ball;
+        scene.width        = width;
+        scene.height       = height;
+        scene.samples      = 1;
+        std::atomic<int> nextRow{0};
+        const auto       rows = [&] {
+            for (int y = nextRow++; y < height && !stopping(); y = nextRow++)
+                for (int x = 0; x < width; ++x) {
+                    const std::uint32_t rgba                                                                            = boing::pixel(scene, x, y);
+                    pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] = swapRedBlue
+                                                                                                                              ? (rgba & 0xFF00FF00U)
+                                                                                                                                    | ((rgba & 0xFFU) << 16)
+                                                                                                                                    | ((rgba >> 16) & 0xFFU)
+                                                                                                                              : rgba;
+                }
+        };
+        for (std::uint32_t pass = 0; pass < std::max(1U, frame.passes); ++pass) {
+            nextRow = 0;
+            std::vector<std::jthread> workers;
+            for (unsigned worker = 1; worker < std::max(1U, settings.threads); ++worker)
+                workers.emplace_back(rows);
+            rows();
+            if (stopping())
+                return false;
+        }
+        return true;
+    }
+    bool stopping() const {
+        const std::scoped_lock lock{shared->mutex};
+        return shared->interrupted;
+    }
+
+    // ---- Vulkan objects ----
+
+    #define WF_VK_DECLARE(name) PFN_##name name{nullptr};
+    WF_VK_INSTANCE_FUNCTIONS(WF_VK_DECLARE)
+    WF_VK_DEVICE_FUNCTIONS(WF_VK_DECLARE)
+    #undef WF_VK_DECLARE
+
+    bool ensureDevice() {
+        if (device)
+            return true;
+        const auto& loader = vulkan::Loader::get();
+        if (!loader.createInstance) {
+            shared->fail(loader.why);
+            return false;
+        }
+        const char*       extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+        VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        application.pApplicationName = "WebFront native rendering";
+        application.apiVersion       = VK_API_VERSION_1_0;
+        VkInstanceCreateInfo instanceInfo{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        instanceInfo.pApplicationInfo        = &application;
+        instanceInfo.enabledExtensionCount   = 2;
+        instanceInfo.ppEnabledExtensionNames = extensions;
+        if (const auto made = loader.createInstance(&instanceInfo, nullptr, &instance); made != VK_SUCCESS) {
+            shared->fail("vkCreateInstance failed (" + std::to_string(made) + "): no Vulkan driver, or no VK_KHR_win32_surface");
+            return false;
+        }
+    #define WF_VK_LOAD_INSTANCE(name) name = reinterpret_cast<PFN_##name>(loader.getInstanceProcAddr(instance, #name));
+        WF_VK_INSTANCE_FUNCTIONS(WF_VK_LOAD_INSTANCE)
+    #undef WF_VK_LOAD_INSTANCE
+        std::uint32_t count = 0;
+        vkEnumeratePhysicalDevices(instance, &count, nullptr);
+        std::vector<VkPhysicalDevice> devices(count);
+        vkEnumeratePhysicalDevices(instance, &count, devices.data());
+        int best = -1;
+        for (const auto candidate : devices) {
+            std::uint32_t families = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, nullptr);
+            std::vector<VkQueueFamilyProperties> properties(families);
+            vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, properties.data());
+            std::uint32_t extensionCount = 0;
+            vkEnumerateDeviceExtensionProperties(candidate, nullptr, &extensionCount, nullptr);
+            std::vector<VkExtensionProperties> available(extensionCount);
+            vkEnumerateDeviceExtensionProperties(candidate, nullptr, &extensionCount, available.data());
+            const bool swapchainAvailable = std::ranges::any_of(available, [](const VkExtensionProperties& property) {
+                return std::strcmp(property.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0;
+            });
+            if (!swapchainAvailable)
+                continue;
+            for (std::uint32_t family = 0; family < families; ++family) {
+                if (!(properties[family].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_TRANSFER_BIT))
+                    || !vkGetPhysicalDeviceWin32PresentationSupportKHR(candidate, family))
+                    continue;
+                VkPhysicalDeviceProperties props{};
+                vkGetPhysicalDeviceProperties(candidate, &props);
+                // A discrete GPU first, whatever order the loader lists them in.
+                const int rank = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? 3
+                                 : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2
+                                                                                              : 1;
+                if (rank > best) {
+                    best        = rank;
+                    physical    = candidate;
+                    queueFamily = family;
+                    const std::scoped_lock lock{shared->mutex};
+                    shared->device = props.deviceName;
+                }
+                break;
+            }
+        }
+        if (!physical) {
+            shared->fail("no Vulkan device can present to a window of this machine");
+            return false;
+        }
+        const float             priority = 1.0F;
+        VkDeviceQueueCreateInfo queueInfo{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+        queueInfo.queueFamilyIndex            = queueFamily;
+        queueInfo.queueCount                  = 1;
+        queueInfo.pQueuePriorities            = &priority;
+        const char*        deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        VkDeviceCreateInfo deviceInfo{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+        deviceInfo.queueCreateInfoCount    = 1;
+        deviceInfo.pQueueCreateInfos       = &queueInfo;
+        deviceInfo.enabledExtensionCount   = 1;
+        deviceInfo.ppEnabledExtensionNames = deviceExtensions;
+        if (const auto made = vkCreateDevice(physical, &deviceInfo, nullptr, &device); made != VK_SUCCESS) {
+            shared->fail("vkCreateDevice failed (" + std::to_string(made) + ")");
+            device = nullptr;
+            return false;
+        }
+    #define WF_VK_LOAD_DEVICE(name) name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name));
+        WF_VK_DEVICE_FUNCTIONS(WF_VK_LOAD_DEVICE)
+    #undef WF_VK_LOAD_DEVICE
+        vkGetDeviceQueue(device, queueFamily, 0, &queue);
+        VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        poolInfo.flags            = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        poolInfo.queueFamilyIndex = queueFamily;
+        if (vkCreateCommandPool(device, &poolInfo, nullptr, &pool) != VK_SUCCESS) {
+            shared->fail("vkCreateCommandPool failed");
+            return false;
+        }
+        for (std::size_t index = 0; index < settings.maxInFlight; ++index) {
+            auto&                       slot = slots[index];
+            VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            allocate.commandPool        = pool;
+            allocate.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            allocate.commandBufferCount = 1;
+            VkFenceCreateInfo     fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            if (vkAllocateCommandBuffers(device, &allocate, &slot.commands) != VK_SUCCESS || vkCreateFence(device, &fence, nullptr, &slot.fence) != VK_SUCCESS
+                || vkCreateSemaphore(device, &semaphore, nullptr, &slot.acquired) != VK_SUCCESS) {
+                shared->fail("the frame resources could not be made");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    VkEvent makeEvent() {
+        VkEventCreateInfo info{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+        VkEvent           made = nullptr;
+        vkCreateEvent(device, &info, nullptr, &made);
+        return made;
+    }
+
+    bool makeStaging(Slot& slot, VkDeviceSize bytes) {
+        if (slot.capacity >= bytes)
+            return true;
+        if (slot.staging) {
+            vkUnmapMemory(device, slot.memory);
+            vkDestroyBuffer(device, slot.staging, nullptr);
+            vkFreeMemory(device, slot.memory, nullptr);
+            slot = Slot{slot.commands, slot.fence, slot.acquired, nullptr, nullptr, 0, nullptr, slot.busy};
+        }
+        VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        info.size        = bytes;
+        info.usage       = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (vkCreateBuffer(device, &info, nullptr, &slot.staging) != VK_SUCCESS)
+            return false;
+        VkMemoryRequirements requirements{};
+        vkGetBufferMemoryRequirements(device, slot.staging, &requirements);
+        VkPhysicalDeviceMemoryProperties memory{};
+        vkGetPhysicalDeviceMemoryProperties(physical, &memory);
+        for (std::uint32_t type = 0; type < memory.memoryTypeCount; ++type) {
+            constexpr auto wanted = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            if (!(requirements.memoryTypeBits & (1U << type)) || (memory.memoryTypes[type].propertyFlags & wanted) != wanted)
+                continue;
+            VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            allocate.allocationSize  = requirements.size;
+            allocate.memoryTypeIndex = type;
+            if (vkAllocateMemory(device, &allocate, nullptr, &slot.memory) != VK_SUCCESS)
+                break;
+            if (vkBindBufferMemory(device, slot.staging, slot.memory, 0) != VK_SUCCESS
+                || vkMapMemory(device, slot.memory, 0, VK_WHOLE_SIZE, 0, &slot.mapped) != VK_SUCCESS) {
+                vkFreeMemory(device, slot.memory, nullptr);
+                slot.memory = nullptr;
+                break;
+            }
+            slot.capacity = bytes;
+            return true;
+        }
+        vkDestroyBuffer(device, slot.staging, nullptr);
+        slot.staging = nullptr;
+        return false;
+    }
+
+    void destroySwapchain() {
+        if (!device)
+            return;
+        for (const auto semaphore : renderDone)
+            vkDestroySemaphore(device, semaphore, nullptr);
+        renderDone.clear();
+        images.clear();
+        if (swapchain) {
+            vkDestroySwapchainKHR(device, swapchain, nullptr);
+            swapchain = nullptr;
+        }
+        if (surface) {
+            vkDestroySurfaceKHR(instance, surface, nullptr);
+            surface = nullptr;
+        }
+        window = nullptr;
+    }
+
+    void destroyAll() {
+        const std::scoped_lock lock{gpu};
+        if (device) {
+            vkDeviceWaitIdle(device);
+            destroySwapchain();
+            for (std::size_t index = 0; index < settings.maxInFlight; ++index) {
+                auto& slot = slots[index];
+                if (slot.staging) {
+                    vkUnmapMemory(device, slot.memory);
+                    vkDestroyBuffer(device, slot.staging, nullptr);
+                    vkFreeMemory(device, slot.memory, nullptr);
+                }
+                if (slot.acquired)
+                    vkDestroySemaphore(device, slot.acquired, nullptr);
+                if (slot.fence)
+                    vkDestroyFence(device, slot.fence, nullptr);
+            }
+            if (gate)
+                vkDestroyEvent(device, gate, nullptr);
+            if (pool)
+                vkDestroyCommandPool(device, pool, nullptr);
+            vkDestroyDevice(device, nullptr);
+            device = nullptr;
+        }
+        if (instance && vkDestroyInstance) {
+            vkDestroyInstance(instance, nullptr);
+            instance = nullptr;
+        }
+    }
+
+    /// The size of the surface now, in pixels: its swapchain extent when Windows gives one, else the client area of the window.
+    bool surfaceExtent(VkSurfaceCapabilitiesKHR& caps, VkExtent2D& size) {
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps) != VK_SUCCESS)
+            return false;
+        size = caps.currentExtent;
+        if (size.width == 0xFFFFFFFFU) {
+            RECT area{};
+            GetClientRect(window, &area);
+            size = {static_cast<std::uint32_t>(area.right - area.left), static_cast<std::uint32_t>(area.bottom - area.top)};
+        }
+        size.width  = std::clamp(size.width, caps.minImageExtent.width, std::max(caps.minImageExtent.width, caps.maxImageExtent.width));
+        size.height = std::clamp(size.height, caps.minImageExtent.height, std::max(caps.minImageExtent.height, caps.maxImageExtent.height));
+        return size.width >= 1 && size.height >= 1 && caps.currentExtent.width != 0;
+    }
+
+    /// Makes the swapchain for the window at its current size, replacing the one that is stale. Called with the device idle.
+    bool makeSwapchain(const VkSurfaceCapabilitiesKHR& caps, VkExtent2D wanted) {
+        std::uint32_t formatCount = 0;
+        vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &formatCount, nullptr);
+        std::vector<VkSurfaceFormatKHR> formats(formatCount);
+        vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &formatCount, formats.data());
+        VkSurfaceFormatKHR chosen{};
+        for (const auto& candidate : formats)
+            if (candidate.format == VK_FORMAT_B8G8R8A8_UNORM || (chosen.format == VK_FORMAT_UNDEFINED && candidate.format == VK_FORMAT_R8G8B8A8_UNORM))
+                chosen = candidate;
+        if (chosen.format == VK_FORMAT_UNDEFINED) {
+            shared->fail("the surface offers neither B8G8R8A8_UNORM nor R8G8B8A8_UNORM");
+            return false;
+        }
+        if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+            shared->fail("the surface cannot be the target of a copy");
+            return false;
+        }
+        VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+        info.surface       = surface;
+        info.minImageCount = std::max(caps.minImageCount, 3U);
+        if (caps.maxImageCount > 0)
+            info.minImageCount = std::min(info.minImageCount, caps.maxImageCount);
+        info.imageFormat      = chosen.format;
+        info.imageColorSpace  = chosen.colorSpace;
+        info.imageExtent      = wanted;
+        info.imageArrayLayers = 1;
+        info.imageUsage       = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        info.preTransform     = caps.currentTransform;
+        info.compositeAlpha   = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
+                                                                                                   : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+        info.presentMode      = VK_PRESENT_MODE_FIFO_KHR;  // always available: the display's own pace
+        info.clipped          = VK_TRUE;
+        info.oldSwapchain     = swapchain;
+        VkSwapchainKHR made   = nullptr;
+        const auto     result = vkCreateSwapchainKHR(device, &info, nullptr, &made);
+        if (swapchain) {
+            vkDestroySwapchainKHR(device, swapchain, nullptr);
+            swapchain = nullptr;
+        }
+        for (const auto semaphore : renderDone)
+            vkDestroySemaphore(device, semaphore, nullptr);
+        renderDone.clear();
+        if (result != VK_SUCCESS) {
+            shared->fail("vkCreateSwapchainKHR failed (" + std::to_string(result) + ")");
+            return false;
+        }
+        swapchain           = made;
+        format              = chosen.format;
+        extent              = wanted;
+        std::uint32_t count = 0;
+        vkGetSwapchainImagesKHR(device, swapchain, &count, nullptr);
+        images.assign(count, nullptr);
+        vkGetSwapchainImagesKHR(device, swapchain, &count, images.data());
+        for (std::uint32_t index = 0; index < count; ++index) {
+            VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            VkSemaphore           created = nullptr;
+            vkCreateSemaphore(device, &semaphore, nullptr, &created);
+            renderDone.push_back(created);
+        }
+        ++shared->swapchains;
+        return true;
+    }
+
+    /// The swapchain of `target` at its present size: makes the surface when the window is a new one, the swapchain when the size changed
+    /// or the last present said it was stale. False with the reason in `failure`.
+    bool prepare(HWND target, VkExtent2D& size, bool& cancelled) {
+        if (!ensureDevice())
+            return false;
+        if (window != target) {
+            vkDeviceWaitIdle(device);
+            destroySwapchain();
+            VkWin32SurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
+            info.hinstance = GetModuleHandleW(nullptr);
+            info.hwnd      = target;
+            if (const auto made = vkCreateWin32SurfaceKHR(instance, &info, nullptr, &surface); made != VK_SUCCESS) {
+                surface = nullptr;
+                shared->fail("vkCreateWin32SurfaceKHR failed (" + std::to_string(made) + "): the window is gone");
+                return false;
+            }
+            window             = target;
+            VkBool32 supported = VK_FALSE;
+            vkGetPhysicalDeviceSurfaceSupportKHR(physical, queueFamily, surface, &supported);
+            if (!supported) {
+                shared->fail("the queue family cannot present to this window");
+                return false;
+            }
+        }
+        VkSurfaceCapabilitiesKHR caps{};
+        if (!surfaceExtent(caps, size)) {
+            shared->fail("the surface has no pixel (a minimized or empty window): current " + std::to_string(caps.currentExtent.width) + "x"
+                         + std::to_string(caps.currentExtent.height) + ", min " + std::to_string(caps.minImageExtent.width) + "x"
+                         + std::to_string(caps.minImageExtent.height) + ", max " + std::to_string(caps.maxImageExtent.width) + "x"
+                         + std::to_string(caps.maxImageExtent.height));
+            return false;
+        }
+        if (!swapchain || stale || size.width != extent.width || size.height != extent.height) {
+            vkDeviceWaitIdle(device);
+            stale = false;
+            if (!makeSwapchain(caps, size))
+                return false;
+        }
+        size = extent;
+        return !stopping() || (cancelled = true, false);
+    }
+
+    /// Records and submits the frame; false when it could not reach the GPU (the caller then finishes it as failed).
+    bool present(const Frame& frame, HWND target, const std::function<void()>& done, bool& cancelled) {
+        std::size_t slotIndex = 0;
+        VkExtent2D  size{};
+        {
+            const std::scoped_lock lock{gpu};
+            if (!prepare(target, size, cancelled))
+                return false;
+            // A slot is free when its frame completed: the in-flight count ahead of this call leaves at least one.
+            bool found = false;
+            for (std::size_t index = 0; index < settings.maxInFlight; ++index)
+                if (!slots[index].busy) {
+                    slotIndex = index;
+                    found     = true;
+                    break;
+                }
+            if (!found) {
+                shared->fail("no frame slot is free");
+                return false;
+            }
+            slots[slotIndex].busy = true;
+        }
+        auto&      slot    = slots[slotIndex];
+        const auto release = [&](bool freeSlot = true) {
+            const std::scoped_lock lock{gpu};
+            if (freeSlot)
+                slot.busy = false;
+        };
+        const bool swap  = format == VK_FORMAT_B8G8R8A8_UNORM;
+        const auto bytes = static_cast<VkDeviceSize>(size.width) * size.height * 4;
+        {
+            const std::scoped_lock lock{gpu};
+            if (!makeStaging(slot, bytes)) {
+                slot.busy = false;
+                shared->fail("the staging buffer of the frame could not be made");
+                return false;
+            }
+        }
+        if (!render(frame, static_cast<int>(size.width), static_cast<int>(size.height), static_cast<std::uint32_t*>(slot.mapped), swap)) {
+            release();
+            cancelled = true;  // interrupted: the lease goes back, nothing failed
+            return false;
+        }
+        const std::scoped_lock lock{gpu};
+        std::uint32_t          image    = 0;
+        const auto             acquired = vkAcquireNextImageKHR(device, swapchain, 1'000'000'000ULL, slot.acquired, nullptr, &image);
+        if (acquired == VK_ERROR_OUT_OF_DATE_KHR || acquired == VK_ERROR_SURFACE_LOST_KHR) {
+            stale     = true;  // the window changed under the swapchain: the next frame makes another
+            slot.busy = false;
+            shared->fail("the swapchain was out of date at the acquisition; the next frame makes another");
+            return false;
+        }
+        if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
+            slot.busy = false;
+            shared->fail("vkAcquireNextImageKHR failed (" + std::to_string(acquired) + ")");
+            return false;
+        }
+        vkResetFences(device, 1, &slot.fence);
+        vkResetCommandBuffer(slot.commands, 0);
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(slot.commands, &begin);
+        VkEvent waitFor = nullptr;
+        {
+            const std::scoped_lock state{shared->mutex};
+            if (gated)
+                waitFor = gate;
+        }
+        if (waitFor)  // a command the host holds on the GPU: it waits for an event that the host sets
+            vkCmdWaitEvents(slot.commands, 1, &waitFor, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, nullptr, 0, nullptr, 0, nullptr);
+        VkImageMemoryBarrier toTransfer{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        toTransfer.srcAccessMask       = 0;
+        toTransfer.dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
+        toTransfer.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
+        toTransfer.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toTransfer.image               = images[image];
+        toTransfer.subresourceRange    = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toTransfer);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent      = {size.width, size.height, 1};
+        vkCmdCopyBufferToImage(slot.commands, slot.staging, images[image], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        VkImageMemoryBarrier toPresent = toTransfer;
+        toPresent.srcAccessMask        = VK_ACCESS_TRANSFER_WRITE_BIT;
+        toPresent.dstAccessMask        = 0;
+        toPresent.oldLayout            = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        toPresent.newLayout            = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &toPresent);
+        vkEndCommandBuffer(slot.commands);
+        const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        VkSubmitInfo               submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.waitSemaphoreCount   = 1;
+        submit.pWaitSemaphores      = &slot.acquired;
+        submit.pWaitDstStageMask    = &waitStage;
+        submit.commandBufferCount   = 1;
+        submit.pCommandBuffers      = &slot.commands;
+        submit.signalSemaphoreCount = 1;
+        submit.pSignalSemaphores    = &renderDone[image];
+        if (const auto sent = vkQueueSubmit(queue, 1, &submit, slot.fence); sent != VK_SUCCESS) {
+            slot.busy = false;
+            stale     = true;
+            shared->fail("vkQueueSubmit failed (" + std::to_string(sent) + ")");
+            return false;
+        }
+        VkPresentInfoKHR presenting{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        presenting.waitSemaphoreCount = 1;
+        presenting.pWaitSemaphores    = &renderDone[image];
+        presenting.swapchainCount     = 1;
+        presenting.pSwapchains        = &swapchain;
+        presenting.pImageIndices      = &image;
+        const auto shown              = vkQueuePresentKHR(queue, &presenting);
+        if (shown == VK_SUCCESS || shown == VK_SUBOPTIMAL_KHR)
+            ++shared->presented;
+        else if (shown == VK_ERROR_OUT_OF_DATE_KHR || shown == VK_ERROR_SURFACE_LOST_KHR)
+            stale = true;  // the frame was copied but not shown: the swapchain is made again for the next one
+        else
+            shared->fail("vkQueuePresentKHR failed (" + std::to_string(shown) + ")");
+        if (shown == VK_SUBOPTIMAL_KHR)
+            stale = true;
+        // The fence of this slot is what the waiter thread waits for: `done` runs when it signaled.
+        {
+            const std::scoped_lock pending{shared->mutex};
+            queued.push_back({slotIndex, done});
+            if (!waiter.joinable())
+                waiter = std::thread([this] {
+                    waitFences();
+                });
+        }
+        shared->changed.notify_all();
+        return true;
+    }
+
+    /// The thread that turns a fence into the end of a frame, in the order the frames were submitted.
+    void waitFences() {
+        for (;;) {
+            Pending next;
+            {
+                std::unique_lock lock{shared->mutex};
+                shared->changed.wait(lock, [&] {
+                    return shared->stopWaiter || !queued.empty();
+                });
+                if (queued.empty())
+                    return;  // stopped, with nothing left to wait for
+                next = std::move(queued.front());
+                queued.erase(queued.begin());
+            }
+            VkResult waited = VK_TIMEOUT;
+            VkFence  fence  = slots[next.slot].fence;
+            // Bounded waits: a lost device must not hold the engine forever.
+            for (int attempt = 0; attempt < 600 && waited == VK_TIMEOUT; ++attempt)
+                waited = vkWaitForFences(device, 1, &fence, VK_TRUE, 100'000'000ULL);
+            if (waited != VK_SUCCESS)
+                shared->fail("a frame never completed on the GPU (" + std::to_string(waited) + ")");
+            {
+                const std::scoped_lock lock{gpu};
+                slots[next.slot].busy = false;
+            }
+            finish(waited == VK_SUCCESS, next.done);
+        }
+    }
+
+    Options                  settings;
+    std::shared_ptr<Shared>  shared;
+    std::mutex               gpu;           ///< The Vulkan objects below: the submitting thread and the waiter share the queue and the slots.
+    bool                     gated{false};  ///< Under `shared->mutex`.
+    VkEvent                  gate{nullptr};
+    VkInstance               instance{nullptr};
+    VkPhysicalDevice         physical{nullptr};
+    VkDevice                 device{nullptr};
+    VkQueue                  queue{nullptr};
+    std::uint32_t            queueFamily{0};
+    VkCommandPool            pool{nullptr};
+    std::array<Slot, 4>      slots{};
+    std::vector<Pending>     queued;  ///< Under `shared->mutex`.
+    std::thread              waiter;
+    HWND                     window{nullptr};
+    VkSurfaceKHR             surface{nullptr};
+    VkSwapchainKHR           swapchain{nullptr};
+    VkFormat                 format{VK_FORMAT_UNDEFINED};
+    VkExtent2D               extent{};
+    std::vector<VkImage>     images;
+    std::vector<VkSemaphore> renderDone;
+    bool                     stale{false};
+};
+
+namespace vulkan {
+
+inline std::string unavailableReason() {
+    const auto& loader = Loader::get();
+    if (!loader.createInstance)
+        return loader.why;
+    return {};
+}
+
+}  // namespace vulkan
+
+}  // namespace nativerender
+
+#endif
