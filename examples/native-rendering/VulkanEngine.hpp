@@ -734,153 +734,152 @@ private:
             cancelled = true;
             return false;
         }
-    }
-    if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
-        slot.busy = false;
-        shared->fail("vkAcquireNextImageKHR failed (" + std::to_string(acquired) + ")");
-        return false;
-    }
-    vkResetFences(device, 1, &slot.fence);
-    vkResetCommandBuffer(slot.commands, 0);
-    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(slot.commands, &begin);
-    VkEvent waitFor = nullptr;
-    {
-        const std::scoped_lock state{shared->mutex};
-        if (gated)
-            waitFor = gate;
-    }
-    if (waitFor)  // a command the host holds on the GPU: it waits for an event that the host sets
-        vkCmdWaitEvents(slot.commands, 1, &waitFor, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, nullptr, 0, nullptr, 0, nullptr);
-    VkImageMemoryBarrier toTransfer{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    toTransfer.srcAccessMask       = 0;
-    toTransfer.dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
-    toTransfer.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
-    toTransfer.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    toTransfer.image               = images[image];
-    toTransfer.subresourceRange    = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toTransfer);
-    VkBufferImageCopy region{};
-    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.imageExtent      = {size.width, size.height, 1};
-    vkCmdCopyBufferToImage(slot.commands, slot.staging, images[image], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-    VkImageMemoryBarrier toPresent = toTransfer;
-    toPresent.srcAccessMask        = VK_ACCESS_TRANSFER_WRITE_BIT;
-    toPresent.dstAccessMask        = 0;
-    toPresent.oldLayout            = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    toPresent.newLayout            = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &toPresent);
-    vkEndCommandBuffer(slot.commands);
-    const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    VkSubmitInfo               submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    submit.waitSemaphoreCount   = 1;
-    submit.pWaitSemaphores      = &slot.acquired;
-    submit.pWaitDstStageMask    = &waitStage;
-    submit.commandBufferCount   = 1;
-    submit.pCommandBuffers      = &slot.commands;
-    submit.signalSemaphoreCount = 1;
-    submit.pSignalSemaphores    = &renderDone[image];
-    if (const auto sent = vkQueueSubmit(queue, 1, &submit, slot.fence); sent != VK_SUCCESS) {
-        slot.busy = false;
-        stale     = true;
-        shared->fail("vkQueueSubmit failed (" + std::to_string(sent) + ")");
-        return false;
-    }
-    VkPresentInfoKHR presenting{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
-    presenting.waitSemaphoreCount = 1;
-    presenting.pWaitSemaphores    = &renderDone[image];
-    presenting.swapchainCount     = 1;
-    presenting.pSwapchains        = &swapchain;
-    presenting.pImageIndices      = &image;
-    const auto shown              = vkQueuePresentKHR(queue, &presenting);
-    if (shown == VK_SUCCESS || shown == VK_SUBOPTIMAL_KHR)
-        ++shared->presented;
-    else if (shown == VK_ERROR_OUT_OF_DATE_KHR || shown == VK_ERROR_SURFACE_LOST_KHR)
-        stale = true;  // the frame was copied but not shown: the swapchain is made again for the next one
-    else
-        shared->fail("vkQueuePresentKHR failed (" + std::to_string(shown) + ")");
-    if (shown == VK_SUBOPTIMAL_KHR)
-        stale = true;
-    // The fence of this slot is what the waiter thread waits for: `done` runs when it signaled.
-    {
-        const std::scoped_lock pending{shared->mutex};
-        queued.push_back({slotIndex, done});
-        if (!waiter.joinable())
-            waiter = std::thread([this] {
-                waitFences();
-            });
-    }
-    shared->changed.notify_all();
-    return true;
-}
-
-/// The thread that turns a fence into the end of a frame, in the order the frames were submitted.
-void waitFences() {
-    for (;;) {
-        Pending next;
-        {
-            std::unique_lock lock{shared->mutex};
-            shared->changed.wait(lock, [&] {
-                return shared->stopWaiter || !queued.empty();
-            });
-            if (queued.empty())
-                return;  // stopped, with nothing left to wait for
-            next = std::move(queued.front());
-            queued.erase(queued.begin());
+        if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
+            slot.busy = false;
+            shared->fail("vkAcquireNextImageKHR failed (" + std::to_string(acquired) + ")");
+            return false;
         }
-        VkResult waited = VK_TIMEOUT;
-        VkFence  fence  = slots[next.slot].fence;
-        // A timeout is not an answer: the command may still use the image, the staging buffer and the window. Only a signaled fence or an
-        // error of the device (lost, out of memory) ends a frame; when the engine itself is going away the frame is abandoned unreleased.
+        vkResetFences(device, 1, &slot.fence);
+        vkResetCommandBuffer(slot.commands, 0);
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(slot.commands, &begin);
+        VkEvent waitFor = nullptr;
+        {
+            const std::scoped_lock state{shared->mutex};
+            if (gated)
+                waitFor = gate;
+        }
+        if (waitFor)  // a command the host holds on the GPU: it waits for an event that the host sets
+            vkCmdWaitEvents(slot.commands, 1, &waitFor, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, nullptr, 0, nullptr, 0, nullptr);
+        VkImageMemoryBarrier toTransfer{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        toTransfer.srcAccessMask       = 0;
+        toTransfer.dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
+        toTransfer.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
+        toTransfer.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toTransfer.image               = images[image];
+        toTransfer.subresourceRange    = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toTransfer);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent      = {size.width, size.height, 1};
+        vkCmdCopyBufferToImage(slot.commands, slot.staging, images[image], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        VkImageMemoryBarrier toPresent = toTransfer;
+        toPresent.srcAccessMask        = VK_ACCESS_TRANSFER_WRITE_BIT;
+        toPresent.dstAccessMask        = 0;
+        toPresent.oldLayout            = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        toPresent.newLayout            = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &toPresent);
+        vkEndCommandBuffer(slot.commands);
+        const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        VkSubmitInfo               submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.waitSemaphoreCount   = 1;
+        submit.pWaitSemaphores      = &slot.acquired;
+        submit.pWaitDstStageMask    = &waitStage;
+        submit.commandBufferCount   = 1;
+        submit.pCommandBuffers      = &slot.commands;
+        submit.signalSemaphoreCount = 1;
+        submit.pSignalSemaphores    = &renderDone[image];
+        if (const auto sent = vkQueueSubmit(queue, 1, &submit, slot.fence); sent != VK_SUCCESS) {
+            slot.busy = false;
+            stale     = true;
+            shared->fail("vkQueueSubmit failed (" + std::to_string(sent) + ")");
+            return false;
+        }
+        VkPresentInfoKHR presenting{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        presenting.waitSemaphoreCount = 1;
+        presenting.pWaitSemaphores    = &renderDone[image];
+        presenting.swapchainCount     = 1;
+        presenting.pSwapchains        = &swapchain;
+        presenting.pImageIndices      = &image;
+        const auto shown              = vkQueuePresentKHR(queue, &presenting);
+        if (shown == VK_SUCCESS || shown == VK_SUBOPTIMAL_KHR)
+            ++shared->presented;
+        else if (shown == VK_ERROR_OUT_OF_DATE_KHR || shown == VK_ERROR_SURFACE_LOST_KHR)
+            stale = true;  // the frame was copied but not shown: the swapchain is made again for the next one
+        else
+            shared->fail("vkQueuePresentKHR failed (" + std::to_string(shown) + ")");
+        if (shown == VK_SUBOPTIMAL_KHR)
+            stale = true;
+        // The fence of this slot is what the waiter thread waits for: `done` runs when it signaled.
+        {
+            const std::scoped_lock pending{shared->mutex};
+            queued.push_back({slotIndex, done});
+            if (!waiter.joinable())
+                waiter = std::thread([this] {
+                    waitFences();
+                });
+        }
+        shared->changed.notify_all();
+        return true;
+    }
+
+    /// The thread that turns a fence into the end of a frame, in the order the frames were submitted.
+    void waitFences() {
         for (;;) {
-            waited = vkWaitForFences(device, 1, &fence, VK_TRUE, 100'000'000ULL);
-            if (waited != VK_TIMEOUT)
-                break;
-            const std::scoped_lock lock{shared->mutex};
-            if (shared->stopWaiter)
-                return;
+            Pending next;
+            {
+                std::unique_lock lock{shared->mutex};
+                shared->changed.wait(lock, [&] {
+                    return shared->stopWaiter || !queued.empty();
+                });
+                if (queued.empty())
+                    return;  // stopped, with nothing left to wait for
+                next = std::move(queued.front());
+                queued.erase(queued.begin());
+            }
+            VkResult waited = VK_TIMEOUT;
+            VkFence  fence  = slots[next.slot].fence;
+            // A timeout is not an answer: the command may still use the image, the staging buffer and the window. Only a signaled fence or an
+            // error of the device (lost, out of memory) ends a frame; when the engine itself is going away the frame is abandoned unreleased.
+            for (;;) {
+                waited = vkWaitForFences(device, 1, &fence, VK_TRUE, 100'000'000ULL);
+                if (waited != VK_TIMEOUT)
+                    break;
+                const std::scoped_lock lock{shared->mutex};
+                if (shared->stopWaiter)
+                    return;
+            }
+            if (waited != VK_SUCCESS)
+                shared->fail("a frame never completed on the GPU (" + std::to_string(waited) + ")");
+            // The fence says the copy ended, not that the presentation did: the queue goes idle before the lease can go back, so that the
+            // window is never destroyed under a presentation still in the queue (no present-wait extension is assumed).
+            if (waited == VK_SUCCESS) {
+                const std::scoped_lock lock{gpu};
+                vkQueueWaitIdle(queue);
+            }
+            {
+                const std::scoped_lock lock{gpu};
+                slots[next.slot].busy = false;
+            }
+            finish(waited == VK_SUCCESS, next.done);
         }
-        if (waited != VK_SUCCESS)
-            shared->fail("a frame never completed on the GPU (" + std::to_string(waited) + ")");
-        // The fence says the copy ended, not that the presentation did: the queue goes idle before the lease can go back, so that the
-        // window is never destroyed under a presentation still in the queue (no present-wait extension is assumed).
-        if (waited == VK_SUCCESS) {
-            const std::scoped_lock lock{gpu};
-            vkQueueWaitIdle(queue);
-        }
-        {
-            const std::scoped_lock lock{gpu};
-            slots[next.slot].busy = false;
-        }
-        finish(waited == VK_SUCCESS, next.done);
     }
-}
 
-Options                  settings;
-std::shared_ptr<Shared>  shared;
-std::mutex               gpu;           ///< The Vulkan objects below: the submitting thread and the waiter share the queue and the slots.
-bool                     gated{false};  ///< Under `shared->mutex`.
-VkEvent                  gate{nullptr};
-VkInstance               instance{nullptr};
-VkPhysicalDevice         physical{nullptr};
-VkDevice                 device{nullptr};
-VkQueue                  queue{nullptr};
-std::uint32_t            queueFamily{0};
-VkCommandPool            pool{nullptr};
-std::array<Slot, 4>      slots{};
-std::vector<Pending>     queued;  ///< Under `shared->mutex`.
-std::thread              waiter;
-HWND                     window{nullptr};
-VkSurfaceKHR             surface{nullptr};
-VkSwapchainKHR           swapchain{nullptr};
-VkFormat                 format{VK_FORMAT_UNDEFINED};
-VkExtent2D               extent{};
-std::vector<VkImage>     images;
-std::vector<VkSemaphore> renderDone;
-bool                     stale{false};
+    Options                  settings;
+    std::shared_ptr<Shared>  shared;
+    std::mutex               gpu;           ///< The Vulkan objects below: the submitting thread and the waiter share the queue and the slots.
+    bool                     gated{false};  ///< Under `shared->mutex`.
+    VkEvent                  gate{nullptr};
+    VkInstance               instance{nullptr};
+    VkPhysicalDevice         physical{nullptr};
+    VkDevice                 device{nullptr};
+    VkQueue                  queue{nullptr};
+    std::uint32_t            queueFamily{0};
+    VkCommandPool            pool{nullptr};
+    std::array<Slot, 4>      slots{};
+    std::vector<Pending>     queued;  ///< Under `shared->mutex`.
+    std::thread              waiter;
+    HWND                     window{nullptr};
+    VkSurfaceKHR             surface{nullptr};
+    VkSwapchainKHR           swapchain{nullptr};
+    VkFormat                 format{VK_FORMAT_UNDEFINED};
+    VkExtent2D               extent{};
+    std::vector<VkImage>     images;
+    std::vector<VkSemaphore> renderDone;
+    bool                     stale{false};
 };
 
 namespace vulkan {
