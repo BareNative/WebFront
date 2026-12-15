@@ -156,7 +156,7 @@ non ; les générations révoquées qui ont encore des emprunts se vident indép
 | attachée | suspension | suspendue | emprunts refusés |
 | suspendue | reprise | non suspendue | emprunts acceptés si présentable |
 | attachée | conteneur perdu (recréation attendue) | attachée, sans vue ni surface | vue détruite, preuve révoquée, `g` révoquée |
-| attachée | remontage dans un conteneur | nouvelle vue, sans surface | `g` révoquée ; ancienne vue et abonnement détruits avant les nouveaux |
+| attachée | remontage dans un conteneur | nouvelle vue, sans surface, non suspendue | `g` révoquée ; ancienne vue et abonnement détruits avant les nouveaux |
 | attachée | conteneur fermé, `detach`, destruction | détachée | tout est révoqué puis libéré |
 | détachée | `detach`, événement | détachée | sans effet |
 
@@ -254,6 +254,22 @@ Examinées avec #498 et #904, à éprouver sur l'hôte simulé (#911) puis sur a
 4. L'hôte peut annoncer les marges sûres et la rotation avec la géométrie.
 5. La vue et la surface sont deux objets distincts sur les deux systèmes (WebView et SurfaceView, WKWebView et
    CAMetalLayer), ou peuvent être présentées comme telles par l'adaptateur.
+
+## Revue des deux séquences simulées (#911)
+
+`test/unit/GraphicsMobileTests.cpp` rejoue, sur l'hôte de test, une Activity (surface détruite pendant un rendu,
+rotation, recréation, reprise) et deux scènes UIKit (marges sûres, suspension puis suppression d'une seule, notification
+tardive), avec et sans remplacement de la vue, sans JNI, UIKit, GPU ni serveur.
+
+- **Écart corrigé :** une suspension survivait au remontage, et le nouveau conteneur restait suspendu sans l'avoir
+  demandé. La suspension appartient au conteneur : un nouveau montage commence actif, et l'hôte le suspend s'il l'est.
+- **Recréation d'Activity :** deux formes, toutes deux représentables. L'adaptateur qui garde la vue hors de l'Activity
+  garde le conteneur et ne signale que la surface détruite puis recréée ; la vue et sa preuve sont conservées. S'il la
+  détruit, il signale `containerLost` puis l'application appelle `remount`.
+- **Retenu :** `surfaceDestroyed` se traduit par `surfaceLost` puis `awaitIdle` répété jusqu'à `idle` ; l'application
+  détient la session hors de l'Activity ; les hypothèses 2 à 4 tiennent sur l'hôte simulé.
+- **Reste à #904 :** l'hypothèse 1 (durée réelle d'un emprunt, quiescence d'un GPU en arrière-plan) et l'hypothèse 5
+  (vue et surface distinctes) ne se vérifient que sur appareils.
 
 ## Incidences sur les décisions existantes
 

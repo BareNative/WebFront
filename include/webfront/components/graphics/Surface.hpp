@@ -149,15 +149,18 @@ public:
         return true;
     }
 
-    /// Revokes whatever surface there is, as at a remount or a lost container.
-    void drop(std::string why) {
+    /// Leaves the container: its surface is revoked and its suspension forgotten, so that the next one starts active.
+    void leave(std::string why) {
         {
             std::lock_guard lock(mutex);
-            if (detached || !current)
+            if (detached || (!current && !suspended))
                 return;
-            revokeLocked(current);
-            current.reset();
-            diagnostic = std::move(why);
+            if (current) {
+                revokeLocked(current);
+                current.reset();
+                diagnostic = std::move(why);
+            }
+            suspended = false;
             changedLocked();
         }
         reap();
