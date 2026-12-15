@@ -58,6 +58,13 @@ The engine tells the page about itself in one coalesced message, `nativeScene.on
 the last value winning. It is a fire-and-forget call from C++ to JavaScript: an engine whose page never answers keeps
 presenting.
 
+The executable of this example is the headless loop: it runs the engine on the simulated host in each layout and prints what the
+presenter did. It does not serve `scenePage` itself, because it has no window to put a web view in. The path that a web view
+takes (`install()`, the page's commands, the telemetry to the attached view, the refusal of a view that was replaced) is
+exercised by `NativeRenderingTests.cpp` against a real `WebFront` application and the session of the simulated host; an
+application with a real container (an adapter of #901) calls `install()` and serves `scenePage` as that test does. The
+telemetry stops going to a page that no longer is the view of the session, even if its connection stays open.
+
 ## What is verified
 
 `test/unit/NativeRenderingTests.cpp`, without a GPU: the reproducible frames, the validation of the commands, the coalescing of

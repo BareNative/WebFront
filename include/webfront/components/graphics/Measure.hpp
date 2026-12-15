@@ -136,16 +136,19 @@ struct Percentiles {
 };
 
 struct StageSummary {
-    Stage                      stage{};
-    Source                     source{Source::none};
-    std::size_t                recorded{0};
-    std::size_t                missedSequences{0};  ///< Frames between the first and the last recorded one that have no stamp here.
-    std::size_t                missedIntervals{0};  ///< Intervals longer than 1.5 periods of the target cadence.
-    std::optional<Percentiles> intervalMs{};        ///< Between the stamps of consecutive frames; absent with fewer than two.
+    Stage       stage{};
+    Source      source{Source::none};
+    std::size_t recorded{0};
+    std::size_t missedSequences{0};  ///< Frames between the first and the last recorded one that have no stamp here.
+    /// Intervals longer than 1.5 periods of the target cadence; absent (`null` in the exports) without a target cadence, which is
+    /// not the same as no late interval.
+    std::optional<std::size_t> missedIntervals{};
+    std::optional<Percentiles> intervalMs{};  ///< Between the stamps of consecutive frames; absent with fewer than two.
 };
 
 struct Summary {
     std::string               name{};
+    std::string               clock{};  ///< The clock of the stamps (`Trace::clock`), kept with the numbers it explains.
     double                    targetHz{0};
     double                    periodMs{0};
     std::vector<StageSummary> stages{};
@@ -181,6 +184,7 @@ struct Summary {
 [[nodiscard]] inline Summary summarize(const Trace& trace) {
     Summary summary;
     summary.name           = trace.name;
+    summary.clock          = trace.clock;
     summary.targetHz       = trace.targetHz;
     summary.periodMs       = trace.targetHz > 0 ? 1000.0 / trace.targetHz : 0;
     summary.display        = trace.display;
@@ -196,6 +200,8 @@ struct Summary {
         StageSummary item;
         item.stage  = stage;
         item.source = trace.sources[index];
+        if (summary.periodMs > 0)
+            item.missedIntervals = 0;
         std::vector<double>          intervals;
         std::optional<std::uint64_t> previousSequence;
         std::optional<Nanoseconds>   previousStamp;
@@ -212,7 +218,7 @@ struct Summary {
                 const double ms = static_cast<double>(*stamp - *previousStamp) / 1e6;
                 intervals.push_back(ms);
                 if (summary.periodMs > 0 && ms > 1.5 * summary.periodMs)
-                    ++item.missedIntervals;
+                    ++*item.missedIntervals;
             }
             previousSequence = frame.sequence;
             previousStamp    = stamp;
@@ -348,17 +354,18 @@ inline std::string list(const std::vector<std::string>& values) {
 /// @brief The summary as JSON, in the format of the comparisons (`"format": "webfront.presentation-summary.v1"`). Absent values are `null`.
 [[nodiscard]] inline std::string toJson(const Summary& summary) {
     using namespace detail;
-    std::string out = "{\"format\":\"webfront.presentation-summary.v1\",\"name\":" + jsonString(summary.name) + ",\"targetHz\":" + number(summary.targetHz)
-                      + ",\"periodMs\":" + number(summary.periodMs) + ",\"display\":" + jsonString(toString(summary.display))
-                      + ",\"displayedHz\":" + optionalNumber(summary.displayedHz) + ",\"inputToImageMs\":" + percentilesJson(summary.inputToImageMs)
-                      + ",\"latencyEnd\":" + jsonString(toString(summary.latencyEnd)) + ",\"cpuPercent\":" + optionalNumber(summary.cpuPercent)
-                      + ",\"gpuPercent\":" + optionalNumber(summary.gpuPercent) + ",\"copiesPerFrame\":" + optionalNumber(summary.copiesPerFrame)
-                      + ",\"stages\":[";
+    std::string out = "{\"format\":\"webfront.presentation-summary.v1\",\"name\":" + jsonString(summary.name) + ",\"clock\":" + jsonString(summary.clock)
+                      + ",\"targetHz\":" + number(summary.targetHz) + ",\"periodMs\":" + number(summary.periodMs)
+                      + ",\"display\":" + jsonString(toString(summary.display)) + ",\"displayedHz\":" + optionalNumber(summary.displayedHz)
+                      + ",\"inputToImageMs\":" + percentilesJson(summary.inputToImageMs) + ",\"latencyEnd\":" + jsonString(toString(summary.latencyEnd))
+                      + ",\"cpuPercent\":" + optionalNumber(summary.cpuPercent) + ",\"gpuPercent\":" + optionalNumber(summary.gpuPercent)
+                      + ",\"copiesPerFrame\":" + optionalNumber(summary.copiesPerFrame) + ",\"stages\":[";
     for (std::size_t i = 0; i < summary.stages.size(); ++i) {
         const auto& item = summary.stages[i];
         out             += (i ? "," : "") + std::string("{\"stage\":") + jsonString(toString(item.stage)) + ",\"source\":" + jsonString(toString(item.source))
                            + ",\"recorded\":" + std::to_string(item.recorded) + ",\"missedSequences\":" + std::to_string(item.missedSequences)
-                           + ",\"missedIntervals\":" + std::to_string(item.missedIntervals) + ",\"intervalMs\":" + percentilesJson(item.intervalMs) + "}";
+                           + ",\"missedIntervals\":" + (item.missedIntervals ? std::to_string(*item.missedIntervals) : std::string{"null"})
+                           + ",\"intervalMs\":" + percentilesJson(item.intervalMs) + "}";
     }
     out += "],\"unavailable\":" + list(summary.unavailable) + ",\"notes\":" + list(summary.notes) + "}";
     return out;
