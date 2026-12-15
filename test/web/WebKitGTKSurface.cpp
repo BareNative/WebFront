@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -185,6 +186,11 @@ int cpuCopy() {
     // A short stride is refused, not read.
     require(!fresh->presentCpu({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 4, pixels.data()}).has_value(),
             "a short stride was accepted");
+    // A size that GTK cannot take, or whose byte count wraps, is refused before anything is copied.
+    require(!fresh->presentCpu({0x7FFFFFFFu, 0x7FFFFFFFu, static_cast<std::size_t>(0x7FFFFFFF) * 4, pixels.data()}).has_value(),
+            "an image too large to copy was accepted");
+    require(!fresh->presentCpu({static_cast<std::uint32_t>(width), 0x40000000u, std::numeric_limits<std::size_t>::max() / 2, pixels.data()}).has_value(),
+            "a stride times height that wraps was accepted");
     // A later generation makes this sink stale.
     static_cast<void>(window->images()->newEpoch());
     require(!fresh->presentCpu({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), static_cast<std::size_t>(width) * 4, pixels.data()})
@@ -458,7 +464,8 @@ int importDmabuf() {
               << env.dmabufFormats << " dmabuf formats\n";
     constexpr std::uint32_t colour = 0xFF3366CC;  // B 0xCC, G 0x66, R 0x33, A 0xFF
     std::shared_ptr<Buffer> keep;
-    std::shared_ptr<bool>   freed = std::make_shared<bool>(false);
+    std::shared_ptr<bool>   freed  = std::make_shared<bool>(false);
+    bool                    probed = false;
     const auto result = window->validateImport([&](const std::vector<gfx::DmabufFormat>& accepted) -> std::expected<gtk::Window::Probe, std::string> {
         keep = makeBuffer(64, 64, colour);
         for (const auto fourcc : {gfx::fourccArgb8888, gfx::fourccXrgb8888}) {
@@ -466,6 +473,7 @@ int importDmabuf() {
             if (std::find(accepted.begin(), accepted.end(), gfx::DmabufFormat{fourcc, image.modifier}) == accepted.end())
                 continue;
             std::cout << "probe: " << keep->origin() << ", modifier " << image.modifier << '\n';
+            probed = true;
             return gtk::Window::Probe{image, colour, [freed] {
                                           *freed = true;
                                       }};
@@ -476,6 +484,9 @@ int importDmabuf() {
         // A machine that cannot import is a legitimate outcome, and the contract then refuses imageImport: that is the proof.
         require(!window->offer().provides({gfx::Composition::adjacentViewport, gfx::Presentation::imageImport, gfx::InputRouting::toolkit}),
                 "imageImport offered after a refusal");
+        // A buffer the display advertises was made and rendered: where the import is asked for explicitly, its failure is a regression.
+        if (probed && std::getenv("WEBFRONT_TEST_DMABUF"))
+            throw std::runtime_error("the import failed though a buffer of an advertised format was made: " + result.error());
         throw Skip{"this display does not import a DMA-BUF: " + result.error()};
     }
     require(window->offer().provides({gfx::Composition::adjacentViewport, gfx::Presentation::imageImport, gfx::InputRouting::toolkit}),

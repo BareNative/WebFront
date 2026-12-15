@@ -32,6 +32,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -308,6 +309,10 @@ public:
     std::expected<void, std::string> presentCpu(std::uint64_t generation, const graphics::CpuImage& image) {
         if (!image.pixels || image.width == 0 || image.height == 0 || image.stride < static_cast<std::size_t>(image.width) * 4)
             return std::unexpected("the image has no pixels, no size or a stride below its width");
+        // GTK takes the sizes as int, and the copy must be representable: a stride times a height that wraps would give a short buffer.
+        constexpr auto largest = static_cast<std::size_t>(std::numeric_limits<int>::max());
+        if (image.width > largest || image.height > largest || image.stride > largest || image.height > std::numeric_limits<std::size_t>::max() / image.stride)
+            return std::unexpected("the image is too large to copy");
         Pending frame;
         frame.width  = image.width;
         frame.height = image.height;
