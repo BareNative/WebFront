@@ -320,3 +320,44 @@ const Scenario desktopReentrantPublication{"The newest generation stays current 
                                                    });
                                                });
                                            }};
+
+namespace {
+class CountingWindow final : public DesktopContainer {
+public:
+    Offer offer() override {
+        return Offer::combining({Composition::adjacentViewport}, {Presentation::nativeTarget}, {InputRouting::toolkit});
+    }
+    std::unique_ptr<MountedView> mountView(const ViewRequest&) override {
+        struct View final : MountedView { };
+        return std::make_unique<View>();
+    }
+    void watchEnded() override {
+        ++ended;
+    }
+    int ended{0};
+};
+}  // namespace
+
+const Scenario desktopWatchEnds{"A window learns that its session let go", {"graphics"}, [] {
+                                    given("a window with a session attached", [] {
+                                        then("the session's departure is reported once, and a replaced session's is not", [] {
+                                            auto     window = std::make_shared<CountingWindow>();
+                                            TestLoop loop;
+                                            auto     first = attachDesktop(loop.executor(), window, windowOptions());
+                                            loop.runUntilIdle();
+                                            auto olderOutcome = first.get();
+                                            require(olderOutcome.has_value());
+                                            auto older  = std::make_unique<Session>(std::move(*olderOutcome));
+                                            auto second = attachDesktop(loop.executor(), window, windowOptions());
+                                            loop.runUntilIdle();
+                                            auto newerOutcome = second.get();
+                                            require(newerOutcome.has_value());
+                                            auto newer = std::make_unique<Session>(std::move(*newerOutcome));
+                                            older.reset();  // the replaced session: the window no longer serves it
+                                            checkEqual(window->ended, 0);
+                                            newer.reset();
+                                            checkEqual(window->ended, 1);
+                                            loop.close();
+                                        });
+                                    });
+                                }};

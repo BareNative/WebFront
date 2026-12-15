@@ -50,6 +50,7 @@ void require(bool condition, const std::string& what) {
 /// The window of the contract, as the conformance fixture turns it.
 class GtkDriver final : public gfx::AdapterDriver {
 public:
+    GtkDriver(gfx::AdapterKind wanted, std::shared_ptr<gtk::Window> existing) : kind(wanted), window(std::move(existing)) { }
     explicit GtkDriver(gfx::AdapterKind wanted) : kind(wanted) {
         gtk::Options options;
         if (kind == gfx::AdapterKind::noGraphics)
@@ -186,6 +187,39 @@ int cpuCopy() {
                  .has_value(),
             "a stale sink was accepted");
     static_cast<void>(sink);
+    return 0;
+}
+
+/// Closing the window ends the loop that waits for it, and a session attached again gets its own surface.
+int closeAndReattach() {
+    auto window = gtk::Window::create();
+    window->holdSurface(true);
+    window->show();
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->pictureSize().first > 0;
+                      }),
+            "the picture never got a size");
+    GtkDriver             driver{gfx::AdapterKind::full, window};
+    gfx::detail::Findings findings;
+    findings.begin("reattachment");
+    {
+        auto first = gfx::detail::attachAndCheck(driver, findings);
+        if (first)
+            gfx::detail::makeSurface(driver, *first, findings);
+    }  // the first session lets go of the window, which stays open
+    driver.pump();
+    auto second = gfx::detail::attachAndCheck(driver, findings);
+    if (second)
+        gfx::detail::makeSurface(driver, *second, findings);
+    const auto failures = findings.take();
+    for (const auto& failure : failures)
+        std::cerr << failure << '\n';
+    require(failures.empty(), "a session attached again to an open window was not given a surface");
+    second.reset();
+    window->close();
+    window->runUntilClosed();
+    require(window->closed(), "the window is still open");
     return 0;
 }
 
@@ -421,7 +455,12 @@ int importDmabuf() {
     }
     require(window->offer().provides({gfx::Composition::adjacentViewport, gfx::Presentation::imageImport, gfx::InputRouting::toolkit}),
             "imageImport not offered after a validation");
-    require(*freed, "the probe image was not released after its read back");
+    // GTK and its renderer let go of the texture a little after the picture dropped it: the release comes with the loop.
+    require(pumpUntil(*window,
+                      [&] {
+                          return *freed;
+                      }),
+            "the probe image was not released after its read back");
     // And a frame shown through the sink is released once replaced.
     auto       sink        = std::make_shared<gtk::GenerationSink>(window->images(), window->images()->newEpoch());
     const auto first       = makeBuffer(64, 64, colour);
@@ -452,6 +491,53 @@ int importDmabuf() {
                       }),
             "the first image was never released once replaced");
     require(!*secondFreed, "the second image was released while it is shown");
+    // A pair that was not validated is refused before the host takes the frame.
+    {
+        auto other     = second->image(gfx::fourccArgb8888);
+        other.modifier = other.modifier ^ 0x1234;
+        require(!sink->presentDmabuf(other, [] { }).has_value(), "a format and modifier that were not validated were accepted");
+    }
+    // A release that throws is contained: it reaches neither the engine's thread nor the loop, and the frame behind it is shown.
+    {
+        const auto shownBefore = window->images()->shownFrames();
+        auto       third       = makeBuffer(64, 64, 0xFF808080);
+        auto       thrown      = std::make_shared<bool>(false);
+        require(sink->presentDmabuf(third->image(gfx::fourccArgb8888),
+                                    [thrown] {
+                                        *thrown = true;
+                                        throw std::runtime_error("the engine's release failed");
+                                    })
+                    .has_value(),
+                "a frame was refused");
+        auto fourth = makeBuffer(64, 64, 0xFF404040);
+        require(sink->presentDmabuf(fourth->image(gfx::fourccArgb8888), [] { }).has_value(), "the frame after a throwing release was refused");
+        require(pumpUntil(*window,
+                          [&] {
+                              return window->images()->shownFrames() > shownBefore;
+                          }),
+                "the frame behind a throwing release never reached the picture");
+        // Revoking the surface drops what is displayed: the engine's last image is released though no session ever returned a lease.
+        auto fourthFreed = std::make_shared<bool>(false);
+        auto fifth       = makeBuffer(64, 64, 0xFF202020);
+        require(sink->presentDmabuf(fifth->image(gfx::fourccArgb8888),
+                                    [fourthFreed] {
+                                        *fourthFreed = true;
+                                    })
+                    .has_value(),
+                "a frame was refused");
+        require(pumpUntil(*window,
+                          [&] {
+                              return window->images()->shownFrames() > shownBefore + 1;
+                          }),
+                "the fifth frame never reached the picture");
+        window->dropTarget("the surface was lost");
+        require(pumpUntil(*window,
+                          [&] {
+                              return *fourthFreed;
+                          }),
+                "the image on screen was not released when its surface was revoked");
+        require(!sink->presentCpu({1, 1, 4, reinterpret_cast<const std::uint8_t*>("\0\0\0\0")}).has_value(), "the sink of a revoked surface accepted a frame");
+    }
     std::cout << "imageImport validated: " << window->environment().importDiagnostic << '\n';
     return 0;
 }
@@ -463,6 +549,8 @@ int main(int argc, char** argv) {
     try {
         if (mode == "conformance")
             return conformance();
+        if (mode == "close")
+            return closeAndReattach();
         if (mode == "cpu-copy")
             return cpuCopy();
         if (mode == "import-refused")
@@ -478,7 +566,7 @@ int main(int argc, char** argv) {
             std::cout << "unavailable: " << offer.unavailable << '\n';
             return 0;
         }
-        std::cerr << "usage: webkitgtk_surface conformance|cpu-copy|import-refused|import-dmabuf|absent\n";
+        std::cerr << "usage: webkitgtk_surface conformance|close|cpu-copy|import-refused|import-dmabuf|absent\n";
         return 2;
     } catch (const Skip& skip) {
         std::cout << "Skipped: " << skip.why << '\n';
