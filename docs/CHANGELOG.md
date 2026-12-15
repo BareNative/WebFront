@@ -10,6 +10,14 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+A contract to present an application's own GPU scene into a surface of a host. No frontend offers a surface yet. No
+breaking change.
+
+### Added
+
+- An optional contract of native rendering surfaces: capabilities with explicit fallbacks, sessions on a host's loop, borrowed surfaces and a test host ([NATIVE_RENDERING](NATIVE_RENDERING.md), ADR-031, #900).
+- A view a host mounts itself can prove which view it is, and its rights end with its proof ([NATIVE_RENDERING](NATIVE_RENDERING.md#views-and-access), #910).
+
 ## [1.5.1] - 2026-12-11
 
 WebFront 1.5.1 keeps developer environment 1.5.0. The application's MCP gets tools with their own schemas, a notice of

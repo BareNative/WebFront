@@ -5,12 +5,14 @@
 | Version | Date | État | Auteur | Évolution | Révision Git |
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2026-12-14 | Proposée | Ambroise Leclerc | Contrat de surface : responsabilités de l'hôte, du moteur et de WebFront, séquences sur ordinateur et dans un conteneur hébergé, table des transitions, threads, emprunts, délais et erreurs (#905, épique #900). | Branche `905-native-surface-adr` |
+| 1.1 | 2026-12-14 | Acceptée | Ambroise Leclerc | Contrat livré par #906 à #912 : noms des erreurs, preuve liée à la connexion, suspension propre au conteneur, revue des parcours simulés et surface publique. | Branche `912-graphics-consumer` |
 
 ## État et chronologie
 
-**Proposée** le **2026-12-14** (version 1.0). Elle ne livre aucun code : les types sont nommés pour fixer les
-responsabilités, et leurs signatures ne sont figées qu'après les essais du socle (#906 à #910) et la revue des deux
-parcours mobiles simulés (#911). L'acceptation est demandée par #912.
+**Proposée** le **2026-12-14** (version 1.0), sans code. **Acceptée** le **2026-12-14** (version 1.1) après les essais
+du socle (#906 à #910), la revue des deux parcours mobiles simulés (#911) et le consommateur sans SDK (#912). La surface
+publique est inventoriée dans [NATIVE_RENDERING](../NATIVE_RENDERING.md#public-surface) ; les adaptateurs de #901 à #904
+peuvent encore la faire évoluer, par une nouvelle version de cette décision.
 
 ## Contexte
 
@@ -177,14 +179,16 @@ reçoit l'état le plus récent ; les notifications en attente sont fusionnées.
 ### 9. Erreurs
 
 Les refus sont des valeurs (`std::expected`), pas des exceptions : capacités (`unsupported`, `incompatible`, sans
-support), attachement (`wrongThread`, `noUILoop`, échec du conteneur), emprunt (`detached`, `noSurface`, `suspended`,
+support), attachement (`noInterfaceLoop`, `wrongThread`, `invalidContainer`, `capabilities`, `capabilitiesChanged`,
+`hostFailure`, `reentrant`, `detached`), événements du conteneur (`SessionError`), emprunt (`detached`, `noSurface`, `suspended`,
 `notPresentable`), accès depuis une vue (`notAView`, `foreignView`, `replacedView`, `detached`). Une
 exception d'un rappel de l'hôte pendant l'attachement devient un échec d'attachement avec son message.
 
 ## Séquence sur ordinateur, boucle de WebFront
 
 `show()` garde son contrat (ADR-007) : la fenêtre, la boucle et le secret de lancement restent ceux du frontend. Le
-contrat de surface s'ajoute par une session attachée à un conteneur que le frontend expose dans cette boucle.
+contrat de surface s'ajoute par une session attachée à un conteneur que le frontend exposera dans cette boucle : aucun
+frontend ne le fait encore (#901), la séquence fixe ce qu'il devra respecter.
 
 ```mermaid
 sequenceDiagram
@@ -243,7 +247,7 @@ sequenceDiagram
     H->>S: conteneur fermé
 ```
 
-## Hypothèses à valider avant de figer les signatures
+## Hypothèses à valider
 
 Examinées avec #498 et #904, à éprouver sur l'hôte simulé (#911) puis sur appareils (#904) :
 
