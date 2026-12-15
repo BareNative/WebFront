@@ -260,11 +260,16 @@ int overlayLive() {
     findings.begin("overlay with a live surface");
     auto session = gfx::detail::attachAndCheck(driver, findings);
     require(session.has_value(), "the overlay session did not attach");
+    // Attached, with its view mounted and no surface yet: the probe would cover the page, and is refused all the same.
+    require(!driver.native().qualifyOverlay().has_value(), "the overlay was qualified under an attached session that had no surface yet");
+    findings.expect(driver.native().offer().supportsGraphics(), "a refused probe withdrew the overlay before the first surface");
     gfx::detail::makeSurface(driver, *session, findings);
     auto lease = session->surface().borrow();
     require(lease.has_value(), "no surface to borrow");
     const auto again = driver.native().qualifyOverlay();
     require(!again.has_value(), "the overlay was qualified under a session that is drawing");
+    // A probe that did not run changes nothing: the overlay is still offered, so the next surface of the session is accepted.
+    findings.expect(driver.native().offer().supportsGraphics(), "a refused probe withdrew the overlay that was qualified");
     findings.expect(lease->current(), "qualifying again revoked the live surface");
     auto*                     sink = static_cast<gfx::ImageSink*>(lease->native());
     std::vector<std::uint8_t> pixels(64 * 64 * 4, 0x40);
@@ -627,8 +632,13 @@ int overlay() {
     std::cout << "overlay qualified: scene " << std::hex << proof->scene << ", control " << proof->control << std::dec << '\n';
     require(proof->sceneThrough && proof->controlOver && proof->pageOwnsInput, "an incomplete proof was accepted");
     // The proof can fail: a page with an opaque background hides the scene, and the window then offers nothing again.
-    const auto hidden = window->qualifyOverlay("<!doctype html><html style='background:#00ff00'><body style='margin:0;background:#00ff00'></body></html>");
+    // The page keeps the same control and changes only the background: the refusal must be about the transparency.
+    const auto hidden = window->qualifyOverlay(
+        "<!doctype html><html style='background:#00ff00'><body style='margin:0;background:#00ff00'>"
+        "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;background:#e01010'></button></body></html>");
     require(!hidden.has_value(), "an opaque page was qualified as an overlay");
+    require(hidden.error().find("does not show through") != std::string::npos, "the opaque page was refused for another reason: " + hidden.error());
+    require(hidden.error().find("control is not drawn") == std::string::npos, "the control was not rendered by the probe: " + hidden.error());
     require(!window->offer().supportsGraphics(), "the overlay stayed offered after a failed proof");
     std::cout << "opaque page refused: " << hidden.error() << '\n';
     require(window->qualifyOverlay().has_value(), "the overlay did not qualify again");

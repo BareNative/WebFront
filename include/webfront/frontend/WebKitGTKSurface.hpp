@@ -628,6 +628,8 @@ public:
         if (!settings.refuseImages.empty())
             return graphics::Offer::none(settings.refuseImages);
         const bool overlay = settings.layout == Layout::overlay;
+        if (qualifying)
+            return graphics::Offer::none("the overlay is being qualified: attach again when it has finished");
         if (overlay && !overlayProven)
             return graphics::Offer::none(overlayWhy);
         graphics::Offer result;
@@ -1063,6 +1065,7 @@ private:
     std::optional<graphics::CreationTicket> pendingTicket;
     std::optional<graphics::Geometry>       published;
     bool                                    overlayProven{false};
+    bool                                    qualifying{false};
     std::string                             overlayWhy{"the overlay layout is not qualified on this display: call qualifyOverlay()"};
     std::optional<OverlayProof>             overlayResult;
 };
@@ -1221,14 +1224,28 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
         overlayWhy    = reason;
         return std::unexpected(std::move(reason));
     };
+    // A probe that does not run says nothing about the display: the capability measured before stays what it was.
+    const auto declined = [](std::string reason) -> std::expected<OverlayProof, std::string> {
+        return std::unexpected(std::move(reason));
+    };
     if (settings.layout != Layout::overlay)
-        return refused("this window uses the panel layout; create it with Layout::overlay");
-    if (announced || pendingTicket)
-        return refused("a session already has, or is making, the surface of this window: qualify the overlay before attaching it");
+        return declined("this window uses the panel layout; create it with Layout::overlay");
+    if (watched() || announced || pendingTicket)
+        return declined("a session is attached to this window: qualify the overlay before attaching it");
     auto&      g    = detail::gtk();
     const auto size = pictureSize();
     if (size.first < 128 || size.second < 128)
-        return refused("the window is not shown or too small (under 128 logical units) to qualify the overlay");
+        return declined("the window is not shown or too small (under 128 logical units) to qualify the overlay");
+    // No session attaches while the probe covers the window: the offer says so until the probe is gone.
+    struct Qualifying {
+        bool& flag;
+        explicit Qualifying(bool& value) : flag(value) {
+            flag = true;
+        }
+        ~Qualifying() {
+            flag = false;
+        }
+    } qualifyingNow{qualifying};
     // The scene: pixels of a known colour in the picture, shown by the window itself and never through the sink of a surface.
     constexpr std::uint32_t   sceneColour = 0xFF2040C0, controlColour = 0xFFE01010;  // A, R, G, B of the pixels as read back
     std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size.first) * static_cast<std::size_t>(size.second) * 4);
