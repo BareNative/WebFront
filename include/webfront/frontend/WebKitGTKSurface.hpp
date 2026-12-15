@@ -1263,11 +1263,18 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
             flag = false;
         }
     } qualifyingNow{qualifying};
+    // The upload is B, G, R, A in memory whatever the byte order of the machine.
+    const auto putBgra = [](std::uint8_t* where, std::uint32_t argb) {
+        where[0] = static_cast<std::uint8_t>(argb);
+        where[1] = static_cast<std::uint8_t>(argb >> 8);
+        where[2] = static_cast<std::uint8_t>(argb >> 16);
+        where[3] = static_cast<std::uint8_t>(argb >> 24);
+    };
     // The scene: pixels of a known colour in the picture, shown by the window itself and never through the sink of a surface.
     constexpr std::uint32_t   sceneColour = 0xFF2040C0, controlColour = 0xFFE01010;  // A, R, G, B of the pixels as read back
     std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size.first) * static_cast<std::size_t>(size.second) * 4);
     for (std::size_t offset = 0; offset < pixels.size(); offset += 4)
-        std::memcpy(pixels.data() + offset, &sceneColour, 4);
+        putBgra(pixels.data() + offset, sceneColour);
     host->showPixels(size.first, size.second, pixels.data());
     // The page: transparent, with one opaque control of known colour at (10, 10), 40 by 40.
     const std::string html = !probePage.empty() ? std::move(probePage)
@@ -1319,7 +1326,7 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
         if (why.empty() && proof.sceneThrough && proof.controlOver) {
             constexpr std::uint32_t secondColour = 0xFFC04020;
             for (std::size_t offset = 0; offset < pixels.size(); offset += 4)
-                std::memcpy(pixels.data() + offset, &secondColour, 4);
+                putBgra(pixels.data() + offset, secondColour);
             host->showPixels(size.first, size.second, pixels.data());
             bool followed = false;
             for (const auto again = std::chrono::steady_clock::now() + std::chrono::seconds(3);
