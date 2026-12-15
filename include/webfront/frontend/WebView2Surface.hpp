@@ -227,6 +227,10 @@ public:
         const auto until = std::chrono::steady_clock::now() + within;
         do {
             for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);) {
+                if (message.message == WM_QUIT) {
+                    PostQuitMessage(static_cast<int>(message.wParam));  // the host's own loop is the one that ends
+                    return any;
+                }
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
                 any = true;
