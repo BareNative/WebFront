@@ -1013,7 +1013,8 @@ public:
         info->put_FrameId(common.frameId);
         info->put_PointerFlags(common.pointerFlags);
         RECT deviceRect{}, displayRect{};
-        GetPointerDeviceRects(common.sourceDevice, &deviceRect, &displayRect);
+        if (common.sourceDevice)
+            GetPointerDeviceRects(common.sourceDevice, &deviceRect, &displayRect);
         info->put_PointerDeviceRect(deviceRect);
         info->put_DisplayRect(displayRect);
         info->put_PixelLocation(client(common.ptPixelLocation));
