@@ -22,6 +22,7 @@ Linux and an AppKit window with a Metal layer on macOS. No breaking change.
 - A GTK 4 and WebKitGTK 6 window that lends an image sink to native rendering: pixel copy always, DMA-BUF import only once validated on the display, geometry by revision, loss and close handled ([NATIVE_RENDERING_LINUX](NATIVE_RENDERING_LINUX.md), #930).
 - The GTK 4 window can draw the page over the scene (`Layout::overlay`): offered only after a measured proof that the scene shows through the transparent page and that the control is over it, with page input routing, and refused with its reason otherwise ([NATIVE_RENDERING_LINUX](NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene), #931).
 - A macOS window with a `CAMetalLayer` beside a WKWebView that lends the layer to native rendering (`cocoaLayer`), with Retina scale, resize, zero size, loss and close during a Metal command handled, and an example engine that presents through Metal ([NATIVE_RENDERING_MACOS](NATIVE_RENDERING_MACOS.md), #928).
+- The macOS window measures whether a WKWebView can be drawn over the scene with public API only, refuses the overlay with the measure (the view stays opaque on macOS 27) and keeps the panel as the explicit fallback; a test hook proves the proof on a transparent view ([NATIVE_RENDERING_MACOS_OVERLAY](NATIVE_RENDERING_MACOS_OVERLAY.md), #929).
 - A view a host mounts itself can prove which view it is, and its rights end with its proof ([NATIVE_RENDERING](NATIVE_RENDERING.md#views-and-access), #910).
 
 ## [1.5.1] - 2026-12-11

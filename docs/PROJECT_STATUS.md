@@ -41,7 +41,8 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   Vulkan engine renders into it yet, no mobile port exists and no display rate has been measured. macOS has an AppKit
   window with a `CAMetalLayer` beside a WKWebView ([guide](NATIVE_RENDERING_MACOS.md)) that lends the layer as a `cocoaLayer`
   surface to the example's Metal engine (the scene is ray traced on the CPU, Metal presents); verified on an Apple M2 with one
-  screen, the presentation measure not yet run on it.
+  screen, the presentation measure not yet run on it; the page cannot be drawn over that scene with public API (the web
+  view stays opaque, the overlay is refused with its measure, [guide](NATIVE_RENDERING_MACOS_OVERLAY.md)).
 - **Application spaces.** One process serves several independent users, each under `prefix/<segment>/` with its own
   functions, page handlers, broadcasts and routes (`app.spaces()`, `WebFront::Space`, #671); the application owns the
   spaces and ends them. A space isolates dispatch, not users of one process from each other. See [spaces](SPACES.md).
