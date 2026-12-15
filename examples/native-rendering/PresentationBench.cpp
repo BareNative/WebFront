@@ -189,6 +189,11 @@ public:
         }
         changed.notify_one();
     }
+    /// Whether the stall ran to its end.
+    [[nodiscard]] bool stallRan() const {
+        const std::scoped_lock lock{mutex};
+        return stalled;
+    }
     [[nodiscard]] unsigned replacedValues() const {
         const std::scoped_lock lock{mutex};
         return replaced;
@@ -199,17 +204,27 @@ private:
         std::unique_lock lock{mutex};
         bool             blocked = false;
         for (;;) {
-            changed.wait(lock, [&] {
-                return done || pending;
-            });
+            const auto due = [&] {
+                return blocking && !blocked && std::chrono::steady_clock::now() >= at;
+            };
+            // The stall comes at its time whether or not a telemetry message arrives: the page is woken for it.
+            if (blocking && !blocked)
+                changed.wait_until(lock, at, [&] {
+                    return done || pending;
+                });
+            else
+                changed.wait(lock, [&] {
+                    return done || pending;
+                });
             if (done)
                 return;
             pending.reset();
-            if (blocking && !blocked && std::chrono::steady_clock::now() >= at) {
+            if (due()) {
                 blocked = true;
                 lock.unlock();
                 std::this_thread::sleep_for(1s);  // a script of the page that runs for a second
                 lock.lock();
+                stalled = true;
             }
         }
     }
@@ -220,6 +235,7 @@ private:
     std::optional<nativerender::Telemetry> pending;
     unsigned                               replaced{0};
     bool                                   done{false};
+    bool                                   stalled{false};
     std::jthread                           worker;
 };
 
@@ -227,6 +243,7 @@ struct RunResult {
     measure::Trace   trace;
     measure::Summary summary;
     unsigned         replacedTelemetry{0};
+    bool             stalled{false};  ///< The stall that --block-js asks for ran to its end.
 };
 
 std::int64_t nowNs() {
@@ -265,7 +282,6 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
 
     const auto    start    = std::chrono::steady_clock::now();
     const auto    measured = start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(options.warmup));
-    const auto    finish   = measured + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(options.seconds));
     SimulatedPage page{options.blockJs,
                        measured + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(options.seconds / 2))};
 
@@ -307,7 +323,10 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
     // The input: a camera change every 100 ms from the measured window on, each stamped when it is posted.
     std::map<std::uint64_t, std::int64_t> inputAt;
     std::this_thread::sleep_until(measured);
+    // One start and one end for the input, the frames and the CPU: a late wake-up moves the window, not part of it.
+    const auto began        = std::chrono::steady_clock::now();
     const auto measuredFrom = nowNs();
+    const auto finish       = began + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(options.seconds));
     const auto cpuStart     = processCpuSeconds();
     for (unsigned step = 0; std::chrono::steady_clock::now() < finish; ++step) {
         const auto stamp  = nowNs();
@@ -318,7 +337,8 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
             inputAt[*posted] = stamp;
         std::this_thread::sleep_until(std::min(std::chrono::steady_clock::now() + 100ms, finish));  // never past the window
     }
-    const auto cpuEnd = processCpuSeconds();
+    const auto cpuEnd  = processCpuSeconds();
+    const auto sampled = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     // The window is the one that was asked for, not the moment the loop noticed that it was over.
     const auto measuredTo = measuredFrom + static_cast<std::int64_t>(options.seconds * 1e9);
     static_cast<void>(container->close());
@@ -354,20 +374,20 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
             trace.frames.push_back(frame);
         }
     }
-    const double wall = static_cast<double>(measuredTo - measuredFrom) / 1e9;
-    if (wall > 0 && cpuStart && cpuEnd)
-        trace.cpuPercent = 100.0 * (*cpuEnd - *cpuStart) / wall;
-    return {trace, measure::summarize(trace), page.replacedValues()};
+    // The CPU time is divided by the wall time between its two samples, not by the duration that was asked for.
+    if (sampled > 0 && cpuStart && cpuEnd)
+        trace.cpuPercent = 100.0 * (*cpuEnd - *cpuStart) / sampled;
+    return {trace, measure::summarize(trace), page.replacedValues(), page.stallRan()};
 }
 
 void print(const measure::Summary& summary, unsigned replaced) {
     const auto& presentation = summary.stages[static_cast<std::size_t>(measure::Stage::presentation)];
     const auto& submission   = summary.stages[static_cast<std::size_t>(measure::Stage::submission)];
-    std::printf("%-16s submitted %zu (missed %zu, intervals %zu late)",
+    std::printf("%-16s submitted %zu (missed %zu, intervals %s late)",
                 summary.name.c_str(),
                 submission.recorded,
                 submission.missedSequences,
-                submission.missedIntervals);
+                submission.missedIntervals ? std::to_string(*submission.missedIntervals).c_str() : "? ");
     if (presentation.intervalMs)
         std::printf(" | interval p50 %.2f p95 %.2f p99 %.2f ms", presentation.intervalMs->p50, presentation.intervalMs->p95, presentation.intervalMs->p99);
     if (summary.inputToImageMs)
@@ -411,22 +431,30 @@ int main(int argc, char** argv) {
                       + std::to_string(options->repeat) + ",\"rateHz\":" + measure::detail::number(options->rate) + ",\"load\":" + std::to_string(options->load)
                       + ",\"simulatedGpuMicroseconds\":" + std::to_string(options->gpuMicroseconds) + ",\"blockJavaScript\":"
                       + (options->blockJs ? "true" : "false") + ",\"display\":\"" + std::string{toString(options->display)} + "\"},\"runs\":[";
-    bool        first = true;
+    bool        first  = true;
+    int         status = 0;
     for (const auto mode : options->modes)
         for (unsigned repetition = 1; repetition <= options->repeat; ++repetition) {
             const auto result = runOnce(*options, mode, repetition);
             print(result.summary, result.replacedTelemetry);
-            all  += (first ? "" : ",") + measure::toJson(result.summary);
+            if (options->blockJs && !result.stalled) {
+                std::cerr << "the simulated stall of the page did not run in " << toString(mode) << " #" << repetition << '\n';
+                status = 1;
+            }
+            auto json = measure::toJson(result.summary);
+            json.pop_back();  // the closing brace: what the page did is part of the run
+            json += std::string{",\"scriptStalled\":"} + (result.stalled ? "true" : "false") + "}";
+            all  += (first ? "" : ",") + json;
             first = false;
             if (!options->output.empty()) {
                 const auto stem = std::string{toString(mode)} + "-" + std::to_string(repetition);
                 if (!writeFile(options->output / (stem + ".csv"), measure::samplesCsv(result.trace))
-                    || !writeFile(options->output / (stem + ".json"), measure::toJson(result.summary) + "\n"))
+                    || !writeFile(options->output / (stem + ".json"), json + "\n"))
                     return 1;
             }
         }
     all += "]}\n";
     if (!options->output.empty() && !writeFile(options->output / "campaign.json", all))
         return 1;
-    return 0;
+    return status;
 }

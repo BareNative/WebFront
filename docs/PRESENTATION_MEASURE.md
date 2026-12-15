@@ -61,9 +61,9 @@ the same, and #902 and #903 compare them as they are.
 
 ## Format
 
-`webfront.presentation-summary.v1` (one run) and `webfront.presentation-campaign.v1` (parameters and runs): UTF-8 JSON with
-`name`, `targetHz`, `periodMs`, `display`, `displayedHz` (or `null`), `inputToImageMs` and `latencyEnd`, `cpuPercent`, `gpuPercent`,
-`copiesPerFrame` (each a number or `null`), `stages` (stage, source, recorded, missedSequences, missedIntervals, `intervalMs`
+`webfront.presentation-summary.v1` (one run) and `webfront.presentation-campaign.v1` (parameters and runs): the bench adds `scriptStalled` to each run (whether the stall of `--block-js` ran; a run where it did not makes the command fail), UTF-8 JSON with
+`name`, `clock` (the clock of the stamps, as the trace named it), `targetHz`, `periodMs`, `display`, `displayedHz` (or `null`), `inputToImageMs` and `latencyEnd`, `cpuPercent`, `gpuPercent`,
+`copiesPerFrame` (each a number or `null`), `stages` (stage, source, recorded, missedSequences, missedIntervals (`null` without a target cadence: it was not measured, which is not zero), `intervalMs`
 with p50, p95, p99 and max in milliseconds), `unavailable` and `notes`. The samples are a CSV with one frame a line:
 `sequence,production_ns,submission_ns,presentation_ns,display_ns,input_ns`, an empty cell where nothing was recorded. Times are
 nanoseconds on the clock named by the trace.
