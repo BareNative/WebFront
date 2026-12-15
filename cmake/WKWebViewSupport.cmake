@@ -63,7 +63,11 @@ function(webfront_add_wkwebview_tests)
     # Stable agent bundles avoid one anonymous executable tile per test process in the Dock.
     # The path is normalized: a second spelling of the template would be a duplicate Ninja output.
     get_filename_component(_wk_plist "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../test/cmake/WKWebViewTestInfo.plist.in" ABSOLUTE)
-    foreach(target webtest frontend_lifecycle wkwebview_lifecycle wkwebview_surface wkwebview_class_images wkwebview_transport_benchmark wkwebview_transport_contracts)
+    set(_wk_bundles webtest frontend_lifecycle wkwebview_lifecycle wkwebview_class_images wkwebview_transport_benchmark wkwebview_transport_contracts)
+    if(TARGET wkwebview_surface)  # only with WEBFRONT_ENABLE_NATIVE_RENDERING
+        list(APPEND _wk_bundles wkwebview_surface)
+    endif()
+    foreach(target IN LISTS _wk_bundles)
         string(REPLACE "_" "-" identifier "${target}")
         set_target_properties(${target} PROPERTIES
             MACOSX_BUNDLE TRUE

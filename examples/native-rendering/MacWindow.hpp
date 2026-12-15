@@ -79,17 +79,19 @@ runMacWindow(double seconds, std::uint32_t load, double rate, std::function<std:
         window->ignoreOcclusion(true);
     }
 
-    Controls                   controls{Settings{.load = load}};
-    std::atomic<gfx::Session*> current{nullptr};
-    SceneCommands              commands{[&current] {
-                               return current.load();
-                                        },
-                                        controls,
-                                        [](Mode mode) {
+    Controls                      controls{Settings{.load = load}};
+    std::mutex                    holder;
+    std::shared_ptr<gfx::Session> current;  // what the commands of the page use; each keeps it while it runs
+    SceneCommands                 commands{[&] {
+                               const std::scoped_lock lock{holder};
+                               return current;
+                                           },
+                                           controls,
+                                           [](Mode mode) {
                                std::cout << "mode " << toString(mode) << ": this window lays the page out beside the scene (the panel)\n";
-                                        }};
-    TelemetryHub<App>          hub;
-    App                        app{webfront::WebFrontConfig{.port = "0"}};
+                                           }};
+    TelemetryHub<App>             hub;
+    App                           app{webfront::WebFrontConfig{.port = "0"}};
     install(app, commands, hub);
     app.onUIStarted([](App::UI ui) {
         ui.addScript(scenePage);
@@ -116,8 +118,11 @@ runMacWindow(double seconds, std::uint32_t load, double rate, std::function<std:
         std::cerr << "no surface: " << attached.error().message << '\n';
         return 1;
     }
-    std::optional<gfx::Session> session{std::move(*attached)};
-    current = &*session;
+    const auto session = std::make_shared<gfx::Session>(std::move(*attached));
+    {
+        const std::scoped_lock lock{holder};
+        current = session;
+    }
 
     MetalEngine        engine;
     Presenter::Options presenting;
@@ -138,11 +143,14 @@ runMacWindow(double seconds, std::uint32_t load, double rate, std::function<std:
     const auto done = presenter.telemetry();
     window->close();
     window->pump();
-    current            = nullptr;
     const bool stopped = presenter.stop();
-    const auto idle    = session->awaitIdle(5s);
-    session.reset();
+    // The server first: a command of the page that is running has finished, and none starts, before the session is let go.
     app.shutdown();
+    {
+        const std::scoped_lock lock{holder};
+        current.reset();
+    }
+    const auto idle = session->awaitIdle(5s);
     std::printf("%u frames submitted, %u finished, %u shown by the display\n", done.submitted, done.completed, static_cast<unsigned>(engine.presentedFrames()));
     if (!stopped || !idle || *idle != gfx::IdleStatus::idle) {
         std::cerr << "the engine did not give the layer back\n";

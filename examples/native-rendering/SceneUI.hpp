@@ -41,20 +41,22 @@ public:
     SceneCommands(webfront::graphics::Session& viewSession, Controls& sharedControls, std::function<void(Mode)> onLayout)
         : SceneCommands(
               [&viewSession] {
-                  return &viewSession;
+                  // Not owned: `viewSession` outlives the commands.
+                  return std::shared_ptr<webfront::graphics::Session>{std::shared_ptr<void>{}, &viewSession};
               },
               sharedControls,
               std::move(onLayout)) { }
     /// For an application whose commands are registered before its session exists (the server starts before the window mounts its
-    /// view): `source` gives the session, or null while there is none, and a command then fails like one of a replaced view.
-    SceneCommands(std::function<webfront::graphics::Session*()> source, Controls& sharedControls, std::function<void(Mode)> onLayout)
+    /// view): `source` gives the session, or null while there is none, and a command then fails like one of a replaced view. A command keeps the
+    /// session it was given until it returns: an application that lets go of its own reference while a callback runs destroys nothing under it.
+    SceneCommands(std::function<std::shared_ptr<webfront::graphics::Session>()> source, Controls& sharedControls, std::function<void(Mode)> onLayout)
         : session(std::move(source)), controls(sharedControls), layout(std::move(onLayout)) { }
 
     /// The refusal, if any, is the text of the rejection the page receives.
     [[nodiscard]] std::expected<void, std::string> submit(const webfront::ViewGrant& grant, const Command& command) const {
         if (auto valid = controls.check(command); !valid)
             return std::unexpected(valid.error());
-        auto* const current = session();
+        const auto current = session();
         if (!current)
             return std::unexpected("the scene has no session yet");
         const auto allowed = current->defer(grant, [shared = &controls, onLayout = layout, command] {
@@ -68,7 +70,7 @@ public:
     }
     /// Whether the holder of `grant` is the view of the session.
     [[nodiscard]] std::expected<void, std::string> check(const webfront::ViewGrant& grant) const {
-        auto* const current = session();
+        const auto current = session();
         if (!current)
             return std::unexpected("the scene has no session yet");
         if (const auto allowed = current->access(grant); !allowed)
@@ -77,9 +79,9 @@ public:
     }
 
 private:
-    std::function<webfront::graphics::Session*()> session;
-    Controls&                                     controls;
-    std::function<void(Mode)>                     layout;
+    std::function<std::shared_ptr<webfront::graphics::Session>()> session;
+    Controls&                                                     controls;
+    std::function<void(Mode)>                                     layout;
 };
 
 /// The page: controls and a read-out, with every call's rejection shown, never left unhandled.

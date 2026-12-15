@@ -117,7 +117,7 @@ struct Options {
 
 namespace detail {
 
-/// A Metal device, found without linking Metal: null when the machine has none (or Metal cannot be loaded).
+/// A Metal device, found without linking Metal: null when the machine has none (or Metal cannot be loaded). Retained: the caller releases it.
 inline id systemMetalDevice() {
     static const auto create = [] {
         void* metal = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_LAZY | RTLD_LOCAL);
@@ -649,7 +649,7 @@ private:
             msg<void>(window, "close");
         }
         detachLayer();
-        for (auto* object : {&sceneView, &content, &delegate, &window})
+        for (auto* object : {&sceneView, &content, &delegate, &window, &device})
             if (*object)
                 msg<void>(std::exchange(*object, nullptr), "release");
         uiHost->close();
@@ -704,6 +704,14 @@ class View final : public graphics::MountedView {
 public:
     View(Window& owner, graphics::ViewLoad plan, webfront::detail::BoundContentPolicy rules, std::string html = {})
         : window(&owner), policy(std::move(rules)), alive(owner.alive()), ownHtml(!html.empty()) {
+        // The address first: a view that cannot be made leaves nothing behind (a constructor that throws does not run the destructor).
+        id url = nullptr;
+        if (!ownHtml) {
+            cocoa::Owned address(detail::nsString(plan.url));
+            url = msg(classNamed("NSURL"), "URLWithString:", address.value);
+            if (!url)
+                throw std::runtime_error("WKWebViewSurface: the URL of the view is not valid");
+        }
         cocoa::Owned configuration(msg(classNamed("WKWebViewConfiguration"), "new"));
         // Its own data store, in memory: what a page of this window keeps does not reach the application's frontend or a profile.
         msg<void>(configuration.value, "setWebsiteDataStore:", msg(classNamed("WKWebsiteDataStore"), "nonPersistentDataStore"));
@@ -729,10 +737,6 @@ public:
             cocoa::Owned page(detail::nsString(html));
             msg(view, "loadHTMLString:baseURL:", page.value, static_cast<id>(nullptr));
         } else {
-            cocoa::Owned address(detail::nsString(plan.url));
-            const auto   url = msg(classNamed("NSURL"), "URLWithString:", address.value);
-            if (!url)
-                throw std::runtime_error("WKWebViewSurface: the URL of the view is not valid");
             msg(view, "loadRequest:", msg(classNamed("NSURLRequest"), "requestWithURL:", url));
         }
     }

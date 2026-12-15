@@ -448,6 +448,24 @@ int page() {
     }
     const auto clicks = view.evaluate("String(window.clicks)");
     require(clicks && *clicks == "1", "the click did not reach the page: " + clicks.value_or("no answer"));
+    // A view that cannot be made leaves nothing behind: no view counted, no pane, and the window still takes a good one.
+    {
+        const auto       viewsBefore = run.window->counters()->views.load();
+        const auto       paneBefore  = run.window->paneFrames().second;
+        gfx::ViewRequest request;
+        request.url = "http://[::1";
+        bool thrown = false;
+        try {
+            static_cast<void>(run.window->mountView(request));
+        } catch (const std::exception&) {
+            thrown = true;
+        }
+        require(thrown, "a view of an invalid URL was mounted");
+        require(run.window->counters()->views == viewsBefore, "a failed mount left a view counted");
+        const auto paneAfter = run.window->paneFrames().second;
+        require(paneAfter.origin.x == paneBefore.origin.x && paneAfter.size.width == paneBefore.size.width,
+                "a failed mount changed the pane of the view that was there");
+    }
     // The page cannot leave its origin.
     const auto before = view.refused();
     static_cast<void>(view.evaluate("location.href = 'https://example.invalid/'", 2s));

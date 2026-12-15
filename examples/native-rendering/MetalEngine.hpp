@@ -69,14 +69,16 @@ public:
     };
 
     MetalEngine() : MetalEngine(Options{}) { }
-    explicit MetalEngine(Options options) : settings(options) { }
+    explicit MetalEngine(Options options) : settings(options), shared(std::make_shared<Shared>()) { }
     MetalEngine(const MetalEngine&)            = delete;
     MetalEngine& operator=(const MetalEngine&) = delete;
     ~MetalEngine() override {
         interrupt();
-        std::unique_lock lock{mutex};
-        changed.wait_for(lock, std::chrono::seconds(5), [&] {
-            return inFlightFrames == 0;
+        // The handlers of Metal own the shared state, so a command buffer that outlives this wait touches nothing that is gone; the wait
+        // is for the polite case, where the queue is empty when the engine goes.
+        std::unique_lock lock{shared->mutex};
+        shared->changed.wait_for(lock, std::chrono::seconds(5), [&] {
+            return shared->inFlightFrames == 0;
         });
         lock.unlock();
         if (queue)
@@ -87,37 +89,37 @@ public:
 
     void submit(const Frame& frame, void* target, std::function<void()> done) override {
         {
-            std::unique_lock lock{mutex};
-            changed.wait(lock, [&] {
-                return interrupted || inFlightFrames < settings.maxInFlight;
+            std::unique_lock lock{shared->mutex};
+            shared->changed.wait(lock, [&] {
+                return shared->interrupted || shared->inFlightFrames < settings.maxInFlight;
             });
-            if (interrupted) {
+            if (shared->interrupted) {
                 lock.unlock();
                 done();
                 return;
             }
-            ++inFlightFrames;
+            ++shared->inFlightFrames;
         }
         if (!present(frame, static_cast<id>(target), done))
-            finish(false, std::move(done));
+            Shared::finish(shared, false, std::move(done));
     }
     void interrupt() noexcept override {
         {
-            const std::scoped_lock lock{mutex};
-            interrupted = true;
+            const std::scoped_lock lock{shared->mutex};
+            shared->interrupted = true;
         }
-        changed.notify_all();
+        shared->changed.notify_all();
     }
 
     /// Frames submitted from now on wait on the GPU, inside their command buffer, until `releaseFrames()`: a command in flight that a
     /// test or a diagnostic can hold as long as it needs.
     void holdFrames() {
-        const std::scoped_lock lock{mutex};
+        const std::scoped_lock lock{shared->mutex};
         ++gateTarget;
         gated = true;
     }
     void releaseFrames() {
-        std::unique_lock lock{mutex};
+        const std::scoped_lock lock{shared->mutex};
         gated = false;
         if (gate)
             metal::send<void, unsigned long long>(gate, "setSignaledValue:", gateTarget);
@@ -125,36 +127,48 @@ public:
     /// Frames the display really showed (the presented handler saw a presentation time), frames whose command buffer completed, and
     /// frames that did not reach the GPU (no drawable, no size) or ended with an error.
     [[nodiscard]] std::uint64_t presentedFrames() const noexcept {
-        return presented.load();
+        return shared->presented.load();
     }
     [[nodiscard]] std::uint64_t completedFrames() const noexcept {
-        return completed.load();
+        return shared->completed.load();
     }
     [[nodiscard]] std::uint64_t failedFrames() const noexcept {
-        return failed.load();
+        return shared->failed.load();
     }
     [[nodiscard]] std::string lastFailure() const {
-        const std::scoped_lock lock{mutex};
-        return failure;
+        const std::scoped_lock lock{shared->mutex};
+        return shared->failure;
     }
 
 private:
-    void finish(bool ok, std::function<void()> done) {
-        if (!ok)
-            ++failed;
-        else
-            ++completed;
-        {
-            const std::scoped_lock lock{mutex};
-            --inFlightFrames;
+    /// What the handlers of Metal use: owned by them as well, so it outlives the engine when a command buffer does.
+    struct Shared {
+        mutable std::mutex         mutex;
+        std::condition_variable    changed;
+        unsigned                   inFlightFrames{0};
+        bool                       interrupted{false};
+        std::string                failure;
+        std::atomic<std::uint64_t> presented{0};
+        std::atomic<std::uint64_t> completed{0};
+        std::atomic<std::uint64_t> failed{0};
+
+        static void finish(const std::shared_ptr<Shared>& state, bool ok, const std::function<void()>& done) {
+            if (!ok)
+                ++state->failed;
+            else
+                ++state->completed;
+            {
+                const std::scoped_lock lock{state->mutex};
+                --state->inFlightFrames;
+            }
+            state->changed.notify_all();
+            done();
         }
-        changed.notify_all();
-        done();
-    }
-    void fail(std::string why) {
-        const std::scoped_lock lock{mutex};
-        failure = std::move(why);
-    }
+        void fail(std::string why) {
+            const std::scoped_lock lock{mutex};
+            failure = std::move(why);
+        }
+    };
 
     /// The CPU part: the pixels of the frame at the drawable size, as BGRA.
     void render(const Frame& frame, int width, int height, std::vector<std::uint32_t>& pixels) const {
@@ -195,7 +209,7 @@ private:
         } drain{pool};
         const auto device = send(layer, "device");
         if (!device) {
-            fail("the layer has no Metal device");
+            shared->fail("the layer has no Metal device");
             return false;
         }
         if (!queue || queueDevice != device) {
@@ -205,7 +219,7 @@ private:
             queueDevice = device;
         }
         if (!queue) {
-            fail("the device gave no command queue");
+            shared->fail("the device gave no command queue");
             return false;
         }
         if (send<BOOL>(layer, "framebufferOnly"))
@@ -214,14 +228,14 @@ private:
         const int  width  = static_cast<int>(size.width);
         const int  height = static_cast<int>(size.height);
         if (width < 1 || height < 1) {
-            fail("the layer has no pixel");
+            shared->fail("the layer has no pixel");
             return false;
         }
         std::vector<std::uint32_t> pixels;
         render(frame, width, height, pixels);
         const auto drawable = send(layer, "nextDrawable");
         if (!drawable) {
-            fail("the layer gave no drawable");
+            shared->fail("the layer gave no drawable");
             return false;
         }
         const auto texture = send(drawable, "texture");
@@ -229,14 +243,14 @@ private:
         const auto copyH   = std::min<unsigned long>(static_cast<unsigned long>(height), send<unsigned long>(texture, "height"));
         const auto source  = send(device, "newBufferWithBytes:length:options:", pixels.data(), pixels.size() * sizeof(std::uint32_t), 0UL);
         if (!source) {
-            fail("the device gave no buffer for the frame");
+            shared->fail("the device gave no buffer for the frame");
             return false;
         }
         const auto         commands  = send(queue, "commandBuffer");
         id                 waitFor   = nullptr;
         unsigned long long waitValue = 0;
         {
-            const std::scoped_lock lock{mutex};
+            const std::scoped_lock lock{shared->mutex};
             if (gated) {
                 if (!gate)
                     gate = send(device, "newSharedEvent");
@@ -261,9 +275,10 @@ private:
             Origin{0, 0, 0});
         send<void>(blit, "endEncoding");
         send<void>(commands, "presentDrawable:", drawable);
-        auto presentedHandler = ^(id shown) {
+        const auto state            = shared;  // the blocks own it: they may run after this engine is gone
+        auto       presentedHandler = ^(id shown) {
             if (send<double>(shown, "presentedTime") > 0)
-                ++presented;
+                ++state->presented;
         };
         const auto presentedCopy = Block_copy(presentedHandler);
         send<void>(drawable, "addPresentedHandler:", presentedCopy);
@@ -272,9 +287,9 @@ private:
         auto                        completion = ^(id finished) {
             const bool ok = send<long>(finished, "status") == 4;  // MTLCommandBufferStatusCompleted
             if (!ok)
-                fail("a command buffer ended with an error");
+                state->fail("a command buffer ended with an error");
             send<void>(source, "release");
-            finish(ok, finishing);
+            Shared::finish(state, ok, finishing);
         };
         const auto completionCopy = Block_copy(completion);
         send<void>(commands, "addCompletedHandler:", completionCopy);
@@ -283,20 +298,13 @@ private:
         return true;
     }
 
-    Options                    settings;
-    mutable std::mutex         mutex;
-    std::condition_variable    changed;
-    unsigned                   inFlightFrames{0};
-    bool                       interrupted{false};
-    bool                       gated{false};
-    unsigned long long         gateTarget{0};
-    id                         gate{nullptr};
-    id                         queue{nullptr};
-    id                         queueDevice{nullptr};
-    std::string                failure;
-    std::atomic<std::uint64_t> presented{0};
-    std::atomic<std::uint64_t> completed{0};
-    std::atomic<std::uint64_t> failed{0};
+    Options                 settings;
+    std::shared_ptr<Shared> shared;
+    bool                    gated{false};  ///< Under `shared->mutex`.
+    unsigned long long      gateTarget{0};
+    id                      gate{nullptr};
+    id                      queue{nullptr};
+    id                      queueDevice{nullptr};
 };
 
 }  // namespace nativerender

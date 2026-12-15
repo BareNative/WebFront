@@ -117,8 +117,9 @@ std::optional<Options> parse(int argc, char** argv) {
             return std::nullopt;
         }
     }
-    if (options.seconds <= 0 || options.seconds > 3600 || options.rate < 1 || options.rate > 1000) {
-        std::cerr << "--seconds must be in (0, 3600] and --rate in [1, 1000]\n";
+    // 0 seconds is "until the window is closed": only the window can wait for that.
+    if (options.seconds < 0 || (options.seconds == 0 && !options.window) || options.seconds > 3600 || options.rate < 1 || options.rate > 1000) {
+        std::cerr << "--seconds must be in (0, 3600] (0 too with --window) and --rate in [1, 1000]\n";
         return std::nullopt;
     }
     return options;
