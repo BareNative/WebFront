@@ -430,6 +430,21 @@ endif()
 if(DEFINED CMAKE_CXX_SCAN_FOR_MODULES)
     list(APPEND _consumer_dependency_args -DCMAKE_CXX_SCAN_FOR_MODULES:BOOL=${CMAKE_CXX_SCAN_FOR_MODULES})
 endif()
+# The same for the pool the caller compiles in: a memory-bounded runner (docs/JETSON_RUNNER.md) admits one compiler at a time.
+# Only that pool's definition is forwarded, from the global property or else CMAKE_JOB_POOLS, which a list of pools would split.
+if(DEFINED CMAKE_JOB_POOL_COMPILE AND NOT CMAKE_JOB_POOL_COMPILE STREQUAL "")
+    get_property(_job_pools GLOBAL PROPERTY JOB_POOLS)
+    if(NOT _job_pools)
+        set(_job_pools "${CMAKE_JOB_POOLS}")
+    endif()
+    foreach(_job_pool IN LISTS _job_pools)
+        string(FIND "${_job_pool}" "${CMAKE_JOB_POOL_COMPILE}=" _job_pool_at)
+        if(_job_pool_at EQUAL 0)
+            list(APPEND _consumer_dependency_args "-DCMAKE_JOB_POOLS:STRING=${_job_pool}"
+                "-DCMAKE_JOB_POOL_COMPILE:STRING=${CMAKE_JOB_POOL_COMPILE}")
+        endif()
+    endforeach()
+endif()
 # Exercise public frontend helpers across directory scopes and the default detection in a real parent project.
 add_test(NAME FrontendConsumerConfiguration
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
@@ -455,7 +470,7 @@ add_test(NAME AddSubdirectoryConsumer
             -DWEBFRONT_AUTODETECT_NATIVE=OFF
             -DENABLE_CACHE=OFF "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
             -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
-set_tests_properties(AddSubdirectoryConsumer PROPERTIES TIMEOUT 600 LABELS portability)
+set_tests_properties(AddSubdirectoryConsumer PROPERTIES TIMEOUT 600 LABELS portability RESOURCE_LOCK consumer_build)
 # The graphics contract (ADR-031) used out of the tree with a host of the application's own, without any graphics SDK,
 # beside a unit with Bridge.hpp alone and an application without graphics (#912).
 add_test(NAME GraphicsConsumer
@@ -468,14 +483,14 @@ add_test(NAME GraphicsConsumer
             -DENABLE_CACHE=OFF "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
             -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
         --test-command graphics_consumer)
-set_tests_properties(GraphicsConsumer PROPERTIES TIMEOUT 600 LABELS portability)
+set_tests_properties(GraphicsConsumer PROPERTIES TIMEOUT 600 LABELS portability RESOURCE_LOCK consumer_build)
 # find_package(WebFront) from an installed copy of this build: a consumer builds Hello World with no network (#762).
 add_test(NAME InstalledPackageConsumer
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DBUILD=${CMAKE_BINARY_DIR} -DCONFIG=$<CONFIG>
         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/installed-package
         "-DTEST_GENERATOR=${CMAKE_GENERATOR}" "-DTEST_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckInstalledPackage.cmake)
-set_tests_properties(InstalledPackageConsumer PROPERTIES TIMEOUT 900 LABELS portability)
+set_tests_properties(InstalledPackageConsumer PROPERTIES TIMEOUT 900 LABELS portability RESOURCE_LOCK consumer_build)
 # A non-default include directory, and a frontend requested by a second find_package. Configure and install only.
 add_test(NAME InstalledPackageLayout
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/installed-layout
