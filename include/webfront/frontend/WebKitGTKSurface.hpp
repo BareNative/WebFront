@@ -614,6 +614,8 @@ public:
     graphics::Offer offer() override {
         if (!settings.refuseImages.empty())
             return graphics::Offer::none(settings.refuseImages);
+        if (!window)
+            return graphics::Offer::none("the window is closed");
         graphics::Offer result;
         const auto      formats = host->validatedFormats();
         for (const auto presentation : {graphics::Presentation::imageImport, graphics::Presentation::cpuImageCopy}) {
@@ -979,6 +981,12 @@ private:
         *aliveFlag = false;
         auto& a    = api();
         if (window) {
+            // A window that goes with its session attached ends the session's use of it, as a close request does.
+            try {
+                windowClosed();
+            } catch (...) {
+                // The session's own teardown is not this window's to report.
+            }
             a.disconnect(window, closeHandler);
             a.disconnect(window, destroyHandler);
             if (picture) {

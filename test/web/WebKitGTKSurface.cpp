@@ -51,6 +51,10 @@ void require(bool condition, const std::string& what) {
 class GtkDriver final : public gfx::AdapterDriver {
 public:
     GtkDriver(gfx::AdapterKind wanted, std::shared_ptr<gtk::Window> existing) : kind(wanted), window(std::move(existing)) { }
+    /// Lets go of the window, as an application that drops its last reference does.
+    void release() {
+        window.reset();
+    }
     explicit GtkDriver(gfx::AdapterKind wanted) : kind(wanted) {
         gtk::Options options;
         if (kind == gfx::AdapterKind::noGraphics)
@@ -220,6 +224,27 @@ int closeAndReattach() {
     window->close();
     window->runUntilClosed();
     require(window->closed(), "the window is still open");
+    require(!window->offer().supportsGraphics(), "a closed window still offers graphics");
+    window.reset();
+
+    // A window released while its session is attached revokes what the session lent.
+    {
+        auto doomed = gtk::Window::create();
+        doomed->holdSurface(true);
+        doomed->show();
+        GtkDriver             adopted{gfx::AdapterKind::full, doomed};
+        gfx::detail::Findings more;
+        auto                  session = gfx::detail::attachAndCheck(adopted, more);
+        require(session.has_value(), "the session did not attach to the second window");
+        gfx::detail::makeSurface(adopted, *session, more);
+        auto lease = session->surface().borrow();
+        require(lease.has_value(), "no surface to borrow from the second window");
+        adopted.release();  // the driver gives up its window
+        doomed.reset();
+        require(!lease->current(), "a lease stayed current after its window was destroyed");
+        require(!session->attached(), "the session stayed attached to a destroyed window");
+        lease->release();
+    }
     return 0;
 }
 
@@ -462,12 +487,16 @@ int importDmabuf() {
                       }),
             "the probe image was not released after its read back");
     // And a frame shown through the sink is released once replaced.
-    auto       sink        = std::make_shared<gtk::GenerationSink>(window->images(), window->images()->newEpoch());
-    const auto first       = makeBuffer(64, 64, colour);
-    const auto second      = makeBuffer(64, 64, 0xFF00FF00);
-    auto       firstFreed  = std::make_shared<bool>(false);
-    auto       secondFreed = std::make_shared<bool>(false);
-    require(sink->presentDmabuf(first->image(gfx::fourccArgb8888),
+    // Every positive submission uses the pair that was validated (a display may take XRGB8888 and not ARGB8888).
+    const auto validatedPairs = window->images()->validatedFormats();
+    require(!validatedPairs.empty(), "nothing is validated though imageImport was offered");
+    const auto validatedFourcc = validatedPairs.front().fourcc;
+    auto       sink            = std::make_shared<gtk::GenerationSink>(window->images(), window->images()->newEpoch());
+    const auto first           = makeBuffer(64, 64, colour);
+    const auto second          = makeBuffer(64, 64, 0xFF00FF00);
+    auto       firstFreed      = std::make_shared<bool>(false);
+    auto       secondFreed     = std::make_shared<bool>(false);
+    require(sink->presentDmabuf(first->image(validatedFourcc),
                                 [firstFreed] {
                                     *firstFreed = true;
                                 })
@@ -479,7 +508,7 @@ int importDmabuf() {
                       }),
             "the first image never reached the picture");
     require(!*firstFreed, "the image was released while it is shown");
-    require(sink->presentDmabuf(second->image(gfx::fourccArgb8888),
+    require(sink->presentDmabuf(second->image(validatedFourcc),
                                 [secondFreed] {
                                     *secondFreed = true;
                                 })
@@ -493,7 +522,7 @@ int importDmabuf() {
     require(!*secondFreed, "the second image was released while it is shown");
     // A pair that was not validated is refused before the host takes the frame.
     {
-        auto other     = second->image(gfx::fourccArgb8888);
+        auto other     = second->image(validatedFourcc);
         other.modifier = other.modifier ^ 0x1234;
         require(!sink->presentDmabuf(other, [] { }).has_value(), "a format and modifier that were not validated were accepted");
     }
@@ -502,7 +531,7 @@ int importDmabuf() {
         const auto shownBefore = window->images()->shownFrames();
         auto       third       = makeBuffer(64, 64, 0xFF808080);
         auto       thrown      = std::make_shared<bool>(false);
-        require(sink->presentDmabuf(third->image(gfx::fourccArgb8888),
+        require(sink->presentDmabuf(third->image(validatedFourcc),
                                     [thrown] {
                                         *thrown = true;
                                         throw std::runtime_error("the engine's release failed");
@@ -510,7 +539,7 @@ int importDmabuf() {
                     .has_value(),
                 "a frame was refused");
         auto fourth = makeBuffer(64, 64, 0xFF404040);
-        require(sink->presentDmabuf(fourth->image(gfx::fourccArgb8888), [] { }).has_value(), "the frame after a throwing release was refused");
+        require(sink->presentDmabuf(fourth->image(validatedFourcc), [] { }).has_value(), "the frame after a throwing release was refused");
         require(pumpUntil(*window,
                           [&] {
                               return window->images()->shownFrames() > shownBefore;
@@ -519,7 +548,7 @@ int importDmabuf() {
         // Revoking the surface drops what is displayed: the engine's last image is released though no session ever returned a lease.
         auto fourthFreed = std::make_shared<bool>(false);
         auto fifth       = makeBuffer(64, 64, 0xFF202020);
-        require(sink->presentDmabuf(fifth->image(gfx::fourccArgb8888),
+        require(sink->presentDmabuf(fifth->image(validatedFourcc),
                                     [fourthFreed] {
                                         *fourthFreed = true;
                                     })

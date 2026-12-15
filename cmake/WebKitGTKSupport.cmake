@@ -81,9 +81,11 @@ function(webfront_add_webkitgtk_tests)
             webfront_set_browser_test_properties(WebKitGTKSurface-${mode} "${source}" 60)
             webfront_configure_webkitgtk_test(WebKitGTKSurface-${mode})
         endforeach()
-        set_tests_properties(WebKitGTKSurface-import-dmabuf PROPERTIES SKIP_RETURN_CODE 77)
-        # The import needs a renderer that composites on the GPU: the software Cairo renderer of the other tests would copy.
-        set_property(TEST WebKitGTKSurface-import-dmabuf APPEND PROPERTY ENVIRONMENT "GSK_RENDERER=gl")
+        if(TEST WebKitGTKSurface-import-dmabuf)  # registered only where a display runner exists
+            set_tests_properties(WebKitGTKSurface-import-dmabuf PROPERTIES SKIP_RETURN_CODE 77)
+            # The import needs a renderer that composites on the GPU: the software Cairo renderer of the other tests would copy.
+            set_property(TEST WebKitGTKSurface-import-dmabuf APPEND PROPERTY ENVIRONMENT "GSK_RENDERER=gl")
+        endif()
         set_property(TEST WebKitGTKSurface-absent APPEND PROPERTY ENVIRONMENT "DISPLAY=" "WAYLAND_DISPLAY=")
     endif()
     # Short direct-channel correctness checks; no measurement batches or reports.
