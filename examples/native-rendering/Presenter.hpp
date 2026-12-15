@@ -43,15 +43,19 @@ struct FrameEvent {
 class Presenter {
 public:
     struct Options {
-        int                                   width{1280};
-        int                                   height{720};
-        unsigned                              maxInFlight{2};
-        std::chrono::microseconds             frameInterval{};  ///< Pause after a frame; 0 leaves the pace to the engine.
-        std::chrono::milliseconds             idleWait{50};     ///< How often a sleeping thread looks at the stop request.
-        std::chrono::milliseconds             telemetryEvery{100};
-        std::function<void(const Telemetry&)> publish{};
-        /// Called for every finished frame, on the thread that finished it. It must not block: it is on the engine's path.
-        std::function<void(const FrameEvent&)> observe{};  ///< Called by the engine thread, at most each `telemetryEvery`.
+        int                       width{1280};
+        int                       height{720};
+        unsigned                  maxInFlight{2};
+        std::chrono::microseconds frameInterval{};  ///< Period of the frames, counted from deadline to deadline; 0 leaves the pace to the engine.
+        std::chrono::milliseconds idleWait{50};     ///< How often a sleeping thread looks at the stop request.
+        std::chrono::milliseconds telemetryEvery{100};
+        /// Called on the engine thread once a frame is prepared and before the last check of the surface: a seam for tests that
+        /// revoke the surface at that moment.
+        std::function<void()>                 prepared{};
+        std::function<void(const Telemetry&)> publish{};  ///< Called by the engine thread, at most each `telemetryEvery`.
+        /// Called for every finished frame, on the thread that finished it, before the frame stops counting as in flight, so
+        /// `stop()` returns after the last call. It must not block: it is on the engine's path.
+        std::function<void(const FrameEvent&)> observe{};
     };
 
     Presenter(webfront::graphics::Surface surface, Engine& engine, Controls& controls, Options options)
@@ -76,6 +80,7 @@ public:
             state->stopping = true;
         }
         state->changed.notify_all();
+        state->engine.interrupt();  // a submit that blocks on a swapchain must not hold the window's close
         if (worker.joinable())
             worker.join();
         std::unique_lock lock{state->mutex};
@@ -121,6 +126,7 @@ private:
     static void run(State& state) {
         using webfront::graphics::SurfaceState;
         std::uint64_t seen = 0, sequence = 0, tick = 0;
+        auto          nextFrame = std::chrono::steady_clock::now();
         for (;;) {
             {
                 const std::scoped_lock lock{state.mutex};
@@ -145,10 +151,13 @@ private:
                 if (state.stopping)
                     return;
             }
-            if (!lease->current()) {
+            const auto dropped = [&] {
                 const std::scoped_lock lock{state.mutex};
                 ++state.telemetry.droppedOnLoss;
                 state.coalescer.push(state.telemetry);
+            };
+            if (!lease->current()) {
+                dropped();
                 continue;  // the lease goes back here; the next borrow is refused until a new surface comes
             }
             const auto [settings, settingsRevision] = state.controls.snapshot();
@@ -158,7 +167,15 @@ private:
             const auto frame    = frameAt(++sequence, tick, settings, state.options.width, state.options.height);
             const auto produced = nowNanoseconds();
             const auto held     = std::make_shared<webfront::graphics::Lease>(std::move(*lease));
-            void*      target   = held->native();
+            // The surface may have been revoked or suspended while the frame was prepared: the last check is at the submission.
+            if (state.options.prepared)
+                state.options.prepared();
+            if (!held->current()) {
+                dropped();
+                held->release();
+                continue;
+            }
+            void* target = held->native();
             {
                 const std::scoped_lock lock{state.mutex};
                 ++state.telemetry.submitted;
@@ -182,6 +199,9 @@ private:
                                     const auto finished = nowNanoseconds();
                                     held->release();
                                     const auto took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+                                    // The observer first: a caller that saw stop() return has seen every event.
+                                    if (owner->options.observe)
+                                        owner->options.observe({sequence, revision, produced, submitted, finished, generation});
                                     {
                                         const std::scoped_lock lock{owner->mutex};
                                         --owner->telemetry.inFlight;
@@ -190,13 +210,16 @@ private:
                                         owner->coalescer.push(owner->telemetry);
                                         owner->changed.notify_all();
                                     }
-                                    if (owner->options.observe)
-                                        owner->options.observe({sequence, revision, produced, submitted, finished, generation});
                                 });
             publishDue(state);
             if (state.options.frameInterval.count() > 0) {
+                // From deadline to deadline: the time the engine took is part of the period, not added to it, and a late frame
+                // does not make the next ones burst to catch up.
+                nextFrame += state.options.frameInterval;
+                if (const auto now = std::chrono::steady_clock::now(); nextFrame < now)
+                    nextFrame = now;
                 std::unique_lock lock{state.mutex};
-                state.changed.wait_for(lock, state.options.frameInterval, [&] {
+                state.changed.wait_until(lock, nextFrame, [&] {
                     return state.stopping;
                 });
             }

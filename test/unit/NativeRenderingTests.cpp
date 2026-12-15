@@ -20,7 +20,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -57,6 +59,38 @@ Presenter::Options quickly(std::function<void(const Telemetry&)> publish = {}) {
     result.publish        = std::move(publish);
     return result;
 }
+
+/// An engine whose submission blocks as a swapchain does, until interrupted.
+class BlockingEngine final : public Engine {
+public:
+    void submit(const Frame&, void*, std::function<void()> done) override {
+        {
+            std::unique_lock lock{mutex};
+            ++entered;
+            wake.wait_for(lock, 30s, [&] {
+                return released;
+            });
+        }
+        done();
+    }
+    void interrupt() noexcept override {
+        {
+            const std::scoped_lock lock{mutex};
+            released = true;
+        }
+        wake.notify_all();
+    }
+    [[nodiscard]] int inside() const {
+        const std::scoped_lock lock{mutex};
+        return entered;
+    }
+
+private:
+    mutable std::mutex      mutex;
+    std::condition_variable wake;
+    int                     entered{0};
+    bool                    released{false};
+};
 }  // namespace
 
 const Scenario sceneIsReproducible{"A frame is a pure function of its tick and its settings", {"native-rendering"}, [] {
@@ -380,11 +414,88 @@ const Scenario commandsAreRegistered{"The commands register on an application an
                                                  hub.publisher()(Telemetry{});  // no page attached: ignored
                                              });
                                              then("the page rejects through handlers, never leaves a Promise alone", [&] {
-                                                 check(page.find("scene.attach") != std::string::npos);
+                                                 check(scenePage.find("scene.attach") != std::string::npos);
                                                  // Each call goes through call(), which settles the Promise with a success and a failure handler.
-                                                 check(page.find(".then(() =>") != std::string::npos && page.find(", fail)") != std::string::npos);
-                                                 check(page.find("webFront.cppFunction(name)(...args).then") != std::string::npos);
-                                                 check(page.find("webFront.cppFunction(\"") == std::string::npos);
+                                                 check(scenePage.find(".then(() =>") != std::string::npos && scenePage.find(", fail)") != std::string::npos);
+                                                 check(scenePage.find("webFront.cppFunction(name)(...args).then") != std::string::npos);
+                                                 check(scenePage.find("webFront.cppFunction(\"") == std::string::npos);
                                              });
                                          });
                                      }};
+
+const Scenario engineThatBlocksDoesNotHoldTheClose{"Stopping interrupts a submission that blocks, and the lease goes back after the GPU",
+                                                   {"native-rendering"},
+                                                   [] {
+                                                       TestLoop loop;
+                                                       auto     container = TestContainer::make();
+                                                       auto     session   = Session::attach(loop.executor(), container, options());
+                                                       require(session.has_value());
+                                                       BlockingEngine engine;
+                                                       Controls       controls;
+                                                       Presenter      presenter{session->surface(), engine, controls, quickly()};
+                                                       presenter.start();
+                                                       given("a frame blocked in the engine, as in a swapchain that never returns", [&] {
+                                                           require(container->present().has_value());
+                                                           requireEventually([&] {
+                                                               return engine.inside() == 1;
+                                                           });
+                                                           then("stop() returns well before the engine's own delay and the surface is released", [&] {
+                                                               const auto started = std::chrono::steady_clock::now();
+                                                               check(presenter.stop(5s));
+                                                               check(std::chrono::steady_clock::now() - started < 10s);
+                                                               require(container->close());
+                                                               loop.runUntilIdle();
+                                                               check(session->awaitIdle(2s).value() == IdleStatus::idle);
+                                                               checkEqual(container->resources().surfaces, std::size_t{0});
+                                                           });
+                                                       });
+                                                   }};
+
+const Scenario surfaceRevokedWhileFrameIsPrepared{"A surface revoked while the frame is prepared gets no submission", {"native-rendering"}, [] {
+                                                      TestLoop loop;
+                                                      auto     container = TestContainer::make();
+                                                      auto     session   = Session::attach(loop.executor(), container, options());
+                                                      require(session.has_value());
+                                                      SimulatedEngine         engine{true};
+                                                      Controls                controls;
+                                                      std::mutex              gate;
+                                                      std::condition_variable opened;
+                                                      bool                    reached = false, proceed = false;
+                                                      auto                    settings = quickly();
+                                                      settings.prepared                = [&] {
+                                                          std::unique_lock lock{gate};
+                                                          reached = true;
+                                                          opened.notify_all();
+                                                          opened.wait_for(lock, 10s, [&] {
+                                                              return proceed;
+                                                          });
+                                                      };
+                                                      Presenter presenter{session->surface(), engine, controls, settings};
+                                                      presenter.start();
+                                                      given("a frame prepared on a surface that the host revokes at that moment", [&] {
+                                                          const auto generation = container->present();
+                                                          require(generation.has_value());
+                                                          {
+                                                              std::unique_lock lock{gate};
+                                                              require(opened.wait_for(lock, 10s, [&] {
+                                                                  return reached;
+                                                              }));
+                                                          }
+                                                          require(container->loseSurface(*generation));
+                                                          loop.runUntilIdle();
+                                                          {
+                                                              const std::scoped_lock lock{gate};
+                                                              proceed = true;
+                                                          }
+                                                          opened.notify_all();
+                                                          then("nothing is submitted, the drop is counted and the surface is released", [&] {
+                                                              requireEventually([&] {
+                                                                  return presenter.telemetry().droppedOnLoss >= 1;
+                                                              });
+                                                              checkEqual(engine.submissions().size(), std::size_t{0});
+                                                              check(presenter.stop(5s));
+                                                              check(session->awaitIdle(2s).value() == IdleStatus::idle);
+                                                              checkEqual(container->resources().released, std::size_t{1});
+                                                          });
+                                                      });
+                                                  }};
