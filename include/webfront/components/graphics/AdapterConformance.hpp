@@ -251,7 +251,7 @@ inline void makeSurface(AdapterDriver& driver, Session& session, Findings& findi
             const auto before = session->surface().snapshot();
             driver->resize(640, 360);
             // A toolkit may deliver the new size at a later turn than the first one: wait for what the session is told.
-            pumpUntil(driver, [&] {
+            detail::pumpUntil(*driver, [&] {
                 const auto now = session->surface().snapshot();
                 return now.geometry && now.geometry->bounds.width == 640 && now.geometry->bounds.height == 360;
             });
