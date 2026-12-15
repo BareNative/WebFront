@@ -59,3 +59,10 @@ endif()
 if(NOT stalled MATCHES "\"clock\":\"std::chrono::steady_clock\"")
     message(FATAL_ERROR "the campaign does not name the clock of its stamps")
 endif()
+
+# The stall also runs with no telemetry at all (engine-only): arming the page wakes it.
+execute_process(COMMAND "${BENCH}" --warmup 0.1 --seconds 3 --repeat 1 --mode engine-only --block-js --output "${OUTPUT}/stalled-silent"
+    RESULT_VARIABLE silentStatus OUTPUT_QUIET ERROR_VARIABLE silentError)
+if(NOT silentStatus EQUAL 0)
+    message(FATAL_ERROR "the --block-js campaign of a page without telemetry failed: ${silentError}")
+endif()
