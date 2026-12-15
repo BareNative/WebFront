@@ -250,7 +250,11 @@ inline void makeSurface(AdapterDriver& driver, Session& session, Findings& findi
             detail::makeSurface(*driver, *session, findings);
             const auto before = session->surface().snapshot();
             driver->resize(640, 360);
-            driver->pump();
+            // A toolkit may deliver the new size at a later turn than the first one: wait for what the session is told.
+            pumpUntil(driver, [&] {
+                const auto now = session->surface().snapshot();
+                return now.geometry && now.geometry->bounds.width == 640 && now.geometry->bounds.height == 360;
+            });
             const auto after = session->surface().snapshot();
             findings.expect(after.revision > before.revision, "a resize published no new revision");
             // The size that was asked for is in the toolkit's logical units; the pixels are that times the display's scale, which is
