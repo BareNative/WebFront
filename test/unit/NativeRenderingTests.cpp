@@ -380,11 +380,11 @@ const Scenario commandsAreRegistered{"The commands register on an application an
                                                  hub.publisher()(Telemetry{});  // no page attached: ignored
                                              });
                                              then("the page rejects through handlers, never leaves a Promise alone", [&] {
-                                                 check(page.find("scene.attach") != std::string::npos);
+                                                 check(scenePage.find("scene.attach") != std::string::npos);
                                                  // Each call goes through call(), which settles the Promise with a success and a failure handler.
-                                                 check(page.find(".then(() =>") != std::string::npos && page.find(", fail)") != std::string::npos);
-                                                 check(page.find("webFront.cppFunction(name)(...args).then") != std::string::npos);
-                                                 check(page.find("webFront.cppFunction(\"") == std::string::npos);
+                                                 check(scenePage.find(".then(() =>") != std::string::npos && scenePage.find(", fail)") != std::string::npos);
+                                                 check(scenePage.find("webFront.cppFunction(name)(...args).then") != std::string::npos);
+                                                 check(scenePage.find("webFront.cppFunction(\"") == std::string::npos);
                                              });
                                          });
                                      }};
