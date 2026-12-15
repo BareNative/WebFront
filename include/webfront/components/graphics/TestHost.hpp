@@ -224,6 +224,22 @@ public:
             return std::unexpected(SessionError::detached);
         return receiver->surfaceAvailable(makeSurface());
     }
+    /// A full HD view at scale 1, the geometry a test starts from.
+    [[nodiscard]] static Geometry makeGeometry() {
+        return {
+            .bounds    = {.x = 0, .y = 0, .width = 1920, .height = 1080},
+            .scale     = 1,
+            .rotation  = Rotation::none,
+            .safeArea  = {},
+            .visible   = true,
+            .refreshHz = 60
+        };
+    }
+    /// Reports the geometry of the surface of `generation`; false when the session refused it or nothing is watching.
+    bool reshape(Generation generation, const Geometry& geometry, std::uint64_t sequence = 0) {
+        const auto receiver = events();
+        return receiver && receiver->geometryChanged(generation, geometry, sequence).has_value();
+    }
     /// The surface present() announces, to be sent by the test itself (late or to another receiver).
     [[nodiscard]] NativeSurface makeSurface() {
         ++counts->surfaces;
@@ -231,16 +247,21 @@ public:
         auto       done    = std::make_shared<bool>(false);
         auto       counted = counts;
         const auto at      = std::this_thread::get_id();
-        return {.kind = SurfaceKind::test, .handle = object.get(), .release = [counted, object, done, at] {
-                    if (std::exchange(*done, true)) {
-                        ++counted->releasedTwice;
-                        return;
-                    }
-                    if (std::this_thread::get_id() != at)
-                        ++counted->releasedAbroad;
-                    --counted->surfaces;
-                    ++counted->released;
-                }};
+        return {.kind   = SurfaceKind::test,
+                .handle = object.get(),
+                .release =
+                    [counted, object, done, at] {
+                        if (std::exchange(*done, true)) {
+                            ++counted->releasedTwice;
+                            return;
+                        }
+                        if (std::this_thread::get_id() != at)
+                            ++counted->releasedAbroad;
+                        --counted->surfaces;
+                        ++counted->released;
+                    },
+                .ticket   = 0,
+                .geometry = makeGeometry()};
     }
     /// Reports the surface of `generation` as destroyed; false when nothing is watching.
     bool loseSurface(Generation generation, std::string why = "the test destroyed the surface") {

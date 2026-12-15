@@ -45,9 +45,10 @@ namespace webfront::graphics {
 
 /// @brief Why the engine cannot borrow the surface.
 enum class BorrowError : std::uint8_t {
-    detached,   ///< The session has been detached.
-    noSurface,  ///< No surface: not announced yet, lost, or being recreated.
-    suspended,  ///< The host suspended the session.
+    detached,        ///< The session has been detached.
+    noSurface,       ///< No surface: not announced yet, lost, or being recreated.
+    suspended,       ///< The host suspended the session.
+    notPresentable,  ///< Hidden or without any pixel: a frame would not be seen.
 };
 
 [[nodiscard]] constexpr std::string_view toString(BorrowError error) noexcept {
@@ -58,6 +59,8 @@ enum class BorrowError : std::uint8_t {
             return "there is no surface";
         case BorrowError::suspended:
             return "the session is suspended";
+        case BorrowError::notPresentable:
+            return "the surface is not presentable";
     }
     return "unknown borrow error";
 }
@@ -76,6 +79,13 @@ struct SurfaceSnapshot {
     SurfaceState  state{SurfaceState::none};
     /// Why there is no surface, or why the last recreation failed; empty otherwise.
     std::string diagnostic{};
+    /// The geometry of the current surface; empty when there is none.
+    std::optional<Geometry> geometry{};
+
+    /// Whether a frame can be borrowed and would be seen.
+    [[nodiscard]] bool presentable() const noexcept {
+        return state == SurfaceState::available && geometry && geometry->presentable();
+    }
 };
 
 /// @brief What awaitIdle() found.
@@ -94,6 +104,7 @@ public:
         NativeSurface surface;
         std::size_t   borrows{0};
         bool          revoked{false};
+        std::uint64_t sequence{0};  // of the last numbered geometry accepted
     };
     using Listener = std::function<void(const SurfaceSnapshot&)>;
 
@@ -108,6 +119,7 @@ public:
             std::lock_guard lock(mutex);
             auto            slot = std::make_shared<Slot>();
             slot->generation     = ++generations;
+            geometry             = surface.geometry;
             slot->surface        = std::move(surface);
             generation           = slot->generation;
             if (current)
@@ -150,6 +162,33 @@ public:
         }
         reap();
         notify();
+    }
+
+    /// Takes the geometry of the surface of `generation`; an earlier one, or no change, publishes nothing.
+    void reshape(Generation generation, const Geometry& value, std::uint64_t sequence) {
+        {
+            std::lock_guard lock(mutex);
+            if (detached || !current || current->generation != generation || (sequence != 0 && sequence <= current->sequence))
+                return;
+            if (sequence != 0)
+                current->sequence = sequence;
+            if (geometry == value)
+                return;
+            geometry = value;
+            changedLocked();
+        }
+        notify();
+    }
+
+    /// The latest state once its revision exceeds `seen`, or once `timeout` elapsed. A detached session no longer changes,
+    /// and the interface thread, which makes the changes, never waits for them: both return at once.
+    [[nodiscard]] SurfaceSnapshot wait(std::uint64_t seen, std::chrono::milliseconds timeout) const {
+        std::unique_lock lock(mutex);
+        if (!onInterfaceThread())
+            changed.wait_for(lock, timeout, [&] {
+                return detached || revision > seen;
+            });
+        return snapshotLocked();
     }
 
     /// Revokes the current surface, if any, and publishes why its replacement was refused.
@@ -279,6 +318,8 @@ public:
             return std::unexpected(BorrowError::noSurface);
         if (suspended)
             return std::unexpected(BorrowError::suspended);
+        if (!geometry || !geometry->presentable())
+            return std::unexpected(BorrowError::notPresentable);
         ++current->borrows;
         return current;
     }
@@ -304,7 +345,7 @@ public:
 
     [[nodiscard]] bool isCurrent(const std::shared_ptr<Slot>& slot) const {
         std::lock_guard lock(mutex);
-        return !detached && !suspended && slot == current && !slot->revoked;
+        return !detached && !suspended && slot == current && !slot->revoked && geometry && geometry->presentable();
     }
 
     [[nodiscard]] SurfaceSnapshot snapshot() const {
@@ -338,15 +379,17 @@ public:
 
 private:
     [[nodiscard]] SurfaceSnapshot snapshotLocked() const {
-        SurfaceSnapshot value{.revision = revision, .generation = 0, .state = SurfaceState::none, .diagnostic = diagnostic};
+        SurfaceSnapshot value{.revision = revision, .generation = 0, .state = SurfaceState::none, .diagnostic = diagnostic, .geometry = {}};
         if (detached)
             value.state = SurfaceState::detached;
         else if (suspended)
             value.state = SurfaceState::suspended;
         else if (current)
             value.state = SurfaceState::available;
-        if (current && !detached)
+        if (current && !detached) {
             value.generation = current->generation;
+            value.geometry   = geometry;
+        }
         return value;
     }
 
@@ -409,13 +452,14 @@ private:
     const std::thread::id                    interfaceThread;
 
     mutable std::mutex                 mutex;
-    std::condition_variable            changed;
+    mutable std::condition_variable    changed;
     std::shared_ptr<Slot>              current;
     std::vector<std::shared_ptr<Slot>> draining;    // revoked, still borrowed
     std::vector<std::function<void()>> releasable;  // due, waiting for the interface thread
     Generation                         generations{0};
     std::uint64_t                      revision{0};
     std::string                        diagnostic;
+    std::optional<Geometry>            geometry;  // of the current surface
     bool                               suspended{false};
     bool                               detached{false};
     bool                               notificationPending{false};
@@ -491,7 +535,17 @@ public:
         return Lease{core, std::move(*borrowed)};
     }
     [[nodiscard]] SurfaceSnapshot snapshot() const {
-        return core ? core->snapshot() : SurfaceSnapshot{.revision = 0, .generation = 0, .state = SurfaceState::detached, .diagnostic = {}};
+        return core ? core->snapshot() : nothing();
+    }
+    /// Blocks the engine until the state changed since `seen` (a revision of an earlier snapshot), at most `timeout`: a
+    /// surface that is not presentable then costs no active loop. Returns at once on the interface thread, and once detached.
+    [[nodiscard]] SurfaceSnapshot wait(std::uint64_t seen, std::chrono::milliseconds timeout) const {
+        return core ? core->wait(seen, timeout) : nothing();
+    }
+
+private:
+    [[nodiscard]] static SurfaceSnapshot nothing() {
+        return {.revision = 0, .generation = 0, .state = SurfaceState::detached, .diagnostic = {}, .geometry = {}};
     }
 };
 

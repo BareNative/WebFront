@@ -15,11 +15,13 @@
 #pragma once
 
 #include "Capabilities.hpp"
+#include "Geometry.hpp"
 
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -56,6 +58,9 @@ struct NativeSurface {
     /// The ticket of the creation this surface answers, from ContainerEvents::surfaceRequested(); 0 for a surface the
     /// host did not have to create asynchronously.
     CreationTicket ticket{0};
+    /// The geometry the surface starts with, published with it. Left empty, the surface is not presentable until
+    /// geometryChanged() says otherwise.
+    Geometry geometry{};
 };
 
 /// @brief Why an operation on a session was refused.
@@ -65,6 +70,7 @@ enum class SessionError : std::uint8_t {
     invalidSurface,       ///< A surface without a handle.
     capabilitiesChanged,  ///< The container no longer offers the configuration the session was given.
     superseded,           ///< A later creation was requested or announced since.
+    invalidGeometry,      ///< Values that are not finite, negative sizes or a scale that is not positive.
 };
 
 [[nodiscard]] constexpr std::string_view toString(SessionError error) noexcept {
@@ -79,6 +85,8 @@ enum class SessionError : std::uint8_t {
             return "the container no longer offers the configuration";
         case SessionError::superseded:
             return "a later surface creation replaced this one";
+        case SessionError::invalidGeometry:
+            return "the geometry is not valid";
     }
     return "unknown session error";
 }
@@ -142,6 +150,10 @@ public:
     virtual SessionResult surfaceLost(Generation generation, std::string why) = 0;
     /// The host could not create a surface: the reason is published. Ignored for a stale ticket.
     virtual SessionResult surfaceFailed(std::string why, CreationTicket ticket) = 0;
+    /// The geometry, visibility or refresh rate of the surface of `generation` changed. Ignored for an earlier generation.
+    /// A host whose notifications may arrive out of order numbers what it captured, increasing for one surface: a number
+    /// not greater than the last accepted one is ignored. 0 means the notifications are delivered in order.
+    virtual SessionResult geometryChanged(Generation generation, const Geometry& geometry, std::uint64_t sequence) = 0;
     /// Borrows are refused until resume(); a borrow in use stays valid.
     virtual SessionResult suspend() = 0;
     virtual SessionResult resume()  = 0;
