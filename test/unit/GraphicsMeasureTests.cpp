@@ -10,6 +10,7 @@
 #include <webfront/components/graphics/Measure.hpp>
 #include <webfront/testing/Bdd.hpp>
 
+#include <locale>
 #include <string>
 #include <vector>
 
@@ -190,6 +191,25 @@ const Scenario inputLatencyNamesItsEnd{
                 checkEqual(summary.inputToImageMs->p50, 6.0);
                 check(!mentions(summary.notes, "not to the display"));
             });
+            then("a display stamp from present feedback alone is not an end", [&] {
+                auto promised = regular(10, 10 * ms, {Stage::production, Stage::submission, Stage::presentation, Stage::display}, Source::presentFeedback);
+                for (const std::size_t at : {2U, 5U, 8U})
+                    promised.frames[at].input = promised.frames[at].at[static_cast<std::size_t>(Stage::production)].value() - 3 * ms;
+                const auto summary = summarize(promised);
+                checkEqual(summary.latencyEnd, Stage::presentation);
+                check(summary.inputToImageMs.has_value());
+            });
+            then("a display stamp on frames that answer no input does not hide the latency that exists", [&] {
+                auto other = regular(10, 10 * ms, {Stage::production, Stage::submission, Stage::presentation});
+                for (const std::size_t at : {2U, 5U, 8U})
+                    other.frames[at].input = other.frames[at].at[static_cast<std::size_t>(Stage::production)].value() - 3 * ms;
+                other.sources[static_cast<std::size_t>(Stage::display)]      = Source::compositorFeedback;
+                other.frames[9].at[static_cast<std::size_t>(Stage::display)] = 99 * ms;
+                other.frames[0].at[static_cast<std::size_t>(Stage::display)] = 1 * ms;
+                const auto summary                                           = summarize(other);
+                require(summary.inputToImageMs.has_value());
+                checkEqual(summary.latencyEnd, Stage::presentation);
+            });
             then("with no input the latency is unavailable, not zero", [&] {
                 const auto summary = summarize(regular(10, 10 * ms, {Stage::production}));
                 check(!summary.inputToImageMs.has_value());
@@ -260,3 +280,26 @@ const Scenario exportsAreStable{"The export is JSON and CSV with empty cells for
                                         });
                                     });
                                 }};
+
+namespace {
+/// The decimal comma of some locales, without needing one to be installed.
+struct CommaPunct : std::numpunct<char> {
+    char do_decimal_point() const override {
+        return ',';
+    }
+};
+}  // namespace
+
+const Scenario exportsIgnoreTheLocale{"The numbers of the exports use a decimal point whatever the global locale", {"graphics-measure"}, [] {
+                                          given("a global locale with a decimal comma", [] {
+                                              then("the JSON of a target of 59.5 Hz stays valid", [] {
+                                                  const auto previous = std::locale::global(std::locale(std::locale::classic(), new CommaPunct));
+                                                  auto       trace    = regular(3, 10 * ms, {Stage::production});
+                                                  trace.targetHz      = 59.5;
+                                                  const auto json     = toJson(summarize(trace));
+                                                  std::locale::global(previous);
+                                                  check(json.find("\"targetHz\":59.5") != std::string::npos);
+                                                  check(json.find("59,5") == std::string::npos);
+                                              });
+                                          });
+                                      }};

@@ -47,9 +47,16 @@ void require(bool condition, const std::string& what) {
         throw Failure{what};
 }
 
+/// Where the overlay is known to qualify (the setup of the CTest cases), its refusal is a failure and not a skip.
+bool overlayRequired() {
+    const char* value = std::getenv("WEBFRONT_TEST_OVERLAY");
+    return value && std::string_view(value) == "require";
+}
+
 /// The window of the contract, as the conformance fixture turns it.
 class GtkDriver final : public gfx::AdapterDriver {
 public:
+    GtkDriver(gfx::AdapterKind wanted, std::shared_ptr<gtk::Window> existing) : kind(wanted), overlay(false), window(std::move(existing)) { }
     explicit GtkDriver(gfx::AdapterKind wanted, bool over = false) : kind(wanted), overlay(over) {
         gtk::Options options;
         if (overlay)
@@ -62,10 +69,14 @@ public:
         if (overlay && kind == gfx::AdapterKind::full) {
             // The overlay is offered only with its proof, made on this display before a session asks.
             const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-            while (window->pictureSize().first < 64 && std::chrono::steady_clock::now() < limit)
+            while (window->pictureSize().first < 128 && std::chrono::steady_clock::now() < limit)
                 window->pump();
-            if (const auto proof = window->qualifyOverlay(); !proof)
-                throw Skip{"the overlay is not qualified on this display: " + proof.error()};
+            if (const auto proof = window->qualifyOverlay(); !proof) {
+                const auto why = "the overlay is not qualified on this display: " + proof.error();
+                if (overlayRequired())
+                    throw Failure{why};
+                throw Skip{why};
+            }
         }
     }
     [[nodiscard]] gfx::Request request() const override {
@@ -78,6 +89,9 @@ public:
             .preferred = {gfx::Composition::adjacentViewport, gfx::Presentation::cpuImageCopy, gfx::InputRouting::toolkit},
             .fallbacks = {}
         };
+    }
+    [[nodiscard]] gtk::Window& native() {
+        return *window;
     }
     std::shared_ptr<gfx::SurfaceContainer> container() override {
         return window;
@@ -203,6 +217,63 @@ int cpuCopy() {
             "a stale sink was accepted");
     static_cast<void>(sink);
     return 0;
+}
+
+/// Closing the window ends the loop that waits for it, and a session attached again gets its own surface.
+int closeAndReattach() {
+    auto window = gtk::Window::create();
+    window->holdSurface(true);
+    window->show();
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->pictureSize().first > 0;
+                      }),
+            "the picture never got a size");
+    GtkDriver             driver{gfx::AdapterKind::full, window};
+    gfx::detail::Findings findings;
+    findings.begin("reattachment");
+    {
+        auto first = gfx::detail::attachAndCheck(driver, findings);
+        if (first)
+            gfx::detail::makeSurface(driver, *first, findings);
+    }  // the first session lets go of the window, which stays open
+    driver.pump();
+    auto second = gfx::detail::attachAndCheck(driver, findings);
+    if (second)
+        gfx::detail::makeSurface(driver, *second, findings);
+    const auto failures = findings.take();
+    for (const auto& failure : failures)
+        std::cerr << failure << '\n';
+    require(failures.empty(), "a session attached again to an open window was not given a surface");
+    second.reset();
+    window->close();
+    window->runUntilClosed();
+    require(window->closed(), "the window is still open");
+    return 0;
+}
+
+/// The probe of the overlay never touches the surface of a session that is already drawing: qualifying again is refused, and the
+/// engine's lease stays current and its sink keeps showing.
+int overlayLive() {
+    GtkDriver             driver{gfx::AdapterKind::full, true};
+    gfx::detail::Findings findings;
+    findings.begin("overlay with a live surface");
+    auto session = gfx::detail::attachAndCheck(driver, findings);
+    require(session.has_value(), "the overlay session did not attach");
+    gfx::detail::makeSurface(driver, *session, findings);
+    auto lease = session->surface().borrow();
+    require(lease.has_value(), "no surface to borrow");
+    const auto again = driver.native().qualifyOverlay();
+    require(!again.has_value(), "the overlay was qualified under a session that is drawing");
+    findings.expect(lease->current(), "qualifying again revoked the live surface");
+    auto*                     sink = static_cast<gfx::ImageSink*>(lease->native());
+    std::vector<std::uint8_t> pixels(64 * 64 * 4, 0x40);
+    findings.expect(sink->presentCpu({64, 64, 64 * 4, pixels.data()}).has_value(), "the engine's sink refused a frame after the second qualification");
+    const auto failures = findings.take();
+    for (const auto& failure : failures)
+        std::cerr << failure << '\n';
+    lease->release();
+    return failures.empty() ? 0 : 1;
 }
 
 /// Nothing validated: imageImport is not offered, with the reason, and a DMA-BUF is refused.
@@ -437,7 +508,12 @@ int importDmabuf() {
     }
     require(window->offer().provides({gfx::Composition::adjacentViewport, gfx::Presentation::imageImport, gfx::InputRouting::toolkit}),
             "imageImport not offered after a validation");
-    require(*freed, "the probe image was not released after its read back");
+    // GTK and its renderer let go of the texture a little after the picture dropped it: the release comes with the loop.
+    require(pumpUntil(*window,
+                      [&] {
+                          return *freed;
+                      }),
+            "the probe image was not released after its read back");
     // And a frame shown through the sink is released once replaced.
     auto       sink        = std::make_shared<gtk::GenerationSink>(window->images(), window->images()->newEpoch());
     const auto first       = makeBuffer(64, 64, colour);
@@ -468,6 +544,53 @@ int importDmabuf() {
                       }),
             "the first image was never released once replaced");
     require(!*secondFreed, "the second image was released while it is shown");
+    // A pair that was not validated is refused before the host takes the frame.
+    {
+        auto other     = second->image(gfx::fourccArgb8888);
+        other.modifier = other.modifier ^ 0x1234;
+        require(!sink->presentDmabuf(other, [] { }).has_value(), "a format and modifier that were not validated were accepted");
+    }
+    // A release that throws is contained: it reaches neither the engine's thread nor the loop, and the frame behind it is shown.
+    {
+        const auto shownBefore = window->images()->shownFrames();
+        auto       third       = makeBuffer(64, 64, 0xFF808080);
+        auto       thrown      = std::make_shared<bool>(false);
+        require(sink->presentDmabuf(third->image(gfx::fourccArgb8888),
+                                    [thrown] {
+                                        *thrown = true;
+                                        throw std::runtime_error("the engine's release failed");
+                                    })
+                    .has_value(),
+                "a frame was refused");
+        auto fourth = makeBuffer(64, 64, 0xFF404040);
+        require(sink->presentDmabuf(fourth->image(gfx::fourccArgb8888), [] { }).has_value(), "the frame after a throwing release was refused");
+        require(pumpUntil(*window,
+                          [&] {
+                              return window->images()->shownFrames() > shownBefore;
+                          }),
+                "the frame behind a throwing release never reached the picture");
+        // Revoking the surface drops what is displayed: the engine's last image is released though no session ever returned a lease.
+        auto fourthFreed = std::make_shared<bool>(false);
+        auto fifth       = makeBuffer(64, 64, 0xFF202020);
+        require(sink->presentDmabuf(fifth->image(gfx::fourccArgb8888),
+                                    [fourthFreed] {
+                                        *fourthFreed = true;
+                                    })
+                    .has_value(),
+                "a frame was refused");
+        require(pumpUntil(*window,
+                          [&] {
+                              return window->images()->shownFrames() > shownBefore + 1;
+                          }),
+                "the fifth frame never reached the picture");
+        window->dropTarget("the surface was lost");
+        require(pumpUntil(*window,
+                          [&] {
+                              return *fourthFreed;
+                          }),
+                "the image on screen was not released when its surface was revoked");
+        require(!sink->presentCpu({1, 1, 4, reinterpret_cast<const std::uint8_t*>("\0\0\0\0")}).has_value(), "the sink of a revoked surface accepted a frame");
+    }
     std::cout << "imageImport validated: " << window->environment().importDiagnostic << '\n';
     return 0;
 }
@@ -484,7 +607,7 @@ int overlay() {
     window->show();
     require(pumpUntil(*window,
                       [&] {
-                          return window->pictureSize().first >= 64;
+                          return window->pictureSize().first >= 128;
                       }),
             "the window never got a size");
     const auto env = window->environment();
@@ -499,7 +622,7 @@ int overlay() {
         auto panel = gtk::Window::create();
         require(panel->offer().provides({gfx::Composition::adjacentViewport, gfx::Presentation::cpuImageCopy, gfx::InputRouting::toolkit}),
                 "no adjacent fallback");
-        return std::getenv("WEBFRONT_TEST_OVERLAY") && std::string_view(std::getenv("WEBFRONT_TEST_OVERLAY")) == "require" ? 1 : 0;
+        return overlayRequired() ? 1 : 0;
     }
     std::cout << "overlay qualified: scene " << std::hex << proof->scene << ", control " << proof->control << std::dec << '\n';
     require(proof->sceneThrough && proof->controlOver && proof->pageOwnsInput, "an incomplete proof was accepted");
@@ -528,14 +651,18 @@ int main(int argc, char** argv) {
             return conformance(false);
         if (mode == "conformance-overlay")
             return conformance(true);
+        if (mode == "overlay")
+            return overlay();
+        if (mode == "overlay-live")
+            return overlayLive();
+        if (mode == "close")
+            return closeAndReattach();
         if (mode == "cpu-copy")
             return cpuCopy();
         if (mode == "import-refused")
             return importRefused();
         if (mode == "import-dmabuf")
             return importDmabuf();
-        if (mode == "overlay")
-            return overlay();
         if (mode == "absent") {
             // No display: the container refuses with the reason instead of throwing from the application.
             const auto container = gtk::Window::orUnavailable();
@@ -545,7 +672,7 @@ int main(int argc, char** argv) {
             std::cout << "unavailable: " << offer.unavailable << '\n';
             return 0;
         }
-        std::cerr << "usage: webkitgtk_surface conformance|conformance-overlay|cpu-copy|import-refused|import-dmabuf|overlay|absent\n";
+        std::cerr << "usage: webkitgtk_surface conformance|conformance-overlay|overlay|overlay-live|close|cpu-copy|import-refused|import-dmabuf|absent\n";
         return 2;
     } catch (const Skip& skip) {
         std::cout << "Skipped: " << skip.why << '\n';

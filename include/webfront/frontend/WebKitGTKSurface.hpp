@@ -33,7 +33,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -44,6 +43,7 @@
 
 #if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
 
+    #include <cstdlib>
     #include <cstring>
 
     #include <dlfcn.h>
@@ -154,16 +154,16 @@ public:
                            void (*)(void*),
                            void*,
                            webkitgtk::Api::Error**)           = optionalSymbol<decltype(builderBuild)>("gdk_dmabuf_texture_builder_build");
-    Object (*overlayNew)()                                    = symbol<decltype(overlayNew)>("gtk_overlay_new");
-    void (*overlaySetChild)(Object, Object)                   = symbol<decltype(overlaySetChild)>("gtk_overlay_set_child");
-    void (*overlayAdd)(Object, Object)                        = symbol<decltype(overlayAdd)>("gtk_overlay_add_overlay");
-    void (*overlayRemove)(Object, Object)                     = symbol<decltype(overlayRemove)>("gtk_overlay_remove_overlay");
     Object (*widgetPaintable)(Object)                         = symbol<decltype(widgetPaintable)>("gtk_widget_paintable_new");
     void (*paintableSnapshot)(Object, Object, double, double) = symbol<decltype(paintableSnapshot)>("gdk_paintable_snapshot");
     Object (*snapshotNew)()                                   = symbol<decltype(snapshotNew)>("gtk_snapshot_new");
     Object (*snapshotNode)(Object)                            = symbol<decltype(snapshotNode)>("gtk_snapshot_free_to_node");
     Object (*renderTexture)(Object, Object, const void*)      = symbol<decltype(renderTexture)>("gsk_renderer_render_texture");
     void (*nodeUnref)(Object)                                 = symbol<decltype(nodeUnref)>("gsk_render_node_unref");
+    Object (*overlayNew)()                                    = symbol<decltype(overlayNew)>("gtk_overlay_new");
+    void (*overlaySetChild)(Object, Object)                   = symbol<decltype(overlaySetChild)>("gtk_overlay_set_child");
+    void (*overlayAdd)(Object, Object)                        = symbol<decltype(overlayAdd)>("gtk_overlay_add_overlay");
+    void (*overlayRemove)(Object, Object)                     = symbol<decltype(overlayRemove)>("gtk_overlay_remove_overlay");
     Object (*widgetPick)(Object, double, double, int)         = symbol<decltype(widgetPick)>("gtk_widget_pick");
     int (*isAncestor)(Object, Object)                         = symbol<decltype(isAncestor)>("gtk_widget_is_ancestor");
     void (*loadHtml)(Object, const char*, const char*)        = symbol<decltype(loadHtml)>("webkit_web_view_load_html");
@@ -179,10 +179,46 @@ inline Gtk& gtk() {
 
 }  // namespace detail
 
+/// Two B, G, R, A pixels as read back from a renderer, which may round a channel.
+[[nodiscard]] inline bool sameColour(std::uint32_t found, std::uint32_t wanted) noexcept {
+    for (int shift = 0; shift < 24; shift += 8)
+        if (std::abs(static_cast<int>((found >> shift) & 0xFF) - static_cast<int>((wanted >> shift) & 0xFF)) > 6)
+            return false;
+    return true;
+}
+
+/// @brief The content of a window as its renderer drew it.
+struct Rendered {
+    int                       width{0}, height{0};
+    double                    scale{1};  ///< Pixels of the texture for a logical unit.
+    std::vector<std::uint8_t> pixels{};
+    /// The pixel at a position in logical units, as B, G, R, A of a little-endian word.
+    [[nodiscard]] std::uint32_t at(double x, double y) const {
+        std::uint32_t value{};
+        const int     column = std::clamp(static_cast<int>(x * scale), 0, width - 1);
+        const int     row    = std::clamp(static_cast<int>(y * scale), 0, height - 1);
+        std::memcpy(&value, pixels.data() + (static_cast<std::size_t>(row) * static_cast<std::size_t>(width) + static_cast<std::size_t>(column)) * 4, 4);
+        return value;
+    }
+};
+
 /// @brief The part of a window that the engine's threads reach: shows images in the picture, from any thread.
 class ImageHost final : public std::enable_shared_from_this<ImageHost> {
 public:
     using Object = void*;
+
+    /// The engine's release of an image, which must never throw into GTK or into the window's teardown.
+    static void callRelease(std::function<void()>& released) noexcept {
+        if (!released)
+            return;
+        try {
+            auto call = std::move(released);
+            released  = nullptr;
+            call();
+        } catch (...) {
+            // Nothing can be done with the engine's failure here: the image is no longer ours.
+        }
+    }
 
     /// A frame waiting for the interface thread: the latest replaces the one before.
     struct Pending {
@@ -215,8 +251,26 @@ public:
                 waiting.reset();
             }
         }
-        if (released)
-            released();
+        callRelease(released);
+    }
+    /// The surface is revoked, replaced or lost: no frame of an earlier generation is shown or kept, the displayed one included,
+    /// so that an engine that waits for its last image's release before returning its lease is never waiting for the picture.
+    /// On the interface thread.
+    void revoke() {
+        std::function<void()> released;
+        Object                picture{};
+        {
+            const std::scoped_lock lock{mutex};
+            ++epoch;
+            picture = target;
+            if (waiting) {
+                released = std::move(waiting->released);
+                waiting.reset();
+            }
+        }
+        callRelease(released);
+        if (picture)
+            detail::gtk().pictureSetPaintable(picture, nullptr);
     }
     /// A new surface: the previous generation's sink answers `stale` from now on.
     std::uint64_t newEpoch() noexcept {
@@ -281,6 +335,9 @@ public:
             const std::scoped_lock lock{mutex};
             if (validated.empty())
                 return std::unexpected("no DMA-BUF import was validated on this display: imageImport is not offered");
+            if (std::ranges::find(validated, graphics::DmabufFormat{image.fourcc, image.modifier}) == validated.end())
+                return std::unexpected("this format and modifier were not validated on this display: imageImport is offered for "
+                                       + std::to_string(validated.size()) + " pair(s) only");
         }
         Pending frame;
         frame.width    = image.width;
@@ -308,8 +365,7 @@ public:
         }
         auto& g = detail::gtk();
         if (!picture || frame->epoch != epoch.load()) {
-            if (frame->released)
-                frame->released();
+            callRelease(frame->released);
             return;
         }
         Object texture{};
@@ -327,10 +383,9 @@ public:
         ++framesShown;
     }
 
-    /// Imports a DMA-BUF and reads its pixels back, to prove the path works and what it shows is what the engine wrote.
-    /// `expected` is the pixel at the centre, as B, G, R, A. On the interface thread, with the window realized.
-    [[nodiscard]] std::expected<void, std::string> importAndRead(const graphics::DmabufImage& image, std::function<void()> released, std::uint32_t expected) {
-        auto&   g = detail::gtk();
+    /// Imports a DMA-BUF into a texture, owned by the caller (`unref` it); `released` runs when GTK lets go of it. Empty with the
+    /// reason otherwise. On the interface thread.
+    [[nodiscard]] std::expected<Object, std::string> importTexture(const graphics::DmabufImage& image, std::function<void()> released) {
         Pending frame;
         frame.width    = image.width;
         frame.height   = image.height;
@@ -344,16 +399,34 @@ public:
         const auto texture = dmabufTexture(frame, display);
         if (!texture)
             return std::unexpected(failure());
-        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(image.width) * image.height * 4);
-        g.textureDownload(texture, pixels.data(), static_cast<std::size_t>(image.width) * 4);
-        webkitgtk::api().unref(texture);
-        const auto*   centre = pixels.data() + (static_cast<std::size_t>(image.height / 2) * image.width + image.width / 2) * 4;
-        std::uint32_t got{};
-        std::memcpy(&got, centre, 4);
-        if (got != expected)
-            return std::unexpected("the imported image does not hold what the engine rendered (read " + std::to_string(got) + ", expected "
-                                   + std::to_string(expected) + ")");
-        return {};
+        return texture;
+    }
+    /// Shows pixels in the picture at once, outside any generation of the surface: the window's own probes, which an engine's sink
+    /// never sees. On the interface thread.
+    void showPixels(int width, int height, const std::uint8_t* pixels) {
+        Object picture{};
+        {
+            const std::scoped_lock lock{mutex};
+            picture = target;
+        }
+        if (!picture)
+            return;
+        auto&      g     = detail::gtk();
+        const auto bytes = g.bytesNew(pixels, static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
+        const auto image = g.memoryTexture(width, height, 0 /*B8G8R8A8_PREMULTIPLIED*/, bytes, static_cast<std::size_t>(width) * 4);
+        webkitgtk::api().bytesUnref(bytes);
+        g.pictureSetPaintable(picture, image);
+        webkitgtk::api().unref(image);
+    }
+    /// Gives the picture a texture of the caller's (and keeps no reference); null empties it. On the interface thread.
+    void showTexture(Object texture) {
+        Object picture{};
+        {
+            const std::scoped_lock lock{mutex};
+            picture = target;
+        }
+        if (picture)
+            detail::gtk().pictureSetPaintable(picture, texture);
     }
 
 private:
@@ -362,12 +435,7 @@ private:
     };
     static void textureGone(void* data) noexcept {
         std::unique_ptr<Texture> owned{static_cast<Texture*>(data)};
-        try {
-            if (owned->released)
-                owned->released();
-        } catch (...) {
-            // The engine's release must not throw into GTK.
-        }
+        callRelease(owned->released);
     }
     Object dmabufTexture(Pending& frame, Object display) {
         auto&       g       = detail::gtk();
@@ -417,8 +485,7 @@ private:
             waiting = std::move(frame);
             post    = !std::exchange(posted, true);
         }
-        if (replaced)
-            replaced();  // never shown: its memory is free at once
+        callRelease(replaced);  // never shown: its memory is free at once
         if (post) {
             auto self = shared_from_this();
             webkitgtk::api().idleAddFull(
@@ -492,6 +559,15 @@ struct Options {
     int         width{1100};
     int         height{640};
     int         panelWidth{360};  ///< The web view's width beside the scene.
+    /// The sandbox of the web views: that of the application's WebKitGTK frontend (distribution when `WEBFRONT_DISTRIBUTION` is set).
+    /// WebKitGTK takes one mode for the process: a window and a frontend that differ refuse each other, as the frontends do.
+    webkitgtk::SandboxMode sandbox{
+    #if defined(WEBFRONT_DISTRIBUTION) && WEBFRONT_DISTRIBUTION
+        webkitgtk::SandboxMode::distribution
+    #else
+        webkitgtk::SandboxMode::development
+    #endif
+    };
     /// Not empty: the window offers no surface and says this, as a toolkit that cannot present (a conformance fixture, or a policy).
     std::string refuseImages{};
     Layout      layout{Layout::panel};
@@ -604,6 +680,12 @@ public:
         if (loop)
             api().loopQuit(loop);
     }
+    /// Runs the main context until the window is closed and destroyed: a program with no loop of its own ends with it, after it
+    /// has given back the borrows of its engines (`Session::awaitIdle`).
+    void runUntilClosed() {
+        while (window)
+            detail::gtk().mainIteration(nullptr, 1);
+    }
     /// Handles the events that are ready, without waiting; false when there were none.
     bool pump() {
         bool any = false;
@@ -667,17 +749,31 @@ public:
         auto produced = probe(accepted);
         if (!produced)
             return refused("the engine could not render an image to import: " + produced.error());
-        const auto result = host->importAndRead(produced->image, std::move(produced->released), produced->centre);
-        if (!result)
-            return refused(result.error());
-        std::vector<graphics::DmabufFormat> usable;
-        for (const auto& format : accepted)
-            if (format.fourcc == produced->image.fourcc)
-                usable.push_back(format);
+        // The image goes through the window's renderer, as every frame will, and what that renderer drew is read back.
+        const auto texture = host->importTexture(produced->image, std::move(produced->released));
+        if (!texture)
+            return refused(texture.error());
+        host->showTexture(*texture);
+        const auto drawn = renderContent();
+        host->showTexture(nullptr);
+        api().unref(*texture);
+        if (!drawn)
+            return refused("the renderer could not draw the imported image: " + drawn.error());
+        const auto at = [&](double x, double y) {
+            return drawn->at(x, y);
+        };
+        const auto read = at(pictureSize().first / 2.0, pictureSize().second / 2.0);
+        if (!sameColour(read, produced->centre))
+            return refused("the renderer drew something else than the image the engine rendered (read " + std::to_string(read) + ", expected "
+                           + std::to_string(produced->centre) + ")");
+        std::vector<graphics::DmabufFormat> usable{
+            {produced->image.fourcc, produced->image.modifier}
+        };
         host->setImportValidation(std::move(usable),
                                   "validated on GTK " + std::to_string(env.gtkMajor) + "." + std::to_string(env.gtkMinor) + " with the " + env.renderer
                                       + " renderer: a " + std::to_string(produced->image.width) + "x" + std::to_string(produced->image.height)
-                                      + " DMA-BUF of modifier " + std::to_string(produced->image.modifier) + " was imported and read back as rendered");
+                                      + " DMA-BUF of modifier " + std::to_string(produced->image.modifier)
+                                      + " was imported, drawn by the renderer and read back as rendered; GTK does not say whether it then copied the image");
         return {};
     }
 
@@ -714,7 +810,17 @@ public:
     void dropTarget(std::string why) {
         announced = false;
         pendingTicket.reset();
+        host->revoke();  // the picture shows nothing of the lost surface, whatever the engine still holds
         windowSurfaceLost(std::move(why));
+    }
+    /// A new session replaces the one the window served: it starts from no surface, and what the old one showed goes.
+    [[nodiscard]] std::unique_ptr<graphics::Subscription> watch(std::weak_ptr<graphics::ContainerEvents> events) override {
+        resetAnnouncement();
+        return DesktopContainer::watch(std::move(events));
+    }
+    /// The session let go: nothing of its surface stays on screen, and the next session gets a surface of its own.
+    void watchEnded() override {
+        resetAnnouncement();
     }
     /// The user closes the window.
     void close() {
@@ -733,6 +839,9 @@ public:
     [[nodiscard]] bool closed() const noexcept {
         return window == nullptr;
     }
+    /// Draws the content of the window with its renderer, to a texture read back to memory: what a user would see of the picture and
+    /// the views, composited. Waits, within `within`, for the window to be sized and drawable. On the interface thread, window shown.
+    [[nodiscard]] std::expected<Rendered, std::string> renderContent(std::chrono::milliseconds within = std::chrono::seconds(10));
     /// True while this object lives: a view that outlives the window asks before it touches it.
     [[nodiscard]] std::shared_ptr<bool> alive() const noexcept {
         return aliveFlag;
@@ -749,7 +858,7 @@ private:
     }
 
     explicit Window(Options options) : settings(std::move(options)), host(std::make_shared<ImageHost>()), uiHost(std::make_shared<UIExecutorHost>()) {
-        webkitgtk::initialize(webkitgtk::SandboxMode::development);
+        webkitgtk::initialize(settings.sandbox);
         auto& a = api();
         auto& g = detail::gtk();
         window  = a.windowNew();
@@ -771,6 +880,8 @@ private:
         closeHandler   = a.connect(window, "close-request", reinterpret_cast<webkitgtk::Api::Callback>(onCloseRequest), this, nullptr, 0);
         destroyHandler = a.connect(window, "destroy", reinterpret_cast<webkitgtk::Api::Callback>(onDestroyed), this, nullptr, 0);
         tick           = g.addTick(picture, onTick, this, nullptr);
+        mapHandler     = a.connect(picture, "map", reinterpret_cast<webkitgtk::Api::Callback>(onVisibility), this, nullptr, 0);
+        unmapHandler   = a.connect(picture, "unmap", reinterpret_cast<webkitgtk::Api::Callback>(onVisibility), this, nullptr, 0);
         // The loop: GTK's main context runs the executor's jobs, woken from any thread by an idle source.
         uiHost->attach([host = std::weak_ptr<UIExecutorHost>{uiHost}] {
             auto* waker = new std::weak_ptr<UIExecutorHost>(host);
@@ -828,6 +939,21 @@ private:
         };
     }
 
+    void resetAnnouncement() {
+        announced = false;
+        pendingTicket.reset();
+        published.reset();
+        host->revoke();
+    }
+    /// Publishes the geometry when the picture is shown or hidden, as well as at each frame.
+    static void onVisibility(Object, Window* self) noexcept {
+        try {
+            if (self->window)
+                self->tickOnce();
+        } catch (...) {
+            // The session refused a notification that changes nothing here.
+        }
+    }
     void tickOnce() {
         if (!window || holding)
             return;
@@ -838,8 +964,9 @@ private:
         if (pendingTicket && ready) {
             const auto ticket = *std::exchange(pendingTicket, std::nullopt);
             const auto where  = geometry();
-            const auto epoch  = host->newEpoch();
-            currentSink       = std::make_shared<GenerationSink>(host, epoch);
+            host->revoke();  // a surface replaces the one before: its frames, displayed or waiting, are released
+            const auto epoch = host->currentEpoch();
+            currentSink      = std::make_shared<GenerationSink>(host, epoch);
             graphics::NativeSurface surface{
                 .kind   = graphics::SurfaceKind::imageSink,
                 .handle = currentSink.get(),
@@ -880,8 +1007,7 @@ private:
     }
     static int onCloseRequest(Object, Window* self) noexcept {
         try {
-            self->announced = false;
-            self->pendingTicket.reset();
+            self->resetAnnouncement();
             self->windowClosed();  // the session detaches and destroys the view while the window still exists
         } catch (...) {
             // Closing goes on: the window is leaving.
@@ -890,6 +1016,7 @@ private:
     }
     static void onDestroyed(Object, Window* self) noexcept {
         self->window = nullptr;  // GTK is destroying the widgets
+        self->host->revoke();
         self->host->detach();
     }
     void destroy() noexcept {
@@ -898,6 +1025,10 @@ private:
         if (window) {
             a.disconnect(window, closeHandler);
             a.disconnect(window, destroyHandler);
+            if (picture) {
+                a.disconnect(picture, mapHandler);
+                a.disconnect(picture, unmapHandler);
+            }
             host->detach();
             const auto toplevel = std::exchange(window, nullptr);
             a.windowDestroy(toplevel);
@@ -923,6 +1054,8 @@ private:
     Object                                  loop{nullptr};
     unsigned long                           closeHandler{0};
     unsigned long                           destroyHandler{0};
+    unsigned long                           mapHandler{0};
+    unsigned long                           unmapHandler{0};
     unsigned                                tick{0};
     std::shared_ptr<GenerationSink>         currentSink;
     bool                                    holding{false};
@@ -945,7 +1078,7 @@ public:
         const auto     network = a.networkNew(data.c_str(), cache.c_str());
         Window::Object context;
         {
-            webkitgtk::DevelopmentSandboxEnvironment environment(webkitgtk::SandboxMode::development);
+            webkitgtk::DevelopmentSandboxEnvironment environment(window.settings.sandbox);
             context = a.contextNew();
         }
         view = a.refSink(a.objectNew(a.viewType(), "web-context", context, "network-session", network, nullptr));
@@ -1042,57 +1175,17 @@ inline std::unique_ptr<graphics::MountedView> Window::mountView(const graphics::
     return std::make_unique<View>(*this, std::move(*plan), std::move(rules));
 }
 
-inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(std::string probePage) {
-    const auto refused = [&](std::string reason) -> std::expected<OverlayProof, std::string> {
-        overlayProven = false;
-        overlayWhy    = reason;
-        return std::unexpected(std::move(reason));
-    };
-    if (settings.layout != Layout::overlay)
-        return refused("this window uses the panel layout; create it with Layout::overlay");
-    auto&      g    = detail::gtk();
-    auto&      a    = api();
-    const auto size = pictureSize();
-    if (size.first < 64 || size.second < 64)
-        return refused("the window is not shown or too small to qualify the overlay");
-    // The scene: pixels of a known colour in the picture (what an engine's image is for the compositor).
-    constexpr std::uint32_t   sceneColour = 0xFF2040C0, controlColour = 0xFFE01010;  // A, R, G, B of the pixels as read back
-    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size.first) * static_cast<std::size_t>(size.second) * 4);
-    for (std::size_t offset = 0; offset < pixels.size(); offset += 4)
-        std::memcpy(pixels.data() + offset, &sceneColour, 4);
-    GenerationSink sink(host, host->newEpoch());
-    if (const auto shown = sink.presentCpu(
-            {static_cast<std::uint32_t>(size.first), static_cast<std::uint32_t>(size.second), static_cast<std::size_t>(size.first) * 4, pixels.data()});
-        !shown)
-        return refused("the scene could not be shown: " + shown.error());
-    // The page: transparent, with one opaque control of known colour at (10, 10), 40 by 40.
-    const std::string html =
-        !probePage.empty()
-            ? std::move(probePage)
-            : "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
-              "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;background:#e01010'></button>"
-              "</body></html>";
-    webfront::detail::BoundContentPolicy rules{"http://127.0.0.1:9002/"};
-    View                                 probe{
-        *this,
-        graphics::ViewLoad{.url = "about:blank", .startScript = {}},
-        std::move(rules),
-        html
-    };
-    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+inline std::expected<Rendered, std::string> Window::renderContent(std::chrono::milliseconds within) {
+    auto&      g     = detail::gtk();
+    auto&      a     = api();
+    const auto limit = std::chrono::steady_clock::now() + within;
     const auto turn  = [&] {
         if (!pump())
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
     };
-    while (g.isLoading(probe.widget()) && std::chrono::steady_clock::now() < limit)
-        turn();
-    for (int frame = 0; frame < 60 && std::chrono::steady_clock::now() < limit; ++frame)
-        turn();  // WebKit paints a frame or two after the load, and the scene's texture is shown at the next one
-    OverlayProof proof;
-    const auto   renderer = g.nativeRenderer ? g.nativeRenderer(window) : nullptr;
+    const auto renderer = window && g.nativeRenderer ? g.nativeRenderer(window) : nullptr;
     if (!renderer)
-        return refused("this GTK cannot render the window to a texture to check the overlay");
-    // A window that was just shown draws nothing until its first frame: wait for it, within the same bound.
+        return std::unexpected("this GTK cannot render the window to a texture (no renderer: show the window first)");
     Object node = nullptr;
     while (!node) {
         if (g.widgetWidth(content) > 0 && g.widgetHeight(content) > 0) {
@@ -1107,48 +1200,101 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
         turn();
     }
     if (!node)
-        return refused("the window drew nothing to check");
+        return std::unexpected("the window drew nothing to check");
     const auto texture = g.renderTexture(renderer, node, nullptr);
     g.nodeUnref(node);
     if (!texture)
-        return refused("the renderer could not render the window to a texture");
-    const int                 width = g.textureWidth(texture), height = g.textureHeight(texture);
-    std::vector<std::uint8_t> read(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
-    g.textureDownload(texture, read.data(), static_cast<std::size_t>(width) * 4);
+        return std::unexpected("the renderer could not render the window to a texture");
+    Rendered result;
+    result.width  = g.textureWidth(texture);
+    result.height = g.textureHeight(texture);
+    result.pixels.resize(static_cast<std::size_t>(result.width) * static_cast<std::size_t>(result.height) * 4);
+    g.textureDownload(texture, result.pixels.data(), static_cast<std::size_t>(result.width) * 4);
     a.unref(texture);
-    host->clearIfCurrent(host->currentEpoch());  // the probe's scene goes: the engine's own images replace it
-    const double scale = g.widgetWidth(content) > 0 ? static_cast<double>(width) / g.widgetWidth(content) : 1.0;
-    const auto   at    = [&](double x, double y) {
-        std::uint32_t value{};
-        const auto    column = std::min(width - 1, static_cast<int>(x * scale));
-        const auto    row    = std::min(height - 1, static_cast<int>(y * scale));
-        std::memcpy(&value, read.data() + (static_cast<std::size_t>(row) * static_cast<std::size_t>(width) + static_cast<std::size_t>(column)) * 4, 4);
-        return value;
+    result.scale = g.widgetWidth(content) > 0 ? static_cast<double>(result.width) / g.widgetWidth(content) : 1.0;
+    return result;
+}
+
+inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(std::string probePage) {
+    const auto refused = [&](std::string reason) -> std::expected<OverlayProof, std::string> {
+        overlayProven = false;
+        overlayWhy    = reason;
+        return std::unexpected(std::move(reason));
     };
-    proof.scene      = at(size.first / 2.0, size.second / 2.0);
-    proof.control    = at(30, 30);
-    const auto close = [](std::uint32_t found, std::uint32_t wanted) {
-        for (int shift = 0; shift < 24; shift += 8)
-            if (std::abs(static_cast<int>((found >> shift) & 0xFF) - static_cast<int>((wanted >> shift) & 0xFF)) > 6)
-                return false;
-        return true;
-    };
-    proof.sceneThrough = close(proof.scene, sceneColour);
-    proof.controlOver  = close(proof.control, controlColour);
-    // Who the toolkit gives a point over a transparent part of the page: the page (the scene gets no input from GTK).
-    const auto picked    = g.widgetPick(content, size.first / 2.0, size.second / 2.0, 0);
-    const auto onControl = g.widgetPick(content, 30, 30, 0);
-    const auto isPage    = [&](void* widget) {
-        return widget && (widget == probe.widget() || g.isAncestor(widget, probe.widget()));
-    };
-    proof.pageOwnsInput = isPage(picked) && isPage(onControl);
-    std::string why;
-    if (!proof.sceneThrough)
-        why += "the scene does not show through the transparent page (read " + std::to_string(proof.scene) + "); ";
-    if (!proof.controlOver)
-        why += "the control is not drawn over the scene (read " + std::to_string(proof.control) + "); ";
-    if (!proof.pageOwnsInput)
-        why += "the page does not receive the inputs over it; ";
+    if (settings.layout != Layout::overlay)
+        return refused("this window uses the panel layout; create it with Layout::overlay");
+    if (announced || pendingTicket)
+        return refused("a session already has, or is making, the surface of this window: qualify the overlay before attaching it");
+    auto&      g    = detail::gtk();
+    const auto size = pictureSize();
+    if (size.first < 128 || size.second < 128)
+        return refused("the window is not shown or too small (under 128 logical units) to qualify the overlay");
+    // The scene: pixels of a known colour in the picture, shown by the window itself and never through the sink of a surface.
+    constexpr std::uint32_t   sceneColour = 0xFF2040C0, controlColour = 0xFFE01010;  // A, R, G, B of the pixels as read back
+    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size.first) * static_cast<std::size_t>(size.second) * 4);
+    for (std::size_t offset = 0; offset < pixels.size(); offset += 4)
+        std::memcpy(pixels.data() + offset, &sceneColour, 4);
+    host->showPixels(size.first, size.second, pixels.data());
+    // The page: transparent, with one opaque control of known colour at (10, 10), 40 by 40.
+    const std::string html = !probePage.empty() ? std::move(probePage)
+                                                : "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
+                                                  "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;"
+                                                  "background:#e01010'></button></body></html>";
+    webfront::detail::BoundContentPolicy rules{"http://127.0.0.1:9002/"};
+    OverlayProof                         proof;
+    std::string                          why;
+    {
+        View probe{
+            *this,
+            graphics::ViewLoad{.url = "about:blank", .startScript = {}},
+            std::move(rules),
+            html
+        };
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        const auto turn  = [&] {
+            if (!pump())
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        };
+        while (g.isLoading(probe.widget()) && std::chrono::steady_clock::now() < limit)
+            turn();
+        // WebKit paints a frame or two after the load: draw again until what the renderer shows is the expected composition, or the
+        // time is out. A sample point that is on neither the control nor its margin: the scene shows there, at every accepted size.
+        const double sceneX = size.first - 20.0, sceneY = size.second - 20.0;
+        for (;;) {
+            // Frames take time, not turns of the loop: the web process and the compositor need a moment before the first draw, and a draw
+            // made too early was seen to keep a Wayland WebKit view from painting at all (hence a long first wait).
+            for (const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000); std::chrono::steady_clock::now() < until;)
+                turn();
+            const auto drawn = renderContent(std::chrono::seconds(2));
+            if (!drawn) {
+                why = drawn.error();
+            } else {
+                proof.scene        = drawn->at(sceneX, sceneY);
+                proof.control      = drawn->at(30, 30);
+                proof.sceneThrough = sameColour(proof.scene, sceneColour);
+                proof.controlOver  = sameColour(proof.control, controlColour);
+                why.clear();
+                if (proof.sceneThrough && proof.controlOver)
+                    break;
+            }
+            if (std::chrono::steady_clock::now() >= limit)
+                break;
+        }
+        // Who the toolkit gives a point over a transparent part of the page, and one over the control: the page, never the scene.
+        const auto isPage = [&](void* widget) {
+            return widget && (widget == probe.widget() || g.isAncestor(widget, probe.widget()));
+        };
+        proof.pageOwnsInput = isPage(g.widgetPick(content, sceneX, sceneY, 0)) && isPage(g.widgetPick(content, 30, 30, 0));
+    }
+    host->showTexture(nullptr);  // the probe's scene goes: the engine's own images come later
+    if (why.empty()) {
+        if (!proof.sceneThrough)
+            why += "the scene does not show through the transparent page (read " + std::to_string(proof.scene) + "); ";
+        if (!proof.controlOver)
+            why += "the control is not drawn over the scene (read " + std::to_string(proof.control) + "); ";
+        if (!proof.pageOwnsInput)
+            why += "the page does not receive the inputs over it; ";
+    }
     proof.diagnostic = why;
     overlayResult    = proof;
     if (!why.empty())

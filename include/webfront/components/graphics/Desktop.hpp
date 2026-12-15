@@ -66,6 +66,8 @@ class DesktopContainer : public SurfaceContainer {
     /// What a subscription ends: shared, so that it stays destructible once the container is gone.
     struct Link {
         std::weak_ptr<ContainerEvents> events;
+        /// Runs when the session lets go of its subscription: the window may then drop what it kept for that session.
+        std::function<void()> ended;
     };
 
     class Watch final : public Subscription {
@@ -79,24 +81,60 @@ class DesktopContainer : public SurfaceContainer {
         Watch& operator=(Watch&&)      = delete;
         ~Watch() override {
             link->events.reset();
+            if (auto call = std::exchange(link->ended, nullptr))
+                call();
         }
     };
 
     std::shared_ptr<Link> link = std::make_shared<Link>();
+    /// The creation still to answer. A session numbers its tickets from 1, so two sessions of one window can both hold ticket 1:
+    /// the window gets a number of its own, and an answer to any other number, or to the ticket of an earlier watch, is stale.
+    struct Issued {
+        CreationTicket      token{0};
+        std::weak_ptr<Link> link;
+        CreationTicket      session{0};
+    };
+    std::optional<Issued> issued;
+    CreationTicket        tokens{0};
     Generation            current{0};
     std::uint64_t         sequence{0};
+    /// Counts the publications and the replacements of the watch, to see that one happened during a call into the session.
+    std::uint64_t changes{0};
+
+    /// The session's ticket for an answer to `ticket`: 0 for a surface that was not asked for, empty when it answers another creation.
+    [[nodiscard]] std::optional<CreationTicket> answered(CreationTicket ticket) const {
+        if (ticket == 0)
+            return CreationTicket{0};
+        if (issued && issued->token == ticket && issued->link.lock() == link)
+            return issued->session;
+        return std::nullopt;
+    }
 
     [[nodiscard]] std::shared_ptr<ContainerEvents> events() const {
         return link->events.lock();
     }
 
 public:
+    ~DesktopContainer() override {
+        link->ended = nullptr;
+    }
+    /// The session that watches this window let go of its subscription (it detached, or was destroyed): drop what was kept for
+    /// it, such as an image still on screen that an engine waits to see released. On the interface thread, never after the window
+    /// is destroyed. The default does nothing.
+    virtual void watchEnded() { }
+
     /// Keeps the events for the window functions below. A later watch replaces the earlier one.
     [[nodiscard]] std::unique_ptr<Subscription> watch(std::weak_ptr<ContainerEvents> events) override {
+        link->ended  = nullptr;  // an earlier session that lets go later is not the one the window serves now
         link         = std::make_shared<Link>();
         link->events = std::move(events);
-        current      = 0;
-        sequence     = 0;
+        link->ended  = [this] {
+            watchEnded();
+        };
+        issued.reset();
+        current  = 0;
+        sequence = 0;
+        ++changes;
         return std::make_unique<Watch>(link);
     }
 
@@ -104,31 +142,40 @@ public:
     /// `windowSurfaceFailed()`. Empty when nothing watches or the session refused it.
     [[nodiscard]] std::optional<CreationTicket> windowSurfaceRequested() {
         if (const auto target = events())
-            if (auto ticket = target->surfaceRequested())
-                return *ticket;
+            if (auto ticket = target->surfaceRequested()) {
+                issued = Issued{++tokens, link, *ticket};
+                return issued->token;
+            }
         return std::nullopt;
     }
     /// The surface is made. `ticket` is the one `windowSurfaceRequested()` gave, 0 for a surface that was not created asynchronously.
     /// Returns its generation; a stale or refused surface is released by the session, and nothing is returned.
     std::optional<Generation> windowSurface(NativeSurface surface, CreationTicket ticket = 0) {
-        surface.ticket    = ticket;
         const auto target = events();
-        if (!target) {
+        const auto answer = answered(ticket);
+        if (!target || !answer) {  // no session, or the answer to a creation that is not the one asked for: stale
             if (surface.release)
                 surface.release();
             return std::nullopt;
         }
-        auto generation = target->surfaceAvailable(std::move(surface));
+        surface.ticket        = *answer;
+        const auto before     = ++changes;
+        auto       generation = target->surfaceAvailable(std::move(surface));
         if (!generation)
             return std::nullopt;
-        current  = *generation;
-        sequence = 0;
+        // Releasing the previous surface may have run a callback of the window that announced a newer one, or replaced the watch: the
+        // newest generation stays the current one.
+        if (changes == before) {
+            current  = *generation;
+            sequence = 0;
+        }
         return *generation;
     }
     /// The toolkit could not make the surface: the reason is published, unless a later creation superseded this one.
     void windowSurfaceFailed(std::string why, CreationTicket ticket = 0) {
         if (const auto target = events())
-            static_cast<void>(target->surfaceFailed(std::move(why), ticket));
+            if (const auto answer = answered(ticket))
+                static_cast<void>(target->surfaceFailed(std::move(why), *answer));
     }
     /// The current surface is gone (the target was destroyed, the compositor reset it): engines stop submitting and the
     /// release runs after the last borrow.

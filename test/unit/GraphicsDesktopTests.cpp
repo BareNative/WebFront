@@ -233,3 +233,131 @@ const Scenario desktopReportsWithoutSession{"A window reports its life to a sess
                                                     });
                                                 });
                                             }};
+
+namespace {
+
+AttachOptions windowOptions() {
+    return {
+        .capabilities = {.preferred = {Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit}, .fallbacks = {}},
+        .url          = "http://127.0.0.1:9002/",
+        .proofs       = {},
+        .listener     = {}
+    };
+}
+
+Geometry sizeOf(double width, double height) {
+    return {
+        .bounds    = {.x = 0, .y = 0, .width = width, .height = height},
+        .scale     = 1,
+        .rotation  = Rotation::none,
+        .safeArea  = {},
+        .visible   = true,
+        .refreshHz = 60
+    };
+}
+
+}  // namespace
+
+const Scenario desktopStaleTicket{"A creation that an earlier session asked for is not delivered to the session that replaced it", {"graphics"}, [] {
+                                      given("a window whose first session asked for a surface and was replaced by another", [] {
+                                          then("the old completion is released at once, and the new session's own creation completes", [] {
+                                              auto     counts = std::make_shared<AdapterResources>();
+                                              auto     window = std::make_shared<FakeWindow>(AdapterKind::full, counts);
+                                              TestLoop loop;
+                                              auto     first = attachDesktop(loop.executor(), window, windowOptions());
+                                              loop.runUntilIdle();
+                                              auto older = first.get();
+                                              require(older.has_value());
+                                              const auto ticket = window->windowSurfaceRequested();
+                                              require(ticket.has_value());
+                                              auto second = attachDesktop(loop.executor(), window, windowOptions());
+                                              loop.runUntilIdle();
+                                              auto newer = second.get();
+                                              require(newer.has_value());
+                                              // Both sessions number their tickets from 1: the new one asks too, and must not take the old answer.
+                                              const auto current = window->windowSurfaceRequested();
+                                              require(current.has_value());
+                                              check(*current != *ticket);
+                                              check(!window->windowSurface(window->makeSurface(), *ticket).has_value());
+                                              checkEqual(counts->surfaces, std::size_t{0});
+                                              checkEqual(counts->released, std::size_t{1});
+                                              check(newer->surface().snapshot().state == SurfaceState::none);
+                                              // A failure of that creation is ignored as well, and the creation of the new session is still open.
+                                              window->windowSurfaceFailed("too late", *ticket);
+                                              check(newer->surface().snapshot().diagnostic.find("too late") == std::string::npos);
+                                              check(window->windowSurface(window->makeSurface(), *current).has_value());
+                                              loop.close();
+                                          });
+                                      });
+                                  }};
+
+const Scenario desktopReentrantPublication{"The newest generation stays current when a release announces another surface", {"graphics"}, [] {
+                                               given("a surface whose release, run when the next one replaces it, announces a third", [] {
+                                                   then("a resize reaches the newest surface", [] {
+                                                       auto     counts = std::make_shared<AdapterResources>();
+                                                       auto     window = std::make_shared<FakeWindow>(AdapterKind::full, counts);
+                                                       TestLoop loop;
+                                                       auto     attached = attachDesktop(loop.executor(), window, windowOptions());
+                                                       loop.runUntilIdle();
+                                                       auto outcome = attached.get();
+                                                       require(outcome.has_value());
+                                                       auto& session = *outcome;
+                                                       auto  first   = window->makeSurface();
+                                                       bool  nested  = false;
+                                                       first.release = [&nested, window, base = first.release] {
+                                                           base();
+                                                           if (!std::exchange(nested, true))
+                                                               static_cast<void>(window->windowSurface(window->makeSurface()));
+                                                       };
+                                                       require(window->windowSurface(std::move(first)).has_value());
+                                                       require(window->windowSurface(window->makeSurface()).has_value());
+                                                       check(nested);
+                                                       window->windowResized(sizeOf(640, 360));
+                                                       const auto state = session.surface().snapshot();
+                                                       require(state.geometry.has_value());
+                                                       checkEqual(state.geometry->pixels().width, 640.0);
+                                                       loop.close();
+                                                   });
+                                               });
+                                           }};
+
+namespace {
+class CountingWindow final : public DesktopContainer {
+public:
+    Offer offer() override {
+        return Offer::combining({Composition::adjacentViewport}, {Presentation::nativeTarget}, {InputRouting::toolkit});
+    }
+    std::unique_ptr<MountedView> mountView(const ViewRequest&) override {
+        struct View final : MountedView { };
+        return std::make_unique<View>();
+    }
+    void watchEnded() override {
+        ++ended;
+    }
+    int ended{0};
+};
+}  // namespace
+
+const Scenario desktopWatchEnds{"A window learns that its session let go", {"graphics"}, [] {
+                                    given("a window with a session attached", [] {
+                                        then("the session's departure is reported once, and a replaced session's is not", [] {
+                                            auto     window = std::make_shared<CountingWindow>();
+                                            TestLoop loop;
+                                            auto     first = attachDesktop(loop.executor(), window, windowOptions());
+                                            loop.runUntilIdle();
+                                            auto olderOutcome = first.get();
+                                            require(olderOutcome.has_value());
+                                            auto older  = std::make_unique<Session>(std::move(*olderOutcome));
+                                            auto second = attachDesktop(loop.executor(), window, windowOptions());
+                                            loop.runUntilIdle();
+                                            auto newerOutcome = second.get();
+                                            require(newerOutcome.has_value());
+                                            auto newer = std::make_unique<Session>(std::move(*newerOutcome));
+                                            older.reset();  // the replaced session: the window no longer serves it
+                                            checkEqual(window->ended, 0);
+                                            newer.reset();
+                                            checkEqual(window->ended, 1);
+                                            loop.close();
+                                        });
+                                    });
+                                }};

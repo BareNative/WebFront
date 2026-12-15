@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <limits>
+#include <locale>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -248,10 +249,18 @@ struct Summary {
     }
 
     // Input to image: to the display when it was observed, else to the deepest stage there is, and it says which.
+    // The end is the deepest stage that a frame answering an input was stamped at, and the display only counts when its stamps
+    // observe the display: compositor feedback of other frames, or a stamp that is a promise, does not make it an end.
     Stage end = Stage::production;
-    for (const auto stage : stages)
-        if (summary.stages[static_cast<std::size_t>(stage)].recorded > 0)
+    for (const auto stage : stages) {
+        if (stage == Stage::display && !observesDisplay(summary.stages[static_cast<std::size_t>(stage)].source))
+            continue;
+        const bool answered = std::ranges::any_of(frames, [&](const FrameRecord& frame) {
+            return frame.input && frame.at[static_cast<std::size_t>(stage)];
+        });
+        if (answered)
             end = stage;
+    }
     summary.latencyEnd = end;
     std::vector<double> latencies;
     for (const auto& frame : frames)
@@ -311,6 +320,7 @@ inline std::string number(double value) {
     if (!std::isfinite(value))
         return "null";
     std::ostringstream stream;
+    stream.imbue(std::locale::classic());  // never the decimal comma of the application's locale: this is JSON and CSV
     stream << std::setprecision(9) << value;
     return stream.str();
 }

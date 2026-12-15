@@ -68,7 +68,7 @@ private:
 };
 
 /// The page: controls and a read-out, with every call's rejection shown, never left unhandled.
-inline const std::string page = R"js(
+inline const std::string scenePage = R"js(
 (() => {
     const root = document.body.appendChild(Object.assign(document.createElement("div"), {id: "native-scene"}));
     root.innerHTML = `<style>

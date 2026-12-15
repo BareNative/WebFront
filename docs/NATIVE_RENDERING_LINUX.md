@@ -6,12 +6,18 @@ images of the application's engine. It needs the same runtime as the WebKitGTK f
 `dlopen`; no GTK header is included in your code) and is compiled with `WEBFRONT_EMBED_WEBKITGTK=ON`.
 
 ```cpp
-auto window = webfront::frontend::gtksurface::Window::create();   // throws if GTK or the display is missing
-// or: Window::orUnavailable() gives a container that offers nothing and says why
+using namespace webfront::frontend::gtksurface;
+auto window = Window::create();          // throws if GTK or the display is missing; Window::orUnavailable() offers nothing and says why
 window->show();
 auto attachment = webfront::graphics::attachDesktop(window->interfaceLoop().executor(), window, options);
-window->run();   // or pump() from your own loop
+// ... the engine borrows the surface, presents into its ImageSink, and gives every lease back ...
+window->runUntilClosed();                // returns once the user closed the window; the application then waits for its engines:
+session->awaitIdle(5s);                  // the window never stops a loop that borrows still need
 ```
+
+`run()`/`quit()` and `pump()` are there for an application that has a main loop of its own. The web views use the sandbox of the
+application's WebKitGTK frontend (`Options::sandbox`: distribution when `WEBFRONT_DISTRIBUTION` is set); WebKitGTK takes one
+mode for the process, so a window and a frontend that differ refuse each other.
 
 ## What the surface is
 
@@ -40,9 +46,21 @@ of this holds, and otherwise keeps the reason in `environment().importDiagnostic
 1. GTK is 4.14 or later (`GdkDmabufTextureBuilder`), and the display advertises DMA-BUF formats;
 2. the renderer of the window is the GL or the Vulkan one (a Cairo renderer would copy the image on the CPU);
 3. the engine (`probe`) renders a small image of a format and modifier the display accepts;
-4. GTK imports it, and reading the texture back gives the pixel the engine wrote.
+4. GTK imports it, the window's renderer draws the picture that shows it, and the pixel read back from what the renderer drew is
+   the one the engine wrote.
 
-Nothing is announced before that: the capability is a measured fact of this process, not a property of the library.
+Only the exact (format, modifier) pair that passed is then accepted by `presentDmabuf()`: any other is refused before the host
+takes the frame. Nothing is announced before that: the capability is a measured fact of this process, not a property of the
+library. GTK does not say whether it imported the buffer directly or fell back to a copy for a format its renderer cannot take;
+the diagnostic says so, and `PRESENTATION_MEASURE.md` is how to compare.
+
+## Lifetime
+
+The surface of a generation ends, for the engine, when the session revokes it: the lease says `current() == false`. The picture
+stops showing that generation's frames at the same time (a lost target, a replacement, the close of the window, the end of the
+session that watched it), and the images it held are released then, so an engine that waits for its last image to be released
+before it returns its final lease never waits for the picture. A session attached to an open window again starts from no
+surface and is announced one. A release callback that throws is contained; it reaches neither GTK nor the window's teardown.
 
 ## Wayland and X11
 
@@ -70,6 +88,11 @@ scene receives none: the page relays the actions that concern the scene through 
 let events through to the picture, and this layout does not try to make it. An application that needs the scene to receive
 the pointer directly lists the adjacent layout as its fallback; a window that failed qualification offers nothing, and the
 adjacent window of the same display still offers its own configuration.
+
+The proof runs before a session attaches: it shows its own scene in the picture and refuses to run once a session has, or is
+making, the surface of the window (it would otherwise disturb the engine's sink), and it needs a window of at least 128
+logical units. It waits a second after loading the probe page before the first draw: a draw made too early was seen to keep
+the WebKit view of a Wayland window from painting at all, so the first sample would never show the control.
 
 The proof is not decoration: a probe page with an opaque background is refused by the same code (`overlay` test mode), and the
 fixture of the desktop adapters passes on an overlay window (`conformance-overlay`).
@@ -118,6 +141,8 @@ cmake --build build-gtk --target webkitgtk_surface
 ctest --test-dir build-gtk -R WebKitGTKSurface --output-on-failure
 ```
 
-`conformance`, `conformance-overlay`, `overlay`, `cpu-copy`, `import-refused` and `absent` run everywhere (the conformance of the overlay skips, code 77, where the overlay cannot be qualified); `import-dmabuf` skips (code 77) on a machine that
+`conformance`, `conformance-overlay`, `overlay`, `overlay-live`, `close`, `cpu-copy`, `import-refused` and `absent` run everywhere
+(CTest sets `WEBFRONT_TEST_OVERLAY=require`, where Xvfb and the software renderer qualify the overlay, so a refusal fails; without
+it the overlay modes record the refusal and its reason, and `conformance-overlay` skips with code 77); `import-dmabuf` skips (code 77) on a machine that
 cannot allocate or import a DMA-BUF, and then proves instead that `imageImport` is not offered. Set
 `WEBFRONT_TEST_DMABUF=gbm` or `udmabuf` to require one allocator.
