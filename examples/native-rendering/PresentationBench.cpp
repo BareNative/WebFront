@@ -235,13 +235,15 @@ private:
                 return blocking && armed && !blocked && std::chrono::steady_clock::now() >= at;
             };
             // The stall comes at its time whether or not a telemetry message arrives: the page is woken for it.
+            // Arming is itself a reason to wake: the wait is then restarted with the deadline.
+            const auto armedBefore = armed;
             if (blocking && armed && !blocked)
                 changed.wait_until(lock, at, [&] {
                     return done || pending;
                 });
             else
                 changed.wait(lock, [&] {
-                    return done || pending;
+                    return done || pending || armed != armedBefore;
                 });
             if (done)
                 return;
@@ -308,8 +310,6 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
         Settings{.load = options.load, .mode = mode}
     };
 
-    const auto    start    = std::chrono::steady_clock::now();
-    const auto    measured = start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(options.warmup));
     SimulatedPage page{options.blockJs};
 
     std::mutex              recorded;
@@ -349,6 +349,9 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
 
     // The input: a camera change every 100 ms from the measured window on, each stamped when it is posted.
     std::map<std::uint64_t, std::int64_t> inputAt;
+    // The warm-up starts when the surface is presentable (everything above was set up), so each mode gets the one that was asked for.
+    const auto measured = std::chrono::steady_clock::now()
+                          + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(options.warmup));
     std::this_thread::sleep_until(measured);
     // One start and one end for the input, the frames and the CPU: a late wake-up moves the window, not part of it.
     const auto began        = std::chrono::steady_clock::now();
