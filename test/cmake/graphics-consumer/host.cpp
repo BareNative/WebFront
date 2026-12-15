@@ -7,6 +7,8 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: ADR-031; public headers only, not TestHost.hpp; a failed expectation exits with a nonzero status
 
+#include <webfront/components/graphics/AdapterConformance.hpp>
+#include <webfront/components/graphics/Desktop.hpp>
 #include <webfront/components/graphics/Session.hpp>
 
 #include <atomic>
@@ -135,6 +137,16 @@ int main() {
     expect(!session->attached());
     expect(surface.borrow().error() == BorrowError::detached);
     expect(container->counts.views == 0 && container->counts.subscriptions == 0 && container->counts.released == 1);
+    // The desktop path of an adapter (#923): the plan of a view and a non-blocking attachment, still without any SDK.
+    ViewRequest request;
+    request.url = "http://127.0.0.1:9002/";
+    expect(planViewLoad(request, webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002/"}).has_value());
+    // The session keeps the container weakly: this owner outlives it, so its release writes into live counters.
+    const auto owner   = std::make_shared<Container>();
+    auto       desktop = attachDesktop(loop.executor(), owner, {});
+    expect(desktop.wait_for(0s) != std::future_status::ready);  // posted, not run by the caller
+    turn();
+    expect(desktop.wait_for(0s) == std::future_status::ready && desktop.get().has_value());
     loop.close();
     return EXIT_SUCCESS;
 }
