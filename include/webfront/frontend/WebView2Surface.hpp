@@ -683,6 +683,10 @@ private:
                     // The session's own teardown is not this window's to report.
                 }
             }
+            // The scene window goes with its parent: an engine that still holds a lease keeps it until it returns it (the release runs here, on
+            // the interface thread). A bounded wait, then the window goes anyway: an engine that never returns a lease cannot hold the process.
+            for (const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5); held->surfaces > 0 && std::chrono::steady_clock::now() < limit;)
+                pumpFor(std::chrono::milliseconds(10));
             uiHost->close();  // no wake-up may reach the window once it is gone
             waker->store(nullptr);
             SetWindowLongPtrW(top, GWLP_USERDATA, 0);
