@@ -452,6 +452,7 @@ private:
             const auto  module = GetModuleHandleW(nullptr);
             WNDCLASSEXW top{};
             top.cbSize        = sizeof top;
+            top.style         = CS_DBLCLKS;  // the overlay relays double clicks to the page
             top.lpfnWndProc   = &Window::topProcedure;
             top.hInstance     = module;
             top.hCursor       = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
