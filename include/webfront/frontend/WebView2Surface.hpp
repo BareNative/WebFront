@@ -1029,13 +1029,13 @@ public:
         if (type == PT_TOUCH) {
             info->put_TouchFlags(touch.touchFlags);
             info->put_TouchMask(touch.touchMask);
-            RECT       contact     = touch.rcContact;
-            RECT       raw         = touch.rcContactRaw;
-            const auto topLeft     = client({contact.left, contact.top});
-            const auto bottomRight = client({contact.right, contact.bottom});
-            contact                = {topLeft.x, topLeft.y, bottomRight.x, bottomRight.y};
-            info->put_TouchContact(contact);
-            info->put_TouchContactRaw(raw);
+            const auto toClient = [&](RECT screen) {
+                const auto topLeft     = client({screen.left, screen.top});
+                const auto bottomRight = client({screen.right, screen.bottom});
+                return RECT{topLeft.x, topLeft.y, bottomRight.x, bottomRight.y};
+            };
+            info->put_TouchContact(toClient(touch.rcContact));
+            info->put_TouchContactRaw(toClient(touch.rcContactRaw));
             info->put_TouchOrientation(touch.orientation);
             info->put_TouchPressure(touch.pressure);
         } else {
@@ -1230,6 +1230,20 @@ private:
             ComPtr<ICoreWebView2Controller2> second;
             if (!self->opaque && SUCCEEDED(created->QueryInterface(IID_PPV_ARGS(&second))))
                 second->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{0, 0, 0, 0});
+            // The cursor the page asks for changes after the pointer entered a control, not only when Windows asks: apply it as it comes.
+            EventRegistrationToken cursorToken{};
+            self->compositionController->add_CursorChanged(
+                Callback<ICoreWebView2CursorChangedEventHandler>([weak](ICoreWebView2CompositionController* source, IUnknown*) -> HRESULT {
+                    const auto target = weak.lock();
+                    POINT      at{};
+                    if (target && !target->closed && GetCursorPos(&at) && WindowFromPoint(at) == target->focusTarget) {
+                        HCURSOR shape = nullptr;
+                        if (SUCCEEDED(source->get_Cursor(&shape)) && shape)
+                            SetCursor(shape);
+                    }
+                    return S_OK;
+                }).Get(),
+                &cursorToken);
             EventRegistrationToken focus{};
             // The page gives the focus back (Tab out of its last control): to the window, not to nothing.
             created->add_MoveFocusRequested(
