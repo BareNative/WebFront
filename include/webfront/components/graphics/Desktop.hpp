@@ -101,6 +101,7 @@ class DesktopContainer : public SurfaceContainer {
     /// publication ends with, because the session does not know the new generation before the old surface is released.
     unsigned                   publishing{0};
     std::optional<std::string> lostWhilePublishing;
+    std::optional<Geometry>    resizedWhilePublishing;
 
     /// The session's ticket for an answer to `ticket`: 0 for a surface that was not asked for, empty when it answers another creation.
     [[nodiscard]] std::optional<CreationTicket> answered(CreationTicket ticket) const {
@@ -124,6 +125,7 @@ public:
         current  = 0;
         sequence = 0;
         lostWhilePublishing.reset();
+        resizedWhilePublishing.reset();
         ++changes;
         return std::make_unique<Watch>(link);
     }
@@ -159,12 +161,21 @@ public:
             current  = *generation;
             sequence = 0;
             ++changes;
+            // A surface announced from inside another publication is newer than what that one's release reported.
+            if (publishing > 0) {
+                lostWhilePublishing.reset();
+                resizedWhilePublishing.reset();
+            }
         }
-        if (publishing == 0 && lostWhilePublishing) {
-            // The toolkit reported the loss of the surface while the previous one was released: the session knew no generation for it.
-            auto why = std::exchange(lostWhilePublishing, std::nullopt);
-            if (current != 0)
+        if (publishing == 0) {
+            // What the toolkit reported while the previous surface was released, when the session knew no generation for it, is
+            // replayed on the generation the publication ends with.
+            auto why     = std::exchange(lostWhilePublishing, std::nullopt);
+            auto resized = std::exchange(resizedWhilePublishing, std::nullopt);
+            if (current != 0 && why)
                 static_cast<void>(target->surfaceLost(std::exchange(current, 0), std::move(*why)));
+            else if (current != 0 && resized)
+                static_cast<void>(target->geometryChanged(current, *resized, ++sequence));
         }
         return generation ? std::optional<Generation>{*generation} : std::nullopt;
     }
@@ -187,6 +198,10 @@ public:
     /// The size, scale, visibility or rate of the current surface changed. Each notification is numbered here, in the order of
     /// the toolkit's callbacks.
     void windowResized(const Geometry& geometry) {
+        if (publishing > 0) {
+            resizedWhilePublishing = geometry;
+            return;
+        }
         if (const auto target = events(); target && current != 0)
             static_cast<void>(target->geometryChanged(current, geometry, ++sequence));
     }
@@ -202,12 +217,18 @@ public:
     /// destroyed it; the loop closes only after the engine returned its borrows (`Session::awaitIdle`).
     void windowClosed() {
         current = 0;
+        ++changes;  // a publication in progress does not bring the surface back
+        lostWhilePublishing.reset();
+        resizedWhilePublishing.reset();
         if (const auto target = events())
             static_cast<void>(target->containerClosed());
     }
     /// The window is gone but may be recreated: the view and proof go, the session stays for `Session::remount`.
     void windowLost() {
         current = 0;
+        ++changes;
+        lostWhilePublishing.reset();
+        resizedWhilePublishing.reset();
         if (const auto target = events())
             static_cast<void>(target->containerLost());
     }
