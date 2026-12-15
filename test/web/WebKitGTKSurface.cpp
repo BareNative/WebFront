@@ -219,6 +219,8 @@ int closeAndReattach() {
             gfx::detail::makeSurface(driver, *first, findings);
     }  // the first session lets go of the window, which stays open
     driver.pump();
+    // The fixture decides when the second surface is made, as for the first: a window that is not held makes it at its next frame.
+    window->holdSurface(true);
     auto second = gfx::detail::attachAndCheck(driver, findings);
     if (second)
         gfx::detail::makeSurface(driver, *second, findings);
