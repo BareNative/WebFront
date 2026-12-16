@@ -34,7 +34,9 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace webfront::mcp::values {
@@ -66,6 +68,30 @@ struct VectorOf<std::vector<T, A>> : std::true_type {
     using Value = T;
 };
 
+/// A dictionary with text keys: the keys are the names of the members of a JSON object.
+template <typename T>
+struct MapOf : std::false_type { };
+template <typename V, typename C, typename A>
+struct MapOf<std::map<std::string, V, C, A>> : std::true_type {
+    using Value = V;
+};
+template <typename V, typename H, typename E, typename A>
+struct MapOf<std::unordered_map<std::string, V, H, E, A>> : std::true_type {
+    using Value = V;
+};
+/// A value of one of several types, written `{"index":N,"value":...}` as the window's `[index, value]`.
+template <typename T>
+struct VariantOf : std::false_type { };
+template <typename... Ts>
+struct VariantOf<std::variant<Ts...>> : std::true_type {
+    static constexpr std::size_t count = sizeof...(Ts);
+};
+
+template <typename T, typename... Ts>
+inline constexpr std::size_t occurrences = (std::size_t{std::is_same_v<T, Ts>} + ...);
+template <typename... Ts>
+inline constexpr bool distinctAlternatives = ((occurrences<Ts, Ts...> == 1) && ...);
+
 template <typename T>
 concept boolean = std::same_as<T, bool>;
 /// Integers whose whole domain is exact in a JavaScript number; a character type is text, not a number.
@@ -79,6 +105,35 @@ concept borrowedText = std::same_as<T, std::string_view> || std::same_as<T, cons
 
 template <typename T, Direction D, typename... Seen>
 consteval bool admitted();
+
+/// Whether a variant can be reached from T, through optionals, lists, dictionaries and the members of structures. The elements
+/// of a list of the window's bridge must have shapes that agree, and the value of a variant takes the shape of its alternative:
+/// a list of variants would be read by an agent and refused by the window, so it is refused for both.
+template <typename T, typename... Seen>
+consteval bool holdsVariant() {
+    if constexpr (VariantOf<T>::value)
+        return true;
+    else if constexpr (OptionalOf<T>::value)
+        return holdsVariant<typename OptionalOf<T>::Value, Seen...>();
+    else if constexpr (VectorOf<T>::value)
+        return holdsVariant<typename VectorOf<T>::Value, Seen...>();
+    else if constexpr (MapOf<T>::value)
+        return holdsVariant<typename MapOf<T>::Value, Seen...>();
+    else if constexpr (bridge::described<T>) {
+        if constexpr ((std::same_as<T, Seen> || ...))
+            return false;
+        else {
+            bool found = false;
+            bridge::forEachMember<T>([&](const auto& member) {
+                using Field = std::remove_cvref_t<decltype(std::declval<T&>().*(member.pointer))>;
+                if constexpr (holdsVariant<Field, T, Seen...>())
+                    found = true;
+            });
+            return found;
+        }
+    } else
+        return false;
+}
 
 template <typename T, Direction D, typename... Seen>
 consteval bool admittedMembers() {
@@ -122,9 +177,25 @@ consteval bool admitted() {
             return false;
         else
             return admitted<V, D, Seen...>();
-    } else if constexpr (VectorOf<T>::value)
-        return admitted<typename VectorOf<T>::Value, D, Seen...>();
-    else if constexpr (bridge::described<T>) {
+    } else if constexpr (VectorOf<T>::value) {
+        using V = typename VectorOf<T>::Value;
+        return admitted<V, D, Seen...>() && !holdsVariant<V, Seen...>();
+    } else if constexpr (MapOf<T>::value) {
+        using V = typename MapOf<T>::Value;
+        if constexpr (OptionalOf<V>::value)  // a member that is null and a member that is absent would be one
+            return false;
+        else
+            return admitted<V, D, Seen...>() && !holdsVariant<V, Seen...>();
+    } else if constexpr (VariantOf<T>::value) {
+        return []<typename... Ts>(std::type_identity<std::variant<Ts...>>) consteval {
+            // At least two alternatives, none twice (the index tells which), none without a value of its own, and the first
+            // one an input can start from.
+            if constexpr (sizeof...(Ts) < 2 || (std::is_void_v<Ts> || ...) || (OptionalOf<Ts>::value || ...) || (std::same_as<Ts, std::monostate> || ...))
+                return false;
+            else
+                return distinctAlternatives<Ts...> && (admitted<Ts, D, Seen...>() && ...) && (D == Direction::output || std::default_initializable<T>);
+        }(std::type_identity<T>{});
+    } else if constexpr (bridge::described<T>) {
         if constexpr ((std::same_as<T, Seen> || ...))
             return false;
         else if constexpr (D == Direction::input && !(std::default_initializable<T> && std::movable<T>))  // the decoder builds it
@@ -199,6 +270,18 @@ std::string structureSchema() {
            + ",\"additionalProperties\":false}";
 }
 
+template <Direction D, typename... Ts>
+std::string variantSchema(std::type_identity<std::variant<Ts...>>) {
+    std::string alternatives;
+    std::size_t index = 0;
+    const auto  add   = [&]<typename A>(std::type_identity<A>) {
+        alternatives += (alternatives.empty() ? "" : ",") + std::string("{\"type\":\"object\",\"properties\":{\"index\":{\"const\":") + std::to_string(index++)
+                        + "},\"value\":" + schemaOf<A, D>() + "},\"required\":[\"index\",\"value\"],\"additionalProperties\":false}";
+    };
+    (add(std::type_identity<Ts>{}), ...);
+    return "{\"oneOf\":[" + alternatives + "]}";
+}
+
 template <typename T, Direction D>
 std::string schemaOf() {
     if constexpr (boolean<T>)
@@ -213,6 +296,10 @@ std::string schemaOf() {
         return "{\"anyOf\":[" + schemaOf<typename OptionalOf<T>::Value, D>() + ",{\"type\":\"null\"}]}";
     else if constexpr (VectorOf<T>::value)
         return "{\"type\":\"array\",\"items\":" + schemaOf<typename VectorOf<T>::Value, D>() + "}";
+    else if constexpr (MapOf<T>::value)
+        return "{\"type\":\"object\",\"additionalProperties\":" + schemaOf<typename MapOf<T>::Value, D>() + "}";
+    else if constexpr (VariantOf<T>::value)
+        return variantSchema<D>(std::type_identity<T>{});
     else
         return structureSchema<T, D>();
 }
@@ -358,6 +445,34 @@ T parseInteger(std::string_view token, long long min, long long max, const std::
 template <typename T>
 void read(std::string_view text, T& out, const std::string& place);
 
+/// Decodes `{"index":N,"value":...}` into the alternative N.
+template <typename... Ts>
+void readVariant(std::string_view text, std::variant<Ts...>& out, const std::string& place) {
+    if (!text.starts_with('{'))
+        refuse(place, "expected an object with an index and a value");
+    std::map<std::string, std::string_view> given;
+    json::Reader                            reader{text};
+    reader.object([&](const std::string& key) {
+        if (!given.emplace(key, reader.rawValue()).second)
+            refuse(member(place, shown(key)), "given twice");
+    });
+    for (const auto& [key, value] : given)
+        if (key != "index" && key != "value")
+            refuse(member(place, shown(key)), "unknown property");
+    if (!given.contains("index") || !given.contains("value"))
+        refuse(place, "expected an index and a value");
+    const auto  index = parseInteger<int>(given.at("index"), 0, static_cast<long long>(sizeof...(Ts)) - 1, member(place, "index"));
+    std::size_t at    = 0;
+    const auto  one   = [&]<typename A>(std::type_identity<A>) {
+        if (at++ != static_cast<std::size_t>(index))
+            return;
+        A value{};
+        read(given.at("value"), value, member(place, "value"));
+        out = std::move(value);
+    };
+    (one(std::type_identity<Ts>{}), ...);
+}
+
 template <typename T>
 void readStructure(std::string_view text, T& out, const std::string& place) {
     if (!text.starts_with('{'))
@@ -433,6 +548,19 @@ void read(std::string_view text, T& out, const std::string& place) {
             read(reader.rawValue(), element, place + "[" + std::to_string(out.size()) + "]");
             out.push_back(std::move(element));
         });
+    } else if constexpr (MapOf<T>::value) {
+        if (!text.starts_with('{'))
+            refuse(place, "expected an object");
+        out.clear();
+        json::Reader reader{text};
+        reader.object([&](const std::string& key) {
+            typename MapOf<T>::Value value{};
+            read(reader.rawValue(), value, member(place, shown(key)));
+            if (!out.emplace(key, std::move(value)).second)
+                refuse(member(place, shown(key)), "given twice");
+        });
+    } else if constexpr (VariantOf<T>::value) {
+        readVariant(text, out, place);
     } else
         readStructure(text, out, place);
 }
@@ -477,6 +605,35 @@ void write(const T& value, std::string& out, unsigned depth) {
                 write(static_cast<const typename VectorOf<T>::Value&>(element), out, depth + 1);
             }
             out += ']';
+        } else if constexpr (MapOf<T>::value) {
+            // Sorted by key, so that the same dictionary is always the same text, whatever container holds it.
+            std::vector<const typename T::value_type*> entries;
+            entries.reserve(value.size());
+            for (const auto& entry : value)
+                entries.push_back(&entry);
+            std::ranges::sort(entries, [](const auto* left, const auto* right) {
+                return left->first < right->first;
+            });
+            out       += '{';
+            bool first = true;
+            for (const auto* entry : entries) {
+                if (!first)
+                    out += ',';
+                first = false;
+                out  += json::quote(entry->first) + ":";
+                write(entry->second, out, depth + 1);
+            }
+            out += '}';
+        } else if constexpr (VariantOf<T>::value) {
+            if (value.valueless_by_exception())
+                throw ValueError("A variant of the result has no value");
+            out += "{\"index\":" + std::to_string(value.index()) + ",\"value\":";
+            std::visit(
+                [&](const auto& alternative) {
+                    write(alternative, out, depth + 1);
+                },
+                value);
+            out += '}';
         } else {
             out       += '{';
             bool first = true;
@@ -507,8 +664,17 @@ void write(const T& value, std::string& out, unsigned depth) {
 }  // namespace detail
 
 namespace detail {
+template <typename T>
+std::string shapeOf();
+template <typename... Ts>
+std::string variantShape(std::type_identity<std::variant<Ts...>>) {
+    std::string alternatives;
+    ((alternatives += (alternatives.empty() ? "" : ",") + shapeOf<Ts>()), ...);
+    return "{\"v\":[" + alternatives + "]}";
+}
 /// The shape a value has in the window's bridge, for the view that must give it the same one (ADR-030 section 6): `"b"`,
-/// `"s"`, `"n"`, `{"a":<typed array>}`, `{"l":<element>}`, `{"o":<value>}` or `{"t":[[<name>,<field>],...]}`.
+/// `"s"`, `"n"`, `{"a":<typed array>}`, `{"l":<element>}`, `{"o":<value>}`, `{"m":<value>}` (a dictionary, the list of its `[key, value]` entries),
+/// `{"v":[<value>,...]}` (a variant, `[index, value]`) or `{"t":[[<name>,<field>],...]}`.
 template <typename T>
 std::string shapeOf() {
     if constexpr (boolean<T>)
@@ -527,7 +693,11 @@ std::string shapeOf() {
             return std::string("{\"a\":\"") + (std::is_signed_v<E> ? "Int" : "Uint") + std::to_string(sizeof(E) * 8) + "Array\"}";
         else
             return "{\"l\":" + shapeOf<E>() + "}";
-    } else {
+    } else if constexpr (MapOf<T>::value)
+        return "{\"m\":" + shapeOf<typename MapOf<T>::Value>() + "}";
+    else if constexpr (VariantOf<T>::value)
+        return variantShape(std::type_identity<T>{});
+    else {
         std::string fields;
         bridge::forEachMember<T>([&](const auto& member) {
             using M = std::remove_cvref_t<decltype(std::declval<T&>().*(member.pointer))>;
