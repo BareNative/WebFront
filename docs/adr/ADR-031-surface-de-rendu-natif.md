@@ -276,8 +276,8 @@ ni le zoom de la page ni l'échelle de l'écran n'entrent dans la publication. L
 **région la plus haute** qui le contient ; hors de toute région d'une publication valide, c'est la scène.
 
 Bornes : au plus 256 régions, valeurs finies, tailles positives ou nulles, coordonnées de magnitude au plus 10⁷, fenêtre
-de vue strictement positive. Une publication hors bornes est refusée **et abandonne les précédentes** (repli sûr). Une
-publication d'une autre vue, d'une époque ou d'une génération révolue, ou d'une séquence passée, est ignorée sans rien
+de vue strictement positive. Une publication hors bornes ou d'une autre version est refusée **et abandonne les précédentes** (repli sûr).
+Une publication d'une autre vue, d'une époque ou d'une génération révolue, ou d'une séquence passée, est ignorée sans rien
 changer. L'hôte demande à la page de republier quand l'époque change.
 
 #### 10.5 Repli sûr
