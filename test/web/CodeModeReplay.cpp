@@ -154,7 +154,21 @@ int main() {
                     try {
                         std::this_thread::sleep_for(400ms);
                         const auto expected = mcp_code::expectedDigests();
+                        // The reports of the calls of a script arrive after their answers: wait until the count stops moving.
+                        auto settled = [&nested] {
+                            auto last = nested.load();
+                            for (int stable = 0; stable < 10; ++stable) {
+                                std::this_thread::sleep_for(20ms);
+                                if (nested.load() != last) {
+                                    last   = nested.load();
+                                    stable = -1;
+                                }
+                            }
+                            return last;
+                        };
                         auto       record   = [&](std::string task, std::string mode, const Client& client, std::size_t calls, bool correct) {
+                            if (!correct)
+                                std::cerr << "INCORRECT: " << task << " (" << mode << ")\n";
                             rows.push_back({std::move(task), std::move(mode), client.requests, calls, client.bytes, client.sent, correct});
                             if (!correct)
                                 ++failed;
@@ -212,11 +226,12 @@ int main() {
                                 R"({"script":"const pins = (await tools.list_pins()).pins.filter((p) => p.startsWith('P1'));\nconst all = await Promise.all(pins.map((pin) => tools.measure({pin})));\nall.sort((a, b) => b.volts - a.volts);\nreturn {pin: all[0].pin, volts: all[0].volts, count: all.length};"})");
                             // The answer is read, not searched: the pin, the voltage and the count must all be what the fixture defines.
                             bool ok = false;
+                            std::cerr << "measures answer: " << answer.substr(0, 400) << " | expected " << truthPin << " " << truth << " " << truthCount << "\n";
                             if (const auto content = structured(answer)) {
                                 const webfront::mcp::transport::Object value{webfront::mcp::transport::Object{*content, bodyLimit}.raw("value"), bodyLimit};
                                 ok = value.string("pin") == truthPin && std::abs(std::stod(value.raw("volts")) - truth) < 1e-9 && value.raw("count") == std::to_string(truthCount);
                             }
-                            record("measures", "webfront-code", script, nested.load() - before, ok);
+                            record("measures", "webfront-code", script, settled() - before, ok);
                         }
                         // The search in a large result.
                         {
@@ -245,7 +260,7 @@ int main() {
                             const auto answer = script.call(
                                 "code_read",
                                 R"({"script":"let offset = 0;\nwhile (offset !== null) {\n  const page = await tools.read_log({offset, limit: 500});\n  const at = page.lines.findIndex((l) => l.includes('OVERCURRENT'));\n  if (at >= 0) return {line: offset + at, before: page.lines.slice(Math.max(0, at - 3), at)};\n  offset = page.next;\n}\nreturn null;"})");
-                            record("log search", "webfront-code", script, nested.load() - before, has(answer, "\"line\":14227") && has(answer, "line 14224") && has(answer, "line 14225") && has(answer, "line 14226"));
+                            record("log search", "webfront-code", script, settled() - before, has(answer, "\"line\":14227") && has(answer, "line 14224") && has(answer, "line 14225") && has(answer, "line 14226"));
                         }
                         // The sequential build.
                         {
@@ -269,7 +284,7 @@ int main() {
                                                      + ";\nfor (let stage = 1; stage <= 8; ++stage) {\n  await tools.set_stage({stage});\n  if ((await "
                                                        "tools.build_state()).digest !== expected[stage - 1]) return {stage};\n}\nreturn {stage: null};";
                             const auto answer = script.call("code_run", "{\"script\":" + webfront::json::quote(text) + "}");
-                            record("sequential build", "webfront-code", script, nested.load() - before, has(answer, "\"stage\":6"));
+                            record("sequential build", "webfront-code", script, settled() - before, has(answer, "\"stage\":6"));
                         }
                         // The short variant: where code costs more.
                         {
@@ -302,7 +317,7 @@ int main() {
                                            && built.raw("stage") == "0" && built.string("digest") == "00000000";
                                 }
                             }
-                            record("short", "webfront-code", script, nested.load() - before, both);
+                            record("short", "webfront-code", script, settled() - before, both);
                         }
                     } catch (const std::exception& error) {
                         std::cerr << "FAILED: " << error.what() << '\n';
