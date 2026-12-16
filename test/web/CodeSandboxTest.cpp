@@ -8,7 +8,7 @@
 // LLM: real-browser test of webfront/mcp/CodeView.hpp; every refusal has a witness that shows the same request reaches the server from the page
 
 #include <webfront/mcp/Application.hpp>
-#include <webfront/mcp/CodeView.hpp>
+#include <webfront/mcp/CodeRunner.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -79,10 +79,11 @@ webfront::Task invoke(std::function<void()> work) {
 }
 
 struct Suite {
-    Suite(App& application, mcp::Service& serving, code::ViewRelay<App>& relaying, UI where)
-        : app(application), service(serving), relay(relaying), view(std::move(where)) { }
+    Suite(App& application, mcp::Service& serving, code::ScriptRunner<App>& running, UI where)
+        : app(application), service(serving), runner(running), relay(running.views()), view(std::move(where)) { }
     App&                     app;
     mcp::Service&            service;
+    code::ScriptRunner<App>& runner;
     code::ViewRelay<App>&    relay;
     UI                       view;
     std::vector<std::string> failures;
@@ -256,6 +257,65 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
         suite.expect(arguments.succeeded && arguments.value == R"("webfront.malformed")", "arguments that are not JSON: " + valueOf(arguments));
     }
     suite.expect(suite.frames() == 0 && suite.relay.running() == 0, "no frame and no run are left");
+    // The view that proves itself is the one that is picked: a visible window of this application.
+    {
+        const auto picked = suite.runner.pick();
+        suite.expect(picked.has_value() && picked->id() == suite.view.id(), "the view with the proof of the launch is picked");
+    }
+    // Through the runner, a script runs in that view as in the direct case.
+    {
+        auto ended = std::make_shared<std::promise<code::Outcome>>();
+        auto wait  = ended->get_future();
+        suite.runner.run(
+            {
+                .script  = "return await tools.measure({pin: 7});",
+                .reach   = code::Reach::run,
+                .limits  = {},
+                .context = mcp::Call{.tool = "code_run", .session = 1, .client = "test", .visibility = {}}
+        },
+            [ended](code::Outcome outcome) {
+                ended->set_value(std::move(outcome));
+            });
+        const bool ready = wait.wait_for(10s) == std::future_status::ready;
+        suite.expect(ready && wait.get().value == R"({"value":14})", "a script started by the runner");
+    }
+    // The runner keeps the clock: a script that never ends is stopped at the duration of its limits, with nobody to expire it.
+    {
+        auto ended = std::make_shared<std::promise<code::Outcome>>();
+        auto wait  = ended->get_future();
+        code::Limits quick;
+        quick.duration = 400ms;
+        suite.runner.run({.script = "while (true) { }", .reach = code::Reach::run, .limits = quick,
+                          .context = mcp::Call{.tool = "code_run", .session = 1, .client = "test", .visibility = {}}},
+                         [ended](code::Outcome outcome) { ended->set_value(std::move(outcome)); });
+        const bool ready = wait.wait_for(10s) == std::future_status::ready;
+        const auto outcome = ready ? wait.get() : code::Outcome{};
+        suite.expect(ready && !outcome.succeeded && outcome.code == webfront::bridge_code::timeout, "the runner stops a script at its duration: " + valueOf(outcome));
+        suite.expect(suite.frames() == 0, "and its frame goes");
+        const auto next = suite.run("return 4;");
+        suite.expect(next.succeeded && next.value == "4", "the next script runs: " + valueOf(next));
+    }
+    // The page that reloads while a script runs loses it: the owner is told at once, with the code of the loss.
+    {
+        auto ended = std::make_shared<std::promise<code::Outcome>>();
+        auto wait  = ended->get_future();
+        suite.runner.run(
+            {
+                .script  = "await new Promise((resolve) => setTimeout(resolve, 60000));",
+                .reach   = code::Reach::run,
+                .limits  = {},
+                .context = mcp::Call{.tool = "code_run", .session = 1, .client = "test", .visibility = {}}
+        },
+            [ended](code::Outcome outcome) {
+                ended->set_value(std::move(outcome));
+            });
+        std::this_thread::sleep_for(500ms);
+        suite.view.addScript("location.reload();");
+        const bool ready   = wait.wait_for(10s) == std::future_status::ready;
+        const auto outcome = ready ? wait.get() : code::Outcome{};
+        suite.expect(ready && !outcome.succeeded && outcome.code == code::codes::viewLost,
+                     "a reload ends the script with the loss of the view: " + valueOf(outcome));
+    }
 }
 
 }  // namespace
@@ -285,19 +345,19 @@ int main() {
                 },
                 mcp::expose{.model = true, .readOnly = true, .description = "Fails with a code of its own"});
             app.mcpTool("panel", [](const Probe&) {}, mcp::expose{.app = true, .description = "Only a view calls it"});
-            auto                 service = mcp::serve(app, {.name = "sandbox"});
-            auto                 relay   = code::ViewRelay<App>::install(app);
-            const auto           route   = app.addRoute("/witness/", [&witness](const webfront::http::RouteRequest& request) {
+            auto                    service = mcp::serve(app, {.name = "sandbox"});
+            code::ScriptRunner<App> runner{app, service->shared()};
+            const auto              route = app.addRoute("/witness/", [&witness](const webfront::http::RouteRequest& request) {
                 witness.hit(std::string(request.path));
                 return webfront::http::textReply(webfront::http::Response::ok, "reached");
             });
-            std::optional<Suite> suite;
-            std::jthread         worker;
+            std::optional<Suite>    suite;
+            std::jthread            worker;
             app.onUIStarted([&](UI ui) {
                 ui.addScript("window.probeFrames = () => window.webfrontCode ? window.webfrontCode.running() : 0; fetch('/witness/page').catch(() => { });");
                 if (suite)
                     return;
-                suite.emplace(app, *service, *relay, ui);
+                suite.emplace(app, *service, runner, ui);
                 const std::string origin = "http://127.0.0.1:" + std::string(app.port());
                 const std::string socket = "ws://127.0.0.1:" + std::string(app.port());
                 worker                   = std::jthread([&, origin, socket] {
