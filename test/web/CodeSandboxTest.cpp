@@ -7,9 +7,8 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: real-browser test of webfront/mcp/CodeView.hpp; every refusal has a witness that shows the same request reaches the server from the page
 
-#include <webfront/mcp/Application.hpp>
 #include "../unit/McpHttpHarness.hpp"
-
+#include <webfront/mcp/Application.hpp>
 #include <webfront/mcp/CodeTools.hpp>
 
 #include <atomic>
@@ -244,6 +243,26 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
         const auto longLine = suite.run("console.log('z'.repeat(10000));\nreturn 1;");
         suite.expect(longLine.succeeded && longLine.log.find("[line cut]") != std::string::npos, "a long line says it was cut");
     }
+    // What a script may send back is bounded where it is received, whatever the engine does with the message.
+    {
+        const auto big = suite.run("return 'x'.repeat(2 * 1024 * 1024);");
+        suite.expect(!big.succeeded && big.code == code::codes::limit, "a result over its limit: " + valueOf(big));
+        const auto flood = suite.run("for (let i = 0; i < 20000; ++i) console.log('line ' + i + ' ' + 'y'.repeat(100));\nreturn 'done';");
+        suite.expect(flood.succeeded && flood.logCut && flood.log.size() <= 16 * 1024 + 64,
+                     "a log over its limit is cut and says so: " + std::to_string(flood.log.size()));
+        const auto many = suite.run(
+            "const out = [];\nfor (let i = 0; i < 300; ++i) out.push(tools.measure({pin: 1}));\nreturn (await Promise.all(out)).length;");
+        // The page relay refuses what it would have to hold (a tool error the script does not catch) or C++ ends the run first,
+        // according to which comes first on that engine: both end it, and nothing runs on.
+        suite.expect(!many.succeeded && (many.code == code::codes::limit || many.message.find("too many calls") != std::string::npos),
+                     "more calls than the limit: " + valueOf(many));
+        // One call after the other never has many in progress: it is the total that ends it.
+        const auto sequence = suite.run("let sum = 0;\nfor (let i = 0; i < 300; ++i) sum += await tools.measure({pin: 1});\nreturn sum;");
+        suite.expect(!sequence.succeeded && sequence.code == code::codes::limit && sequence.message.find("calls") != std::string::npos,
+                     "more calls than the limit, one after the other: " + valueOf(sequence));
+        const auto next = suite.run("return 3;");
+        suite.expect(next.succeeded && next.value == "3", "the next script runs after the limits: " + valueOf(next));
+    }
     // What the script cannot return, throws or cannot be parsed.
     {
         const auto cyclic = suite.run("const a = {};\na.self = a;\nreturn a;");
@@ -300,24 +319,29 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
     // An MCP client runs a script through code_run, as an agent does: the answer carries the value and the log, the calls are
     // reported as nested, and a script that throws is a tool error with the code of the script.
     {
-        const auto url   = suite.service.url();
-        const auto port  = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
-        const auto token = suite.service.clientEnvironment().at("WEBFRONT_MCP_TOKEN");
-        const auto hello = std::string(webfront::test::mcp::initialize);
+        const auto url     = suite.service.url();
+        const auto port    = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
+        const auto token   = suite.service.clientEnvironment().at("WEBFRONT_MCP_TOKEN");
+        const auto hello   = std::string(webfront::test::mcp::initialize);
         const auto session = "Mcp-Session-Id: " + webfront::test::mcp::openSession(port, token, hello) + "\r\n";
         const auto call    = [&](std::string_view name, std::string_view arguments) {
             return webfront::test::mcp::roundTrip(port,
-                                                  webfront::test::mcp::post(port, token,
-                                                                            "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"" + std::string(name) + "\",\"arguments\":"
-                                                                                + std::string(arguments) + "}}",
+                                                  webfront::test::mcp::post(port,
+                                                                            token,
+                                                                            "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\""
+                                                                                + std::string(name) + "\",\"arguments\":" + std::string(arguments) + "}}",
                                                                             session))
                 .body;
         };
-        const auto good = call("code_run", R"({"script":"console.log('seen'); const r = await Promise.all([tools.measure({pin: 1}), tools.measure({pin: 2})]); return r.map((x) => x.value);"})");
-        suite.expect(good.find(R"("value":[2,4])") != std::string::npos && good.find("seen") != std::string::npos && good.find(R"("calls":2)") != std::string::npos,
+        const auto good = call(
+            "code_run",
+            R"({"script":"console.log('seen'); const r = await Promise.all([tools.measure({pin: 1}), tools.measure({pin: 2})]); return r.map((x) => x.value);"})");
+        suite.expect(good.find(R"("value":[2,4])") != std::string::npos && good.find("seen") != std::string::npos
+                         && good.find(R"("calls":2)") != std::string::npos,
                      "code_run through MCP: " + good);
         const auto bad = call("code_run", R"({"script":"throw new Error('nope');"})");
-        suite.expect(bad.find("\"isError\":true") != std::string::npos && bad.find("webfront.code.script") != std::string::npos && bad.find("nope") != std::string::npos,
+        suite.expect(bad.find("\"isError\":true") != std::string::npos && bad.find("webfront.code.script") != std::string::npos
+                         && bad.find("nope") != std::string::npos,
                      "a script that throws through MCP: " + bad);
         const auto nested = call("code_run", R"({"script":"try { await tools.code_run({script: 'return 1'}); } catch (e) { return e.code; }"})");
         suite.expect(nested.find("webfront.notFound") != std::string::npos, "a script cannot start a script: " + nested);
@@ -377,13 +401,13 @@ int main() {
             auto tools   = code::CodeTools<App>::enable(app);
             auto service = mcp::serve(app, {.name = "sandbox", .offerTool = tools->offer()});
             tools->attach(*service);
-            auto& runner = tools->scripts();
-            const auto              route = app.addRoute("/witness/", [&witness](const webfront::http::RouteRequest& request) {
+            auto&                runner = tools->scripts();
+            const auto           route  = app.addRoute("/witness/", [&witness](const webfront::http::RouteRequest& request) {
                 witness.hit(std::string(request.path));
                 return webfront::http::textReply(webfront::http::Response::ok, "reached");
             });
-            std::optional<Suite>    suite;
-            std::jthread            worker;
+            std::optional<Suite> suite;
+            std::jthread         worker;
             app.onUIStarted([&](UI ui) {
                 ui.addScript("window.probeFrames = () => window.webfrontCode ? window.webfrontCode.running() : 0; fetch('/witness/page').catch(() => { });");
                 if (suite)

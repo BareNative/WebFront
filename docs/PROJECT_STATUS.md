@@ -204,6 +204,31 @@ The original WKWebView content-process termination was not reproduced locally, s
 remains unproven. Phase/spec progress, native watchdog failures and macOS crash/system logs
 are retained for investigation; diagnostics alone do not establish a correction.
 
+## Scripts of an agent: isolation by engine
+
+The Worker in a sandboxed frame that runs an agent's script ([ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md),
+[APPLICATION_MCP](APPLICATION_MCP.md#where-an-agents-script-runs)) is qualified on each engine by `CodeSandbox`
+(`test/web/CodeSandboxTest.cpp`): every refusal comes with a witness that the page reaches the same server by the same
+request, and the checks that rest on the policy of the document alone run with the removal of the globals turned off.
+Measured on 2026-12-16 on Linux (Release, Xvfb); **not attempted** means no run was made, not that the engine passes.
+
+| Property | WebKitGTK | CEF | WKWebView | WebView2 |
+| --- | --- | --- | --- | --- |
+| Tools in parallel, log, result, errors with their code | pass | pass | not attempted | not attempted |
+| `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `importScripts`, `indexedDB` refused by the policy alone | pass | pass | not attempted | not attempted |
+| `CacheStorage` refused by the policy alone | **no**: `caches.open` succeeds | pass | not attempted | not attempted |
+| Same globals absent once removed (`fetch`, `Worker`, `caches`, ...) | pass | pass | not attempted | not attempted |
+| No `window`, `document`, `webFront`, `parent`, `top`, storage in the Worker | pass | pass | not attempted | not attempted |
+| Endless loop stopped by its owner, frame gone, page and next script unaffected | pass | pass | not attempted | not attempted |
+| Result, log and number of calls bounded; the next script runs afterwards | pass | pass | not attempted | not attempted |
+| The page that reloads ends its scripts with `webfront.code.viewlost` | pass | pass | not attempted | not attempted |
+| A hidden view | refused: no hidden mode | refused: no hidden mode | `ViewOptions::visible = false`, not attempted | `ViewOptions::visible = false`, not attempted |
+| Memory a script allocates before the engine stops it | not bounded by WebFront | not bounded by WebFront | not attempted | not attempted |
+
+What this does not show: that no sandbox escape exists in an engine (the policy and the frame are the engine's, so its
+updates matter), or any measure of the memory and CPU a hostile script takes within its delay. The delay, the size of the
+result and of the log, and the number of calls are the bounds WebFront enforces, on the side of C++.
+
 ## Contracts and limitations
 
 - Bridge calls from JavaScript always return Promises and reject on failure, including `void`
