@@ -60,6 +60,11 @@ public:
     /// @throws std::logic_error once the catalogue is served
     [[nodiscard]] static std::shared_ptr<CodeTools> enable(App& app, Options options = {}) {
         auto tools = std::shared_ptr<CodeTools>(new CodeTools(app, std::move(options)));
+        // The names are checked before one is taken: a refusal leaves the catalogue as it was, and `enable` can be tried again.
+        const auto taken = app.mcpCatalog().snapshot();
+        for (const auto& tool : *taken)
+            if (isCodeTool(tool.name) && (tool.name != names::run || tools->settings.allowRun))
+                throw std::invalid_argument("The application already has a tool named '" + tool.name + "': the tools that run scripts cannot be enabled");
         tools->registerTools();
         return tools;
     }
@@ -153,7 +158,7 @@ private:
                     throw webfront::detail::makeBridgeError(bridge_code::cancelled, "The tools that run scripts are gone");
                 if (!owner->admits(call.client))
                     throw webfront::detail::makeBridgeError(bridge_code::denied, "This client may not run scripts");
-                co_return owner->describe();
+                co_return owner->describe(call.client);
             },
             mcp::expose{.model       = true,
                         .readOnly    = true,
@@ -162,7 +167,7 @@ private:
                        .output = R"({"type":"object","properties":{"read":{"type":"string"},"run":{"type":"string"}},"required":["read"]})"});
     }
 
-    JsonResult describe() {
+    JsonResult describe(std::string_view client) {
         std::shared_ptr<webfront::mcp::detail::Host> host;
         {
             const std::scoped_lock lock{mutex};
@@ -170,7 +175,13 @@ private:
         }
         if (!host)
             throw webfront::detail::makeBridgeError(bridge_code::notFound, "The tools that run scripts are not attached to a service");
-        DeclarationOptions options{.readOnlyOnly = true, .without = withheld()};
+        // The declarations are those of the catalogue this client was offered, the one its script will see.
+        auto without = withheld();
+        if (host->options.offerTool)
+            for (const auto& tool : *host->tools)
+                if (!host->options.offerTool(tool.name, client))
+                    without.push_back(tool.name);
+        DeclarationOptions options{.readOnlyOnly = true, .without = std::move(without)};
         std::string        structured = "{\"read\":" + json::quote(webfront::mcp::detail::declarationsOf(*host->tools, host->options.name, options));
         if (settings.allowRun) {
             options.readOnlyOnly = false;

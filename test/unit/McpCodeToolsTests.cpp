@@ -40,7 +40,7 @@ struct Running {
     std::unique_ptr<mcp::Service>                        service;
     std::thread                                          server;
 
-    explicit Running(code::CodeTools<webfront::WebFront>::Options options = {}) {
+    explicit Running(code::CodeTools<webfront::WebFront>::Options options = {}, std::function<bool(std::string_view, std::string_view)> hide = {}) {
         app.mcpTool(
             "measure",
             [](const Probe& probe) {
@@ -54,7 +54,12 @@ struct Running {
             },
             mcp::expose{.model = true, .description = "Apply a stage"});
         tools   = code::CodeTools<webfront::WebFront>::enable(app, std::move(options));
-        service = mcp::serve(app, {.name = "bench", .offerTool = tools->offer()});
+        auto offered = tools->offer();
+        service      = mcp::serve(app,
+                                  {.name      = "bench",
+                                   .offerTool = [offered, hide](std::string_view tool, std::string_view client) {
+                                       return offered(tool, client) && (!hide || hide(tool, client));
+                                   }});
         tools->attach(*service);
         server = std::thread([this] {
             app.run();
@@ -192,3 +197,25 @@ const Scenario codeToolsWaiting{"A script that waits for a view and runs out of 
                                         check(std::chrono::steady_clock::now() - started < 10s);
                                     });
                                 }};
+
+const Scenario codeToolsFilter{"code_api describes the catalogue of the client that asks, and enabling is all or nothing", [] {
+                                   then("a tool withheld from a client is not in its declarations", [] {
+                                       Running running{{}, [](std::string_view tool, std::string_view client) {
+                                                           return !(tool == "set_stage" && client == "agent");
+                                                       }};
+                                       const Client agent{*running.service, "agent"};
+                                       const Client other{*running.service, "other"};
+                                       const auto   seen = agent.call("code_api");
+                                       check(contains(seen, "measure(") && !contains(seen, "set_stage("));
+                                       check(contains(other.call("code_api"), "set_stage("));
+                                   });
+                                   then("a name that is taken refuses the whole activation, and it can be tried again", [] {
+                                       webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
+                                       app.mcpTool("code_api", [](const mcp::Call&) { return 1; }, mcp::expose{.model = true, .description = "Taken"});
+                                       requireThrows<std::invalid_argument>([&] {
+                                           static_cast<void>(code::CodeTools<webfront::WebFront>::enable(app));
+                                       });
+                                       for (const auto& tool : *app.mcpCatalog().snapshot())
+                                           check(tool.name != "code_read" && tool.name != "code_run");
+                                   });
+                               }};
