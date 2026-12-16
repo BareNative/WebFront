@@ -228,6 +228,32 @@ The engine reads `queue->drain()`. A queue that is full merges the moves and ref
 always gets its end. `SurfaceContainer::inputLimits()` says what an adapter does with a mouse, a finger and a pen; it
 claims nothing by default.
 
+## Regions published by the page
+
+The page says what is its own with the optional package `@webfront/regions` (`js/regions/`, built by `wf run
+regions-package`, outside the core's embedded resources), and `RegionChannel` (`RegionChannel.hpp`) brings the
+publications to the router:
+
+```js
+import {publishRegions} from '@webfront/regions';
+publishRegions(webFront);      // elements marked data-webfront-region; "scene" makes a hole
+```
+
+```cpp
+RegionChannel<App> channel{router, [&session] { return std::shared_ptr<Session>{std::shared_ptr<void>{}, &session}; }};
+channel.install(app);          // graphics.regions.attach and graphics.regions.publish
+// interface thread, before routing an event and from the session's listener:
+for (auto contact : channel.synchronize())
+    cancelInWebView(contact);
+```
+
+`synchronize()` gives the router the view, surface and suspension of the session, drops the regions of a page that closed
+and tells the page the generation and epoch to measure for. A publication of another view is refused (`Session::defer`,
+`ui.viewGrant()`), one out of bounds is rejected and leaves the page with everything, and `router.diagnostic()` says why.
+The page publishes again after a scroll, a resize, a zoom or a change of the document, at most once per frame; an open menu
+or modal takes the whole view. A change that no event announces needs `refresh()`. A page that does not use the package
+behaves as before.
+
 ## Testing without a toolkit
 
 `TestHost.hpp` gives `testing::TestLoop` (turned by the test) and `testing::TestContainer` (injectable failures and
@@ -252,6 +278,8 @@ assert(container->resources().views == 0);
 | Proof of a hosted view through WebFront.js, reconnection included | real engine: the `hosted-view` lifecycle case of the embedded frontends |
 | Use from another CMake project, with its own host | `GraphicsConsumer` |
 | Input routing: coordinates, contact ownership, release causes, regions, bounded queue | simulated events, unit tests; compiled by `GraphicsConsumer` without any SDK |
+| Publication of regions: invalid, stale, too large or foreign publications, loss of surface, reload, view change | unit tests with a double of the application |
+| `@webfront/regions`: scroll, zoom, menu, modal, stacking, publications | real engine: the browser suite, with a double of the host |
 | The desktop path (`Desktop.hpp`) and its conformance fixture, on the test host | unit tests, and out of the tree by `GraphicsConsumer` |
 | GTK 4 and WebKitGTK 6 window: conformance fixture, pixel copy, DMA-BUF import with a GPU buffer ([Linux guide](NATIVE_RENDERING_LINUX.md)) | real window on Wayland and under Xvfb |
 | Linux example stage: Vulkan compute engine handing DMA-BUF images (or pixels) to the GTK window beside the page: shown pixels against the reference, resize, commands, lost target, close, absent backend ([Linux guide](NATIVE_RENDERING_LINUX.md#the-examples-engine-and-window)) | real window, real engine (AMD GPU and lavapipe); one GPU vendor |
@@ -272,6 +300,7 @@ assert(container->resources().views == 0);
 | `Input.hpp` | `Point`, `PointerType`, `PointerPhase`, `ContactId`, `PointerEvent`, `GesturePhase`, `WheelEvent`, `GestureKind`, `GestureEvent`, `ScenePoint`, `scenePoint`, `ScenePointer`, `SceneWheel`, `SceneGesture`, `SceneInput`, `SceneInputQueue` |
 | `Regions.hpp` | `regionsVersion`, `maxRegions`, `maxRegionPosition`, `RegionKind`, `Region`, `RegionSet`, `RegionsVerdict`, `withinBounds` |
 | `Routing.hpp` | `Recipient`, `Route`, `ReleaseCause`, `RegionsState`, `InputRouter` |
+| `RegionChannel.hpp` | `RegionChannel`, `regionSetOfPage` |
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
 | `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
 | `ImageSink.hpp` | `ImageSink`, `DmabufFormat`, `DmabufImage`, `DmabufPlane`, `CpuImage`, `fourccArgb8888`, `fourccXrgb8888` (the surface of kind `imageSink`) |

@@ -1,0 +1,104 @@
+// @webfront/regions in a real engine: what it measures after a scroll, a zoom, a menu or a modal, and when it publishes.
+// The C++ side (webfront::graphics::RegionChannel) is covered by GraphicsRegionsTests.cpp.
+import {collectRegions, publishRegions} from '@webfront/regions';
+
+const until = async predicate => {
+    const deadline = performance.now() + 5000;
+    while (!predicate()) {
+        if (performance.now() > deadline) throw new Error('Regions condition timed out');
+        await new Promise(resolve => setTimeout(resolve, 5));
+    }
+};
+
+describe('Optional @webfront/regions package', () => {
+    let root;
+    const options = {selector: '#regions-fixture [data-webfront-region]', modal: '#regions-fixture dialog:modal, #regions-fixture [role="menu"]'};
+    const collect = extra => collectRegions(window, {...options, ...extra});
+    const view = {offsetLeft: 0, offsetTop: 0, width: 800, height: 600};
+
+    beforeEach(() => {
+        root = document.body.appendChild(document.createElement('div'));
+        root.id = 'regions-fixture';
+        root.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:300px';
+    });
+    afterEach(() => root.remove());
+
+    it('clips a region to its scrolling panel and follows the scroll', () => {
+        root.innerHTML = `<div id="panel" style="position:absolute;left:0;top:0;width:200px;height:50px;overflow:auto">
+            <div data-webfront-region style="width:100px;height:40px;margin-top:30px"></div><div style="height:200px"></div></div>`;
+        const before = collect({viewport: view}).regions;
+        expect(before).toEqual([{x: 0, y: 30, width: 100, height: 20, kind: 'page'}]);
+        root.querySelector('#panel').scrollTop = 30;
+        expect(collect({viewport: view}).regions).toEqual([{x: 0, y: 0, width: 100, height: 40, kind: 'page'}]);
+        root.querySelector('#panel').scrollTop = 200;
+        expect(collect({viewport: view}).regions).toEqual([]);
+    });
+
+    it('measures in the visual viewport, whatever the zoom', () => {
+        root.innerHTML = `<div data-webfront-region style="position:absolute;left:10px;top:20px;width:40px;height:30px"></div>`;
+        const pinched = collect({viewport: {offsetLeft: 5, offsetTop: 10, width: 400, height: 300}});
+        expect(pinched.viewportWidth).toBe(400);
+        expect(pinched.regions[0]).toEqual({x: 5, y: 10, width: 40, height: 30, kind: 'page'});
+        root.style.zoom = '2';
+        const zoomed = collect({viewport: view}).regions[0];
+        expect(Math.round(zoomed.width)).toBe(80);
+        expect(Math.round(zoomed.height)).toBe(60);
+    });
+
+    it('orders regions by their stacking, holes included, and skips what is hidden', () => {
+        root.innerHTML = `
+            <div data-webfront-region="scene" style="position:absolute;z-index:2;left:10px;top:10px;width:20px;height:20px"></div>
+            <div data-webfront-region style="position:absolute;z-index:1;left:0;top:0;width:100px;height:100px"></div>
+            <div data-webfront-region style="display:none;width:100px;height:100px"></div>
+            <div data-webfront-region style="visibility:hidden;width:100px;height:100px"></div>`;
+        expect(collect({viewport: view}).regions.map(region => region.kind)).toEqual(['page', 'scene']);
+    });
+
+    it('gives the whole view to an open menu or modal', () => {
+        root.innerHTML = `<div role="menu" style="display:none">menu</div><dialog>dialog</dialog>`;
+        const menu = root.querySelector('[role=menu]'), dialog = root.querySelector('dialog');
+        expect(collect().modal).toBeFalse();
+        menu.style.display = 'block';
+        expect(collect().modal).toBeTrue();
+        menu.style.display = 'none';
+        dialog.showModal();
+        try { expect(collect().modal).toBeTrue(); }
+        finally { dialog.close(); }
+        expect(collect().modal).toBeFalse();
+    });
+
+    it('publishes once the host said what to measure for, again after a change, and not without one', async () => {
+        const calls = [];
+        const webFront = {ready: Promise.resolve(), cppFunction: name => async (...args) => { calls.push([name, ...args]); }};
+        const host = {};
+        const target = new Proxy(window, {
+            get: (object, key) => key in host ? host[key] : typeof object[key] === 'function' ? object[key].bind(object) : object[key],
+            set: (object, key, value) => { host[key] = value; return true; },
+            deleteProperty: (object, key) => delete host[key],
+        });
+        root.innerHTML = `<div data-webfront-region style="position:absolute;left:0;top:0;width:100px;height:50px"></div>`;
+        const publisher = publishRegions(webFront, {...options, target});
+        try {
+            await publisher.ready;
+            expect(calls.map(call => call[0])).toEqual(['graphics.regions.attach']);
+            host.webfrontRegions.epoch(3, 5);
+            await until(() => calls.length === 2);
+            const [name, version, , sequence, generation, epoch, , , modal, values] = calls[1];
+            expect([name, version, sequence, generation, epoch, modal]).toEqual(['graphics.regions.publish', 1, 1, 3, 5, false]);
+            expect([...values]).toEqual([0, 0, 100, 50, 0]);
+            root.firstElementChild.style.left = '10px';
+            await until(() => calls.length === 3);
+            expect(calls[2][3]).toBe(2);
+            expect(calls[2][9][0]).toBe(10);
+            publisher.refresh();
+            await new Promise(resolve => setTimeout(resolve, 150));
+            expect(calls.length).toBe(3);
+            host.webfrontRegions.epoch(4, 6);
+            await until(() => calls.length === 4);
+            root.innerHTML = '<div data-webfront-region style="width:1px;height:1px"></div>'.repeat(257);
+            await until(() => calls.length === 5);
+            expect(calls[4][8]).toBeTrue();
+        } finally { publisher.dispose(); }
+        expect(host.webfrontRegions).toBeUndefined();
+    });
+});
