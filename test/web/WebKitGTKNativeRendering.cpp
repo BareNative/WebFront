@@ -297,26 +297,32 @@ std::string translucentPanel(Stage& stage) {
     return {};
 }
 
-/// The script of the page stops answering for a second and a half: the engine presents and the window shows meanwhile.
+/// The script of the page stops answering: the engine presents and the window shows meanwhile. The page is blocked for longer
+/// than everything measured meanwhile can take (the waits below and two renderings of at most 2 s each, under 5.5 s), so that
+/// a slow rendering on a loaded machine never outlives the block and leaves nothing to say.
 std::string blockedScript(Stage& stage) {
     static_cast<void>(stage.controls.post(nativerender::SetPaused{false}));
-    static_cast<void>(stage.window.evaluate("setTimeout(() => { const end = performance.now() + 1500; while (performance.now() < end) {} }, 0); 'ok'"));
+    static_cast<void>(stage.window.evaluate("setTimeout(() => { const end = performance.now() + 6000; while (performance.now() < end) {} }, 0); 'ok'"));
     nativerender::gtkstage::pumpFor(stage.window, std::chrono::milliseconds(100));
     if (stage.window.evaluate("'awake'", std::chrono::milliseconds(200)))
         return "the script of the page was not blocked";
+    const auto started   = std::chrono::steady_clock::now();
     const auto presented = stage.engine.presentedFrames();
     const auto shown     = stage.window.images()->shownFrames();
     const auto before    = stage.window.renderContent(std::chrono::seconds(2));
     nativerender::gtkstage::pumpFor(stage.window, std::chrono::milliseconds(600));
-    const auto after = stage.window.renderContent(std::chrono::seconds(2));
+    const auto after    = stage.window.renderContent(std::chrono::seconds(2));
+    const auto measured = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    if (!before || !after)
+        return "the window was not rendered while the script of the page was blocked: " + (before ? after.error() : before.error());
     if (stage.window.evaluate("'awake'", std::chrono::milliseconds(100)))
-        return "the script of the page was blocked for too short a time to say anything";
+        return "the script of the page was blocked for too short a time to say anything, after " + std::to_string(measured) + " ms of measures";
     const auto during = stage.engine.presentedFrames() - presented;
     const auto onTop  = stage.window.images()->shownFrames() - shown;
-    std::cout << "page script blocked: " << during << " frames presented, " << onTop << " shown by GTK\n";
+    std::cout << "page script blocked: " << during << " frames presented, " << onTop << " shown by GTK, over " << measured << " ms\n";
     if (during < 10 || onTop < 10)
         return "the scene stopped with the script of the page";
-    if (!before || !after || before->pixels == after->pixels)
+    if (before->pixels == after->pixels)
         return "the window did not change while the script of the page was blocked";
     if (!waitFor(stage.window, "'awake'", "awake"))
         return "the page never answered again";
