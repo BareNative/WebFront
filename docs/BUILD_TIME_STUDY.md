@@ -173,6 +173,51 @@ inspectors and watches, MCP view, media ranges, spaces, reconnection, a failing 
 all of it over HTTP, so their contracts stay tested; what no test runs any more is their combination with TLS, in
 particular a hosted MCP view opened from an `https:` origin.
 
+## Windows: what each unit of a pull request costs (#974)
+
+Measured on 2026-12-16 by `.github/workflows/MeasureBuildCost.yml` (run by hand: `gh workflow run MeasureBuildCost.yml`),
+which runs `.github/measure/measure.ps1`: `windows-2025` with 4 vCPU, image 20261207.335.1 (one run on 20261213.340.1),
+MSVC 14.52.37025, the options of the Windows job of a pull request (Release, no examples, no `/analyze`, WebView2, native
+rendering), `cmake --build build --parallel 4` from an empty tree. It reads and writes no shared compiler cache. These are
+times of the whole build of one configuration; they do not compare with the single units of #766 or the local runs of #435.
+
+Three builds without grouping (`WEBFRONT_TEST_UNITY_BATCH=0`, no compiler cache) took 2435, 2460 and 3133 s: **2460 s**
+(41 min) in the median, 9671 s of compiler time over 159 units. Three builds as a pull request does them (groups of 4, a
+local sccache that starts empty) took 1804, 2631 and 2703 s, median **2631 s**; a warm cache brings it to 13 s, and a line
+added to `WebFront.hpp` costs 2072 s. The two variants ran on machines of different speed and only one pays for a cache, so
+their wall times do not compare. Within one build they do: the 24 heavy files of `tests` cost 0.46 times the rest of the
+build when compiled apart (3051 s for 6444 s) and 0.28 times when grouped (1573 s for 5441 s).
+
+The program `tests` takes 61 % of the compiler time without grouping and `webtest` 10 %; every other program is a single
+unit of 2.7 % or less. The first 25 units make 45 %. Medians of the three builds without grouping, four compiles at a time:
+
+| Unit | Program | Seconds | Share |
+|---|---|---:|---:|
+| `WebFrontTests.cpp` | `tests` | 277 | 2.9 % |
+| `FrontendLifecycle.cpp` | `frontend_lifecycle` | 257 | 2.7 % |
+| `ViewAssociationTests.cpp` | `tests` | 236 | 2.4 % |
+| `DeveloperTests.cpp` | `tests` | 235 | 2.4 % |
+| `AutomationHost.cpp` | `automation_host` | 221 | 2.3 % |
+| `FrontendContractTests.cpp` | `tests` | 206 | 2.1 % |
+| `McpApplicationTests.cpp` | `tests` | 202 | 2.1 % |
+| `AutomationStateTests.cpp` | `tests` | 196 | 2.0 % |
+| `JasmineTest.cpp` | `webtest` | 192 | 2.0 % |
+| `JasmineLists.cpp` | `webtest` | 184 | 1.9 % |
+| `McpCallTests.cpp` | `tests` | 170 | 1.8 % |
+| `SpaceTests.cpp` | `tests` | 169 | 1.8 % |
+| `DeferredCallTests.cpp` | `tests` | 164 | 1.7 % |
+
+With groups of 4, the largest units of the build are the six groups: 511, 490, 349, 326, 310 and 168 s (medians).
+
+Where the time goes, for the heaviest units recompiled alone (`/Bt+`, `/d1reportTime`, first build): the code generator
+(`c2`) takes the larger part, 27 to 65 s against 22 to 36 s for the front end (`c1xx`); `FrontendLifecycle.cpp` is the
+exception (53 s of front end for 50 s). In the front end, reading the headers is about 10 s whatever the unit, and the
+rest is class and function definitions, template instantiations included.
+
+To treat first: the grouped heavy files of `tests`, which bound the build, then `frontend_lifecycle`, `automation_host` and
+the units of `webtest`. Parsing is a minority of the time (about 10 s of a unit that takes a minute or more alone): what costs is what the
+units instantiate and generate.
+
 ## Run time
 
 The suite took 256 s (Linux) and 271 s (Windows). Its chain of dependent cases is `SelfBuildSession` -> `DeveloperFixtures`
