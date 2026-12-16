@@ -120,8 +120,11 @@ public:
         worker = std::jthread([this](std::stop_token stop) {
             while (!stop.stop_requested())
                 if (transport::wait(listener.value, POLLIN, 50)) {
-                    const transport::Socket peer{::accept(listener.value, nullptr, nullptr)};
-                    ++accepted;
+                    const auto peer = ::accept(listener.value, nullptr, nullptr);
+                    if (peer != transport::invalid) {
+                        const transport::Socket closing{peer};
+                        ++accepted;
+                    }
                 }
         });
     }
@@ -139,6 +142,21 @@ private:
     unsigned short                      bound = 0;
     std::jthread                        worker;
 };
+
+std::string environment(const char* name) {
+#ifdef _MSC_VER
+    char*       value = nullptr;
+    std::size_t size  = 0;
+    if (_dupenv_s(&value, &size, name) || !value)
+        return {};
+    std::string result{value};
+    std::free(value);
+    return result;
+#else
+    const char* value = std::getenv(name);
+    return value ? value : "";
+#endif
+}
 
 webfront::Task invoke(std::function<void()> work) {
     work();
@@ -419,8 +437,8 @@ void cases(Suite& suite, Witness& witness, const Counter& counter, const std::st
     // Memory: nothing bounds it. The probe allocates up to a size of its own, then records how far the engine let it go. The
     // default is modest so that an ordinary run does not weigh on the machine; WEBFRONT_CODE_MEMORY_MIB asks for more.
     {
-        const char*       asked   = std::getenv("WEBFRONT_CODE_MEMORY_MIB");
-        const std::string size    = asked ? asked : "256";
+        const std::string asked   = environment("WEBFRONT_CODE_MEMORY_MIB");
+        const std::string size    = asked.empty() ? "256" : asked;
         const auto        start   = std::chrono::steady_clock::now();
         const auto        outcome = suite.run(
             "const keep = [];\ntry { while (keep.length * 64 < " + size
