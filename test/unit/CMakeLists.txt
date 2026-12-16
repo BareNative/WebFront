@@ -81,7 +81,7 @@ list(APPEND TESTS_LIST FormsTests.cpp ReactStoreTests.cpp DomDocumentTests.cpp D
 list(APPEND TESTS_LIST FileSystemTests.cpp NativeFSTests.cpp DownloadsTests.cpp StorageTests.cpp NativeStorageTests.cpp PtyTests.cpp)
 list(APPEND TESTS_LIST ImageStreamReportTests.cpp ImageStreamPacingTests.cpp DefaultFSTests.cpp StdnetShutdownTests.cpp ProfileLeaseTests.cpp SafePathTests.cpp UISubscribersTests.cpp)
 list(APPEND TESTS_LIST ReadBindingTests.cpp ViewAssociationTests.cpp WatchTests.cpp WatchTreeTests.cpp WatchContainersTests.cpp WatchPassTests.cpp WatchWriteTests.cpp IntrospectionTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp WebFrontTests.cpp WebLinkTests.cpp CEFPathsTests.cpp CEFMacrosTests.cpp)
-list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp McpTransportTests.cpp McpApplicationTests.cpp McpCallTests.cpp McpValuesTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp SharedImagesTests.cpp StartupTraceTests.cpp)
+list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp McpTransportTests.cpp McpApplicationTests.cpp McpCallTests.cpp McpValuesTests.cpp McpDeclarationsTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp SharedImagesTests.cpp StartupTraceTests.cpp)
 list(APPEND TESTS_LIST Main.cpp ScenarioIsolation.cpp FrontendUrlTests.cpp ApplicationUrlTests.cpp FrontendContractTests.cpp UIExecutorTests.cpp NativeWindowTests.cpp WindowRegistryTests.cpp WindowControlTests.cpp CommandsTests.cpp EmbeddedCoreAssetsTests.cpp)
 # The optional native rendering surface (ADR-031).
 list(APPEND TESTS_LIST GraphicsCapabilitiesTests.cpp GraphicsSessionTests.cpp GraphicsSurfaceTests.cpp GraphicsGeometryTests.cpp GraphicsViewTests.cpp GraphicsMobileTests.cpp GraphicsDesktopTests.cpp)
@@ -163,6 +163,10 @@ endif()
 # The developer journey type-checks the declaration this tool writes from the hand-described settings (#383).
 add_executable(forms_declaration FormsDeclaration.cpp)
 target_link_libraries(forms_declaration PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
+
+# The journey also type-checks the declarations of an MCP catalogue with a tool of each form (ADR-032, #945).
+add_executable(mcp_declarations McpDeclarationsWriter.cpp)
+target_link_libraries(mcp_declarations PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
 
 # The optional verified updater (docs/DISTRIBUTION.md), in its own executable: it links the cryptography of the system,
 # OpenSSL's libcrypto on Linux, which the other tests must not need. CI requires it so that it cannot be skipped there.

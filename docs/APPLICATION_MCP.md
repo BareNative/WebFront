@@ -68,6 +68,47 @@ app.mcpTool(
 - A schema is a JSON object of `"type":"object"`. Such a tool is of the model alone: `.app` is refused, since a view
   converts values from the C++ descriptions.
 
+## Results for a program as well as for a model
+
+A client that writes code against your tools (the code mode of Claude Code or Codex, or the executor of
+[ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md)) can use a result only if it knows its shape, and reads
+`structuredContent` or the text, depending on the client. Describe a result for both readers:
+
+- **Announce the output schema.** A tool declared with described structures always does. A tool with its own schemas
+  announces one only if you give `JsonSchema::output`: in a development build, `serve` logs one warning for each tool of the
+  model that gives none. Nothing changes in the catalogue until you add the schema, and the warning is absent from a
+  distribution build.
+- **Return compact JSON text.** Leave `JsonResult::text` empty, so that the text is `structured`, or write it compact: the
+  indented text of a measured result takes 2,731 characters, against 1,843 for its structured value. Every character of the
+  text enters the model's context; a program ignores it.
+- **Give every field a stable name and type.** A program branches on a field and loops on an array: a result whose members
+  appear and disappear, or that mixes a number and a message in one field, leaves it to guess. Say in the schema, with
+  `description`, what a field means and its unit.
+- **Keep a failure in the error, not in the result.** A refusal is an error with a code and a message (`isError`), which a
+  program catches; a result that carries `"ok": false` is read as a success.
+
+### TypeScript declarations of the catalogue
+
+`mcp::typeScriptDeclarations(app, "name")`, or `service->declarations()` once the service runs, writes the TypeScript
+declarations of the tools of the model, from the same schemas the tools announce:
+
+```ts
+declare const tools: {
+  /** Measure a signal on a pin. Read-only. */
+  measure(input: { pin: number; label: string }): Promise<{ value: number; unit: string }>;
+};
+```
+
+- A tool is a method of `tools` that takes its arguments as one object and resolves to its structured result. A result
+  that is not a structure is the object `{ value }` the output schema announces; a tool without result resolves to `void`;
+  a tool with its own schemas and no output schema resolves to `unknown`.
+- A schema this translator does not read (`$ref`, an unknown `type`) becomes `unknown`, never an error: the declaration is
+  wider than the schema, not wrong. It reads `type`, `properties`, `required`, `items`, `prefixItems`, `enum`, `const`,
+  `anyOf`, `oneOf`, `allOf`, `additionalProperties` and `description`.
+- `DeclarationOptions{.readOnlyOnly = true}` keeps the tools that never write. A tool for a view alone is never declared.
+- Put the text in a project that runs `wf check`: it is accepted there like any `.d.ts`, and `wf check` then verifies a
+  script against it. The developer journey of the repository does so (`JourneyMcpDeclarations`).
+
 ## Who is admitted
 
 The page keeps the whole access requirement of its function (`callers::Requirement`, composed predicates included). MCP
