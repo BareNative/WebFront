@@ -157,6 +157,22 @@ replacing the stdexec senders of the server and of the bridge by plain coroutine
 or compiling the application once in a library (excluded by ADR-001). What #766 delivered is the light header of ADR-029: a
 secondary unit at 2.3 s with GCC and 4.2 s with MSVC, under the 5 s of the issue.
 
+## What the HTTPS browser test compiles (#977)
+
+`webtest_tls` compiled the sources of `webtest` a second time, with `tls::Server` as the network: the application type
+changes, so no object file was shared. It is now `test/web/TlsBrowserTest.cpp`, one unit with the few callbacks of the
+specs that depend on the transport. Linux, g++ 15, Release with CEF, two compiles at a time, one run: the units of
+`webtest` that the program repeated take 337 s of compiler time in all, `TlsBrowserTest.cpp` takes 85 s.
+
+`WebFrontCEFHTTPSIntegration` runs `specs/tls-specs.mjs` (10 specs): `https:` and `wss:`, the origin checks of the bridge,
+messages over a TLS record and over 64 KiB in both directions, a WebSocket closed by the page, calls from C++ including from another thread, a streamed
+reply, and a read bound by a `Secure` cookie.
+
+No longer run over HTTPS: the rest of `webfront-specs.mjs` (bridge types and their refusals, DOM islands, forms,
+inspectors and watches, MCP view, media ranges, spaces, reconnection, a failing route). `WebFrontBrowserIntegration` runs
+all of it over HTTP, so their contracts stay tested; what no test runs any more is their combination with TLS, in
+particular a hosted MCP view opened from an `https:` origin.
+
 ## Run time
 
 The suite took 256 s (Linux) and 271 s (Windows). Its chain of dependent cases is `SelfBuildSession` -> `DeveloperFixtures`

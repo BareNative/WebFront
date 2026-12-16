@@ -9,16 +9,6 @@
 
 #pragma once
 
-#include <webfront/components/forms/Form.hpp>
-#include <webfront/PtyPage.hpp>
-#include <webfront/system/FileSystem.hpp>
-#include <webfront/tooling/Logger.hpp>
-#include <webfront/WebFront.hpp>
-
-#ifdef WEBFRONT_TEST_TLS_FIXTURE
-    #include <webfront/tls/Server.hpp>
-#endif
-
 #include "../../examples/host-loop/HostLoopUI.hpp"
 #include "../../examples/life/react/LifeReact.hpp"
 #include "../driver/WfDriver.hpp"
@@ -28,6 +18,12 @@
 #include "McpViewFixture.hpp"
 #include "RejectedWebSocketServer.hpp"
 #include "RestartableServer.hpp"
+#include "RouteFixtures.hpp"
+#include <webfront/components/forms/Form.hpp>
+#include <webfront/PtyPage.hpp>
+#include <webfront/system/FileSystem.hpp>
+#include <webfront/tooling/Logger.hpp>
+#include <webfront/WebFront.hpp>
 
 #include <array>
 #include <atomic>
@@ -94,39 +90,11 @@ struct TestState {
     atomic<bool> subscriberNotified{false};
 };
 
-// The pages the specs fetch or embed (origin probes, a path containing a plus), served from the project directory.
-class TestPages {
-public:
-    explicit TestPages(const filesystem::path& project) : root(project / "pages") { }
-
-    optional<fs::File> open(filesystem::path file) const {
-        if (file.relative_path() == "embedded-fallback.html")
-            return fs::IndexFS::open("index.html");
-        if (file.relative_path().parent_path() == "nested-fallback")
-            return fs::IndexFS::open(file.filename());
-        try {
-            const auto path = developer::projectPath(root, file.relative_path().generic_string());
-            ifstream   stream(path, ios::binary);
-            if (stream && filesystem::is_regular_file(path))
-                return fs::File{std::move(stream)};
-        } catch (const exception&) { }
-        return {};
-    }
-
-private:
-    filesystem::path root;
-};
-
 // CMake chooses an embedded frontend; the same specs run under CEF/Xvfb, WebKitGTK, WebView2 and WKWebView.
 #ifndef WEBFRONT_TEST_FRONTEND
     #define WEBFRONT_TEST_FRONTEND webfront::frontend::CEFFrontend
 #endif
-#ifdef WEBFRONT_TEST_TLS_FIXTURE
-using TestNet = webfront::tls::Server;
-#else
-using TestNet = NetProvider;
-#endif
-using TestWF = DeveloperAppWithNetwork<TestNet, testdriver::DriverFrontend<WEBFRONT_TEST_FRONTEND>, testdriver::DriverFS, TestPages>;
+using TestWF = BasicDeveloperApp<testdriver::DriverFrontend<WEBFRONT_TEST_FRONTEND>, testdriver::DriverFS, TestPages>;
 
 class BrowserIntegrationTest {
 public:

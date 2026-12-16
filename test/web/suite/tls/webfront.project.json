@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "webfront-tls-tests",
+  "version": "0.1.0",
+  "dependencies": {
+    "jasmine-core": "7.0.2"
+  },
+  "test": {
+    "specs": [
+      "specs/tls-specs.mjs"
+    ]
+  }
+}

@@ -30,6 +30,7 @@ Le composant demeure header-only, sous `include/webfront/tls/`. Ses primitives s
 [RFC 6979](https://www.rfc-editor.org/rfc/rfc6979). La génération de secrets utilise l'aléa de l'OS. Les opérations
 sur des secrets visent des accès mémoire et un contrôle de flux indépendants de ces secrets. La qualification
 exige une vérification du code produit par les compilateurs et architectures supportés. Cet audit reste à faire. Les vecteurs des RFC, les refus de protocole,
-le fuzzing et un test navigateur HTTPS/WSS font partie de la qualification. Les régressions de sécurité
+le fuzzing et un test navigateur HTTPS/WSS (`WebFrontCEFHTTPSIntegration`, les specs qui dépendent du transport,
+`test/web/suite/specs/tls-specs.mjs`) font partie de la qualification. Les régressions de sécurité
 peuvent être signalées en privé aux mainteneurs. La maintenance du composant inclut la revue des primitives,
 le suivi des errata des spécifications et des mesures reproductibles de taille et de mémoire.

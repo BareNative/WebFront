@@ -428,15 +428,13 @@ if(_browser_tests_available)
             endforeach()
         endif()
     endif()
+    # The specs that depend on the transport (suite/specs/tls-specs.mjs), over HTTPS in a program of its own with few
+    # callbacks: compiling the sources of webtest a second time would instantiate every one of them again (#977).
     if(WEBFRONT_WEBTEST_FRONTEND STREQUAL "CEF" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         webfront_find_xvfb(_tls_xvfb)
         set(_tls_fixture "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tls")
         file(STRINGS "${_tls_fixture}/spki.txt" _tls_spki LIMIT_COUNT 1)
-        webfront_add_test_program(webtest_tls JasmineTest.cpp WITH_WEBTEST
-            DEFINITIONS WEBFRONT_TEST_TLS_FIXTURE="${_tls_fixture}" WEBFRONT_TEST_MEDIA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/media/seek.webm")
-        target_sources(webtest_tls PRIVATE JasmineCore.cpp JasmineCallbacks.cpp JasmineLists.cpp JasmineBitsets.cpp JasmineRoutes.cpp RestartableServer.cpp ../unit/BridgeLightPage.cpp)
-        target_link_libraries(webtest_tls PRIVATE WebFront_boing)
-        webfront_mcp_view(webtest_tls NAME probe ENTRY fixtures/mcp-view/view.html)
+        webfront_add_test_program(webtest_tls TlsBrowserTest.cpp WITH_WEBTEST DEFINITIONS WEBFRONT_TEST_TLS_FIXTURE="${_tls_fixture}")
     endif()
 else()
     webfront_add_browser_tests(webtest "${WEBFRONT_WEBTEST_FRONTEND}" "${CMAKE_CURRENT_SOURCE_DIR}" frontend_lifecycle SKIP_JASMINE)
@@ -716,17 +714,20 @@ if(_browser_tests_available)
                 -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareReactExample.cmake)
             set_property(TEST ${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_TEST_NAME} APPEND PROPERTY FIXTURES_REQUIRED WebSuiteInstalled ReactAdapterPages)
             if(TARGET webtest_tls)
+                # A manifest of its own in the same project (suite/tls), whose only spec file is tls-specs.mjs.
+                webfront_add_driver_test(WebSuiteTlsInstall 0 "install" OUTPUT "Installed [0-9]+ packages" PROJECT_DIR "${_suite_project}"
+                    MANIFEST_DIR tls PINNED OWN_FIXTURES REQUIRES WebSuiteProject TestRegistry PROVIDES WebSuiteTlsInstalled)
                 # Use synthetic begin frames so the canvas specs advance under Xvfb.
                 add_test(NAME WebFrontCEFHTTPSIntegration COMMAND "${_tls_xvfb}" -a $<TARGET_FILE:webtest_tls>
                     --disable-frame-rate-limit
                     "--user-data-dir=${CMAKE_CURRENT_BINARY_DIR}/webkitgtk-profiles/jasmine-tls/cef"
                     "--ignore-certificate-errors-spki-list=${_tls_spki}"
                     --environment "${WEBFRONT_BOOTSTRAP_ARCHIVE}" --integrity "${WEBFRONT_BOOTSTRAP_INTEGRITY}"
-                    --project "${_suite_project}" --registry-dir "${_registry}" --timeout ${_suite_timeout}
+                    --project "${_suite_project}" --manifest-dir tls --registry-dir "${_registry}" --timeout ${_suite_timeout}
                     -- test --timeout ${_suite_timeout})
                 webfront_set_browser_test_properties(WebFrontCEFHTTPSIntegration "${CMAKE_CURRENT_SOURCE_DIR}" "${WEBFRONT_FRONTEND_CEF_TEST_TIMEOUT}")
                 webfront_use_own_profile(WebFrontCEFHTTPSIntegration jasmine-tls)
-                set_property(TEST WebFrontCEFHTTPSIntegration APPEND PROPERTY FIXTURES_REQUIRED WebSuiteInstalled ReactAdapterPages)
+                set_property(TEST WebFrontCEFHTTPSIntegration APPEND PROPERTY FIXTURES_REQUIRED WebSuiteTlsInstalled)
             endif()
         endif()
 

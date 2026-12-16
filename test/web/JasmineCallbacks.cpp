@@ -261,7 +261,7 @@ void BrowserIntegrationTest::registerCallbacks() {
         return state.senderCancellationObserved.load();
     });
     webFront->cppFunction("plusPageUrl", [this] {
-        const auto origin = webfront::detail::applicationOrigin("127.0.0.1", webFront->port(), networking::secureTransport<TestNet>);
+        const auto origin = webfront::detail::applicationOrigin("127.0.0.1", webFront->port(), /*secure=*/false);
         return frontend::detail::applicationUrl("127.0.0.1", webFront->port(), "a+b.html", origin);
     });
     webFront->cppFunction<string>("rejectedWebSocketUrl", [this] {
