@@ -146,7 +146,7 @@ private:
 /// request could start (the destructor tells then).
 class Completion {
 public:
-    explicit Completion(Execution::Done done) : target(std::move(done)) {}
+    explicit Completion(Execution::Done done) : target(std::move(done)) { }
     Completion(const Completion&)            = delete;
     Completion& operator=(const Completion&) = delete;
     ~Completion() {
@@ -196,7 +196,7 @@ public:
     /// Installs the relay of the views on `app`.
     /// @throws std::logic_error when the application already relays the scripts of an agent
     ScriptRunner(App& application, std::shared_ptr<webfront::mcp::detail::Host> service, Options options = {})
-        : shared(std::make_shared<Shared>(application, std::move(service), std::move(options))) {}
+        : shared(std::make_shared<Shared>(application, std::move(service), std::move(options))) { }
 
     ScriptRunner(const ScriptRunner&)            = delete;
     ScriptRunner& operator=(const ScriptRunner&) = delete;
@@ -247,7 +247,7 @@ private:
         std::atomic<bool>                            opening{false};
 
         Shared(App& application, std::shared_ptr<webfront::mcp::detail::Host> service, Options options)
-            : app(application), host(std::move(service)), settings(std::move(options)), relay(ViewRelay<App>::install(application, settings.relay)) {}
+            : app(application), host(std::move(service)), settings(std::move(options)), relay(ViewRelay<App>::install(application, settings.relay)) { }
 
         [[nodiscard]] std::optional<UI> pick() {
             std::optional<UI> visible, hidden;
@@ -278,14 +278,10 @@ private:
                 completion->tell(std::move(outcome));
                 return;
             }
-            auto execution = Execution::create(
-                host,
-                relay->engine(view),
-                std::move(request),
-                [completion, handle](Outcome outcome) {
-                    handle->stopTimer();
-                    completion->tell(std::move(outcome));
-                });
+            auto execution = Execution::create(host, relay->engine(view), std::move(request), [completion, handle](Outcome outcome) {
+                handle->stopTimer();
+                completion->tell(std::move(outcome));
+            });
             handle->bind(execution);  // an owner that already stopped ends it here, before the engine runs
             execution->launch();
             if (execution->ended())
@@ -304,25 +300,28 @@ private:
                              std::shared_ptr<Completion>              completion,
                              std::shared_ptr<Handle>                  handle,
                              std::chrono::steady_clock::time_point    since) {
+            // The wait ends, and the next request may ask for a view again, before the owner is told: it may look at once.
             struct Waiting {
                 std::atomic<std::size_t>& count;
-                ~Waiting() {
+                std::atomic<bool>&        flag;
+                bool                      mine = false, gone = false;
+                void                      leave() noexcept {
+                    if (std::exchange(gone, true))
+                        return;
+                    if (mine)
+                        flag = false;
                     count.fetch_sub(1);
                 }
-            } leaving{waiting};
-            struct Opening {
-                std::atomic<bool>& flag;
-                bool               mine = false;
-                ~Opening() {
-                    if (mine)
-                        flag = false;  // whatever ended the wait, the next request may ask again
+                ~Waiting() {
+                    leave();
                 }
-            } opened{opening};
+            } wait{waiting, opening};
             if (!opening.exchange(true)) {
-                opened.mine = true;
+                wait.mine = true;
                 try {
                     settings.openHidden();
                 } catch (const std::exception& error) {
+                    wait.leave();
                     completion->tell(noView(std::string("The application could not open a hidden view: ") + error.what()));
                     co_return;
                 }
@@ -331,6 +330,7 @@ private:
             const auto total        = since + request.limits.duration;
             for (;;) {
                 if (handle->cancelled()) {
+                    wait.leave();
                     completion->tell(handle->reason());  // what the owner said, and that nothing ran
                     co_return;
                 }
@@ -339,14 +339,17 @@ private:
                     Outcome outcome;
                     outcome.code    = std::string(bridge_code::timeout);
                     outcome.message = "The script did not start within its delay: no view appeared. Nothing was executed.";
+                    wait.leave();
                     completion->tell(std::move(outcome));
                     co_return;
                 }
                 if (const auto view = pick()) {
+                    wait.leave();
                     begin(*view, std::move(request), completion, handle, since);
                     co_return;
                 }
                 if (now >= openDeadline) {
+                    wait.leave();
                     completion->tell(noView("The hidden view the application was asked to open did not appear within "
                                             + std::to_string(settings.openDelay.count()) + " ms. Nothing was executed; call the tools directly."));
                     co_return;
