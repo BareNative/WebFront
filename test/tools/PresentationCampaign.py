@@ -190,6 +190,8 @@ def measure(options, session, work, size, backend, mode):
             status = subprocess.run([options.program, '--window', '--mode', mode, '--seconds', str(options.seconds), '--rate',
                                      str(options.rate), '--load', str(options.load), '--size', size, '--output', str(directory)],
                                     env=environment, stdout=out, stderr=errors, timeout=options.seconds + 60, check=False).returncode
+    except subprocess.TimeoutExpired:
+        status = None  # killed by subprocess.run
     finally:
         stop.set()
         sampler.join()
@@ -201,10 +203,13 @@ def measure(options, session, work, size, backend, mode):
                   output=[line for line in (directory / 'stdout').read_text().splitlines()
                           if line.startswith(('GTK ', 'presentation:', 'scene ', 'the page '))])
     if status != 0:
-        record['discarded'] = f'the program ended with status {status}'
+        record['discarded'] = 'the program did not end in time' if status is None else f'the program ended with status {status}'
         return record
     engine = directory / f'{mode}-engine.csv'
     produced, completed = column(engine, 'production_ns'), column(engine, 'presentation_ns')
+    if not produced or not completed:
+        record['discarded'] = 'the engine recorded no frame'
+        return record
     record['engine'] = cadence(completed, options.rate)
     if backend == 'wayland':
         stamps, record['compositor'] = wayland_feedback(directory / 'stderr', min(produced), max(completed))
