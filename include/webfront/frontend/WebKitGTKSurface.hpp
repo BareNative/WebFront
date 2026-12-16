@@ -171,6 +171,14 @@ public:
     int (*isLoading)(Object)                                  = symbol<decltype(isLoading)>("webkit_web_view_is_loading");
     int (*mainIteration)(Object, int)                         = symbol<decltype(mainIteration)>("g_main_context_iteration");
     void (*formatsUnref)(Object)                              = optionalSymbol<decltype(formatsUnref)>("gdk_dmabuf_formats_unref");
+    std::int64_t (*clockCounter)(Object)                      = symbol<decltype(clockCounter)>("gdk_frame_clock_get_frame_counter");
+    std::int64_t (*clockHistoryStart)(Object)                 = symbol<decltype(clockHistoryStart)>("gdk_frame_clock_get_history_start");
+    Object (*clockTimings)(Object, std::int64_t)              = symbol<decltype(clockTimings)>("gdk_frame_clock_get_timings");
+    int (*timingsComplete)(Object)                            = symbol<decltype(timingsComplete)>("gdk_frame_timings_get_complete");
+    std::int64_t (*timingsPresentation)(Object)               = symbol<decltype(timingsPresentation)>("gdk_frame_timings_get_presentation_time");
+    std::int64_t (*timingsRefresh)(Object)                    = symbol<decltype(timingsRefresh)>("gdk_frame_timings_get_refresh_interval");
+    std::int64_t (*timingsFrameTime)(Object)                  = symbol<decltype(timingsFrameTime)>("gdk_frame_timings_get_frame_time");
+    Object (*evaluateFinish)(Object, Object, webkitgtk::Api::Error**) = symbol<decltype(evaluateFinish)>("webkit_web_view_evaluate_javascript_finish");
 };
 
 inline Gtk& gtk() {
@@ -544,6 +552,17 @@ private:
     std::uint64_t              epoch;
 };
 
+/// @brief What GTK knows of one frame it painted, times in microseconds of CLOCK_MONOTONIC.
+struct FrameTiming {
+    std::int64_t counter{0};
+    std::int64_t painted{0};  ///< The frame time of the paint.
+    /// GTK's presentation time, 0 when it has none. What it is depends on the backend (GTK 4.22.4). On X11 it is the window
+    /// manager's report (`_NET_WM_FRAME_TIMINGS`). On Wayland it is an estimate, the frame callback's time plus one refresh:
+    /// GTK uses `wp_presentation` for its predictions only, so it must not be published as a time the display showed a frame.
+    std::int64_t presented{0};
+    std::int64_t refresh{0};  ///< The refresh interval GTK holds for the frame (on X11, the window manager's), 0 when unknown.
+};
+
 /// @brief What the window still holds, for the conformance fixture and for a leak test.
 struct Counters {
     std::atomic<std::size_t> views{0};           ///< Mounted web views not destroyed.
@@ -675,6 +694,20 @@ public:
         return overlayResult;
     }
 
+    /// Runs a script in the last mounted view and gives its value as a string: for a test or a diagnostic. Empty without a view,
+    /// when the script failed, or when it did not answer within `within`. On the interface thread; it serves GTK's events meanwhile.
+    [[nodiscard]] std::optional<std::string> evaluate(const std::string& script, std::chrono::milliseconds within = std::chrono::seconds(10));
+    /// Keeps what GTK says of the frames it paints from now on (at most `most`), or stops and forgets. See `FrameTiming::presented`
+    /// for what a presentation time is worth: without a window manager that reports it (Xvfb), it stays 0.
+    void recordFrameTimings(bool record, std::size_t most = 100'000) {
+        timingLimit = record ? most : 0;
+        timings.clear();
+        lastTimed = -1;
+    }
+    /// The frames GTK completed since `recordFrameTimings(true)`, oldest first. On the interface thread.
+    [[nodiscard]] const std::vector<FrameTiming>& frameTimings() const noexcept {
+        return timings;
+    }
     /// Shows the window.
     void show() {
         api().windowPresent(window);
@@ -1006,8 +1039,25 @@ private:
             }
         }
     }
-    static int onTick(Object, Object, void* data) noexcept {
+    void collectTimings(Object clock) {
+        auto&              g        = detail::gtk();
+        const std::int64_t painting = g.clockCounter(clock);
+        if (lastTimed < 0)  // GTK keeps the timings of the frames before the recording started: they are not part of it
+            lastTimed = painting - 1;
+        // A frame is complete a few frames after it was painted: the next tick takes up where this one stopped.
+        for (std::int64_t counter = std::max(lastTimed + 1, g.clockHistoryStart(clock)); counter < painting && timings.size() < timingLimit; ++counter) {
+            const auto frame = g.clockTimings(clock, counter);
+            if (frame && !g.timingsComplete(frame))
+                return;
+            if (frame)
+                timings.push_back({counter, g.timingsFrameTime(frame), g.timingsPresentation(frame), g.timingsRefresh(frame)});
+            lastTimed = counter;
+        }
+    }
+    static int onTick(Object, Object clock, void* data) noexcept {
         try {
+            if (static_cast<Window*>(data)->timingLimit > 0 && clock)
+                static_cast<Window*>(data)->collectTimings(clock);
             static_cast<Window*>(data)->tickOnce();
         } catch (...) {
             // A notification that the session refuses changes nothing here.
@@ -1058,6 +1108,10 @@ private:
     }
 
     Options                                 settings;
+    std::vector<Object>                     views;  ///< The web views mounted, the last one is that of the session.
+    std::vector<FrameTiming>                timings;
+    std::size_t                             timingLimit{0};
+    std::int64_t                            lastTimed{-1};
     std::shared_ptr<bool>                   aliveFlag = std::make_shared<bool>(true);
     std::shared_ptr<Counters>               held      = std::make_shared<Counters>();
     std::thread::id                         uiThread  = std::this_thread::get_id();
@@ -1125,12 +1179,15 @@ public:
             a.load(view, plan.url.c_str());
         else
             detail::gtk().loadHtml(view, html.c_str(), nullptr);
+        window.views.push_back(view);
     }
     View(const View&)            = delete;
     View& operator=(const View&) = delete;
     ~View() override {
         auto& a = Window::api();
         a.disconnect(view, policyHandler);
+        if (*alive)
+            std::erase(owner->views, view);
         if (*alive && owner->content) {
             if (overlay)
                 detail::gtk().overlayRemove(owner->content, view);
@@ -1191,6 +1248,45 @@ inline std::unique_ptr<graphics::MountedView> Window::mountView(const graphics::
     return std::make_unique<View>(*this, std::move(*plan), std::move(rules));
 }
 
+inline std::optional<std::string> Window::evaluate(const std::string& script, std::chrono::milliseconds within) {
+    if (views.empty())
+        return std::nullopt;
+    struct Answer {
+        bool                       done{false};
+        std::optional<std::string> value;
+    };
+    auto  answer = std::make_shared<Answer>();
+    auto& a      = api();
+    if (!a.jsText)
+        return std::nullopt;
+    // The reply may arrive after the wait ended: the callback owns a reference of its own.
+    a.evaluate(views.back(),
+               script.c_str(),
+               -1,
+               nullptr,
+               nullptr,
+               nullptr,
+               reinterpret_cast<webkitgtk::Api::Callback>(+[](Object source, Object result, void* data) {
+                   const std::unique_ptr<std::shared_ptr<Answer>> reply{static_cast<std::shared_ptr<Answer>*>(data)};
+                   auto&                                          table = api();
+                   webkitgtk::Api::Error*                         error = nullptr;
+                   if (const auto value = detail::gtk().evaluateFinish(source, result, &error)) {
+                       const std::unique_ptr<char, void (*)(void*)> text(table.jsText(value), table.freeMemory);
+                       (*reply)->value = std::string(text.get() ? text.get() : "");
+                       table.unref(value);
+                   }
+                   if (error)
+                       table.errorFree(error);
+                   (*reply)->done = true;
+               }),
+               new std::shared_ptr<Answer>(answer));
+    const auto limit = std::chrono::steady_clock::now() + within;
+    while (!answer->done && std::chrono::steady_clock::now() < limit)
+        if (!pump())
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    return answer->value;
+}
+
 inline std::expected<Rendered, std::string> Window::renderContent(std::chrono::milliseconds within) {
     auto&      g     = detail::gtk();
     auto&      a     = api();
@@ -1202,19 +1298,21 @@ inline std::expected<Rendered, std::string> Window::renderContent(std::chrono::m
     const auto renderer = window && g.nativeRenderer ? g.nativeRenderer(window) : nullptr;
     if (!renderer)
         return std::unexpected("this GTK cannot render the window to a texture (no renderer: show the window first)");
-    Object node = nullptr;
+    // One paintable for the whole wait: it takes the widget's content after a painted frame, and a new one has none while the
+    // widget is about to be redrawn, which a scene or a page that animates makes nearly permanent.
+    const auto paintable = g.widgetPaintable(content);
+    Object     node      = nullptr;
     while (!node) {
         if (g.widgetWidth(content) > 0 && g.widgetHeight(content) > 0) {
-            const auto paintable = g.widgetPaintable(content);
-            const auto snapshot  = g.snapshotNew();
+            const auto snapshot = g.snapshotNew();
             g.paintableSnapshot(paintable, snapshot, g.widgetWidth(content), g.widgetHeight(content));
             node = g.snapshotNode(snapshot);
-            a.unref(paintable);
         }
         if (node || std::chrono::steady_clock::now() >= limit)
             break;
         turn();
     }
+    a.unref(paintable);
     if (!node)
         return std::unexpected("the window drew nothing to check");
     const auto texture = g.renderTexture(renderer, node, nullptr);

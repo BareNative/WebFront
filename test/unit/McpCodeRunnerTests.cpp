@@ -106,6 +106,15 @@ const Scenario codeOpenHiddenFails{"A hidden view that cannot be opened, or neve
                                            check(opened.load() >= 2);
                                            checkEqual(runner.waitingForView(), std::size_t{0});
                                        });
+                                       then("the wait has ended by the time its owner is told", [&] {
+                                           std::promise<std::size_t> waiting;
+                                           runner.run(headless.request(), [&](code::Outcome) {
+                                               waiting.set_value(runner.waitingForView());
+                                           });
+                                           auto future = waiting.get_future();
+                                           require(future.wait_for(5s) == std::future_status::ready);
+                                           checkEqual(future.get(), std::size_t{0});
+                                       });
                                    }};
 
 const Scenario codeOneRunnerPerApplication{"One runner serves the scripts of an application", [] {

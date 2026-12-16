@@ -43,6 +43,7 @@ struct FrameEvent {
 class Presenter {
 public:
     struct Options {
+        /// The size of the frames, in pixels. 0: that of the surface, as the host publishes it.
         int                       width{1280};
         int                       height{720};
         unsigned                  maxInFlight{2};
@@ -166,7 +167,14 @@ private:
             const auto revision                     = settingsRevision;  // a structured binding cannot be captured
             if (!settings.paused)
                 ++tick;
-            const auto frame    = frameAt(++sequence, tick, settings, state.options.width, state.options.height);
+            int width = state.options.width, height = state.options.height;
+            if (width <= 0 || height <= 0) {
+                const auto geometry = state.surface.snapshot().geometry;
+                const auto pixels   = geometry ? geometry->pixels() : webfront::graphics::PixelRect{};
+                width               = pixels.width;
+                height              = pixels.height;
+            }
+            const auto frame    = frameAt(++sequence, tick, settings, width, height);
             const auto produced = nowNanoseconds();
             const auto held     = std::make_shared<webfront::graphics::Lease>(std::move(*lease));
             // The surface may have been revoked or suspended while the frame was prepared: the last check is at the submission.
