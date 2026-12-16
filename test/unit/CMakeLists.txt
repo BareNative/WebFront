@@ -124,6 +124,11 @@ if(WEBFRONT_TEST_UNITY_BATCH GREATER 0)
       AutomationTests AutomationStateTests ReactStoreTests DeveloperTests CEFMacrosTests JasmineConsumerTests WfDriverTests BridgeLightTests
       SpaceTests McpApplicationTests McpCallTests IntrospectionTests WatchTests GraphicsViewTests)
   set_target_properties(tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE ${WEBFRONT_TEST_UNITY_BATCH})
+  # In a group a test file is an included file, where GCC reports the coroutine frames that hold a scenario's lambdas
+  # (-Wsubobject-linkage, which it never does for the main file). The types are of this program only.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(tests PRIVATE -Wno-subobject-linkage)
+  endif()
   foreach(_source IN LISTS TESTS_LIST)
     cmake_path(GET _source STEM _stem)
     if(NOT _stem IN_LIST _heavy)
