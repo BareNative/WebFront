@@ -47,7 +47,7 @@ describe('The inspectors\' registry', () => {
 
         const echo = functionNamed(rows, 'echoString');
         expect(echo[2]).toBe('(a: string) => Promise<string>');
-        expect(echo[3]).toMatch(/JasmineTest\.cpp:\d+$/);
+        expect(echo[3]).toMatch(/JasmineCallbacks\.cpp:\d+$/);
         expect(echo[4]).toBe('');
         expect(functionNamed(rows, 'recordTupleFromJs')[2]).toBe('(a: [number, string]) => Promise<void>');
         expect(functionNamed(rows, 'listEcho')[2]).toBe('(a: string[]) => Promise<string[]>');
@@ -154,7 +154,7 @@ describe('The inspectors\' watches', () => {
         const [descriptors] = await inspector('watches')(0, 0, 200);
         const found = descriptors.find(descriptor => descriptor[0] === rows);
         expect(found.slice(1, 3)).toEqual(['suite.rows', 'sequence']);
-        expect(found[3]).toMatch(/JasmineTest\.cpp:\d+$/);
+        expect(found[3]).toMatch(/JasmineBitsets\.cpp:\d+$/);
         expect(found[4]).toBeTrue();
         const [maxWriteTextBytes, responseBudget, maxNodes, maxSnapshotBytes] = await inspector('limits')();
         expect(responseBudget).toBeGreaterThanOrEqual(4096);
