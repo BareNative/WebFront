@@ -215,7 +215,7 @@ exception (53 s of front end for 50 s). In the front end, reading the headers is
 rest is class and function definitions, template instantiations included.
 
 To treat first: the grouped heavy files of `tests`, which bound the build, then `frontend_lifecycle`, `automation_host` and
-the units of `webtest`. Parsing is at most a third of a front end that is itself the smaller half: what costs is what the
+the units of `webtest`. Parsing is a minority of the time (about 10 s of a unit that takes a minute or more alone): what costs is what the
 units instantiate and generate.
 
 ## Run time
