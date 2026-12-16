@@ -9,6 +9,7 @@
 
 #include "../../examples/mcp-code/Fixture.hpp"
 #include "../unit/McpHttpHarness.hpp"
+#include "CodeEngineApp.hpp"
 #include <webfront/mcp/CodeTools.hpp>
 
 #include <atomic>
@@ -19,10 +20,6 @@
 #include <thread>
 #include <vector>
 
-#ifndef WEBFRONT_TEST_FRONTEND
-    #error "WEBFRONT_TEST_FRONTEND names the browser test frontend"
-#endif
-
 namespace {
 
 namespace mcp  = webfront::mcp;
@@ -30,8 +27,8 @@ namespace code = webfront::mcp::code;
 namespace http = webfront::test::mcp;
 using namespace std::chrono_literals;
 
-using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>, WEBFRONT_TEST_FRONTEND>;
-using UI  = App::UI;
+using code_engine::App;
+using code_engine::UI;
 
 struct Client {
     unsigned short port;
