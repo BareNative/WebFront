@@ -327,9 +327,10 @@ public:
             cancel(codes::limit, "The result of the script exceeds its limit of " + std::to_string(request.limits.resultBytes) + " bytes");
             return;
         }
-        // The nesting is bounded first: the reader recurses once a level.
-        if (!detail::isBoundedUtf8(value) || !detail::isJsonValue(value)) {
-            cancel(bridge_code::malformed, "The result of the script is not a JSON value, or nests more than 32 levels");
+        // The nesting is bounded first: the reader recurses once a level. The answer wraps the value in an object, one level
+        // of the 32 a message may nest, so the value is checked inside one more.
+        if (!detail::isBoundedUtf8("[" + value + "]") || !detail::isJsonValue(value)) {
+            cancel(bridge_code::malformed, "The result of the script is not a JSON value, or nests more than 31 levels");
             return;
         }
         Outcome outcome;

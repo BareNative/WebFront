@@ -389,7 +389,7 @@ code->attach(*service);
 - A script is the body of an async function. It returns a JSON value, and the answer is `{value, log, logCut, calls}`. A script
   that throws, runs too long, makes too many calls or loses its view is a tool error with the code `webfront.code.script`,
   `webfront.timeout`, `webfront.code.limit` or `webfront.code.viewlost`, and the message carries the log. The value nests at
-  most 32 levels, like an MCP message; a deeper one is `webfront.malformed`.
+  most 31 levels, since the answer wraps it and an MCP message nests at most 32; a deeper one is `webfront.malformed`.
 - `Options::clients` says which clients are offered the three tools and may call them, by the name they gave `initialize`
   (`mcp::Options::offerTool` is the general hook). A client that is not admitted has no such tool in its catalogue.
 - A script makes at most 256 calls, and at most 8 of them at once (`Limits::calls`, `Limits::concurrent`): a ninth call in progress ends it with `webfront.code.limit`, so a loop over many calls runs them in groups of eight with `Promise.all`.
