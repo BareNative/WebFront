@@ -297,26 +297,32 @@ std::string translucentPanel(Stage& stage) {
     return {};
 }
 
-/// The script of the page stops answering for a second and a half: the engine presents and the window shows meanwhile.
+/// The script of the page stops answering: the engine presents and the window shows meanwhile. The page is blocked for longer
+/// than everything measured meanwhile can take (the waits below and two renderings of at most 2 s each, under 5.5 s), so that
+/// a slow rendering on a loaded machine never outlives the block and leaves nothing to say.
 std::string blockedScript(Stage& stage) {
     static_cast<void>(stage.controls.post(nativerender::SetPaused{false}));
-    static_cast<void>(stage.window.evaluate("setTimeout(() => { const end = performance.now() + 1500; while (performance.now() < end) {} }, 0); 'ok'"));
+    static_cast<void>(stage.window.evaluate("setTimeout(() => { const end = performance.now() + 6000; while (performance.now() < end) {} }, 0); 'ok'"));
     nativerender::gtkstage::pumpFor(stage.window, std::chrono::milliseconds(100));
     if (stage.window.evaluate("'awake'", std::chrono::milliseconds(200)))
         return "the script of the page was not blocked";
+    const auto started   = std::chrono::steady_clock::now();
     const auto presented = stage.engine.presentedFrames();
     const auto shown     = stage.window.images()->shownFrames();
     const auto before    = stage.window.renderContent(std::chrono::seconds(2));
     nativerender::gtkstage::pumpFor(stage.window, std::chrono::milliseconds(600));
-    const auto after = stage.window.renderContent(std::chrono::seconds(2));
+    const auto after    = stage.window.renderContent(std::chrono::seconds(2));
+    const auto measured = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    if (!before || !after)
+        return "the window was not rendered while the script of the page was blocked: " + (before ? after.error() : before.error());
     if (stage.window.evaluate("'awake'", std::chrono::milliseconds(100)))
-        return "the script of the page was blocked for too short a time to say anything";
+        return "the script of the page was blocked for too short a time to say anything, after " + std::to_string(measured) + " ms of measures";
     const auto during = stage.engine.presentedFrames() - presented;
     const auto onTop  = stage.window.images()->shownFrames() - shown;
-    std::cout << "page script blocked: " << during << " frames presented, " << onTop << " shown by GTK\n";
+    std::cout << "page script blocked: " << during << " frames presented, " << onTop << " shown by GTK, over " << measured << " ms\n";
     if (during < 10 || onTop < 10)
         return "the scene stopped with the script of the page";
-    if (!before || !after || before->pixels == after->pixels)
+    if (before->pixels == after->pixels)
         return "the window did not change while the script of the page was blocked";
     if (!waitFor(stage.window, "'awake'", "awake"))
         return "the page never answered again";
@@ -528,7 +534,11 @@ int input() {
             }))
             return "a click on the pause control did not pause the engine";
 
-        // Keys on the focused control: a click puts the slider somewhere, each arrow moves it by one.
+        // Keys on the focused control: a click puts the slider somewhere, each arrow moves it by one. The load is what a frame
+        // costs: the slider is bounded first, so that llvmpipe on the CI runners still finishes the frames in flight at the close
+        // (at 35 passes and more one takes seconds, and the window cannot get its surface back in time).
+        static constexpr std::uint32_t lightLoad = 7;  // from 8 the scene also turns the ball into glass
+        static_cast<void>(window.evaluate("document.querySelector('#native-scene [name=load]').max = '" + std::to_string(lightLoad) + "'"));
         const auto load = elementArea(window, "#native-scene [name=load]");
         if (!load)
             return "no load control";
@@ -544,6 +554,8 @@ int input() {
                 return stage.controls.snapshot().first.load == before + 3;
             }))
             return "three arrow keys moved the load from " + std::to_string(before) + " to " + std::to_string(stage.controls.snapshot().first.load);
+        if (const auto reached = stage.controls.snapshot().first.load; reached > lightLoad)
+            return "the test left the scene at a load of " + std::to_string(reached) + ", too heavy for a software driver to close";
 
         // Typing and scrolling, in elements the test adds beside the page's own controls.
         static_cast<void>(window.evaluate(R"js((() => {
