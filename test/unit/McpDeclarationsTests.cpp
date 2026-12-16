@@ -106,7 +106,7 @@ const Scenario mcpTypeScriptTypes{
             requireEqual(ts(R"({"type":"array","items":{"type":"number"}})"), std::string("number[]"));
             requireEqual(ts(R"({"type":"array","items":{"anyOf":[{"type":"string"},{"type":"null"}]}})"), std::string("Array<(string | null)>"));
             requireEqual(ts(R"({"type":["string","null"]})"), std::string("(string | null)"));
-            requireEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"},{"type":"number"}]})"), std::string("[string, number]"));
+            requireEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"},{"type":"number"}],"minItems":2,"items":false})"), std::string("[string, number]"));
         });
         then("an enumeration and a constant are literals", [] {
             requireEqual(ts(R"({"enum":["a","b",3,null]})"), std::string(R"(("a" | "b" | 3 | null))"));
