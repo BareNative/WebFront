@@ -225,7 +225,7 @@ None of the unit tests. Of the files of `test/unit` that include `WebFront.hpp`,
 `VideoEncoderTest`). `BridgeLightPage` already uses `Bridge.hpp`.
 
 In `webtest`, the callbacks that only exchange values (the echoes of lists, containers and bitsets) were moved to a unit of
-their own on `Bridge.hpp`, and not adopted. MSVC 19.5x on an i7-8700, four compiles at a time, one clean build of each: the
+their own on `Bridge.hpp`, and not adopted. MSVC 14.52.37025 on an i7-8700, four compiles at a time, one clean build of each: the
 seven units of `webtest` took 428 s of compiler time before, the eight after took 433 s. The new unit costs 18 s, and every
 unit that keeps `WebFront.hpp` and the application costs 45 s or more whatever it defines: moving callbacks out of such a
 unit saves nothing unless the unit itself disappears.
