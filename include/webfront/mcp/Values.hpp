@@ -106,6 +106,35 @@ concept borrowedText = std::same_as<T, std::string_view> || std::same_as<T, cons
 template <typename T, Direction D, typename... Seen>
 consteval bool admitted();
 
+/// Whether a variant can be reached from T, through optionals, lists, dictionaries and the members of structures. The elements
+/// of a list of the window's bridge must have shapes that agree, and the value of a variant takes the shape of its alternative:
+/// a list of variants would be read by an agent and refused by the window, so it is refused for both.
+template <typename T, typename... Seen>
+consteval bool holdsVariant() {
+    if constexpr (VariantOf<T>::value)
+        return true;
+    else if constexpr (OptionalOf<T>::value)
+        return holdsVariant<typename OptionalOf<T>::Value, Seen...>();
+    else if constexpr (VectorOf<T>::value)
+        return holdsVariant<typename VectorOf<T>::Value, Seen...>();
+    else if constexpr (MapOf<T>::value)
+        return holdsVariant<typename MapOf<T>::Value, Seen...>();
+    else if constexpr (bridge::described<T>) {
+        if constexpr ((std::same_as<T, Seen> || ...))
+            return false;
+        else {
+            bool found = false;
+            bridge::forEachMember<T>([&](const auto& member) {
+                using Field = std::remove_cvref_t<decltype(std::declval<T&>().*(member.pointer))>;
+                if constexpr (holdsVariant<Field, T, Seen...>())
+                    found = true;
+            });
+            return found;
+        }
+    } else
+        return false;
+}
+
 template <typename T, Direction D, typename... Seen>
 consteval bool admittedMembers() {
     bool                          all = true;
@@ -148,14 +177,15 @@ consteval bool admitted() {
             return false;
         else
             return admitted<V, D, Seen...>();
-    } else if constexpr (VectorOf<T>::value)
-        return admitted<typename VectorOf<T>::Value, D, Seen...>();
-    else if constexpr (MapOf<T>::value) {
+    } else if constexpr (VectorOf<T>::value) {
+        using V = typename VectorOf<T>::Value;
+        return admitted<V, D, Seen...>() && !holdsVariant<V, Seen...>();
+    } else if constexpr (MapOf<T>::value) {
         using V = typename MapOf<T>::Value;
         if constexpr (OptionalOf<V>::value)  // a member that is null and a member that is absent would be one
             return false;
         else
-            return admitted<V, D, Seen...>();
+            return admitted<V, D, Seen...>() && !holdsVariant<V, Seen...>();
     } else if constexpr (VariantOf<T>::value) {
         return []<typename... Ts>(std::type_identity<std::variant<Ts...>>) consteval {
             // At least two alternatives, none twice (the index tells which), none without a value of its own, and the first

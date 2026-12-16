@@ -52,7 +52,7 @@ struct Bag {
     std::map<std::string, int>              counts;
     std::unordered_map<std::string, Range>  ranges;
     std::variant<int, std::string, Range>   choice;
-    std::vector<std::variant<bool, double>> many;
+    std::vector<std::string> many;
 };
 struct Impossible {
     float ratio{};
@@ -398,8 +398,11 @@ const Scenario mcpValueDictionariesAndVariants{
         using namespace mcpvaluestests;
         static_assert(values::Input<Bag> && values::Output<Bag> && values::Output<std::map<std::string, int>>);
         static_assert(!values::Output<std::map<int, int>> && !values::Output<std::variant<int>> && !values::Output<std::variant<int, int>>);
+        // The elements of a list have shapes that agree in the window's bridge, and a variant takes the shape of its alternative.
+        static_assert(!values::Output<std::vector<std::variant<int, std::string>>> && !values::Input<std::map<std::string, std::variant<int, std::string>>>);
+        static_assert(values::Output<std::variant<int, std::vector<int>>>);
         constexpr std::string_view valid =
-            R"({"counts":{"a":1,"b":2},"ranges":{"r":{"low":0,"high":1}},"choice":{"index":2,"value":{"low":1,"high":2}},"many":[{"index":0,"value":true},{"index":1,"value":2.5}]})";
+            R"({"counts":{"a":1,"b":2},"ranges":{"r":{"low":0,"high":1}},"choice":{"index":2,"value":{"low":1,"high":2}},"many":["x","y"]})";
         const auto refusal = [](std::string_view text) {
             try {
                 static_cast<void>(values::decode<Bag>(text));
@@ -421,7 +424,7 @@ const Scenario mcpValueDictionariesAndVariants{
             requireEqual(bag.choice.index(), std::size_t{2});
             check(std::get<Range>(bag.choice).low == 1);
             requireEqual(bag.many.size(), std::size_t{2});
-            check(std::get<bool>(bag.many[0]) && std::get<double>(bag.many[1]) == 2.5);
+            check(bag.many[0] == "x" && bag.many[1] == "y");
         });
         then("each break is refused with its place", [&] {
             const auto with = [&](std::string_view from, std::string_view to) {
@@ -436,7 +439,7 @@ const Scenario mcpValueDictionariesAndVariants{
             checkEqual(with(R"("index":2)", R"("index":"2")"), "choice.index: expected an integer from 0 to 2");
             checkEqual(with(R"("index":2,"value":{"low":1,"high":2})", R"("index":2)"), "choice: expected an index and a value");
             checkEqual(with(R"("index":2)", R"("index":2,"also":1)"), "choice.also: unknown property");
-            checkEqual(with(R"("index":0,"value":true)", R"("index":0,"value":1)"), "many[0].value: expected true or false");
+            checkEqual(with(R"(["x","y"])", R"(["x",1])"), "many[1]: expected a string");
             checkEqual(with(R"("choice":{"index":2,"value":{"low":1,"high":2}})", R"("choice":[2,1])"), "choice: expected an object with an index and a value");
         });
         then("results write them in a stable order, and keep the index", [] {
@@ -445,11 +448,11 @@ const Scenario mcpValueDictionariesAndVariants{
             bag.counts["a"]   = 1;
             bag.ranges["z"]   = Range{.low = 0, .high = 1};
             bag.choice        = std::string("é");
-            bag.many          = {true, 2.5};
+            bag.many          = {"x", "y"};
             const auto result = values::encode<Bag>(bag);
             checkEqual(
                 result.structured,
-                R"({"counts":{"a":1,"b":2},"ranges":{"z":{"low":0,"high":1}},"choice":{"index":1,"value":"é"},"many":[{"index":0,"value":true},{"index":1,"value":2.5}]})");
+                R"({"counts":{"a":1,"b":2},"ranges":{"z":{"low":0,"high":1}},"choice":{"index":1,"value":"é"},"many":["x","y"]})");
             const auto bare = values::encode<std::map<std::string, int>>({
                 {"k", 1}
             });

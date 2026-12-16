@@ -185,7 +185,7 @@ seraient confondus. `std::variant<A, B, ...>` (au moins deux types distincts, ni
 la table de formes gagne `{"m":V}` (liste de couples `[clé, valeur]`, que la vue accepte aussi d'une `Map`) et
 `{"v":[...]}` ; les deux pages observent les mêmes valeurs (`mcp-view-specs.mjs`). Les bornes sont celles de tout le
 contrat (32 niveaux, 60 000 octets en entrée, 1 MiB en sortie) ; une clé qui n'est pas du texte, une variante d'un seul
-type ou répétant un type ne compile pas.
+type ou répétant un type ne compile pas, pas plus qu'une liste ou un dictionnaire dont les éléments contiennent une variante : les éléments d'une liste du pont de la fenêtre ont des formes qui s'accordent, et la valeur d'une variante prend la forme de son alternative, si bien qu'un agent aurait lu ce que la fenêtre refuse.
 
 **Schémas fournis par l'application (version 1.5).** Un outil du seul catalogue MCP peut donner son `inputSchema` et son
 `outputSchema`, recevoir ses arguments en texte JSON et rendre un objet JSON et un texte, pour les valeurs que ce contrat

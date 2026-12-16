@@ -43,6 +43,12 @@ struct Inner {
     std::variant<int> values;
 #elif defined(REJECT_VARIANT_OF_INT64)
     std::variant<int, std::int64_t> values;
+#elif defined(REJECT_LIST_OF_VARIANTS)
+    std::vector<std::variant<int, std::string>> values;
+#elif defined(REJECT_MAP_OF_VARIANTS)
+    std::map<std::string, std::variant<int, std::string>> values;
+#elif defined(REJECT_LIST_OF_OPTIONAL_VARIANTS)
+    std::vector<std::optional<std::variant<int, std::string>>> values;
 #elif defined(REJECT_UNBUILDABLE_ELEMENT)
     struct Element {
         Element(int number) : value(number) { }
