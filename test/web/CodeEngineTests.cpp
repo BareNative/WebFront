@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-16
+//
+// WebFront — tests/web
+// Role: code_engine_tests: one program for the cases that run agent scripts in a real view, one command per CTest case (#976).
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: compiled as one unit with the case files, which instantiate the same application (CMakeLists.txt); keep one process per case
+
+#include <webfront/WebFront.hpp>
+
+#include <iostream>
+#include <string_view>
+
+int runCodeSandbox();     // CodeSandboxTest.cpp
+int runCodeModeReplay();  // CodeModeReplay.cpp
+
+int main(int argc, char** argv) {
+#ifdef WEBFRONT_EMBED_CEF
+    // CEF starts this program again for its subprocesses, with its own arguments: they leave here.
+    webfront::detail::ensureFrontendInitialized<WEBFRONT_TEST_FRONTEND>();
+#endif
+    const std::string_view command = argc > 1 ? argv[1] : "";
+    if (command == "sandbox")
+        return runCodeSandbox();
+    if (command == "replay")
+        return runCodeModeReplay();
+    std::cerr << "usage: code_engine_tests sandbox|replay\n";
+    return 2;
+}

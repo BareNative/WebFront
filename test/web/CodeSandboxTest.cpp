@@ -231,7 +231,8 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
         // The getter on the prototype of the global object is gone as well: nothing is left to take and call on `self`.
         const auto chain = suite.run(
             "const found = [];\nfor (let p = self; p; p = Object.getPrototypeOf(p))\n  for (const name of ['caches', 'indexedDB', 'fetch', 'WebSocket']) {\n"
-            "    const d = Object.getOwnPropertyDescriptor(p, name);\n    if (d && (d.get || typeof d.value === 'function')) found.push(name);\n  }\nreturn found;");
+            "    const d = Object.getOwnPropertyDescriptor(p, name);\n    if (d && (d.get || typeof d.value === 'function')) found.push(name);\n  }\nreturn "
+            "found;");
         suite.expect(chain.succeeded && chain.value == "[]", "no capability is left on the prototype chain: " + valueOf(chain));
         const auto after = suite.run("return typeof caches;");
         suite.expect(after.succeeded && after.value == "\"undefined\"", "caches are still removed after it: " + valueOf(after));
@@ -302,16 +303,24 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
     }
     // The runner keeps the clock: a script that never ends is stopped at the duration of its limits, with nobody to expire it.
     {
-        auto ended = std::make_shared<std::promise<code::Outcome>>();
-        auto wait  = ended->get_future();
+        auto         ended = std::make_shared<std::promise<code::Outcome>>();
+        auto         wait  = ended->get_future();
         code::Limits quick;
         quick.duration = 400ms;
-        suite.runner.run({.script = "while (true) { }", .reach = code::Reach::run, .limits = quick,
-                          .context = mcp::Call{.tool = "code_run", .session = 1, .client = "test", .visibility = {}}},
-                         [ended](code::Outcome outcome) { ended->set_value(std::move(outcome)); });
-        const bool ready = wait.wait_for(10s) == std::future_status::ready;
+        suite.runner.run(
+            {
+                .script  = "while (true) { }",
+                .reach   = code::Reach::run,
+                .limits  = quick,
+                .context = mcp::Call{.tool = "code_run", .session = 1, .client = "test", .visibility = {}}
+        },
+            [ended](code::Outcome outcome) {
+                ended->set_value(std::move(outcome));
+            });
+        const bool ready   = wait.wait_for(10s) == std::future_status::ready;
         const auto outcome = ready ? wait.get() : code::Outcome{};
-        suite.expect(ready && !outcome.succeeded && outcome.code == webfront::bridge_code::timeout, "the runner stops a script at its duration: " + valueOf(outcome));
+        suite.expect(ready && !outcome.succeeded && outcome.code == webfront::bridge_code::timeout,
+                     "the runner stops a script at its duration: " + valueOf(outcome));
         suite.expect(suite.frames() == 0, "and its frame goes");
         const auto next = suite.run("return 4;");
         suite.expect(next.succeeded && next.value == "4", "the next script runs: " + valueOf(next));
@@ -373,7 +382,7 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
 
 }  // namespace
 
-int main() {
+int runCodeSandbox() {
     try {
         std::atomic<int> failed{0};
         Witness          witness;
@@ -397,7 +406,7 @@ int main() {
                     throw webfront::BridgeError("bench:overheated", "The probe overheated");
                 },
                 mcp::expose{.model = true, .readOnly = true, .description = "Fails with a code of its own"});
-            app.mcpTool("panel", [](const Probe&) {}, mcp::expose{.app = true, .description = "Only a view calls it"});
+            app.mcpTool("panel", [](const Probe&) { }, mcp::expose{.app = true, .description = "Only a view calls it"});
             auto tools   = code::CodeTools<App>::enable(app);
             auto service = mcp::serve(app, {.name = "sandbox", .offerTool = tools->offer()});
             tools->attach(*service);

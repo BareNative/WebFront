@@ -57,7 +57,7 @@ struct Client {
                                                          + ",\"method\":\"tools/call\",\"params\":{\"name\":\"" + name + "\",\"arguments\":" + arguments + "}}",
                                                      session))
                               .body;
-        bytes += body.size();
+        bytes          += body.size();
         return body;
     }
 };
@@ -126,7 +126,7 @@ std::optional<Page> page(const std::string& body) {
 
 }  // namespace
 
-int main() {
+int runCodeModeReplay() {
     try {
         std::vector<Row> rows;
         std::atomic<int> failed{0};
@@ -142,7 +142,7 @@ int main() {
                                                                [&nested](const mcp::CallReport& report) {
                                                      if (report.nested)
                                                          ++nested;
-                                                 },
+                                                               },
                                                            .offerTool = tools->offer()});
             tools->attach(*service);
             std::jthread      worker;
@@ -166,7 +166,7 @@ int main() {
                             }
                             return last;
                         };
-                        auto       record   = [&](std::string task, std::string mode, const Client& client, std::size_t calls, bool correct) {
+                        auto record = [&](std::string task, std::string mode, const Client& client, std::size_t calls, bool correct) {
                             if (!correct)
                                 std::cerr << "INCORRECT: " << task << " (" << mode << ")\n";
                             rows.push_back({std::move(task), std::move(mode), client.requests, calls, client.bytes, client.sent, correct});
@@ -186,8 +186,8 @@ int main() {
                             std::string bestPin;
                             bool        read = list.has_value();
                             if (list) {
-                                const auto             names = webfront::mcp::transport::Object{*list, bodyLimit}.raw("pins");  // the reader borrows it
-                                webfront::json::Reader reader{names};
+                                const auto               names = webfront::mcp::transport::Object{*list, bodyLimit}.raw("pins");  // the reader borrows it
+                                webfront::json::Reader   reader{names};
                                 std::vector<std::string> pins;
                                 reader.array([&] {
                                     pins.push_back(reader.string());
@@ -226,17 +226,23 @@ int main() {
                                 R"({"script":"const pins = (await tools.list_pins()).pins.filter((p) => p.startsWith('P1'));\nconst all = [];\nfor (let i = 0; i < pins.length; i += 8) all.push(...await Promise.all(pins.slice(i, i + 8).map((pin) => tools.measure({pin}))));\nall.sort((a, b) => b.volts - a.volts);\nreturn {pin: all[0].pin, volts: all[0].volts, count: all.length};"})");
                             // The answer is read, not searched: the pin, the voltage and the count must all be what the fixture defines.
                             bool ok = false;
-                            std::cerr << "measures answer: " << answer.substr(0, 400) << " | expected " << truthPin << " " << truth << " " << truthCount << "\n";
+                            std::cerr << "measures answer: " << answer.substr(0, 400) << " | expected " << truthPin << " " << truth << " " << truthCount
+                                      << "\n";
                             if (const auto content = structured(answer)) {
-                                const webfront::mcp::transport::Object value{webfront::mcp::transport::Object{*content, bodyLimit}.raw("value"), bodyLimit};
-                                ok = value.string("pin") == truthPin && std::abs(std::stod(value.raw("volts")) - truth) < 1e-9 && value.raw("count") == std::to_string(truthCount);
+                                const webfront::mcp::transport::Object value{
+                                    webfront::mcp::transport::Object{*content, bodyLimit}
+                                    .raw("value"),
+                                    bodyLimit
+                                };
+                                ok = value.string("pin") == truthPin && std::abs(std::stod(value.raw("volts")) - truth) < 1e-9
+                                     && value.raw("count") == std::to_string(truthCount);
                             }
                             record("measures", "webfront-code", script, settled() - before, ok);
                         }
                         // The search in a large result.
                         {
-                            Client direct{*service};
-                            std::optional<int>      foundAt;
+                            Client                   direct{*service};
+                            std::optional<int>       foundAt;
                             std::vector<std::string> context;
                             for (int offset = 0; offset < mcp_code::logLines && !foundAt; offset += 500) {
                                 const auto lines = page(direct.call("read_log", "{\"offset\":" + std::to_string(offset) + ",\"limit\":500}"));
@@ -260,7 +266,11 @@ int main() {
                             const auto answer = script.call(
                                 "code_read",
                                 R"({"script":"let offset = 0;\nwhile (offset !== null) {\n  const page = await tools.read_log({offset, limit: 500});\n  const at = page.lines.findIndex((l) => l.includes('OVERCURRENT'));\n  if (at >= 0) return {line: offset + at, before: page.lines.slice(Math.max(0, at - 3), at)};\n  offset = page.next;\n}\nreturn null;"})");
-                            record("log search", "webfront-code", script, settled() - before, has(answer, "\"line\":14227") && has(answer, "line 14224") && has(answer, "line 14225") && has(answer, "line 14226"));
+                            record("log search",
+                                   "webfront-code",
+                                   script,
+                                   settled() - before,
+                                   has(answer, "\"line\":14227") && has(answer, "line 14224") && has(answer, "line 14225") && has(answer, "line 14226"));
                         }
                         // The sequential build.
                         {
@@ -280,10 +290,10 @@ int main() {
                             digests                 += "]";
                             const auto        before = nested.load();
                             Client            script{*service};
-                            const std::string text = "const expected = " + digests
-                                                     + ";\nfor (let stage = 1; stage <= 8; ++stage) {\n  await tools.set_stage({stage});\n  if ((await "
-                                                       "tools.build_state()).digest !== expected[stage - 1]) return {stage};\n}\nreturn {stage: null};";
-                            const auto answer = script.call("code_run", "{\"script\":" + webfront::json::quote(text) + "}");
+                            const std::string text   = "const expected = " + digests
+                                                       + ";\nfor (let stage = 1; stage <= 8; ++stage) {\n  await tools.set_stage({stage});\n  if ((await "
+                                                         "tools.build_state()).digest !== expected[stage - 1]) return {stage};\n}\nreturn {stage: null};";
+                            const auto        answer = script.call("code_run", "{\"script\":" + webfront::json::quote(text) + "}");
                             record("sequential build", "webfront-code", script, settled() - before, has(answer, "\"stage\":6"));
                         }
                         // The short variant: where code costs more.
@@ -303,10 +313,10 @@ int main() {
                             Client     script{*service};
                             const auto answer = script.call("code_read",
                                                             R"({"script":"return [await tools.measure({pin: 'P1'}), await tools.build_state()];"})");
-                            bool both = false;
+                            bool       both   = false;
                             if (const auto content = structured(answer)) {
-                                const auto             value = webfront::mcp::transport::Object{*content, bodyLimit}.raw("value");
-                                webfront::json::Reader reader{value};
+                                const auto               value = webfront::mcp::transport::Object{*content, bodyLimit}.raw("value");
+                                webfront::json::Reader   reader{value};
                                 std::vector<std::string> elements;
                                 reader.array([&] {
                                     elements.emplace_back(reader.rawValue());

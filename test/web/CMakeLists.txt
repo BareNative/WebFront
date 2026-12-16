@@ -251,22 +251,18 @@ endif()
 
 # The scripts of an agent in the Worker of a sandboxed frame of a real view (ADR-032, #948): what they reach through the page
 # and the bridge-free relay, what the policy of the document refuses with its witnesses, an endless loop and the next script.
+# Then the tasks of docs/CODE_MODE_BASELINE.md, replayed with the executor and with direct calls on the example's fixture
+# (#952). The two cases instantiate the same application: one program compiled as one unit, one process per case (#976).
 if(_browser_tests_available)
-    webfront_add_test_program(code_sandbox CodeSandboxTest.cpp WITH_WEBTEST)
-    webfront_optional_window_test_runner(_code_sandbox_runner _code_sandbox_windows)
-    if(_code_sandbox_windows)
-        add_test(NAME CodeSandbox COMMAND ${_code_sandbox_runner} $<TARGET_FILE:code_sandbox>)
+    webfront_add_test_program(code_engine_tests CodeEngineTests.cpp WITH_WEBTEST)
+    target_sources(code_engine_tests PRIVATE CodeSandboxTest.cpp CodeModeReplay.cpp)
+    set_target_properties(code_engine_tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 0)
+    webfront_optional_window_test_runner(_code_engine_runner _code_engine_windows)
+    if(_code_engine_windows)
+        add_test(NAME CodeSandbox COMMAND ${_code_engine_runner} $<TARGET_FILE:code_engine_tests> sandbox)
         webfront_set_browser_test_properties(CodeSandbox "${CMAKE_CURRENT_SOURCE_DIR}" 120)
         webfront_use_own_profile(CodeSandbox code-sandbox)
-    endif()
-endif()
-
-# The tasks of docs/CODE_MODE_BASELINE.md, replayed with the executor and with direct calls on the example's fixture (#952).
-if(_browser_tests_available)
-    webfront_add_test_program(code_mode_replay CodeModeReplay.cpp WITH_WEBTEST)
-    webfront_optional_window_test_runner(_code_replay_runner _code_replay_windows)
-    if(_code_replay_windows)
-        add_test(NAME CodeModeReplay COMMAND ${_code_replay_runner} $<TARGET_FILE:code_mode_replay>)
+        add_test(NAME CodeModeReplay COMMAND ${_code_engine_runner} $<TARGET_FILE:code_engine_tests> replay)
         webfront_set_browser_test_properties(CodeModeReplay "${CMAKE_CURRENT_SOURCE_DIR}" 120)
         webfront_use_own_profile(CodeModeReplay code-mode-replay)
     endif()
