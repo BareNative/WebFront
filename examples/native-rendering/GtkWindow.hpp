@@ -52,6 +52,8 @@ struct Options {
     /// A display that cannot draw the page over the scene gets the panel instead of ending the run. Only on request.
     bool        panelFallback{false};
     std::string probePage{};  ///< Replaces the page of the overlay's proof: for a test of its refusal.
+    /// Told why when the proof refused the overlay: a run that ends with 77 for another reason never calls it.
+    std::function<void(const std::string&)> refused{};
     /// Prints the cadence of the engine and, where the compositor reports it, of the window.
     bool report{false};
     /// Empty, or a directory where the measures of `report` are written as JSON and CSV (docs/PRESENTATION_MEASURE.md).
@@ -276,6 +278,8 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
     if (run.mode != Mode::panel) {
         if (const auto proof = window->qualifyOverlay(run.probePage); !proof) {
             std::cout << "the page cannot be drawn over the scene here: " << proof.error() << '\n';
+            if (run.refused)
+                run.refused(proof.error());
             if (!run.panelFallback)
                 return 77;
             std::cout << "Falling back to the panel beside the scene, as asked (--panel-fallback).\n";

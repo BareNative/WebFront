@@ -606,8 +606,12 @@ int overlayRefused(bool fallback) {
     options.mode          = nativerender::Mode::staticHud;
     options.panelFallback = fallback;
     options.probePage     = "<!doctype html><html style='background:#000'><body style='background:#000'></body></html>";
-    bool       drove      = false;
-    const auto code       = nativerender::runGtkWindow(options, [&](Stage& stage) -> std::string {
+    bool refused          = false;
+    options.refused       = [&](const std::string&) {
+        refused = true;
+    };
+    bool       drove = false;
+    const auto code  = nativerender::runGtkWindow(options, [&](Stage& stage) -> std::string {
         drove = true;
         if (stage.session.selection().configuration.composition != gfx::Composition::adjacentViewport)
             return "the fallback is not the panel";
@@ -617,8 +621,10 @@ int overlayRefused(bool fallback) {
             return "no frame was presented beside the panel";
         return {};
     });
+    if (code == 77 && !refused)
+        return 77;  // the stage never reached the proof: no Vulkan device or no display
     if (fallback)
-        return code == 0 && drove ? 0 : (code == 77 ? 77 : 1);
+        return code == 0 && drove && refused ? 0 : (code == 77 ? 77 : 1);
     if (code != 77 || drove) {
         std::cerr << "an opaque page was accepted over the scene, or the refusal was not strict: " << code << '\n';
         return 1;

@@ -174,6 +174,7 @@ int main(int argc, char** argv) {
                              .mode          = options->modes.front(),
                              .panelFallback = options->panelFallback,
                              .probePage     = {},
+                             .refused       = {},
                              .report        = options->report,
                              .output        = options->output});
 #elif defined(__APPLE__) && defined(WEBFRONT_EMBED_WKWEBVIEW)
