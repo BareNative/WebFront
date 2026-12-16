@@ -367,10 +367,10 @@ const Scenario mcpCodeLimits{
         };
 
         then("a script that is empty, too large or not UTF-8 never starts", [&] {
-            code::Limits small;
-            small.scriptBytes = 8;
+            code::Limits tiny;
+            tiny.scriptBytes = 8;
             static_cast<void>(code::Execution::start(running.host(), engine, running.request("", code::Reach::run), std::ref(told)));
-            static_cast<void>(code::Execution::start(running.host(), engine, running.request("return 123456789", code::Reach::run, small), std::ref(told)));
+            static_cast<void>(code::Execution::start(running.host(), engine, running.request("return 123456789", code::Reach::run, tiny), std::ref(told)));
             static_cast<void>(code::Execution::start(running.host(), engine, running.request("return '\xff'"), std::ref(told)));
             require(ended(3));
             requireEqual(told.outcomes[0].code, std::string(code::codes::script));
