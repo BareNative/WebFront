@@ -76,8 +76,16 @@ if(WEBFRONT_ENABLE_NATIVE_RENDERING)
     add_executable(WebFrontNativeRendering native-rendering/NativeRendering.cpp)
     target_link_libraries(WebFrontNativeRendering PRIVATE WebFront WebFront_warnings WebFront_options)
     webfront_link_graphics(WebFrontNativeRendering)
+    # The bench of docs/PRESENTATION_MEASURE.md: a measurement tool, built on request and never run as a measure by CTest.
+    add_executable(WebFrontNativeBench native-rendering/PresentationBench.cpp)
+    target_link_libraries(WebFrontNativeBench PRIVATE WebFront WebFront_warnings WebFront_options)
+    webfront_link_graphics(WebFrontNativeBench)
     if(WEBFRONT_ENABLE_TESTING)
         add_test(NAME NativeRenderingExample COMMAND WebFrontNativeRendering --mode all --seconds 0.2)
         set_tests_properties(NativeRenderingExample PROPERTIES TIMEOUT 60 LABELS fast)
+        # One short campaign proves the command and its result files; it measures nothing.
+        add_test(NAME NativeBenchCommand COMMAND ${CMAKE_COMMAND} -DBENCH=$<TARGET_FILE:WebFrontNativeBench> -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/native-bench
+            -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckNativeBench.cmake)
+        set_tests_properties(NativeBenchCommand PROPERTIES TIMEOUT 120 LABELS fast)
     endif()
 endif()
