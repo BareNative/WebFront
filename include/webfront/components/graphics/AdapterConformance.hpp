@@ -65,6 +65,13 @@ public:
     AdapterDriver& operator=(AdapterDriver&&)      = delete;
     virtual ~AdapterDriver()                       = default;
 
+    /// What the fixture asks of the adapter: the configuration its window offers (a native target by default).
+    [[nodiscard]] virtual Request request() const {
+        return {
+            .preferred = {Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit},
+            .fallbacks = {}
+        };
+    }
     /// The window's container, the one `attachDesktop()` is given.
     [[nodiscard]] virtual std::shared_ptr<SurfaceContainer> container() = 0;
     /// The interface loop the window runs in.
@@ -118,18 +125,13 @@ inline bool pumpUntil(AdapterDriver& driver, const std::function<bool()>& done, 
     return done();
 }
 
-inline AttachOptions conformanceOptions() {
-    return {
-        .capabilities = {.preferred = {Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit}, .fallbacks = {}},
-        .url          = "http://127.0.0.1:9002/",
-        .proofs       = {},
-        .listener     = {}
-    };
+inline AttachOptions conformanceOptions(const AdapterDriver& driver) {
+    return {.capabilities = driver.request(), .url = "http://127.0.0.1:9002/", .proofs = {}, .listener = {}};
 }
 
 /// Attaches as an application would, from the interface thread, and checks that nothing waited for the loop.
 inline std::optional<Session> attachAndCheck(AdapterDriver& driver, Findings& findings, bool expectSuccess = true, std::string* refusal = nullptr) {
-    auto       future = attachDesktop(driver.loop(), driver.container(), conformanceOptions());
+    auto       future = attachDesktop(driver.loop(), driver.container(), conformanceOptions(driver));
     const bool ready  = future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     findings.expect(!ready, "attachDesktop() returned a result before the loop turned: it must not run the attachment itself");
     if (!pumpUntil(driver, [&] {

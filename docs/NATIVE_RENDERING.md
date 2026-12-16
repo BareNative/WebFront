@@ -223,7 +223,8 @@ assert(container->resources().views == 0);
 | Proof of a hosted view through WebFront.js, reconnection included | real engine: the `hosted-view` lifecycle case of the embedded frontends |
 | Use from another CMake project, with its own host | `GraphicsConsumer` |
 | The desktop path (`Desktop.hpp`) and its conformance fixture, on the test host | unit tests, and out of the tree by `GraphicsConsumer` |
-| A native surface on a real toolkit, a GPU, or any display rate | **not verified**: no adapter exists yet |
+| GTK 4 and WebKitGTK 6 window: conformance fixture, pixel copy, DMA-BUF import with a GPU buffer ([Linux guide](NATIVE_RENDERING_LINUX.md)) | real window on Wayland and under Xvfb; **no engine renders into it yet** |
+| A displayed rate, or a Windows, macOS, Android or iOS surface | **not verified** |
 
 ## Public surface
 
@@ -234,6 +235,7 @@ assert(container->resources().views == 0);
 | `Geometry.hpp` | `LogicalRect`, `PixelRect`, `Insets`, `Rotation`, `Geometry` |
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
 | `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
+| `ImageSink.hpp` | `ImageSink`, `DmabufFormat`, `DmabufImage`, `DmabufPlane`, `CpuImage`, `fourccArgb8888`, `fourccXrgb8888` (the surface of kind `imageSink`) |
 | `AdapterConformance.hpp` | `AdapterKind`, `AdapterResources`, `AdapterDriver`, `AdapterFactory`, `adapterConformance` |
 | `Measure.hpp` | `measure::Stage`, `Source`, `DisplayKind`, `FrameRecord`, `Trace`, `Summary`, `summarize`, `toJson`, `samplesCsv`, `frameBudgetMs` ([PRESENTATION_MEASURE](PRESENTATION_MEASURE.md)) |
 | `Session.hpp` | `AttachError`, `ViewAccessError`, `AttachFailure`, `AttachOptions`, `Session` |

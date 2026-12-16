@@ -48,6 +48,7 @@ enum class SurfaceKind : std::uint8_t {
     gtkWidget,            ///< `GtkWidget*`.
     androidNativeWindow,  ///< `ANativeWindow*`.
     uiKitLayer,           ///< `CAMetalLayer*` of a UIKit view.
+    imageSink,            ///< `ImageSink*` (ImageSink.hpp): the host shows the images the engine gives it, imported or copied.
 };
 
 /// @brief A surface the host announces. The host holds its own native reference on `handle` until `release` runs.

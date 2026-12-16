@@ -33,10 +33,12 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
 - **Images from the host.** [The image stream example](IMAGE_STREAMS.md) sends JPEG frames (libjpeg, searched on Linux by
   default) or typed-array pixels over the bridge; it is checked in the browser tests' engine. On the Jetson Orin Nano
   runner neither portable track holds 30 images a second at 960 x 720; its figures are in that guide.
-- **Native rendering surfaces (contract only).** The optional `components/graphics/` component fixes how a host lends a
+- **Native rendering surfaces.** The optional `components/graphics/` component fixes how a host lends a
   surface to an application's engine and how a hosted view proves itself ([guide](NATIVE_RENDERING.md), ADR-031). It is
-  verified on a test host that simulates a window, an Android Activity and UIKit scenes. No frontend offers a surface
-  yet, no mobile port exists and no display rate has been measured.
+  verified on a test host that simulates a window, an Android Activity and UIKit scenes. Linux has a GTK 4 and
+  WebKitGTK 6 window ([guide](NATIVE_RENDERING_LINUX.md)) that lends an image sink: `cpuImageCopy`, and `imageImport` only
+  once a GPU DMA-BUF was imported and read back on that display (validated on Wayland and Xvfb, GL and Vulkan renderers); no
+  Vulkan engine renders into it yet, no mobile port exists and no display rate has been measured.
 - **Application spaces.** One process serves several independent users, each under `prefix/<segment>/` with its own
   functions, page handlers, broadcasts and routes (`app.spaces()`, `WebFront::Space`, #671); the application owns the
   spaces and ends them. A space isolates dispatch, not users of one process from each other. See [spaces](SPACES.md).

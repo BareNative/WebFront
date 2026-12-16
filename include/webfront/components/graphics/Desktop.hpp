@@ -66,6 +66,8 @@ class DesktopContainer : public SurfaceContainer {
     /// What a subscription ends: shared, so that it stays destructible once the container is gone.
     struct Link {
         std::weak_ptr<ContainerEvents> events;
+        /// Runs when the session lets go of its subscription: the window may then drop what it kept for that session.
+        std::function<void()> ended;
     };
 
     class Watch final : public Subscription {
@@ -79,6 +81,8 @@ class DesktopContainer : public SurfaceContainer {
         Watch& operator=(Watch&&)      = delete;
         ~Watch() override {
             link->events.reset();
+            if (auto call = std::exchange(link->ended, nullptr))
+                call();
         }
     };
 
@@ -117,10 +121,22 @@ class DesktopContainer : public SurfaceContainer {
     }
 
 public:
+    ~DesktopContainer() override {
+        link->ended = nullptr;
+    }
+    /// The session that watches this window let go of its subscription (it detached, or was destroyed): drop what was kept for
+    /// it, such as an image still on screen that an engine waits to see released. On the interface thread, never after the window
+    /// is destroyed. The default does nothing.
+    virtual void watchEnded() { }
+
     /// Keeps the events for the window functions below. A later watch replaces the earlier one.
     [[nodiscard]] std::unique_ptr<Subscription> watch(std::weak_ptr<ContainerEvents> events) override {
+        link->ended  = nullptr;  // an earlier session that lets go later is not the one the window serves now
         link         = std::make_shared<Link>();
         link->events = std::move(events);
+        link->ended  = [this] {
+            watchEnded();
+        };
         issued.reset();
         current  = 0;
         sequence = 0;

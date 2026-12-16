@@ -12,10 +12,14 @@ if(CPM_MODULE)
 endif()
 add_subdirectory("${WEBFRONT_SOURCE_DIR}" webfront)
 
-# The feature stays optional: no header outside the component includes it.
+# The feature stays optional: no header outside the component includes it, but its adapters (frontend/*Surface.hpp).
 file(GLOB_RECURSE headers "${WEBFRONT_SOURCE_DIR}/include/webfront/*.hpp")
 foreach(header IN LISTS headers)
     if(header MATCHES "/components/graphics/")
+        continue()
+    endif()
+    # The one adapter that is the graphics component's own: it joins it to a toolkit, and nothing includes it.
+    if(header MATCHES "/frontend/WebKitGTKSurface\\.hpp$")
         continue()
     endif()
     file(STRINGS "${header}" includes REGEX "#[ \t]*include.*graphics/")
