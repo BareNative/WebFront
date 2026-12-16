@@ -416,10 +416,11 @@ void cases(Suite& suite, Witness& witness, const Counter& counter, const std::st
                       << milliseconds(answered - ended) << " ms\n";
         }
     }
-    // Memory: nothing bounds it. The probe allocates up to a size of its own, then records how far the engine let it go.
+    // Memory: nothing bounds it. The probe allocates up to a size of its own, then records how far the engine let it go. The
+    // default is modest so that an ordinary run does not weigh on the machine; WEBFRONT_CODE_MEMORY_MIB asks for more.
     {
         const char*       asked   = std::getenv("WEBFRONT_CODE_MEMORY_MIB");
-        const std::string size    = asked ? asked : "1024";
+        const std::string size    = asked ? asked : "256";
         const auto        start   = std::chrono::steady_clock::now();
         const auto        outcome = suite.run(
             "const keep = [];\ntry { while (keep.length * 64 < " + size
@@ -573,6 +574,14 @@ int main(int argc, char** argv) {
     if (hiddenWindow) {
         std::cerr << "This frontend has no hidden window\n";
         return 2;
+    }
+#elif defined(__APPLE__)
+    if (hiddenWindow) {
+        // A hidden WKWebView needs macOS 14 (docs/WKWEBVIEW.md): 77 is the skip code of the case.
+        if (!__builtin_available(macOS 14.0, *)) {
+            std::cout << "A hidden WKWebView needs macOS 14 or later: skipped\n";
+            return 77;
+        }
     }
 #endif
     try {
