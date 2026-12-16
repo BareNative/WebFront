@@ -8,6 +8,7 @@
 // LLM: example entry point; this build runs on the test host with the engine that draws nothing; real hosts come with their adapters
 
 #include "Engine.hpp"
+#include "GtkWindow.hpp"
 #include "MacWindow.hpp"
 #include "Presenter.hpp"
 #include "SceneControls.hpp"
@@ -31,11 +32,13 @@
 // owns the engine and its thread; the host owns the window and its loop; WebFront only carries the commands of the web
 // interface and the telemetry of the engine. No pixel crosses the bridge.
 //
-//   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz] [--window]
+//   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz] [--window] [--cpu-copy]
+//   [--panel-fallback] [--report] [--output dir] [--size WxH]
 //
 // `--window` (macOS built with WEBFRONT_EMBED_WKWEBVIEW, or Windows with WEBFRONT_EMBED_WEBVIEW2 and the Vulkan headers): the real stage, an AppKit window with
 // the scene drawn by Metal into the CAMetalLayer it lends and the page of the commands beside it (docs/NATIVE_RENDERING_MACOS.md); it runs for --seconds, or
-// until closed when --seconds is 0.
+// until closed when --seconds is 0. On Linux (WEBFRONT_EMBED_WEBKITGTK and the Vulkan headers) it is a GTK 4 window whose engine renders with a
+// compute shader and hands the window DMA-BUF images, or pixels with --cpu-copy (docs/NATIVE_RENDERING_LINUX.md).
 //
 // This executable runs without any graphics SDK on the host of the test component and the engine of `SimulatedEngine`: it
 // exercises the attachment, the surface lifecycle and the pacing, and prints what each mode submitted. A host with a real
@@ -51,6 +54,12 @@ struct Options {
     double                          seconds{1.0};
     double                          rate{60.0};
     bool                            window{false};
+    bool                            cpuCopy{false};
+    bool                            panelFallback{false};
+    bool                            report{false};
+    std::string                     output{};
+    int                             sceneWidth{0};  ///< 0: the window's default size.
+    int                             sceneHeight{0};
 };
 
 std::optional<Options> parse(int argc, char** argv) {
@@ -99,6 +108,31 @@ std::optional<Options> parse(int argc, char** argv) {
                 options.seconds = *seconds;
             } else if (argument == "--window") {
                 options.window = true;
+            } else if (argument == "--cpu-copy") {
+                options.cpuCopy = true;
+            } else if (argument == "--panel-fallback") {
+                options.panelFallback = true;
+            } else if (argument == "--report") {
+                options.report = true;
+            } else if (argument == "--size") {
+                const auto text = value();
+                if (!text)
+                    return std::nullopt;
+                const auto x      = text->find('x');
+                const auto width  = x == std::string_view::npos ? std::nullopt : nativerender::parseFinite(text->substr(0, x));
+                const auto height = x == std::string_view::npos ? std::nullopt : nativerender::parseFinite(text->substr(x + 1));
+                if (!width || !height || *width < 128 || *height < 128 || *width > 16384 || *height > 16384) {
+                    std::cerr << "--size takes WIDTHxHEIGHT, from 128 to 16384\n";
+                    return std::nullopt;
+                }
+                options.sceneWidth  = static_cast<int>(*width);
+                options.sceneHeight = static_cast<int>(*height);
+            } else if (argument == "--output") {
+                const auto text = value();
+                if (!text)
+                    return std::nullopt;
+                options.output = std::string(*text);
+                options.report = true;
             } else if (argument == "--rate") {
                 const auto text = value();
                 if (!text)
@@ -132,8 +166,35 @@ int main(int argc, char** argv) {
     const auto options = parse(argc, argv);
     if (!options)
         return 2;
+    if ((options->cpuCopy || options->panelFallback || options->report || options->sceneWidth > 0) && !options->window) {
+        std::cerr << "--cpu-copy, --panel-fallback, --report, --output and --size need --window\n";
+        return 2;
+    }
+#if !defined(__linux__)
+    if (options->cpuCopy || options->panelFallback || options->report || options->sceneWidth > 0) {
+        std::cerr << "--cpu-copy, --panel-fallback, --report, --output and --size are of the Linux window only\n";
+        return 2;
+    }
+#endif
     if (options->window) {
-#if defined(__APPLE__) && defined(WEBFRONT_EMBED_WKWEBVIEW)
+#if defined(__linux__) && defined(WEBFRONT_EMBED_WEBKITGTK) && defined(WEBFRONT_VULKAN_ENGINE)
+        if (options->modes.size() != 1 || options->modes.front() == nativerender::Mode::engineOnly) {
+            std::cerr << "--window takes one layout: --mode panel (the default), static-hud or animated-hud\n";
+            return 2;
+        }
+        return runGtkWindow({.seconds       = options->seconds,
+                             .load          = options->load,
+                             .rate          = options->rate,
+                             .cpuCopy       = options->cpuCopy,
+                             .mode          = options->modes.front(),
+                             .panelFallback = options->panelFallback,
+                             .probePage     = {},
+                             .refused       = {},
+                             .report        = options->report,
+                             .sceneWidth    = options->sceneWidth,
+                             .sceneHeight   = options->sceneHeight,
+                             .output        = options->output});
+#elif defined(__APPLE__) && defined(WEBFRONT_EMBED_WKWEBVIEW)
         if (options->modes != std::vector<nativerender::Mode>{nativerender::Mode::panel}) {
             std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
             return 2;
@@ -146,8 +207,9 @@ int main(int argc, char** argv) {
         }
         return runWinWindow(options->seconds, options->load, options->rate);
 #else
-        std::cerr << "--window needs macOS and -DWEBFRONT_EMBED_WKWEBVIEW=ON, or Windows and -DWEBFRONT_EMBED_WEBVIEW2=ON with the Vulkan headers "
-                     "(docs/NATIVE_RENDERING_MACOS.md, docs/NATIVE_RENDERING_WINDOWS.md)\n";
+        std::cerr << "--window needs Linux and -DWEBFRONT_EMBED_WEBKITGTK=ON with the Vulkan headers, macOS and -DWEBFRONT_EMBED_WKWEBVIEW=ON, or "
+                     "Windows and -DWEBFRONT_EMBED_WEBVIEW2=ON with the Vulkan headers (docs/NATIVE_RENDERING_LINUX.md, docs/NATIVE_RENDERING_MACOS.md, "
+                     "docs/NATIVE_RENDERING_WINDOWS.md)\n";
         return 2;
 #endif
     }

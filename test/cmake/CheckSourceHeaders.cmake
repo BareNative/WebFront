@@ -24,6 +24,7 @@ set(exempt
     include/webfront/system/FallbackModuleData.hpp
     include/webfront/system/FaviconData.hpp
     include/webfront/system/WebFrontJsData.hpp
+    examples/native-rendering/BoingShaderSpirv.hpp
     test/unit/GzipFixtures.hpp)
 
 set(sources "")

@@ -37,8 +37,12 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   surface to an application's engine and how a hosted view proves itself ([guide](NATIVE_RENDERING.md), ADR-031). It is
   verified on a test host that simulates a window, an Android Activity and UIKit scenes. Linux has a GTK 4 and
   WebKitGTK 6 window ([guide](NATIVE_RENDERING_LINUX.md)) that lends an image sink: `cpuImageCopy`, and `imageImport` only
-  once a GPU DMA-BUF was imported and read back on that display (validated on Wayland and Xvfb, GL and Vulkan renderers); no
-  Vulkan engine renders into it yet, no mobile port exists and no display rate has been measured. macOS has an AppKit
+  once a GPU DMA-BUF was imported and read back on that display (validated on Wayland and Xvfb, GL and Vulkan renderers). The
+  example's Vulkan engine ray traces the scene on the GPU and hands it DMA-BUF images beside the page (one AMD GPU and
+  lavapipe; no NVIDIA or Intel driver, no real X11 session). The page is drawn over that scene where the window proves it can:
+  real click, key, wheel and focus events tested under Xvfb only. On one 60 Hz screen under GNOME, the panel and both HUDs
+  held 60 Hz at p95 both as Wayland clients and as X11 clients through Xwayland. No mobile port exists; no input latency has
+  been measured. macOS has an AppKit
   window with a `CAMetalLayer` beside a WKWebView ([guide](NATIVE_RENDERING_MACOS.md)) that lends the layer as a `cocoaLayer`
   surface to the example's Metal engine (the scene is ray traced on the CPU, Metal presents); verified on an Apple M2 with one
   screen, the presentation measure not yet run on it; the page cannot be drawn over that scene with public API (the web

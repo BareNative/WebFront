@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// The Boing Ball of examples/host-loop/BoingScene.hpp as a compute shader, one ray per pixel. The C++ file is the reference:
+// change them together, then regenerate BoingShaderSpirv.hpp (the command is at the top of that file). The test
+// `WebKitGTKNativeRendering-frame` compares what this shader draws with what boing::pixel() computes.
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, set = 0, binding = 0) writeonly buffer Pixels {
+    uint pixels[];  // B, G, R, A in memory order, rows of `width` pixels
+};
+
+layout(push_constant) uniform Scene {
+    vec4  ball;   // xyz: centre, w: cosine of the spin
+    vec4  light;  // xyz: position, w: sine of the spin
+    uvec4 size;   // x: width, y: height, z: 1 for the glass ball
+} scene;
+
+const float pi = 3.14159265;
+
+float daylight() {
+    return scene.size.z != 0u ? 0.4 : 1.0;
+}
+
+float hitBall(vec3 origin, vec3 direction) {
+    vec3  toOrigin     = origin - scene.ball.xyz;
+    float halfB        = dot(toOrigin, direction);
+    float discriminant = halfB * halfB - (dot(toOrigin, toOrigin) - 1.0);
+    if (discriminant < 0.0)
+        return 0.0;
+    float distance_ = -halfB - sqrt(discriminant);
+    return distance_ > 1e-3 ? distance_ : 0.0;
+}
+
+float hitFloor(vec3 origin, vec3 direction) {
+    return direction.y < -1e-4 ? -origin.y / direction.y : 0.0;
+}
+
+vec3 sky(vec3 direction) {
+    float up = direction.y < 0.0 ? 0.0 : (direction.y > 0.6 ? 1.0 : direction.y / 0.6);
+    return mix(vec3(0.72, 0.74, 0.78), vec3(0.30, 0.38, 0.55), up) * daylight();
+}
+
+int squareAt(vec3 normal) {
+    const float tiltCos = 0.9394, tiltSin = 0.3429;  // 0.35 rad
+    float spinCos = scene.ball.w, spinSin = scene.light.w;
+    vec3  tilted  = vec3(normal.x * tiltCos + normal.y * tiltSin, normal.y * tiltCos - normal.x * tiltSin, normal.z);
+    vec3  local_  = vec3(tilted.x * spinCos + tilted.z * spinSin, tilted.y, tilted.z * spinCos - tilted.x * spinSin);
+    float bands   = 8.0 / pi;
+    int   latitude  = int(acos(clamp(local_.y, -1.0, 1.0)) * bands);
+    int   longitude = int((atan(local_.z, local_.x) + pi) * bands);
+    return latitude * 16 + (longitude & 15);
+}
+
+bool redSquare(vec3 normal) {
+    int square = squareAt(normal);
+    return (((square >> 4) + square) & 1) != 0;
+}
+
+vec3 beam(vec3 fromBall) {
+    int square = squareAt(fromBall);
+    if ((((square >> 4) + square) & 1) == 0)
+        return vec3(0.0);
+    const vec3 colours[6] = vec3[6](vec3(1.0, 0.15, 0.15), vec3(1.0, 0.7, 0.1), vec3(0.2, 1.0, 0.25),
+                                    vec3(0.1, 0.9, 1.0), vec3(0.25, 0.35, 1.0), vec3(1.0, 0.2, 0.9));
+    return colours[(square * 7) % 6];
+}
+
+vec3 beamsAlong(vec3 origin, vec3 direction, float length_, float shift) {
+    const int samples = 32;
+    float     step_   = (length_ > 0.0 && length_ < 24.0 ? length_ : 24.0) / float(samples);
+    vec3      sum     = vec3(0.0);
+    for (int i = 0; i < samples; ++i) {
+        vec3  fromBall = origin + direction * ((float(i) + shift) * step_) - scene.ball.xyz;
+        float square   = dot(fromBall, fromBall);
+        if (square > 1.0)
+            sum += beam(fromBall * (1.0 / sqrt(square))) * (step_ * 0.6 / (1.0 + square));
+    }
+    return sum;
+}
+
+vec3 floorColor(vec3 point, float distance_) {
+    float lineWidth = 0.025 + 0.0015 * distance_;
+    bool  onLine    = abs(point.x - floor(point.x + 0.5)) < lineWidth || abs(point.z - floor(point.z + 0.5)) < lineWidth;
+    vec3  toLight   = normalize(scene.light.xyz - point);
+    float shadow    = hitBall(point, toLight) > 0.0 ? (scene.size.z != 0u ? 0.7 : 0.25) : 1.0;
+    vec3  base      = onLine ? vec3(0.55, 0.10, 0.60) : vec3(0.66);
+    vec3  lit       = base * ((0.3 + 0.7 * toLight.y * shadow) * daylight());
+    if (scene.size.z != 0u) {
+        vec3  fromBall = point - scene.ball.xyz;
+        float square   = dot(fromBall, fromBall);
+        vec3  down     = fromBall * (1.0 / sqrt(square));
+        lit += base * beam(down) * (-down.y * 4.0 / square);
+    }
+    return mix(vec3(0.72, 0.74, 0.78) * daylight(), lit, exp(-0.022 * distance_));
+}
+
+vec3 surroundings(vec3 origin, vec3 direction) {
+    float distance_ = hitFloor(origin, direction);
+    return distance_ > 0.0 ? floorColor(origin + direction * distance_, distance_) : sky(direction);
+}
+
+vec3 ballColor(vec3 point, vec3 direction) {
+    vec3  normal   = point - scene.ball.xyz;
+    vec3  toLight  = normalize(scene.light.xyz - point);
+    float diffuse  = max(dot(normal, toLight), 0.0);
+    float specular = max(dot(normal, normalize(toLight - direction)), 0.0);
+    for (int i = 0; i < 5; ++i)
+        specular *= specular;  // exponent 32
+    vec3 highlight = vec3(specular);
+    bool red       = redSquare(normal);
+    if (scene.size.z == 0u)
+        return (red ? vec3(0.90, 0.07, 0.05) : vec3(0.95)) * (0.25 + 0.75 * diffuse) + highlight * 0.6;
+
+    const float index     = 1.5;
+    float       cosIn     = -dot(direction, normal);
+    float       graze     = 1.0 - cosIn;
+    float       fresnel   = 0.04 + 0.96 * graze * graze * graze * graze * graze;
+    vec3        reflected = surroundings(point, direction + normal * (2.0 * cosIn));
+    vec3        inside    = direction * (1.0 / index) + normal * (cosIn / index - sqrt(1.0 - (1.0 - cosIn * cosIn) / (index * index)));
+    vec3        leave     = point + inside * (-2.0 * dot(inside, normal));
+    vec3        outNormal = leave - scene.ball.xyz;
+    float       cosOut    = dot(inside, outNormal);
+    float       leaving   = 1.0 - index * index * (1.0 - cosOut * cosOut);
+    vec3        outside   = inside * index - outNormal * (index * cosOut - sqrt(max(leaving, 0.0)));
+    vec3        redTint   = vec3(1.0, 0.28, 0.22), clearTint = vec3(0.93, 0.97, 1.0);
+    vec3        tint      = (red ? redTint : clearTint) * (redSquare(outNormal) ? redTint : clearTint);
+    return reflected * fresnel + surroundings(leave, outside) * tint * (1.0 - fresnel) + highlight;
+}
+
+vec3 trace(vec3 origin, vec3 direction) {
+    float toBall  = hitBall(origin, direction);
+    float toFloor = hitFloor(origin, direction);
+    if (toBall > 0.0 && (toFloor <= 0.0 || toBall < toFloor))
+        return ballColor(origin + direction * toBall, direction);
+    if (toFloor <= 0.0)
+        return sky(direction);
+    vec3  point         = origin + direction * toFloor;
+    vec3  mirrored      = vec3(direction.x, -direction.y, direction.z);
+    float reflectedBall = hitBall(point, mirrored);
+    vec3  reflection    = reflectedBall > 0.0 ? ballColor(point + mirrored * reflectedBall, mirrored) : sky(mirrored);
+    float fade          = 0.22 * exp(-0.022 * toFloor);
+    return floorColor(point, toFloor) * (1.0 - fade) + reflection * fade;
+}
+
+void main() {
+    uvec2 at = gl_GlobalInvocationID.xy;
+    if (at.x >= scene.size.x || at.y >= scene.size.y)
+        return;
+    const vec3  camera   = vec3(0.0, 2.3, 8.5);
+    const float halfView = 0.42;
+    float       aspect   = float(scene.size.x) / float(scene.size.y);
+    float       u        = (float(at.x) + 0.5) / float(scene.size.x);
+    float       v        = (float(at.y) + 0.5) / float(scene.size.y);
+    vec3        direction = normalize(vec3((2.0 * u - 1.0) * aspect * halfView, (1.0 - 2.0 * v) * halfView - 0.12, -1.0));
+    vec3        sum       = trace(camera, direction);
+    if (scene.size.z != 0u) {
+        float toBall = hitBall(camera, direction), toFloor = hitFloor(camera, direction);
+        uint  ray    = at.x * 1973u + at.y * 9277u;
+        sum += beamsAlong(camera, direction, toBall > 0.0 && (toFloor <= 0.0 || toBall < toFloor) ? toBall : toFloor, float(ray & 255u) / 256.0);
+    }
+    vec3 shown = min(sqrt(sum), vec3(1.0));  // gamma 2
+    pixels[at.y * scene.size.x + at.x] = packUnorm4x8(vec4(shown.bgr, 1.0));
+}
