@@ -31,9 +31,11 @@ The server exposes five tools. Each returns a structured value and a compact JSO
 | `set_stage` | `{ "stage": integer }` | `{ "stage": integer, "ok": boolean }` | no |
 | `build_state` | none | `{ "stage": integer, "digest": string }`, the digest of every stage applied so far | yes |
 
-The data is a function of a fixed seed (`seed = 942`), so every run sees the same values. The fixture belongs next to the
-executor tests (`test/unit/`) and the measure example; until then, any server that honours this table can run the protocol,
-and the record must name it.
+The data is a function of a fixed seed (`seed = 942`) **and of the generation rules of one implementation**: a seed alone
+does not say how a voltage, a log line or a digest is made from it. The reference implementation is delivered by the last
+story of the epic (`examples/mcp-code/Fixture.hpp`, #952); the runs of this protocol use it. A server that only honours this
+table gives other values, other sizes and other expected answers: its runs are not comparable with these, and the record
+says so.
 
 ## The three tasks
 
@@ -56,8 +58,8 @@ the break-even point: Anthropic reports a cost increase on such tasks.
 
 ## What to record
 
-One JSON record per run, in `docs/code-mode/runs/<date>-<client>-<mode>.json` (the directory is created by the first
-published run). A run that did not complete is a record, not a missing file.
+One JSON record per run, in `docs/code-mode/runs/<date>-<client>-<mode>-<task>-<repetition>.json` (the directory is created by
+the first published run; the repetition is its number, from 1). A run that did not complete is a record, not a missing file.
 
 ```json
 {
