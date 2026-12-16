@@ -175,7 +175,7 @@ The `WebKitGTKNativeRendering` tests run the Vulkan engine under the page:
   load, typed text arrives in a field, the wheel scrolls a list, a click on a transparent area reaches the page and not the
   scene. When another X window takes the focus the page gets `blur` and no key; when it gives it back the page gets `focus` and
   the same field gets the keys again.
-- **A HUD that does not move and one that does**, and **a page script blocked for 1.5 s**: meanwhile the engine presents and GTK
+- **A HUD that does not move and one that does**, and **a blocked page script**: meanwhile the engine presents and GTK
   shows new images.
 - **Refusal** (`overlay-refused`, `overlay-fallback`): an opaque probe page stands for a display that cannot do it; the stage
   refuses with its reason, and lays the page beside the scene only when `--panel-fallback` asked for it.
