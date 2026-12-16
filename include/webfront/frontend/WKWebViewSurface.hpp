@@ -37,6 +37,7 @@
 #include "WKWebViewWindow.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -52,6 +53,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #if defined(WEBFRONT_EMBED_WKWEBVIEW) && defined(__APPLE__)
 
@@ -85,7 +87,8 @@ struct Environment {
 
 /// @brief How the web view sits with the scene.
 enum class Layout : std::uint8_t {
-    panel,  ///< The web view is a column beside the scene (adjacent viewport).
+    panel,    ///< The web view is a column beside the scene (adjacent viewport).
+    overlay,  ///< The web view covers the scene, with a transparent page (offered only once `qualifyOverlay()` proved it).
 };
 
 /// @brief What the window keeps for a test to see that nothing is left behind.
@@ -113,6 +116,11 @@ struct Options {
     bool ignoreOcclusion{false};
     /// The rules every navigation of the view obeys; the application's own origin is the one of the view's URL.
     ContentPolicy contentPolicy{};
+    /// Runs on each web view the window makes, before it loads anything, with the `WKWebView`. WebFront itself uses public API only,
+    /// and with them a WKWebView stays opaque on the systems measured (docs/NATIVE_RENDERING_MACOS_OVERLAY.md): an embedder that
+    /// accepts a non-public setting, or a test that needs a transparent view as a positive control, applies it here. The overlay
+    /// is offered only if `qualifyOverlay()` then measures it.
+    std::function<void(void* webView)> configureView{};
 };
 
 namespace detail {
@@ -132,6 +140,27 @@ inline bool metalAvailable() {
     if (device)
         msg<void>(device, "release");
     return device != nullptr;
+}
+
+/// The window's content as composited by AppKit, in pixels: rows from the top, four bytes each in the order of the representation.
+struct Composite {
+    std::vector<std::uint8_t> bytes;
+    int                       width{0}, height{0}, stride{0}, samples{0};
+    double                    scale{1};
+    /// The colour at a point in points of the content view (from its top left), as 0xRRGGBB.
+    [[nodiscard]] std::uint32_t at(double x, double y) const {
+        const int   px = std::clamp(static_cast<int>(x * scale), 0, width - 1), py = std::clamp(static_cast<int>(y * scale), 0, height - 1);
+        const auto* p = bytes.data() + static_cast<std::size_t>(py) * static_cast<std::size_t>(stride)
+                        + static_cast<std::size_t>(px) * static_cast<std::size_t>(samples);
+        return (static_cast<std::uint32_t>(p[0]) << 16) | (static_cast<std::uint32_t>(p[1]) << 8) | p[2];
+    }
+};
+
+[[nodiscard]] inline bool sameColour(std::uint32_t a, std::uint32_t b, int tolerance = 14) {
+    for (const int shift : {16, 8, 0})
+        if (std::abs(static_cast<int>((a >> shift) & 0xFFU) - static_cast<int>((b >> shift) & 0xFFU)) > tolerance)
+            return false;
+    return true;
 }
 
 /// Makes the classes of QuartzCore known to the runtime: AppKit loads it, but this does not depend on that.
@@ -222,7 +251,16 @@ public:
             return graphics::Offer::none("the window is closed");
         if (!device)
             return graphics::Offer::none(metalWhy);
+        if (qualifying)
+            return graphics::Offer::none("the overlay is being qualified: attach again when it has finished");
         graphics::Offer result;
+        if (settings.layout == Layout::overlay) {
+            if (!overlayProven)
+                return graphics::Offer::none(overlayWhy);
+            // The page covers the scene, so it receives the inputs and relays the scene's actions.
+            result.configurations.push_back({graphics::Composition::overlay, graphics::Presentation::nativeTarget, graphics::InputRouting::page});
+            return result;
+        }
         result.configurations.push_back({graphics::Composition::adjacentViewport, graphics::Presentation::nativeTarget, graphics::InputRouting::toolkit});
         return result;
     }
@@ -354,7 +392,7 @@ public:
     }
     /// Gives the scene this size, in points, and the window the room for it beside the panel.
     void resize(int width, int height) {
-        const CGSize wanted{static_cast<CGFloat>(width + settings.panelWidth), static_cast<CGFloat>(height)};
+        const CGSize wanted{static_cast<CGFloat>(settings.layout == Layout::overlay ? width : width + settings.panelWidth), static_cast<CGFloat>(height)};
         msg<void, CGSize>(window, "setContentSize:", wanted);
         layoutPanes();
         tickOnce();
@@ -364,6 +402,33 @@ public:
         const auto bounds = detail::boundsOf(sceneView);
         return {static_cast<int>(bounds.size.width), static_cast<int>(bounds.size.height)};
     }
+    /// What a measured overlay showed: the pixels of the window as AppKit composited it, with the web view hidden and shown.
+    struct OverlayProof {
+        std::uint32_t sceneAlone{0};         ///< Where the page is transparent, the web view hidden: the scene.
+        std::uint32_t sceneThrough{0};       ///< The same place with the web view shown: the scene again, if the page is transparent.
+        std::uint32_t controlAlone{0};       ///< Under the control of the page, the web view hidden.
+        std::uint32_t controlOver{0};        ///< The same place with the web view shown: the control.
+        bool          transparent{false};    ///< The scene shows through the page, and follows when it changes.
+        bool          controlDrawn{false};   ///< The control is drawn over the scene, in a colour that does not change with it.
+        bool          pageOwnsInput{false};  ///< The window gives the page, not the scene, a point over a transparent area and one over the control.
+        std::string   diagnostic{};
+    };
+    /// Qualifies the overlay layout on this machine, with public API only: shows a scene of a known colour, loads a page with a
+    /// transparent background and one opaque control over it, composites the window (`cacheDisplayInRect:`, in this process, with no
+    /// permission) with the web view hidden and shown, then again after the scene changed colour. `overlay` is offered only if the
+    /// scene shows through and follows, the control stays what it was over it, and the page receives the inputs. On the main thread,
+    /// with the window shown and no session attached. The outcome stays in `overlayProof()`; a refusal has its reason there and in
+    /// `offer()`. `probePage` replaces the page of the proof (a test that must see a page which hides the scene refused): its control
+    /// is the one at (10, 10) in points.
+    std::expected<OverlayProof, std::string>         qualifyOverlay(std::string probePage = {});
+    [[nodiscard]] const std::optional<OverlayProof>& overlayProof() const noexcept {
+        return overlayResult;
+    }
+
+    /// The colour (0xRRGGBB) the window shows at a point of its content, in points from the top left, as AppKit composites it in this
+    /// process (no screen capture, no permission), with the web view shown or hidden. What a CAMetalLayer shows is part of it only if
+    /// AppKit can composite that layer: the answer is then what the scene reads, and a test that finds the scene blank says so.
+    [[nodiscard]] std::optional<std::uint32_t> colourAt(double x, double y, bool withWebView);
     /// The frames of the two views in the content view: the scene, then the web view (empty before one is mounted).
     [[nodiscard]] std::pair<CGRect, CGRect> paneFrames();
     [[nodiscard]] bool                      closed() const noexcept {
@@ -522,7 +587,28 @@ private:
     }
 
     /// Places the two panes in the content view and makes the layer follow the scene view.
-    void layoutPanes();
+    void                                           layoutPanes();
+    [[nodiscard]] std::optional<detail::Composite> compositeContent() {
+        // The bitmap is autoreleased and large: a loop that is not AppKit's must not keep every one of them.
+        cocoa::Owned pool(msg(classNamed("NSAutoreleasePool"), "new"));
+        const auto   bounds = detail::boundsOf(content);
+        const auto   rep    = msg(content, "bitmapImageRepForCachingDisplayInRect:", bounds);
+        if (!rep)
+            return std::nullopt;
+        msg<void>(content, "cacheDisplayInRect:toBitmapImageRep:", bounds, rep);
+        detail::Composite out;
+        out.width        = static_cast<int>(msg<long>(rep, "pixelsWide"));
+        out.height       = static_cast<int>(msg<long>(rep, "pixelsHigh"));
+        out.stride       = static_cast<int>(msg<long>(rep, "bytesPerRow"));
+        out.samples      = static_cast<int>(msg<long>(rep, "samplesPerPixel"));
+        const auto* data = msg<const std::uint8_t*>(rep, "bitmapData");
+        if (!data || out.width < 1 || out.height < 1 || out.samples < 3 || msg<long>(rep, "bitsPerSample") != 8)
+            return std::nullopt;
+        out.scale = static_cast<double>(out.width) / bounds.size.width;
+        out.bytes.assign(data, data + static_cast<std::size_t>(out.stride) * static_cast<std::size_t>(out.height));
+        return out;
+    }
+
 
     /// Tells the layer the pixels it covers; a size of zero is left as it was (Metal refuses to give a drawable for it).
     void sizeLayer(const graphics::Geometry& where) {
@@ -678,11 +764,17 @@ private:
     id                                        delegate{nullptr};
     id                                        layer{nullptr};    ///< The CAMetalLayer of the current surface, owned by the scene view.
     id                                        device{nullptr};   ///< The MTLDevice of the layers; null when there is none (and `metalWhy` says why).
-    id                                        webView{nullptr};  ///< The web view mounted, null before one is.
+    id                                        webView{nullptr};  ///< The web view on top, null before one is mounted.
+    std::vector<id>                           views;             ///< The web views mounted, the one on top last.
     std::string                               metalWhy;
     bool                                      closedFlag{false};
     bool                                      holding{false};
     bool                                      announced{false};
+    bool                                      qualifying{false};
+    bool                                      overlayProven{false};
+    id                                        probeLayer{nullptr};
+    std::optional<OverlayProof>               overlayResult;
+    std::string                               overlayWhy{"the overlay layout is not qualified on this machine: call qualifyOverlay()"};
     std::optional<graphics::CreationTicket>   pendingTicket;
     std::optional<graphics::Geometry>         published;
 };
@@ -736,11 +828,25 @@ public:
         view = msg(msg(classNamed("WKWebView"), "alloc"), "initWithFrame:configuration:", detail::boundsOf(owner.content), configuration.value);
         if (!view)
             throw std::runtime_error("WKWebViewSurface: cannot create the web view");
+        if (owner.settings.configureView) {
+            try {
+                owner.settings.configureView(view);
+            } catch (...) {
+                msg<void>(view, "release");  // nothing else is made yet: the failed view leaves nothing behind
+                view = nullptr;
+                throw;
+            }
+        }
         navigation = msg(msg(reinterpret_cast<id>(delegateClass()), "alloc"), "init");
         detail::setOwner(navigation, this);
         msg<void>(view, "setNavigationDelegate:", navigation);
         counters = owner.held;
         ++counters->views;
+        // A view mounted over another (a test's page over the session's) hides the one below without taking it from its owner: the
+        // session's view keeps its proof, and shows again when the one above goes.
+        if (owner.webView)
+            msg<void, BOOL>(owner.webView, "setHidden:", true);
+        owner.views.push_back(view);
         msg<void>(owner.content, "addSubview:", view);
         owner.webView = view;
         owner.layoutPanes();
@@ -758,8 +864,14 @@ public:
         msg<void>(view, "setNavigationDelegate:", static_cast<id>(nullptr));
         msg<void>(view, "stopLoading");
         msg<void>(view, "removeFromSuperview");
-        if (*alive && window->webView == view)
-            window->webView = nullptr;
+        if (*alive) {
+            std::erase(window->views, view);
+            window->webView = window->views.empty() ? nullptr : window->views.back();
+            if (window->webView) {
+                msg<void, BOOL>(window->webView, "setHidden:", false);
+                window->layoutPanes();  // the window may have been resized while the one above covered it
+            }
+        }
         msg<void>(navigation, "release");
         msg<void>(view, "release");
         --counters->views;
@@ -862,8 +974,9 @@ inline void Window::layoutPanes() {
         return;
     const auto   area  = detail::boundsOf(content);
     const double width = area.size.width, height = area.size.height;
-    const double panel = std::min<double>(settings.panelWidth, width);
-    const double scene = std::max(0.0, width - panel);
+    const bool   over  = settings.layout == Layout::overlay;
+    const double panel = over ? width : std::min<double>(settings.panelWidth, width);
+    const double scene = over ? width : std::max(0.0, width - panel);
     msg<void, CGRect>(sceneView,
                       "setFrame:",
                       CGRect{
@@ -874,11 +987,186 @@ inline void Window::layoutPanes() {
         msg<void, CGRect>(webView,
                           "setFrame:",
                           CGRect{
-                              {scene,      0},
-                              {panel, height}
+                              {over ? 0 : scene,      0},
+                              {           panel, height}
         });
     if (layer)
         sizeLayer(geometry());
+}
+
+
+inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(std::string probePage) {
+    const auto refused = [&](std::string reason) -> std::expected<OverlayProof, std::string> {
+        overlayProven = false;
+        overlayWhy    = reason;
+        return std::unexpected(std::move(reason));
+    };
+    // A probe that does not run says nothing about the machine: what was measured before stays.
+    const auto declined = [](std::string reason) -> std::expected<OverlayProof, std::string> {
+        return std::unexpected(std::move(reason));
+    };
+    if (settings.layout != Layout::overlay)
+        return declined("this window uses the panel layout; create it with Layout::overlay");
+    if (qualifying)
+        return declined("the overlay is already being qualified");
+    if (closedFlag)
+        return declined("the window is closed");
+    if (watched() || announced || pendingTicket)
+        return declined("a session is attached to this window: qualify the overlay before attaching it");
+    if (webView)
+        return declined("a view is mounted on this window: qualify the overlay before mounting it");
+    const auto keepAlive = shared_from_this();
+    const auto area      = detail::boundsOf(content);
+    if (area.size.width < 128 || area.size.height < 128)
+        return declined("the window is too small (under 128 points) to qualify the overlay");
+    struct Qualifying {
+        bool& flag;
+        explicit Qualifying(bool& value) : flag(value) {
+            flag = true;
+        }
+        ~Qualifying() {
+            flag = false;
+        }
+    } qualifyingNow{qualifying};
+
+    struct ProbeScene {
+        Window& owner;
+        ~ProbeScene() {
+            if (owner.probeLayer) {
+                msg<void>(owner.sceneView, "setLayer:", static_cast<id>(nullptr));  // the probe's scene goes: the engine's own layer comes later
+                msg<void>(owner.probeLayer, "release");
+                owner.probeLayer = nullptr;
+            }
+        }
+    } probeScene{*this};
+    // The scene: a plain layer of a known colour in the scene view, which no engine uses while the probe runs.
+    const auto setScene = [&](double red, double green, double blue) {
+        if (!probeLayer) {
+            probeLayer = msg(msg(classNamed("CALayer"), "alloc"), "init");
+            msg<void>(sceneView, "setLayer:", probeLayer);
+            msg<void, BOOL>(sceneView, "setWantsLayer:", true);
+        }
+        const auto colour = msg(classNamed("NSColor"), "colorWithSRGBRed:green:blue:alpha:", red, green, blue, 1.0);
+        msg<void>(probeLayer, "setBackgroundColor:", msg(colour, "CGColor"));
+    };
+    const auto composite = [&] {
+        return compositeContent();
+    };
+    const auto wait = [&](std::chrono::milliseconds duration) {
+        for (const auto until = std::chrono::steady_clock::now() + duration; std::chrono::steady_clock::now() < until;)
+            this->pumpFor(std::chrono::milliseconds(20));
+    };
+
+    const std::string html = !probePage.empty() ? std::move(probePage)
+                                                : "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
+                                                  "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;"
+                                                  "background:#e01010'></button></body></html>";
+    OverlayProof      proof;
+    std::string       why;
+    bool              probeReplaced = false;
+    {
+        setScene(0.125, 0.25, 0.75);
+        webfront::detail::BoundContentPolicy rules{"http://127.0.0.1:9002/", settings.contentPolicy};
+        View                                 probe{
+            *this,
+            graphics::ViewLoad{.url = "about:blank", .startScript = {}},
+            std::move(rules),
+            html
+        };
+        // A point on neither the control nor its margin: the scene shows there, at every accepted size.
+        const double sceneX = area.size.width - 20.0, sceneY = area.size.height - 20.0, controlX = 30.0, controlY = 30.0;
+        const auto   limit = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+        while (probe.loading() && std::chrono::steady_clock::now() < limit)
+            wait(std::chrono::milliseconds(50));
+        const auto measure = [&](double red, double green, double blue) -> std::optional<std::array<std::uint32_t, 5>> {
+            setScene(red, green, blue);
+            wait(std::chrono::milliseconds(300));
+            msg<void, BOOL>(webView, "setHidden:", true);
+            const auto alone = composite();
+            msg<void, BOOL>(webView, "setHidden:", false);
+            wait(std::chrono::milliseconds(300));
+            const auto shown = composite();
+            if (!alone || !shown)
+                return std::nullopt;
+            // The fifth value is the page beside the control: a control is drawn only if it differs from the page around it.
+            return std::array<std::uint32_t, 5>{alone->at(sceneX, sceneY),
+                                                shown->at(sceneX, sceneY),
+                                                alone->at(controlX, controlY),
+                                                shown->at(controlX, controlY),
+                                                shown->at(controlX + 40, controlY)};
+        };
+        // WebKit paints a frame or two after the load: measure again until the page has painted, or the time is out.
+        std::optional<std::array<std::uint32_t, 5>> first, second;
+        for (;;) {
+            wait(std::chrono::milliseconds(700));
+            first = measure(0.125, 0.25, 0.75);
+            if (!first) {
+                why = "the window cannot be composited for the proof";
+            } else {
+                why.clear();                                            // an earlier readback that failed does not count once a later one worked
+                if (!detail::sameColour((*first)[3], (*first)[4], 40))  // the control painted: it differs from the page around it
+                    break;
+            }
+            if (std::chrono::steady_clock::now() >= limit)
+                break;
+        }
+        if (first) {
+            proof.sceneAlone   = (*first)[0];
+            proof.sceneThrough = (*first)[1];
+            proof.controlAlone = (*first)[2];
+            proof.controlOver  = (*first)[3];
+            second             = measure(0.75, 0.25, 0.125);  // the scene changes, the page stays
+        }
+        if (first && !second)
+            why = "the window cannot be composited for the proof (the second capture failed)";
+        if (first && second && detail::sameColour((*first)[0], (*second)[0], 40))
+            why = "the proof is inconclusive: the scene did not change between the two captures";
+        if (first && second && why.empty()) {
+            const bool distinct = !detail::sameColour((*first)[0], (*second)[0], 40);
+            proof.transparent   = distinct && detail::sameColour((*first)[1], (*first)[0]) && detail::sameColour((*second)[1], (*second)[0]);
+            proof.controlDrawn  = !detail::sameColour((*first)[3], (*first)[2], 40) && !detail::sameColour((*first)[3], (*first)[4], 40)
+                                  && detail::sameColour((*first)[3], (*second)[3]);
+        }
+        // viewAt() takes the coordinates of AppKit, from the lower left: the probe's are from the top.
+        probeReplaced       = webView != probe.native();
+        proof.pageOwnsInput = viewAt(sceneX, area.size.height - sceneY) == "web" && viewAt(controlX, area.size.height - controlY) == "web";
+    }
+    // The nested event loop may have closed the window, or put another view over the probe: the measures are then not the probe's.
+    if (closedFlag)
+        return declined("the window was closed while the overlay was being qualified");
+    if (probeReplaced)
+        return declined("another view was mounted while the overlay was being qualified: qualify it again");
+    // The coordinates of the samples are those of the size the proof started with: a window resized meanwhile says nothing.
+    {
+        const auto now = detail::boundsOf(content);
+        if (now.size.width != area.size.width || now.size.height != area.size.height)
+            return declined("the window changed size while the overlay was being qualified: qualify it again");
+    }
+    if (why.empty()) {
+        if (!proof.transparent)
+            why += "the scene does not show through the page: with the page shown the window reads " + std::to_string(proof.sceneThrough)
+                   + " where the scene alone reads " + std::to_string(proof.sceneAlone) + " (the web view is opaque with the public API); ";
+        if (!proof.controlDrawn)
+            why += "the control is not drawn over the scene; ";
+        if (!proof.pageOwnsInput)
+            why += "the page does not receive the inputs over it; ";
+    }
+    proof.diagnostic = why;
+    overlayResult    = proof;
+    if (!why.empty())
+        return refused(why);
+    overlayProven = true;
+    overlayWhy.clear();
+    return proof;
+}
+
+inline std::optional<std::uint32_t> Window::colourAt(double x, double y, bool withWebView) {
+    if (!webView)
+        return std::nullopt;
+    msg<void, BOOL>(webView, "setHidden:", !withWebView);
+    const auto drawn = compositeContent();
+    msg<void, BOOL>(webView, "setHidden:", false);
+    return drawn ? std::optional<std::uint32_t>{drawn->at(x, y)} : std::nullopt;
 }
 
 inline std::pair<CGRect, CGRect> Window::paneFrames() {

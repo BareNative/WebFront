@@ -25,6 +25,7 @@ namespace {
 
 namespace gfx   = webfront::graphics;
 namespace cocoa = webfront::frontend::cocoasurface;
+namespace cw    = webfront::frontend::detail::cocoawindow;
 using namespace std::chrono_literals;
 
 struct Skip {
@@ -79,16 +80,57 @@ bool pumpUntil(cocoa::Window& window, Done&& done, std::chrono::milliseconds wit
     return true;
 }
 
+/// The positive control of the overlay: a test applies the non-public setting that makes a WKWebView transparent, so that the proof can
+/// be seen to pass on a view that really is. The product never does this (docs/NATIVE_RENDERING_MACOS_OVERLAY.md).
+void transparentByKvc(void* webView) {
+    // A WebKit that no longer has the key would raise: the control is then absent, and the tests that need it skip.
+    if (!cocoa::msg<BOOL>(static_cast<id>(webView), "respondsToSelector:", sel_registerName("_setDrawsBackground:")))
+        return;
+    const auto no = cocoa::msg(cocoa::classNamed("NSNumber"), "numberWithBool:", static_cast<BOOL>(false));
+    cw::Owned  key(cw::string("drawsBackground"));
+    cocoa::msg<void>(static_cast<id>(webView), "setValue:forKey:", no, key.value);
+}
+
+/// Qualifies the overlay of a window made transparent by the positive control. Only a measured opaque view is a platform limitation (the
+/// control does not work on this system): the test then skips. Any other refusal is a defect of the proof, and fails.
+void qualifyControlOrSkip(cocoa::Window& window) {
+    const auto proof = window.qualifyOverlay();
+    if (proof)
+        return;
+    // A platform limitation is an opacity and nothing else: the control was drawn and the page owns the input.
+    const auto& kept = window.overlayProof();
+    if (kept && kept->controlDrawn && kept->pageOwnsInput && !kept->transparent)
+        throw Skip{"the positive control is not transparent on this machine: " + proof.error()};
+    throw Failure{"the overlay proof failed on the positive control: " + proof.error()};
+}
+
 /// The window of the contract, as the conformance fixture turns it.
 class CocoaDriver final : public gfx::AdapterDriver {
 public:
-    explicit CocoaDriver(gfx::AdapterKind wanted) : kind(wanted) {
+    explicit CocoaDriver(gfx::AdapterKind wanted, bool over = false) : kind(wanted), overlay(over) {
         auto options = testOptions();
+        if (overlay) {
+            options.layout        = cocoa::Layout::overlay;
+            options.configureView = transparentByKvc;
+        }
         if (kind == gfx::AdapterKind::noGraphics)
             options.refuseSurface = "the test asks for a window that cannot present";
         window = cocoa::Window::create(std::move(options));
         window->holdSurface(true);  // the fixture decides when the surface is made
         settle(*window);
+        if (overlay && kind == gfx::AdapterKind::full)
+            qualifyControlOrSkip(*window);
+    }
+    [[nodiscard]] gfx::Request request() const override {
+        if (overlay)
+            return {
+                .preferred = {gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page},
+                .fallbacks = {}
+            };
+        return {
+            .preferred = {gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit},
+            .fallbacks = {}
+        };
     }
     [[nodiscard]] std::shared_ptr<gfx::SurfaceContainer> container() override {
         return window;
@@ -141,6 +183,7 @@ public:
 
 private:
     gfx::AdapterKind               kind;
+    bool                           overlay{false};
     std::shared_ptr<cocoa::Window> window;
 };
 
@@ -194,9 +237,9 @@ void submitLeased(nativerender::MetalEngine& engine, std::shared_ptr<gfx::Lease>
     });
 }
 
-int conformance() {
-    const auto failures = gfx::adapterConformance([](gfx::AdapterKind kind) {
-        return std::make_unique<CocoaDriver>(kind);
+int conformance(bool overlay = false) {
+    const auto failures = gfx::adapterConformance([overlay](gfx::AdapterKind kind) {
+        return std::make_unique<CocoaDriver>(kind, overlay);
     });
     for (const auto& failure : failures)
         std::cerr << failure << '\n';
@@ -506,6 +549,20 @@ int page() {
         },
         5s);
     require(view.refused() > before, "a navigation outside the application's origin was not refused");
+    // A page mounted over the session's view hides it, and the window is resized meanwhile: when the page goes, the view below is
+    // laid out again for the new size.
+    {
+        run.window->resize(900, 560);
+        run.window->pumpFor(300ms);
+        const auto sizedOver = run.window->paneFrames().second;
+        html.reset();
+        run.window->pumpFor(100ms);
+        const auto restored = run.window->paneFrames().second;
+        require(restored.size.width > 0 && restored.size.width == sizedOver.size.width && restored.size.height == sizedOver.size.height,
+                "the view restored below a page was not laid out again for the new size");
+        require(run.window->viewAt(restored.origin.x + 5, 100) == "web", "the restored view of the session is not under the point");
+        run.window->resize(1100, 640);
+    }
     return 0;
 }
 
@@ -606,6 +663,341 @@ int absent() {
     return 0;
 }
 
+
+const std::string probeHtml =
+    "<!doctype html><html style='background:%s'><body style='margin:0;background:%s'>"
+    "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;background:#e01010'></button></body></html>";
+
+std::string probeWith(const std::string& background) {
+    std::string html = probeHtml;
+    for (auto at = html.find("%s"); at != std::string::npos; at = html.find("%s"))
+        html.replace(at, 2, background);
+    return html;
+}
+
+/// With public API only the overlay is refused, with the measure that shows why, and the explicit fallback (the panel) is offered.
+int overlayRefused() {
+    auto options      = testOptions();
+    options.layout    = cocoa::Layout::overlay;
+    auto       window = cocoa::Window::create(options);
+    const auto before = window->offer();
+    require(!before.supportsGraphics() && !before.unavailable.empty(), "the overlay was offered before any proof");
+    settle(*window);
+    const auto proof = window->qualifyOverlay();
+    if (proof) {
+        // A system whose public API makes the view transparent: the whole contract of a qualified overlay then holds.
+        std::cout << "overlay qualified with public API only\n";
+        const auto offer = window->offer();
+        require(offer.provides({gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}), "the qualified overlay is not offered");
+        require(!offer.provides({gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit}),
+                "an overlay window offered the panel");
+        return 0;
+    }
+    std::cout << "overlay refused: " << proof.error() << '\n';
+    require(proof.error().find("does not show through") != std::string::npos || proof.error().find("cannot be composited") != std::string::npos,
+            "refused for another reason than the opacity: " + proof.error());
+    require(!window->offer().supportsGraphics() && window->offer().unavailable == proof.error(), "the offer does not carry the refusal");
+    require(window->overlayProof() && !window->overlayProof()->transparent, "the proof does not say that the page is not transparent");
+    // The strict refusal: negotiating the overlay alone fails with the reason.
+    const auto refusal = gfx::negotiate(window->offer(),
+                                        {
+                                            .preferred = {gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page},
+                                            .fallbacks = {}
+    });
+    require(!refusal.has_value() && refusal.error().message().find(proof.error()) != std::string::npos, "the refusal does not carry the proof");
+    // The explicit fallback is real: with the panel declared as the fallback, the panel window is negotiated.
+    auto       panel  = cocoa::Window::create(testOptions());
+    const auto chosen = gfx::negotiate(panel->offer(),
+                                       {
+                                           .preferred = {gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page},
+                                           .fallbacks = {{gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit}}
+    });
+    require(chosen.has_value(), "the explicit fallback to the panel was not negotiated");
+    // A refused window attaches nothing.
+    auto attached = gfx::attachDesktop(
+        window->interfaceLoop().executor(),
+        window,
+        {
+            .capabilities = {.preferred = {gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}, .fallbacks = {}},
+            .url          = "http://127.0.0.1:9002/",
+            .proofs       = {},
+            .listener     = {}
+    });
+    require(pumpUntil(*window,
+                      [&] {
+                          return attached.wait_for(0s) == std::future_status::ready;
+                      }),
+            "the attachment never answered");
+    require(!attached.get().has_value(), "a refused overlay attached a session");
+    return 0;
+}
+
+/// The positive control: a view made transparent by the non-public setting qualifies, and the proof refuses the pages that would fool a
+/// colour check. Skipped where even that setting does not work.
+int overlayControl() {
+    auto options          = testOptions();
+    options.layout        = cocoa::Layout::overlay;
+    options.configureView = transparentByKvc;
+    auto window           = cocoa::Window::create(options);
+    settle(*window);
+    qualifyControlOrSkip(*window);
+    const auto proof = window->overlayProof();
+    require(proof.has_value(), "no proof was kept");
+    std::cout << "positive control qualified: scene alone " << std::hex << proof->sceneAlone << " through " << proof->sceneThrough << ", control "
+              << proof->controlAlone << " -> " << proof->controlOver << std::dec << '\n';
+    require(proof->transparent && proof->controlDrawn && proof->pageOwnsInput, "an incomplete proof was accepted");
+    const auto offer = window->offer();
+    require(offer.provides({gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}), "the qualified overlay is not offered");
+    require(!offer.provides({gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit}),
+            "an overlay window offered the panel");
+    require(!offer.provides({gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit}),
+            "toolkit input offered over a page that covers the scene");
+    // An opaque page hides the scene: the proof fails on the transparency, not on the control.
+    const auto hidden = window->qualifyOverlay(probeWith("#00ff00"));
+    require(!hidden.has_value() && hidden.error().find("does not show through") != std::string::npos, "an opaque page was qualified as an overlay");
+    require(hidden.error().find("control is not drawn") == std::string::npos, "the control was not rendered by the probe: " + hidden.error());
+    require(!window->offer().supportsGraphics(), "the overlay stayed offered after a failed proof");
+    // An opaque page with no control: nothing proves that the page was drawn, and the control is refused.
+    const auto bare = window->qualifyOverlay("<!doctype html><html style='background:#00ff00'><body style='margin:0;background:#00ff00'></body></html>");
+    require(!bare.has_value(), "an opaque page without a control was qualified as an overlay");
+    require(bare.error().find("control is not drawn") != std::string::npos, "the missing control was not reported: " + bare.error());
+    // An opaque page painted with the colour of the scene matches a colour check: only a scene that changes shows it.
+    const auto camouflaged = window->qualifyOverlay(probeWith("#2040c0"));
+    require(!camouflaged.has_value() && camouflaged.error().find("does not show through") != std::string::npos,
+            "an opaque page of the colour of the scene was qualified as an overlay");
+    require(window->qualifyOverlay().has_value(), "the overlay did not qualify again");
+    return 0;
+}
+
+/// The overlay under a live surface and a session is not measured again, and a qualification under a mounted view is declined.
+int overlayDeclined() {
+    auto options          = testOptions();
+    options.layout        = cocoa::Layout::overlay;
+    options.configureView = transparentByKvc;
+    auto window           = cocoa::Window::create(options);
+    settle(*window);
+    qualifyControlOrSkip(*window);
+    auto attached = gfx::attachDesktop(
+        window->interfaceLoop().executor(),
+        window,
+        {
+            .capabilities = {.preferred = {gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}, .fallbacks = {}},
+            .url          = "http://127.0.0.1:9002/",
+            .proofs       = {},
+            .listener     = {}
+    });
+    require(pumpUntil(*window,
+                      [&] {
+                          return attached.wait_for(0s) == std::future_status::ready;
+                      }),
+            "the attachment never answered");
+    auto session = attached.get();
+    require(session.has_value(), "the qualified overlay did not attach");
+    require(!window->qualifyOverlay().has_value(), "the overlay was qualified under an attached session");
+    require(window->offer().supportsGraphics(), "a declined qualification withdrew the overlay");
+    return 0;
+}
+
+/// A real Metal engine under a transparent HUD page: input reaches the page, frames keep completing while the page's script blocks, and the
+/// scene is shown behind the page. The panel layout of the same machine and the same engine is the reference.
+struct HudRun {
+    std::uint32_t frames{0};
+    std::uint64_t shown{0};
+    std::uint32_t duringBlock{0};
+    std::string   inputs;
+};
+
+HudRun hudRun(bool overlay, bool animated) {
+    auto options   = testOptions();
+    options.layout = overlay ? cocoa::Layout::overlay : cocoa::Layout::panel;
+    if (overlay)
+        options.configureView = transparentByKvc;
+    else
+        options.width += options.panelWidth;  // the same scene size in both layouts: the engine shades the same pixels
+    auto window = cocoa::Window::create(options);
+    settle(*window);
+    if (overlay)
+        qualifyControlOrSkip(*window);
+    auto attached = gfx::attachDesktop(
+        window->interfaceLoop().executor(),
+        window,
+        {
+            .capabilities = {.preferred =
+                                 overlay ? gfx::Configuration{gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}
+                                         : gfx::Configuration{gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit},
+                             .fallbacks = {}},
+            .url          = "http://127.0.0.1:9002/",
+            .proofs       = {},
+            .listener     = {}
+    });
+    require(pumpUntil(*window,
+                      [&] {
+                          return attached.wait_for(0s) == std::future_status::ready;
+                      }),
+            "the attachment never completed");
+    auto outcome = attached.get();
+    require(outcome.has_value(), "the attachment failed: " + (outcome ? std::string{} : outcome.error().message));
+    auto session = std::move(*outcome);
+    require(pumpUntil(*window,
+                      [&] {
+                          return session.surface().snapshot().presentable();
+                      }),
+            "the surface never became presentable");
+    // The HUD: transparent, a control, a field, a scroller, and (animated) a counter that moves every frame of the page.
+    std::string hud =
+        "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
+        "<button id='go' style='position:absolute;left:10px;top:10px;width:80px;height:40px'>go</button>"
+        "<input id='box' style='position:absolute;left:10px;top:70px;width:120px'>"
+        "<div id='tick' style='position:absolute;right:60px;top:10px;color:#fff;font:20px monospace'>0</div>"
+        "<div id='box2' style='position:absolute;left:10px;top:110px;width:120px;height:60px;overflow:auto'><div style='height:600px'>x</div></div>"
+        "<script>window.clicks=0;window.ticks=0;document.getElementById('go').onclick=()=>{window.clicks++};";
+    if (animated)
+        hud += "(function t(){window.ticks++;document.getElementById('tick').textContent=window.ticks;"
+               "document.getElementById('tick').style.transform='translateX('+(window.ticks%50)+'px)';requestAnimationFrame(t)})();";
+    hud       += "</script></body>";
+    auto  html = window->mountHtml(hud);
+    auto& view = static_cast<cocoa::View&>(*html);
+    require(pumpUntil(*window,
+                      [&] {
+                          return !view.loading();
+                      }),
+            "the HUD never loaded");
+    nativerender::MetalEngine        engine;
+    nativerender::Controls           controls{nativerender::Settings{.load = 2}};
+    nativerender::Presenter::Options presenting;
+    presenting.frameInterval = std::chrono::microseconds{16667};
+    nativerender::Presenter presenter{session.surface(), engine, controls, presenting};
+    presenter.start();
+    HudRun result;
+    window->pumpFor(1500ms);
+    if (animated) {
+        // The visible counter of the page moves while the engine presents under it.
+        const auto first = view.evaluate("String(window.ticks)");
+        window->pumpFor(500ms);
+        const auto later    = view.evaluate("String(window.ticks)");
+        const bool advanced = first && later && std::stol(*later) > std::stol(*first);
+        if (!advanced && showsNothing())
+            std::cout << "NOT VERIFIED: WebKit does not run animation frames of a window nobody can see (" << first.value_or("?") << " -> "
+                      << later.value_or("?") << ")\n";
+        else
+            require(advanced, "the animation of the HUD did not advance: " + first.value_or("?") + " -> " + later.value_or("?"));
+    }
+    // Input: a click on the control, typing in the field and a scroll of the scroller, delivered as AppKit does, to the view under the point.
+    auto*      nativeWindow  = window->nativeWindow();
+    const auto windowNumber  = cocoa::msg<long>(nativeWindow, "windowNumber");
+    const auto contentHeight = cocoa::rectOf(cocoa::msg(nativeWindow, "contentView"), "bounds").size.height;
+    const auto point         = [&](double x, double y) {
+        return CGPoint{x, contentHeight - y};
+    };
+    const auto click = [&](CGPoint at) {
+        for (const unsigned long type : {1UL, 2UL}) {
+            const auto event  = cocoa::msg(cocoa::classNamed("NSEvent"),
+                                           "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:",
+                                           type,
+                                           at,
+                                           0UL,
+                                           0.0,
+                                           windowNumber,
+                                           static_cast<id>(nullptr),
+                                           1L,
+                                           1L,
+                                           1.0F);
+            const auto target = cocoa::msg(cocoa::msg(nativeWindow, "contentView"), "hitTest:", at);
+            cocoa::msg<void>(target, type == 1UL ? "mouseDown:" : "mouseUp:", event);
+            window->pumpFor(250ms);
+        }
+    };
+    // The HUD covers the scene in the overlay: a point over a transparent area belongs to the page.
+    if (overlay)
+        require(window->viewAt(300, 300) == "web", "a transparent point of the overlay is not the page's");
+    const double buttonX = overlay ? 50 : window->paneFrames().second.origin.x + 50;
+    click(point(buttonX, 30));
+    const auto clicks = view.evaluate("String(window.clicks)");
+    result.inputs    += "click:" + clicks.value_or("none");
+    // Focus and typing: the field takes the focus on a click and the keys reach it.
+    click(point(buttonX, 80));
+    static_cast<void>(view.evaluate("document.getElementById('box').focus()"));
+    for (const char key : std::string("abc")) {
+        const auto text = cw::Owned(cw::string(std::string(1, key)));
+        for (const unsigned long type : {10UL, 11UL}) {  // key down, key up
+            const auto event = cocoa::msg(
+                cocoa::classNamed("NSEvent"),
+                "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:",
+                type,
+                CGPoint{0, 0},
+                0UL,
+                0.0,
+                windowNumber,
+                static_cast<id>(nullptr),
+                text.value,
+                text.value,
+                static_cast<BOOL>(false),
+                static_cast<unsigned short>(0));
+            const auto responder = cocoa::msg(nativeWindow, "firstResponder");
+            cocoa::msg<void>(responder, type == 10UL ? "keyDown:" : "keyUp:", event);
+        }
+        window->pumpFor(100ms);
+    }
+    const auto typed = view.evaluate("document.getElementById('box').value");
+    result.inputs   += " typed:" + typed.value_or("none");
+    // The JS block: the page's script holds its process for a second; the call returns only once it ran, and frames of the engine
+    // completed meanwhile.
+    const auto blockStart = engine.completedFrames();
+    const auto blocked    = view.evaluate("(()=>{const t=Date.now();while(Date.now()<t+1000);return 'blocked'})()", 10s);
+    require(blocked && *blocked == "blocked", "the blocking script did not run: " + blocked.value_or("no answer"));
+    result.duringBlock = static_cast<std::uint32_t>(engine.completedFrames() - blockStart);
+    // A resize keeps both the scene and the HUD usable.
+    window->resize(900, 560);
+    window->pumpFor(700ms);
+    const auto resized = window->sceneSize();
+    require(resized.first >= 1 && resized.second >= 1, "the scene has no size after the resize");
+    if (overlay)
+        require(window->paneFrames().second.size.width >= 900 - 1, "the HUD does not follow the window");
+    // The scene behind the page: with the web view hidden and shown, a point the page leaves transparent reads the same. AppKit may
+    // not composite a CAMetalLayer into this readback: a blank scene is then reported, not counted as a pass.
+    if (overlay) {
+        const auto   bounds = cocoa::rectOf(cocoa::msg(nativeWindow, "contentView"), "bounds");
+        const double x = bounds.size.width - 40, y = bounds.size.height / 2;
+        const auto   alone = window->colourAt(x, y, false);
+        const auto   shown = window->colourAt(x, y, true);
+        require(alone && shown, "the window could not be composited");
+        result.inputs += " scene:" + std::to_string(*alone) + "/" + std::to_string(*shown);
+        if (*alone == 0xFFFFFF || *alone == 0)
+            std::cout << "NOT VERIFIED: AppKit does not composite the Metal layer into this readback (blank scene); the pixels behind the page are proven with "
+                         "the probe\n";
+        else
+            require(cocoa::detail::sameColour(*alone, *shown, 20),
+                    "the page hides the scene: alone " + std::to_string(*alone) + ", with the page " + std::to_string(*shown));
+    }
+    const auto done = presenter.telemetry();
+    result.frames   = done.completed;
+    window->pumpFor(1000ms);
+    presenter.stop();
+    require(session.awaitIdle(5s).has_value(), "the engine did not give the layer back");
+    result.shown = engine.presentedFrames();
+    require(engine.failedFrames() == 0, "a frame of the engine failed under the HUD: " + engine.lastFailure());
+    // The display took frames, except where it cannot (a locked screen, a paravirtual GPU).
+    const bool virtualGpu = window->environment().device.find("Paravirtual") != std::string::npos;
+    if (showsNothing() || virtualGpu)
+        std::cout << "NOT VERIFIED: no display frame is counted here (" << (virtualGpu ? "paravirtual GPU" : "no window can be seen") << ")\n";
+    else
+        require(result.shown > 0, "the display took no frame under the HUD");
+    return result;
+}
+
+int overlayHud(bool animated) {
+    const auto over  = hudRun(true, animated);
+    const auto panel = hudRun(false, animated);
+    std::cout << (animated ? "animated" : "static") << " HUD: overlay " << over.frames << " frames (" << over.shown << " shown, " << over.duringBlock
+              << " during the script block, " << over.inputs << "), panel " << panel.frames << " frames (" << panel.shown << " shown)\n";
+    require(over.inputs.find("click:1") != std::string::npos, "the click did not reach the HUD: " + over.inputs);
+    require(over.inputs.find("typed:abc") != std::string::npos, "the typing did not reach the field of the HUD: " + over.inputs);
+    require(over.frames > 0, "the engine under the HUD completed no frame");
+    require(over.duringBlock > 0, "the engine stopped while the script of the page blocked");
+    require(over.frames * 2 >= panel.frames, "the overlay costs the engine more than half of its frames compared with the panel");
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -615,6 +1007,18 @@ int main(int argc, char** argv) {
             throw Skip{"this machine has no Metal device"};
         if (mode == "conformance")
             return conformance();
+        if (mode == "conformance-overlay")
+            return conformance(true);
+        if (mode == "overlay-refused")
+            return overlayRefused();
+        if (mode == "overlay-control")
+            return overlayControl();
+        if (mode == "overlay-declined")
+            return overlayDeclined();
+        if (mode == "overlay-static-hud")
+            return overlayHud(false);
+        if (mode == "overlay-animated-hud")
+            return overlayHud(true);
         if (mode == "present")
             return present();
         if (mode == "resize")
@@ -635,7 +1039,9 @@ int main(int argc, char** argv) {
             return command();
         if (mode == "absent")
             return absent();
-        std::cerr << "usage: wkwebview_surface conformance|present|resize|zero-size|close-in-flight|target-lost|replaced-session|page|scale|command|absent\n";
+        std::cerr << "usage: wkwebview_surface "
+                     "conformance|conformance-overlay|overlay-refused|overlay-control|overlay-declined|overlay-static-hud|overlay-animated-hud|present|resize|"
+                     "zero-size|close-in-flight|target-lost|replaced-session|page|scale|command|absent\n";
         return 2;
     } catch (const Skip& skip) {
         std::cout << "Skipped: " << skip.why << '\n';

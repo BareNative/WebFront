@@ -83,6 +83,11 @@ CPU, as in the host-loop example, at the drawable size; a blit command of the en
 which the same command buffer presents. The swapchain, the queue, the drawable lifetime, the completion and the presentation are
 Metal's and the engine's; the shading is **not** a GPU shader. A Metal compute port of the scene is future work.
 
+## The overlay
+
+The page over the scene is **not offered** on the system measured: the public API leaves a WKWebView opaque. The window refuses it
+with the measure, and the panel is the explicit fallback ([NATIVE_RENDERING_MACOS_OVERLAY](NATIVE_RENDERING_MACOS_OVERLAY.md)).
+
 ## Vulkan
 
 A Vulkan engine on macOS (MoltenVK) would take the same `CAMetalLayer*` as its `VkSurfaceKHR` (`VK_EXT_metal_surface`), so the
