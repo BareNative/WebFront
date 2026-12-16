@@ -401,7 +401,7 @@ const Scenario mcpValueDictionariesAndVariants{
         // The elements of a list have shapes that agree in the window's bridge, and a variant takes the shape of its alternative.
         static_assert(!values::Output<std::vector<std::variant<int, std::string>>> && !values::Input<std::map<std::string, std::variant<int, std::string>>>);
         static_assert(values::Output<std::variant<int, std::vector<int>>>);
-        constexpr std::string_view valid =
+        constexpr std::string_view validBag =
             R"({"counts":{"a":1,"b":2},"ranges":{"r":{"low":0,"high":1}},"choice":{"index":2,"value":{"low":1,"high":2}},"many":["x","y"]})";
         const auto refusal = [](std::string_view text) {
             try {
@@ -418,7 +418,7 @@ const Scenario mcpValueDictionariesAndVariants{
             check(schema.find(R"("index":{"const":2},"value":{"type":"object")") != std::string::npos);
         });
         then("a valid object builds them, the alternative by its index", [&] {
-            const auto bag = values::decode<Bag>(valid);
+            const auto bag = values::decode<Bag>(validBag);
             requireEqual(bag.counts.size(), std::size_t{2});
             check(bag.counts.at("b") == 2 && bag.ranges.at("r").high == 1);
             requireEqual(bag.choice.index(), std::size_t{2});
@@ -428,7 +428,7 @@ const Scenario mcpValueDictionariesAndVariants{
         });
         then("each break is refused with its place", [&] {
             const auto with = [&](std::string_view from, std::string_view to) {
-                std::string text{valid};
+                std::string text{validBag};
                 text.replace(text.find(from), from.size(), to);
                 return refusal(text);
             };
