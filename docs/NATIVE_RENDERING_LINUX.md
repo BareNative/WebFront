@@ -81,6 +81,9 @@ cmake -S . -B build-gtk -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_ENABLE_NATIVE_R
 cmake --build build-gtk --target WebFrontNativeRendering --parallel 4
 ./build-gtk/examples/WebFrontNativeRendering --window --seconds 0      # until the window is closed
 ./build-gtk/examples/WebFrontNativeRendering --window --cpu-copy       # asks for the CPU copy
+./build-gtk/examples/WebFrontNativeRendering --window --mode animated-hud                     # the page over the scene
+./build-gtk/examples/WebFrontNativeRendering --window --mode static-hud --panel-fallback      # the panel if refused
+./build-gtk/examples/WebFrontNativeRendering --window --mode panel --seconds 10 --output out/ # cadence, JSON and CSV
 ```
 
 Prerequisites: the WebKitGTK 6.0 runtime (with GTK 4) and `libvulkan.so.1` with a Vulkan 1.2 driver, both loaded at run time;
@@ -103,6 +106,16 @@ device, the program says so and ends with status 77.
 
 The commands of the page go through `install()` and the proof of the mounted view, as on the other systems: a value out of range
 rejects the page's Promise.
+
+`--mode static-hud` and `--mode animated-hud` draw that page over the scene (the layout of the next section) instead of beside
+it: the page's background is made transparent, its controls stay, and the animated variant adds an element that moves at every
+animation frame. A display that does not pass the proof ends the run with status 77 and the reason; `--panel-fallback` asks for
+the panel instead, and the run says so.
+
+`--report` (implied by `--output`) prints the intervals of the engine's frames, from the program's clock, and those of the
+frames GTK painted, from the compositor's presentation feedback (`GdkFrameTimings`, `Window::recordFrameTimings()`). They are
+two traces of the [presentation measure](PRESENTATION_MEASURE.md): GTK does not say which engine frame a painted frame shows.
+Where the compositor reports no presentation time (X11 under Xvfb) the second one is declared not measured.
 
 ## Overlay: the page over the scene
 
@@ -138,11 +151,51 @@ fixture of the desktop adapters passes on an overlay window (`conformance-overla
 | Xvfb, GL renderer | qualified; conformance passes |
 | Xvfb, software Cairo renderer | qualified; conformance passes |
 
-Not verified: a real pointer or key event on the control (the proof checks which widget GTK picks, not a delivered click), a
-HUD animated at the compositor's cadence, a page that blocks its JavaScript while the scene keeps moving (see
-[presentation measure](PRESENTATION_MEASURE.md): its `--block-js` run covers the engine side, simulated), and window
-managers or compositors other than the ones above. The refresh rate published with the geometry is the monitor's; it says
-nothing about the cadence a compositor actually gives a transparent web view over a moving scene.
+A session that is locked, or a screen that is blanked, paints nothing: the proof then fails ("the control is not drawn over the
+scene") and the overlay is not offered.
+
+### The overlay with the real engine
+
+The `WebKitGTKNativeRendering` tests run the Vulkan engine under the page:
+
+- **The scene behind the page.** With the scene paused, what GTK composited is compared with the reference ray tracer at sampled
+  points outside the page's controls, and a point of the translucent panel is compared with the blend of the panel's colour and
+  the scene's, at three sizes of the window.
+- **A usable control, real events** (`input`, XTest on a private Xvfb): a click pauses the engine, a click and arrow keys set the
+  load, typed text arrives in a field, the wheel scrolls a list, a click on a transparent area reaches the page and not the
+  scene. When another X window takes the focus the page gets `blur` and no key; when it gives it back the page gets `focus` and
+  the same field gets the keys again.
+- **A HUD that does not move and one that does**, and **a page script blocked for 1.5 s**: meanwhile the engine presents and GTK
+  shows new images.
+- **Refusal** (`overlay-refused`, `overlay-fallback`): an opaque probe page stands for a display that cannot do it; the stage
+  refuses with its reason, and lays the page beside the scene only when `--panel-fallback` asked for it.
+
+### Cadence against the panel
+
+The same example, scene and load (2 passes) on the same machine, 10 s a run, three runs of each layout: a headless Mutter
+(GNOME Shell) Wayland compositor with a 1920 x 1080 virtual monitor at 60 Hz, AMD Radeon AI PRO R9700 (RADV), GTK 4.22 Vulkan
+renderer, `imageImport`. Intervals between the compositor's presentation times of the window's frames, range over the runs:
+
+| Layout | p50 | p95 | p99 | max |
+| --- | --- | --- | --- | --- |
+| panel beside the scene | 16.65 to 16.66 ms | 16.89 to 16.94 ms | 17.15 to 17.65 ms | 30.9 to 50.7 ms |
+| static HUD over the scene | 16.66 to 16.67 ms | 16.88 to 16.92 ms | 16.97 to 17.11 ms | 18.1 to 39.1 ms |
+| animated HUD over the scene | 16.66 to 16.67 ms | 16.86 to 16.87 ms | 17.02 to 17.51 ms | 17.9 to 21.1 ms |
+
+At this size and on this GPU the overlay costs no frame: the three layouts keep the monitor's 60 Hz, and the isolated long
+intervals are not specific to one layout. It says nothing about a physical display, a higher refresh rate, a larger window,
+another GPU, or the latency of an input to the screen; CPU and GPU use were not measured.
+
+The compositor is started for the measure in a D-Bus session and a runtime directory of its own:
+
+```bash
+dbus-run-session -- sh -c 'gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080 --wayland-display wf & \
+    sleep 5; WAYLAND_DISPLAY=wf GDK_BACKEND=wayland ./build-gtk/examples/WebFrontNativeRendering --window --report'
+```
+
+Not verified: a real X11 session (only Xvfb, so no window manager, no compositor's cadence and no presentation feedback on
+X11); real pointer and key events under Wayland (the event test injects into X); touch, input methods and drag and drop; the
+cadence on a physical screen; compositors other than the ones above.
 
 ## What was validated
 
@@ -151,7 +204,8 @@ nothing about the cadence a compositor actually gives a transparent web view ove
 | GTK 4.22.4, WebKitGTK 6 2.52.6, Wayland session, AMD GPU (RADV, Mesa 26.2), GL renderer | example window: `imageImport` validated, the engine's frames shown as DMA-BUF |
 | the same, Vulkan renderer | the same |
 | Xvfb, GL renderer, the AMD GPU or lavapipe (llvmpipe) | the same |
-| Xvfb, software Cairo renderer (the default of the browser tests) | `imageImport` refused with the renderer's name; `cpuImageCopy` offered and used |
+| Xvfb, software Cairo renderer (the default of the browser tests) | `imageImport` refused with the renderer's name; `cpuImageCopy` offered and used; overlay qualified, real X events delivered |
+| headless Mutter (Wayland), Vulkan renderer, the AMD GPU | `imageImport`, overlay qualified, static and animated HUD, cadence above |
 | no display, or no Vulkan driver | the stage says why and ends with status 77 |
 
 The conformance fixture of the desktop adapters (`adapterConformance`) passes on a real window. Scenarios: deferred creation,
@@ -185,6 +239,9 @@ ctest --test-dir build-gtk -R "WebKitGTKSurface|WebKitGTKNativeRendering" --outp
 it the overlay modes record the refusal and its reason, and `conformance-overlay` skips with code 77); `import-dmabuf` skips (code 77) on a machine that
 cannot allocate or import a DMA-BUF, and then proves instead that `imageImport` is not offered. Set
 `WEBFRONT_TEST_DMABUF=gbm` or `udmabuf` to require one allocator.
+
+`WebKitGTKNativeRendering-input` moves the pointer and types: CTest gives it a private Xvfb, and it refuses any other display
+(`WEBFRONT_TEST_PRIVATE_DISPLAY=1` says the display is its own; the X server of a Wayland desktop is refused even then).
 
 `WebKitGTKNativeRendering-*` need the Vulkan headers to build and a Vulkan driver to run: without one they skip with code 77,
 unless `WEBFRONT_TEST_VULKAN=require` (set in CI) makes it a failure. `scene` also skips where `imageImport` is not offered.
