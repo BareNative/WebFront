@@ -116,7 +116,13 @@ public:
 #endif
         if (::getsockname(listener.value, reinterpret_cast<sockaddr*>(&address), &size))
             throw std::runtime_error("The counting listener has no port");
-        bound  = ntohs(address.sin_port);
+        bound = ntohs(address.sin_port);
+    }
+    /// Starts counting, once a page connected. Not at construction: CEF runs main again in its subprocesses, and its zygote
+    /// must have a single thread when the frontend hands it over.
+    void start() {
+        if (worker.joinable())
+            return;
         worker = std::jthread([this](std::stop_token stop) {
             while (!stop.stop_requested())
                 if (transport::wait(listener.value, POLLIN, 50)) {
@@ -602,10 +608,11 @@ int main(int argc, char** argv) {
         }
     }
 #endif
+    std::cout << std::unitbuf;        // a run that CTest kills still says how far it went
     try {
         std::atomic<int> failed{-1};  // a page that never starts is a failure
         Witness          witness;
-        const Counter    counter;
+        Counter          counter;
         {
             // The application's own page may connect to the counting listener, so that it is the sandbox that refuses it.
             App app{
@@ -648,6 +655,7 @@ int main(int argc, char** argv) {
             std::optional<Suite> suite;
             std::jthread         worker;
             app.onUIStarted([&](UI ui) {
+                counter.start();
                 ui.addScript("window.probeFrames = () => window.webfrontCode ? window.webfrontCode.running() : 0;"
                              "window.probeControlResult = () => window.probeControl ? JSON.stringify(window.probeControl) : '';"
                              "window.probeEngine = () => navigator.userAgent + ' | ' + document.visibilityState;"
