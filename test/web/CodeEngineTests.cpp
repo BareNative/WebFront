@@ -12,8 +12,8 @@
 #include <iostream>
 #include <string_view>
 
-int runCodeSandbox();     // CodeSandboxTest.cpp
-int runCodeModeReplay();  // CodeModeReplay.cpp
+int runCodeSandbox(int argc, char** argv);  // CodeSandboxTest.cpp: argv[1] may be --hidden
+int runCodeModeReplay();                    // CodeModeReplay.cpp
 
 int main(int argc, char** argv) {
 #ifdef WEBFRONT_EMBED_CEF
@@ -22,9 +22,9 @@ int main(int argc, char** argv) {
 #endif
     const std::string_view command = argc > 1 ? argv[1] : "";
     if (command == "sandbox")
-        return runCodeSandbox();
+        return runCodeSandbox(argc - 1, argv + 1);
     if (command == "replay")
         return runCodeModeReplay();
-    std::cerr << "usage: code_engine_tests sandbox|replay\n";
+    std::cerr << "usage: code_engine_tests sandbox [--hidden]|replay\n";
     return 2;
 }

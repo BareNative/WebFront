@@ -15,13 +15,15 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- `frontend::WKWebViewFrontendWithOptions` gives a `BasicWF` application the options of its WKWebView window, a hidden window among them, as `WebView2FrontendWithOptions` does ([WKWEBVIEW](WKWEBVIEW.md#window-visibility), #942).
 - TypeScript declarations of an application's MCP catalogue (`mcp::typeScriptDeclarations`, `Service::declarations`), and a development warning for a tool of the model that announces no `outputSchema`; the served catalogue does not change ([APPLICATION_MCP](APPLICATION_MCP.md#results-for-a-program-as-well-as-for-a-model), #945).
 - The `mcp-code` example, a replay of the code mode protocol with the executor (`CodeModeReplay`) and its figures, and a guide to when to enable the tools that run scripts ([APPLICATION_MCP](APPLICATION_MCP.md#when-to-enable-the-tools-that-run-scripts), [CODE_MODE_BASELINE](CODE_MODE_BASELINE.md#results), #952).
-- The isolation of the Worker that runs an agent's script, qualified on WebKitGTK and CEF with a witness for each refusal, and its bounds on result, log and calls; the matrix of the engines says what is not attempted ([PROJECT_STATUS](PROJECT_STATUS.md#scripts-of-an-agent-isolation-by-engine), #951).
+- The isolation of the Worker that runs an agent's script, qualified on WebKitGTK, CEF, WKWebView and WebView2 with a witness for each refusal, visible and, where the engine has one, in a hidden window, with its bounds on result, log and calls; the matrix of the engines says what each does not refuse or bound ([PROJECT_STATUS](PROJECT_STATUS.md#scripts-of-an-agent-isolation-by-engine), #951).
 - Dictionaries with text keys (`std::map`, `std::unordered_map`) and `std::variant` in the value contract of an application's MCP tools, with their schemas, the TypeScript declarations and the shapes of the views ([BRIDGE_TYPES](BRIDGE_TYPES.md#what-crosses-the-applications-mcp), ADR-030 1.8, #946).
 - The tools `code_read`, `code_run` and `code_api` of an application's MCP, activated explicitly and offered by client (`mcp/CodeTools.hpp`, `mcp::Options::offerTool`; [APPLICATION_MCP](APPLICATION_MCP.md#the-tools-that-run-scripts), ADR-032, #950).
 - The sandbox of an agent's script (`mcp/CodeView.hpp`), a Worker in a sandboxed frame of a web view relayed by the page, and the choice of the view that runs it from the proof of the view, with a refusal that says nothing ran when there is none (`mcp/CodeRunner.hpp`, [APPLICATION_MCP](APPLICATION_MCP.md#where-an-agents-script-runs), ADR-032, #948, #949).
-- ADR-032 proposes that an application's MCP can run an agent's script, which calls the exposed tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine ([ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md), #943).
+- Runs of the code mode protocol with two clients and their models, their records, and `--direct` in the `mcp-code` example for the runs without the script tools ([CODE_MODE_BASELINE](CODE_MODE_BASELINE.md#results), #942).
+- ADR-032, accepted, lets an application's MCP run an agent's script, which calls the exposed tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine; nothing bounds the memory of the script, which can cost the application its window ([ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md), #942, #943, #994).
 - An optional contract of native rendering surfaces: capabilities with explicit fallbacks, sessions on a host's loop, borrowed surfaces and a test host ([NATIVE_RENDERING](NATIVE_RENDERING.md), ADR-031, #900).
 - The path that desktop adapters of native rendering surfaces share: container events, view load plan with content policy and proof, non-blocking attachment and a conformance fixture, with `webfront_link_graphics()` and the opt-in `WEBFRONT_ENABLE_NATIVE_RENDERING` ([NATIVE_RENDERING](NATIVE_RENDERING.md#desktop-adapters), #923).
 - An optional example of native rendering: a reproducible Boing Ball scene, commands and telemetry through the bridge, and an engine thread that keeps its lease until the GPU is done ([NATIVE_RENDERING_EXAMPLE](NATIVE_RENDERING_EXAMPLE.md), #924).
@@ -40,6 +42,10 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 ### Changed
 
 - The pull-request CI spends less time on Windows and macOS: `McpExposeRejects` checks on Linux only, six more heavy test units compile four to a file, `EmbedDirectoryArguments` configures once and a Windows build stops at its first error (#966).
+
+### Security
+
+- A script of an agent can no longer stop the application with a deeply nested result, nor report its own failure as a timeout or a lost view: the value nests at most 31 levels and a failure of the script is `webfront.code.script` ([APPLICATION_MCP](APPLICATION_MCP.md#the-tools-that-run-scripts), ADR-032, #942).
 
 ## [1.5.1] - 2026-12-11
 

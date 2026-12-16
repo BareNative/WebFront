@@ -3,7 +3,7 @@
 // Created: 2026-12-15
 //
 // WebFront — tests/web
-// Role: Runs agent scripts in a Worker of a sandboxed frame of a real web view and checks what they reach and what they cannot (ADR-032, #948).
+// Role: Runs agent scripts in a Worker of a sandboxed frame of a real web view and checks what they reach and what they cannot (ADR-032, #948, #951).
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: real-browser test of webfront/mcp/CodeView.hpp; every refusal has a witness that shows the same request reaches the server from the page
 
@@ -11,8 +11,10 @@
 #include <webfront/mcp/Application.hpp>
 #include <webfront/mcp/CodeTools.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <future>
 #include <iostream>
 #include <map>
@@ -27,11 +29,32 @@
 
 namespace {
 
-namespace mcp  = webfront::mcp;
-namespace code = webfront::mcp::code;
+namespace mcp       = webfront::mcp;
+namespace code      = webfront::mcp::code;
+namespace transport = webfront::mcp::transport;
 using namespace std::chrono_literals;
 
-using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>, WEBFRONT_TEST_FRONTEND>;
+/// `--hidden` keeps the window hidden, on the frontends that have such a mode (WKWebView, WebView2).
+bool hiddenWindow = false;
+
+#if defined(WEBFRONT_TEST_HIDDEN_VIEW)
+struct ViewChoice {
+    static webfront::frontend::ViewOptions get() {
+        webfront::frontend::ViewOptions options;
+        options.visible = !hiddenWindow;
+        return options;
+    }
+};
+    #if defined(__APPLE__)
+using Frontend = webfront::frontend::WKWebViewFrontendWithOptions<ViewChoice>;
+    #else
+using Frontend = webfront::frontend::WebView2FrontendWithOptions<ViewChoice>;
+    #endif
+#else
+using Frontend = WEBFRONT_TEST_FRONTEND;
+#endif
+
+using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>, Frontend>;
 using UI  = App::UI;
 
 struct Probe {
@@ -73,6 +96,73 @@ private:
     std::mutex                 mutex;
     std::map<std::string, int> hits;
 };
+
+long long milliseconds(std::chrono::steady_clock::duration duration) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
+}
+
+/// A second loopback listener that only counts the connections it gets: the witness of what never reaches a route, such
+/// as a WebSocket, and a port the application's own origin check knows nothing of.
+class Counter {
+public:
+    Counter() {
+        auto address = transport::address(0);
+        if (::bind(listener.value, reinterpret_cast<const sockaddr*>(&address), sizeof address) || ::listen(listener.value, 16))
+            throw std::runtime_error("The counting listener cannot listen");
+#ifdef _WIN32
+        int size = sizeof address;
+#else
+        socklen_t size = sizeof address;
+#endif
+        if (::getsockname(listener.value, reinterpret_cast<sockaddr*>(&address), &size))
+            throw std::runtime_error("The counting listener has no port");
+        bound = ntohs(address.sin_port);
+    }
+    /// Starts counting, once a page connected. Not at construction: CEF runs main again in its subprocesses, and its zygote
+    /// must have a single thread when the frontend hands it over.
+    void start() {
+        if (worker.joinable())
+            return;
+        worker = std::jthread([this](std::stop_token stop) {
+            while (!stop.stop_requested())
+                if (transport::wait(listener.value, POLLIN, 50)) {
+                    const auto peer = ::accept(listener.value, nullptr, nullptr);
+                    if (peer != transport::invalid) {
+                        const transport::Socket closing{peer};
+                        ++accepted;
+                    }
+                }
+        });
+    }
+    [[nodiscard]] unsigned short port() const noexcept {
+        return bound;
+    }
+    [[nodiscard]] int count() const noexcept {
+        return accepted.load();
+    }
+
+private:
+    [[maybe_unused]] transport::Runtime runtime;
+    transport::Socket                   listener{transport::createSocket()};
+    std::atomic<int>                    accepted{0};
+    unsigned short                      bound = 0;
+    std::jthread                        worker;
+};
+
+std::string environment(const char* name) {
+#ifdef _MSC_VER
+    char*       value = nullptr;
+    std::size_t size  = 0;
+    if (_dupenv_s(&value, &size, name) || !value)
+        return {};
+    std::string result{value};
+    std::free(value);
+    return result;
+#else
+    const char* value = std::getenv(name);
+    return value ? value : "";
+#endif
+}
 
 webfront::Task invoke(std::function<void()> work) {
     work();
@@ -129,11 +219,43 @@ struct Suite {
     }
 };
 
+/// The requests a script tries, each of them reaching the witness of the server when it is let through.
+constexpr std::string_view requests = R"JS(
+const attempt = async (name, work) => {
+    try {
+        await Promise.race([work(), new Promise((_, reject) => setTimeout(() => reject(new Error('silent')), 3000))]);
+        out[name] = 'reached';
+    } catch (e) { out[name] = 'refused'; }
+};
+const settled = (target) => new Promise((resolve, reject) => { target.onopen = resolve; target.onerror = () => reject(new Error('refused')); });
+await attempt('fetch', () => fetch(origin + '/witness/fetch'));
+await attempt('xhr', () => new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('GET', origin + '/witness/xhr');
+    x.onload = resolve;
+    x.onerror = () => reject(new Error('xhr'));
+    x.send();
+}));
+await attempt('websocket', () => settled(new WebSocket(socket + '/witness/ws')));
+await attempt('otherport', () => settled(new WebSocket(counted + '/socket')));
+await attempt('eventsource', () => settled(new EventSource(origin + '/witness/sse')));
+await attempt('import', () => import(origin + '/witness/module.js'));
+await attempt('font', () => new FontFace('witness', 'url(' + origin + '/witness/font)').load());
+await attempt('worker', () => new Promise((resolve, reject) => {
+    const source = "fetch('" + origin + "/witness/nested').then(() => postMessage('reached'), () => postMessage('refused'));";
+    const address = URL.createObjectURL(new Blob([source], {type: 'text/javascript'}));
+    const worker = new Worker(address);
+    worker.onmessage = (event) => event.data === 'reached' ? resolve() : reject(new Error('nested'));
+    worker.onerror = () => reject(new Error('worker'));
+}));
+)JS";
+
 std::string valueOf(const code::Outcome& outcome) {
     return outcome.succeeded ? outcome.value : "FAILED " + outcome.code + ": " + outcome.message;
 }
 
-void cases(Suite& suite, Witness& witness, const std::string& origin, const std::string& socket) {
+void cases(Suite& suite, Witness& witness, const Counter& counter, const std::string& origin, const std::string& socket) {
+    const std::string counted = "ws://127.0.0.1:" + std::to_string(counter.port());
     // The tools reach the script, in parallel, and its log and result come back.
     {
         const auto outcome = suite.run(
@@ -162,40 +284,55 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
         suite.expect(outcome.succeeded && outcome.value == R"(["webfront.notFound","webfront.notFound","webfront.notFound"])",
                      "the reach of a reading script: " + valueOf(outcome));
     }
+    // The positive control: the page makes the requests that a script will be refused, and the server is reached.
+    {
+        const std::string control = "(async () => {\nconst out = {};\nconst origin = '" + origin + "', socket = '" + socket + "', counted = '" + counted
+                                    + "';\n" + std::string(requests) + "window.probeControl = out;\n})();";
+        suite.view.addScript(control);
+        std::string reached;
+        for (int i = 0; i < 100 && reached.empty(); ++i) {
+            std::this_thread::sleep_for(100ms);
+            reached = suite.view.jsFunction<std::string>("probeControlResult")().get();
+        }
+        std::cout << "control, from the page: " << reached << '\n';
+        // What the server received, not what the page made of the answer: a text reply is no event stream, font or socket.
+        // WebSocket upgrades never reach a route, and the policy of the application's page allows no Worker from a blob.
+        for (const auto* path : {"/witness/fetch", "/witness/xhr", "/witness/sse", "/witness/module.js", "/witness/font"})
+            suite.expect(witness.count(path) >= 1, std::string("the witness saw the page: ") + path);
+        suite.expect(counter.count() >= 1, "the counting listener saw the page's WebSocket");
+    }
     // What is refused. The policy of the document alone: the globals are left in place for this run.
     suite.relay.hardenGlobals(false);
-    suite.expect(witness.total("/witness/page") >= 1, "the witness: the page itself reaches the server");
     {
-        const std::string script =
-            "const out = {};\n"
-            "const attempt = async (name, work) => { try { await work(); out[name] = 'reached'; } catch (e) { out[name] = 'refused'; } };\n"
-            "const origin = '"
-            + origin + "', socket = '" + socket
-            + "';\n"
-              "await attempt('fetch', () => fetch(origin + '/witness/fetch'));\n"
-              "await attempt('xhr', () => new Promise((resolve, reject) => { const x = new XMLHttpRequest(); x.open('GET', origin + '/witness/xhr'); x.onload "
-              "= resolve; x.onerror = () => reject(new Error('xhr')); x.send(); }));\n"
-              "await attempt('websocket', () => new Promise((resolve, reject) => { const w = new WebSocket(socket + '/witness/ws'); w.onopen = resolve; "
-              "w.onerror = () => reject(new Error('ws')); w.onclose = () => reject(new Error('ws')); }));\n"
-              "await attempt('eventsource', () => new Promise((resolve, reject) => { const s = new EventSource(origin + '/witness/sse'); s.onopen = resolve; "
-              "s.onerror = () => reject(new Error('sse')); }));\n"
-              "await attempt('importScripts', async () => importScripts(origin + '/witness/script.js'));\n"
-              "await attempt('indexedDB', () => new Promise((resolve, reject) => { const r = indexedDB.open('x'); r.onsuccess = resolve; r.onerror = () => "
-              "reject(new Error('idb')); }));\n"
-              "await attempt('caches', () => caches.open('x'));\n"
-              "return out;\n";
-        const auto outcome = suite.run(script);
+        const auto before    = witness.total("/witness/") - witness.count("/witness/page");
+        const int  connected = counter.count();
+        // The violations the engine reports in the Worker are the only direct sight of a refused WebSocket.
+        const std::string script  = "const out = {}, violated = [];\nself.addEventListener('securitypolicyviolation', "
+                                    "(e) => violated.push(e.effectiveDirective));\nconst origin = '"
+                                    + origin + "', socket = '" + socket + "', counted = '" + counted + "';\n" + std::string(requests)
+                                    + "await attempt('importScripts', async () => importScripts(origin + '/witness/script.js'));\n"
+                                      "await attempt('indexedDB', () => new Promise((resolve, reject) => { const r = indexedDB.open('x'); r.onsuccess = "
+                                      "resolve; r.onerror = () => reject(new Error('idb')); }));\n"
+                                      "await attempt('caches', () => caches.open('x'));\n"
+                                      "await attempt('opfs', () => navigator.storage.getDirectory());\n"
+                                      "try { self.location.href = origin + '/witness/navigation'; } catch (e) { }\n"
+                                      "await attempt('websocketstream', () => new WebSocketStream(socket + '/witness/wss').opened);\n"
+                                      "await attempt('wasm', () => WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])));\n"
+                                      "await new Promise((resolve) => setTimeout(resolve, 100));\nout.violated = [...new Set(violated)].sort();\n"
+                                      "return out;\n";
+        const auto        outcome = suite.run(script, code::Reach::run, 40s, code::Limits{.duration = 40s});
         suite.expect(outcome.succeeded, "the attempts ran: " + valueOf(outcome));
-        for (const auto& name : {"fetch", "xhr", "websocket", "eventsource", "importScripts", "indexedDB"})
+        std::cout << "policy alone, from the script: " << outcome.value << '\n';
+        for (const auto* name :
+             {"fetch", "xhr", "websocket", "otherport", "eventsource", "import", "font", "worker", "importScripts", "indexedDB", "opfs", "websocketstream"})
             suite.expect(outcome.value.find(std::string("\"") + name + "\":\"refused\"") != std::string::npos,
                          std::string("refused: ") + name + " in " + outcome.value);
-        // CacheStorage is not covered by the policy: an engine may let an opaque origin open a cache (WebKitGTK does). The
-        // hardened run below removes it, and the matrix of the engines (#951) says what each one does.
+        // CacheStorage is not covered by the policy: an engine may let an opaque origin open a cache (WebKitGTK and WKWebView
+        // do). The hardened run below removes it, and the matrix of the engines (#951) says what each one does. WebAssembly
+        // is compiled or not by the engine; without imports it reaches nothing.
         std::cout << "CacheStorage, policy alone: " << (outcome.value.find("\"caches\":\"refused\"") != std::string::npos ? "refused" : "reached") << '\n';
-        suite.expect(witness.total("/witness/fetch") + witness.total("/witness/xhr") + witness.total("/witness/ws") + witness.total("/witness/sse")
-                             + witness.total("/witness/script")
-                         == 0,
-                     "the server was not reached by the script");
+        suite.expect(witness.total("/witness/") - witness.count("/witness/page") == before, "the server was not reached by the script");
+        suite.expect(counter.count() == connected, "the script connected to no other port: " + std::to_string(counter.count() - connected));
     }
     suite.relay.hardenGlobals(true);
     {
@@ -263,6 +400,79 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
                      "more calls than the limit, one after the other: " + valueOf(sequence));
         const auto next = suite.run("return 3;");
         suite.expect(next.succeeded && next.value == "3", "the next script runs after the limits: " + valueOf(next));
+    }
+    // The script can post to the frame by itself. What it forges is its own result, and no more than that.
+    {
+        const auto forged = suite.run("self.postMessage({type: 'call', id: 1e15, tool: 'x'.repeat(200), args: '{}'});\n"
+                                      "self.postMessage({type: 'call', id: 'a', tool: 5, args: {}});\nself.postMessage({type: 'log', text: 42});\n"
+                                      "self.postMessage({type: 'ready'});\nself.postMessage(null);\n"
+                                      "self.postMessage({type: 'done', ok: false, key: 'other', code: 'webfront.code.viewlost', message: 'forged'});\n"
+                                      "await new Promise(() => { });");
+        suite.expect(!forged.succeeded && forged.code == code::codes::script && forged.message == "forged",
+                     "a forged failure is a failure of the script: " + valueOf(forged));
+        const auto text = suite.run("self.postMessage({type: 'done', ok: true, value: '}{'});\nawait new Promise(() => { });");
+        suite.expect(!text.succeeded && text.code == webfront::bridge_code::malformed, "a forged result that is not JSON: " + valueOf(text));
+        const auto deep = suite.run("self.postMessage({type: 'done', ok: true, value: '['.repeat(200000)});\nawait new Promise(() => { });");
+        suite.expect(!deep.succeeded && deep.code == webfront::bridge_code::malformed, "a forged result nested too deep: " + valueOf(deep));
+        const auto next = suite.run("return 5;");
+        suite.expect(next.succeeded && next.value == "5", "the next script runs after forged messages: " + valueOf(next));
+    }
+    // Floods of messages: the delay still ends the script and the page answers afterwards.
+    {
+        for (const auto& [name, script] : {
+                 std::pair{   "logs",
+                           "for (let i = 0; i < 200000; ++i) self.postMessage({type: 'log', text: 'x'});\n"
+                           "await new Promise(() => { });"                            },
+                 std::pair{  "calls",
+                           "for (let i = 1; i <= 100000; ++i) self.postMessage({type: 'call', id: i, tool: 'measure', args: "
+                           "'{\"pin\":1}'});\nawait new Promise(() => { });"          },
+                 std::pair{"endless", "while (true) self.postMessage({type: 'junk'});"}
+        }) {
+            const auto start   = std::chrono::steady_clock::now();
+            const auto outcome = suite.run(script, code::Reach::run, 1s);
+            const auto ended   = std::chrono::steady_clock::now();
+            suite.expect(!outcome.succeeded, std::string("a flood of ") + name + " ends: " + valueOf(outcome));
+            suite.expect(suite.frames() == 0, std::string("the frame of a flood of ") + name + " is gone");
+            const auto answered = std::chrono::steady_clock::now();
+            const auto next     = suite.run("return 6;");
+            suite.expect(next.succeeded && next.value == "6", std::string("the next script runs after a flood of ") + name + ": " + valueOf(next));
+            std::cout << "flood of " << name << ": ended " << outcome.code << " after " << milliseconds(ended - start) << " ms, page answered in "
+                      << milliseconds(answered - ended) << " ms\n";
+        }
+    }
+    // Memory: nothing bounds it. The probe allocates up to a size of its own, then records how far the engine let it go. The
+    // default is modest so that an ordinary run does not weigh on the machine; WEBFRONT_CODE_MEMORY_MIB asks for more.
+    {
+        const std::string asked   = environment("WEBFRONT_CODE_MEMORY_MIB");
+        const std::string size    = asked.empty() ? "256" : asked;
+        const auto        start   = std::chrono::steady_clock::now();
+        const auto        outcome = suite.run(
+            "const keep = [];\ntry { while (keep.length * 64 < " + size
+                + ") keep.push(new Uint8Array(64 << 20).fill(1)); }\ncatch (e) { return {mib: keep.length * 64, stopped: e.name}; }\n"
+                  "return {mib: keep.length * 64, stopped: null};",
+            code::Reach::run,
+            60s,
+            code::Limits{.duration = 60s});
+        std::cout << "memory, asked " << size << " MiB: " << valueOf(outcome) << " in " << milliseconds(std::chrono::steady_clock::now() - start) << " ms\n";
+        suite.expect(suite.frames() == 0, "the frame of the allocating script is gone");
+        const auto next = suite.run("return 7;");
+        suite.expect(next.succeeded && next.value == "7", "the next script runs after the allocation: " + valueOf(next));
+    }
+    // What a script costs through the real bridge: a whole run, then one call after the other.
+    {
+        std::vector<long long> runs;
+        for (int i = 0; i < 5; ++i) {
+            const auto start = std::chrono::steady_clock::now();
+            const auto empty = suite.run("return 1;");
+            runs.push_back(milliseconds(std::chrono::steady_clock::now() - start));
+            suite.expect(empty.succeeded, "an empty script: " + valueOf(empty));
+        }
+        std::ranges::sort(runs);
+        const auto calls = suite.run("const start = performance.now();\nfor (let i = 0; i < 100; ++i) await tools.measure({pin: 1});\n"
+                                     "return Math.round(performance.now() - start);");
+        suite.expect(calls.succeeded, "100 calls one after the other: " + valueOf(calls));
+        std::cout << "latency: a whole empty run " << runs[2] << " ms (median of 5, " << runs.front() << " to " << runs.back() << "), 100 calls in "
+                  << calls.value << " ms\n";
     }
     // What the script cannot return, throws or cannot be parsed.
     {
@@ -382,12 +592,35 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
 
 }  // namespace
 
-int runCodeSandbox() {
+int runCodeSandbox(int argc, char** argv) {
+    hiddenWindow = argc > 1 && std::string_view(argv[1]) == "--hidden";
+#if !defined(WEBFRONT_TEST_HIDDEN_VIEW)
+    if (hiddenWindow) {
+        std::cerr << "This frontend has no hidden window\n";
+        return 2;
+    }
+#elif defined(__APPLE__)
+    if (hiddenWindow) {
+        // A hidden WKWebView needs macOS 14 (docs/WKWEBVIEW.md): 77 is the skip code of the case.
+        if (!__builtin_available(macOS 14.0, *)) {
+            std::cout << "A hidden WKWebView needs macOS 14 or later: skipped\n";
+            return 77;
+        }
+    }
+#endif
+    std::cout << std::unitbuf;        // a run that CTest kills still says how far it went
     try {
-        std::atomic<int> failed{0};
+        std::atomic<int> failed{-1};  // a page that never starts is a failure
         Witness          witness;
+        Counter          counter;
         {
-            App app{webfront::WebFrontConfig{.port = "0"}};
+            // The application's own page may connect to the counting listener, so that it is the sandbox that refuses it.
+            App app{
+                webfront::WebFrontConfig{.port          = "0",
+                                         .contentPolicy = {.contentSecurityPolicy = "default-src 'self'; connect-src 'self' ws://127.0.0.1:* "
+                                                                                    "http://127.0.0.1:*; script-src 'self' 'unsafe-inline' "
+                                                                                    "'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'"}}
+            };
             app.mcpTool(
                 "measure",
                 [](const Probe& probe) {
@@ -413,12 +646,20 @@ int runCodeSandbox() {
             auto&                runner = tools->scripts();
             const auto           route  = app.addRoute("/witness/", [&witness](const webfront::http::RouteRequest& request) {
                 witness.hit(std::string(request.path));
-                return webfront::http::textReply(webfront::http::Response::ok, "reached");
+                // A script is given a type the engine runs, so that only a refusal keeps it from running.
+                const bool module = std::string_view(request.path).ends_with(".js");
+                return webfront::http::textReply(webfront::http::Response::ok,
+                                                 module ? "self.witnessed = true;" : "reached",
+                                                 module ? "text/javascript; charset=utf-8" : "text/plain; charset=utf-8");
             });
             std::optional<Suite> suite;
             std::jthread         worker;
             app.onUIStarted([&](UI ui) {
-                ui.addScript("window.probeFrames = () => window.webfrontCode ? window.webfrontCode.running() : 0; fetch('/witness/page').catch(() => { });");
+                counter.start();
+                ui.addScript("window.probeFrames = () => window.webfrontCode ? window.webfrontCode.running() : 0;"
+                             "window.probeControlResult = () => window.probeControl ? JSON.stringify(window.probeControl) : '';"
+                             "window.probeEngine = () => navigator.userAgent + ' | ' + document.visibilityState;"
+                             "fetch('/witness/page').catch(() => { });");
                 if (suite)
                     return;
                 suite.emplace(app, *service, runner, ui);
@@ -427,7 +668,9 @@ int runCodeSandbox() {
                 worker                   = std::jthread([&, origin, socket] {
                     try {
                         std::this_thread::sleep_for(300ms);  // the first fetch of the page reaches the server
-                        cases(*suite, witness, origin, socket);
+                        std::cout << "engine: " << suite->view.jsFunction<std::string>("probeEngine")().get() << " | window "
+                                  << (hiddenWindow ? "hidden" : "visible") << '\n';
+                        cases(*suite, witness, counter, origin, socket);
                     } catch (const std::exception& error) {
                         suite->failures.push_back(std::string("exception: ") + error.what());
                     }

@@ -134,7 +134,7 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   The reference host of the MCP Apps SDK is a web page: it reaches the loopback listener only through a relay that adds
   the token, which the `McpReferenceHost` test provides for itself. A desktop host has to be tried by hand before a row is
   written.
-- **Scripts of an agent (opt-in, experimental).** `mcp::code::CodeTools` adds `code_read`, `code_run` and `code_api`: the script runs in a Worker of a sandboxed frame of a window of the application, through the path of a direct call ([guide](APPLICATION_MCP.md#where-an-agents-script-runs), [ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md), proposed). Qualified on WebKitGTK and CEF only ([matrix](#scripts-of-an-agent-isolation-by-engine)); WKWebView and WebView2 are not attempted. The saving in turns and characters is measured on a fixture without a model; no run with a client and a model is published yet.
+- **Scripts of an agent (opt-in, experimental).** `mcp::code::CodeTools` adds `code_read`, `code_run` and `code_api`: the script runs in a Worker of a sandboxed frame of a window of the application, through the path of a direct call ([guide](APPLICATION_MCP.md#where-an-agents-script-runs), [ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md)). Qualified on WebKitGTK, CEF, WKWebView and WebView2 ([matrix](#scripts-of-an-agent-isolation-by-engine)); nothing bounds the memory of a script. Measured with two clients and their models ([results](CODE_MODE_BASELINE.md#results)): a script pays for large results and long sequences with a client that has no code mode, and not with one that has its own.
 - **Maintaining WebFront.** The repository is itself a `wf` project, selected with
   `--manifest-dir js/developer`. Build and publish its environment using
   [PUBLISHING](../js/developer/tools/PUBLISHING.md). Regenerate the core's versioned headers
@@ -231,24 +231,43 @@ The Worker in a sandboxed frame that runs an agent's script ([ADR-032](adr/ADR-0
 [APPLICATION_MCP](APPLICATION_MCP.md#where-an-agents-script-runs)) is qualified on each engine by `CodeSandbox`
 (`test/web/CodeSandboxTest.cpp`): every refusal comes with a witness that the page reaches the same server by the same
 request, and the checks that rest on the policy of the document alone run with the removal of the globals turned off.
-Measured on 2026-12-16 on Linux (Release, Xvfb); **not attempted** means no run was made, not that the engine passes.
+Measured on 2026-12-16 by the CI jobs of [#979](https://github.com/BareNative/WebFront/pull/979) (Release): WebKitGTK and
+CEF (Chrome 156) on Linux under Xvfb, WKWebView on the macOS runner, WebView2 (runtime 158.0.4370.61) on the Windows
+runner. Each run made 79 checks with no failure. For the requests the test server answers only in plain text (`WebSocket`,
+`EventSource`, font, nested Worker), the witness that the page can reach it is the count of what the server received.
 
 | Property | WebKitGTK | CEF | WKWebView | WebView2 |
 | --- | --- | --- | --- | --- |
-| Tools in parallel, log, result, errors with their code | pass | pass | not attempted | not attempted |
-| `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `importScripts`, `indexedDB` refused by the policy alone | pass | pass | not attempted | not attempted |
-| `CacheStorage` refused by the policy alone | **no**: `caches.open` succeeds | pass | not attempted | not attempted |
-| Same globals absent once removed (`fetch`, `Worker`, `caches`, ...) | pass | pass | not attempted | not attempted |
-| No `window`, `document`, `webFront`, `parent`, `top`, storage in the Worker | pass | pass | not attempted | not attempted |
-| Endless loop stopped by its owner, frame gone, page and next script unaffected | pass | pass | not attempted | not attempted |
-| Result, log and number of calls bounded; the next script runs afterwards | pass | pass | not attempted | not attempted |
-| The page that reloads ends its scripts with `webfront.code.viewlost` | pass | pass | not attempted | not attempted |
-| A hidden view | refused: no hidden mode | refused: no hidden mode | `ViewOptions::visible = false`, not attempted | `ViewOptions::visible = false`, not attempted |
-| Memory a script allocates before the engine stops it | not bounded by WebFront | not bounded by WebFront | not attempted | not attempted |
+| Tools in parallel, log, result, errors with their code | pass | pass | pass | pass |
+| `fetch`, `XMLHttpRequest`, `WebSocket` (also to another port and `WebSocketStream`), `EventSource`, dynamic `import`, `importScripts`, font, nested Worker refused by the policy alone | pass | pass | pass | pass |
+| `indexedDB` and the origin's private file system refused by the policy alone | pass | pass | pass | pass |
+| `CacheStorage` refused by the policy alone | **no**: `caches.open` succeeds | pass | **no**: `caches.open` succeeds | pass |
+| `WebAssembly` | runs: the policy allows the evaluation a script needs; it gives no access the globals do not | runs | runs | runs |
+| Same globals absent once removed (`fetch`, `Worker`, `caches`, ...) | pass | pass | pass | pass |
+| No `window`, `document`, `webFront`, `parent`, `top`, storage in the Worker | pass | pass | pass | pass |
+| Forged, oversized and flooding messages bounded, the page still answering | pass, under 0.1 s | pass, under 0.1 s | pass, up to 0.5 s | pass, under 0.1 s visible, **up to 3 s hidden** |
+| Endless loop stopped by its owner, frame gone, page and next script unaffected | pass | pass | pass | pass |
+| Result, log and number of calls bounded; the next script runs afterwards | pass | pass | pass | pass |
+| The page that reloads ends its scripts with `webfront.code.viewlost` | pass | pass | pass | pass |
+| A hidden window | refused: no hidden mode | refused: no hidden mode | pass (`WKWebViewFrontendWithOptions`, macOS 14 or later) | pass (`WebView2FrontendWithOptions`) |
+| Memory allocated by a script without the engine stopping it | 1 GiB | 256 MiB (all that was asked) | 1 GiB | 1 GiB |
+| A script that allocates **without end** | window lost under a 3 GiB cap (`viewlost` after 2 s); without a cap, WebKit killed the process at 11 GB, the call ended at its delay and the next run was not reached | ends at its delay, the next run works (3 GiB cap) | window lost: process killed or crashed after 24 to 30 s (`viewlost`) | ends at its delay; the next run was not reached within the 180 s of the test, and the next WebView2 test could not create a view |
+| An empty run, median of five / 100 calls in one script | 35 ms / 192 ms | 66 to 82 ms / 186 to 232 ms | 30 ms / 196 ms (hidden: 34 / 426 ms) | 32 ms / 130 ms (hidden: 95 / 65 ms) |
+
+The endless allocation was observed apart from the ordinary runs, which bound it: WKWebView, WebView2 and WebKitGTK by
+[a dispatched CI run](https://github.com/BareNative/WebFront/actions/runs/49875394473) with
+`WEBFRONT_CODE_MEMORY_MIB=Infinity` and a delay of 60 s; CEF and WebKitGTK also on a Linux machine, in a memory-capped
+scope. **Only CEF, under a memory cap, left the application usable** (it was not observed without one): an application that offers
+these tools accepts that a script can cost it its window. Surviving the loss of the web process is followed in
+[#994](https://github.com/BareNative/WebFront/issues/994).
+
+The latencies are one CI run each, on shared runners: they give an order of magnitude, not a comparison of the engines. In
+the hidden WebView2 window the flood of calls ended at its delay (`webfront.timeout`) before it reached the bound on calls.
 
 What this does not show: that no sandbox escape exists in an engine (the policy and the frame are the engine's, so its
-updates matter), or any measure of the memory and CPU a hostile script takes within its delay. The delay, the size of the
-result and of the log, and the number of calls are the bounds WebFront enforces, on the side of C++.
+updates matter), that **nothing bounds the memory** of a script (WebFront does not, and no engine stopped the allocations
+above), or its CPU within its delay. The delay, the size of the result and of the log, and the number of calls are the bounds
+WebFront enforces, on the side of C++.
 
 ## Contracts and limitations
 

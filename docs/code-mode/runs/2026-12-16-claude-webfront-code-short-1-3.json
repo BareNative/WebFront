@@ -1,0 +1,32 @@
+{
+ "schema": 1,
+ "date": "2026-12-16",
+ "client": {
+  "name": "Claude Code",
+  "version": "2.1.348",
+  "codeMode": "off",
+  "setting": "print mode, no built-in tool; no code mode offered"
+ },
+ "model": "claude-sonnet-5-5",
+ "platform": "Linux x86_64 (Xvfb, WebKitGTK)",
+ "mode": "webfront-code",
+ "task": "short-1",
+ "repetition": 3,
+ "succeeded": true,
+ "inputTokens": 11336,
+ "cachedInputTokens": 11332,
+ "outputTokens": 120,
+ "modelTurns": 2,
+ "toolCalls": 2,
+ "resultCharacters": 122,
+ "durationMs": 2836,
+ "answer": {
+  "volts": 1.09,
+  "stage": 0,
+  "digest": "00000000"
+ },
+ "modelCalls": [
+  "mcp__bench__code_read"
+ ],
+ "notes": "tokens reported by the client for the whole conversation; inputTokens includes the cached part"
+}

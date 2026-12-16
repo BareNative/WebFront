@@ -1,0 +1,37 @@
+{
+ "server": "examples/mcp-code (WebFrontMcpCode --port 0), with --direct for the modes without WebFront's executor; a fresh process per run",
+ "environment": "Linux x86_64, Xvfb, WebKitGTK; other builds were running on the machine, so durations include that load",
+ "prompts": {
+  "loop": "Use the tools of the MCP server `bench`. Measure every pin whose name starts with `P1` and report the pin with the highest voltage, and that voltage. Answer with only this JSON: {\"pin\": string, \"volts\": number}",
+  "search": "Use the tools of the MCP server `bench`. Find the first log line that contains `OVERCURRENT` and report its line number (the number the line states) and the three lines before it, oldest first. Do not copy the rest of the log into your answer. Answer with only this JSON: {\"line\": number, \"before\": [string, string, string]}",
+  "build": "Use the tools of the MCP server `bench`. Apply stages 1 to 8 in order with set_stage, checking build_state after each one, and stop with the stage that makes the digest differ from the expected digest of that stage. The expected digests after stages 1 to 8 are: 5d6491dd, a23d2cf9, e8652241, f7842525, 00b534fe, 952295bb, 0150bf17, d234f7ec. Answer with only this JSON: {\"faultyStage\": number}",
+  "short": "Use the tools of the MCP server `bench`. Measure the pin `P3`, then read the build state. Answer with only this JSON: {\"volts\": number, \"stage\": number, \"digest\": string}"
+ },
+ "sentenceAddedForWebfrontCode": "The tools code_read and code_run of this server run one script that calls the other tools.",
+ "expected": {
+  "loop": {
+   "pin": "P11",
+   "volts": 4.48
+  },
+  "search": {
+   "line": 14227,
+   "before": [
+    "line 14224 ch0 rail 4 ok 661",
+    "line 14225 ch1 rail 0 ok 885",
+    "line 14226 ch2 rail 1 ok 163"
+   ]
+  },
+  "build": {
+   "faultyStage": 6
+  },
+  "short": {
+   "volts": 1.09,
+   "stage": 0,
+   "digest": "00000000"
+  }
+ },
+ "systemPrompt": "the client's own, unchanged; Codex was run from an empty directory with --ignore-user-config and --ignore-rules",
+ "claude": "claude -p <prompt> --model claude-sonnet-5-5 --output-format stream-json --verbose --no-session-persistence --setting-sources '' --strict-mcp-config --mcp-config <HTTP server `bench`, header Authorization: Bearer ${BENCH_TOKEN}> --tools '' --allowedTools mcp__bench, with ENABLE_TOOL_SEARCH=false",
+ "codex": "codex exec --ignore-user-config --ignore-rules --skip-git-repo-check --json -C <empty> -s read-only -m gpt-6.1-terra -c model_reasoning_effort=medium -c mcp_servers.bench.url=<url> -c mcp_servers.bench.bearer_token_env_var=BENCH_TOKEN -c mcp_servers.bench.default_tools_approval_mode=approve -c approval_policy=never --disable shell_tool",
+ "codexWithoutCodeMode": "added -c model_catalog_json=<copy of the model's catalogue entry with tool_mode set to direct>, for the modes direct and webfront-code; `--disable code_mode` alone does not turn it off for this model"
+}
