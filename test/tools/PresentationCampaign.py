@@ -179,6 +179,21 @@ def scene_size(output, requested):
     return None, 'the program did not say the size of its scene'
 
 
+def compare_scenes(runs):
+    """Discards the runs whose scene is not the one most of their group rendered (same size asked for, same backend): the
+    height allowed for a title bar must not let two layouts with different scenes be compared."""
+    groups = {}
+    for run in runs:
+        if 'discarded' not in run:
+            groups.setdefault((run['size'], run['backend']), []).append(run)
+    for group in groups.values():
+        scenes = [tuple(run['scene']) for run in group]
+        usual = max(sorted(set(scenes), reverse=True), key=scenes.count)  # a tie goes to the larger, unconstrained scene
+        for run, scene in zip(group, scenes):
+            if scene != usual:
+                run['discarded'] = f'the scene was {scene[0]}x{scene[1]}, other layouts rendered {usual[0]}x{usual[1]}'
+
+
 def column(path, name):
     with open(path) as lines:
         index = lines.readline().strip().split(',').index(name)
@@ -303,6 +318,7 @@ def main():
                               record.get('discarded') or record['display'], record.get('warning', ''), flush=True)
                         with open(options.json, 'w') as out:
                             json.dump(campaign, out, separators=(',', ':'))
+    compare_scenes(campaign['runs'])
     campaign['screensAfter'] = screens()
     with open(options.json, 'w') as out:
         json.dump(campaign, out, separators=(',', ':'))
