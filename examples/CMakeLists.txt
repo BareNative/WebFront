@@ -87,6 +87,20 @@ if(WEBFRONT_ENABLE_NATIVE_RENDERING)
             message(STATUS "Native rendering: no Vulkan headers found, the Windows window stage is not built")
         endif()
     endif()
+    # The Linux stage: a Vulkan engine that loads libvulkan.so.1 at run time (headers only) and hands DMA-BUF images to the GTK
+    # window (docs/NATIVE_RENDERING_LINUX.md). The window's own libraries are loaded at run time too.
+    if(UNIX AND NOT APPLE AND WEBFRONT_EMBED_WEBKITGTK)
+        include(WebFrontVulkanHeaders)
+        webfront_vulkan_headers(WEBFRONT_VULKAN_INCLUDE_DIR)
+        if(WEBFRONT_VULKAN_INCLUDE_DIR)
+            target_include_directories(WebFrontNativeRendering SYSTEM PRIVATE "${WEBFRONT_VULKAN_INCLUDE_DIR}")
+            target_compile_definitions(WebFrontNativeRendering PRIVATE WEBFRONT_VULKAN_ENGINE)
+            target_link_libraries(WebFrontNativeRendering PRIVATE ${CMAKE_DL_LIBS})
+            webfront_setup_frontends_for_target(WebFrontNativeRendering)
+        else()
+            message(STATUS "Native rendering: no Vulkan headers found, the Linux window stage is not built")
+        endif()
+    endif()
     # The bench of docs/PRESENTATION_MEASURE.md: a measurement tool, built on request and never run as a measure by CTest.
     add_executable(WebFrontNativeBench native-rendering/PresentationBench.cpp)
     target_link_libraries(WebFrontNativeBench PRIVATE WebFront WebFront_warnings WebFront_options)
@@ -103,6 +117,16 @@ if(WEBFRONT_ENABLE_NATIVE_RENDERING)
         if(WIN32 AND WEBFRONT_EMBED_WEBVIEW2 AND WEBFRONT_VULKAN_INCLUDE_DIR)
             add_test(NAME NativeRenderingWindow COMMAND WebFrontNativeRendering --window --seconds 3)
             set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+        endif()
+        # The real stage on Linux: a GTK 4 window, the Vulkan engine and WebKitGTK (docs/NATIVE_RENDERING_LINUX.md), on a virtual
+        # display where there is one.
+        if(UNIX AND NOT APPLE AND WEBFRONT_EMBED_WEBKITGTK AND WEBFRONT_VULKAN_INCLUDE_DIR)
+            webfront_find_xvfb(native_display_runner)
+            if(native_display_runner)
+                add_test(NAME NativeRenderingWindow COMMAND "${native_display_runner}" -a $<TARGET_FILE:WebFrontNativeRendering> --window --seconds 3)
+                set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77
+                    ENVIRONMENT "GDK_BACKEND=x11;GSK_RENDERER=gl;NO_AT_BRIDGE=1")
+            endif()
         endif()
         # One short campaign proves the command and its result files; it measures nothing.
         add_test(NAME NativeBenchCommand COMMAND ${CMAKE_COMMAND} -DBENCH=$<TARGET_FILE:WebFrontNativeBench> -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/native-bench

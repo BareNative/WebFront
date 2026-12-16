@@ -15,7 +15,7 @@ if ! grep -Eq "version ${reference_major}\." <<< "$version"; then
     echo "warning: the reference is clang-format ${reference_major}.x, this is: $version" >&2
 fi
 
-exempt='^(include/webfront/system/(DeveloperBootstrapData|DeveloperIndexHtmlData|DeveloperReleaseData|DomInterpreterData|FallbackIndexHtmlData|FallbackModuleData|FaviconData|WebFrontJsData)\.hpp|test/unit/GzipFixtures\.hpp)$'
+exempt='^(include/webfront/system/(DeveloperBootstrapData|DeveloperIndexHtmlData|DeveloperReleaseData|DomInterpreterData|FallbackIndexHtmlData|FallbackModuleData|FaviconData|WebFrontJsData)\.hpp|test/unit/GzipFixtures\.hpp|examples/native-rendering/BoingShaderSpirv\.hpp)$'
 
 status=0
 count=0
