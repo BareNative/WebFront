@@ -52,9 +52,9 @@ struct PointerEvent {
     PointerType              type{PointerType::mouse};
     PointerPhase             phase{PointerPhase::moved};
     Point                    position{};
-    std::uint32_t            buttons{0};  ///< Buttons down, bit 0 the primary one.
-    std::optional<double>    pressure{};  ///< 0 to 1, when the device reports it.
-    std::chrono::nanoseconds time{0};     ///< Of the host's monotonic clock, at reception.
+    std::uint32_t            buttons{0};     ///< Buttons down, bit 0 the primary one.
+    std::optional<double>    pressure{};     ///< 0 to 1, when the device reports it.
+    std::chrono::nanoseconds time{0};        ///< Of the host's monotonic clock, at reception.
     Generation               generation{0};  ///< The surface the adapter saw, 0 for the current one.
 };
 
@@ -84,7 +84,7 @@ struct GestureEvent {
 
 /// @brief Where an event is on the surface.
 struct ScenePoint {
-    double x{0};  ///< Logical units from the top left of the surface, as displayed.
+    double x{0};       ///< Logical units from the top left of the surface, as displayed.
     double y{0};
     double pixelX{0};  ///< Pixels of the surface in its natural orientation: the rotation of the display is taken out.
     double pixelY{0};
@@ -141,8 +141,7 @@ using SceneInput = std::variant<ScenePointer, SceneWheel, SceneGesture>;
 class SceneInputQueue {
 public:
     /// `wake` runs on the thread that added an input when the queue was empty; it must return at once.
-    explicit SceneInputQueue(std::size_t capacityValue = 256, std::function<void()> wakeEngine = {})
-        : capacity(capacityValue), wake(std::move(wakeEngine)) { }
+    explicit SceneInputQueue(std::size_t capacityValue = 256, std::function<void()> wakeEngine = {}) : capacity(capacityValue), wake(std::move(wakeEngine)) { }
 
     /// Starts a stream. False when there is no room for both ends of it: nothing of it must then be given to the queue.
     [[nodiscard]] bool open(SceneInput input) {
@@ -218,8 +217,7 @@ private:
     static bool isUpdate(const SceneInput& input) {
         if (const auto* pointer = std::get_if<ScenePointer>(&input))
             return pointer->event.phase == PointerPhase::moved || pointer->event.phase == PointerPhase::hover;
-        const auto phase = std::holds_alternative<SceneWheel>(input) ? std::get<SceneWheel>(input).event.phase
-                                                                      : std::get<SceneGesture>(input).event.phase;
+        const auto phase = std::holds_alternative<SceneWheel>(input) ? std::get<SceneWheel>(input).event.phase : std::get<SceneGesture>(input).event.phase;
         return phase == GesturePhase::none || phase == GesturePhase::changed;
     }
     /// Whether `next` can replace `waiting` without losing a change the engine must see.
@@ -233,7 +231,7 @@ private:
     /// The latest position, with the movement of both.
     static void merge(SceneInput& waiting, SceneInput next) {
         if (auto* wheel = std::get_if<SceneWheel>(&next)) {
-            const auto& earlier = std::get<SceneWheel>(waiting).event;
+            const auto& earlier  = std::get<SceneWheel>(waiting).event;
             wheel->event.deltaX += earlier.deltaX;
             wheel->event.deltaY += earlier.deltaY;
         } else if (auto* gesture = std::get_if<SceneGesture>(&next)) {

@@ -37,8 +37,8 @@
 namespace webfront::graphics {
 
 enum class Recipient : std::uint8_t {
-    none,  ///< Nobody: the event is to be swallowed.
-    page,  ///< The adapter gives it to the web view.
+    none,   ///< Nobody: the event is to be swallowed.
+    page,   ///< The adapter gives it to the web view.
     scene,  ///< The router has queued it for the engine.
 };
 
@@ -60,7 +60,7 @@ enum class ReleaseCause : std::uint8_t {
 };
 
 enum class RegionsState : std::uint8_t {
-    absent,  ///< None published since the view, the document or the connection changed.
+    absent,   ///< None published since the view, the document or the connection changed.
     valid,
     stale,    ///< Published for another surface or geometry.
     refused,  ///< The last publication was out of bounds or of another version.
@@ -79,8 +79,8 @@ public:
             cancelScene();
         const bool reshaped = replaced || shape.bounds.width != geometry.bounds.width || shape.bounds.height != geometry.bounds.height
                               || shape.scale != geometry.scale || shape.rotation != geometry.rotation || shape.safeArea != geometry.safeArea;
-        current  = published;
-        geometry = shape;
+        current             = published;
+        geometry            = shape;
         if (reshaped)
             newEpoch();
     }
@@ -94,8 +94,8 @@ public:
     }
     /// Takes back what `cause` affects. Returns the page's contacts, for the adapter to cancel them in the web view.
     std::vector<ContactId> release(ReleaseCause cause) {
-        const bool fromScene = cause != ReleaseCause::viewReplaced && cause != ReleaseCause::disconnected;
-        const bool fromPage  = cause != ReleaseCause::surfaceLost;
+        const bool             fromScene = cause != ReleaseCause::viewReplaced && cause != ReleaseCause::disconnected;
+        const bool             fromPage  = cause != ReleaseCause::surfaceLost;
         std::vector<ContactId> cancelled;
         if (fromScene)
             cancelScene();
@@ -236,8 +236,8 @@ private:
         const auto found = recipientAt(position);
         if (found != Recipient::scene)
             return found;
-        const bool inside = position.x >= geometry.bounds.x && position.y >= geometry.bounds.y
-                            && position.x < geometry.bounds.x + geometry.bounds.width && position.y < geometry.bounds.y + geometry.bounds.height;
+        const bool inside = position.x >= geometry.bounds.x && position.y >= geometry.bounds.y && position.x < geometry.bounds.x + geometry.bounds.width
+                            && position.y < geometry.bounds.y + geometry.bounds.height;
         return hasSurface() && inside ? Recipient::scene : Recipient::none;
     }
     void newEpoch() {
@@ -320,9 +320,9 @@ private:
     bool endHover(const PointerEvent& event) {
         const auto was = std::exchange(hoverOn, Recipient::none);
         if (was == Recipient::scene) {
-            auto leaving  = event;
+            auto leaving    = event;
             leaving.contact = 0;
-            leaving.phase = PointerPhase::left;
+            leaving.phase   = PointerPhase::left;
             scene->close(onScene(leaving));
         }
         return was == Recipient::page;

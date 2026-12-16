@@ -41,16 +41,16 @@ struct Region {
 
 /// @brief A complete description of what belongs to the page: it replaces the previous one.
 struct RegionSet {
-    std::uint32_t version{regionsVersion};
-    ViewId        view{0};        ///< From the proof of the publishing connection, never from the page.
-    Generation    generation{0};  ///< The surface the page measured for.
-    std::uint64_t epoch{0};       ///< The geometry it measured for, as the host numbers it.
-    std::uint64_t document{0};    ///< Drawn by each loaded document: a new one starts its sequence again.
-    std::uint64_t sequence{0};    ///< Increasing within a document.
-    double        viewportWidth{0};
-    double        viewportHeight{0};
-    bool          modal{false};  ///< The whole view is the page's.
-    std::vector<Region> regions{};  ///< From the bottom to the top.
+    std::uint32_t       version{regionsVersion};
+    ViewId              view{0};        ///< From the proof of the publishing connection, never from the page.
+    Generation          generation{0};  ///< The surface the page measured for.
+    std::uint64_t       epoch{0};       ///< The geometry it measured for, as the host numbers it.
+    std::uint64_t       document{0};    ///< Drawn by each loaded document: a new one starts its sequence again.
+    std::uint64_t       sequence{0};    ///< Increasing within a document.
+    double              viewportWidth{0};
+    double              viewportHeight{0};
+    bool                modal{false};  ///< The whole view is the page's.
+    std::vector<Region> regions{};     ///< From the bottom to the top.
 };
 
 /// @brief What became of a publication.
