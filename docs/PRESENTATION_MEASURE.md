@@ -103,5 +103,11 @@ whether a path holds its rate. A mean of 4.17 ms with a p99 of 12 ms drops frame
 
 `test/unit/GraphicsMeasureTests.cpp` checks the percentiles, the missed sequences and intervals, the absent data, the claims of a displayed rate
 and the exports on synthetic traces whose values are computed by hand. `NativeBenchCommand` runs one short campaign and checks its files.
-**No display rate and no input latency to a screen has been measured**: that waits for campaigns on hardware with the real engines of the adapters (#932).
-A first figure for a real engine in a real window, on a virtual monitor, is in the [Linux adapter's guide](NATIVE_RENDERING_LINUX.md#cadence-against-the-panel).
+
+A first campaign with a real engine on a physical screen is in the
+[Linux adapter's guide](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen): display times from a compositor, one 60 Hz screen, one
+GPU. **No input latency to a screen has been measured**, and the campaigns that cover the other systems and faster screens are
+still to run (#932).
+
+A toolkit's "presentation time" is not necessarily one: GTK 4.22's on Wayland is an estimate from the frame callback. Name the
+source only after checking where the stamp comes from.

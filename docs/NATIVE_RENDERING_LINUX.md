@@ -112,10 +112,20 @@ it: the page's background is made transparent, its controls stay, and the animat
 animation frame. A display that does not pass the proof ends the run with status 77 and the reason; `--panel-fallback` asks for
 the panel instead, and the run says so.
 
-`--report` (implied by `--output`) prints the intervals of the engine's frames, from the program's clock, and those of the
-frames GTK painted, from the compositor's presentation feedback (`GdkFrameTimings`, `Window::recordFrameTimings()`). They are
-two traces of the [presentation measure](PRESENTATION_MEASURE.md): GTK does not say which engine frame a painted frame shows.
-Where the compositor reports no presentation time (X11 under Xvfb) the second one is declared not measured.
+`--report` (implied by `--output`) prints the intervals of the engine's frames, from the program's clock, and what GTK says of
+the frames it painted (`Window::recordFrameTimings()`). `--size WxH` sets the window's size without the panel, so that the
+panel layout and the overlay render a scene of the same size. They are two traces of the
+[presentation measure](PRESENTATION_MEASURE.md): GTK does not say which engine frame a painted frame shows. What a
+`GdkFrameTimings` presentation time is worth depends on the backend (GTK 4.22.4):
+
+| Backend | `gdk_frame_timings_get_presentation_time()` | In `--report` |
+| --- | --- | --- |
+| X11 | the window manager's report (`_NET_WM_FRAME_DRAWN` and `_NET_WM_FRAME_TIMINGS`) | recorded as the display stage |
+| Wayland | an estimate: the time of the frame callback plus one refresh; `wp_presentation` only feeds GTK's predictions | declared not measured |
+| Xvfb, no window manager | none | declared not measured |
+
+Under Wayland the compositor's own times are in the protocol log (`WAYLAND_DEBUG=client`, the `presented` events of
+`wp_presentation`); `test/tools/PresentationCampaign.py` reads them (see [on a real screen](#cadence-on-a-real-screen)).
 
 ## Overlay: the page over the scene
 
@@ -170,32 +180,74 @@ The `WebKitGTKNativeRendering` tests run the Vulkan engine under the page:
 - **Refusal** (`overlay-refused`, `overlay-fallback`): an opaque probe page stands for a display that cannot do it; the stage
   refuses with its reason, and lays the page beside the scene only when `--panel-fallback` asked for it.
 
-### Cadence against the panel
+### Cadence on a real screen
 
-The same example, scene and load (2 passes) on the same machine, 10 s a run, three runs of each layout: a headless Mutter
-(GNOME Shell) Wayland compositor with a 1920 x 1080 virtual monitor at 60 Hz, AMD Radeon AI PRO R9700 (RADV), GTK 4.22 Vulkan
-renderer, `imageImport`. Intervals between the compositor's presentation times of the window's frames, range over the runs:
+The same example, Vulkan engine, scene and load (2 passes) on one machine and one screen: AMD Radeon AI PRO R9700 (RADV),
+kernel 7.0, GNOME Shell 50.1, GTK 4.22.4, `imageImport`, a 3840 x 2160 screen at 59.997 Hz and scale 1 (the primary one; a
+second screen was connected and the measured window was never on it). Five runs of 10 s of each layout, interleaved, on a
+desktop in use and a machine loaded by other work (1 min load average 5 to 11 on 24 threads); the idle inhibitor was held so
+that the screen could not blank. The panel window is widened by the panel, so that all layouts render the same scene. No
+input was injected. Two backends:
 
-| Layout | p50 | p95 | p99 | max |
-| --- | --- | --- | --- | --- |
-| panel beside the scene | 16.66 ms | 16.85 to 16.86 ms | 17.00 to 17.08 ms | 17.2 to 29.4 ms |
-| static HUD over the scene | 16.66 ms | 16.88 to 16.89 ms | 17.02 to 17.06 ms | 17.7 to 43.0 ms |
-| animated HUD over the scene | 16.66 to 16.67 ms | 16.86 to 16.87 ms | 17.01 to 17.07 ms | 17.2 to 19.5 ms |
+* **Wayland**, native client, GTK's Vulkan renderer. Times are the compositor's `wp_presentation` events, all flagged vsync,
+  hardware clock and hardware completion, never zero copy (the window is composited), none discarded.
+* **X11 client through Xwayland under Mutter**, GTK's GL renderer. Times are the window manager's `_NET_WM_FRAME_TIMINGS`
+  report. This is not an X11 or Xorg session: the compositor is the same Wayland compositor.
 
-At this size and on this GPU the overlay costs no frame: the three layouts keep the monitor's 60 Hz, and the isolated long
-intervals are not specific to one layout. It says nothing about a physical display, a higher refresh rate, a larger window,
-another GPU, or the latency of an input to the screen; CPU and GPU use were not measured.
+Intervals between presented frames, ranges over the runs; "missed" counts, per run, the intervals longer than 1.5 periods of
+about 590:
 
-The compositor is started for the measure in a D-Bus session and a runtime directory of its own:
+| Scene, backend | Layout | p50 | p95 | p99 | max | missed per run |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1100 x 640, Wayland | panel | 16.67 ms | 16.67 ms | 16.67 to 33.33 ms | 33.3 to 116.7 ms | 1 to 10 |
+| | static HUD | 16.67 ms | 16.67 ms | 16.67 to 50.00 ms | 50.0 to 100.0 ms | 1 to 9 |
+| | animated HUD | 16.67 ms | 16.67 ms | 16.67 ms | 50.0 to 83.3 ms | 1 to 4 |
+| 1100 x 640, Xwayland | panel | 16.67 ms | 16.67 ms | 16.67 to 50.00 ms | 50.0 to 66.7 ms | 1 to 8 |
+| | static HUD | 16.67 ms | 16.67 ms | 16.67 to 50.00 ms | 66.7 to 83.3 ms | 1 to 6 |
+| | animated HUD (4 runs) | 16.67 ms | 16.67 ms | 16.67 to 33.33 ms | 66.7 to 116.7 ms | 1 to 8 |
+| 2560 x 1440, Wayland | panel | 16.67 ms | 16.67 ms | 16.67 to 50.00 ms | 66.7 to 83.3 ms | 1 to 8 |
+| | static HUD | 16.67 ms | 16.67 ms | 16.67 ms | 66.7 to 100.0 ms | 1 to 4 |
+| | animated HUD | 16.67 ms | 16.67 ms | 16.67 to 50.00 ms | 66.7 to 83.3 ms | 1 to 11 |
+| 2560 x 1440, Xwayland | panel | 16.67 ms | 16.67 ms | 16.67 to 50.00 ms | 50.0 to 66.7 ms | 1 to 7 |
+| | static HUD | 16.67 ms | 16.67 ms | 16.67 to 50.00 ms | 50.0 to 83.3 ms | 4 to 11 |
+| | animated HUD | 16.67 ms | 16.67 ms | 16.67 to 50.00 ms | 66.7 to 100.0 ms | 4 to 8 |
+
+The engine produced 60 frames a second in every run. One run of the 60 was discarded (the window was covered). On Wayland no
+layout stands out. Under Xwayland at 2560 x 1440 the two HUD layouts missed somewhat more intervals than the panel, on
+overlapping ranges and a loaded machine: five runs do not establish a cause. The summaries, the intervals of every run and the
+state of the session around it are in
+[`benchmarks/linux-native-rendering-screen-2026-12-16.json`](benchmarks/linux-native-rendering-screen-2026-12-16.json):
 
 ```bash
-dbus-run-session -- sh -c 'gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080 --wayland-display wf & \
-    sleep 5; WAYLAND_DISPLAY=wf GDK_BACKEND=wayland ./build-gtk/examples/WebFrontNativeRendering --window --report'
+gnome-session-inhibit --inhibit idle python3 test/tools/PresentationCampaign.py \
+    --program build-gtk/examples/WebFrontNativeRendering --json result.json \
+    --size wayland=1100x677,x11=1100x640 --size wayland=2560x1477,x11=2560x1440
 ```
 
-Not verified: a real X11 session (only Xvfb, so no window manager, no compositor's cadence and no presentation feedback on
-X11); real pointer and key events under Wayland (the event test injects into X); touch, input methods and drag and drop; the
-cadence on a physical screen; compositors other than the ones above.
+(The extra 37 units under Wayland are the title bar GTK draws inside the window. Run it with the screen unlocked; the windows
+open and close on it for about twelve minutes.)
+
+**A withdrawn figure.** An earlier version of this guide gave the cadence of a headless Mutter compositor from GTK's
+presentation times. On Wayland those are estimates from frame callbacks, not times a frame was shown: the table is removed.
+
+**A real X11 session is still not measured** (GNOME 50 has none, and the machine had no Xorg). On a machine that has an X11
+session with a compositing window manager (for instance KDE Plasma on X11), build as above, log into that session and run,
+for each layout, several times:
+
+```bash
+for mode in panel static-hud animated-hud; do
+    WEBFRONT_DISPLAY_KIND=physical GDK_BACKEND=x11 ./build-gtk/examples/WebFrontNativeRendering \
+        --window --mode $mode --seconds 10 --load 2 --size 1100x640 --output out/$mode
+done
+```
+
+`out/<layout>/<layout>-window.json` holds the window manager's times where it reports them; where it does not, the report says
+the cadence is not measured. The campaign tool itself checks a GNOME session and does not run there.
+
+Not measured: a real X11 (Xorg) session; input-to-image latency; photons on the panel (no external capture); CPU and GPU use
+per layout (the recorded process CPU time includes start-up and, on Wayland, the protocol log, and the GPU figure is the whole
+device's); refresh rates other than 60 Hz; other GPUs and compositors. Not verified: real pointer and key events under
+Wayland (the event test injects into X); touch, input methods and drag and drop.
 
 ## What was validated
 
@@ -205,7 +257,8 @@ cadence on a physical screen; compositors other than the ones above.
 | the same, Vulkan renderer | the same |
 | Xvfb, GL renderer, the AMD GPU or lavapipe (llvmpipe) | the same |
 | Xvfb, software Cairo renderer (the default of the browser tests) | `imageImport` refused with the renderer's name; `cpuImageCopy` offered and used; overlay qualified, real X events delivered |
-| headless Mutter (Wayland), Vulkan renderer, the AMD GPU | `imageImport`, overlay qualified, static and animated HUD, cadence above |
+| headless Mutter (Wayland), Vulkan renderer, the AMD GPU | `imageImport`, overlay qualified, static and animated HUD |
+| GNOME Shell 50.1 on a 3840 x 2160 screen at 60 Hz, native Wayland and X11 clients through Xwayland | `imageImport`, overlay qualified, [cadence](#cadence-on-a-real-screen) |
 | no display, or no Vulkan driver | the stage says why and ends with status 77 |
 
 The conformance fixture of the desktop adapters (`adapterConformance`) passes on a real window. Scenarios: deferred creation,
@@ -222,7 +275,8 @@ What this does not prove:
   not measured here. Use the [presentation measure](PRESENTATION_MEASURE.md) to compare `cpuImageCopy` and `imageImport` on
   your machine: a submission-only trace never claims a displayed rate.
 - A virtual machine or Xvfb has no real display cadence; its figures are marked as such by the protocol.
-- One GPU vendor (AMD) and the software driver; no NVIDIA or Intel driver was tried. No real X11 session, only Xvfb.
+- One GPU vendor (AMD) and the software driver; no NVIDIA or Intel driver was tried. No real X11 session: Xvfb, and X11 clients
+  through Xwayland under Mutter.
 - The continuous integration runners have no GPU: they run the engine on lavapipe, and skip the import where the container
   cannot export or import a DMA-BUF.
 

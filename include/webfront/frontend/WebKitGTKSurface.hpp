@@ -176,6 +176,7 @@ public:
     Object (*clockTimings)(Object, std::int64_t)              = symbol<decltype(clockTimings)>("gdk_frame_clock_get_timings");
     int (*timingsComplete)(Object)                            = symbol<decltype(timingsComplete)>("gdk_frame_timings_get_complete");
     std::int64_t (*timingsPresentation)(Object)               = symbol<decltype(timingsPresentation)>("gdk_frame_timings_get_presentation_time");
+    std::int64_t (*timingsRefresh)(Object)                    = symbol<decltype(timingsRefresh)>("gdk_frame_timings_get_refresh_interval");
     std::int64_t (*timingsFrameTime)(Object)                  = symbol<decltype(timingsFrameTime)>("gdk_frame_timings_get_frame_time");
     Object (*evaluateFinish)(Object, Object, webkitgtk::Api::Error**) = symbol<decltype(evaluateFinish)>("webkit_web_view_evaluate_javascript_finish");
 };
@@ -554,8 +555,12 @@ private:
 /// @brief What GTK knows of one frame it painted, times in microseconds of CLOCK_MONOTONIC.
 struct FrameTiming {
     std::int64_t counter{0};
-    std::int64_t painted{0};    ///< The frame time of the paint.
-    std::int64_t presented{0};  ///< When the compositor says it showed the frame (Wayland presentation feedback); 0 when it says nothing.
+    std::int64_t painted{0};  ///< The frame time of the paint.
+    /// GTK's presentation time, 0 when it has none. What it is depends on the backend (GTK 4.22.4). On X11 it is the window
+    /// manager's report (`_NET_WM_FRAME_TIMINGS`). On Wayland it is an estimate, the frame callback's time plus one refresh:
+    /// GTK uses `wp_presentation` for its predictions only, so it must not be published as a time the display showed a frame.
+    std::int64_t presented{0};
+    std::int64_t refresh{0};  ///< The refresh interval GTK holds for the frame (on X11, the window manager's), 0 when unknown.
 };
 
 /// @brief What the window still holds, for the conformance fixture and for a leak test.
@@ -692,8 +697,8 @@ public:
     /// Runs a script in the last mounted view and gives its value as a string: for a test or a diagnostic. Empty without a view,
     /// when the script failed, or when it did not answer within `within`. On the interface thread; it serves GTK's events meanwhile.
     [[nodiscard]] std::optional<std::string> evaluate(const std::string& script, std::chrono::milliseconds within = std::chrono::seconds(10));
-    /// Keeps what GTK says of the frames it paints from now on (at most `most`), or stops and forgets. The compositor's time of a
-    /// frame exists where the platform reports it (Wayland); under X11 without it, `presented` stays 0.
+    /// Keeps what GTK says of the frames it paints from now on (at most `most`), or stops and forgets. See `FrameTiming::presented`
+    /// for what a presentation time is worth: without a window manager that reports it (Xvfb), it stays 0.
     void recordFrameTimings(bool record, std::size_t most = 100'000) {
         timingLimit = record ? most : 0;
         timings.clear();
@@ -1045,7 +1050,7 @@ private:
             if (frame && !g.timingsComplete(frame))
                 return;
             if (frame)
-                timings.push_back({counter, g.timingsFrameTime(frame), g.timingsPresentation(frame)});
+                timings.push_back({counter, g.timingsFrameTime(frame), g.timingsPresentation(frame), g.timingsRefresh(frame)});
             lastTimed = counter;
         }
     }

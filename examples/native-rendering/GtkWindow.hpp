@@ -56,6 +56,10 @@ struct Options {
     std::function<void(const std::string&)> refused{};
     /// Prints the cadence of the engine and, where the compositor reports it, of the window.
     bool report{false};
+    /// When above 0, the window's size without the panel, so that both layouts render a scene of the same size: the panel
+    /// layout is widened by the panel. `width` and `height` are then ignored.
+    int sceneWidth{0};
+    int sceneHeight{0};
     /// Empty, or a directory where the measures of `report` are written as JSON and CSV (docs/PRESENTATION_MEASURE.md).
     std::string output{};
 };
@@ -105,9 +109,16 @@ inline webfront::graphics::measure::DisplayKind declaredDisplay() {
     return measure::DisplayKind::unknown;
 }
 
-/// The engine's frames (up to the hand-over to the window) and the window's frames as the compositor reports them: two traces,
-/// because GTK does not say which of the engine's frames a painted frame shows. False when a requested file was not written.
-inline bool report(const Options& run, Measures& measures, const std::vector<webfront::frontend::gtksurface::FrameTiming>& timings, bool imported) {
+/// The engine's frames (up to the hand-over to the window) and the frames GTK painted: two traces, because GTK does not say
+/// which of the engine's frames a painted frame shows. `estimated` (Wayland) means GTK's presentation times are its own
+/// estimates (`FrameTiming::presented`): they are then not recorded as display stamps. False when a requested file was not
+/// written.
+inline bool report(const Options&                                                  run,
+                   Measures&                                                       measures,
+                   const std::vector<webfront::frontend::gtksurface::FrameTiming>& timings,
+                   bool                                                            imported,
+                   std::pair<int, int>                                             scene,
+                   bool                                                            estimated) {
     namespace measure = webfront::graphics::measure;
     measure::Trace engine;
     engine.name           = std::string(toString(run.mode)) + " engine";
@@ -125,20 +136,28 @@ inline bool report(const Options& run, Measures& measures, const std::vector<web
             });
     }
     measure::Trace window;
-    window.name     = std::string(toString(run.mode)) + " window";
-    window.clock    = "CLOCK_MONOTONIC";
-    window.display  = measures.display;
-    window.targetHz = run.rate;
-    window.sources  = {measure::Source::none, measure::Source::none, measure::Source::none, measure::Source::compositorFeedback};
+    window.name       = std::string(toString(run.mode)) + " window";
+    window.clock      = "CLOCK_MONOTONIC";
+    window.display    = measures.display;
+    window.targetHz   = run.rate;
+    const auto source = estimated ? measure::Source::none : measure::Source::compositorFeedback;
+    window.sources    = {measure::Source::none, measure::Source::none, measure::Source::none, source};
     for (const auto& timing : timings)
-        if (timing.presented > 0)
+        if (timing.presented > 0 && !estimated)
             window.frames.push_back({
                 .sequence = static_cast<std::uint64_t>(timing.counter),
                 .at       = {std::nullopt, std::nullopt, std::nullopt, timing.presented * 1000}
             });
     bool written = true;
     for (const auto* trace : {&engine, &window}) {
-        const auto summary = measure::summarize(*trace);
+        auto summary = measure::summarize(*trace);
+        summary.notes.push_back("scene " + std::to_string(scene.first) + "x" + std::to_string(scene.second) + " logical units");
+        if (trace == &window)
+            summary.notes.push_back(std::to_string(timings.size()) + " frames painted by GTK, " + std::to_string(trace->frames.size()) + " with a display time"
+                                    + (estimated ? " (on Wayland GTK only estimates them: read the compositor's wp_presentation feedback)" : ""));
+        // Which screen the window was on shows in its refresh, when there are several.
+        if (trace == &window && !estimated && !timings.empty())
+            summary.notes.push_back("refresh interval reported: " + std::to_string(timings.back().refresh) + " us");
         for (const auto& item : summary.stages)
             if (item.intervalMs && (item.stage == measure::Stage::presentation || item.stage == measure::Stage::display))
                 std::printf("%s: %zu frames, interval p50 %.2f ms, p95 %.2f ms, p99 %.2f ms, max %.2f ms\n",
@@ -148,10 +167,13 @@ inline bool report(const Options& run, Measures& measures, const std::vector<web
                             item.intervalMs->p95,
                             item.intervalMs->p99,
                             item.intervalMs->max);
+        if (trace == &window)
+            std::printf("scene %dx%d, %zu frames painted by GTK, %zu with a display time\n", scene.first, scene.second, timings.size(), trace->frames.size());
         if (trace == &window && trace->frames.empty())
-            std::printf("%s: %zu frames painted, the compositor reported no presentation time: the cadence on screen is not measured here\n",
+            std::printf("%s: the cadence on screen is not measured here: %s\n",
                         summary.name.c_str(),
-                        timings.size());
+                        estimated ? "on Wayland GTK only estimates presentation times (docs/NATIVE_RENDERING_LINUX.md)"
+                                  : "nothing reported a presentation time");
         if (!run.output.empty()) {
             std::error_code ignored;  // the write below says whether the directory serves
             std::filesystem::create_directories(run.output, ignored);
@@ -247,6 +269,10 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
     windowOptions.layout = run.mode == Mode::panel ? gtk::Layout::panel : gtk::Layout::overlay;
     std::shared_ptr<gtk::Window> window;
     const auto                   open = [&]() -> bool {
+        if (run.sceneWidth > 0 && run.sceneHeight > 0) {
+            windowOptions.width  = run.sceneWidth + (windowOptions.layout == gtk::Layout::panel ? windowOptions.panelWidth : 0);
+            windowOptions.height = run.sceneHeight;
+        }
         try {
             window = gtk::Window::create(windowOptions);
         } catch (const std::exception& error) {
@@ -399,6 +425,7 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
     const auto done    = presenter.telemetry();
     const auto shown   = window->images()->shownFrames();
     const auto timings = window->frameTimings();
+    const auto scene   = window->pictureSize();
     window->close();
     window->pump();
     const bool stopped = presenter.stop();
@@ -416,7 +443,13 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
                 static_cast<unsigned long long>(shown),
                 static_cast<unsigned long long>(engine.skippedFrames()),
                 engine.deviceName().c_str());
-    const bool measured = !run.report || gtkstage::report(run, measures, timings, presentation == gfx::Presentation::imageImport);
+    const bool measured = !run.report
+                          || gtkstage::report(run,
+                                              measures,
+                                              timings,
+                                              presentation == gfx::Presentation::imageImport,
+                                              scene,
+                                              window->environment().backend == gtk::Backend::wayland);
     if (!stopped || !idle || *idle != gfx::IdleStatus::idle) {
         std::cerr << "the engine did not give the surface back\n";
         return 1;

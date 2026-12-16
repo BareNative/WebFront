@@ -377,7 +377,7 @@ int hud(nativerender::Mode mode) {
         std::ranges::sort(intervals);
         if (!timed.empty())
             std::cout << "painted over " << (timed.back().painted - timed.front().painted) / 1000 << " ms, " << intervals.size()
-                      << " intervals presented by the compositor"
+                      << " intervals between GTK's presentation times (estimates on Wayland)"
                       << (intervals.empty() ? std::string{} : ", median " + std::to_string(intervals[intervals.size() / 2]) + " ms") << '\n';
         if (frames < 20)
             return "the scene barely moved under the page";
