@@ -275,14 +275,34 @@ int main() {
                         {
                             bench.reset();
                             Client direct{*service};
-                            direct.call("measure", R"({"pin":"P1"})");
-                            direct.call("build_state");
-                            record("short", "direct", direct, 0, true);
+                            // Both answers are read and compared with what the fixture defines for a bench just reset.
+                            const auto reading = measurement(direct.call("measure", R"({"pin":"P1"})"));
+                            const auto state   = structured(direct.call("build_state"));
+                            bool       right   = reading && reading->pin == "P1" && std::abs(reading->volts - mcp_code::voltsOf(1)) < 1e-9 && state;
+                            if (right) {
+                                const webfront::mcp::transport::Object built{*state, bodyLimit};
+                                right = built.raw("stage") == "0" && built.string("digest") == "00000000";
+                            }
+                            record("short", "direct", direct, 0, right);
                             const auto before = nested.load();
                             Client     script{*service};
                             const auto answer = script.call("code_read",
                                                             R"({"script":"return [await tools.measure({pin: 'P1'}), await tools.build_state()];"})");
-                            record("short", "webfront-code", script, nested.load() - before, has(answer, "\"pin\":\"P1\""));
+                            bool both = false;
+                            if (const auto content = structured(answer)) {
+                                const auto             value = webfront::mcp::transport::Object{*content, bodyLimit}.raw("value");
+                                webfront::json::Reader reader{value};
+                                std::vector<std::string> elements;
+                                reader.array([&] {
+                                    elements.emplace_back(reader.rawValue());
+                                });
+                                if (elements.size() == 2) {
+                                    const webfront::mcp::transport::Object measured{elements[0], bodyLimit}, built{elements[1], bodyLimit};
+                                    both = measured.string("pin") == "P1" && std::abs(std::stod(measured.raw("volts")) - mcp_code::voltsOf(1)) < 1e-9
+                                           && built.raw("stage") == "0" && built.string("digest") == "00000000";
+                                }
+                            }
+                            record("short", "webfront-code", script, nested.load() - before, both);
                         }
                     } catch (const std::exception& error) {
                         std::cerr << "FAILED: " << error.what() << '\n';
