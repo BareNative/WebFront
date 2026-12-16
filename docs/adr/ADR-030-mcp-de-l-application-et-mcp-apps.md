@@ -12,6 +12,7 @@
 | 1.5 | 2026-12-11 | Acceptée | Ambroise Leclerc | Issue #890 : un outil `.model` peut fournir ses schémas et échanger du texte JSON (section 3). L'API des vues ne change pas. | #890 |
 | 1.6 | 2026-12-11 | Acceptée | Ambroise Leclerc | Issue #891 : l'application peut observer l'ouverture d'une session (section 8). | #891 |
 | 1.7 | 2026-12-11 | Acceptée | Ambroise Leclerc | Issue #892 : l'application peut fournir le jeton (section 4). | #892 |
+| 1.8 | 2026-12-16 | Acceptée | Ambroise Leclerc | Issue #946 (ADR-032) : le contrat de valeurs admet le dictionnaire à clés textuelles et la variante (section 3). Le codage binaire du pont ne change pas. | Branche `946-values-dictionaries-variants` |
 
 ## État et portée
 
@@ -175,6 +176,16 @@ l'`outputSchema` décrit exactement cette enveloppe. L'outil fournit aussi un `c
 La vue décode le résultat structuré avec le descripteur du résultat : le booléen `false` et la chaîne `"false"`
 restent distincts. Un résultat `isError` porte le message et le code métier ; l'adaptateur rejette la Promise avec
 ce code. Une erreur de protocole ou un résultat incompatible rejette aussi la Promise.
+
+**Dictionnaires et variantes (version 1.8).** `std::map` et `std::unordered_map` à clé `std::string` sont un objet JSON
+dont les membres sont les clés (triées dans un résultat, une clé donnée deux fois est refusée), de schéma
+`{"type":"object","additionalProperties":V}` ; la valeur n'est pas `optional`, car un membre `null` et un membre absent
+seraient confondus. `std::variant<A, B, ...>` (au moins deux types distincts, ni `std::monostate` ni `optional`) est
+`{"index":N,"value":...}`, schéma `oneOf` des alternatives, et se lit côté fenêtre comme `[index, value]`. Pour la vue,
+la table de formes gagne `{"m":V}` (liste de couples `[clé, valeur]`, que la vue accepte aussi d'une `Map`) et
+`{"v":[...]}` ; les deux pages observent les mêmes valeurs (`mcp-view-specs.mjs`). Les bornes sont celles de tout le
+contrat (32 niveaux, 60 000 octets en entrée, 1 MiB en sortie) ; une clé qui n'est pas du texte, une variante d'un seul
+type ou répétant un type ne compile pas.
 
 **Schémas fournis par l'application (version 1.5).** Un outil du seul catalogue MCP peut donner son `inputSchema` et son
 `outputSchema`, recevoir ses arguments en texte JSON et rendre un objet JSON et un texte, pour les valeurs que ce contrat

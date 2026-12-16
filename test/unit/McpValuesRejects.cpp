@@ -10,8 +10,11 @@
 #include <webfront/mcp/Values.hpp>
 
 #include <cstdint>
+#include <map>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 struct Inner {
@@ -28,6 +31,18 @@ struct Inner {
     int other{};
 #elif defined(REJECT_DUPLICATE_MEMBER)
     int values{};
+#elif defined(REJECT_MAP_INT_KEY)
+    std::map<int, int> values;
+#elif defined(REJECT_MAP_OPTIONAL_VALUE)
+    std::map<std::string, std::optional<int>> values;
+#elif defined(REJECT_VARIANT_TWICE)
+    std::variant<int, std::string, int> values;
+#elif defined(REJECT_VARIANT_MONOSTATE)
+    std::variant<std::monostate, int> values;
+#elif defined(REJECT_VARIANT_ALONE)
+    std::variant<int> values;
+#elif defined(REJECT_VARIANT_OF_INT64)
+    std::variant<int, std::int64_t> values;
 #elif defined(REJECT_UNBUILDABLE_ELEMENT)
     struct Element {
         Element(int number) : value(number) { }
