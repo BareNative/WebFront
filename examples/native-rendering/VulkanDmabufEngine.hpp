@@ -958,7 +958,9 @@ private:
                           VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_ACCESS_SHADER_WRITE_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT);
-            // The previous content is discarded, so nothing has to be taken back from the compositor.
+            // A reused image was released to the foreign queue and is not acquired back: its content is not needed, the transition
+            // from UNDEFINED discards it and the copy rewrites all of it. The specification asks to skip the transfer of ownership
+            // in that case (Synchronization, "Queue Family Ownership Transfer").
             transition(slot.commands, image->handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
             VkBufferImageCopy region{};
             region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
