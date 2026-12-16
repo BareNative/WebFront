@@ -33,7 +33,7 @@ using namespace std::chrono_literals;
 
 namespace {
 using HostStdnet = webfront::networking::TCPStdnet;
-using HostApp    = webfront::BasicWF<HostStdnet, webfront::fs::DefaultFS>;
+using SceneApp   = webfront::BasicWF<HostStdnet, webfront::fs::DefaultFS>;
 
 AttachOptions proven(std::shared_ptr<webfront::ViewProofs> proofs, std::string url = "app://scene") {
     return {
@@ -72,7 +72,7 @@ public:
     }
 };
 
-bool refusedRead(const HostApp::UI& ui, const webfront::ReadRoute& route) {
+bool refusedRead(const SceneApp::UI& ui, const webfront::ReadRoute& route) {
     try {
         static_cast<void>(ui.grantRead(route, "file"));
         return false;
@@ -83,22 +83,22 @@ bool refusedRead(const HostApp::UI& ui, const webfront::ReadRoute& route) {
 
 /// Runs the application's server and records the browsers that connected and left.
 class Served {
-    std::mutex               mutex;
-    std::condition_variable  changed;
-    std::vector<HostApp::UI> started;
-    std::size_t              closed{0};
-    std::thread              thread;
+    std::mutex                mutex;
+    std::condition_variable   changed;
+    std::vector<SceneApp::UI> started;
+    std::size_t               closed{0};
+    std::thread               thread;
 
 public:
-    HostApp app{webfront::WebFrontConfig{.port = "0"}};
+    SceneApp app{webfront::WebFrontConfig{.port = "0"}};
 
     Served() {
-        app.onUIStarted([this](HostApp::UI ui) {
+        app.onUIStarted([this](SceneApp::UI ui) {
             std::lock_guard lock(mutex);
             started.push_back(ui);
             changed.notify_all();
         });
-        closing = app.subscribeUIClosed([this](HostApp::UI) {
+        closing = app.subscribeUIClosed([this](SceneApp::UI) {
             std::lock_guard lock(mutex);
             ++closed;
             changed.notify_all();
@@ -117,7 +117,7 @@ public:
         app.shutdown();
     }
 
-    [[nodiscard]] HostApp::UI ui(std::size_t index) {
+    [[nodiscard]] SceneApp::UI ui(std::size_t index) {
         std::unique_lock lock(mutex);
         require(changed.wait_for(lock, 10s, [&] {
             return started.size() > index;
@@ -249,7 +249,7 @@ const Scenario sessionViews{"A session answers only its current view and drops t
                                         require(!ran);
                                         require(one->view() != viewOne);
                                         require(one->access(holdOne).error() == ViewAccessError::replacedView);
-                                        require(one->defer(holdOne, [] { }).error() == ViewAccessError::replacedView);
+                                        require(one->defer(holdOne, [] {}).error() == ViewAccessError::replacedView);
                                         require(!proofs->active(viewOne));
                                         require(one->access(grantOf(*proofs, first->requests.back().launch.secret)).has_value());
                                         require(two->access(holdTwo).has_value());
@@ -289,9 +289,9 @@ const Scenario connectionsAndViews{"Only a connection that presents the proof of
                                        require(one.has_value() && two.has_value());
                                        const auto secretOne = first->requests.front().launch.secret;
                                        const auto files     = served.app.addReadRoute("/webfront/services/graphics-test/",
-                                                                                      [](const webfront::http::RouteRequest&, const webfront::ReadGrant&) {
+                                                                                  [](const webfront::http::RouteRequest&, const webfront::ReadGrant&) {
                                                                                       return webfront::http::RouteReply{};
-                                                                                      });
+                                                                                  });
                                        require(first->requests.front().launch.origin == "http://127.0.0.1:" + std::string(served.app.port()));
 
                                        std::optional<ProvenPage> pageOne;

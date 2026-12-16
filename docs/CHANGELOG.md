@@ -36,7 +36,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Changed
 
-- The pull-request CI spends less time on Windows and macOS: `McpExposeRejects` checks on Linux only and a Windows build stops at its first error (#966).
+- The pull-request CI spends less time on Windows and macOS: `McpExposeRejects` checks on Linux only, six more heavy test units compile four to a file, `EmbedDirectoryArguments` configures once and a Windows build stops at its first error (#966).
 
 ## [1.5.1] - 2026-12-11
 
