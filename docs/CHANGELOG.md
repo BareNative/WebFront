@@ -15,6 +15,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- `frontend::WKWebViewFrontendWithOptions` gives a `BasicWF` application the options of its WKWebView window, a hidden window among them, as `WebView2FrontendWithOptions` does ([WKWEBVIEW](WKWEBVIEW.md#window-visibility), #942).
 - TypeScript declarations of an application's MCP catalogue (`mcp::typeScriptDeclarations`, `Service::declarations`), and a development warning for a tool of the model that announces no `outputSchema`; the served catalogue does not change ([APPLICATION_MCP](APPLICATION_MCP.md#results-for-a-program-as-well-as-for-a-model), #945).
 - The `mcp-code` example, a replay of the code mode protocol with the executor (`CodeModeReplay`) and its figures, and a guide to when to enable the tools that run scripts ([APPLICATION_MCP](APPLICATION_MCP.md#when-to-enable-the-tools-that-run-scripts), [CODE_MODE_BASELINE](CODE_MODE_BASELINE.md#results), #952).
 - The isolation of the Worker that runs an agent's script, qualified on WebKitGTK and CEF with a witness for each refusal, and its bounds on result, log and calls; the matrix of the engines says what is not attempted ([PROJECT_STATUS](PROJECT_STATUS.md#scripts-of-an-agent-isolation-by-engine), #951).
@@ -37,6 +38,10 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 ### Changed
 
 - The pull-request CI spends less time on Windows and macOS: `McpExposeRejects` checks on Linux only, six more heavy test units compile four to a file, `EmbedDirectoryArguments` configures once and a Windows build stops at its first error (#966).
+
+### Security
+
+- A script of an agent can no longer stop the application with a deeply nested result, nor report its own failure as a timeout or a lost view: the value nests at most 32 levels and a failure of the script is `webfront.code.script` ([APPLICATION_MCP](APPLICATION_MCP.md#the-tools-that-run-scripts), ADR-032, #942).
 
 ## [1.5.1] - 2026-12-11
 

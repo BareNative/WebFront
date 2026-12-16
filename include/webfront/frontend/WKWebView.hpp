@@ -1399,8 +1399,8 @@ inline void requestSessionClose(void* window) {
 
 namespace webfront::frontend {
 
-/** @brief Optional macOS embedded window. Main thread only; see docs/WKWEBVIEW.md. */
-struct WKWebViewFrontend : EmbeddedFrontend<WKWebViewFrontend> {
+/** @brief What WKWebViewFrontend and WKWebViewFrontendWithOptions share: the WKWebView calls the facade needs. */
+struct WKWebViewNative {
     static constexpr bool             requiresMainThread = true;  // AppKit
     static constexpr bool             secondaryWindows   = true;
     static constexpr std::string_view name               = "WKWebViewFrontend";
@@ -1427,6 +1427,17 @@ struct WKWebViewFrontend : EmbeddedFrontend<WKWebViewFrontend> {
 #else
     static constexpr bool compiled = false;
 #endif
+};
+
+/** @brief Optional macOS embedded window. Main thread only; see docs/WKWEBVIEW.md. */
+struct WKWebViewFrontend : WKWebViewNative, EmbeddedFrontend<WKWebViewFrontend> { };
+
+/** @brief Configured WKWebView frontend. OptionsProvider::get() returns per-opening WKWebViewOptions. */
+template <typename OptionsProvider>
+struct WKWebViewFrontendWithOptions : WKWebViewNative, EmbeddedFrontend<WKWebViewFrontendWithOptions<OptionsProvider>> {
+    static WKWebViewOptions defaultOptions() {
+        return OptionsProvider::get();
+    }
 };
 
 }  // namespace webfront::frontend

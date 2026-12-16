@@ -360,7 +360,9 @@ view and starts the script in it, or refuses it at once.
   tools can be called directly. The model reads it; it is not an error of the script.
 - A view that goes away (the page reloads, the window closes) ends the scripts it ran with `webfront.code.viewlost`.
 
-Which frontends can open a hidden view: WKWebView and WebView2 keep their window hidden (`ViewOptions::visible = false`), and
+Which frontends can open a hidden view: WKWebView and WebView2 keep their window hidden (`ViewOptions::visible = false`, given
+to a `BasicWF` by [`WKWebViewFrontendWithOptions`](WKWEBVIEW.md#window-visibility) or
+[`WebView2FrontendWithOptions`](WEBVIEW2.md)), and
 the application's own loop opens it. WebKitGTK and CEF have no hidden mode: with them, a script runs only while a window of
 the application is visible, and a headless application refuses. A window that WebFront cannot hide is never faked.
 
@@ -381,7 +383,8 @@ code->attach(*service);
   tools, which a script cannot call: a script that tries gets `webfront.notFound`.
 - A script is the body of an async function. It returns a JSON value, and the answer is `{value, log, logCut, calls}`. A script
   that throws, runs too long, makes too many calls or loses its view is a tool error with the code `webfront.code.script`,
-  `webfront.timeout`, `webfront.code.limit` or `webfront.code.viewlost`, and the message carries the log.
+  `webfront.timeout`, `webfront.code.limit` or `webfront.code.viewlost`, and the message carries the log. The value nests at
+  most 32 levels, like an MCP message; a deeper one is `webfront.malformed`.
 - `Options::clients` says which clients are offered the three tools and may call them, by the name they gave `initialize`
   (`mcp::Options::offerTool` is the general hook). A client that is not admitted has no such tool in its catalogue.
 - A script makes at most 256 calls, and at most 8 of them at once (`Limits::calls`, `Limits::concurrent`): a ninth call in progress ends it with `webfront.code.limit`, so a loop over many calls runs them in groups of eight with `Promise.all`.
