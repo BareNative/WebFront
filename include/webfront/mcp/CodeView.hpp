@@ -300,10 +300,11 @@ inline constexpr std::string_view sandbox = R"JS(
         else if (message.type === "log")
             send({type: "log", text: typeof message.text === "string" && message.text.length > 4096 ? message.text.slice(0, 4096) + " [line cut]" : text(message.text, 4096)});
         else if (message.type === "done") {
+            // A script can post this itself: a failure of the Worker is a failure of the script, whatever code it claims.
             if (tooLarge(message.value))
                 send({type: "done", ok: false, value: "null", code: "webfront.code.limit", message: "The result of the script exceeds " + limit + " characters"});
             else
-                send({type: "done", ok: message.ok === true, value: text(message.value, limit) || "null", code: text(message.code, 64), message: text(message.message, 4096)});
+                send({type: "done", ok: message.ok === true, value: text(message.value, limit) || "null", code: message.ok === true ? "" : "webfront.code.script", message: text(message.message, 4096)});
         }
     };
     const start = (script) => {
@@ -387,7 +388,7 @@ public:
         auto relay = std::shared_ptr<ViewRelay>(new ViewRelay(options));
         auto state = relay->state;
         // The route first: it is the one a conflict can leave behind without harm, and its registration ends with `relay`.
-        relay->route = app.addRoute(std::string(scripts::routePrefix), [harden = relay->harden](const http::RouteRequest& request) {
+        relay->route              = app.addRoute(std::string(scripts::routePrefix), [harden = relay->harden](const http::RouteRequest& request) {
             if (request.path != scripts::sandboxPath)
                 return http::textReply(http::Response::notFound, "Not found");
             const auto nonce = transport::nonce();

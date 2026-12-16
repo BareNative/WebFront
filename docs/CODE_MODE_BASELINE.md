@@ -129,7 +129,7 @@ model.
 | Task | Mode | Turns of the model | Calls inside the script | Characters read | Characters written | Correct |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
 | loop (11 pins) | direct | 12 | 0 | 2,592 | 230 | yes |
-| loop (11 pins) | webfront-code | 1 | 12 | 293 | 280 | yes |
+| loop (11 pins) | webfront-code | 1 | 12 | 293 | 355 | yes |
 | search (20,000 lines) | direct | 29 | 0 | 907,389 | 1,020 | yes |
 | search (20,000 lines) | webfront-code | 1 | 29 | 457 | 329 | yes |
 | sequential build (stage 6 faulty) | direct | 12 | 0 | 2,016 | 198 | yes |
@@ -147,19 +147,70 @@ Reading the table:
 - **Sequential work.** The build depends on each step; the script does not parallelise it, but it still saves the turns and
   the intermediate results.
 
-### Runs with a client and a model
+### Runs with a client and a model (2026-12-16)
 
-Still to record: a client with no code mode and one with it, with their models, token counts and durations, using the
-record format above. They need an agent that is not part of the test suite, so none is published here.
+Two clients replayed the three tasks and the short variant against `examples/mcp-code/`, five times each: **Claude Code
+2.1.348** with `claude-sonnet-5-5`, and **Codex CLI 0.177.4** with `gpt-6.1-terra` (medium reasoning effort), both
+non-interactive, on Linux with WebKitGTK under Xvfb. All 100 runs gave the expected answer. The records, the prompts and
+the client configurations are in [`code-mode/runs/`](code-mode/runs/); figures are the median and, in parentheses, the range.
 
-| Task | Mode | Client | Model | Date | Input tokens | Output tokens | Turns | Duration | Success |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| loop | direct | not run | | | | | | | |
-| loop | client-code | not run | | | | | | | |
-| loop | webfront-code | not run | | | | | | | |
-| search | direct | not run | | | | | | | |
-| search | client-code | not run | | | | | | | |
-| search | webfront-code | not run | | | | | | | |
-| build | direct | not run | | | | | | | |
-| build | client-code | not run | | | | | | | |
-| build | webfront-code | not run | | | | | | | |
+- **Claude Code is the client without code mode**: in print mode it offered no tool that runs code, so it has no
+  `client-code` row.
+- **Codex is the client with one**, and every model of its catalogue runs in it by default (`tool_mode: code_mode_only`).
+  Its `direct` and `webfront-code` rows therefore use an override of the catalogue (`tool_mode: direct`): they measure what
+  the executor changes for such a model, not a configuration Codex ships.
+- Input tokens include what was served from the provider's cache. The two clients have different system prompts and count
+  differently: compare the modes of one client, not one client with the other.
+- Other builds were running on the machine, so durations include that load.
+
+| Task | Client | Mode | Success | Input tokens (of which cached, median) | Output tokens | Model turns | Characters read | Duration s |
+| --- | --- | --- | ---: | --- | --- | --- | --- | --- |
+| loop | Claude Code | direct | 5/5 | 16,187 (16,181 to 16,190) (14,977) | 647 (641 to 650) | 3 (3 to 3) | 550 (550 to 550) | 5.5 (5.3 to 5.6) |
+| loop | Claude Code | webfront-code | 5/5 | 17,695 (17,689 to 17,698) (17,137) | 218 (212 to 221) | 3 (3 to 3) | 848 (848 to 848) | 3.7 (3.4 to 3.9) |
+| loop | Codex | direct | 5/5 | 177,757 (177,757 to 177,887) (174,863) | 280 (280 to 290) | 14 (14 to 14) | 958 (958 to 958) | 22.6 (20.4 to 24.6) |
+| loop | Codex | client-code | 5/5 | 50,246 (50,210 to 50,274) (49,007) | 159 (143 to 172) | 4 (4 to 4) | 2,407 (2,407 to 2,407) | 10.1 (9.2 to 11.0) |
+| loop | Codex | webfront-code | 5/5 | 46,624 (46,612 to 46,654) (44,982) | 154 (150 to 164) | 4 (4 to 4) | 2,171 (2,171 to 2,171) | 9.8 (9.6 to 14.1) |
+| search | Claude Code | direct | 5/5 | 1,025,230 (857,421 to 1,437,656) (736,702) | 2,689 (2,606 to 2,868) | 8 (7 to 10) | 437,527 (437,527 to 483,935) | 26.1 (25.5 to 30.0) |
+| search | Claude Code | webfront-code | 5/5 | 12,078 (11,604 to 19,107) (11,248) | 340 (293 to 452) | 2 (2 to 3) | 842 (178 to 2,241) | 4.2 (3.8 to 4.5) |
+| search | Codex | direct | 5/5 | 3,182,622 (3,182,292 to 3,373,589) (2,992,102) | 811 (800 to 814) | 31 (31 to 31) | 438,513 (438,513 to 438,513) | 61.0 (53.4 to 71.0) |
+| search | Codex | client-code | 5/5 | 37,325 (37,320 to 37,346) (36,344) | 231 (225 to 257) | 3 (3 to 3) | 1,680 (1,680 to 1,680) | 10.3 (9.8 to 13.6) |
+| search | Codex | webfront-code | 5/5 | 46,810 (46,782 to 46,815) (45,072) | 214 (198 to 218) | 4 (4 to 4) | 2,297 (2,297 to 2,297) | 11.0 (9.9 to 11.3) |
+| build | Claude Code | direct | 5/5 | 44,105 (39,086 to 44,536) (41,966) | 621 (592 to 641) | 8 (7 to 8) | 312 (312 to 343) | 8.7 (8.0 to 9.2) |
+| build | Claude Code | webfront-code | 5/5 | 11,876 (11,867 to 11,966) (11,364) | 222 (213 to 237) | 2 (2 to 2) | 466 (466 to 491) | 3.5 (3.4 to 3.6) |
+| build | Codex | direct | 5/5 | 171,249 (158,548 to 171,249) (168,909) | 253 (253 to 255) | 14 (14 to 14) | 720 (720 to 720) | 21.8 (20.6 to 22.6) |
+| build | Codex | client-code | 5/5 | 37,472 (37,419 to 37,788) (36,549) | 219 (203 to 250) | 3 (3 to 3) | 1,714 (1,545 to 2,392) | 10.1 (9.5 to 11.6) |
+| build | Codex | webfront-code | 5/5 | 46,932 (46,920 to 46,953) (45,184) | 182 (178 to 189) | 4 (4 to 4) | 2,162 (2,162 to 2,162) | 10.9 (10.1 to 13.6) |
+| short | Claude Code | direct | 5/5 | 14,932 (14,932 to 14,932) (14,926) | 117 (117 to 117) | 3 (3 to 3) | 67 (67 to 67) | 2.9 (2.8 to 3.1) |
+| short | Claude Code | webfront-code | 5/5 | 11,336 (11,336 to 16,978) (11,332) | 120 (117 to 120) | 2 (2 to 3) | 122 (67 to 122) | 2.8 (2.6 to 2.9) |
+| short | Codex | direct | 5/5 | 56,988 (45,114 to 60,021) (53,032) | 114 (85 to 116) | 5 (4 to 5) | 135 (135 to 135) | 10.3 (7.9 to 14.1) |
+| short | Codex | client-code | 5/5 | 37,157 (37,157 to 37,157) (36,141) | 102 (102 to 102) | 3 (3 to 3) | 1,841 (1,841 to 1,841) | 7.6 (7.4 to 11.5) |
+| short | Codex | webfront-code | 5/5 | 46,585 (46,562 to 46,640) (44,964) | 135 (123 to 149) | 4 (4 to 4) | 2,188 (2,188 to 2,188) | 10.2 (8.5 to 10.4) |
+
+Reading the table:
+
+- **Large results and loops are where a script pays.** For the log search, direct calls take about 1.0 million input tokens
+  with Claude Code and 3.2 million with Codex; one script takes 12,000 and 37,000 to 47,000. The sequential build goes from
+  44,000 to 12,000 tokens with Claude Code and from 171,000 to 37,000 to 47,000 with Codex.
+- **A client with its own code mode gains nothing from WebFront's.** Codex with its code mode reads fewer tokens than with
+  `code_read` and `code_run` on the search, the build and the short task (37,000 against 47,000), because the model first
+  reads the declarations (`code_api`) and spends one more turn. The loop is the exception (50,000 against 47,000). The
+  direct catalogue with output schemas is what such a client needs.
+- **A loss on a small loop.** With Claude Code, the eleven measures cost more input tokens in a script than in direct calls
+  (17,700 against 16,200), since the model calls them in parallel within one turn; the script writes a third of the output
+  and ends sooner (3.7 s against 5.5 s).
+- **The short task did not cost more**, contrary to what the protocol expected: with Claude Code one script replaces two
+  turns (11,300 against 14,900 tokens, four runs of five). It writes no less, and with Codex it writes more (135 against
+  114 output tokens).
+
+### What the client's script received (2026-12-16)
+
+Codex CLI 0.177.4, one probe against a server whose text and structured values differ, to tell them apart:
+
+| Tool | The script receives |
+| --- | --- |
+| with an `outputSchema` | an object: the whole tool result, `content` and `structuredContent` |
+| without one | the same object, `content` and `structuredContent` |
+| answering `isError` | the same kind of object with `isError: true`; no exception is thrown |
+
+A script written for Codex therefore reads `structuredContent` itself and tests `isError`. WebFront's own scripts differ:
+`tools.<name>()` returns the value and throws a `ToolError` on a failure. Claude Code had no code mode to observe.

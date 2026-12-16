@@ -129,6 +129,16 @@ inline bool isJsonValue(std::string_view text) {
     }
 }
 
+/// Whether `text`, read as JSON, is UTF-8 and nests no deeper than an MCP message may.
+inline bool isBoundedUtf8(std::string_view text) {
+    try {
+        transport::validateInput(text, text.size());
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 /// Whether `text` is UTF-8, which a script must be to cross a JSON message.
 inline bool isUtf8(std::string_view text) {
     try {
@@ -277,17 +287,15 @@ public:
             cancel(codes::limit, tooMany);
             return;
         }
-        pending->observe(
-            [self = shared_from_this(), key, found, reportTo = std::move(reportTo)](
-                const std::string& answer) {
-                {
-                    const std::scoped_lock lock{self->mutex};
-                    self->inflight.erase(key);
-                    if (self->finished)
-                        return;  // the answer of a call abandoned when the execution ended
-                }
-                self->reply(reportTo, webfront::mcp::code::detail::toolResult(*found, answer));
-            });
+        pending->observe([self = shared_from_this(), key, found, reportTo = std::move(reportTo)](const std::string& answer) {
+            {
+                const std::scoped_lock lock{self->mutex};
+                self->inflight.erase(key);
+                if (self->finished)
+                    return;  // the answer of a call abandoned when the execution ended
+            }
+            self->reply(reportTo, webfront::mcp::code::detail::toolResult(*found, answer));
+        });
         Call context{
             .tool        = found->name,
             .session     = request.context.session,
@@ -319,8 +327,10 @@ public:
             cancel(codes::limit, "The result of the script exceeds its limit of " + std::to_string(request.limits.resultBytes) + " bytes");
             return;
         }
-        if (!detail::isUtf8(value) || !detail::isJsonValue(value)) {
-            cancel(bridge_code::malformed, "The result of the script is not a JSON value");
+        // The nesting is bounded first: the reader recurses once a level. The answer wraps the value in an object, one level
+        // of the 32 a message may nest, so the value is checked inside one more.
+        if (!detail::isBoundedUtf8("[" + value + "]") || !detail::isJsonValue(value)) {
+            cancel(bridge_code::malformed, "The result of the script is not a JSON value, or nests more than 31 levels");
             return;
         }
         Outcome outcome;
@@ -373,7 +383,7 @@ private:
         {
             const std::scoped_lock lock{mutex};
             if (finished)
-                return;  // cancelled before it was launched: it told its owner, and nothing registers or starts
+                return;                 // cancelled before it was launched: it told its owner, and nothing registers or starts
             keep = shared_from_this();  // until it ends, whatever ends it
         }
         if (request.script.empty()) {
@@ -553,8 +563,8 @@ private:
     bool                                                                       starting = false;
     std::thread::id                                                            starter;
     std::condition_variable                                                    startReturned;
-    std::size_t                                                                started  = 0;
-    std::size_t                                                                lastKey  = 0;
+    std::size_t                                                                started = 0;
+    std::size_t                                                                lastKey = 0;
     std::map<std::size_t, std::shared_ptr<webfront::mcp::detail::PendingCall>> inflight;
     std::string                                                                logged;
     bool                                                                       logCut = false;
