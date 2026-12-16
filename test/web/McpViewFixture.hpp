@@ -15,10 +15,12 @@
 #include <chrono>
 #include <cstdint>
 #include <future>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <tuple>
+#include <variant>
 #include <vector>
 
 namespace mcp_view_fixture {
@@ -38,6 +40,10 @@ struct Probe {
 struct Request {
     bool give{};
 };
+struct Bag {
+    std::map<std::string, std::int32_t>      counts;
+    std::variant<std::int32_t, std::string> choice;
+};
 
 }  // namespace mcp_view_fixture
 
@@ -55,6 +61,11 @@ struct webfront::bridge::Struct<mcp_view_fixture::Probe> {
                                                           field("samples", &mcp_view_fixture::Probe::samples),
                                                           field("enabled", &mcp_view_fixture::Probe::enabled),
                                                           field("inner", &mcp_view_fixture::Probe::inner)};
+};
+template <>
+struct webfront::bridge::Struct<mcp_view_fixture::Bag> {
+    static constexpr std::string_view name   = "Bag";
+    static constexpr auto             fields = std::tuple{field("counts", &mcp_view_fixture::Bag::counts), field("choice", &mcp_view_fixture::Bag::choice)};
 };
 template <>
 struct webfront::bridge::Struct<mcp_view_fixture::Request> {
@@ -81,6 +92,13 @@ public:
             },
             anyone,
             exposed("Echo a probe"));
+        app->cppFunction(
+            "view.bag",
+            [](const Bag& bag) {
+                return bag;
+            },
+            anyone,
+            exposed("Echo a dictionary and a variant"));
         app->cppFunction(
             "view.no",
             [] {
