@@ -193,8 +193,9 @@ export WEBFRONT_MCP_TOKEN="$(jq -r '.mcpServers[].headers.Authorization | ltrims
 ```
 
 Start the host from that shell: it, and what it runs, inherit the token. Quit it first: a desktop application that keeps a
-single instance does not take the variables of a second launch, the one already running keeps its own. The port also changes at each launch unless the
-application gives one (`Options::port`); give one for a host whose configuration holds a literal URL.
+single instance does not take the variables of a second launch, the one already running keeps its own. The port also
+changes at each launch unless the application gives one (`Options::port`); give one for a host whose configuration holds a
+literal URL.
 
 Goose (`~/.config/goose/config.yaml`; both variables are substituted, so this entry stays valid, and Goose desktop 1.63.0
 kept the references, not their values, when it rewrote the file). Without the variables, it reports that the extension
