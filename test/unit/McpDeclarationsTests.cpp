@@ -186,3 +186,42 @@ const Scenario mcpOutputSchemaNotice{"A tool of the model without an announced r
                                              requireEqual(names.front(), std::string("legacy"));
                                          });
                                      }};
+
+const Scenario mcpDeclarationEdges{"Declarations are valid and honest for the schemas that are easy to get wrong", [] {
+                                       then("a tuple has the length the schema allows", [] {
+                                           checkEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"},{"type":"number"}],"minItems":2,"items":false})"), "[string, number]");
+                                           checkEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"},{"type":"number"}]})"), "[string?, number?, ...unknown[]]");
+                                           checkEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"}],"minItems":1,"items":{"type":"number"}})"), "[string, ...number[]]");
+                                       });
+                                       then("named members do not conflict with the schema of the others", [] {
+                                           const auto text = ts(R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":{"type":"number"}})");
+                                           check(contains(text, "name: string;"));
+                                           check(contains(text, "[key: string]: unknown;"));
+                                       });
+                                       then("a description is cut between two characters, never in the middle of one", [] {
+                                           std::string description(398, 'a');
+                                           description += "\xC3\xA9\xC3\xA9";  // the first é ends at the 400th byte, the second would end at the 402nd
+                                           const auto text = ts("{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"string\",\"description\":\"" + description + "\"}}}");
+                                           check(contains(text, std::string(398, 'a') + "\xC3\xA9"));
+                                           check(!contains(text, std::string(398, 'a') + "\xC3\xA9\xC3\xA9"));
+                                           const auto before = text.find(std::string(398, 'a'));
+                                           const auto after  = text.find("*/");
+                                           require(before != std::string::npos && after != std::string::npos);
+                                           const auto written = text.substr(before, after - before);
+                                           for (std::size_t i = 0; i < written.size(); ++i) {
+                                               const auto c = static_cast<unsigned char>(written[i]);
+                                               if (c >= 0xC0) {
+                                                   require(i + 1 < written.size());
+                                                   check((static_cast<unsigned char>(written[i + 1]) & 0xC0) == 0x80);
+                                               }
+                                           }
+                                       });
+                                       then("a parameter stays mandatory when the schema may refuse an empty object", [] {
+                                           mcp::detail::Tool composed;
+                                           composed.inputSchema = R"({"type":"object","oneOf":[{"required":["a"]},{"required":["b"]}],"properties":{"a":{"type":"number"},"b":{"type":"number"}}})";
+                                           check(!mcp::detail::inputOptional(composed));
+                                           mcp::detail::Tool plain;
+                                           plain.inputSchema = R"({"type":"object","properties":{"a":{"type":"number"}}})";
+                                           check(mcp::detail::inputOptional(plain));
+                                       });
+                                   }};

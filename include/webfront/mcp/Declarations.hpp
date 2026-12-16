@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -59,21 +60,33 @@ inline std::string propertyName(std::string_view name) {
 /// A description as a one-line comment: no end of comment, no line break, bounded, cut between two characters.
 inline std::string comment(std::string_view text) {
     std::string out;
-    for (std::size_t i = 0; i < text.size() && out.size() < descriptionLimit; ++i) {
-        const char c = text[i];
-        if (c == '\n' || c == '\r' || c == '\t')
-            out += ' ';
-        else if (c == '*' && i + 1 < text.size() && text[i + 1] == '/') {
-            out += "* /";
-            ++i;
-        } else if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f)
-            out += ' ';
-        else
-            out += c;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        // A character is copied whole or not at all, so that a cut never leaves half of one.
+        std::size_t length = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 : (lead >> 3) == 0x1E ? 4 : 1;
+        if (i + length > text.size())
+            length = text.size() - i;
+        std::string piece;
+        if (length > 1)
+            piece.assign(text.substr(i, length));
+        else {
+            const char c = text[i];
+            if (c == '\n' || c == '\r' || c == '\t')
+                piece = " ";
+            else if (c == '*' && i + 1 < text.size() && text[i + 1] == '/') {
+                piece  = "* /";
+                length = 2;
+            } else if (lead < 0x20 || c == 0x7f)
+                piece = " ";
+            else
+                piece = std::string(1, c);
+        }
+        if (out.size() + piece.size() > descriptionLimit)
+            break;
+        out += piece;
+        i   += length;
     }
-    if (text.size() > descriptionLimit)
-        while (!out.empty() && (static_cast<unsigned char>(out.back()) & 0xC0) == 0x80)
-            out.pop_back();
     while (!out.empty() && out.back() == ' ')
         out.pop_back();
     return out;
@@ -148,8 +161,12 @@ inline std::string objectType(const transport::Object& schema, std::size_t depth
         return "Record<string, never>";
     // Absent or `true`, extra members are allowed by the schema and left out of the declaration: a program writes the
     // members the tool describes. A schema for them is a dictionary and stays.
-    if (extra != "true" && extra != "false")
-        body += inner + "[key: string]: " + translate(extra, depth + 1, inner) + ";\n";
+    if (extra != "true" && extra != "false") {
+        // The schema of the other members does not cover the named ones: with named members the index signature must admit
+        // them too, which `unknown` does for any type.
+        const auto others = schema.has("properties") ? std::string("unknown") : translate(extra, depth + 1, inner);
+        body += inner + "[key: string]: " + others + ";\n";
+    }
     return body.empty() ? "{}" : "{\n" + body + std::string(indent) + "}";
 }
 
@@ -164,15 +181,21 @@ inline std::string typed(const transport::Object& schema, std::string_view type,
         return "null";
     if (type == "array") {
         if (schema.has("prefixItems")) {
-            std::vector<std::string> items;
-            for (const auto& item : elements(schema.raw("prefixItems")))
-                items.push_back(translate(item, depth + 1, indent));
-            return "[" + [&] {
-                std::string list;
-                for (std::size_t i = 0; i < items.size(); ++i)
-                    list += (i == 0 ? "" : ", ") + items[i];
-                return list;
-            }() + "]";
+            // A tuple has the length the schema allows: the first `minItems` elements are there, the others may be, and what
+            // follows the prefix is `items` (nothing when it is `false`).
+            std::size_t required = 0;
+            if (schema.has("minItems"))
+                required = static_cast<std::size_t>(std::max(0, std::atoi(schema.raw("minItems").c_str())));
+            std::string list;
+            std::size_t index = 0;
+            for (const auto& item : elements(schema.raw("prefixItems"))) {
+                list += (index == 0 ? "" : ", ") + translate(item, depth + 1, indent) + (index < required ? "" : "?");
+                ++index;
+            }
+            const auto rest = schema.raw("items", "true");
+            if (rest != "false")
+                list += (index == 0 ? "" : ", ") + std::string("...") + (rest == "true" ? std::string("unknown") : translate(rest, depth + 1, indent)) + "[]";
+            return "[" + list + "]";
         }
         if (!schema.has("items"))
             return "unknown[]";
@@ -255,11 +278,16 @@ inline bool callableByCode(const Tool& tool, const DeclarationOptions& options) 
 inline bool inputOptional(const Tool& tool) {
     try {
         const transport::Object schema{tool.inputSchema};
+        // Only a schema that says what it requires in `required` can be judged: with a composition, a reference or a
+        // constraint on the whole object, an empty object may be refused, and the parameter stays mandatory.
+        for (const auto* key : {"anyOf", "oneOf", "allOf", "not", "if", "then", "else", "$ref", "dependentRequired", "dependencies", "minProperties", "patternProperties", "propertyNames"})
+            if (schema.has(key))
+                return false;
         if (!schema.has("required"))
             return true;
         return declarations::detail::elements(schema.raw("required")).empty();
     } catch (const std::exception&) {
-        return true;
+        return false;
     }
 }
 
