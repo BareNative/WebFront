@@ -384,6 +384,39 @@ code->attach(*service);
   `webfront.timeout`, `webfront.code.limit` or `webfront.code.viewlost`, and the message carries the log.
 - `Options::clients` says which clients are offered the three tools and may call them, by the name they gave `initialize`
   (`mcp::Options::offerTool` is the general hook). A client that is not admitted has no such tool in its catalogue.
+- A script makes at most 256 calls, and at most 8 of them at once (`Limits::calls`, `Limits::concurrent`): a ninth call in progress ends it with `webfront.code.limit`, so a loop over many calls runs them in groups of eight with `Promise.all`.
 - The call that ends first ends the script: a client that cancels, a session that closes, the delay of `Limits::duration`
   (20 s) or the application that stops. Each call a script makes is reported with its execution number
   (`CallReport::execution`, `nested`), and with the `onCall` observer.
+
+## When to enable the tools that run scripts
+
+Measured on the fixture of [CODE_MODE_BASELINE](CODE_MODE_BASELINE.md#results) (2026-12-16, no model: the calls and the
+characters a model would exchange). Enable them when an agent's work is a loop of independent calls, a search through a
+result too large to read, or a long sequence of dependent calls, and the interesting part is the final answer:
+
+| Task | Turns, direct | Turns, script | Characters read, direct | Characters read, script |
+| --- | ---: | ---: | ---: | ---: |
+| 11 measures | 12 | 1 | 2,592 | 293 |
+| a log of 20,000 lines | 29 | 1 | 907,389 | 457 |
+| 8 dependent stages | 12 | 1 | 2,016 | 235 |
+| 2 calls | 2 | 1 | 372 | 365 |
+
+Prefer the direct call:
+
+- for one or two calls: a script saves no characters, the model writes three times more, and reads the declarations of the
+  tools (`code_api`, about 4.8 thousand characters for five tools) once;
+- when each result must be read and judged by the model, or by a person, before the next step: a script runs on without
+  looking;
+- when the application has no window, or runs only in a browser tab: a script runs only in a window of the application, and
+  is otherwise refused with `webfront.code.noview`;
+- when the client already has its own code mode and the application's tools are few: its sandbox and its declarations are
+  the ones it was built with. The two can coexist: the application's tools stay available directly.
+
+What a script cannot do is the point, not a limit to work around: no network, no files, no page, only the tools the
+application exposes to the model, each one through the audience, the write switch and the report of a direct call. A tool
+that must never run inside a script is not exposed to the model, or is guarded on its `Call` (`call.execution != 0` tells a
+call made by a script).
+
+The `examples/mcp-code/` example (standalone, `cmake -S examples/mcp-code -B build-code`) serves the five tools of the
+fixture with the three code tools, and shows in its window each call a script makes as it happens.

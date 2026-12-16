@@ -16,6 +16,7 @@ breaking change.
 ### Added
 
 - TypeScript declarations of an application's MCP catalogue (`mcp::typeScriptDeclarations`, `Service::declarations`), and a development warning for a tool of the model that announces no `outputSchema`; the served catalogue does not change ([APPLICATION_MCP](APPLICATION_MCP.md#results-for-a-program-as-well-as-for-a-model), #945).
+- The `mcp-code` example, a replay of the code mode protocol with the executor (`CodeModeReplay`) and its figures, and a guide to when to enable the tools that run scripts ([APPLICATION_MCP](APPLICATION_MCP.md#when-to-enable-the-tools-that-run-scripts), [CODE_MODE_BASELINE](CODE_MODE_BASELINE.md#results), #952).
 - The isolation of the Worker that runs an agent's script, qualified on WebKitGTK and CEF with a witness for each refusal, and its bounds on result, log and calls; the matrix of the engines says what is not attempted ([PROJECT_STATUS](PROJECT_STATUS.md#scripts-of-an-agent-isolation-by-engine), #951).
 - Dictionaries with text keys (`std::map`, `std::unordered_map`) and `std::variant` in the value contract of an application's MCP tools, with their schemas, the TypeScript declarations and the shapes of the views ([BRIDGE_TYPES](BRIDGE_TYPES.md#what-crosses-the-applications-mcp), ADR-030 1.8, #946).
 - The tools `code_read`, `code_run` and `code_api` of an application's MCP, activated explicitly and offered by client (`mcp/CodeTools.hpp`, `mcp::Options::offerTool`; [APPLICATION_MCP](APPLICATION_MCP.md#the-tools-that-run-scripts), ADR-032, #950).

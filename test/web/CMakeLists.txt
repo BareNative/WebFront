@@ -261,6 +261,17 @@ if(_browser_tests_available)
     endif()
 endif()
 
+# The tasks of docs/CODE_MODE_BASELINE.md, replayed with the executor and with direct calls on the example's fixture (#952).
+if(_browser_tests_available)
+    webfront_add_test_program(code_mode_replay CodeModeReplay.cpp WITH_WEBTEST)
+    webfront_optional_window_test_runner(_code_replay_runner _code_replay_windows)
+    if(_code_replay_windows)
+        add_test(NAME CodeModeReplay COMMAND ${_code_replay_runner} $<TARGET_FILE:code_mode_replay>)
+        webfront_set_browser_test_properties(CodeModeReplay "${CMAKE_CURRENT_SOURCE_DIR}" 120)
+        webfront_use_own_profile(CodeModeReplay code-mode-replay)
+    endif()
+endif()
+
 # A copy of the sources that the scripts of the repository run on (#315); the registry and the environment are built in it.
 set(_self_project "${CMAKE_CURRENT_BINARY_DIR}/self-build-project")
 set(_registry "${_self_project}/build-registry")

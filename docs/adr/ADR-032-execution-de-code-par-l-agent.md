@@ -8,6 +8,7 @@
 | 1.1 | 2026-12-16 | Proposée | Ambroise Leclerc | Exécuteur C++ (#947) : l'interface du moteur (`Engine`, `Channel`), une exécution qui rapporte une seule fois, les codes d'erreur (ceux du pont quand ils disent la cause, `webfront.code.*` sinon), `Call::execution` et `CallReport::execution` et `nested`, l'échéance appliquée par l'appelant qui attend. | Branche `947-code-executor` |
 | 1.2 | 2026-12-16 | Proposée | Ambroise Leclerc | Bac à sable dans la page (#948) : protocole entre le Worker, le cadre, la page et le C++ ; document, politique et nonce servis par un relais ; scripts livrés comme littéraux d'un en-tête hors du cœur ; premiers essais sous WebKitGTK. | Branche `948-code-sandbox` |
 | 1.3 | 2026-12-16 | Proposée | Ambroise Leclerc | Choix de la vue par la preuve (#949) et outils `code_read`, `code_run`, `code_api` activés explicitement, offerts par client (#950). | Branche `950-code-tools` |
+| 1.4 | 2026-12-16 | Proposée | Ambroise Leclerc | Essais de l'exécuteur (#951, #952) : isolation qualifiée sur WebKitGTK et CEF, rejeu du protocole sans modèle, écarts constatés. Reste ouverte l'acceptation : essais avec un client et un modèle, WKWebView et WebView2, adoption par un consommateur réel. | Branche `952-code-example-and-measures` |
 
 ## État et portée
 
@@ -189,6 +190,18 @@ politique seule refuse le réseau, avec pour témoin que la page atteint le serv
 Elle ne couvre pas `CacheStorage` : `caches.open` réussit dans l'origine opaque sous WebKitGTK, et échoue sous CEF. Le
 durcissement des globales le retire, et la matrice des moteurs (#951) dit ce que chacun fait, WKWebView et WebView2 compris,
 qui ne sont pas encore essayés.
+
+**Essais et écarts (2026-12-16).** Le rejeu du protocole ([CODE_MODE_BASELINE](../CODE_MODE_BASELINE.md#results)) sur la
+fixture, sans modèle, donne pour une boucle de 11 mesures, une recherche dans un journal de 20 000 lignes et 8 étapes
+dépendantes 1 tour au lieu de 12, 29 et 12, et 293, 457 et 235 caractères lus au lieu de 2 592, 907 389 et 2 016 ; pour
+deux appels, aucun gain en caractères (365 contre 372), le modèle écrit trois fois plus et lit une fois les déclarations
+(4 786 caractères). Écarts avec la décision : (1) `CacheStorage` n'est pas refusé par la seule politique sous WebKitGTK ;
+le retrait des globales du Worker, seconde ligne, le couvre ; (2) WebKitGTK et CEF n'ont pas de vue cachée, donc une
+application sans fenêtre refuse le script (`webfront.code.noview`), ce que la décision prévoyait ; (3) la page relais borne
+ses appels en cours, si bien qu'un script qui en lance trop à la fois peut finir en erreur d'outil plutôt qu'en
+`webfront.code.limit`, selon le moteur ; les deux l'arrêtent. **Non établi** : les jetons, la durée et les erreurs d'un
+modèle, qui exigent un client et un modèle (aucun essai publié) ; WKWebView et WebView2 ; l'adoption par une application
+tierce. La décision reste « Proposée » tant que ces trois points ne sont pas levés.
 
 ## Modèle de menace
 

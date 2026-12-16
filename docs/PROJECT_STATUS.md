@@ -114,6 +114,7 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   The reference host of the MCP Apps SDK is a web page: it reaches the loopback listener only through a relay that adds
   the token, which the `McpReferenceHost` test provides for itself. A desktop host has to be tried by hand before a row is
   written.
+- **Scripts of an agent (opt-in, experimental).** `mcp::code::CodeTools` adds `code_read`, `code_run` and `code_api`: the script runs in a Worker of a sandboxed frame of a window of the application, through the path of a direct call ([guide](APPLICATION_MCP.md#where-an-agents-script-runs), [ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md), proposed). Qualified on WebKitGTK and CEF only ([matrix](#scripts-of-an-agent-isolation-by-engine)); WKWebView and WebView2 are not attempted. The saving in turns and characters is measured on a fixture without a model; no run with a client and a model is published yet.
 - **Maintaining WebFront.** The repository is itself a `wf` project, selected with
   `--manifest-dir js/developer`. Build and publish its environment using
   [PUBLISHING](../js/developer/tools/PUBLISHING.md). Regenerate the core's versioned headers
