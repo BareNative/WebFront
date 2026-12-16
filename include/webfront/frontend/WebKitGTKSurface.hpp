@@ -171,6 +171,12 @@ public:
     int (*isLoading)(Object)                                  = symbol<decltype(isLoading)>("webkit_web_view_is_loading");
     int (*mainIteration)(Object, int)                         = symbol<decltype(mainIteration)>("g_main_context_iteration");
     void (*formatsUnref)(Object)                              = optionalSymbol<decltype(formatsUnref)>("gdk_dmabuf_formats_unref");
+    std::int64_t (*clockCounter)(Object)                      = symbol<decltype(clockCounter)>("gdk_frame_clock_get_frame_counter");
+    std::int64_t (*clockHistoryStart)(Object)                 = symbol<decltype(clockHistoryStart)>("gdk_frame_clock_get_history_start");
+    Object (*clockTimings)(Object, std::int64_t)              = symbol<decltype(clockTimings)>("gdk_frame_clock_get_timings");
+    int (*timingsComplete)(Object)                            = symbol<decltype(timingsComplete)>("gdk_frame_timings_get_complete");
+    std::int64_t (*timingsPresentation)(Object)               = symbol<decltype(timingsPresentation)>("gdk_frame_timings_get_presentation_time");
+    std::int64_t (*timingsFrameTime)(Object)                  = symbol<decltype(timingsFrameTime)>("gdk_frame_timings_get_frame_time");
     Object (*evaluateFinish)(Object, Object, webkitgtk::Api::Error**) = symbol<decltype(evaluateFinish)>("webkit_web_view_evaluate_javascript_finish");
 };
 
@@ -545,6 +551,13 @@ private:
     std::uint64_t              epoch;
 };
 
+/// @brief What GTK knows of one frame it painted, times in microseconds of CLOCK_MONOTONIC.
+struct FrameTiming {
+    std::int64_t counter{0};
+    std::int64_t painted{0};    ///< The frame time of the paint.
+    std::int64_t presented{0};  ///< When the compositor says it showed the frame (Wayland presentation feedback); 0 when it says nothing.
+};
+
 /// @brief What the window still holds, for the conformance fixture and for a leak test.
 struct Counters {
     std::atomic<std::size_t> views{0};           ///< Mounted web views not destroyed.
@@ -679,6 +692,17 @@ public:
     /// Runs a script in the last mounted view and gives its value as a string: for a test or a diagnostic. Empty without a view,
     /// when the script failed, or when it did not answer within `within`. On the interface thread; it serves GTK's events meanwhile.
     [[nodiscard]] std::optional<std::string> evaluate(const std::string& script, std::chrono::milliseconds within = std::chrono::seconds(10));
+    /// Keeps what GTK says of the frames it paints from now on (at most `most`), or stops and forgets. The compositor's time of a
+    /// frame exists where the platform reports it (Wayland); under X11 without it, `presented` stays 0.
+    void recordFrameTimings(bool record, std::size_t most = 100'000) {
+        timingLimit = record ? most : 0;
+        timings.clear();
+        lastTimed = -1;
+    }
+    /// The frames GTK completed since `recordFrameTimings(true)`, oldest first. On the interface thread.
+    [[nodiscard]] const std::vector<FrameTiming>& frameTimings() const noexcept {
+        return timings;
+    }
     /// Shows the window.
     void show() {
         api().windowPresent(window);
@@ -1010,8 +1034,25 @@ private:
             }
         }
     }
-    static int onTick(Object, Object, void* data) noexcept {
+    void collectTimings(Object clock) {
+        auto&              g        = detail::gtk();
+        const std::int64_t painting = g.clockCounter(clock);
+        if (lastTimed < 0)  // GTK keeps the timings of the frames before the recording started: they are not part of it
+            lastTimed = painting - 1;
+        // A frame is complete a few frames after it was painted: the next tick takes up where this one stopped.
+        for (std::int64_t counter = std::max(lastTimed + 1, g.clockHistoryStart(clock)); counter < painting && timings.size() < timingLimit; ++counter) {
+            const auto frame = g.clockTimings(clock, counter);
+            if (frame && !g.timingsComplete(frame))
+                return;
+            if (frame)
+                timings.push_back({counter, g.timingsFrameTime(frame), g.timingsPresentation(frame)});
+            lastTimed = counter;
+        }
+    }
+    static int onTick(Object, Object clock, void* data) noexcept {
         try {
+            if (static_cast<Window*>(data)->timingLimit > 0 && clock)
+                static_cast<Window*>(data)->collectTimings(clock);
             static_cast<Window*>(data)->tickOnce();
         } catch (...) {
             // A notification that the session refuses changes nothing here.
@@ -1063,6 +1104,9 @@ private:
 
     Options                                 settings;
     std::vector<Object>                     views;  ///< The web views mounted, the last one is that of the session.
+    std::vector<FrameTiming>                timings;
+    std::size_t                             timingLimit{0};
+    std::int64_t                            lastTimed{-1};
     std::shared_ptr<bool>                   aliveFlag = std::make_shared<bool>(true);
     std::shared_ptr<Counters>               held      = std::make_shared<Counters>();
     std::thread::id                         uiThread  = std::this_thread::get_id();
@@ -1249,19 +1293,21 @@ inline std::expected<Rendered, std::string> Window::renderContent(std::chrono::m
     const auto renderer = window && g.nativeRenderer ? g.nativeRenderer(window) : nullptr;
     if (!renderer)
         return std::unexpected("this GTK cannot render the window to a texture (no renderer: show the window first)");
-    Object node = nullptr;
+    // One paintable for the whole wait: it takes the widget's content after a painted frame, and a new one has none while the
+    // widget is about to be redrawn, which a scene or a page that animates makes nearly permanent.
+    const auto paintable = g.widgetPaintable(content);
+    Object     node      = nullptr;
     while (!node) {
         if (g.widgetWidth(content) > 0 && g.widgetHeight(content) > 0) {
-            const auto paintable = g.widgetPaintable(content);
-            const auto snapshot  = g.snapshotNew();
+            const auto snapshot = g.snapshotNew();
             g.paintableSnapshot(paintable, snapshot, g.widgetWidth(content), g.widgetHeight(content));
             node = g.snapshotNode(snapshot);
-            a.unref(paintable);
         }
         if (node || std::chrono::steady_clock::now() >= limit)
             break;
         turn();
     }
+    a.unref(paintable);
     if (!node)
         return std::unexpected("the window drew nothing to check");
     const auto texture = g.renderTexture(renderer, node, nullptr);

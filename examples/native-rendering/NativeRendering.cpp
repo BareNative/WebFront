@@ -33,6 +33,7 @@
 // interface and the telemetry of the engine. No pixel crosses the bridge.
 //
 //   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz] [--window] [--cpu-copy]
+//   [--panel-fallback] [--report] [--output dir]
 //
 // `--window` (macOS built with WEBFRONT_EMBED_WKWEBVIEW, or Windows with WEBFRONT_EMBED_WEBVIEW2 and the Vulkan headers): the real stage, an AppKit window with
 // the scene drawn by Metal into the CAMetalLayer it lends and the page of the commands beside it (docs/NATIVE_RENDERING_MACOS.md); it runs for --seconds, or
@@ -54,6 +55,9 @@ struct Options {
     double                          rate{60.0};
     bool                            window{false};
     bool                            cpuCopy{false};
+    bool                            panelFallback{false};
+    bool                            report{false};
+    std::string                     output{};
 };
 
 std::optional<Options> parse(int argc, char** argv) {
@@ -104,6 +108,16 @@ std::optional<Options> parse(int argc, char** argv) {
                 options.window = true;
             } else if (argument == "--cpu-copy") {
                 options.cpuCopy = true;
+            } else if (argument == "--panel-fallback") {
+                options.panelFallback = true;
+            } else if (argument == "--report") {
+                options.report = true;
+            } else if (argument == "--output") {
+                const auto text = value();
+                if (!text)
+                    return std::nullopt;
+                options.output = std::string(*text);
+                options.report = true;
             } else if (argument == "--rate") {
                 const auto text = value();
                 if (!text)
@@ -137,17 +151,32 @@ int main(int argc, char** argv) {
     const auto options = parse(argc, argv);
     if (!options)
         return 2;
-    if (options->cpuCopy && !options->window) {
-        std::cerr << "--cpu-copy needs --window\n";
+    if ((options->cpuCopy || options->panelFallback || options->report) && !options->window) {
+        std::cerr << "--cpu-copy, --panel-fallback, --report and --output need --window\n";
         return 2;
     }
+#if !defined(__linux__)
+    if (options->cpuCopy || options->panelFallback || options->report) {
+        std::cerr << "--cpu-copy, --panel-fallback, --report and --output are of the Linux window only\n";
+        return 2;
+    }
+#endif
     if (options->window) {
 #if defined(__linux__) && defined(WEBFRONT_EMBED_WEBKITGTK) && defined(WEBFRONT_VULKAN_ENGINE)
-        if (options->modes != std::vector<nativerender::Mode>{nativerender::Mode::panel}) {
-            std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
+        if (options->modes.size() != 1 || options->modes.front() == nativerender::Mode::engineOnly) {
+            std::cerr << "--window takes one layout: --mode panel (the default), static-hud or animated-hud\n";
             return 2;
         }
-        return runGtkWindow({.seconds = options->seconds, .load = options->load, .rate = options->rate, .cpuCopy = options->cpuCopy});
+        return runGtkWindow({.seconds       = options->seconds,
+                             .load          = options->load,
+                             .rate          = options->rate,
+                             .cpuCopy       = options->cpuCopy,
+                             .mode          = options->modes.front(),
+                             .panelFallback = options->panelFallback,
+                             .probePage     = {},
+                             .refused       = {},
+                             .report        = options->report,
+                             .output        = options->output});
 #elif defined(__APPLE__) && defined(WEBFRONT_EMBED_WKWEBVIEW)
         if (options->modes != std::vector<nativerender::Mode>{nativerender::Mode::panel}) {
             std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
