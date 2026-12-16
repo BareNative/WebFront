@@ -155,6 +155,12 @@ int main(int argc, char** argv) {
         std::cerr << "--cpu-copy, --panel-fallback, --report and --output need --window\n";
         return 2;
     }
+#if !defined(__linux__)
+    if (options->cpuCopy || options->panelFallback || options->report) {
+        std::cerr << "--cpu-copy, --panel-fallback, --report and --output are of the Linux window only\n";
+        return 2;
+    }
+#endif
     if (options->window) {
 #if defined(__linux__) && defined(WEBFRONT_EMBED_WEBKITGTK) && defined(WEBFRONT_VULKAN_ENGINE)
         if (options->modes.size() != 1 || options->modes.front() == nativerender::Mode::engineOnly) {
