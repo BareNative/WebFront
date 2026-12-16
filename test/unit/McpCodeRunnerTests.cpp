@@ -104,10 +104,7 @@ const Scenario codeOpenHiddenFails{"A hidden view that cannot be opened, or neve
                                            checkEqual(outcome.code, std::string(code::codes::noView));
                                            check(outcome.message.find("150 ms") != std::string::npos);
                                            check(opened.load() >= 2);
-                                           // The owner is told from inside the wait, which leaves the count a moment later.
-                                           checkEventually([&] {
-                                               return runner.waitingForView() == 0;
-                                           });
+                                           checkEqual(runner.waitingForView(), std::size_t{0});
                                        });
                                        then("the wait has ended by the time its owner is told", [&] {
                                            std::promise<std::size_t> waiting;
