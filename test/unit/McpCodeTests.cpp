@@ -554,3 +554,85 @@ const Scenario mcpCodeOtherSessions{
         }));
         check(told.first().succeeded);
     }};
+
+const Scenario mcpCodeRaces{
+    "An execution that is ended while it starts or reports is still stopped and still joined",
+    [] {
+        using namespace mcpcodetests;
+        Running running;
+        Told    told;
+        then("refused calls count toward the budget, so that a script cannot loop on a tool that is not there", [&] {
+            auto            engine = std::make_shared<Scripted>();
+            code::Limits    few;
+            few.calls = 3;
+            Received received;
+            engine->program = [&](const std::shared_ptr<code::Channel>& channel) {
+                for (int i = 0; i < 5; ++i)
+                    call(channel, received, "absent", "{}");
+            };
+            static_cast<void>(code::Execution::start(running.host(), engine, running.request("return 1", code::Reach::run, few), std::ref(told)));
+            require(eventually([&] {
+                return told.count() == 1;
+            }));
+            requireEqual(told.first().code, std::string(code::codes::limit));
+            requireEqual(told.first().calls, std::size_t{3});
+        });
+        then("an engine that starts after the execution was ended is stopped once it has started", [&] {
+            // The engine starts slowly: the cancellation comes while start() runs, and its stop() comes before start() returns.
+            struct Slow final : code::Engine {
+                std::atomic<bool> inStart{false}, release{false}, startReturned{false}, stoppedAfterStart{false};
+                std::atomic<int>  stops{0};
+                void              start(std::string, std::weak_ptr<code::Channel>) override {
+                    inStart = true;
+                    while (!release)
+                        std::this_thread::sleep_for(1ms);
+                    startReturned = true;
+                }
+                void stop() noexcept override {
+                    if (startReturned)
+                        stoppedAfterStart = true;
+                    ++stops;
+                }
+            };
+            auto                       engine = std::make_shared<Slow>();
+            std::shared_ptr<code::Execution> execution;
+            std::thread                starter([&] {
+                execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
+            });
+            require(eventually([&] {
+                return engine->inStart.load();
+            }));
+            running.host()->close();  // stops the executions: it waits for them, so it runs beside the slow start
+            engine->release = true;
+            starter.join();
+            require(eventually([&] {
+                return told.count() == 1;
+            }));
+            requireEqual(told.first().code, std::string(webfront::bridge_code::cancelled));
+            check(engine->stoppedAfterStart.load());
+        });
+        then("the service waits for the owner of an execution to be told before it closes", [&] {
+            Told        second;
+            auto        engine = std::make_shared<Scripted>();
+            std::atomic<bool> inCallback{false}, release{false}, callbackFinished{false};
+            const auto  execution = code::Execution::start(running.host(), engine, running.request(), [&](code::Outcome) {
+                inCallback = true;
+                while (!release)
+                    std::this_thread::sleep_for(1ms);
+                callbackFinished = true;
+            });
+            std::atomic<bool> closedAfterCallback{false};
+            std::thread       closer([&] {
+                running.host()->close();
+                closedAfterCallback = callbackFinished.load();
+            });
+            require(eventually([&] {
+                return inCallback.load();
+            }));
+            std::this_thread::sleep_for(80ms);  // close() is waiting for the callback, not past it
+            check(!callbackFinished.load());
+            release = true;
+            closer.join();
+            check(closedAfterCallback.load());
+        });
+    }};

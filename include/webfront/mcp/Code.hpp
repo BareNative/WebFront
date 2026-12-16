@@ -214,6 +214,21 @@ public:
 
     // Channel
     void call(std::string tool, std::string arguments, std::function<void(ToolResult)> reportTo) override {
+        // Every call counts toward the budget, the ones that are refused too: a script cannot loop on a tool that is not there.
+        std::string tooMany;
+        {
+            const std::scoped_lock lock{mutex};
+            if (finished)
+                return;  // late: dropped
+            if (started >= request.limits.calls)
+                tooMany = "The script made more calls than its limit of " + std::to_string(request.limits.calls) + " allows";
+            else
+                ++started;
+        }
+        if (!tooMany.empty()) {
+            cancel(codes::limit, tooMany);
+            return;
+        }
         const webfront::mcp::detail::Tool* found = nullptr;
         for (const auto& candidate : *host->tools)
             if (candidate.name == tool && callable(candidate))
@@ -231,17 +246,13 @@ public:
         }
         auto        pending = std::make_shared<webfront::mcp::detail::PendingCall>();
         std::size_t key     = 0;
-        std::string tooMany;
         {
             const std::scoped_lock lock{mutex};
             if (finished)
                 return;  // late: dropped
-            if (started >= request.limits.calls)
-                tooMany = "The script made more calls than its limit of " + std::to_string(request.limits.calls) + " allows";
-            else if (inflight.size() >= request.limits.concurrent)
+            if (inflight.size() >= request.limits.concurrent)
                 tooMany = "The script has more calls in progress than its limit of " + std::to_string(request.limits.concurrent) + " allows";
             else {
-                ++started;
                 key           = ++lastKey;
                 inflight[key] = pending;
             }
@@ -250,20 +261,21 @@ public:
             cancel(codes::limit, tooMany);
             return;
         }
-        pending->observe([self = shared_from_this(), key, found, reportTo = std::move(reportTo), weak = std::weak_ptr<webfront::mcp::detail::PendingCall>(pending)](
-                             const std::string& answer) {
-            if (const auto call = weak.lock()) {
-                const std::scoped_lock lock{self->host->mutex};
-                self->host->pending.erase(call);  // told, not awaited: nobody else lists it as ended
-            }
-            {
-                const std::scoped_lock lock{self->mutex};
-                self->inflight.erase(key);
-                if (self->finished)
-                    return;  // the answer of a call abandoned when the execution ended
-            }
-            self->reply(reportTo, webfront::mcp::code::detail::toolResult(*found, answer));
-        });
+        pending->observe(
+            [self = shared_from_this(), key, found, reportTo = std::move(reportTo), weak = std::weak_ptr<webfront::mcp::detail::PendingCall>(pending)](
+                const std::string& answer) {
+                if (const auto call = weak.lock()) {
+                    const std::scoped_lock lock{self->host->mutex};
+                    self->host->pending.erase(call);  // told, not awaited: nobody else lists it as ended
+                }
+                {
+                    const std::scoped_lock lock{self->mutex};
+                    self->inflight.erase(key);
+                    if (self->finished)
+                        return;  // the answer of a call abandoned when the execution ended
+                }
+                self->reply(reportTo, webfront::mcp::code::detail::toolResult(*found, answer));
+            });
         Call context{
             .tool        = found->name,
             .session     = request.context.session,
@@ -374,6 +386,11 @@ private:
             cancel(bridge_code::cancelled, "The MCP service is closing");
             return;
         }
+        {
+            const std::scoped_lock lock{mutex};
+            if (finished)
+                return;  // the service closed or the owner cancelled since: the engine never starts
+        }
         try {
             engine->start(request.script, weak_from_this());
         } catch (const std::exception& error) {
@@ -381,10 +398,19 @@ private:
         } catch (...) {
             cancel(codes::script, "The script could not start");
         }
+        // It ended while the engine started: its stop may have come first. Stopping is idempotent and now has something to stop.
+        bool late = false;
+        {
+            const std::scoped_lock lock{mutex};
+            late = finished;
+        }
+        if (late)
+            stopEngine();
     }
 
     /// Posts the call to the application's context, like a direct call (Conversation::call).
-    void post(const std::shared_ptr<webfront::mcp::detail::PendingCall>& pending, const webfront::mcp::detail::Tool* tool, std::string arguments, Call context) {
+    void
+    post(const std::shared_ptr<webfront::mcp::detail::PendingCall>& pending, const webfront::mcp::detail::Tool* tool, std::string arguments, Call context) {
         bool                      closing = false, busy = false, refused = false;
         std::optional<TaskHandle> late;
         {
@@ -392,6 +418,9 @@ private:
             host->pending.insert(pending);
             closing = host->closed;
             busy    = !closing && host->queued >= webfront::mcp::detail::maxQueuedCalls;
+            // Ended before it was listed: its observer has run (or will, after this lock) and would find nothing to remove.
+            if (pending->isAnswered() || !pending->abandonedAs().empty())
+                host->pending.erase(pending);
             if (!closing && !busy) {
                 try {
                     late = pending->attach(host->post(webfront::mcp::detail::performCall(webfront::mcp::detail::Ticket{pending, host},
@@ -444,21 +473,35 @@ private:
         for (const auto& [key, call] : flying)
             call->abandon(bridge_code::cancelled, "The script ended; the effect of the call is unknown");
         stopEngine();
-        if (id != 0) {
-            {
-                const std::scoped_lock lock{host->mutex};
-                host->executions.erase(id);
+        // The service waits for the executions it stopped: this one leaves its register after it told its owner, so that the
+        // owner's callback never runs against what the application destroys once the service has closed.
+        struct Leaving {
+            Execution& self;
+            ~Leaving() {
+                if (self.id == 0)
+                    return;
+                {
+                    const std::scoped_lock lock{self.host->mutex};
+                    self.host->executions.erase(self.id);
+                }
+                self.host->executionsEnded.notify_all();
             }
-            host->executionsEnded.notify_all();
+        } leaving{*this};
+        if (told) {
+            try {
+                told(std::move(outcome));
+            } catch (const std::exception& error) {
+                log::warn("The owner of an MCP script failed to take its end: {}", error.what());
+            } catch (...) {
+                log::warn("The owner of an MCP script failed to take its end");
+            }
         }
-        if (told)
-            told(std::move(outcome));
     }
 
     std::shared_ptr<webfront::mcp::detail::Host> host;
     std::shared_ptr<Engine>                      engine;
     Request                                      request;
-    Done onEnd;
+    Done                                         onEnd;
     std::size_t                                  id = 0;
     std::shared_ptr<Execution>                   keep;
 
