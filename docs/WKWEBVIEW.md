@@ -211,6 +211,20 @@ keep their windows visible by default and share compatible sessions to reduce re
 hidden-window behavior still use this option. See [TEST_PERFORMANCE](TEST_PERFORMANCE.md) for the shared sessions and
 retained lifecycle cases.
 
+A `BasicWF` application takes these options from a provider, as it does with [WebView2](WEBVIEW2.md), and without
+mutable process-wide settings:
+
+```cpp
+struct HiddenWindow {
+    static webfront::frontend::WKWebViewOptions get() {
+        return {.visible = false};
+    }
+};
+
+using Hidden = webfront::frontend::WKWebViewFrontendWithOptions<HiddenWindow>;
+using App = webfront::WebFrontWithFrontend<Hidden>;
+```
+
 Hidden sessions require macOS 14+ and use the public `WKPreferences::inactiveSchedulingPolicy` value `None` so
 asynchronous bridge and Worker work continues after the load event. Visible sessions retain macOS 13.3 support.
 On macOS 14+, a secondary window (`openSecondaryWindow()`) uses the same policy, visible or not: closing it hides it

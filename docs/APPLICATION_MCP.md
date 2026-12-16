@@ -365,9 +365,17 @@ view and starts the script in it, or refuses it at once.
   tools can be called directly. The model reads it; it is not an error of the script.
 - A view that goes away (the page reloads, the window closes) ends the scripts it ran with `webfront.code.viewlost`.
 
-Which frontends can open a hidden view: WKWebView and WebView2 keep their window hidden (`ViewOptions::visible = false`), and
+Which frontends can open a hidden view: WKWebView and WebView2 keep their window hidden (`ViewOptions::visible = false`, given
+to a `BasicWF` by [`WKWebViewFrontendWithOptions`](WKWEBVIEW.md#window-visibility) or
+[`WebView2FrontendWithOptions`](WEBVIEW2.md)), and
 the application's own loop opens it. WebKitGTK and CEF have no hidden mode: with them, a script runs only while a window of
 the application is visible, and a headless application refuses. A window that WebFront cannot hide is never faked.
+
+**Nothing bounds the memory of a script.** `Limits::duration` ends the call, not what the engine does with what the script
+allocated: with WKWebView, WebKitGTK and WebView2, a script that allocates without end got the web process killed, and the
+application's window with it, or left its page unresponsive ([observed by engine](PROJECT_STATUS.md#scripts-of-an-agent-isolation-by-engine)). Since a
+script is written by a model, hence by whatever the model read, offer the tools only where losing the window is acceptable.
+Surviving that loss is followed in [#994](https://github.com/BareNative/WebFront/issues/994).
 
 ## The tools that run scripts
 
@@ -386,13 +394,16 @@ code->attach(*service);
   tools, which a script cannot call: a script that tries gets `webfront.notFound`.
 - A script is the body of an async function. It returns a JSON value, and the answer is `{value, log, logCut, calls}`. A script
   that throws, runs too long, makes too many calls or loses its view is a tool error with the code `webfront.code.script`,
-  `webfront.timeout`, `webfront.code.limit` or `webfront.code.viewlost`, and the message carries the log.
+  `webfront.timeout`, `webfront.code.limit` or `webfront.code.viewlost`, and the message carries the log. The value nests at
+  most 31 levels, since the answer wraps it and an MCP message nests at most 32; a deeper one is `webfront.malformed`.
 - `Options::clients` says which clients are offered the three tools and may call them, by the name they gave `initialize`
   (`mcp::Options::offerTool` is the general hook). A client that is not admitted has no such tool in its catalogue.
 - A script makes at most 256 calls, and at most 8 of them at once (`Limits::calls`, `Limits::concurrent`): a ninth call in progress ends it with `webfront.code.limit`, so a loop over many calls runs them in groups of eight with `Promise.all`.
 - The call that ends first ends the script: a client that cancels, a session that closes, the delay of `Limits::duration`
   (20 s) or the application that stops. Each call a script makes is reported with its execution number
   (`CallReport::execution`, `nested`), and with the `onCall` observer.
+- Keep the `code` handle alive as long as the service: the tools hold it weakly, and fail ("The tools that run scripts are
+  gone") once it is destroyed. A helper that returns only the service has to hand the handle back with it.
 
 ## When to enable the tools that run scripts
 
@@ -407,16 +418,31 @@ result too large to read, or a long sequence of dependent calls, and the interes
 | 8 dependent stages | 12 | 1 | 2,016 | 235 |
 | 2 calls | 2 | 1 | 372 | 365 |
 
+With a model, the gain is large where the results are large. Median input tokens over five runs on the same fixture
+([records](CODE_MODE_BASELINE.md#results), 2026-12-16): Claude Code 2.1.348 with `claude-sonnet-5-5`, which has no code mode
+of its own, and Codex CLI 0.177.4 with `gpt-6.1-terra`, which has one:
+
+| Task | Claude Code, direct | Claude Code, script | Codex, direct | Codex, its own code mode | Codex, script |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 11 measures | 16,187 | 17,695 | 177,757 | 50,246 | 46,624 |
+| a log of 20,000 lines | 1,025,230 | 12,078 | 3,182,622 | 37,325 | 46,810 |
+| 8 dependent stages | 44,105 | 11,876 | 171,249 | 37,472 | 46,932 |
+| 2 calls | 14,932 | 11,336 | 56,988 | 37,157 | 46,585 |
+
+So offer the tools (`Options::clients`) to a client without a code mode of its own, and leave the direct catalogue, with
+output schemas, to one that has it.
+
 Prefer the direct call:
 
-- for one or two calls: a script saves no characters, the model writes three times more, and reads the declarations of the
-  tools (`code_api`, about 4.8 thousand characters for five tools) once;
+- for a few calls with small results: a script saves no characters and the model first reads the declarations of the tools
+  (`code_api`, about 4.8 thousand characters for five tools); with Claude Code the eleven measures, which it calls in
+  parallel, cost a little more in a script;
 - when each result must be read and judged by the model, or by a person, before the next step: a script runs on without
   looking;
 - when the application has no window, or runs only in a browser tab: a script runs only in a window of the application, and
   is otherwise refused with `webfront.code.noview`;
-- when the client already has its own code mode and the application's tools are few: its sandbox and its declarations are
-  the ones it was built with. The two can coexist: the application's tools stay available directly.
+- when the client already has its own code mode: its sandbox is the one it was built with, and the measures above show no
+  gain from a second one. The two can coexist: the application's tools stay available directly.
 
 What a script cannot do is the point, not a limit to work around: no network, no files, no page, only the tools the
 application exposes to the model, each one through the audience, the write switch and the report of a direct call. A tool

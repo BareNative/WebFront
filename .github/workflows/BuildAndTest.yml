@@ -139,7 +139,8 @@ jobs:
             os: ubuntu-26.04
             use_image: true
             build_type: Debug
-            test_env: {WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1', WEBFRONT_TEST_VULKAN: require}
+            # The runners are dedicated: the memory probe of CodeSandbox allocates 1 GiB there (256 MiB by default).
+            test_env: {WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1', WEBFRONT_TEST_VULKAN: require, WEBFRONT_CODE_MEMORY_MIB: '1024'}
             # GCC 16 compiles the optional C++26 reflection layer of the forms (#383): its tests must not be skipped here.
             # The runners have no NVIDIA GPU: the NVENC code is compiled and its unavailability tested; the encoding is skipped.
             options: -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_ENABLE_COVERAGE=ON -DWEBFRONT_REQUIRE_REFLECTION_TESTS=ON -DWEBFRONT_REQUIRE_UPDATER_TESTS=ON -DWEBFRONT_VIDEO_NVENC=ON -DWEBFRONT_VIDEO_VAAPI=ON
@@ -429,12 +430,12 @@ jobs:
           - platform: windows-msvc-webview2
             os: windows-2025
             build_type: Release
-            test_env: {}
+            test_env: {WEBFRONT_CODE_MEMORY_MIB: '1024'}
             options: -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2 -DWEBFRONT_VIDEO_NVENC=ON
           - platform: macos-clang-wkwebview
             os: macos-26
             build_type: Release
-            test_env: {}
+            test_env: {WEBFRONT_CODE_MEMORY_MIB: '1024'}
             options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
     runs-on: ${{ matrix.os }}
     steps: *desktop-steps
