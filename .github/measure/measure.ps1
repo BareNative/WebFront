@@ -86,4 +86,8 @@ if ($variant -eq 'o2-nounity') {
     Invoke-Tests 'standard' @('-LE', '^(portability|fast|configuration)$')
 }
 $summary | ConvertTo-Json | Tee-Object out/summary.json
+# The artifacts are uploaded in every case; a build or a test that failed makes the run fail, so that its times are not
+# read as those of a complete build.
+$failed = @($summary.Keys | Where-Object { $_ -like '*_exit' -and $summary[$_] -ne 0 })
+if ($failed) { Write-Host "Failed: $($failed -join ', ')"; exit 1 }
 exit 0
