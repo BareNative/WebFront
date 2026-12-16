@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -68,6 +69,8 @@ enum class RegionsState : std::uint8_t {
 
 class InputRouter {
 public:
+    static constexpr std::size_t rememberedDocuments = 32;
+
     explicit InputRouter(std::shared_ptr<SceneInputQueue> sceneQueue) : scene(std::move(sceneQueue)) { }
 
     /// The surface and its geometry, at each publication and change. A change of generation takes the scene's inputs
@@ -90,6 +93,8 @@ public:
             return {};
         auto cancelled = mounted != 0 ? release(ReleaseCause::viewReplaced) : std::vector<ContactId>{};
         mounted        = next;
+        published      = {};
+        replaced.clear();
         return cancelled;
     }
     /// Takes back what `cause` affects. Returns the page's contacts, for the adapter to cancel them in the web view.
@@ -116,8 +121,9 @@ public:
             return RegionsVerdict::foreignView;
         if (current == 0 || set.generation != current || set.epoch != epochNumber)
             return RegionsVerdict::staleEpoch;
-        if (regions && regions->document == set.document && set.sequence <= regions->sequence)
+        if (!newer(set))
             return RegionsVerdict::staleSequence;
+        remember(set);
         if (set.version != regionsVersion) {
             refuse(RegionsVerdict::unsupportedVersion);
             return RegionsVerdict::unsupportedVersion;
@@ -217,13 +223,22 @@ private:
     ViewId                           mounted{0};
     std::uint64_t                    epochNumber{0};
     std::optional<RegionSet>         regions{};
-    RegionsState                     state{RegionsState::absent};
-    std::string                      why{"the page has published no region"};
-    std::map<ContactId, Contact>     contacts{};
-    Recipient                        hoverOn{Recipient::none};
-    PointerEvent                     hovered{};
-    Latch                            scroll{};
-    std::map<GestureKind, Latch>     gestures{};
+    /// The last publication of the view that was judged for its content, kept when its regions are dropped: whatever
+    /// arrives late, from this document or an earlier one, never brings regions back.
+    struct Judged {
+        std::uint64_t document{0};
+        std::uint64_t sequence{0};
+        bool          any{false};
+    };
+    Judged                       published{};
+    std::deque<std::uint64_t>    replaced{};  ///< Documents of the view that another one followed.
+    RegionsState                 state{RegionsState::absent};
+    std::string                  why{"the page has published no region"};
+    std::map<ContactId, Contact> contacts{};
+    Recipient                    hoverOn{Recipient::none};
+    PointerEvent                 hovered{};
+    Latch                        scroll{};
+    std::map<GestureKind, Latch> gestures{};
 
     [[nodiscard]] bool outdated(Generation seen) const noexcept {
         return seen != 0 && seen != current;
@@ -246,6 +261,19 @@ private:
             state = RegionsState::stale;
             why   = "the surface or its geometry changed";
         }
+    }
+    [[nodiscard]] bool newer(const RegionSet& set) const {
+        if (published.any && published.document == set.document)
+            return set.sequence > published.sequence;
+        return std::ranges::find(replaced, set.document) == replaced.end();
+    }
+    void remember(const RegionSet& set) {
+        if (published.any && published.document != set.document) {
+            replaced.push_back(published.document);
+            if (replaced.size() > rememberedDocuments)
+                replaced.pop_front();
+        }
+        published = {set.document, set.sequence, true};
     }
     void dropRegions(std::string reason) {
         regions.reset();

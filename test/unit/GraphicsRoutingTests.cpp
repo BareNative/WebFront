@@ -166,86 +166,109 @@ const Scenario ownership{"Given published regions, When contacts move across the
                              });
                          }};
 
-const Scenario safeFallback{"Given no usable regions, When a contact starts", {"graphics"}, [] {
-                                given("a router with a view and a surface", [] {
-                                    Stage stage;
-                                    then("before the first publication the page receives everything", [&] {
-                                        require(stage.at(PointerPhase::began, 400, 300) == Recipient::page);
-                                        require(stage.router.regionsState() == RegionsState::absent && !stage.router.diagnostic().empty());
-                                    });
-                                    when("the page published then the surface was resized", [&] {
-                                        stage.publishButton();
-                                        const auto early            = stage.regions({});
-                                        stage.geometry.bounds.width = 700;
-                                        stage.router.surface(1, stage.geometry);
-                                        const auto state = stage.router.regionsState();
-                                        const auto late  = stage.router.publish(early);
-                                        then("the regions are stale until republished, and an old publication changes nothing", [&, state, late] {
-                                            require(state == RegionsState::stale && late == RegionsVerdict::staleEpoch);
-                                            require(stage.router.recipientAt({410, 320}) == Recipient::page);
-                                            require(stage.router.publish(stage.regions({})) == RegionsVerdict::accepted);
-                                            require(stage.router.recipientAt({410, 320}) == Recipient::scene);
-                                        });
-                                    });
-                                    when("a publication is out of bounds, foreign or older", [&] {
-                                        stage.publishButton();
-                                        auto older                = stage.regions({});
-                                        older.sequence            = 0;
-                                        auto foreign              = stage.regions({});
-                                        foreign.view              = 2;
-                                        const auto oldVerdict     = stage.router.publish(older);
-                                        const auto foreignVerdict = stage.router.publish(foreign);
-                                        const auto kept           = stage.router.regionsState();
-                                        auto       infinite       = stage.regions({
-                                            {0, 0, std::numeric_limits<double>::infinity(), 10, RegionKind::page}
-                                        });
-                                        const auto tooLarge       = stage.regions(std::vector<Region>(maxRegions + 1));
-                                        const auto first          = stage.router.publish(infinite);
-                                        const auto dropped        = stage.router.regionsState();
-                                        const auto second         = stage.router.publish(tooLarge);
-                                        then("the old and foreign ones are ignored, the invalid one drops the regions", [=] {
-                                            require(oldVerdict == RegionsVerdict::staleSequence && foreignVerdict == RegionsVerdict::foreignView);
-                                            require(kept == RegionsState::valid);
-                                            require(first == RegionsVerdict::outOfBounds && dropped == RegionsState::refused
-                                                    && second == RegionsVerdict::outOfBounds);
-                                        });
-                                    });
-                                    when("a new document publishes its first sequence, holes and a modal", [&] {
-                                        stage.publishButton();
-                                        auto next          = stage.regions({
-                                            {  0,   0, 800, 600,  RegionKind::page},
-                                            {200, 200, 100, 100, RegionKind::scene}
-                                        });
-                                        next.document      = 8;
-                                        next.sequence      = 1;
-                                        const auto verdict = stage.router.publish(next);
-                                        const auto hole    = stage.router.recipientAt({10 + 250, 20 + 250});
-                                        const auto panel   = stage.router.recipientAt({10 + 400, 20 + 400});
-                                        auto       modal   = next;
-                                        modal.sequence     = 2;
-                                        modal.modal        = true;
-                                        require(stage.router.publish(modal) == RegionsVerdict::accepted);
-                                        const auto covered = stage.router.recipientAt({10 + 250, 20 + 250});
-                                        then("the highest region wins, and a modal takes the whole view", [=] {
-                                            require(verdict == RegionsVerdict::accepted && hole == Recipient::scene && panel == Recipient::page
-                                                    && covered == Recipient::page);
-                                        });
-                                    });
-                                    when("the page is zoomed", [&] {
-                                        stage.publishButton();
-                                        auto zoomed           = stage.regions({
-                                            {0, 0, 100, 50, RegionKind::page}
-                                        });
-                                        zoomed.viewportWidth  = 400;  // zoom 200 %: a CSS pixel is two logical units
-                                        zoomed.viewportHeight = 300;
-                                        require(stage.router.publish(zoomed) == RegionsVerdict::accepted);
-                                        then("the region covers twice as much of the view", [&] {
-                                            require(stage.router.recipientAt({10 + 150, 20 + 80}) == Recipient::page);
-                                            require(stage.router.recipientAt({10 + 210, 20 + 80}) == Recipient::scene);
-                                        });
-                                    });
-                                });
-                            }};
+const Scenario safeFallback{
+    "Given no usable regions, When a contact starts",
+    {"graphics"},
+    [] {
+        given("a router with a view and a surface", [] {
+            Stage stage;
+            then("before the first publication the page receives everything", [&] {
+                require(stage.at(PointerPhase::began, 400, 300) == Recipient::page);
+                require(stage.router.regionsState() == RegionsState::absent && !stage.router.diagnostic().empty());
+            });
+            when("the page published then the surface was resized", [&] {
+                stage.publishButton();
+                const auto early            = stage.regions({});
+                stage.geometry.bounds.width = 700;
+                stage.router.surface(1, stage.geometry);
+                const auto state = stage.router.regionsState();
+                const auto late  = stage.router.publish(early);
+                then("the regions are stale until republished, and an old publication changes nothing", [&, state, late] {
+                    require(state == RegionsState::stale && late == RegionsVerdict::staleEpoch);
+                    require(stage.router.recipientAt({410, 320}) == Recipient::page);
+                    require(stage.router.publish(stage.regions({})) == RegionsVerdict::accepted);
+                    require(stage.router.recipientAt({410, 320}) == Recipient::scene);
+                });
+            });
+            when("a publication is out of bounds, foreign or older", [&] {
+                stage.publishButton();
+                auto older                = stage.regions({});
+                older.sequence            = 0;
+                auto foreign              = stage.regions({});
+                foreign.view              = 2;
+                const auto oldVerdict     = stage.router.publish(older);
+                const auto foreignVerdict = stage.router.publish(foreign);
+                const auto kept           = stage.router.regionsState();
+                auto       infinite       = stage.regions({
+                    {0, 0, std::numeric_limits<double>::infinity(), 10, RegionKind::page}
+                });
+                const auto tooLarge       = stage.regions(std::vector<Region>(maxRegions + 1));
+                const auto first          = stage.router.publish(infinite);
+                const auto dropped        = stage.router.regionsState();
+                const auto second         = stage.router.publish(tooLarge);
+                then("the old and foreign ones are ignored, the invalid one drops the regions", [=] {
+                    require(oldVerdict == RegionsVerdict::staleSequence && foreignVerdict == RegionsVerdict::foreignView);
+                    require(kept == RegionsState::valid);
+                    require(first == RegionsVerdict::outOfBounds && dropped == RegionsState::refused && second == RegionsVerdict::outOfBounds);
+                });
+            });
+            when("a late publication follows a refusal or another document", [&] {
+                auto       first    = stage.regions({
+                    {0, 0, 100, 50, RegionKind::page}
+                });
+                auto       invalid  = stage.regions(std::vector<Region>(maxRegions + 1));
+                const auto refused  = stage.router.publish(invalid);
+                const auto late     = stage.router.publish(first);
+                const auto after    = stage.router.regionsState();
+                auto       reloaded = stage.regions({});
+                reloaded.document   = 8;
+                reloaded.sequence   = 1;
+                const auto taken    = stage.router.publish(reloaded);
+                auto       previous = stage.regions({
+                    {0, 0, 800, 600, RegionKind::page}
+                });  // the first document, a higher sequence
+                const auto ignored  = stage.router.publish(previous);
+                then("neither brings regions back", [&] {
+                    require(refused == RegionsVerdict::outOfBounds && late == RegionsVerdict::staleSequence && after == RegionsState::refused);
+                    require(taken == RegionsVerdict::accepted && ignored == RegionsVerdict::staleSequence);
+                    require(stage.router.recipientAt({410, 320}) == Recipient::scene);
+                });
+            });
+            when("a new document publishes its first sequence, holes and a modal", [&] {
+                stage.publishButton();
+                auto next          = stage.regions({
+                    {  0,   0, 800, 600,  RegionKind::page},
+                    {200, 200, 100, 100, RegionKind::scene}
+                });
+                next.document      = 8;
+                next.sequence      = 1;
+                const auto verdict = stage.router.publish(next);
+                const auto hole    = stage.router.recipientAt({10 + 250, 20 + 250});
+                const auto panel   = stage.router.recipientAt({10 + 400, 20 + 400});
+                auto       modal   = next;
+                modal.sequence     = 2;
+                modal.modal        = true;
+                require(stage.router.publish(modal) == RegionsVerdict::accepted);
+                const auto covered = stage.router.recipientAt({10 + 250, 20 + 250});
+                then("the highest region wins, and a modal takes the whole view", [=] {
+                    require(verdict == RegionsVerdict::accepted && hole == Recipient::scene && panel == Recipient::page && covered == Recipient::page);
+                });
+            });
+            when("the page is zoomed", [&] {
+                stage.publishButton();
+                auto zoomed           = stage.regions({
+                    {0, 0, 100, 50, RegionKind::page}
+                });
+                zoomed.viewportWidth  = 400;  // zoom 200 %: a CSS pixel is two logical units
+                zoomed.viewportHeight = 300;
+                require(stage.router.publish(zoomed) == RegionsVerdict::accepted);
+                then("the region covers twice as much of the view", [&] {
+                    require(stage.router.recipientAt({10 + 150, 20 + 80}) == Recipient::page);
+                    require(stage.router.recipientAt({10 + 210, 20 + 80}) == Recipient::scene);
+                });
+            });
+        });
+    }};
 
 /// Contacts of both sides, a hover, a scroll and a pinch in progress.
 void busy(Stage& stage) {
