@@ -181,6 +181,10 @@ public:
 
     /// What this container can do, asked before anything is allocated.
     [[nodiscard]] virtual Offer offer() = 0;
+    /// What it does with each type of pointer under `routing`. Claims nothing unless the adapter says so.
+    [[nodiscard]] virtual InputLimits inputLimits([[maybe_unused]] InputRouting routing) {
+        return {};
+    }
     /// Mounts a view that loads the requested URL. Throws, or returns nullptr, when it cannot.
     [[nodiscard]] virtual std::unique_ptr<MountedView> mountView(const ViewRequest& request) = 0;
     /// Reports the container's notifications to `events`. Throws, or returns nullptr, when it cannot.

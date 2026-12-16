@@ -5,8 +5,8 @@ own scene, with its own GPU device and at its own rate, into a surface of a host
 ([ADR-031](adr/ADR-031-surface-de-rendu-natif.md)). Nothing else of WebFront includes it, and it needs no graphics
 SDK, JNI, UIKit nor CEF.
 
-**What this delivers is the contract and its first desktop adapters** (Linux, macOS and Windows, #901), not a port to every host: there is no
-input routing (#902), no interface texture (#903), no Android or iOS adapter (#904), and no display rate has been
+**What this delivers is the contract and its first desktop adapters** (Linux, macOS and Windows, #901), not a port to every host: no adapter
+routes inputs by regions yet (#902), there is no interface texture (#903), no Android or iOS adapter (#904), and no display rate has been
 measured. See [what is verified](#what-is-verified).
 
 The application side, with an engine thread, commands and telemetry, is the [native rendering example](NATIVE_RENDERING_EXAMPLE.md).
@@ -199,6 +199,35 @@ thread on the caller's behalf, and drops it if the view was replaced, its proof 
 session detached first. Revoking a proof also ends the connection's standing as an embedded, local client. A view a host
 mounted has no `NativeWindow`. A `cppFunction` that does not check is as open as any other.
 
+## Input routing
+
+Under `InputRouting::regions`, an adapter translates its toolkit's events into the neutral ones of `Input.hpp` and gives
+them to one `InputRouter` (`Routing.hpp`), which applies [ADR-031](adr/ADR-031-surface-de-rendu-natif.md), section 10: the
+recipient is chosen when a contact starts and kept until it ends, the scene's inputs go to a bounded `SceneInputQueue`
+that the engine drains on its own thread, and without valid regions the page receives everything.
+
+```cpp
+auto scene = std::make_shared<SceneInputQueue>(256, [&engine] { engine.wake(); });
+InputRouter router{scene};
+router.view(viewId);                              // the mounted view
+router.surface(generation, geometry);             // each surface, and each change of geometry
+if (router.pointer(event).to == Recipient::page)  // from the toolkit's callback, on the interface thread
+    forwardToWebView(nativeEvent);
+for (auto contact : router.release(ReleaseCause::focusLost))
+    cancelInWebView(contact);
+```
+
+| What the adapter gets back | What it does |
+| --- | --- |
+| `Recipient::page` | gives the event to the web view |
+| `Recipient::scene` | nothing: the router queued it, with its position in logical units and in pixels of the surface |
+| `Recipient::none` | swallows it |
+| `Route::leavePage`, `cancelledInPage`, the contacts of `release()` and `view()` | tells the web view its pointer left, or cancels the contact there |
+
+The engine reads `queue->drain()`. A queue that is full merges the moves and refuses new contacts; a contact it accepted
+always gets its end. `SurfaceContainer::inputLimits()` says what an adapter does with a mouse, a finger and a pen; it
+claims nothing by default.
+
 ## Testing without a toolkit
 
 `TestHost.hpp` gives `testing::TestLoop` (turned by the test) and `testing::TestContainer` (injectable failures and
@@ -222,6 +251,7 @@ assert(container->resources().views == 0);
 | Android Activity and two UIKit scenes | simulated on the test host; **no device, emulator, JNI or UIKit** |
 | Proof of a hosted view through WebFront.js, reconnection included | real engine: the `hosted-view` lifecycle case of the embedded frontends |
 | Use from another CMake project, with its own host | `GraphicsConsumer` |
+| Input routing: coordinates, contact ownership, release causes, regions, bounded queue | simulated events, unit tests; compiled by `GraphicsConsumer` without any SDK |
 | The desktop path (`Desktop.hpp`) and its conformance fixture, on the test host | unit tests, and out of the tree by `GraphicsConsumer` |
 | GTK 4 and WebKitGTK 6 window: conformance fixture, pixel copy, DMA-BUF import with a GPU buffer ([Linux guide](NATIVE_RENDERING_LINUX.md)) | real window on Wayland and under Xvfb |
 | Linux example stage: Vulkan compute engine handing DMA-BUF images (or pixels) to the GTK window beside the page: shown pixels against the reference, resize, commands, lost target, close, absent backend ([Linux guide](NATIVE_RENDERING_LINUX.md#the-examples-engine-and-window)) | real window, real engine (AMD GPU and lavapipe); one GPU vendor |
@@ -236,9 +266,12 @@ assert(container->resources().views == 0);
 
 | Header | Public names |
 | --- | --- |
-| `Capabilities.hpp` | `Composition`, `Presentation`, `InputRouting`, `Configuration`, `incompatibility`, `Offer`, `Request`, `Rejection`, `CapabilityError`, `Selection`, `Refusal`, `negotiate`, `toString` |
+| `Capabilities.hpp` | `InputSupport`, `InputLimits`, `Composition`, `Presentation`, `InputRouting`, `Configuration`, `incompatibility`, `Offer`, `Request`, `Rejection`, `CapabilityError`, `Selection`, `Refusal`, `negotiate`, `toString` |
 | `Host.hpp` | `ViewId`, `Generation`, `CreationTicket`, `SurfaceKind`, `NativeSurface`, `SessionError`, `SessionResult`, `ViewRequest`, `MountedView`, `Subscription`, `ContainerEvents`, `SurfaceContainer` |
 | `Geometry.hpp` | `LogicalRect`, `PixelRect`, `Insets`, `Rotation`, `Geometry` |
+| `Input.hpp` | `Point`, `PointerType`, `PointerPhase`, `ContactId`, `PointerEvent`, `GesturePhase`, `WheelEvent`, `GestureKind`, `GestureEvent`, `ScenePoint`, `scenePoint`, `ScenePointer`, `SceneWheel`, `SceneGesture`, `SceneInput`, `SceneInputQueue` |
+| `Regions.hpp` | `regionsVersion`, `maxRegions`, `maxRegionPosition`, `RegionKind`, `Region`, `RegionSet`, `RegionsVerdict`, `withinBounds` |
+| `Routing.hpp` | `Recipient`, `Route`, `ReleaseCause`, `RegionsState`, `InputRouter` |
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
 | `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
 | `ImageSink.hpp` | `ImageSink`, `DmabufFormat`, `DmabufImage`, `DmabufPlane`, `CpuImage`, `fourccArgb8888`, `fourccXrgb8888` (the surface of kind `imageSink`) |

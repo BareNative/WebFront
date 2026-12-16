@@ -58,6 +58,23 @@ enum class InputRouting : std::uint8_t {
     regions,  ///< The host routes natively, from the interactive regions the page publishes.
 };
 
+/// @brief What an adapter does with one type of pointer under one input routing (ADR-031, section 10.6).
+enum class InputSupport : std::uint8_t {
+    unverified,   ///< Nothing is claimed: the default.
+    routed,       ///< Verified with real or injected events, as the adapter's guide says.
+    pageOnly,     ///< Given to the page only.
+    unsupported,  ///< Not delivered.
+};
+
+/// @brief The limits of an adapter by type of input. It takes no part in the negotiation: it informs the application.
+struct InputLimits {
+    InputSupport mouse{InputSupport::unverified};
+    InputSupport touch{InputSupport::unverified};
+    InputSupport pen{InputSupport::unverified};
+
+    friend constexpr bool operator==(const InputLimits&, const InputLimits&) = default;
+};
+
 [[nodiscard]] constexpr std::string_view toString(Composition value) noexcept {
     switch (value) {
         case Composition::adjacentViewport:
