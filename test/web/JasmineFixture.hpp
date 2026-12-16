@@ -9,12 +9,6 @@
 
 #pragma once
 
-#include <webfront/components/forms/Form.hpp>
-#include <webfront/PtyPage.hpp>
-#include <webfront/system/FileSystem.hpp>
-#include <webfront/tooling/Logger.hpp>
-#include <webfront/WebFront.hpp>
-
 #include "../../examples/host-loop/HostLoopUI.hpp"
 #include "../../examples/life/react/LifeReact.hpp"
 #include "../driver/WfDriver.hpp"
@@ -25,6 +19,11 @@
 #include "RejectedWebSocketServer.hpp"
 #include "RestartableServer.hpp"
 #include "RouteFixtures.hpp"
+#include <webfront/components/forms/Form.hpp>
+#include <webfront/PtyPage.hpp>
+#include <webfront/system/FileSystem.hpp>
+#include <webfront/tooling/Logger.hpp>
+#include <webfront/WebFront.hpp>
 
 #include <array>
 #include <atomic>

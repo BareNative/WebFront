@@ -12,7 +12,6 @@
 
 #include "../driver/WfDriver.hpp"
 #include "RouteFixtures.hpp"
-
 #include <webfront/tls/Server.hpp>
 #include <webfront/tooling/Logger.hpp>
 
@@ -36,8 +35,7 @@ using namespace webfront;
 
 namespace {
 
-using TlsApp = DeveloperAppWithNetwork<tls::Server, testdriver::DriverFrontend<WEBFRONT_TEST_FRONTEND>, testdriver::DriverFS,
-                                       jasmine_fixture::TestPages>;
+using TlsApp = DeveloperAppWithNetwork<tls::Server, testdriver::DriverFrontend<WEBFRONT_TEST_FRONTEND>, testdriver::DriverFS, jasmine_fixture::TestPages>;
 
 class TlsBrowserTest {
 public:
