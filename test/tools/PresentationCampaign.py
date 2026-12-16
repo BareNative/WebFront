@@ -14,7 +14,8 @@ load reaches every layout alike. No event is injected. Times that observe the di
 A run is discarded when the session is locked, the screen saver is active or the screen is off before or after it, when the
 program fails, or when the window stopped being presented: a covered window is not repainted, so a second without any presented
 frame, or presented times that do not span the engine's run, discard it. A layout that is only slow keeps presenting: its run is
-kept, with a warning under 90 % of the expected frames. GNOME only:
+kept, with a warning under 90 % of the expected frames. A run is also discarded when the scene it rendered is not the size asked
+for (a window the screen constrains): the layouts would not do the same work. GNOME only:
 the state comes from logind, org.gnome.ScreenSaver and org.gnome.Mutter.DisplayConfig. Linux only; nothing here sets a limit.
 
     PresentationCampaign.py --program build/examples/WebFrontNativeRendering --json result.json \
@@ -165,6 +166,19 @@ def rejection(stamps, produced, completed, clocks, rate, seconds):
     return None, None
 
 
+def scene_size(output, requested):
+    """The size of the scene the run rendered, and why it cannot be compared, or None. The height asked for includes the title
+    bar where the client draws it (Wayland)."""
+    width, height = (int(value) for value in requested.split('x'))
+    for line in output:
+        if found := re.match(r'scene (\d+)x(\d+),', line):
+            actual = (int(found[1]), int(found[2]))
+            if actual[0] != width or not height - 64 <= actual[1] <= height:
+                return list(actual), f'the scene was {actual[0]}x{actual[1]}, not the size asked for ({requested}): the window was constrained'
+            return list(actual), None
+    return None, 'the program did not say the size of its scene'
+
+
 def column(path, name):
     with open(path) as lines:
         index = lines.readline().strip().split(',').index(name)
@@ -237,6 +251,8 @@ def measure(options, session, work, size, backend, mode):
     record['display'] = cadence(stamps, options.rate)
     record['displayIntervalsUs'] = [round((b - a) / 1000) for a, b in zip(stamps, stamps[1:])]
     rejected, warning = rejection(stamps, produced, completed, clocks, options.rate, options.seconds)
+    record['scene'], constrained = scene_size(record['output'], size)
+    rejected = constrained or rejected
     if record['stateAfter'] != UNLOCKED:
         rejected = 'the session was not unlocked after the run'
     if rejected:
