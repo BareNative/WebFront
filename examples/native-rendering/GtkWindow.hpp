@@ -104,8 +104,8 @@ inline webfront::graphics::measure::DisplayKind declaredDisplay() {
 }
 
 /// The engine's frames (up to the hand-over to the window) and the window's frames as the compositor reports them: two traces,
-/// because GTK does not say which of the engine's frames a painted frame shows.
-inline void report(const Options& run, Measures& measures, const std::vector<webfront::frontend::gtksurface::FrameTiming>& timings, bool imported) {
+/// because GTK does not say which of the engine's frames a painted frame shows. False when a requested file was not written.
+inline bool report(const Options& run, Measures& measures, const std::vector<webfront::frontend::gtksurface::FrameTiming>& timings, bool imported) {
     namespace measure = webfront::graphics::measure;
     measure::Trace engine;
     engine.name           = std::string(toString(run.mode)) + " engine";
@@ -134,6 +134,7 @@ inline void report(const Options& run, Measures& measures, const std::vector<web
                 .sequence = static_cast<std::uint64_t>(timing.counter),
                 .at       = {std::nullopt, std::nullopt, std::nullopt, timing.presented * 1000}
             });
+    bool written = true;
     for (const auto* trace : {&engine, &window}) {
         const auto summary = measure::summarize(*trace);
         for (const auto& item : summary.stages)
@@ -150,13 +151,25 @@ inline void report(const Options& run, Measures& measures, const std::vector<web
                         summary.name.c_str(),
                         timings.size());
         if (!run.output.empty()) {
-            std::filesystem::create_directories(run.output);
+            std::error_code ignored;  // the write below says whether the directory serves
+            std::filesystem::create_directories(run.output, ignored);
             auto file = summary.name;
             std::ranges::replace(file, ' ', '-');
-            std::ofstream(std::filesystem::path(run.output) / (file + ".json")) << measure::toJson(summary);
-            std::ofstream(std::filesystem::path(run.output) / (file + ".csv")) << measure::samplesCsv(*trace);
+            const auto write = [&](const std::string& name, const std::string& content) {
+                const auto    path = std::filesystem::path(run.output) / name;
+                std::ofstream stream(path);
+                stream << content;
+                stream.close();
+                if (!stream) {
+                    std::fprintf(stderr, "the measures were not written to %s\n", path.string().c_str());
+                    written = false;
+                }
+            };
+            write(file + ".json", measure::toJson(summary));
+            write(file + ".csv", measure::samplesCsv(*trace));
         }
     }
+    return written;
 }
 
 /// What a test drives: the window, the controls of the scene, the engine and the session of the stage.
@@ -311,7 +324,7 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
             script += gtkstage::animatedHudPage;
         return script;
     }();
-    app.onUIStarted([&page](App::UI ui) {
+    app.onUIStarted([page](App::UI ui) {  // a copy: the server outlives this scope's later objects
         ui.addScript(page);
     });
     app.start();  // the server only: the window is ours
@@ -399,8 +412,7 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
                 static_cast<unsigned long long>(shown),
                 static_cast<unsigned long long>(engine.skippedFrames()),
                 engine.deviceName().c_str());
-    if (run.report)
-        gtkstage::report(run, measures, timings, presentation == gfx::Presentation::imageImport);
+    const bool measured = !run.report || gtkstage::report(run, measures, timings, presentation == gfx::Presentation::imageImport);
     if (!stopped || !idle || *idle != gfx::IdleStatus::idle) {
         std::cerr << "the engine did not give the surface back\n";
         return 1;
@@ -413,7 +425,7 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
         std::cerr << "frames failed: " << engine.lastFailure() << '\n';
         return 1;
     }
-    return 0;
+    return measured ? 0 : 1;  // the measures asked for and not written
 }
 
 }  // namespace nativerender
