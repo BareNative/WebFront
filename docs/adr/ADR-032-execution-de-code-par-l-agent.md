@@ -9,11 +9,16 @@
 | 1.2 | 2026-12-16 | Proposée | Ambroise Leclerc | Bac à sable dans la page (#948) : protocole entre le Worker, le cadre, la page et le C++ ; document, politique et nonce servis par un relais ; scripts livrés comme littéraux d'un en-tête hors du cœur ; premiers essais sous WebKitGTK. | Branche `948-code-sandbox` |
 | 1.3 | 2026-12-16 | Proposée | Ambroise Leclerc | Choix de la vue par la preuve (#949) et outils `code_read`, `code_run`, `code_api` activés explicitement, offerts par client (#950). | Branche `950-code-tools` |
 | 1.4 | 2026-12-16 | Proposée | Ambroise Leclerc | Essais de l'exécuteur (#951, #952) : isolation qualifiée sur WebKitGTK et CEF, rejeu du protocole sans modèle, écarts constatés. Reste ouverte l'acceptation : essais avec un client et un modèle, WKWebView et WebView2, adoption par un consommateur réel. | Branche `952-code-example-and-measures` |
+| 1.5 | 2026-12-16 | Proposée | Ambroise Leclerc | Essais de la story d'acceptation (#942, #952) : isolation qualifiée aussi sur WKWebView et WebView2, fenêtre visible puis cachée ; allocation sans fin observée sur chaque moteur ; essais avec deux clients et leurs modèles ; adoption par un consommateur. Un résultat imbriqué sur plus de 32 niveaux est refusé. | Branches `942-code-qualification` et `942-trials` |
 
 ## État et portée
 
-**Proposée** le **2026-12-15**, sans code. L'ADR reste « Proposée » jusqu'à la story d'acceptation de l'épique (#952) :
-les essais datés sur chaque moteur (#951) et les mesures contre l'appel direct (#944) peuvent encore l'amender.
+**Proposée** le **2026-12-15** (version 1.0), sans code. L'ADR reste « Proposée » après les essais de la version 1.5 : les
+essais sur chaque moteur (#951), les mesures (#944, #952) et l'adoption par un consommateur sont faits, mais **un critère
+n'est pas tenu** : après une boucle qui alloue sans fin, l'application ne reste pas utilisable sur tous les moteurs (voir
+« Essais et écarts »). Pour l'accepter, il faut soit que l'application survive à la perte ou au blocage de son processus
+web, soit que la décision restreigne le critère à la limite déjà écrite dans le modèle de menace (la mémoire du script n'est
+pas bornée).
 
 Elle étend le MCP de l'application de l'[ADR-030](ADR-030-mcp-de-l-application-et-mcp-apps.md) d'un **exécuteur** : un
 outil qui reçoit un script écrit par le modèle, l'exécute, laisse le script appeler les outils exposés par l'application,
@@ -188,20 +193,43 @@ politique seule refuse le réseau, avec pour témoin que la page atteint le serv
 **Premiers constats (2026-12-16).** Sous WebKitGTK et sous CEF, la politique seule refuse `fetch`, `XMLHttpRequest`,
 `WebSocket`, `EventSource`, `importScripts` et `indexedDB`, et la page atteint le serveur par les mêmes requêtes (le témoin).
 Elle ne couvre pas `CacheStorage` : `caches.open` réussit dans l'origine opaque sous WebKitGTK, et échoue sous CEF. Le
-durcissement des globales le retire, et la matrice des moteurs (#951) dit ce que chacun fait, WKWebView et WebView2 compris,
-qui ne sont pas encore essayés.
+durcissement des globales le retire, et la matrice des moteurs (#951) dit ce que chacun fait.
 
-**Essais et écarts (2026-12-16).** Le rejeu du protocole ([CODE_MODE_BASELINE](../CODE_MODE_BASELINE.md#results)) sur la
-fixture, sans modèle, donne pour une boucle de 11 mesures, une recherche dans un journal de 20 000 lignes et 8 étapes
-dépendantes 1 tour au lieu de 12, 29 et 12, et 293, 457 et 235 caractères lus au lieu de 2 592, 907 389 et 2 016 ; pour
-deux appels, aucun gain en caractères (365 contre 372), le modèle écrit trois fois plus et lit une fois les déclarations
-(4 786 caractères). Écarts avec la décision : (1) `CacheStorage` n'est pas refusé par la seule politique sous WebKitGTK ;
-le retrait des globales du Worker, seconde ligne, le couvre ; (2) WebKitGTK et CEF n'ont pas de vue cachée, donc une
-application sans fenêtre refuse le script (`webfront.code.noview`), ce que la décision prévoyait ; (3) la page relais borne
-ses appels en cours, si bien qu'un script qui en lance trop à la fois peut finir en erreur d'outil plutôt qu'en
-`webfront.code.limit`, selon le moteur ; les deux l'arrêtent. **Non établi** : les jetons, la durée et les erreurs d'un
-modèle, qui exigent un client et un modèle (aucun essai publié) ; WKWebView et WebView2 ; l'adoption par une application
-tierce. La décision reste « Proposée » tant que ces trois points ne sont pas levés.
+**Essais et écarts (2026-12-16).** La [matrice des moteurs](../PROJECT_STATUS.md#scripts-of-an-agent-isolation-by-engine)
+donne les refus de WebKitGTK, CEF, WKWebView et WebView2, et le
+[rejeu du protocole](../CODE_MODE_BASELINE.md#results) les mesures, sans modèle puis avec Claude Code 2.1.348
+(`claude-sonnet-5-5`, sans mode code) et Codex CLI 0.177.4 (`gpt-6.1-terra`, avec le sien), cinq fois par tâche et par
+mode, les 100 réponses exactes.
+
+- Le gain attendu est là pour un client sans mode code quand les résultats sont volumineux : la recherche dans le journal
+  passe de 1 025 230 à 12 078 tokens d'entrée (médianes), les étapes dépendantes de 44 105 à 11 876.
+- La perte attendue n'est pas celle annoncée : la tâche courte ne coûte pas plus de tokens ; la boucle de 11 mesures, que
+  Claude Code appelle en parallèle, en coûte 17 695 au lieu de 16 187.
+- **Un client qui a son mode code ne gagne rien à l'exécuteur** (Codex : 46 810 à 46 932 tokens avec lui, 37 157 à 37 472
+  avec le sien, sauf la boucle) : le guide recommande de ne pas le lui offrir (`Options::clients`).
+
+Écarts avec la décision :
+
+1. `CacheStorage` n'est pas refusé par la seule politique sous WebKitGTK ni sous WKWebView ; le retrait des globales du
+   Worker, seconde ligne, le couvre, et l'origine opaque est neuve à chaque exécution.
+2. WebKitGTK et CEF n'ont pas de vue cachée : une application sans fenêtre y refuse le script (`webfront.code.noview`), ce
+   que la section 4 prévoyait.
+3. La page relais borne ses appels en cours, si bien qu'un script qui en lance trop à la fois peut finir en erreur d'outil
+   plutôt qu'en `webfront.code.limit`, selon le moteur ; les deux l'arrêtent. Dans la fenêtre cachée de WebView2, la page a
+   mis jusqu'à 3 s à répondre sous une inondation.
+4. **Une allocation sans fin emporte la fenêtre de l'application ou la laisse bloquée** sur WKWebView, WebKitGTK et
+   WebView2 ; seul CEF, essayé sous un plafond de mémoire, a arrêté le script à son échéance puis servi le suivant.
+   WebFront ne borne pas la mémoire. Le critère « une boucle infinie ou une vue perdue termine l'appel dans son délai, et
+   l'application reste utilisable » n'est pas tenu dans ce cas.
+
+**Adoption (2026-12-16).** Essayée sur une copie jetable d'une application consommatrice (SiliconForge, 23 outils), sans
+rien publier dans son dépôt. Elle a changé deux fichiers : inclure `mcp/CodeTools.hpp`, appeler `enable` avant `serve` et
+`attach` après, passer `offerTool`, et **garder la poignée `CodeTools` aussi longtemps que le service** (les outils ne la
+tiennent que faiblement). Elle a hérité sans rien changer de l'écouteur et du jeton, de la preuve de vue et de la vue qui
+exécute, de la politique de contenu, des codes d'erreur de ses outils, du refus des écritures à `code_read` et des bornes par
+défaut. Restent à sa charge : la durée par défaut (20 s) arrête ses mesures longues, qu'elle borne à 10 minutes ; 9 de ses
+outils de lecture n'annoncent pas de schéma de sortie et sont déclarés `Promise<unknown>`. La journalisation des appels
+imbriqués dans sa fenêtre et sa coupure des écritures n'ont pas été essayées dans la copie.
 
 ## Modèle de menace
 

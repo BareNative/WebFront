@@ -125,7 +125,7 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   The reference host of the MCP Apps SDK is a web page: it reaches the loopback listener only through a relay that adds
   the token, which the `McpReferenceHost` test provides for itself. A desktop host has to be tried by hand before a row is
   written.
-- **Scripts of an agent (opt-in, experimental).** `mcp::code::CodeTools` adds `code_read`, `code_run` and `code_api`: the script runs in a Worker of a sandboxed frame of a window of the application, through the path of a direct call ([guide](APPLICATION_MCP.md#where-an-agents-script-runs), [ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md), proposed). Qualified on WebKitGTK, CEF, WKWebView and WebView2 ([matrix](#scripts-of-an-agent-isolation-by-engine)); nothing bounds the memory of a script. The saving in turns and characters is measured on a fixture without a model; no run with a client and a model is published yet.
+- **Scripts of an agent (opt-in, experimental).** `mcp::code::CodeTools` adds `code_read`, `code_run` and `code_api`: the script runs in a Worker of a sandboxed frame of a window of the application, through the path of a direct call ([guide](APPLICATION_MCP.md#where-an-agents-script-runs), [ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md), proposed). Qualified on WebKitGTK, CEF, WKWebView and WebView2 ([matrix](#scripts-of-an-agent-isolation-by-engine)); nothing bounds the memory of a script. Measured with two clients and their models ([results](CODE_MODE_BASELINE.md#results)): a script pays for large results and long sequences with a client that has no code mode, and not with one that has its own.
 - **Maintaining WebFront.** The repository is itself a `wf` project, selected with
   `--manifest-dir js/developer`. Build and publish its environment using
   [PUBLISHING](../js/developer/tools/PUBLISHING.md). Regenerate the core's versioned headers
@@ -242,7 +242,14 @@ runner. Each run made 79 checks with no failure. For the requests the test serve
 | The page that reloads ends its scripts with `webfront.code.viewlost` | pass | pass | pass | pass |
 | A hidden window | refused: no hidden mode | refused: no hidden mode | pass (`WKWebViewFrontendWithOptions`, macOS 14 or later) | pass (`WebView2FrontendWithOptions`) |
 | Memory allocated by a script without the engine stopping it | 1 GiB | 256 MiB (all that was asked) | 1 GiB | 1 GiB |
+| A script that allocates **without end** | window lost under a 3 GiB cap (`viewlost` after 2 s); without a cap, WebKit killed the process at 11 GB, the call ended at its delay and the next run was not reached | ends at its delay, the next run works (3 GiB cap) | window lost: process killed or crashed after 24 to 30 s (`viewlost`) | ends at its delay; the next run was not reached in 2 minutes, and the next WebView2 test could not create a view |
 | An empty run, median of five / 100 calls in one script | 35 ms / 192 ms | 66 to 82 ms / 186 to 232 ms | 30 ms / 196 ms (hidden: 34 / 426 ms) | 32 ms / 130 ms (hidden: 95 / 65 ms) |
+
+The endless allocation was observed apart from the ordinary runs, which bound it: WKWebView, WebView2 and WebKitGTK by
+[a dispatched CI run](https://github.com/BareNative/WebFront/actions/runs/49875394473) with
+`WEBFRONT_CODE_MEMORY_MIB=Infinity` and a delay of 60 s; CEF and WebKitGTK also on a Linux machine, in a memory-capped
+scope. **Only CEF left the application usable**: an application that offers these tools accepts that a script can cost it
+its window.
 
 The latencies are one CI run each, on shared runners: they give an order of magnitude, not a comparison of the engines. In
 the hidden WebView2 window the flood of calls ended at its delay (`webfront.timeout`) before it reached the bound on calls.
