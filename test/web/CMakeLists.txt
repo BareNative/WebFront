@@ -1,4 +1,5 @@
-add_executable(webtest JasmineTest.cpp RestartableServer.cpp ../unit/BridgeLightPage.cpp)
+# The class of the callbacks is defined by six units, so that the compiler never needs the memory of the whole at a time.
+add_executable(webtest JasmineTest.cpp JasmineCore.cpp JasmineCallbacks.cpp JasmineLists.cpp JasmineBitsets.cpp JasmineRoutes.cpp RestartableServer.cpp ../unit/BridgeLightPage.cpp)
 target_compile_definitions(webtest PRIVATE WEBFRONT_TEST_MEDIA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/media/seek.webm")
 target_link_libraries(webtest PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
 # The host of the host-loop example, on the CPU renderer and, where a toolkit was found, on the CUDA one.
@@ -248,6 +249,29 @@ if(_browser_tests_available)
     endif()
 endif()
 
+# The scripts of an agent in the Worker of a sandboxed frame of a real view (ADR-032, #948): what they reach through the page
+# and the bridge-free relay, what the policy of the document refuses with its witnesses, an endless loop and the next script.
+if(_browser_tests_available)
+    webfront_add_test_program(code_sandbox CodeSandboxTest.cpp WITH_WEBTEST)
+    webfront_optional_window_test_runner(_code_sandbox_runner _code_sandbox_windows)
+    if(_code_sandbox_windows)
+        add_test(NAME CodeSandbox COMMAND ${_code_sandbox_runner} $<TARGET_FILE:code_sandbox>)
+        webfront_set_browser_test_properties(CodeSandbox "${CMAKE_CURRENT_SOURCE_DIR}" 120)
+        webfront_use_own_profile(CodeSandbox code-sandbox)
+    endif()
+endif()
+
+# The tasks of docs/CODE_MODE_BASELINE.md, replayed with the executor and with direct calls on the example's fixture (#952).
+if(_browser_tests_available)
+    webfront_add_test_program(code_mode_replay CodeModeReplay.cpp WITH_WEBTEST)
+    webfront_optional_window_test_runner(_code_replay_runner _code_replay_windows)
+    if(_code_replay_windows)
+        add_test(NAME CodeModeReplay COMMAND ${_code_replay_runner} $<TARGET_FILE:code_mode_replay>)
+        webfront_set_browser_test_properties(CodeModeReplay "${CMAKE_CURRENT_SOURCE_DIR}" 120)
+        webfront_use_own_profile(CodeModeReplay code-mode-replay)
+    endif()
+endif()
+
 # A copy of the sources that the scripts of the repository run on (#315); the registry and the environment are built in it.
 set(_self_project "${CMAKE_CURRENT_BINARY_DIR}/self-build-project")
 set(_registry "${_self_project}/build-registry")
@@ -410,7 +434,7 @@ if(_browser_tests_available)
         file(STRINGS "${_tls_fixture}/spki.txt" _tls_spki LIMIT_COUNT 1)
         webfront_add_test_program(webtest_tls JasmineTest.cpp WITH_WEBTEST
             DEFINITIONS WEBFRONT_TEST_TLS_FIXTURE="${_tls_fixture}" WEBFRONT_TEST_MEDIA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/media/seek.webm")
-        target_sources(webtest_tls PRIVATE RestartableServer.cpp ../unit/BridgeLightPage.cpp)
+        target_sources(webtest_tls PRIVATE JasmineCore.cpp JasmineCallbacks.cpp JasmineLists.cpp JasmineBitsets.cpp JasmineRoutes.cpp RestartableServer.cpp ../unit/BridgeLightPage.cpp)
         target_link_libraries(webtest_tls PRIVATE WebFront_boing)
         webfront_mcp_view(webtest_tls NAME probe ENTRY fixtures/mcp-view/view.html)
     endif()
@@ -614,11 +638,14 @@ if(_browser_tests_available)
         # The TypeScript declaration that C++ generates from a type description (#383), which ui/settings.ts imports:
         # wf check verifies the starter's module, that one and the declaration.
         # Built with webtest: the CEF job and the documented commands build only webtest and the driver.
-        add_dependencies(webtest forms_declaration)
+        add_dependencies(webtest forms_declaration mcp_declarations)
         webfront_add_web_step(JourneyDeclaration REQUIRES JourneyConfigured PROVIDES JourneyDeclared
             COMMAND $<TARGET_FILE:forms_declaration> "${_journey}/ui/generated/settings.d.ts")
-        webfront_add_journey_step(JourneyCheck 0 "check" OUTPUT "No type errors in 3 project files \\(TypeScript 5\\.9\\.3\\)"
-            REQUIRES JourneyDeclared PROVIDES JourneyChecked)
+        # The declarations of the tools of an application's MCP for a script (ADR-032, #945), with the script that uses them.
+        webfront_add_web_step(JourneyMcpDeclarations REQUIRES JourneyDeclared PROVIDES JourneyMcpDeclared
+            COMMAND $<TARGET_FILE:mcp_declarations> "${_journey}/ui/generated/mcp-tools.d.ts")
+        webfront_add_journey_step(JourneyCheck 0 "check" OUTPUT "No type errors in 5 project files \\(TypeScript 5\\.9\\.3\\)"
+            REQUIRES JourneyMcpDeclared PROVIDES JourneyChecked)
         webfront_add_journey_step(JourneyTest 0 "test" OUTPUT "PASSED: 2 specs" REQUIRES JourneyChecked PROVIDES JourneyTested)
         webfront_add_journey_step(JourneyBuild 0 "build" OUTPUT "Build ready" REQUIRES JourneyTested PROVIDES JourneyBuilt)
         webfront_add_journey_step(JourneyEmbed 0 "embed|LifeUI" OUTPUT "Generated generated/LifeUI.hpp" REQUIRES JourneyBuilt PROVIDES JourneyEmbedded)

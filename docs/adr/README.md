@@ -1,7 +1,7 @@
 # WebFront architecture decision records
 
 This directory describes WebFront’s architectural choices and the constraints to preserve
-when making changes or generating code. It contains **31 ADRs**, with unique numbers.
+when making changes or generating code. It contains **32 ADRs**, with unique numbers.
 The accepted baseline corresponds to commit `b031ab5` dated **2026-10-19**;
 the developer environment proposals are dated **2026-10-20**, the direct frontend access proposal **2026-10-24**,
 the DOM access proposal **2026-10-26**, the developer automation proposal **2026-10-28**, accepted **2026-10-29**, the system services proposal **2026-10-31**, the developer environment publication proposal **2026-11-02**, and the native rendering surface proposal **2026-12-14**. Each ADR is versioned
@@ -72,8 +72,9 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-027](ADR-027-inspecteurs-de-l-etat-de-l-application.md) | Application state inspectors in the developer environment only: reserved `webfront.inspector.*` functions refused to unproven views unless the application trusts loopback clients, tree nodes on existing bridge types with paged reads and paged differences, observer operations run whole under the application's lock or on its executor, writes only when the application provides them, one `inspector.html` page, shown in a floating window of the page and, for a detached panel only, in the first container that grants access (a native secondary window, else a system-browser tab); an introspectable registry of the registered C++ functions, of the JavaScript functions C++ calls and of the connected browsers, counted with relaxed atomics and timed only while an inspector reads | Accepted through 1.6; 1.7 proposed | 2026-11-25 | 1.7 — 2026-12-04 |
 | [ADR-028](ADR-028-distribution.md) | Distributing an application without imposing a tool, a key or a server: an installed CMake package with a vcpkg overlay port and a Conan recipe, CPack installers (Debian, disk image, NSIS) signed only by the application's command, an SPDX bill of materials, and an optional updater verifying ECDSA P-256 with the system's cryptography before a swap with rollback | Accepted | 2026-12-05 | 2.0 — 2026-12-05 |
 | [ADR-029](ADR-029-en-tete-leger-du-bridge.md) | A light header for the units that only use the bridge: a type-erased boundary to the unit that instantiates the application | Accepted | 2026-12-05 | 1.1 — 2026-12-06 |
-| [ADR-030](ADR-030-mcp-de-l-application-et-mcp-apps.md) | An opt-in application MCP for distribution and interactive MCP Apps views. The first milestone exercises one measurement in the application window, a desktop host and a text client. Page and MCP admission are independent; typed adapters preserve each public contract. | Accepted | 2026-12-08 | 1.4 — 2026-12-10 |
+| [ADR-030](ADR-030-mcp-de-l-application-et-mcp-apps.md) | An opt-in application MCP for distribution and interactive MCP Apps views. The first milestone exercises one measurement in the application window, a desktop host and a text client. Page and MCP admission are independent; typed adapters preserve each public contract. | Accepted | 2026-12-08 | 1.8 — 2026-12-16 |
 | [ADR-031](ADR-031-surface-de-rendu-natif.md) | Hosting a native rendering surface without owning the host's loop or GPU: an optional graphics component, sessions separate from connections and surface generations, per-view launch proofs, capabilities negotiated before allocation with explicit fallbacks, borrows with asynchronous revocation and a bounded wait for hosts that must release synchronously | Accepted | 2026-12-14 | 1.1 — 2026-12-14 |
+| [ADR-032](ADR-032-execution-de-code-par-l-agent.md) | Letting an agent run a script that calls the application's MCP tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine | Proposed | 2026-12-15 | 1.3 — 2026-12-16 |
 
 Numbering follows the reading topics; milestones and individual file histories provide
 the chronology, which does not follow the numerical order.
@@ -105,6 +106,7 @@ the chronology, which does not follow the numerical order.
 | System services: file dialogs, host files, clipboard, notifications, opening links | 002, 003, 006, 007, 008, 010, 017, 020 |
 | Developer environment inspectors, observers and the registry of C++ functions | 003, 004, 006, 008, 016, 020, 023, 027 |
 | Native rendering surfaces, attachment to a host's loop and view identity | 006, 007, 008, 017, 020, 031 |
+| Code execution by an agent in the application MCP: the sandboxed Worker, the choice of the view, the `code_read` and `code_run` tools | 003, 006, 008, 010, 016, 030, 031, 032 |
 
 ADRs explain decisions; [AGENTS.md](../../AGENTS.md) sets out working instructions,
 the [README](../../README.md) provides the user journey, and specialist documents define
@@ -122,7 +124,7 @@ Do not replace historical dates with the date of an editorial change to the docu
 Keep previous rows and update the current version in the index.
 
 - Use one `ADR-NNN-description.md` file per decision and one row in this index. The next number
-  is **ADR-032**. Retain historical numbers and files.
+  is **ADR-033**. Retain historical numbers and files.
 - For a new decision that has not been integrated, use **Proposée** (Proposed), its actual
   proposal date and validation criteria; do not assign an artificial historical commit date.
 - After integration, record the date and supporting commits, the accepted negative
