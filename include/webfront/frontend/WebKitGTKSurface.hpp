@@ -171,6 +171,7 @@ public:
     int (*isLoading)(Object)                                  = symbol<decltype(isLoading)>("webkit_web_view_is_loading");
     int (*mainIteration)(Object, int)                         = symbol<decltype(mainIteration)>("g_main_context_iteration");
     void (*formatsUnref)(Object)                              = optionalSymbol<decltype(formatsUnref)>("gdk_dmabuf_formats_unref");
+    Object (*evaluateFinish)(Object, Object, webkitgtk::Api::Error**) = symbol<decltype(evaluateFinish)>("webkit_web_view_evaluate_javascript_finish");
 };
 
 inline Gtk& gtk() {
@@ -675,6 +676,9 @@ public:
         return overlayResult;
     }
 
+    /// Runs a script in the last mounted view and gives its value as a string: for a test or a diagnostic. Empty without a view,
+    /// when the script failed, or when it did not answer within `within`. On the interface thread; it serves GTK's events meanwhile.
+    [[nodiscard]] std::optional<std::string> evaluate(const std::string& script, std::chrono::milliseconds within = std::chrono::seconds(10));
     /// Shows the window.
     void show() {
         api().windowPresent(window);
@@ -1058,6 +1062,7 @@ private:
     }
 
     Options                                 settings;
+    std::vector<Object>                     views;  ///< The web views mounted, the last one is that of the session.
     std::shared_ptr<bool>                   aliveFlag = std::make_shared<bool>(true);
     std::shared_ptr<Counters>               held      = std::make_shared<Counters>();
     std::thread::id                         uiThread  = std::this_thread::get_id();
@@ -1125,12 +1130,15 @@ public:
             a.load(view, plan.url.c_str());
         else
             detail::gtk().loadHtml(view, html.c_str(), nullptr);
+        window.views.push_back(view);
     }
     View(const View&)            = delete;
     View& operator=(const View&) = delete;
     ~View() override {
         auto& a = Window::api();
         a.disconnect(view, policyHandler);
+        if (*alive)
+            std::erase(owner->views, view);
         if (*alive && owner->content) {
             if (overlay)
                 detail::gtk().overlayRemove(owner->content, view);
@@ -1189,6 +1197,45 @@ inline std::unique_ptr<graphics::MountedView> Window::mountView(const graphics::
     if (!plan)
         throw std::runtime_error(plan.error());
     return std::make_unique<View>(*this, std::move(*plan), std::move(rules));
+}
+
+inline std::optional<std::string> Window::evaluate(const std::string& script, std::chrono::milliseconds within) {
+    if (views.empty())
+        return std::nullopt;
+    struct Answer {
+        bool                       done{false};
+        std::optional<std::string> value;
+    };
+    auto  answer = std::make_shared<Answer>();
+    auto& a      = api();
+    if (!a.jsText)
+        return std::nullopt;
+    // The reply may arrive after the wait ended: the callback owns a reference of its own.
+    a.evaluate(views.back(),
+               script.c_str(),
+               -1,
+               nullptr,
+               nullptr,
+               nullptr,
+               reinterpret_cast<webkitgtk::Api::Callback>(+[](Object source, Object result, void* data) {
+                   const std::unique_ptr<std::shared_ptr<Answer>> reply{static_cast<std::shared_ptr<Answer>*>(data)};
+                   auto&                                          table = api();
+                   webkitgtk::Api::Error*                         error = nullptr;
+                   if (const auto value = detail::gtk().evaluateFinish(source, result, &error)) {
+                       const std::unique_ptr<char, void (*)(void*)> text(table.jsText(value), table.freeMemory);
+                       (*reply)->value = std::string(text.get() ? text.get() : "");
+                       table.unref(value);
+                   }
+                   if (error)
+                       table.errorFree(error);
+                   (*reply)->done = true;
+               }),
+               new std::shared_ptr<Answer>(answer));
+    const auto limit = std::chrono::steady_clock::now() + within;
+    while (!answer->done && std::chrono::steady_clock::now() < limit)
+        if (!pump())
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    return answer->value;
 }
 
 inline std::expected<Rendered, std::string> Window::renderContent(std::chrono::milliseconds within) {

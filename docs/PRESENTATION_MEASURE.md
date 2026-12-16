@@ -103,4 +103,4 @@ whether a path holds its rate. A mean of 4.17 ms with a p99 of 12 ms drops frame
 
 `test/unit/GraphicsMeasureTests.cpp` checks the percentiles, the missed sequences and intervals, the absent data, the claims of a displayed rate
 and the exports on synthetic traces whose values are computed by hand. `NativeBenchCommand` runs one short campaign and checks its files.
-**No display rate and no input latency to a screen has been measured**: that waits for the adapters (#930 on Linux).
+**No display rate and no input latency to a screen has been measured**: that waits for campaigns on hardware with the real engines of the adapters (#932).
