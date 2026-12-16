@@ -59,6 +59,23 @@
             const elements = elementsOf(value);
             return elements ? elements.map((element, index) => encode(element, type.l, `${place}[${index}]`)) : refuse("a list");
         }
+        if ("m" in type) {
+            const entries = elementsOf(value) ?? refuse("a dictionary");
+            const object = {};
+            for (const entry of entries) {
+                if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string")
+                    return refuse("a dictionary of [text, value] entries");
+                if (Object.hasOwn(object, entry[0]))
+                    return refuse(`a dictionary with the key ${JSON.stringify(entry[0])} once`);
+                Object.defineProperty(object, entry[0], {value: encode(entry[1], type.m, `${place}[${JSON.stringify(entry[0])}]`), enumerable: true, writable: true, configurable: true});
+            }
+            return object;
+        }
+        if ("v" in type) {
+            if (!Array.isArray(value) || value.length !== 2 || !Number.isInteger(value[0]) || value[0] < 0 || value[0] >= type.v.length)
+                return refuse(`[index, value] with an index below ${type.v.length}`);
+            return {index: value[0], value: encode(value[1], type.v[value[0]], `${place}[1]`)};
+        }
         if (!Array.isArray(value) || value.length !== type.t.length)
             return refuse(`a tuple of ${type.t.length} fields`);
         return Object.fromEntries(type.t.map(([name, field], index) => [name, encode(value[index], field, `${place}.${name}`)]));
@@ -77,6 +94,12 @@
             return Array.isArray(json) ? global[type.a].from(json) : malformed();
         if ("l" in type)
             return Array.isArray(json) ? json.map(element => decode(element, type.l)) : malformed();
+        if ("m" in type)
+            return json && typeof json === "object" && !Array.isArray(json) ? Object.keys(json).map(key => [key, decode(json[key], type.m)]) : malformed();
+        if ("v" in type)
+            return json && typeof json === "object" && Number.isInteger(json.index) && json.index >= 0 && json.index < type.v.length
+                ? [json.index, decode(json.value, type.v[json.index])]
+                : malformed();
         return json && typeof json === "object" ? type.t.map(([name, field]) => decode(json[name], field)) : malformed();
     }
 
