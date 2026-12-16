@@ -156,6 +156,8 @@ def rejection(stamps, produced, completed, clocks, rate, seconds):
     """Why the presented times of a run are no measure of its layout, or None, and what to keep in mind about them."""
     if clocks is not None and clocks != [1]:  # CLOCK_MONOTONIC, the clock of the engine's stamps
         return f'the presentation clock of the compositor is not CLOCK_MONOTONIC: {clocks}', None
+    if max(completed) - min(produced) < 0.9 * seconds * 1e9:  # a slow engine still runs that long: a window closed early does not
+        return f'the engine ran {(max(completed) - min(produced)) / 1e9:.1f} s of {seconds:g}: the run ended early', None
     if len(stamps) < 2 or stamps[-1] - stamps[0] < 0.9 * (max(completed) - min(produced)):
         return f'{len(stamps)} frames presented, not over the whole run: the window was covered or not painted', None
     longest = max(b - a for a, b in zip(stamps, stamps[1:]))
