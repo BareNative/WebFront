@@ -219,3 +219,20 @@ const Scenario codeToolsFilter{"code_api describes the catalogue of the client t
                                            check(tool.name != "code_read" && tool.name != "code_run");
                                    });
                                }};
+
+const Scenario codeToolsOwnName{"With scripts that write off, an application's own code_run is left alone", [] {
+                                    then("it stays in the catalogue of a client that is not admitted", [] {
+                                        webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
+                                        app.mcpTool("code_run", [](const mcp::Call&) { return 1; }, mcp::expose{.model = true, .readOnly = true, .description = "The application's own"});
+                                        code::CodeTools<webfront::WebFront>::Options options;
+                                        options.allowRun = false;
+                                        options.clients  = [](std::string_view) {
+                                            return false;
+                                        };
+                                        const auto tools   = code::CodeTools<webfront::WebFront>::enable(app, options);
+                                        const auto offered = tools->offer();
+                                        check(offered("code_run", "anyone"));
+                                        check(!offered("code_read", "anyone"));
+                                        check(!offered("code_api", "anyone"));
+                                    });
+                                }};

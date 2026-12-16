@@ -63,7 +63,7 @@ public:
         // The names are checked before one is taken: a refusal leaves the catalogue as it was, and `enable` can be tried again.
         const auto taken = app.mcpCatalog().snapshot();
         for (const auto& tool : *taken)
-            if (isCodeTool(tool.name) && (tool.name != names::run || tools->settings.allowRun))
+            if (tools->ours(tool.name))
                 throw std::invalid_argument("The application already has a tool named '" + tool.name + "': the tools that run scripts cannot be enabled");
         tools->registerTools();
         return tools;
@@ -73,7 +73,7 @@ public:
     [[nodiscard]] std::function<bool(std::string_view, std::string_view)> offer() const {
         return [self = std::weak_ptr<const CodeTools>(this->shared_from_this())](std::string_view tool, std::string_view client) {
             const auto owner = self.lock();
-            return !owner || !isCodeTool(tool) || owner->admits(client);
+            return !owner || !owner->ours(tool) || owner->admits(client);
         };
     }
 
@@ -96,8 +96,10 @@ public:
         return *runner;
     }
 
-    [[nodiscard]] static bool isCodeTool(std::string_view tool) noexcept {
-        return tool == names::read || tool == names::run || tool == names::api;
+    /// Whether `tool` is one of the tools this instance registered. With `allowRun` off the application may have a `code_run`
+    /// of its own: it is neither hidden nor withheld from a script.
+    [[nodiscard]] bool ours(std::string_view tool) const noexcept {
+        return tool == names::read || tool == names::api || (tool == names::run && settings.allowRun);
     }
     [[nodiscard]] bool admits(std::string_view client) const {
         return !settings.clients || settings.clients(client);
@@ -106,8 +108,11 @@ public:
 private:
     CodeTools(App& application, Options options) : app(application), settings(std::move(options)) {}
 
-    static std::vector<std::string> withheld() {
-        return {std::string(names::read), std::string(names::run), std::string(names::api)};
+    std::vector<std::string> withheld() const {
+        std::vector<std::string> list{std::string(code::names::read), std::string(code::names::api)};
+        if (settings.allowRun)
+            list.push_back(std::string(code::names::run));
+        return list;
     }
 
     static std::string_view scriptHelp() noexcept {
