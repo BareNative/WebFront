@@ -130,13 +130,15 @@ std::string shownMatches(Stage& stage) {
 }
 
 int scene(bool copy) {
-    auto options        = nativerender::gtkstage::Options{};
-    options.cpuCopy     = copy;
-    bool       imported = false;
-    const auto outcome  = nativerender::runGtkWindow(options, [&](Stage& stage) -> std::string {
-        imported = stage.session.selection().configuration.presentation == gfx::Presentation::imageImport;
-        if (!imported && !copy)
-            return "skip";
+    auto options          = nativerender::gtkstage::Options{};
+    options.cpuCopy       = copy;
+    bool       notOffered = false;  // said by the running stage itself: a stage that failed to start stays a failure
+    const auto outcome    = nativerender::runGtkWindow(options, [&](Stage& stage) -> std::string {
+        const bool imported = stage.session.selection().configuration.presentation == gfx::Presentation::imageImport;
+        if (!imported && !copy) {
+            notOffered = true;
+            return "imageImport is not offered";
+        }
         if (imported == copy)
             return "the presentation is not the one asked for";
         if (!waitFor(stage.window, telemetryArrived, "true"))
@@ -164,7 +166,7 @@ int scene(bool copy) {
             return "after growing: " + why;
         return driveCommand(stage, -1.1);
     });
-    if (!imported && !copy && outcome == 1) {
+    if (notOffered) {
         std::cout << "Skipped: this machine does not offer imageImport\n";
         return 77;
     }
