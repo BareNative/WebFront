@@ -20,6 +20,7 @@
 
 #include "Application.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -194,7 +195,7 @@ public:
 
     /// The number that `CallReport::execution` and `Call::execution` give.
     [[nodiscard]] std::size_t number() const noexcept {
-        return id;
+        return id.load();
     }
     /// Ends the execution as failed with `code`, unless it ended: its engine stops and its calls in progress are abandoned.
     void cancel(std::string_view code, std::string_view message) {
@@ -279,7 +280,7 @@ public:
             .session     = request.context.session,
             .client      = request.context.client,
             .visibility  = {found->exposed.model, found->exposed.app},
-            .execution   = id,
+            .execution   = id.load(),
             .writeSwitch = host->writes
         };
         post(pending, found, std::move(arguments), std::move(context));
@@ -368,30 +369,36 @@ private:
             cancel(bridge_code::malformed, "The script is not UTF-8");
             return;
         }
+        std::size_t registered = 0;
         {
             const std::scoped_lock lock{host->mutex};
-            if (host->closed) {
-                // Not registered: nothing can end it but this.
-            } else {
-                id                   = ++host->lastExecution;
-                host->executions[id] = [weak = weak_from_this()](std::string_view code, std::string_view message) {
+            if (!host->closed) {
+                registered                   = ++host->lastExecution;
+                host->executions[registered] = [weak = weak_from_this()](std::string_view code, std::string_view message) {
                     if (const auto alive = weak.lock())
                         alive->cancel(code, message);
                 };
             }
         }
-        if (id == 0) {
+        if (registered == 0) {
             cancel(bridge_code::cancelled, "The MCP service is closing");
             return;
         }
         {
-            const std::scoped_lock lock{mutex};
-            if (finished)
-                return;  // the service closed or the owner cancelled since: the engine never starts
-        }
-        {
-            // The service waits for a start that is running before it counts the execution as ended.
-            const std::scoped_lock lock{mutex};
+            // One critical section decides: either the execution ended first (the owner or the service cancelled it since it
+            // registered, and its end could not see the number), and it leaves the register here without starting, or the
+            // engine starts, and any end from now on waits for its start to return.
+            std::unique_lock lock{mutex};
+            id = registered;
+            if (finished) {
+                lock.unlock();
+                {
+                    const std::scoped_lock registry{host->mutex};
+                    host->executions.erase(registered);
+                }
+                host->executionsEnded.notify_all();
+                return;
+            }
             starting = true;
             starter  = std::this_thread::get_id();
         }
@@ -518,7 +525,7 @@ private:
     std::shared_ptr<Engine>                      engine;
     Request                                      request;
     Done                                         onEnd;
-    std::size_t                                  id = 0;
+    std::atomic<std::size_t>                     id{0};
     std::shared_ptr<Execution>                   keep;
 
     mutable std::mutex                                                         mutex;

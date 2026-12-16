@@ -673,3 +673,30 @@ const Scenario mcpCodeJoin{
             check(!closedBefore.load());  // it did not return while start() was still running
         });
     }};
+
+const Scenario mcpCodeCloseAll{"Closing the service stops every script, even when the owner of one blocks", [] {
+                                   using namespace mcpcodetests;
+                                   then("the second script is told to stop while the first owner is still blocked", [] {
+                                       Running           running;
+                                       std::atomic<bool> release{false}, firstIn{false};
+                                       Told              told;
+                                       auto              first  = std::make_shared<Scripted>();
+                                       auto              second = std::make_shared<Scripted>();
+                                       const auto        a      = code::Execution::start(running.host(), first, running.request(), [&](code::Outcome) {
+                                           firstIn = true;
+                                           while (!release)
+                                               std::this_thread::sleep_for(1ms);
+                                       });
+                                       const auto b = code::Execution::start(running.host(), second, running.request(), std::ref(told));
+                                       std::thread closer([&] {
+                                           running.host()->close();
+                                       });
+                                       require(eventually([&] {
+                                           return told.count() == 1;
+                                       }));  // the second ended while the first owner blocks
+                                       release = true;
+                                       closer.join();
+                                       check(second->stops.load() >= 1);
+                                       check(a->ended() && b->ended());
+                                   });
+                               }};

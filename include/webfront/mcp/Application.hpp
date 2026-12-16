@@ -341,10 +341,10 @@ struct Host {
         }
         // The scripts are stopped from a thread of their own: the owner of one may block in its end, and the wait below, which
         // has a bound, must still be reached. The thread holds only what stops them (each holds its execution weakly).
-        if (!scripts.empty())
-            std::thread([stops = std::move(scripts)] {
-                for (const auto& stop : stops)
-                    stop(bridge_code::cancelled, "The MCP service closed; the effect of the script is unknown");
+        // One thread for each, so that the owner of one that blocks cannot keep the others from being told to stop.
+        for (auto& stop : scripts)
+            std::thread([stop = std::move(stop)] {
+                stop(bridge_code::cancelled, "The MCP service closed; the effect of the script is unknown");
             }).detach();
         for (const auto& call : ending)
             call->abandon(bridge_code::cancelled, "The MCP service closed; the effect of the call is unknown");
