@@ -5,6 +5,7 @@
 | Version | Date | État | Auteur | Évolution | Révision Git |
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2026-12-15 | Proposée | Ambroise Leclerc | Décision initiale : l'application peut offrir à un agent d'exécuter un script JavaScript qui appelle les outils de son MCP ; le script tourne dans un Worker, dans un iframe isolé, dans une vue web de l'application ; aucun autre moteur (#943, épique #942). | Branche `943-adr-032-code-mode` |
+| 1.1 | 2026-12-16 | Proposée | Ambroise Leclerc | Exécuteur C++ (#947) : l'interface du moteur (`Engine`, `Channel`), une exécution qui rapporte une seule fois, les codes d'erreur (ceux du pont quand ils disent la cause, `webfront.code.*` sinon), `Call::execution` et `CallReport::execution` et `nested`, l'échéance appliquée par l'appelant qui attend. | Branche `947-code-executor` |
 
 ## État et portée
 
@@ -143,10 +144,24 @@ n'active pas l'exécuteur).
 ### 6. Limites
 
 Chaque exécution a des bornes fixées par l'application, avec des défauts : taille du script, durée totale, nombre d'appels,
-appels simultanés, taille du résultat et taille du journal du script. Le dépassement d'une borne termine l'exécution avec un
-code stable (`webfront.code.limit`, `webfront.code.timeout`, `webfront.code.cancelled`, `webfront.code.viewlost`) et un
-message qui dit laquelle. L'erreur d'un outil est rattrapable par le script, avec son code. Un résultat que le script ne
+appels simultanés, taille du résultat et taille du journal du script. Le dépassement d'une borne termine l'exécution avec le
+code `webfront.code.limit` et un message qui dit laquelle ; le journal, lui, est coupé et l'issue le dit. Les autres causes
+de fin gardent le code qui les dit : `webfront.timeout` (l'échéance), `webfront.cancelled` (annulation, fin de session,
+fermeture du service), `webfront.code.script` (le script a levé une exception ou n'a pas pu démarrer),
+`webfront.code.noview` (aucune vue, section 4) et `webfront.code.viewlost` (la vue a disparu en cours d'exécution). Un appel
+d'outil refusé ou en erreur arrive au script avec son propre code (`webfront.denied` pour une écriture coupée,
+`webfront.notFound` pour un outil inconnu ou réservé à une vue) et le script peut le rattraper. Un résultat que le script ne
 peut pas sérialiser est rapporté comme tel, jamais tronqué en silence (#948).
+
+**Le moteur et l'exécution (#947).** Le C++ ne connaît le moteur que par deux interfaces : `Engine` (démarrer un script,
+l'arrêter) et `Channel` (ce que le moteur demande et rapporte : un appel d'outil, une ligne de journal, la valeur rendue,
+une défaillance). Une `Execution` possède le script, ses appels, ses bornes et sa fin ; elle **rapporte une seule fois**, sur
+le fil qui l'a terminée, et toute fin arrête le moteur et abandonne les appels en cours, dont la réponse tardive est écartée.
+Chaque appel du script suit `performCall` : même audience, même coupure des écritures, même `mcp::Call` (qui porte le numéro
+de l'exécution) et même rapport à `onCall`, où `CallReport::execution` le relie à son exécution et `nested` le distingue
+d'un appel de client. L'échéance est appliquée par l'appelant qui attend l'exécution (`Reply::later`) : elle ne dépend
+d'aucune minuterie de la page. La fermeture du service arrête les exécutions et attend, pour une durée bornée, qu'elles aient
+rapporté leur fin avant de rendre la main : l'application joint ses exécutions avant de détruire ses dépendances.
 
 ## Modèle de menace
 
