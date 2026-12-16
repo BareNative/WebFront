@@ -246,7 +246,9 @@ jobs:
           -DWEBFRONT_MSVC_ANALYZE=${{ env.WEBFRONT_MSVC_ANALYSIS == 'true' && 'ON' || 'OFF' }}
           ${{ matrix.options }}
       - name: Build
-        run: cmake --build build --config ${{ matrix.build_type }} --parallel 4 ${{ runner.os == 'Windows' && '-- -k 0' || '' }}
+        # A pull request stops at the first failed unit (Ninja's default): 21 Windows builds went on to the end after a few
+        # MSVC-only errors (#966). Pushes and the full tier keep going, to list every error.
+        run: cmake --build build --config ${{ matrix.build_type }} --parallel 4 ${{ runner.os == 'Windows' && (github.event_name != 'pull_request' || env.FULL_TIER == 'true') && '-- -k 0' || '' }}
       - name: Ensure WebView2 Evergreen runtime
         if: runner.os == 'Windows'
         shell: pwsh
