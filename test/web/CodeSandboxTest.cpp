@@ -279,6 +279,22 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
         const bool ready = wait.wait_for(10s) == std::future_status::ready;
         suite.expect(ready && wait.get().value == R"({"value":14})", "a script started by the runner");
     }
+    // The runner keeps the clock: a script that never ends is stopped at the duration of its limits, with nobody to expire it.
+    {
+        auto ended = std::make_shared<std::promise<code::Outcome>>();
+        auto wait  = ended->get_future();
+        code::Limits quick;
+        quick.duration = 400ms;
+        suite.runner.run({.script = "while (true) { }", .reach = code::Reach::run, .limits = quick,
+                          .context = mcp::Call{.tool = "code_run", .session = 1, .client = "test", .visibility = {}}},
+                         [ended](code::Outcome outcome) { ended->set_value(std::move(outcome)); });
+        const bool ready = wait.wait_for(10s) == std::future_status::ready;
+        const auto outcome = ready ? wait.get() : code::Outcome{};
+        suite.expect(ready && !outcome.succeeded && outcome.code == webfront::bridge_code::timeout, "the runner stops a script at its duration: " + valueOf(outcome));
+        suite.expect(suite.frames() == 0, "and its frame goes");
+        const auto next = suite.run("return 4;");
+        suite.expect(next.succeeded && next.value == "4", "the next script runs: " + valueOf(next));
+    }
     // The page that reloads while a script runs loses it: the owner is told at once, with the code of the loss.
     {
         auto ended = std::make_shared<std::promise<code::Outcome>>();
