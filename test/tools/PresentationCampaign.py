@@ -12,7 +12,9 @@ load reaches every layout alike. No event is injected. Times that observe the di
 * X11: the window manager's report, as the example's `--report` records it (`_NET_WM_FRAME_TIMINGS`).
 
 A run is discarded when the session is locked, the screen saver is active or the screen is off before or after it, when the
-program fails, or when fewer than 90 % of the expected frames were presented (a covered window is not repainted). GNOME only:
+program fails, or when the window stopped being presented: a covered window is not repainted, so a second without any presented
+frame, or presented times that do not span the engine's run, discard it. A layout that is only slow keeps presenting: its run is
+kept, with a warning under 90 % of the expected frames. GNOME only:
 the state comes from logind, org.gnome.ScreenSaver and org.gnome.Mutter.DisplayConfig. Linux only; nothing here sets a limit.
 
     PresentationCampaign.py --program build/examples/WebFrontNativeRendering --json result.json \
@@ -130,7 +132,7 @@ def wayland_feedback(log, first_ns, last_ns):
         if stamp is not None:
             counts[surface] = counts.get(surface, 0) + 1
     if not counts:
-        return [], {'clockIds': sorted(clocks)}
+        return [], {'clockIds': sorted(clocks), 'refreshNs': [], 'flags': {}, 'discarded': 0}
     window = max(counts, key=counts.get)
     inside, stamps, refreshes, flags, dropped, pending = False, [], set(), {}, 0, 0
     for surface, stamp, refresh, bits in events:
@@ -147,6 +149,20 @@ def wayland_feedback(log, first_ns, last_ns):
             dropped, pending = dropped + pending, 0
     # wp_presentation_feedback.kind: 1 vsync, 2 hardware clock, 4 hardware completion, 8 zero copy.
     return sorted(stamps), {'clockIds': sorted(clocks), 'refreshNs': sorted(refreshes), 'flags': flags, 'discarded': dropped}
+
+
+def rejection(stamps, produced, completed, clocks, rate, seconds):
+    """Why the presented times of a run are no measure of its layout, or None, and what to keep in mind about them."""
+    if clocks is not None and clocks != [1]:  # CLOCK_MONOTONIC, the clock of the engine's stamps
+        return f'the presentation clock of the compositor is not CLOCK_MONOTONIC: {clocks}', None
+    if len(stamps) < 2 or stamps[-1] - stamps[0] < 0.9 * (max(completed) - min(produced)):
+        return f'{len(stamps)} frames presented, not over the whole run: the window was covered or not painted', None
+    longest = max(b - a for a, b in zip(stamps, stamps[1:]))
+    if longest > 10**9:
+        return f'nothing was presented for {longest / 1e9:.1f} s: the window was covered or not painted', None
+    if len(stamps) < 0.9 * rate * seconds:
+        return None, f'only {len(stamps)} of {round(rate * seconds)} expected frames were presented'
+    return None, None
 
 
 def column(path, name):
@@ -217,12 +233,16 @@ def measure(options, session, work, size, backend, mode):
         stamps = column(directory / f'{mode}-window.csv', 'display_ns')
         notes = json.loads((directory / f'{mode}-window.json').read_text()).get('notes', [])
         record['windowManager'] = [note for note in notes if note.startswith('refresh interval')]
+    clocks = record['compositor']['clockIds'] if backend == 'wayland' else None
     record['display'] = cadence(stamps, options.rate)
     record['displayIntervalsUs'] = [round((b - a) / 1000) for a, b in zip(stamps, stamps[1:])]
+    rejected, warning = rejection(stamps, produced, completed, clocks, options.rate, options.seconds)
     if record['stateAfter'] != UNLOCKED:
-        record['discarded'] = 'the session was not unlocked after the run'
-    elif len(stamps) < 0.9 * options.rate * options.seconds:
-        record['discarded'] = f'only {len(stamps)} frames presented: the window was covered or not painted'
+        rejected = 'the session was not unlocked after the run'
+    if rejected:
+        record['discarded'] = rejected
+    elif warning:
+        record['warning'] = warning
     return record
 
 
@@ -264,7 +284,7 @@ def main():
                         record['repetition'] = repetition
                         campaign['runs'].append(record)
                         print(repetition, record['size'], backend, mode,
-                              record.get('discarded') or record['display'], flush=True)
+                              record.get('discarded') or record['display'], record.get('warning', ''), flush=True)
                         with open(options.json, 'w') as out:
                             json.dump(campaign, out, separators=(',', ':'))
     campaign['screensAfter'] = screens()
