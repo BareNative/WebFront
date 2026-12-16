@@ -90,43 +90,7 @@ void BrowserIntegrationTest::registerMediaRoute(TestWF& app) {
 }
 
 void BrowserIntegrationTest::registerReadRoute(TestWF& app) {
-    readRoute = app.addReadRoute("/webfront/services/test-read/", [](const http::RouteRequest&, const ReadGrant& grant) {
-        const string_view marker = "try { window.top.__readExecuted = true; parent.__readExecuted = true; } catch (e) {} "
-                                   "fetch('/webfront/services/test-read/executed').catch(() => {});";
-        string            type, body;
-        if (grant.rest == "hello.txt") {
-            type = "text/plain";
-            body = "hello";
-        } else if (grant.rest == "evil.html") {
-            type = "text/html";
-            body = "<script>" + string(marker) + "</script>";
-        } else if (grant.rest == "evil.svg") {
-            type = "image/svg+xml";
-            body = "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><script>" + string(marker)
-                   + "</script><rect width='4' height='4' fill='red'/></svg>";
-        } else if (grant.rest == "legacy.js") {
-            type = "text/javascript1.5";
-            body = string(marker);
-        } else if (grant.rest == "legacy-ecma.js") {
-            type = "application/x-ecmascript";
-            body = string(marker);
-        } else {
-            http::RouteReply reply;
-            reply.status        = http::Response::notFound;
-            reply.contentLength = 0;
-            return reply;
-        }
-        http::RouteReply reply;
-        reply.headers.emplace_back("Content-Type", type);
-        reply.contentLength = body.size();
-        reply.body          = [body = std::move(body), position = size_t{0}](span<char> out) mutable {
-            const auto count = min(out.size(), body.size() - position);
-            copy_n(body.data() + position, count, out.data());
-            position += count;
-            return count;
-        };
-        return reply;
-    });
+    readRoute = addReadFixtureRoute(app);
     webFront->cppFunction("readUrl", [this](TestWF::UI ui, string name) {
         return ui.grantRead(readRoute, name);
     });

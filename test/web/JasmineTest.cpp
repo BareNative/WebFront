@@ -20,17 +20,6 @@ int main(int argc, char** argv) {
     log::setLogLevel(log::Warn);
     const auto consoleSink = log::addSinks(log::clogSink);
 
-#ifdef WEBFRONT_TEST_TLS_FIXTURE
-    // CEF reads its switches from the process command line. Pass only wf options to the driver.
-    vector<char*> driverArgs{argv[0]};
-    for (int i = 1; i < argc; ++i) {
-        const string_view option(argv[i]);
-        if (!option.starts_with("--ignore-certificate-errors-spki-list=") && !option.starts_with("--user-data-dir=") && option != "--disable-frame-rate-limit")
-            driverArgs.push_back(argv[i]);
-    }
-    argc = static_cast<int>(driverArgs.size());
-    argv = driverArgs.data();
-#endif
     BrowserIntegrationTest test;
     const int              result = webfront::testdriver::main<WEBFRONT_TEST_FRONTEND>(argc, argv, "webtest", test);
     log::removeSinks(consoleSink);
