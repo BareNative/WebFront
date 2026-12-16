@@ -121,7 +121,8 @@ target_compile_definitions(tests PRIVATE WEBFRONT_PTY_PROBE="$<TARGET_FILE:pty_p
 # helpers share names.
 if(WEBFRONT_TEST_UNITY_BATCH GREATER 0)
   set(_heavy WebFrontTests ReadBindingTests ViewAssociationTests BroadcastTests CommandsTests ApplicationTaskTests DeferredCallTests StdnetShutdownTests FrontendContractTests JsFunctionSenderTests
-      AutomationTests AutomationStateTests ReactStoreTests DeveloperTests CEFMacrosTests JasmineConsumerTests WfDriverTests BridgeLightTests)
+      AutomationTests AutomationStateTests ReactStoreTests DeveloperTests CEFMacrosTests JasmineConsumerTests WfDriverTests BridgeLightTests
+      SpaceTests McpApplicationTests McpCallTests IntrospectionTests WatchTests GraphicsViewTests)
   set_target_properties(tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE ${WEBFRONT_TEST_UNITY_BATCH})
   foreach(_source IN LISTS TESTS_LIST)
     cmake_path(GET _source STEM _stem)
@@ -691,18 +692,23 @@ add_executable(mcp_code_example ../../examples/mcp-code/McpCode.cpp)
 target_link_libraries(mcp_code_example PRIVATE WebFront_test_hardening WebFront_options WebFront)
 webfront_setup_frontends_for_target(mcp_code_example)
 
-# A declaration shared with MCP takes only business arguments (ADR-030, section 2).
-foreach(_case IN ITEMS NONE UI CALL POSITIONAL UI_TOOL)
-  string(TOLOWER mcp_expose_${_case} _target)
-  add_library(${_target} OBJECT EXCLUDE_FROM_ALL McpExposeRejects.cpp)
-  target_link_libraries(${_target} PRIVATE WebFront WebFront_options)
-  add_test(NAME McpExposeRejects.${_case} COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --target ${_target} --config $<CONFIG>)
-  set_tests_properties(McpExposeRejects.${_case} PROPERTIES TIMEOUT 600 RESOURCE_LOCK mcp_expose_rejects)
-  if(NOT _case STREQUAL "NONE")
-    target_compile_definitions(${_target} PRIVATE REJECT_${_case})
-    set_tests_properties(McpExposeRejects.${_case} PROPERTIES PASS_REGULAR_EXPRESSION "takes only business arguments|An MCP tool takes nothing")
-  endif()
-endforeach()
+# A declaration shared with MCP takes only business arguments (ADR-030, section 2). The check is one static_assert message,
+# so it runs on Linux only and stops after the front end (-fsyntax-only): five full compilations of WebFront.hpp cost
+# 250 s of worker time under MSVC and macOS (#966).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  foreach(_case IN ITEMS NONE UI CALL POSITIONAL UI_TOOL)
+    string(TOLOWER mcp_expose_${_case} _target)
+    add_library(${_target} OBJECT EXCLUDE_FROM_ALL McpExposeRejects.cpp)
+    target_link_libraries(${_target} PRIVATE WebFront WebFront_options)
+    target_compile_options(${_target} PRIVATE -fsyntax-only)
+    add_test(NAME McpExposeRejects.${_case} COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --target ${_target} --config $<CONFIG>)
+    set_tests_properties(McpExposeRejects.${_case} PROPERTIES TIMEOUT 600 RESOURCE_LOCK mcp_expose_rejects)
+    if(NOT _case STREQUAL "NONE")
+      target_compile_definitions(${_target} PRIVATE REJECT_${_case})
+      set_tests_properties(McpExposeRejects.${_case} PROPERTIES PASS_REGULAR_EXPRESSION "takes only business arguments|An MCP tool takes nothing")
+    endif()
+  endforeach()
+endif()
 
 # The hardware video encoders (docs/VIDEO.md): the test runs those of the build, and is skipped where the machine has none.
 # Run video_encoder_test --require [name] on a machine with a GPU to make that skip a failure.

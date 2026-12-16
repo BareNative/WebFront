@@ -26,6 +26,10 @@ breaking change.
 - The path that desktop adapters of native rendering surfaces share: container events, view load plan with content policy and proof, non-blocking attachment and a conformance fixture, with `webfront_link_graphics()` and the opt-in `WEBFRONT_ENABLE_NATIVE_RENDERING` ([NATIVE_RENDERING](NATIVE_RENDERING.md#desktop-adapters), #923).
 - A view a host mounts itself can prove which view it is, and its rights end with its proof ([NATIVE_RENDERING](NATIVE_RENDERING.md#views-and-access), #910).
 
+### Changed
+
+- The pull-request CI spends less time on Windows and macOS: `McpExposeRejects` checks on Linux only, six more heavy test units compile four to a file, and a Windows build stops at its first error (#966).
+
 ## [1.5.1] - 2026-12-11
 
 WebFront 1.5.1 keeps developer environment 1.5.0. The application's MCP gets tools with their own schemas, a notice of
