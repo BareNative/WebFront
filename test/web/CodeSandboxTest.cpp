@@ -8,6 +8,7 @@
 // LLM: real-browser test of webfront/mcp/CodeView.hpp; every refusal has a witness that shows the same request reaches the server from the page
 
 #include "../unit/McpHttpHarness.hpp"
+#include "CodeEngineApp.hpp"
 #include <webfront/mcp/Application.hpp>
 #include <webfront/mcp/CodeTools.hpp>
 
@@ -23,10 +24,6 @@
 #include <thread>
 #include <vector>
 
-#ifndef WEBFRONT_TEST_FRONTEND
-    #error "WEBFRONT_TEST_FRONTEND names the browser test frontend"
-#endif
-
 namespace {
 
 namespace mcp       = webfront::mcp;
@@ -34,28 +31,9 @@ namespace code      = webfront::mcp::code;
 namespace transport = webfront::mcp::transport;
 using namespace std::chrono_literals;
 
-/// `--hidden` keeps the window hidden, on the frontends that have such a mode (WKWebView, WebView2).
-bool hiddenWindow = false;
-
-#if defined(WEBFRONT_TEST_HIDDEN_VIEW)
-struct ViewChoice {
-    static webfront::frontend::ViewOptions get() {
-        webfront::frontend::ViewOptions options;
-        options.visible = !hiddenWindow;
-        return options;
-    }
-};
-    #if defined(__APPLE__)
-using Frontend = webfront::frontend::WKWebViewFrontendWithOptions<ViewChoice>;
-    #else
-using Frontend = webfront::frontend::WebView2FrontendWithOptions<ViewChoice>;
-    #endif
-#else
-using Frontend = WEBFRONT_TEST_FRONTEND;
-#endif
-
-using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>, Frontend>;
-using UI  = App::UI;
+using code_engine::App;
+using code_engine::hiddenWindow;
+using code_engine::UI;
 
 struct Probe {
     int pin{};
