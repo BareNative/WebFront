@@ -159,8 +159,8 @@ const Scenario mcpCatalogueDeclarations{"The declarations of the catalogue descr
                                                 check(contains(text, "count(): Promise<{\n    value: number;\n  }>;"));
                                             });
                                             then("a tool with its own schema gets its types, or `unknown` when it announces no result", [&] {
-                                                check(contains(text, "notes(input?: Record<string, unknown>): Promise<{\n    notes: string[];\n  }>;"));
-                                                check(contains(text, "legacy(input?: {\n    what?: string;\n  }): Promise<unknown>;"));
+                                                check(contains(text, "notes(input?: Record<string, unknown>): Promise<{\n    notes: string[];\n    [key: string]: unknown;\n  }>;"));
+                                                check(contains(text, "legacy(input?: {\n    what?: string;\n    [key: string]: unknown;\n  }): Promise<unknown>;"));
                                             });
                                             then("a tool for a view alone is not there", [&] {
                                                 check(!contains(text, "panel("));
