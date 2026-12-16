@@ -100,6 +100,7 @@ bool contains(const std::string& text, std::string_view part) {
 }  // namespace mcpcodetoolstests
 
 using namespace mcpcodetoolstests;
+using namespace std::chrono_literals;
 
 const Scenario codeToolsCatalogue{"The tools that run scripts are in the catalogue of the clients that are admitted, and of no other", [] {
                                       code::CodeTools<webfront::WebFront>::Options options;
@@ -174,3 +175,20 @@ const Scenario codeToolsReadOnly{"An application can offer reading scripts alone
                                          check(!contains(agent.call("code_api"), "set_stage("));
                                      });
                                  }};
+
+const Scenario codeToolsWaiting{"A script that waits for a view and runs out of time is a timeout, and nothing ran", [] {
+                                    code::CodeTools<webfront::WebFront>::Options options;
+                                    options.limits.duration     = 150ms;
+                                    options.runner.openHidden = [] { };
+                                    options.runner.openDelay  = 30s;
+                                    Running      running{options};
+                                    const Client agent{*running.service, "agent"};
+                                    then("the call ends with the code of the delay, not after the wait for the view", [&] {
+                                        const auto started = std::chrono::steady_clock::now();
+                                        const auto answer  = agent.call("code_run", R"({"script":"return 1"})");
+                                        check(contains(answer, "\"isError\":true"));
+                                        check(contains(answer, "webfront.timeout"));
+                                        check(contains(answer, "Nothing was executed"));
+                                        check(std::chrono::steady_clock::now() - started < 10s);
+                                    });
+                                }};

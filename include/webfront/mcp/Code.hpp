@@ -345,6 +345,9 @@ private:
             return false;  // a tool of a view alone is an unknown tool for a script
         if (std::ranges::find(request.withheld, tool.name) != request.withheld.end())
             return false;
+        // The catalogue this client was offered is the one its script sees: a tool withheld from it is unknown to its script.
+        if (host->options.offerTool && !host->options.offerTool(tool.name, request.context.client))
+            return false;
         return request.reach == Reach::run || tool.exposed.readOnly;
     }
     [[nodiscard]] static ToolResult notFound(const std::string& tool) {

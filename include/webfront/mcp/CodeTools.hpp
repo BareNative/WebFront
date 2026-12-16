@@ -147,10 +147,12 @@ private:
                 JsonSchema{.input = input, .output = output});
         app.mcpTool(
             std::string(names::api),
-            [self](const Call&, std::string) -> ResultTask<JsonResult> {
+            [self](const Call& call, std::string) -> ResultTask<JsonResult> {
                 const auto owner = self.lock();
                 if (!owner)
                     throw webfront::detail::makeBridgeError(bridge_code::cancelled, "The tools that run scripts are gone");
+                if (!owner->admits(call.client))
+                    throw webfront::detail::makeBridgeError(bridge_code::denied, "This client may not run scripts");
                 co_return owner->describe();
             },
             mcp::expose{.model       = true,
@@ -240,7 +242,14 @@ private:
             }
             if (!expired && std::chrono::steady_clock::now() >= deadline) {
                 expired = true;
-                handle->expire();
+                if (!handle->expire()) {
+                    // The script still waited for a view: it never ran, and its delay is used up all the same.
+                    const std::scoped_lock lock{told->mutex};
+                    Outcome                late;
+                    late.code    = std::string(bridge_code::timeout);
+                    late.message = "The script did not start within its delay: no view could run it. Nothing was executed.";
+                    told->outcome = std::move(late);
+                }
                 continue;
             }
             co_await app.resumeAfter(std::chrono::milliseconds{5});
