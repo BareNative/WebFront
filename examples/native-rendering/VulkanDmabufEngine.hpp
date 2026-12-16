@@ -865,8 +865,13 @@ private:
             auto info               = structure<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);
             info.commandBufferCount = 1;
             info.pCommandBuffers    = &slot.commands;
-            done                    = vkQueueSubmit(queue, 1, &info, slot.fence) == VK_SUCCESS
-                                      && vkWaitForFences(device, 1, &slot.fence, VK_TRUE, 10'000'000'000ULL) == VK_SUCCESS;
+            done                    = vkQueueSubmit(queue, 1, &info, slot.fence) == VK_SUCCESS;
+            if (done) {
+                done = vkWaitForFences(device, 1, &slot.fence, VK_TRUE, 10'000'000'000ULL) == VK_SUCCESS;
+                // Nothing of a command still in flight may be destroyed, here or by the caller: a lost device ends this wait too.
+                if (!done)
+                    vkDeviceWaitIdle(device);
+            }
         }
         destroySlot(slot);
         return done || refuse("the command of the engine did not complete");
