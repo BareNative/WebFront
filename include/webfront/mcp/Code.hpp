@@ -181,6 +181,16 @@ public:
     /// Told once, when the execution ends, on the thread that ended it. It may be called before `start` returns.
     using Done = std::function<void(Outcome)>;
 
+    /// As `start`, without starting: an owner that wants to be able to cancel before the engine runs binds the execution to
+    /// its handle first, then calls `launch`. A cancellation before the launch ends it and the engine never starts.
+    [[nodiscard]] static std::shared_ptr<Execution>
+    create(std::shared_ptr<webfront::mcp::detail::Host> host, std::shared_ptr<Engine> engine, Request request, Done done) {
+        return std::shared_ptr<Execution>(new Execution(std::move(host), std::move(engine), std::move(request), std::move(done)));
+    }
+    void launch() {
+        begin();
+    }
+
     /// Starts `request.script` in `engine`. A script that is empty, too large or not UTF-8, a service that closed, and an
     /// engine that cannot start all end the execution at once, through `done`.
     [[nodiscard]] static std::shared_ptr<Execution>
@@ -354,6 +364,8 @@ private:
     void begin() {
         {
             const std::scoped_lock lock{mutex};
+            if (finished)
+                return;  // cancelled before it was launched: it told its owner, and nothing registers or starts
             keep = shared_from_this();  // until it ends, whatever ends it
         }
         if (request.script.empty()) {

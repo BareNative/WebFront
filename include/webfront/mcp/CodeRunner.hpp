@@ -52,6 +52,10 @@ public:
         std::shared_ptr<Execution> running;
         {
             const std::scoped_lock lock{mutex};
+            if (!stopped) {
+                why.code    = std::string(code);
+                why.message = std::string(message);
+            }
             stopped = true;
             running = execution;
         }
@@ -64,6 +68,10 @@ public:
         std::shared_ptr<Execution> running;
         {
             const std::scoped_lock lock{mutex};
+            if (!stopped) {
+                why.code    = std::string(bridge_code::timeout);
+                why.message = "The script did not end within its delay; its calls may have had effects";
+            }
             stopped = true;
             running = execution;
         }
@@ -76,17 +84,28 @@ public:
         const std::scoped_lock lock{mutex};
         return stopped;
     }
+    /// What the owner said when it stopped the script: the outcome of a script that never started.
+    [[nodiscard]] Outcome reason() const {
+        const std::scoped_lock lock{mutex};
+        Outcome                outcome;
+        outcome.code    = why.code.empty() ? std::string(bridge_code::cancelled) : why.code;
+        outcome.message = why.message.empty() ? "The call that ran the script ended; nothing was executed" : why.message;
+        return outcome;
+    }
 
     /// For the runner: the execution that now runs. Told to stop at once if the owner already did.
     void bind(std::shared_ptr<Execution> started) {
-        bool late = false;
+        bool    late = false;
+        Outcome told;
         {
             const std::scoped_lock lock{mutex};
             execution = started;
             late      = stopped;
         }
-        if (late)
-            started->cancel(bridge_code::cancelled, "The call that ran the script ended");
+        if (late) {
+            told = reason();
+            started->cancel(told.code, told.message);
+        }
     }
     /// For the runner: the timer that enforces the duration, which ends with the script.
     void keepTimer(TaskHandle timer) {
@@ -116,8 +135,11 @@ private:
     mutable std::mutex         mutex;
     std::shared_ptr<Execution> execution;
     std::optional<TaskHandle>  clock;
-    bool                       stopped      = false;
-    bool                       timerStopped = false;
+    struct Why {
+        std::string code, message;
+    } why;
+    bool stopped      = false;
+    bool timerStopped = false;
 };
 
 /// Tells its owner once, whatever happens: the end of the script, a refusal, or the application that stops before the
@@ -246,16 +268,29 @@ private:
                    const std::shared_ptr<Completion>&    completion,
                    const std::shared_ptr<Handle>&        handle,
                    std::chrono::steady_clock::time_point since) {
-            const auto limit     = request.limits.duration;
-            auto       execution = Execution::start(host, relay->engine(view), std::move(request), [completion, handle](Outcome outcome) {
-                handle->stopTimer();
+            const auto limit = request.limits.duration;
+            const auto left  = limit - std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since);
+            if (left <= std::chrono::milliseconds{0}) {
+                // The delay was used up before a view was there to run it: nothing starts.
+                Outcome outcome;
+                outcome.code    = std::string(bridge_code::timeout);
+                outcome.message = "The script did not start within its delay. Nothing was executed.";
                 completion->tell(std::move(outcome));
-            });
-            handle->bind(execution);
-            const auto left = limit - std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since);
+                return;
+            }
+            auto execution = Execution::create(
+                host,
+                relay->engine(view),
+                std::move(request),
+                [completion, handle](Outcome outcome) {
+                    handle->stopTimer();
+                    completion->tell(std::move(outcome));
+                });
+            handle->bind(execution);  // an owner that already stopped ends it here, before the engine runs
+            execution->launch();
             if (execution->ended())
                 return;
-            handle->keepTimer(app.spawn(timer(this->shared_from_this(), std::move(execution), std::max(left, std::chrono::milliseconds{1}))));
+            handle->keepTimer(app.spawn(timer(this->shared_from_this(), std::move(execution), left)));
         }
 
         /// The caller's clock: the page has none that a hidden view keeps.
@@ -295,10 +330,8 @@ private:
             const auto openDeadline = std::chrono::steady_clock::now() + settings.openDelay;
             const auto total        = since + request.limits.duration;
             for (;;) {
-                if (handle->cancelled())
-                    co_return;  // the owner ended the call that waited: it told itself, nobody listens here
-                if (const auto view = pick()) {
-                    begin(*view, std::move(request), completion, handle, since);
+                if (handle->cancelled()) {
+                    completion->tell(handle->reason());  // what the owner said, and that nothing ran
                     co_return;
                 }
                 const auto now = std::chrono::steady_clock::now();
@@ -307,6 +340,10 @@ private:
                     outcome.code    = std::string(bridge_code::timeout);
                     outcome.message = "The script did not start within its delay: no view appeared. Nothing was executed.";
                     completion->tell(std::move(outcome));
+                    co_return;
+                }
+                if (const auto view = pick()) {
+                    begin(*view, std::move(request), completion, handle, since);
                     co_return;
                 }
                 if (now >= openDeadline) {
