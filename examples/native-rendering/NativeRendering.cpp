@@ -33,7 +33,7 @@
 // interface and the telemetry of the engine. No pixel crosses the bridge.
 //
 //   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz] [--window] [--cpu-copy]
-//   [--panel-fallback] [--report] [--output dir]
+//   [--panel-fallback] [--report] [--output dir] [--size WxH]
 //
 // `--window` (macOS built with WEBFRONT_EMBED_WKWEBVIEW, or Windows with WEBFRONT_EMBED_WEBVIEW2 and the Vulkan headers): the real stage, an AppKit window with
 // the scene drawn by Metal into the CAMetalLayer it lends and the page of the commands beside it (docs/NATIVE_RENDERING_MACOS.md); it runs for --seconds, or
@@ -58,6 +58,8 @@ struct Options {
     bool                            panelFallback{false};
     bool                            report{false};
     std::string                     output{};
+    int                             sceneWidth{0};  ///< 0: the window's default size.
+    int                             sceneHeight{0};
 };
 
 std::optional<Options> parse(int argc, char** argv) {
@@ -112,6 +114,19 @@ std::optional<Options> parse(int argc, char** argv) {
                 options.panelFallback = true;
             } else if (argument == "--report") {
                 options.report = true;
+            } else if (argument == "--size") {
+                const auto text = value();
+                if (!text)
+                    return std::nullopt;
+                const auto x      = text->find('x');
+                const auto width  = x == std::string_view::npos ? std::nullopt : nativerender::parseFinite(text->substr(0, x));
+                const auto height = x == std::string_view::npos ? std::nullopt : nativerender::parseFinite(text->substr(x + 1));
+                if (!width || !height || *width < 128 || *height < 128 || *width > 16384 || *height > 16384) {
+                    std::cerr << "--size takes WIDTHxHEIGHT, from 128 to 16384\n";
+                    return std::nullopt;
+                }
+                options.sceneWidth  = static_cast<int>(*width);
+                options.sceneHeight = static_cast<int>(*height);
             } else if (argument == "--output") {
                 const auto text = value();
                 if (!text)
@@ -151,13 +166,13 @@ int main(int argc, char** argv) {
     const auto options = parse(argc, argv);
     if (!options)
         return 2;
-    if ((options->cpuCopy || options->panelFallback || options->report) && !options->window) {
-        std::cerr << "--cpu-copy, --panel-fallback, --report and --output need --window\n";
+    if ((options->cpuCopy || options->panelFallback || options->report || options->sceneWidth > 0) && !options->window) {
+        std::cerr << "--cpu-copy, --panel-fallback, --report, --output and --size need --window\n";
         return 2;
     }
 #if !defined(__linux__)
-    if (options->cpuCopy || options->panelFallback || options->report) {
-        std::cerr << "--cpu-copy, --panel-fallback, --report and --output are of the Linux window only\n";
+    if (options->cpuCopy || options->panelFallback || options->report || options->sceneWidth > 0) {
+        std::cerr << "--cpu-copy, --panel-fallback, --report, --output and --size are of the Linux window only\n";
         return 2;
     }
 #endif
@@ -176,6 +191,8 @@ int main(int argc, char** argv) {
                              .probePage     = {},
                              .refused       = {},
                              .report        = options->report,
+                             .sceneWidth    = options->sceneWidth,
+                             .sceneHeight   = options->sceneHeight,
                              .output        = options->output});
 #elif defined(__APPLE__) && defined(WEBFRONT_EMBED_WKWEBVIEW)
         if (options->modes != std::vector<nativerender::Mode>{nativerender::Mode::panel}) {
