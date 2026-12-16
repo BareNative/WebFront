@@ -12,10 +12,12 @@
 #include <webfront/mcp/CodeTools.hpp>
 
 #include <atomic>
+#include <cmath>
 #include <iostream>
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifndef WEBFRONT_TEST_FRONTEND
     #error "WEBFRONT_TEST_FRONTEND names the browser test frontend"
@@ -75,6 +77,53 @@ bool has(const std::string& text, std::string_view part) {
     return text.find(part) != std::string::npos;
 }
 
+constexpr std::size_t bodyLimit = std::size_t{1} << 22;
+
+/// What a tool answered, read from the real response: the structured content of its result, or nothing when it is an error.
+std::optional<std::string> structured(const std::string& body) {
+    const webfront::mcp::transport::Object top{body, bodyLimit};
+    if (!top.has("result"))
+        return std::nullopt;
+    const webfront::mcp::transport::Object result{top.raw("result"), bodyLimit};
+    if (result.has("isError") && result.raw("isError") == "true")
+        return std::nullopt;
+    if (!result.has("structuredContent"))
+        return std::nullopt;
+    return result.raw("structuredContent");
+}
+
+struct Volts {
+    std::string pin;
+    double      volts{};
+};
+std::optional<Volts> measurement(const std::string& body) {
+    const auto content = structured(body);
+    if (!content)
+        return std::nullopt;
+    const webfront::mcp::transport::Object object{*content, bodyLimit};
+    return Volts{object.string("pin"), std::stod(object.raw("volts"))};
+}
+
+struct Page {
+    std::vector<std::string> lines;
+    std::optional<int>       next;
+};
+std::optional<Page> page(const std::string& body) {
+    const auto content = structured(body);
+    if (!content)
+        return std::nullopt;
+    const webfront::mcp::transport::Object object{*content, bodyLimit};
+    Page                                   result;
+    const auto                             text = object.raw("lines");  // the reader borrows it
+    webfront::json::Reader                 reader{text};
+    reader.array([&] {
+        result.lines.push_back(reader.string());
+    });
+    if (object.has("next") && object.raw("next") != "null")
+        result.next = std::stoi(object.raw("next"));
+    return result;
+}
+
 }  // namespace
 
 int main() {
@@ -118,20 +167,40 @@ int main() {
                         // The loop of measurements.
                         {
                             Client      direct{*service};
-                            auto        list = direct.call("list_pins");
+                            const auto  list = structured(direct.call("list_pins"));
                             double      best = -1;
                             std::string bestPin;
-                            for (int i = 0; i < 24; ++i) {
-                                const auto pin = mcp_code::pinName(i);
-                                if (!pin.starts_with("P1"))
-                                    continue;
-                                direct.call("measure", "{\"pin\":\"" + pin + "\"}");
-                                if (mcp_code::voltsOf(i) > best) {
-                                    best    = mcp_code::voltsOf(i);
-                                    bestPin = pin;
+                            bool        read = list.has_value();
+                            if (list) {
+                                const auto             names = webfront::mcp::transport::Object{*list, bodyLimit}.raw("pins");  // the reader borrows it
+                                webfront::json::Reader reader{names};
+                                std::vector<std::string> pins;
+                                reader.array([&] {
+                                    pins.push_back(reader.string());
+                                });
+                                for (const auto& pin : pins) {
+                                    if (!pin.starts_with("P1"))
+                                        continue;
+                                    const auto reading = measurement(direct.call("measure", "{\"pin\":\"" + pin + "\"}"));
+                                    if (!reading || reading->pin != pin) {
+                                        read = false;
+                                        break;
+                                    }
+                                    if (reading->volts > best) {
+                                        best    = reading->volts;
+                                        bestPin = pin;
+                                    }
                                 }
                             }
-                            record("measures", "direct", direct, 0, !bestPin.empty() && has(list, "P23"));
+                            // The pin the fixture defines as the highest, computed apart from the answers that were read.
+                            double      truth = -1;
+                            std::string truthPin;
+                            for (int i = 0; i < 24; ++i)
+                                if (mcp_code::pinName(i).starts_with("P1") && mcp_code::voltsOf(i) > truth) {
+                                    truth    = mcp_code::voltsOf(i);
+                                    truthPin = mcp_code::pinName(i);
+                                }
+                            record("measures", "direct", direct, 0, read && bestPin == truthPin && std::abs(best - truth) < 1e-9);
                             const auto before = nested.load();
                             Client     script{*service};
                             const auto answer = script.call(
@@ -143,16 +212,31 @@ int main() {
                         // The search in a large result.
                         {
                             Client direct{*service};
-                            bool   found = false;
-                            for (int offset = 0; offset < mcp_code::logLines && !found; offset += 500)
-                                found = has(direct.call("read_log", "{\"offset\":" + std::to_string(offset) + ",\"limit\":500}"), "OVERCURRENT");
-                            record("log search", "direct", direct, 0, found);
+                            std::optional<int>      foundAt;
+                            std::vector<std::string> context;
+                            for (int offset = 0; offset < mcp_code::logLines && !foundAt; offset += 500) {
+                                const auto lines = page(direct.call("read_log", "{\"offset\":" + std::to_string(offset) + ",\"limit\":500}"));
+                                if (!lines)
+                                    break;
+                                for (std::size_t i = 0; i < lines->lines.size(); ++i)
+                                    if (lines->lines[i].find("OVERCURRENT") != std::string::npos) {
+                                        foundAt = offset + static_cast<int>(i);
+                                        for (std::size_t before = i >= 3 ? i - 3 : 0; before < i; ++before)
+                                            context.push_back(lines->lines[before]);
+                                        break;
+                                    }
+                            }
+                            // The line and the three before it, as the fixture writes them.
+                            bool exact = foundAt && *foundAt == mcp_code::overcurrentAt && context.size() == 3;
+                            for (std::size_t i = 0; exact && i < context.size(); ++i)
+                                exact = context[i] == mcp_code::logLine(mcp_code::overcurrentAt - 3 + static_cast<int>(i));
+                            record("log search", "direct", direct, 0, exact);
                             const auto before = nested.load();
                             Client     script{*service};
                             const auto answer = script.call(
                                 "code_read",
                                 R"({"script":"let offset = 0;\nwhile (offset !== null) {\n  const page = await tools.read_log({offset, limit: 500});\n  const at = page.lines.findIndex((l) => l.includes('OVERCURRENT'));\n  if (at >= 0) return {line: offset + at, before: page.lines.slice(Math.max(0, at - 3), at)};\n  offset = page.next;\n}\nreturn null;"})");
-                            record("log search", "webfront-code", script, nested.load() - before, has(answer, "\"line\":14227") && has(answer, "line 14224"));
+                            record("log search", "webfront-code", script, nested.load() - before, has(answer, "\"line\":14227") && has(answer, "line 14224") && has(answer, "line 14225") && has(answer, "line 14226"));
                         }
                         // The sequential build.
                         {
