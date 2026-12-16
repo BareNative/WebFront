@@ -636,3 +636,40 @@ const Scenario mcpCodeRaces{
             check(closedAfterCallback.load());
         });
     }};
+
+const Scenario mcpCodeJoin{
+    "Closing the service joins an engine that is still starting, and does not wait forever for a blocked owner",
+    [] {
+        using namespace mcpcodetests;
+        then("close returns after a start that was running has returned", [] {
+            Running running;
+            Told    told;
+            struct Slow final : code::Engine {
+                std::atomic<bool> inStart{false}, release{false}, startReturned{false};
+                void              start(std::string, std::weak_ptr<code::Channel>) override {
+                    inStart = true;
+                    while (!release)
+                        std::this_thread::sleep_for(1ms);
+                    startReturned = true;
+                }
+                void stop() noexcept override { }
+            };
+            auto              engine = std::make_shared<Slow>();
+            std::thread       starter([&] {
+                static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
+            });
+            require(eventually([&] {
+                return engine->inStart.load();
+            }));
+            std::atomic<bool> closedBefore{false};
+            std::thread       closer([&] {
+                running.host()->close();
+                closedBefore = !engine->startReturned.load();
+            });
+            std::this_thread::sleep_for(100ms);
+            engine->release = true;
+            starter.join();
+            closer.join();
+            check(!closedBefore.load());  // it did not return while start() was still running
+        });
+    }};

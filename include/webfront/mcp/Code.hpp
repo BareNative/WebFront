@@ -21,6 +21,7 @@
 #include "Application.hpp"
 
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <functional>
 #include <map>
@@ -28,6 +29,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -262,12 +264,8 @@ public:
             return;
         }
         pending->observe(
-            [self = shared_from_this(), key, found, reportTo = std::move(reportTo), weak = std::weak_ptr<webfront::mcp::detail::PendingCall>(pending)](
+            [self = shared_from_this(), key, found, reportTo = std::move(reportTo)](
                 const std::string& answer) {
-                if (const auto call = weak.lock()) {
-                    const std::scoped_lock lock{self->host->mutex};
-                    self->host->pending.erase(call);  // told, not awaited: nobody else lists it as ended
-                }
                 {
                     const std::scoped_lock lock{self->mutex};
                     self->inflight.erase(key);
@@ -391,6 +389,12 @@ private:
             if (finished)
                 return;  // the service closed or the owner cancelled since: the engine never starts
         }
+        {
+            // The service waits for a start that is running before it counts the execution as ended.
+            const std::scoped_lock lock{mutex};
+            starting = true;
+            starter  = std::this_thread::get_id();
+        }
         try {
             engine->start(request.script, weak_from_this());
         } catch (const std::exception& error) {
@@ -398,6 +402,11 @@ private:
         } catch (...) {
             cancel(codes::script, "The script could not start");
         }
+        {
+            const std::scoped_lock lock{mutex};
+            starting = false;
+        }
+        startReturned.notify_all();
         // It ended while the engine started: its stop may have come first. Stopping is idempotent and now has something to stop.
         bool late = false;
         {
@@ -415,12 +424,10 @@ private:
         std::optional<TaskHandle> late;
         {
             const std::scoped_lock lock{host->mutex};
-            host->pending.insert(pending);
+            // Not in host->pending: the calls of a script are ended by their execution (end() abandons them), which the service
+            // stops first, and an observer that took this mutex would deadlock when the task of a refused call is destroyed here.
             closing = host->closed;
             busy    = !closing && host->queued >= webfront::mcp::detail::maxQueuedCalls;
-            // Ended before it was listed: its observer has run (or will, after this lock) and would find nothing to remove.
-            if (pending->isAnswered() || !pending->abandonedAs().empty())
-                host->pending.erase(pending);
             if (!closing && !busy) {
                 try {
                     late = pending->attach(host->post(webfront::mcp::detail::performCall(webfront::mcp::detail::Ticket{pending, host},
@@ -481,6 +488,15 @@ private:
                 if (self.id == 0)
                     return;
                 {
+                    // A start that is running (on another thread) is joined, within the service's own bound: the engine may
+                    // still be calling into what its owner is about to destroy.
+                    std::unique_lock lock{self.mutex};
+                    if (self.starting && self.starter != std::this_thread::get_id())
+                        self.startReturned.wait_for(lock, webfront::mcp::detail::Host::executionJoin, [this] {
+                            return !self.starting;
+                        });
+                }
+                {
                     const std::scoped_lock lock{self.host->mutex};
                     self.host->executions.erase(self.id);
                 }
@@ -507,6 +523,9 @@ private:
 
     mutable std::mutex                                                         mutex;
     bool                                                                       finished = false;
+    bool                                                                       starting = false;
+    std::thread::id                                                            starter;
+    std::condition_variable                                                    startReturned;
     std::size_t                                                                started  = 0;
     std::size_t                                                                lastKey  = 0;
     std::map<std::size_t, std::shared_ptr<webfront::mcp::detail::PendingCall>> inflight;

@@ -38,6 +38,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <thread>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -338,8 +339,13 @@ struct Host {
             for (const auto& [number, stop] : executions)
                 scripts.push_back(stop);
         }
-        for (const auto& stop : scripts)
-            stop(bridge_code::cancelled, "The MCP service closed; the effect of the script is unknown");
+        // The scripts are stopped from a thread of their own: the owner of one may block in its end, and the wait below, which
+        // has a bound, must still be reached. The thread holds only what stops them (each holds its execution weakly).
+        if (!scripts.empty())
+            std::thread([stops = std::move(scripts)] {
+                for (const auto& stop : stops)
+                    stop(bridge_code::cancelled, "The MCP service closed; the effect of the script is unknown");
+            }).detach();
         for (const auto& call : ending)
             call->abandon(bridge_code::cancelled, "The MCP service closed; the effect of the call is unknown");
         std::unique_lock lock{mutex};
