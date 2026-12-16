@@ -9,6 +9,8 @@ SDK, JNI, UIKit nor CEF.
 input routing (#902), no interface texture (#903), no Android or iOS adapter (#904), and no display rate has been
 measured. See [what is verified](#what-is-verified).
 
+The application side, with an engine thread, commands and telemetry, is the [native rendering example](NATIVE_RENDERING_EXAMPLE.md).
+
 ## Who does what
 
 | Object | Owner | Released by |
