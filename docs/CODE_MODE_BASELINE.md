@@ -116,14 +116,50 @@ the three modes side by side, per task, with the median of the repetitions and i
 
 ## Results
 
-No run has been published yet. The first series is recorded by this story's follow-up and is not part of the commit that
-introduces the protocol: a protocol without runs is stated as such, not filled with estimates.
+### Replay of the protocol with the executor (2026-12-16)
+
+`CodeModeReplay` (`test/web/CodeModeReplay.cpp`) runs the three tasks and the short variant against the fixture
+(`examples/mcp-code/Fixture.hpp`, seed 942) through the real MCP listener: with direct calls issued by a deterministic client
+that sends one call per turn, and with one `code_read` or `code_run` call whose script runs in the Worker of a real view
+(WebKitGTK, Linux, Xvfb). **No model ran**: the "turns" are the calls a model would issue one by one, the characters are
+those of the exchanges, and the scripts are the ones a model would be expected to write, written by hand. They measure what
+the mode saves in round trips and in what a model reads, and say nothing of the tokens, the latency or the mistakes of a
+model.
+
+| Task | Mode | Turns of the model | Calls inside the script | Characters read | Characters written | Correct |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| loop (11 pins) | direct | 12 | 0 | 2,592 | 230 | yes |
+| loop (11 pins) | webfront-code | 1 | 12 | 293 | 280 | yes |
+| search (20,000 lines) | direct | 29 | 0 | 907,389 | 1,020 | yes |
+| search (20,000 lines) | webfront-code | 1 | 29 | 457 | 329 | yes |
+| sequential build (stage 6 faulty) | direct | 12 | 0 | 2,016 | 198 | yes |
+| sequential build (stage 6 faulty) | webfront-code | 1 | 12 | 235 | 352 | yes |
+| short (2 calls) | direct | 2 | 0 | 372 | 32 | yes |
+| short (2 calls) | webfront-code | 1 | 2 | 365 | 91 | yes |
+
+Reading the table:
+
+- **Gains.** A model that reads the log itself reads 907,389 characters in 29 turns; the script reads 457 in one turn. The
+  loop and the sequential build go from 12 turns to one with about a tenth of the characters read.
+- **Losses.** The short variant saves a turn and no characters (365 against 372) and the model writes three times more
+  (91 against 32). Before its first script, a model also reads the declarations of the tools once (`code_api`, 4,786
+  characters for these five tools, the reading and the writing sets together), which the direct mode does not need: with two calls to make, direct calls are cheaper.
+- **Sequential work.** The build depends on each step; the script does not parallelise it, but it still saves the turns and
+  the intermediate results.
+
+### Runs with a client and a model
+
+Still to record: a client with no code mode and one with it, with their models, token counts and durations, using the
+record format above. They need an agent that is not part of the test suite, so none is published here.
 
 | Task | Mode | Client | Model | Date | Input tokens | Output tokens | Turns | Duration | Success |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | loop | direct | not run | | | | | | | |
 | loop | client-code | not run | | | | | | | |
+| loop | webfront-code | not run | | | | | | | |
 | search | direct | not run | | | | | | | |
 | search | client-code | not run | | | | | | | |
+| search | webfront-code | not run | | | | | | | |
 | build | direct | not run | | | | | | | |
 | build | client-code | not run | | | | | | | |
+| build | webfront-code | not run | | | | | | | |

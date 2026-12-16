@@ -221,6 +221,15 @@ Names, values, errors and locations come from the application: they are data, no
 The [automation guide](AUTOMATION.md) is the reference: grants, callbacks, discovery, deadlines, the MCP profile and the
 security boundary. Project code runs with the user's rights; this is not a sandbox.
 
+## Letting an agent drive your application's own tools with a script
+
+This is about the running application, not the development loop. An application that exposes functions to MCP clients
+([APPLICATION_MCP](APPLICATION_MCP.md)) can also let an agent write **one script** that calls them, instead of one call per
+turn: `mcp::code::CodeTools` adds `code_read`, `code_run` and `code_api`, and the script runs in a Worker of a window of the
+application, with no network and no access to the page. It is opt-in. Read
+[when to enable it](APPLICATION_MCP.md#when-to-enable-the-tools-that-run-scripts) first: it pays for loops, searches in
+large results and long sequences, not for a call or two.
+
 ## Where an agent is told
 
 | Where an agent looks | What it finds |

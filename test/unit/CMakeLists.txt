@@ -686,6 +686,11 @@ webfront_embed_directory(mcp_measure_example ../../examples/mcp-measure/ui CLASS
 webfront_mcp_view(mcp_measure_example NAME measure ENTRY ../../examples/mcp-measure/ui/index.html)
 set_tests_properties(McpMeasureRecipe PROPERTIES TIMEOUT 120)
 
+# The example of an agent's script is built with the tests, so that it does not drift; CodeModeReplay runs its fixture.
+add_executable(mcp_code_example ../../examples/mcp-code/McpCode.cpp)
+target_link_libraries(mcp_code_example PRIVATE WebFront_test_hardening WebFront_options WebFront)
+webfront_setup_frontends_for_target(mcp_code_example)
+
 # A declaration shared with MCP takes only business arguments (ADR-030, section 2).
 foreach(_case IN ITEMS NONE UI CALL POSITIONAL UI_TOOL)
   string(TOLOWER mcp_expose_${_case} _target)
