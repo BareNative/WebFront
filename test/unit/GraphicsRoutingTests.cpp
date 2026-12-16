@@ -396,6 +396,43 @@ const Scenario hoverWheelAndGestures{"Given published regions, When a pointer ho
                                                  });
                                              });
                                          });
+                                         given("a scroll over the scene that was refused or taken back", [] {
+                                             auto        queue = std::make_shared<SceneInputQueue>(1);  // no room for both ends of a stream
+                                             InputRouter router{queue};
+                                             router.view(1);
+                                             router.surface(1,
+                                                            {
+                                                                .bounds = {0, 0, 800, 600}
+                                             });
+                                             require(router.publish({.view           = 1,
+                                                                     .generation     = 1,
+                                                                     .epoch          = router.epoch(),
+                                                                     .sequence       = 1,
+                                                                     .viewportWidth  = 800,
+                                                                     .viewportHeight = 600,
+                                                                     .regions        = {{0, 0, 100, 100, RegionKind::page}}})
+                                                     == RegionsVerdict::accepted);
+                                             const auto wheel = [&](GesturePhase phase, double x) {
+                                                 return router
+                                                     .wheel({
+                                                         .position = {x, 50},
+                                                         .deltaY   = 1,
+                                                         .phase    = phase
+                                                 })
+                                                     .to;
+                                             };
+                                             const auto refused = wheel(GesturePhase::began, 400);
+                                             const auto onPage  = wheel(GesturePhase::changed, 50);
+                                             const auto end     = wheel(GesturePhase::ended, 50);
+                                             const auto own     = wheel(GesturePhase::began, 50);
+                                             router.release(ReleaseCause::focusLost);
+                                             const auto taken = wheel(GesturePhase::changed, 50);
+                                             const auto step  = wheel(GesturePhase::none, 50);
+                                             then("what is left of it reaches nobody, and a plain step still follows the pointer", [&] {
+                                                 require(refused == Recipient::none && onPage == Recipient::none && end == Recipient::none);
+                                                 require(own == Recipient::page && taken == Recipient::none && step == Recipient::page);
+                                             });
+                                         });
                                          given("a surface that is gone", [] {
                                              Stage stage;
                                              stage.publishButton();

@@ -27,10 +27,10 @@
 
 #include <algorithm>
 #include <cmath>
-#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -69,7 +69,8 @@ enum class RegionsState : std::uint8_t {
 
 class InputRouter {
 public:
-    static constexpr std::size_t rememberedDocuments = 32;
+    /// Documents of one view that are remembered; beyond, a new document is refused and the page keeps everything.
+    static constexpr std::size_t rememberedDocuments = 4096;
 
     explicit InputRouter(std::shared_ptr<SceneInputQueue> sceneQueue) : scene(std::move(sceneQueue)) { }
 
@@ -212,8 +213,9 @@ private:
     };
     /// A scroll or a gesture with phases, latched to whoever got its beginning.
     struct Latch {
+        bool                      open{false};  ///< Its beginning was seen and its end was not.
         Recipient                 owner{Recipient::none};
-        std::optional<SceneInput> last{};  ///< The scene's, to close it.
+        std::optional<SceneInput> last{};       ///< The scene's, to close it.
     };
     enum class PhaseStep : std::uint8_t { open, update, close, post };
 
@@ -231,7 +233,7 @@ private:
         bool          any{false};
     };
     Judged                       judged{};
-    std::deque<std::uint64_t>    superseded{};  ///< Documents of the view that another one followed.
+    std::set<std::uint64_t>      superseded{};  ///< Documents of the view that another one followed.
     RegionsState                 state{RegionsState::absent};
     std::string                  why{"the page has published no region"};
     std::map<ContactId, Contact> contacts{};
@@ -265,14 +267,11 @@ private:
     [[nodiscard]] bool newer(const RegionSet& set) const {
         if (judged.any && judged.document == set.document)
             return set.sequence > judged.sequence;
-        return std::ranges::find(superseded, set.document) == superseded.end();
+        return !superseded.contains(set.document) && superseded.size() < rememberedDocuments;
     }
     void remember(const RegionSet& set) {
-        if (judged.any && judged.document != set.document) {
-            superseded.push_back(judged.document);
-            if (superseded.size() > rememberedDocuments)
-                superseded.pop_front();
-        }
+        if (judged.any && judged.document != set.document)
+            superseded.insert(judged.document);
         judged = {set.document, set.sequence, true};
     }
     void dropRegions(std::string reason) {
@@ -376,32 +375,33 @@ private:
     }
     template <typename Give>
     Route phased(Latch& latch, GesturePhase phase, Point position, Give&& toScene) {
+        const bool ends = phase == GesturePhase::ended || phase == GesturePhase::cancelled;
+        if (phase == GesturePhase::none) {  // a step of a wheel: it follows the pointer, whatever is latched
+            const auto owner = target(position);
+            if (owner == Recipient::scene)
+                toScene(PhaseStep::post, latch);
+            return {.to = owner};
+        }
         if (phase == GesturePhase::began) {
-            if (latch.owner == Recipient::scene)
-                cancelLatch(latch);
+            cancelLatch(latch);
             auto owner = target(position);
             if (owner == Recipient::scene)
                 owner = toScene(PhaseStep::open, latch);
+            latch.open  = true;
             latch.owner = owner;
             return {.to = owner};
         }
-        if (latch.owner != Recipient::none) {
+        if (latch.open) {  // a stream that was refused or taken back has no owner: what is left of it is swallowed
             const auto owner = latch.owner;
-            const bool ends  = phase == GesturePhase::ended || phase == GesturePhase::cancelled;
             if (owner == Recipient::scene)
                 toScene(ends ? PhaseStep::close : PhaseStep::update, latch);
             if (ends)
                 latch = {};
             return {.to = owner};
         }
-        if (phase == GesturePhase::ended || phase == GesturePhase::cancelled)
-            return {};
-        const auto owner = target(position);  // no beginning seen, or a wheel without phases
-        if (owner == Recipient::scene && phase == GesturePhase::none)
-            toScene(PhaseStep::post, latch);
-        else if (owner == Recipient::scene)
-            return {};
-        return {.to = owner};
+        // No beginning was seen: the scene takes no stream it did not open.
+        const auto owner = target(position);
+        return {.to = owner == Recipient::page && !ends ? Recipient::page : Recipient::none};
     }
 
     void cancel(Contact& contact) {
@@ -425,7 +425,9 @@ private:
             }
             scene->close(std::move(input));
         }
-        latch = {};
+        // The stream stays open without an owner until its end comes: that end is for nobody.
+        latch.owner = Recipient::none;
+        latch.last.reset();
     }
     void cancelScene() {
         for (auto contact = contacts.begin(); contact != contacts.end();) {
@@ -455,10 +457,10 @@ private:
         if (hoverOn == Recipient::page)
             hoverOn = Recipient::none;
         if (scroll.owner == Recipient::page)
-            scroll = {};
+            scroll.owner = Recipient::none;
         for (auto& [kind, latch] : gestures)
             if (latch.owner == Recipient::page)
-                latch = {};
+                latch.owner = Recipient::none;
         return cancelled;
     }
 };
