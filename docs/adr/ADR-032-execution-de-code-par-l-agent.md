@@ -208,4 +208,5 @@ garde l'appel direct.
   [ADR-016](ADR-016-bootstrap-comme-socle.md), [ADR-030](ADR-030-mcp-de-l-application-et-mcp-apps.md),
   [ADR-031](ADR-031-surface-de-rendu-natif.md), [APPLICATION_MCP](../APPLICATION_MCP.md).
 - Anthropic, [Programmatic Tool Calling](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling).
+- [CODE_MODE_BASELINE](../CODE_MODE_BASELINE.md) : le protocole de mesure de l'appel direct et du mode code des clients (#944).
 - Épique #942 et stories #943 à #952.
