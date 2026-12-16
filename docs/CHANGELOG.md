@@ -16,6 +16,7 @@ breaking change.
 ### Added
 
 - TypeScript declarations of an application's MCP catalogue (`mcp::typeScriptDeclarations`, `Service::declarations`), and a development warning for a tool of the model that announces no `outputSchema`; the served catalogue does not change ([APPLICATION_MCP](APPLICATION_MCP.md#results-for-a-program-as-well-as-for-a-model), #945).
+- The isolation of the Worker that runs an agent's script, qualified on WebKitGTK and CEF with a witness for each refusal, and its bounds on result, log and calls; the matrix of the engines says what is not attempted ([PROJECT_STATUS](PROJECT_STATUS.md#scripts-of-an-agent-isolation-by-engine), #951).
 - Dictionaries with text keys (`std::map`, `std::unordered_map`) and `std::variant` in the value contract of an application's MCP tools, with their schemas, the TypeScript declarations and the shapes of the views ([BRIDGE_TYPES](BRIDGE_TYPES.md#what-crosses-the-applications-mcp), ADR-030 1.8, #946).
 - The tools `code_read`, `code_run` and `code_api` of an application's MCP, activated explicitly and offered by client (`mcp/CodeTools.hpp`, `mcp::Options::offerTool`; [APPLICATION_MCP](APPLICATION_MCP.md#the-tools-that-run-scripts), ADR-032, #950).
 - The sandbox of an agent's script (`mcp/CodeView.hpp`), a Worker in a sandboxed frame of a web view relayed by the page, and the choice of the view that runs it from the proof of the view, with a refusal that says nothing ran when there is none (`mcp/CodeRunner.hpp`, [APPLICATION_MCP](APPLICATION_MCP.md#where-an-agents-script-runs), ADR-032, #948, #949).
