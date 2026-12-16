@@ -151,8 +151,8 @@ struct Running {
                 throw webfront::BridgeError("bench:overheated", "The probe overheated");
             },
             mcp::expose{.model = true, .readOnly = true, .description = "Fails with a code of its own"});
-        app.mcpTool("nothing", [] {}, mcp::expose{.model = true, .readOnly = true, .description = "Returns nothing"});
-        app.mcpTool("panel", [](const Probe&) {}, mcp::expose{.app = true, .description = "Only a view calls it"});
+        app.mcpTool("nothing", [] { }, mcp::expose{.model = true, .readOnly = true, .description = "Returns nothing"});
+        app.mcpTool("panel", [](const Probe&) { }, mcp::expose{.app = true, .description = "Only a view calls it"});
         app.mcpTool(
             "wait",
             [this]() -> webfront::ResultTask<int> {
@@ -163,10 +163,14 @@ struct Running {
                 co_return 7;
             },
             mcp::expose{.model = true, .readOnly = true, .description = "Waits to be released"});
-        service = mcp::serve(app, {.name = "bench", .onCall = [this](const mcp::CallReport& report) {
-                                       const std::scoped_lock lock{reports};
-                                       seen.push_back(report);
-                                   }, .offerTool = std::move(offer)});
+        service = mcp::serve(app,
+                             {.name = "bench",
+                              .onCall =
+                                  [this](const mcp::CallReport& report) {
+                                      const std::scoped_lock lock{reports};
+                                      seen.push_back(report);
+                                  },
+                              .offerTool = std::move(offer)});
         server  = std::thread([this] {
             app.run();
         });
@@ -439,6 +443,31 @@ const Scenario mcpCodeLimits{
             require(ended(before + 1));
             requireEqual(told.outcomes[before].code, std::string(webfront::bridge_code::malformed));
         });
+        // The reader of JSON recurses once a level: a script that posts its own `done` chooses the text it reads.
+        then("a result nested deeper than a message may be is refused before it is parsed", [&] {
+            const auto before = told.count();
+            engine->program   = [&](const std::shared_ptr<code::Channel>& channel) {
+                channel->succeed(std::string(200'000, '['));
+            };
+            static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
+            require(ended(before + 1));
+            requireEqual(told.outcomes[before].code, std::string(webfront::bridge_code::malformed));
+        });
+        // The answer of a script wraps its value in an object, and the whole is bounded as a message: 32 levels.
+        then("the deepest result still fits in the answer that wraps it", [&] {
+            for (const std::size_t depth : {std::size_t{31}, std::size_t{32}}) {
+                const auto value  = std::string(depth, '[') + std::string(depth, ']');
+                const auto before = told.count();
+                engine->program   = [&](const std::shared_ptr<code::Channel>& channel) {
+                    channel->succeed(value);
+                };
+                static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
+                require(ended(before + 1));
+                checkEqual(told.outcomes[before].succeeded, depth == 31);
+                if (told.outcomes[before].succeeded)
+                    webfront::mcp::transport::validateInput("{\"value\":" + told.outcomes[before].value + "}");
+            }
+        });
     }};
 
 const Scenario mcpCodeEnd{"Whatever ends an execution stops its engine and its calls, and reports once", [] {
@@ -466,7 +495,7 @@ const Scenario mcpCodeEnd{"Whatever ends an execution stops its engine and its c
                                   std::this_thread::sleep_for(60ms);
                                   requireEqual(received.count(), std::size_t{0});
                                   execution->cancel(webfront::bridge_code::cancelled, "again");  // reports once
-                                  static_cast<void>(engine->reach());                                               // nothing left to reach
+                                  static_cast<void>(engine->reach());                            // nothing left to reach
                                   requireEqual(told.count(), std::size_t{1});
                               });
                               then("the delay is an end like another", [&] {
@@ -555,124 +584,121 @@ const Scenario mcpCodeOtherSessions{
         check(told.first().succeeded);
     }};
 
-const Scenario mcpCodeRaces{
-    "An execution that is ended while it starts or reports is still stopped and still joined",
-    [] {
-        using namespace mcpcodetests;
-        Told    told;
-        Running running;
-        then("refused calls count toward the budget, so that a script cannot loop on a tool that is not there", [&] {
-            auto            engine = std::make_shared<Scripted>();
-            code::Limits    few;
-            few.calls = 3;
-            Received received;
-            engine->program = [&](const std::shared_ptr<code::Channel>& channel) {
-                for (int i = 0; i < 5; ++i)
-                    call(channel, received, "absent", "{}");
-            };
-            static_cast<void>(code::Execution::start(running.host(), engine, running.request("return 1", code::Reach::run, few), std::ref(told)));
-            require(eventually([&] {
-                return told.count() == 1;
-            }));
-            requireEqual(told.first().code, std::string(code::codes::limit));
-            requireEqual(told.first().calls, std::size_t{3});
-        });
-        then("an engine that starts after the execution was ended is stopped once it has started", [&] {
-            // The engine starts slowly: the cancellation comes while start() runs, and its stop() comes before start() returns.
-            struct Slow final : code::Engine {
-                std::atomic<bool> inStart{false}, release{false}, startReturned{false}, stoppedAfterStart{false};
-                std::atomic<int>  stops{0};
-                void              start(std::string, std::weak_ptr<code::Channel>) override {
-                    inStart = true;
-                    while (!release)
-                        std::this_thread::sleep_for(1ms);
-                    startReturned = true;
-                }
-                void stop() noexcept override {
-                    if (startReturned)
-                        stoppedAfterStart = true;
-                    ++stops;
-                }
-            };
-            auto                       engine = std::make_shared<Slow>();
-            std::shared_ptr<code::Execution> execution;
-            std::thread                starter([&] {
-                execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
-            });
-            require(eventually([&] {
-                return engine->inStart.load();
-            }));
-            running.host()->close();  // stops the executions: it waits for them, so it runs beside the slow start
-            engine->release = true;
-            starter.join();
-            require(eventually([&] {
-                return told.count() == 1;
-            }));
-            requireEqual(told.first().code, std::string(webfront::bridge_code::cancelled));
-            check(engine->stoppedAfterStart.load());
-        });
-        then("the service waits for the owner of an execution to be told before it closes", [&] {
-            Told        second;
-            auto        engine = std::make_shared<Scripted>();
-            std::atomic<bool> inCallback{false}, release{false}, callbackFinished{false};
-            const auto  execution = code::Execution::start(running.host(), engine, running.request(), [&](code::Outcome) {
-                inCallback = true;
-                while (!release)
-                    std::this_thread::sleep_for(1ms);
-                callbackFinished = true;
-            });
-            std::atomic<bool> closedAfterCallback{false};
-            std::thread       closer([&] {
-                running.host()->close();
-                closedAfterCallback = callbackFinished.load();
-            });
-            require(eventually([&] {
-                return inCallback.load();
-            }));
-            std::this_thread::sleep_for(80ms);  // close() is waiting for the callback, not past it
-            check(!callbackFinished.load());
-            release = true;
-            closer.join();
-            check(closedAfterCallback.load());
-        });
-    }};
+const Scenario mcpCodeRaces{"An execution that is ended while it starts or reports is still stopped and still joined", [] {
+                                using namespace mcpcodetests;
+                                Told    told;
+                                Running running;
+                                then("refused calls count toward the budget, so that a script cannot loop on a tool that is not there", [&] {
+                                    auto         engine = std::make_shared<Scripted>();
+                                    code::Limits few;
+                                    few.calls = 3;
+                                    Received received;
+                                    engine->program = [&](const std::shared_ptr<code::Channel>& channel) {
+                                        for (int i = 0; i < 5; ++i)
+                                            call(channel, received, "absent", "{}");
+                                    };
+                                    static_cast<void>(
+                                        code::Execution::start(running.host(), engine, running.request("return 1", code::Reach::run, few), std::ref(told)));
+                                    require(eventually([&] {
+                                        return told.count() == 1;
+                                    }));
+                                    requireEqual(told.first().code, std::string(code::codes::limit));
+                                    requireEqual(told.first().calls, std::size_t{3});
+                                });
+                                then("an engine that starts after the execution was ended is stopped once it has started", [&] {
+                                    // The engine starts slowly: the cancellation comes while start() runs, and its stop() comes before start() returns.
+                                    struct Slow final : code::Engine {
+                                        std::atomic<bool> inStart{false}, release{false}, startReturned{false}, stoppedAfterStart{false};
+                                        std::atomic<int>  stops{0};
+                                        void              start(std::string, std::weak_ptr<code::Channel>) override {
+                                            inStart = true;
+                                            while (!release)
+                                                std::this_thread::sleep_for(1ms);
+                                            startReturned = true;
+                                        }
+                                        void stop() noexcept override {
+                                            if (startReturned)
+                                                stoppedAfterStart = true;
+                                            ++stops;
+                                        }
+                                    };
+                                    auto                             engine = std::make_shared<Slow>();
+                                    std::shared_ptr<code::Execution> execution;
+                                    std::thread                      starter([&] {
+                                        execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
+                                    });
+                                    require(eventually([&] {
+                                        return engine->inStart.load();
+                                    }));
+                                    running.host()->close();  // stops the executions: it waits for them, so it runs beside the slow start
+                                    engine->release = true;
+                                    starter.join();
+                                    require(eventually([&] {
+                                        return told.count() == 1;
+                                    }));
+                                    requireEqual(told.first().code, std::string(webfront::bridge_code::cancelled));
+                                    check(engine->stoppedAfterStart.load());
+                                });
+                                then("the service waits for the owner of an execution to be told before it closes", [&] {
+                                    Told              second;
+                                    auto              engine = std::make_shared<Scripted>();
+                                    std::atomic<bool> inCallback{false}, release{false}, callbackFinished{false};
+                                    const auto        execution = code::Execution::start(running.host(), engine, running.request(), [&](code::Outcome) {
+                                        inCallback = true;
+                                        while (!release)
+                                            std::this_thread::sleep_for(1ms);
+                                        callbackFinished = true;
+                                    });
+                                    std::atomic<bool> closedAfterCallback{false};
+                                    std::thread       closer([&] {
+                                        running.host()->close();
+                                        closedAfterCallback = callbackFinished.load();
+                                    });
+                                    require(eventually([&] {
+                                        return inCallback.load();
+                                    }));
+                                    std::this_thread::sleep_for(80ms);  // close() is waiting for the callback, not past it
+                                    check(!callbackFinished.load());
+                                    release = true;
+                                    closer.join();
+                                    check(closedAfterCallback.load());
+                                });
+                            }};
 
-const Scenario mcpCodeJoin{
-    "Closing the service joins an engine that is still starting, and does not wait forever for a blocked owner",
-    [] {
-        using namespace mcpcodetests;
-        then("close returns after a start that was running has returned", [] {
-            Told    told;
-            Running running;
-            struct Slow final : code::Engine {
-                std::atomic<bool> inStart{false}, release{false}, startReturned{false};
-                void              start(std::string, std::weak_ptr<code::Channel>) override {
-                    inStart = true;
-                    while (!release)
-                        std::this_thread::sleep_for(1ms);
-                    startReturned = true;
-                }
-                void stop() noexcept override { }
-            };
-            auto              engine = std::make_shared<Slow>();
-            std::thread       starter([&] {
-                static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
-            });
-            require(eventually([&] {
-                return engine->inStart.load();
-            }));
-            std::atomic<bool> closedBefore{false};
-            std::thread       closer([&] {
-                running.host()->close();
-                closedBefore = !engine->startReturned.load();
-            });
-            std::this_thread::sleep_for(100ms);
-            engine->release = true;
-            starter.join();
-            closer.join();
-            check(!closedBefore.load());  // it did not return while start() was still running
-        });
-    }};
+const Scenario mcpCodeJoin{"Closing the service joins an engine that is still starting, and does not wait forever for a blocked owner", [] {
+                               using namespace mcpcodetests;
+                               then("close returns after a start that was running has returned", [] {
+                                   Told    told;
+                                   Running running;
+                                   struct Slow final : code::Engine {
+                                       std::atomic<bool> inStart{false}, release{false}, startReturned{false};
+                                       void              start(std::string, std::weak_ptr<code::Channel>) override {
+                                           inStart = true;
+                                           while (!release)
+                                               std::this_thread::sleep_for(1ms);
+                                           startReturned = true;
+                                       }
+                                       void stop() noexcept override { }
+                                   };
+                                   auto        engine = std::make_shared<Slow>();
+                                   std::thread starter([&] {
+                                       static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
+                                   });
+                                   require(eventually([&] {
+                                       return engine->inStart.load();
+                                   }));
+                                   std::atomic<bool> closedBefore{false};
+                                   std::thread       closer([&] {
+                                       running.host()->close();
+                                       closedBefore = !engine->startReturned.load();
+                                   });
+                                   std::this_thread::sleep_for(100ms);
+                                   engine->release = true;
+                                   starter.join();
+                                   closer.join();
+                                   check(!closedBefore.load());  // it did not return while start() was still running
+                               });
+                           }};
 
 const Scenario mcpCodeCloseAll{"Closing the service stops every script, even when the owner of one blocks", [] {
                                    using namespace mcpcodetests;
@@ -687,8 +713,8 @@ const Scenario mcpCodeCloseAll{"Closing the service stops every script, even whe
                                            while (!release)
                                                std::this_thread::sleep_for(1ms);
                                        });
-                                       const auto b = code::Execution::start(running.host(), second, running.request(), std::ref(told));
-                                       std::thread closer([&] {
+                                       const auto        b      = code::Execution::start(running.host(), second, running.request(), std::ref(told));
+                                       std::thread       closer([&] {
                                            running.host()->close();
                                        });
                                        require(eventually([&] {
