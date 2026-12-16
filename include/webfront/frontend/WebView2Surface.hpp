@@ -1,0 +1,1059 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-15
+//
+// WebFront — frontend
+// Role: Windows adapter of the native rendering contract (ADR-031): a Win32 window lends a child HWND to a swapchain, beside a WebView2 controller.
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: windowed WebView2 controller on the top-level window and a distinct child HWND for the scene; the HWND is the surface (SurfaceKind::win32Window), no
+// Vulkan header
+
+// The Windows window of the contract (#926). One top-level window, on the thread that created it (an STA thread, the interface
+// thread of its loop), holds two siblings:
+//  - the **scene window**, a child HWND that nothing but the engine draws into: a Vulkan (or Direct3D) swapchain is made on it;
+//  - the **web view**, the windowed `ICoreWebView2Controller` of the session's view, in the column beside it.
+// The scene HWND is the surface the window lends (`SurfaceKind::win32Window`). A lost target destroys it and makes another, of a new
+// generation, at the next turn. Closing the window hides it and keeps the HWND until the engine returned its last borrow
+// (`release` destroys the HWND, on the interface thread); the window itself is destroyed with this object.
+//
+// Geometry follows the monitor: the windows are per-monitor DPI aware (v2; the thread has that context only while the adapter works, the host's own windows
+// keep theirs), the size is the scene's client area in logical units (1/96 inch) and the scale is the DPI of the window over 96. The web view is a windowed
+// WebView2: it is never over the scene (the overlay of #927 is a separate layout).
+
+#pragma once
+
+#include "WebView2.hpp"
+
+#if defined(WEBFRONT_EMBED_WEBVIEW2) && defined(_WIN32)
+
+    #include "../components/graphics/Desktop.hpp"
+    #include "../ContentPolicy.hpp"
+    #include "UIExecutor.hpp"
+
+    #include <algorithm>
+    #include <atomic>
+    #include <chrono>
+    #include <cmath>
+    #include <cstdint>
+    #include <exception>
+    #include <filesystem>
+    #include <functional>
+    #include <memory>
+    #include <mutex>
+    #include <optional>
+    #include <stdexcept>
+    #include <string>
+    #include <thread>
+    #include <utility>
+    #include <vector>
+
+    #include <dwmapi.h>
+
+    #pragma comment(lib, "dwmapi.lib")
+
+namespace webfront::frontend::win32surface {
+
+namespace wv2 = ::webfront::frontend::detail::webview2;
+using Microsoft::WRL::Callback;
+using Microsoft::WRL::ComPtr;
+
+/// @brief What this machine and this window offered, for a diagnostic.
+struct Environment {
+    bool        backend{false};  ///< The WebView2 runtime is installed.
+    std::string runtime{};       ///< Its version, when there is one.
+    std::string diagnostic{};    ///< Why there is no backend, empty when there is one.
+    unsigned    dpi{96};         ///< The DPI of the window now.
+    double      scale{1};        ///< `dpi / 96`.
+    int         refreshHz{0};    ///< The refresh rate of the monitor the window is on, 0 when unknown.
+    bool        visible{false};  ///< Shown, not minimized, not cloaked (another virtual desktop).
+};
+
+/// @brief What the window keeps for a test to see that nothing is left behind.
+struct Counters {
+    std::atomic<std::size_t> views{0};           ///< Mounted web views not destroyed.
+    std::atomic<std::size_t> surfaces{0};        ///< Announced and not released.
+    std::atomic<std::size_t> released{0};        ///< Releases made.
+    std::atomic<std::size_t> releasedTwice{0};   ///< Always 0.
+    std::atomic<std::size_t> releasedAbroad{0};  ///< Releases off the interface thread: always 0.
+};
+
+struct Options {
+    std::wstring title{L"WebFront native rendering"};
+    int          width{1100};      ///< Of the content, in logical units: the scene and the panel.
+    int          height{640};
+    int          panelWidth{360};  ///< The web view's width beside the scene, in logical units.
+    /// Not empty: the window offers no surface and says this, as a host that cannot present (a conformance fixture, or a policy).
+    std::string refuseSurface{};
+    /// Behave as a machine without the WebView2 runtime: the offer is empty and says so. For tests of the diagnostic.
+    bool withoutBackend{false};
+    /// The folder of the web views' profile; empty: a folder of its own, made and removed with the window. A folder the runtime cannot
+    /// use makes the view fail (its `failure()` says why) and leaves the scene working: what a test of that failure gives.
+    std::filesystem::path profileFolder{};
+    /// The rules every navigation of the view obeys; the application's own origin is the one of the view's URL.
+    ContentPolicy contentPolicy{};
+};
+
+namespace detail {
+
+inline constexpr UINT messageDrain = WM_APP + 0x5A1;  ///< The interface loop has work.
+inline constexpr UINT messageTick  = WM_APP + 0x5A2;  ///< Look again at the window's size and visibility.
+
+/// Makes the calling thread per-monitor DPI aware (v2) for the windows it creates and gives back the context it had: the host's own
+/// windows keep the coordinate system the application chose.
+class DpiScope {
+    DPI_AWARENESS_CONTEXT previous;
+
+public:
+    DpiScope() : previous(SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) { }
+    DpiScope(const DpiScope&)            = delete;
+    DpiScope& operator=(const DpiScope&) = delete;
+    ~DpiScope() {
+        if (previous)
+            SetThreadDpiAwarenessContext(previous);
+    }
+};
+
+inline constexpr wchar_t windowClass[] = L"WebFrontSurfaceWindow";
+inline constexpr wchar_t sceneClass[]  = L"WebFrontSurfaceScene";
+
+inline std::string runtimeVersion(std::string& why) {
+    LPWSTR      raw    = nullptr;
+    const auto  result = GetAvailableCoreWebView2BrowserVersionString(nullptr, &raw);
+    std::string version;
+    if (SUCCEEDED(result) && raw) {
+        version = wv2::utf8(raw);
+        CoTaskMemFree(raw);
+    } else {
+        why = "the WebView2 runtime is not installed on this machine (Evergreen runtime)";
+    }
+    return version;
+}
+
+/// Decodes a JSON string literal as ExecuteScript returns it; any other value stays as JSON text.
+inline std::string decodeJson(std::wstring_view json) {
+    const auto text = wv2::utf8(json);
+    if (text.size() < 2 || text.front() != '"' || text.back() != '"')
+        return text;
+    std::string out;
+    for (std::size_t at = 1; at + 1 < text.size(); ++at) {
+        if (text[at] != '\\' || at + 2 >= text.size()) {
+            out.push_back(text[at]);
+            continue;
+        }
+        switch (text[++at]) {
+            case 'n':
+                out.push_back('\n');
+                break;
+            case 't':
+                out.push_back('\t');
+                break;
+            case 'r':
+                out.push_back('\r');
+                break;
+            case 'u': {
+                if (at + 4 < text.size()) {
+                    const auto code = static_cast<unsigned>(std::stoul(text.substr(at + 1, 4), nullptr, 16));
+                    if (code < 0x80)
+                        out.push_back(static_cast<char>(code));
+                    else
+                        out.push_back('?');
+                    at += 4;
+                }
+                break;
+            }
+            default:
+                out.push_back(text[at]);
+        }
+    }
+    return out;
+}
+
+class View;
+
+}  // namespace detail
+
+/// @brief The Win32 window of the contract: a scene HWND for the swapchain, and the web view of the session, side by side.
+class Window final : public graphics::DesktopContainer, public std::enable_shared_from_this<Window> {
+public:
+    /// Builds the window, hidden. Throws std::runtime_error with the reason when this thread cannot host it (it already uses MTA COM,
+    /// or Windows refuses the window); a machine without the WebView2 runtime still gets a window, whose offer says so.
+    [[nodiscard]] static std::shared_ptr<Window> create(Options options = {}) {
+        return std::shared_ptr<Window>(new Window(std::move(options)));
+    }
+    /// The container to give a session when the window cannot be made: it offers nothing, with the reason.
+    [[nodiscard]] static std::shared_ptr<graphics::SurfaceContainer> orUnavailable(Options options = {});
+
+    Window(const Window&)            = delete;
+    Window& operator=(const Window&) = delete;
+    ~Window() override {
+        destroy();
+    }
+
+    graphics::Offer offer() override {
+        if (!settings.refuseSurface.empty())
+            return graphics::Offer::none(settings.refuseSurface);
+        if (closedFlag)
+            return graphics::Offer::none("the window is closed");
+        if (!backendWhy.empty())
+            return graphics::Offer::none(backendWhy);
+        graphics::Offer result;
+        result.configurations.push_back({graphics::Composition::adjacentViewport, graphics::Presentation::nativeTarget, graphics::InputRouting::toolkit});
+        return result;
+    }
+
+    std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override;
+    /// Mounts a view that shows `html` (a test, a diagnostic page); it is subject to the same rules as `mountView()` for what it navigates to.
+    [[nodiscard]] std::unique_ptr<graphics::MountedView> mountHtml(std::string html);
+
+    /// Shows the window.
+    void show() {
+        ShowWindow(top, SW_SHOWNORMAL);
+        layoutPanes();
+        schedule();
+    }
+    /// Runs the loop until the window is closed: a program with no loop of its own ends with it, after it has given back the borrows of
+    /// its engines (`Session::awaitIdle`).
+    void runUntilClosed() {
+        while (!closedFlag)
+            pumpFor(std::chrono::milliseconds(50));
+    }
+    /// Handles the messages that are ready, without waiting; false when there were none.
+    bool pump() {
+        return pumpFor(std::chrono::milliseconds(0));
+    }
+    /// Handles messages for at most `within`, returning as soon as nothing is pending when `within` is zero.
+    bool pumpFor(std::chrono::milliseconds within) {
+        bool       any   = false;
+        const auto until = std::chrono::steady_clock::now() + within;
+        do {
+            for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);) {
+                if (message.message == WM_QUIT) {
+                    PostQuitMessage(static_cast<int>(message.wParam));  // the host's own loop is the one that ends
+                    return any;
+                }
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+                any = true;
+            }
+            tickOnce();
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now());
+            if (left.count() <= 0)
+                break;
+            MsgWaitForMultipleObjectsEx(0, nullptr, static_cast<DWORD>(std::min<long long>(left.count(), 10)), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        } while (std::chrono::steady_clock::now() < until);
+        return any;
+    }
+    /// The interface loop of this window: work scheduled on its executor runs on the thread that created the window.
+    [[nodiscard]] frontend::UIExecutorHost& interfaceLoop() noexcept {
+        return *uiHost;
+    }
+    [[nodiscard]] Environment environment() {
+        Environment result;
+        result.backend    = backendWhy.empty();
+        result.runtime    = runtime;
+        result.diagnostic = backendWhy;
+        result.dpi        = dpiOfWindow();
+        result.scale      = static_cast<double>(result.dpi) / 96.0;
+        result.refreshHz  = refreshRate().value_or(0);
+        result.visible    = shown();
+        return result;
+    }
+
+    // ---- what a test, or an application that makes the window wait, drives ----
+
+    /// The window announces no surface by itself while held: the application decides when (see `deferSurface()`).
+    void holdSurface(bool hold) noexcept {
+        holding = hold;
+    }
+    /// The window starts making its surface and completes it only at `completeSurface()`: a host whose creation is asynchronous.
+    void deferSurface() {
+        holding = true;
+        if (!announced && !pendingTicket)
+            pendingTicket = windowSurfaceRequested();
+    }
+    void completeSurface() noexcept {
+        holding = false;
+    }
+    /// The geometry last published to the session, empty before the surface.
+    [[nodiscard]] const std::optional<graphics::Geometry>& publishedGeometry() const noexcept {
+        return published;
+    }
+    [[nodiscard]] bool surfaceRequested() const noexcept {
+        return pendingTicket.has_value();
+    }
+    [[nodiscard]] bool surfaceAnnounced() const noexcept {
+        return announced;
+    }
+    /// A surface that was being made is refused, as a host that could not create it.
+    void failPendingSurface(std::string why) {
+        if (pendingTicket)
+            windowSurfaceFailed(std::move(why), std::exchange(pendingTicket, std::nullopt).value());
+    }
+    /// The target of the surface is gone (the HWND, the device, the display): engines stop, and a new HWND is made at the next turn.
+    void dropTarget(std::string why) {
+        announced = false;
+        pendingTicket.reset();
+        published.reset();
+        scene = nullptr;  // the session releases the old HWND after the last borrow
+        windowSurfaceLost(std::move(why));
+        schedule();
+    }
+    /// A new session replaces the one the window served: it starts from no surface.
+    [[nodiscard]] std::unique_ptr<graphics::Subscription> watch(std::weak_ptr<graphics::ContainerEvents> events) override {
+        if (watched())
+            windowLost();  // the session that was served loses its surface, view and proof: the window serves the new one alone
+        resetAnnouncement();
+        auto subscription = DesktopContainer::watch(std::move(events));
+        schedule();
+        return subscription;
+    }
+    void watchEnded() override {
+        resetAnnouncement();
+    }
+    /// The user closes the window.
+    void close() {
+        if (!closedFlag && top)
+            SendMessageW(top, WM_CLOSE, 0, 0);
+    }
+    /// Gives the scene this size, in logical units, and the window the room for it beside the panel.
+    void resize(int width, int height) {
+        resizeScene(width, height);
+    }
+    /// The size of the scene window, in physical pixels, as the layout gave it.
+    [[nodiscard]] std::pair<int, int> scenePixels() const {
+        const detail::DpiScope dpiScope;
+        RECT                   area{};
+        if (scene)
+            GetClientRect(scene, &area);
+        return {static_cast<int>(area.right - area.left), static_cast<int>(area.bottom - area.top)};
+    }
+    /// The scene HWND and the top-level HWND; null when there is none.
+    [[nodiscard]] HWND sceneWindow() const noexcept {
+        return scene;
+    }
+    [[nodiscard]] HWND nativeWindow() const noexcept {
+        return top;
+    }
+    /// The panel column of the layout, in pixels of the client area: empty before the first layout.
+    [[nodiscard]] RECT panelRect() const noexcept {
+        return panel;
+    }
+    [[nodiscard]] bool closed() const noexcept {
+        return closedFlag;
+    }
+    /// Runs `script` in the web view of the session and returns its value (a JSON string decoded, any other value as JSON text);
+    /// empty on failure or on timeout. Pumps the loop meanwhile, on the interface thread.
+    [[nodiscard]] std::optional<std::string> evaluate(const std::string& script, std::chrono::milliseconds within = std::chrono::seconds(10));
+    /// True while this object lives: a view that outlives the window asks before it touches it.
+    [[nodiscard]] std::shared_ptr<bool> alive() const noexcept {
+        return aliveFlag;
+    }
+    [[nodiscard]] const std::shared_ptr<Counters>& counters() const noexcept {
+        return held;
+    }
+    /// Recomputes the layout and the geometry after something outside the window's own messages changed (a monitor, a DPI).
+    void refresh() {
+        layoutPanes();
+        tickOnce();
+    }
+
+private:
+    friend class detail::View;
+
+    explicit Window(Options options) : settings(std::move(options)), uiHost(std::make_shared<frontend::UIExecutorHost>()) {
+        const auto apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        if (apartment == RPC_E_CHANGED_MODE)
+            throw std::runtime_error("WebView2Surface: the window needs an STA thread; this thread already uses MTA COM");
+        wv2::check(apartment, "STA COM initialization");
+        comInitialized = true;
+        // Per-monitor DPI v2 for this thread, before any window: the layout, the geometry and WebView2 then agree on pixels.
+        const detail::DpiScope dpiScope;
+        if (settings.withoutBackend)
+            backendWhy = "the WebView2 runtime is absent (simulated for the test)";
+        else
+            runtime = detail::runtimeVersion(backendWhy);
+        registerClasses();
+        const auto module = GetModuleHandleW(nullptr);
+        top               = CreateWindowExW(0,
+                                            detail::windowClass,
+                                            settings.title.c_str(),
+                                            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                                            CW_USEDEFAULT,
+                                            CW_USEDEFAULT,
+                                            CW_USEDEFAULT,
+                                            CW_USEDEFAULT,
+                                            nullptr,
+                                            nullptr,
+                                            module,
+                                            this);
+        if (!top)
+            throw std::runtime_error("WebView2Surface: cannot create the window");
+        // The loop: a message of the window runs the executor's jobs, posted from any thread.
+        waker = std::make_shared<std::atomic<HWND>>(top);
+        uiHost->attach([target = waker] {
+            if (const auto handle = target->load())
+                PostMessageW(handle, detail::messageDrain, 0, 0);
+        });
+        resizeScene(settings.width, settings.height);
+        center();
+    }
+
+    static void registerClasses() {
+        static const bool once = [] {
+            const auto  module = GetModuleHandleW(nullptr);
+            WNDCLASSEXW top{};
+            top.cbSize        = sizeof top;
+            top.lpfnWndProc   = &Window::topProcedure;
+            top.hInstance     = module;
+            top.hCursor       = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+            top.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+            top.lpszClassName = detail::windowClass;
+            RegisterClassExW(&top);
+            WNDCLASSEXW child{};
+            child.cbSize        = sizeof child;
+            child.lpfnWndProc   = &Window::sceneProcedure;
+            child.hInstance     = module;
+            child.hCursor       = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+            child.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+            child.lpszClassName = detail::sceneClass;
+            RegisterClassExW(&child);
+            return true;
+        }();
+        static_cast<void>(once);
+    }
+
+    static LRESULT CALLBACK topProcedure(HWND handle, UINT message, WPARAM wParam, LPARAM lParam) {
+        if (message == WM_NCCREATE)
+            SetWindowLongPtrW(handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams));
+        auto* self = reinterpret_cast<Window*>(GetWindowLongPtrW(handle, GWLP_USERDATA));
+        if (self) {
+            switch (message) {
+                case detail::messageDrain:
+                    self->uiHost->drain();
+                    return 0;
+                case detail::messageTick:
+                    self->onWindowChange();
+                    return 0;
+                case WM_SIZE:
+                case WM_SHOWWINDOW:
+                case WM_WINDOWPOSCHANGED:
+                case WM_DISPLAYCHANGE:
+                    self->onWindowChange();
+                    break;
+                case WM_DPICHANGED: {
+                    const auto* suggested = reinterpret_cast<const RECT*>(lParam);
+                    SetWindowPos(handle,
+                                 nullptr,
+                                 suggested->left,
+                                 suggested->top,
+                                 suggested->right - suggested->left,
+                                 suggested->bottom - suggested->top,
+                                 SWP_NOZORDER | SWP_NOACTIVATE);
+                    self->onWindowChange();
+                    return 0;
+                }
+                case WM_ERASEBKGND:
+                    return 1;
+                case WM_CLOSE:
+                    self->onWindowClosing();
+                    return 0;  // the window is hidden, not destroyed: the engine may still hold the scene HWND
+                case WM_NCDESTROY:
+                    SetWindowLongPtrW(handle, GWLP_USERDATA, 0);
+                    self->top = nullptr;
+                    break;
+                default:
+                    break;
+            }
+        }
+        return DefWindowProcW(handle, message, wParam, lParam);
+    }
+    static LRESULT CALLBACK sceneProcedure(HWND handle, UINT message, WPARAM wParam, LPARAM lParam) {
+        if (message == WM_PAINT) {
+            // The engine draws; a paint request only has to be satisfied, or Windows asks again forever.
+            PAINTSTRUCT paint;
+            BeginPaint(handle, &paint);
+            EndPaint(handle, &paint);
+            return 0;
+        }
+        return DefWindowProcW(handle, message, wParam, lParam);
+    }
+
+    [[nodiscard]] unsigned dpiOfWindow() const {
+        const auto dpi = top ? GetDpiForWindow(top) : 0U;
+        return dpi ? dpi : 96U;
+    }
+    [[nodiscard]] double scaleOfWindow() const {
+        return static_cast<double>(dpiOfWindow()) / 96.0;
+    }
+    [[nodiscard]] bool shown() const {
+        if (!top || closedFlag || !IsWindowVisible(top) || IsIconic(top))
+            return false;
+        BOOL cloaked = FALSE;
+        if (SUCCEEDED(DwmGetWindowAttribute(top, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked)
+            return false;
+        return true;
+    }
+    [[nodiscard]] std::optional<int> refreshRate() const {
+        if (!top)
+            return std::nullopt;
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof info;
+        if (const auto monitor = MonitorFromWindow(top, MONITOR_DEFAULTTONEAREST); monitor && GetMonitorInfoW(monitor, &info)) {
+            DEVMODEW mode{};
+            mode.dmSize = sizeof mode;
+            if (EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
+                return static_cast<int>(mode.dmDisplayFrequency);
+        }
+        return std::nullopt;
+    }
+
+    void center() {
+        const detail::DpiScope dpiScope;
+        RECT                   outer{};
+        GetWindowRect(top, &outer);
+        const auto  monitor = MonitorFromWindow(top, MONITOR_DEFAULTTOPRIMARY);
+        MONITORINFO info{};
+        info.cbSize = sizeof info;
+        if (monitor && GetMonitorInfoW(monitor, &info))
+            SetWindowPos(top,
+                         nullptr,
+                         info.rcWork.left + ((info.rcWork.right - info.rcWork.left) - (outer.right - outer.left)) / 2,
+                         info.rcWork.top + ((info.rcWork.bottom - info.rcWork.top) - (outer.bottom - outer.top)) / 2,
+                         0,
+                         0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    [[nodiscard]] int panelPixels() const {
+        return static_cast<int>(std::lround(static_cast<double>(settings.panelWidth) * scaleOfWindow()));
+    }
+    void resizeScene(int width, int height) {
+        const detail::DpiScope dpiScope;
+        const auto             scale = scaleOfWindow();
+        RECT                   wanted{0, 0, static_cast<LONG>(std::lround(width * scale)) + panelPixels(), static_cast<LONG>(std::lround(height * scale))};
+        AdjustWindowRectExForDpi(&wanted,
+                                 static_cast<DWORD>(GetWindowLongPtrW(top, GWL_STYLE)),
+                                 FALSE,
+                                 static_cast<DWORD>(GetWindowLongPtrW(top, GWL_EXSTYLE)),
+                                 dpiOfWindow());
+        SetWindowPos(top, nullptr, 0, 0, wanted.right - wanted.left, wanted.bottom - wanted.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        layoutPanes();
+        tickOnce();
+    }
+
+    /// What the window says of the scene now, in logical units.
+    [[nodiscard]] graphics::Geometry geometry() const {
+        RECT area{};
+        if (scene)
+            GetClientRect(scene, &area);
+        const auto            scale  = scaleOfWindow();
+        const auto            width  = static_cast<double>(area.right - area.left) / scale;
+        const auto            height = static_cast<double>(area.bottom - area.top) / scale;
+        std::optional<double> refresh;
+        if (const auto rate = refreshRate())
+            refresh = static_cast<double>(*rate);
+        return {
+            .bounds    = {.x = 0, .y = 0, .width = width, .height = height},
+            .scale     = scale,
+            .rotation  = graphics::Rotation::none,
+            .safeArea  = {},
+            .visible   = shown() && area.right - area.left >= 1 && area.bottom - area.top >= 1,
+            .refreshHz = refresh
+        };
+    }
+
+    /// Places the scene and the web view in the client area.
+    void layoutPanes();
+
+    void resetAnnouncement() {
+        announced = false;
+        pendingTicket.reset();
+        published.reset();
+        scene = nullptr;
+    }
+
+    void schedule() {
+        if (top)
+            PostMessageW(top, detail::messageTick, 0, 0);
+    }
+
+    void onWindowChange() noexcept {
+        try {
+            if (closedFlag || layingOut)
+                return;
+            layoutPanes();
+            tickOnce();
+        } catch (...) {
+            // The session refused a notification that changes nothing here.
+        }
+    }
+    void onWindowClosing() noexcept {
+        try {
+            closedFlag = true;
+            ShowWindow(top, SW_HIDE);
+            resetAnnouncement();
+            windowClosed();  // the session detaches and destroys the view while the window still exists
+        } catch (...) {
+            // Closing goes on: the window is leaving.
+        }
+    }
+
+    [[nodiscard]] HWND makeScene() {
+        const detail::DpiScope dpiScope;
+        RECT                   area{};
+        GetClientRect(top, &area);
+        const auto handle = CreateWindowExW(0,
+                                            detail::sceneClass,
+                                            L"",
+                                            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+                                            0,
+                                            0,
+                                            std::max<LONG>(1, area.right - panelPixels()),
+                                            area.bottom,
+                                            top,
+                                            nullptr,
+                                            GetModuleHandleW(nullptr),
+                                            nullptr);
+        if (!handle)
+            throw std::runtime_error("WebView2Surface: cannot create the scene window");
+        SetWindowLongPtrW(handle, GWLP_USERDATA, static_cast<LONG_PTR>(++surfaceIds));
+        scene = handle;
+        layoutPanes();
+        return handle;
+    }
+
+    void tickOnce() {
+        const detail::DpiScope dpiScope;
+        if (closedFlag || holding || !top || !backendWhy.empty())
+            return;
+        // The scene window may be made before its geometry is known: a window shown with no size yet is not ready.
+        const bool visible = IsWindowVisible(top) != 0;
+        RECT       client{};
+        GetClientRect(top, &client);
+        const bool ready = visible && client.right - panelPixels() >= 1 && client.bottom >= 1;
+        if (!announced && !pendingTicket && ready)
+            pendingTicket = windowSurfaceRequested();  // empty while nothing watches: asked again at the next turn
+        if (pendingTicket && ready) {
+            const auto              ticket = *std::exchange(pendingTicket, std::nullopt);
+            const auto              made   = makeScene();
+            const auto              id     = static_cast<LONG_PTR>(surfaceIds);
+            const auto              where  = geometry();
+            graphics::NativeSurface surface{
+                .kind   = graphics::SurfaceKind::win32Window,
+                .handle = made,
+                .release =
+                    [made, id, counts = held, thread = std::this_thread::get_id(), once = std::make_shared<std::atomic<bool>>(false)] {
+                        if (once->exchange(true)) {
+                            ++counts->releasedTwice;
+                            return;
+                        }
+                        ++counts->released;
+                        --counts->surfaces;
+                        if (std::this_thread::get_id() != thread)
+                            ++counts->releasedAbroad;
+                        // The window may be gone, and its number reused: only a scene window of ours, of this surface.
+                        wchar_t name[64]{};
+                        if (IsWindow(made) && GetClassNameW(made, name, 64) > 0 && std::wstring_view{name} == detail::sceneClass
+                            && GetWindowLongPtrW(made, GWLP_USERDATA) == id)
+                            DestroyWindow(made);
+                    },
+                .ticket   = ticket,
+                .geometry = where};
+            ++held->surfaces;
+            if (windowSurface(std::move(surface), ticket)) {
+                announced = true;
+                published = where;
+            } else if (scene == made) {
+                scene = nullptr;  // refused: the session released it already
+            }
+        } else if (announced) {
+            const auto where = geometry();
+            if (!published || !(where == *published)) {
+                published = where;
+                windowResized(where);
+            }
+        }
+    }
+
+    void destroy() noexcept {
+        *aliveFlag = false;
+        if (top) {
+            if (!closedFlag) {
+                closedFlag = true;
+                try {
+                    resetAnnouncement();
+                    windowClosed();
+                } catch (...) {
+                    // The session's own teardown is not this window's to report.
+                }
+            }
+            // The scene window goes with its parent: an engine that still holds a lease keeps it until it returns it (the release runs here, on
+            // the interface thread). A bounded wait, then the window goes anyway: an engine that never returns a lease cannot hold the process.
+            for (const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5); held->surfaces > 0 && std::chrono::steady_clock::now() < limit;)
+                pumpFor(std::chrono::milliseconds(10));
+            uiHost->close();  // no wake-up may reach the window once it is gone
+            waker->store(nullptr);
+            SetWindowLongPtrW(top, GWLP_USERDATA, 0);
+            DestroyWindow(top);
+            top = nullptr;
+        } else {
+            uiHost->close();
+        }
+        if (comInitialized)
+            CoUninitialize();
+        std::error_code ignored;
+        if (!profile.empty())
+            std::filesystem::remove_all(profile, ignored);  // best effort: the browser process may still hold it
+    }
+
+    /// A folder of its own for the web views of this window, removed with it.
+    [[nodiscard]] const std::filesystem::path& profileFolder() {
+        if (!settings.profileFolder.empty())
+            return settings.profileFolder;
+        if (profile.empty()) {
+            static std::atomic<unsigned> numbers{0};
+            profile = std::filesystem::temp_directory_path() / ("webfront-surface-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(++numbers));
+            std::error_code ignored;
+            std::filesystem::create_directories(profile, ignored);
+        }
+        return profile;
+    }
+
+    Options                                   settings;
+    std::shared_ptr<bool>                     aliveFlag = std::make_shared<bool>(true);
+    std::shared_ptr<Counters>                 held      = std::make_shared<Counters>();
+    std::shared_ptr<frontend::UIExecutorHost> uiHost;
+    std::shared_ptr<std::atomic<HWND>>        waker;
+    bool                                      comInitialized{false};
+    HWND                                      top{nullptr};
+    HWND                                      scene{nullptr};  ///< The scene window of the current surface; the session owns its release.
+    RECT                                      panel{};
+    std::uint64_t                             surfaceIds{0};
+    std::vector<detail::View*>                views;  ///< The web views mounted, the one on top last.
+    std::string                               backendWhy;
+    std::string                               runtime;
+    std::filesystem::path                     profile;
+    bool                                      closedFlag{false};
+    bool                                      holding{false};
+    bool                                      announced{false};
+    bool                                      layingOut{false};
+    std::optional<graphics::CreationTicket>   pendingTicket;
+    std::optional<graphics::Geometry>         published;
+};
+
+/// @brief A container that is never offered a surface: the window cannot be made, and it says why.
+class UnavailableContainer final : public graphics::DesktopContainer {
+public:
+    explicit UnavailableContainer(std::string reason) : why(std::move(reason)) { }
+    graphics::Offer offer() override {
+        return graphics::Offer::none(why);
+    }
+    std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest&) override {
+        return nullptr;
+    }
+
+private:
+    std::string why;
+};
+
+inline std::shared_ptr<graphics::SurfaceContainer> Window::orUnavailable(Options options) {
+    try {
+        return create(std::move(options));
+    } catch (const std::exception& error) {
+        return std::make_shared<UnavailableContainer>(error.what());
+    }
+}
+
+namespace detail {
+
+/// @brief The WebView2 of a window: its environment and controller are created asynchronously, then it loads what it was given.
+class View final : public graphics::MountedView {
+public:
+    static constexpr std::chrono::seconds makeTimeout{15};
+    View(Window& owner, graphics::ViewLoad plan, webfront::detail::BoundContentPolicy rules, std::string html = {})
+        : window(&owner), alive(owner.alive()), state(std::make_shared<State>()) {
+        state->policy   = std::move(rules);
+        state->url      = html.empty() ? wv2::utf16(plan.url) : std::wstring{L"about:blank"};
+        state->script   = wv2::utf16(plan.startScript);
+        state->html     = wv2::utf16(html);
+        state->ownHtml  = !html.empty();
+        state->parent   = owner.top;
+        state->devTools = owner.settings.contentPolicy.devToolsEnabled;
+        state->menus    = owner.settings.contentPolicy.contextMenusEnabled;
+        counters        = owner.held;
+        ++counters->views;
+        // A view mounted over another hides the one below without taking it from its owner.
+        if (!owner.views.empty())
+            owner.views.back()->setVisible(false);
+        owner.views.push_back(this);
+        try {
+            start(owner.profileFolder());
+        } catch (...) {
+            std::erase(owner.views, this);
+            if (!owner.views.empty())
+                owner.views.back()->setVisible(true);  // the view below was hidden for this one, which never came
+            --counters->views;
+            throw;
+        }
+        owner.layoutPanes();
+    }
+    View(const View&)            = delete;
+    View& operator=(const View&) = delete;
+    ~View() override {
+        state->closed = true;
+        if (state->controller)
+            state->controller->Close();
+        state->controller.Reset();
+        state->view.Reset();
+        if (*alive) {
+            std::erase(window->views, this);
+            if (!window->views.empty()) {
+                window->views.back()->setVisible(true);
+                window->layoutPanes();  // the window may have been resized while the one above covered it
+            }
+        }
+        --counters->views;
+    }
+
+    void setBounds(const RECT& area) {
+        state->bounds = area;
+        if (state->controller)
+            state->controller->put_Bounds(area);
+    }
+    void setVisible(bool visible) {
+        state->visible = visible;
+        if (state->controller)
+            state->controller->put_IsVisible(visible ? TRUE : FALSE);
+    }
+    [[nodiscard]] bool loading() const {
+        return !state->loaded;
+    }
+    [[nodiscard]] bool created() const {
+        return state->controller != nullptr;
+    }
+    [[nodiscard]] std::size_t refused() const noexcept {
+        return state->refused;
+    }
+    /// Why the view could not be made, empty while it may still come. A runtime that answers neither way within `makeTimeout` is a failure
+    /// too: a page that waits for a controller that never comes must say so.
+    [[nodiscard]] const std::string& failure() const {
+        if (state->failure.empty() && !state->controller && !state->closed && std::chrono::steady_clock::now() - state->started > makeTimeout)
+            state->failure = "the WebView2 runtime made neither an environment nor a controller within " + std::to_string(makeTimeout.count()) + " s";
+        return state->failure;
+    }
+    /// Runs `script` and gives the value; nullopt on failure or on timeout, pumping the loop meanwhile.
+    [[nodiscard]] std::optional<std::string> evaluate(const std::string& script, std::chrono::milliseconds within) {
+        const auto limit = std::chrono::steady_clock::now() + within;
+        while (!state->view && !state->closed && std::chrono::steady_clock::now() < limit)
+            window->pumpFor(std::chrono::milliseconds(10));
+        if (!state->view)
+            return std::nullopt;
+        auto       answer = std::make_shared<std::optional<std::optional<std::string>>>();
+        const auto source = wv2::utf16(script);
+        const auto begun  = state->view->ExecuteScript(source.c_str(),
+                                                       Callback<ICoreWebView2ExecuteScriptCompletedHandler>([answer](HRESULT result, LPCWSTR json) -> HRESULT {
+                                                          *answer = SUCCEEDED(result) && json ? std::optional<std::string>{decodeJson(json)}
+                                                                                              : std::optional<std::string>{};
+                                                          return S_OK;
+                                                       }).Get());
+        if (FAILED(begun))
+            return std::nullopt;
+        const auto stop = std::chrono::steady_clock::now() + within;
+        while (!*answer && std::chrono::steady_clock::now() < stop && *alive)
+            window->pumpFor(std::chrono::milliseconds(10));
+        return *answer ? **answer : std::optional<std::string>{};
+    }
+
+private:
+    struct State {
+        webfront::detail::BoundContentPolicy  policy{"http://127.0.0.1:9002/", ContentPolicy{}};
+        std::wstring                          url, script, html;
+        bool                                  ownHtml{false};
+        bool                                  devTools{false}, menus{false};
+        HWND                                  parent{nullptr};
+        ComPtr<ICoreWebView2Environment>      environment;
+        ComPtr<ICoreWebView2Controller>       controller;
+        ComPtr<ICoreWebView2>                 view;
+        RECT                                  bounds{0, 0, 1, 1};
+        bool                                  visible{true};
+        bool                                  closed{false};
+        bool                                  loaded{false};
+        std::size_t                           refused{0};
+        std::string                           failure;
+        std::chrono::steady_clock::time_point started{std::chrono::steady_clock::now()};
+    };
+
+    void start(const std::filesystem::path& folder) {
+        const DpiScope             dpiScope;
+        const std::weak_ptr<State> weak    = state;
+        const auto                 started = CreateCoreWebView2EnvironmentWithOptions(
+            nullptr,
+            folder.c_str(),
+            nullptr,
+            Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([weak](HRESULT result, ICoreWebView2Environment* created) -> HRESULT {
+                if (const auto self = weak.lock(); self && !self->closed)
+                    environmentCreated(self, weak, result, created);
+                return S_OK;
+            }).Get());
+        wv2::check(started, "starting environment creation");
+    }
+
+    static void fail(const std::shared_ptr<State>& self, std::string why) {
+        if (self->failure.empty())
+            self->failure = std::move(why);
+    }
+
+    static void environmentCreated(const std::shared_ptr<State>& self, const std::weak_ptr<State>& weak, HRESULT result, ICoreWebView2Environment* created) {
+        const DpiScope dpiScope;
+        if (FAILED(result) || !created) {
+            fail(self, "the WebView2 environment could not be created (HRESULT " + std::to_string(static_cast<unsigned>(result)) + ")");
+            return;
+        }
+        self->environment = created;
+        const auto done   = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+            [weak](HRESULT outcome, ICoreWebView2Controller* controller) -> HRESULT {
+                if (const auto target = weak.lock(); target && !target->closed)
+                    controllerCreated(target, weak, outcome, controller);
+                else if (controller)
+                    controller->Close();
+                return S_OK;
+            });
+        HRESULT started = E_NOINTERFACE;
+        // A private session where the runtime has it: what a page keeps stays out of the profile folder.
+        ComPtr<ICoreWebView2Environment10> modern;
+        if (SUCCEEDED(created->QueryInterface(IID_PPV_ARGS(&modern)))) {
+            ComPtr<ICoreWebView2ControllerOptions> options;
+            if (SUCCEEDED(modern->CreateCoreWebView2ControllerOptions(&options))) {
+                options->put_IsInPrivateModeEnabled(TRUE);
+                started = modern->CreateCoreWebView2ControllerWithOptions(self->parent, options.Get(), done.Get());
+            }
+        }
+        if (FAILED(started))
+            started = created->CreateCoreWebView2Controller(self->parent, done.Get());
+        if (FAILED(started))
+            fail(self, "the WebView2 controller could not be created (HRESULT " + std::to_string(static_cast<unsigned>(started)) + ")");
+    }
+
+    static void controllerCreated(const std::shared_ptr<State>& self, const std::weak_ptr<State>& weak, HRESULT result, ICoreWebView2Controller* created) {
+        const DpiScope dpiScope;
+        if (FAILED(result) || !created) {
+            fail(self, "the WebView2 controller could not be created (HRESULT " + std::to_string(static_cast<unsigned>(result)) + ")");
+            return;
+        }
+        self->controller = created;
+        created->put_Bounds(self->bounds);
+        created->put_IsVisible(self->visible ? TRUE : FALSE);
+        if (FAILED(created->get_CoreWebView2(&self->view)) || !self->view) {
+            fail(self, "the controller has no browser");
+            return;
+        }
+        ComPtr<ICoreWebView2Settings> settings;
+        if (SUCCEEDED(self->view->get_Settings(&settings))) {
+            settings->put_AreDevToolsEnabled(self->devTools ? TRUE : FALSE);
+            settings->put_AreDefaultContextMenusEnabled(self->menus ? TRUE : FALSE);
+        }
+        EventRegistrationToken token{};
+        // Every navigation obeys the application's policy, as in the embedded frontends; a page cannot open another window.
+        self->view->add_NavigationStarting(
+            Callback<ICoreWebView2NavigationStartingEventHandler>([weak](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+                const auto target = weak.lock();
+                if (!target)
+                    return S_OK;
+                LPWSTR raw = nullptr;
+                if (FAILED(args->get_Uri(&raw)) || !raw) {
+                    args->put_Cancel(TRUE);
+                    return S_OK;
+                }
+                const auto text = wv2::utf8(raw);
+                CoTaskMemFree(raw);
+                if (!((target->ownHtml && (text == "about:blank" || text.rfind("data:", 0) == 0)) || target->policy.allowsNavigation(text))) {
+                    args->put_Cancel(TRUE);
+                    ++target->refused;
+                }
+                return S_OK;
+            }).Get(),
+            &token);
+        self->view->add_NewWindowRequested(
+            Callback<ICoreWebView2NewWindowRequestedEventHandler>([weak](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+                args->put_Handled(TRUE);
+                if (const auto target = weak.lock())
+                    ++target->refused;
+                return S_OK;
+            }).Get(),
+            &token);
+        self->view->add_NavigationCompleted(
+            Callback<ICoreWebView2NavigationCompletedEventHandler>([weak](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+                if (const auto target = weak.lock())
+                    target->loaded = true;
+                return S_OK;
+            }).Get(),
+            &token);
+        // The proof of the view runs at the start of each of its documents, then the page loads.
+        const auto source = self->script.empty() ? std::wstring{L"void 0;"} : self->script;
+        self->view->AddScriptToExecuteOnDocumentCreated(
+            source.c_str(),
+            Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>([weak](HRESULT outcome, LPCWSTR) -> HRESULT {
+                const auto target = weak.lock();
+                if (!target || target->closed || !target->view)
+                    return S_OK;
+                if (FAILED(outcome)) {
+                    fail(target, "the proof of the view could not be installed");
+                    return S_OK;
+                }
+                if (target->ownHtml)
+                    target->view->NavigateToString(target->html.c_str());
+                else
+                    target->view->Navigate(target->url.c_str());
+                return S_OK;
+            }).Get());
+    }
+
+    Window*                   window;
+    std::shared_ptr<bool>     alive;
+    std::shared_ptr<State>    state;
+    std::shared_ptr<Counters> counters;
+};
+
+}  // namespace detail
+
+inline std::unique_ptr<graphics::MountedView> Window::mountView(const graphics::ViewRequest& request) {
+    webfront::detail::BoundContentPolicy rules{request.url, settings.contentPolicy};
+    auto                                 plan = graphics::planViewLoad(request, rules);
+    if (!plan)
+        throw std::runtime_error(plan.error());
+    if (!backendWhy.empty())
+        throw std::runtime_error(backendWhy);
+    return std::make_unique<detail::View>(*this, std::move(*plan), std::move(rules));
+}
+
+inline std::unique_ptr<graphics::MountedView> Window::mountHtml(std::string html) {
+    if (!backendWhy.empty())
+        throw std::runtime_error(backendWhy);
+    webfront::detail::BoundContentPolicy rules{"http://127.0.0.1:9002/", settings.contentPolicy};
+    return std::make_unique<detail::View>(*this, graphics::ViewLoad{.url = "about:blank", .startScript = {}}, std::move(rules), std::move(html));
+}
+
+inline std::optional<std::string> Window::evaluate(const std::string& script, std::chrono::milliseconds within) {
+    return views.empty() ? std::nullopt : views.back()->evaluate(script, within);
+}
+
+inline void Window::layoutPanes() {
+    const detail::DpiScope dpiScope;
+    if (closedFlag || !top || layingOut)
+        return;
+    layingOut = true;
+    RECT area{};
+    GetClientRect(top, &area);
+    const auto column = std::clamp<int>(panelPixels(), 0, static_cast<int>(area.right));
+    const auto sceneW = static_cast<int>(area.right) - column;
+    panel             = {sceneW, 0, area.right, area.bottom};
+    if (scene)
+        SetWindowPos(scene, nullptr, 0, 0, std::max(sceneW, 0), static_cast<int>(area.bottom), SWP_NOZORDER | SWP_NOACTIVATE);
+    for (auto* view : views)
+        view->setBounds(panel);
+    layingOut = false;
+}
+
+}  // namespace webfront::frontend::win32surface
+
+#endif

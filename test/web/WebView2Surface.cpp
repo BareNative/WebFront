@@ -1,0 +1,805 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-15
+//
+// WebFront — tests/web
+// Role: A real Win32 window with a scene HWND and a WebView2 controller lends a window surface to the graphics contract (ADR-031, #926).
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: modes conformance, scene, resize, zero-size, hide, scale, page, controller-failure, replaced-session, absent (no GPU), present, swapchain,
+// close-in-flight, target-lost, command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan device
+
+#include "../../examples/native-rendering/WinWindow.hpp"
+#include <webfront/components/graphics/AdapterConformance.hpp>
+#include <webfront/frontend/WebView2Surface.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <thread>
+
+namespace {
+
+namespace gfx   = webfront::graphics;
+namespace win32 = webfront::frontend::win32surface;
+using namespace std::chrono_literals;
+
+struct Skip {
+    std::string why;
+};
+struct Failure {
+    std::string why;
+};
+
+void require(bool condition, const std::string& what) {
+    if (!condition)
+        throw Failure{what};
+}
+
+/// Turns the loop until `done` holds or `within` has passed.
+template <typename Done>
+bool pumpUntil(win32::Window& window, Done&& done, std::chrono::milliseconds within = 10s) {
+    const auto limit = std::chrono::steady_clock::now() + within;
+    while (!done()) {
+        if (std::chrono::steady_clock::now() >= limit)
+            return false;
+        window.pumpFor(10ms);
+    }
+    return true;
+}
+
+/// Shows `window` and gives Windows a moment to call it visible.
+void settle(win32::Window& window) {
+    window.show();
+    const auto limit = std::chrono::steady_clock::now() + 2s;
+    while (!window.environment().visible && std::chrono::steady_clock::now() < limit)
+        window.pumpFor(20ms);
+    require(window.environment().visible, "the window never became visible (a session with no desktop?)");
+}
+
+/// The runtime a view needs; the tests that mount one skip on a machine without it.
+void needBackend() {
+    std::string why;
+    if (webfront::frontend::win32surface::detail::runtimeVersion(why).empty())
+        throw Skip{why};
+}
+
+#if defined(WEBFRONT_VULKAN_ENGINE)
+/// A Vulkan engine that can present on this machine, or a skip.
+std::unique_ptr<nativerender::VulkanEngine> makeEngine() {
+    auto engine = std::make_unique<nativerender::VulkanEngine>();
+    if (const auto why = engine->probe(); !why.empty())
+        throw Skip{why};
+    return engine;
+}
+#endif
+
+/// The window of the contract, as the conformance fixture turns it.
+class Win32Driver final : public gfx::AdapterDriver {
+public:
+    explicit Win32Driver(gfx::AdapterKind wanted) : kind(wanted) {
+        win32::Options options;
+        if (kind == gfx::AdapterKind::noGraphics)
+            options.refuseSurface = "the test asks for a window that cannot present";
+        window = win32::Window::create(std::move(options));
+        window->holdSurface(true);  // the fixture decides when the surface is made
+        settle(*window);
+    }
+    [[nodiscard]] std::shared_ptr<gfx::SurfaceContainer> container() override {
+        return window;
+    }
+    [[nodiscard]] webfront::frontend::UIExecutor loop() override {
+        return window->interfaceLoop().executor();
+    }
+    void pump() override {
+        window->pump();
+    }
+    void deferSurface() override {
+        window->deferSurface();
+    }
+    void completeSurface() override {
+        window->completeSurface();
+    }
+    void refuseSurface(std::string why) override {
+        window->failPendingSurface(std::move(why));
+    }
+    void loseTarget() override {
+        window->dropTarget("the target was destroyed");
+        window->holdSurface(true);
+    }
+    void resize(int width, int height) override {
+        window->resize(width, height);
+        pumpUntil(
+            *window,
+            [&] {
+                const auto& now = window->publishedGeometry();
+                return now && static_cast<int>(now->bounds.width) == width && static_cast<int>(now->bounds.height) == height;
+            },
+            5s);
+    }
+    void closeWindow() override {
+        window->close();
+    }
+    void endLoop() override {
+        window->interfaceLoop().close();
+    }
+    gfx::AdapterResources resources() override {
+        gfx::AdapterResources result;
+        const auto&           counts = *window->counters();
+        result.views                 = counts.views.load();
+        result.surfaces              = counts.surfaces.load();
+        result.released              = counts.released.load();
+        result.releasedTwice         = counts.releasedTwice.load();
+        result.releasedAbroad        = counts.releasedAbroad.load();
+        return result;
+    }
+
+private:
+    gfx::AdapterKind               kind;
+    std::shared_ptr<win32::Window> window;
+};
+
+gfx::AttachOptions attachOptions() {
+    return {
+        .capabilities = {.preferred = {gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit}, .fallbacks = {}},
+        .url          = "http://127.0.0.1:9002/",
+        .proofs       = {},
+        .listener     = {}
+    };
+}
+
+/// A window shown, a session attached and a surface announced and presentable: what an engine starts from.
+struct Running {
+    std::shared_ptr<win32::Window> window;
+    gfx::Session                   session;
+};
+
+Running start(win32::Options options = {}) {
+    auto window = win32::Window::create(std::move(options));
+    settle(*window);
+    auto attached = gfx::attachDesktop(window->interfaceLoop().executor(), window, attachOptions());
+    require(pumpUntil(*window,
+                      [&] {
+                          return attached.wait_for(0s) == std::future_status::ready;
+                      }),
+            "the attachment never completed");
+    auto outcome = attached.get();
+    require(outcome.has_value(), "the attachment failed: " + (outcome ? std::string{} : outcome.error().message));
+    auto session = std::move(*outcome);
+    require(pumpUntil(*window,
+                      [&] {
+                          return session.surface().snapshot().presentable();
+                      }),
+            "the surface never became presentable");
+    return {std::move(window), std::move(session)};
+}
+
+int conformance() {
+    needBackend();
+    const auto failures = gfx::adapterConformance([](gfx::AdapterKind kind) {
+        return std::make_unique<Win32Driver>(kind);
+    });
+    for (const auto& failure : failures)
+        std::cerr << failure << '\n';
+    return failures.empty() ? 0 : 1;
+}
+
+/// The surface is a child window of its own, distinct from the web view's window, and the two do not overlap.
+int scene() {
+    needBackend();
+    auto  run  = start();
+    auto  html = run.window->mountHtml("<!doctype html><body style='margin:0'>page</body>");
+    auto& view = static_cast<win32::detail::View&>(*html);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return view.created() && !view.loading();
+                      }),
+            "the page never loaded: " + view.failure());
+    const auto snapshot = run.session.surface().snapshot();
+    require(snapshot.generation != 0, "no surface");
+    const auto top   = run.window->nativeWindow();
+    const auto scene = run.window->sceneWindow();
+    // An explicit throw rather than `require()`: the analyzer of the CI does not know that `require` does not return.
+    if (scene == nullptr || scene == top || GetParent(scene) != top)
+        throw Failure{"the scene is not a child window of its own"};
+    wchar_t name[64]{};
+    GetClassNameW(scene, name, 64);
+    require(std::wstring_view{name} == win32::detail::sceneClass, "the scene window is not of the class of the adapter");
+    // The web view's host window is another child of the top window, beside the scene: they never overlap.
+    struct Found {
+        HWND scene;
+        HWND other{nullptr};
+        RECT otherRect{};
+    } found{scene};
+    EnumChildWindows(
+        top,
+        [](HWND child, LPARAM data) -> BOOL {
+            auto& state = *reinterpret_cast<Found*>(data);
+            if (child != state.scene && GetParent(child) == GetAncestor(state.scene, GA_PARENT) && IsWindowVisible(child)) {
+                state.other = child;
+                GetWindowRect(child, &state.otherRect);
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&found));
+    require(found.other != nullptr, "the web view has no window of its own beside the scene");
+    RECT sceneRect{};
+    GetWindowRect(scene, &sceneRect);
+    RECT overlap{};
+    require(!IntersectRect(&overlap, &sceneRect, &found.otherRect), "the scene and the web view overlap");
+    const auto [pixelsW, pixelsH] = run.window->scenePixels();
+    const auto geometry           = *snapshot.geometry;
+    require(geometry.pixels().width == pixelsW && geometry.pixels().height == pixelsH, "the geometry is not the scene in pixels");
+    std::cout << "scene " << pixelsW << "x" << pixelsH << " px at scale " << geometry.scale << ", " << (geometry.refreshHz ? *geometry.refreshHz : 0)
+              << " Hz\n";
+    return 0;
+}
+
+/// The scene and the panel stay usable when the window is resized: the panel keeps its width, the scene takes the rest, the geometry is
+/// republished at each size, and the page is laid out in the panel.
+int resize() {
+    needBackend();
+    auto  run  = start();
+    auto  page = run.window->mountHtml("<!doctype html><body style='margin:0'><input id='box'><button id='go'>go</button></body>");
+    auto& view = static_cast<win32::detail::View&>(*page);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return view.created() && !view.loading();
+                      }),
+            "the page never loaded: " + view.failure());
+    for (const auto [width, height] : {
+             std::pair{600, 420}, // each fits a 1024-pixel desktop with the panel beside it: a window is never larger than the screen
+             std::pair{540, 380},
+             std::pair{480, 340}
+    }) {
+        run.window->resize(width, height);
+        require(pumpUntil(*run.window,
+                          [&] {
+                              const auto g = run.session.surface().snapshot().geometry;
+                              return g && static_cast<int>(g->bounds.width) == width && static_cast<int>(g->bounds.height) == height;
+                          }),
+                "the geometry of " + std::to_string(width) + "x" + std::to_string(height) + " was never published (the scene is "
+                    + std::to_string(run.window->scenePixels().first) + "x" + std::to_string(run.window->scenePixels().second) + " pixels at scale "
+                    + std::to_string(run.window->environment().scale) + ")");
+        const auto panel = run.window->panelRect();
+        const auto scale = run.session.surface().snapshot().geometry->scale;
+        require(panel.right - panel.left == static_cast<int>(360 * scale + 0.5), "the panel does not keep its width");
+        require(run.window->scenePixels().first == panel.left, "the panel is not beside the scene");
+        const auto inner = pumpUntil(
+            *run.window,
+            [&] {
+                const auto value = view.evaluate("String(window.innerWidth)", 2s);
+                return value && *value == "360";
+            },
+            5s);
+        require(inner, "the page is not laid out in the panel");
+    }
+    return 0;
+}
+
+/// A scene of no width: not presentable, borrows refused for that reason, and the same generation presents again once it has a size.
+int zeroSize() {
+    needBackend();
+    auto       run        = start();
+    const auto generation = run.session.surface().snapshot().generation;
+    run.window->resize(0, 300);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          const auto snapshot = run.session.surface().snapshot();
+                          return snapshot.geometry && !snapshot.presentable();
+                      }),
+            "a scene of no width stayed presentable");
+    const auto refused = run.session.surface().borrow();
+    require(!refused.has_value() && refused.error() == gfx::BorrowError::notPresentable, "a borrow was lent for a scene of no width");
+    require(run.session.surface().snapshot().generation == generation, "a resize replaced the surface");
+    run.window->resize(640, 400);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return run.session.surface().snapshot().presentable();
+                      }),
+            "the surface did not present again");
+    require(run.session.surface().snapshot().generation == generation, "the generation changed with the size");
+    require(run.session.surface().borrow().has_value(), "no borrow after the scene came back");
+    return 0;
+}
+
+/// Hiding or minimizing the window publishes that the surface is not visible, without replacing it; showing it again restores it.
+int hide() {
+    needBackend();
+    auto       run        = start();
+    const auto generation = run.session.surface().snapshot().generation;
+    const auto top        = run.window->nativeWindow();
+    for (const int how : {SW_HIDE, SW_MINIMIZE}) {
+        ShowWindow(top, how);
+        require(pumpUntil(*run.window,
+                          [&] {
+                              const auto snapshot = run.session.surface().snapshot();
+                              return snapshot.geometry && !snapshot.geometry->visible;
+                          }),
+                how == SW_HIDE ? "a hidden window stayed visible" : "a minimized window stayed visible");
+        const auto refused = run.session.surface().borrow();
+        require(!refused.has_value(), "a borrow was lent while the window was not visible");
+        ShowWindow(top, SW_SHOWNORMAL);
+        require(pumpUntil(*run.window,
+                          [&] {
+                              return run.session.surface().snapshot().presentable();
+                          }),
+                "the surface did not present again when the window came back");
+        require(run.session.surface().snapshot().generation == generation, "hiding the window replaced the surface");
+    }
+    return 0;
+}
+
+/// The geometry is what Windows reports, republished only when it changed.
+int scale() {
+    needBackend();
+    auto       run   = start();
+    const auto first = run.session.surface().snapshot();
+    require(first.geometry.has_value(), "no geometry");
+    const auto revision = first.revision;
+    for (int turn = 0; turn < 5; ++turn) {
+        run.window->refresh();  // what the notifications of a new monitor or scale run; nothing changed
+        run.window->pump();
+    }
+    require(run.session.surface().snapshot().revision == revision, "an unchanged geometry was republished");
+    const auto env = run.window->environment();
+    require(first.geometry->scale == env.scale && env.scale >= 1.0 / 1.0 - 1e-9, "the scale of the geometry is not the DPI of the window over 96");
+    require(static_cast<unsigned>(env.scale * 96.0 + 0.5) == GetDpiForWindow(run.window->nativeWindow()), "the scale is not the DPI of the window");
+    int monitors = 0;
+    EnumDisplayMonitors(
+        nullptr,
+        nullptr,
+        [](HMONITOR, HDC, LPRECT, LPARAM count) -> BOOL {
+            ++*reinterpret_cast<int*>(count);
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&monitors));
+    std::cout << monitors << " monitor(s), scale " << env.scale << " (" << env.dpi << " dpi)"
+              << (monitors > 1 ? "" : "; a move between monitors of different DPI is not exercised on one monitor") << '\n';
+    return 0;
+}
+
+/// A click delivered to the render window of the web view reaches the page.
+void click(win32::Window& window, int x, int y) {
+    HWND target = nullptr;
+    EnumChildWindows(
+        window.nativeWindow(),
+        [](HWND child, LPARAM data) -> BOOL {
+            wchar_t name[128]{};
+            GetClassNameW(child, name, 128);
+            if (std::wstring_view{name} == L"Chrome_RenderWidgetHostHWND" && IsWindowVisible(child)) {
+                *reinterpret_cast<HWND*>(data) = child;
+                return FALSE;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&target));
+    require(target != nullptr, "the web view has no render window to receive a click");
+
+    const LPARAM at = MAKELPARAM(x, y);
+    PostMessageW(target, WM_MOUSEMOVE, 0, at);
+    PostMessageW(target, WM_LBUTTONDOWN, MK_LBUTTON, at);
+    PostMessageW(target, WM_LBUTTONUP, 0, at);
+    window.pumpFor(300ms);
+}
+
+/// The page of the panel is usable beside the scene: the content policy applies, the page takes the pointer, a view that cannot be made
+/// leaves nothing behind, and the view restored below a page is laid out again.
+int page() {
+    needBackend();
+    auto run  = start();
+    auto html = run.window->mountHtml(
+        "<!doctype html><body style='margin:0'><button id='go' style='position:absolute;left:10px;top:10px;width:80px;height:40px'>go</button>"
+        "<script>window.clicks=0;document.getElementById('go').onclick=()=>{window.clicks++};</script></body>");
+    auto& view = static_cast<win32::detail::View&>(*html);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return view.created() && !view.loading();
+                      }),
+            "the page never loaded: " + view.failure());
+    const auto scale = run.session.surface().snapshot().geometry->scale;
+    // A click on the button, as the window of the web view receives it: the page counts it.
+    click(*run.window, static_cast<int>(50 * scale), static_cast<int>(30 * scale));
+    const auto clicks = view.evaluate("String(window.clicks)", 5s);
+    require(clicks && *clicks == "1", "the click did not reach the page: " + clicks.value_or("no answer"));
+    // A view whose URL the policy refuses is not mounted and leaves nothing behind.
+    {
+        const auto       viewsBefore = run.window->counters()->views.load();
+        gfx::ViewRequest request;
+        request.url = "";
+        bool thrown = false;
+        try {
+            static_cast<void>(run.window->mountView(request));
+        } catch (const std::exception&) {
+            thrown = true;
+        }
+        require(thrown, "a view with no URL was mounted");
+        require(run.window->counters()->views == viewsBefore, "a failed mount left a view counted");
+    }
+    // The page cannot leave its origin.
+    const auto before = view.refused();
+    static_cast<void>(view.evaluate("location.href = 'https://example.invalid/'", 2s));
+    pumpUntil(
+        *run.window,
+        [&] {
+            return view.refused() > before;
+        },
+        5s);
+    require(view.refused() > before, "a navigation outside the application's origin was not refused");
+    // A page mounted over the session's view hides it, and the window is resized meanwhile: when the page goes, the view below is laid
+    // out again for the new size.
+    {
+        run.window->resize(900, 560);
+        run.window->pumpFor(300ms);
+        const auto sizedOver = run.window->panelRect();
+        html.reset();
+        run.window->pumpFor(100ms);
+        require(sizedOver.right > sizedOver.left && run.window->panelRect().left == sizedOver.left, "the panel moved when the page went");
+        run.window->resize(1100, 640);
+    }
+    return 0;
+}
+
+/// A view whose controller cannot be made reports why, and the scene goes on: the window is not taken down with its panel.
+int controllerFailure() {
+    needBackend();
+    // A profile folder that is a file: the runtime cannot make its environment there.
+    const auto file = std::filesystem::temp_directory_path() / ("webfront-surface-file-" + std::to_string(GetCurrentProcessId()));
+    { std::ofstream{file} << "not a folder"; }
+    win32::Options options;
+    options.profileFolder = file;
+    auto       run        = start(options);
+    auto       html       = run.window->mountHtml("<!doctype html><body>page</body>");
+    auto&      view       = static_cast<win32::detail::View&>(*html);
+    const auto reported   = pumpUntil(
+        *run.window,
+        [&] {
+            return !view.failure().empty();
+        },
+        20s);
+    std::error_code ignored;
+    std::filesystem::remove(file, ignored);
+    require(reported,
+            std::string{"a view that cannot be made did not say so (controller made: "} + (view.created() ? "yes" : "no")
+                + ", loaded: " + (view.loading() ? "no" : "yes") + ")");
+    std::cout << "controller failure: " << view.failure() << '\n';
+    require(!view.created(), "a controller was made in a folder that is a file");
+    require(run.session.surface().snapshot().presentable(), "the scene stopped being presentable when the panel failed");
+    return 0;
+}
+
+/// A second session on the window of a first one: the first loses its surface at once, and only the second serves the window.
+int replacedSession() {
+    needBackend();
+    auto run   = start();
+    auto lease = run.session.surface().borrow();
+    require(lease.has_value(), "no borrow");
+    auto attached = gfx::attachDesktop(run.window->interfaceLoop().executor(), run.window, attachOptions());
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return attached.wait_for(0s) == std::future_status::ready;
+                      }),
+            "the second attachment never completed");
+    auto second = attached.get();
+    require(second.has_value(), "the second attachment failed");
+    require(!lease->current(), "the lease of the replaced session is still current");
+    require(!run.session.surface().snapshot().presentable(), "the replaced session still has a presentable surface");
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return second->surface().snapshot().presentable();
+                      }),
+            "the second session never got a surface");
+    run.window->close();
+    run.window->pump();
+    require(!second->surface().snapshot().presentable(), "the surface outlived the close of the window");
+    return 0;
+}
+
+int absent() {
+    win32::Options options;
+    options.withoutBackend = true;
+    auto       window      = win32::Window::create(options);
+    const auto offer       = window->offer();
+    require(!offer.supportsGraphics() && offer.unavailable.find("WebView2") != std::string::npos,
+            "a machine with no WebView2 offered a surface or did not say why: " + offer.unavailable);
+    const auto refusal = gfx::negotiate(offer,
+                                        {
+                                            .preferred = {gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit},
+                                            .fallbacks = {}
+    });
+    require(!refusal.has_value() && refusal.error().message().find("WebView2") != std::string::npos, "the refusal does not carry the diagnostic");
+    window->show();
+    auto attached = gfx::attachDesktop(window->interfaceLoop().executor(), window, attachOptions());
+    require(pumpUntil(*window,
+                      [&] {
+                          return attached.wait_for(0s) == std::future_status::ready;
+                      }),
+            "the attachment never answered");
+    const auto outcome = attached.get();
+    require(!outcome.has_value() && outcome.error().error == gfx::AttachError::capabilities, "a session attached to a window with no WebView2 runtime");
+    std::cout << "unavailable: " << offer.unavailable << '\n';
+    return 0;
+}
+
+#if defined(WEBFRONT_VULKAN_ENGINE)
+
+nativerender::Frame frameOf(std::uint64_t sequence, int width, int height) {
+    return nativerender::frameAt(sequence, sequence, nativerender::Settings{}, width, height);
+}
+
+/// Submits a frame into the lease's window and hands the lease back when the fence of its command signaled.
+void submitLeased(nativerender::VulkanEngine& engine, win32::Window& window, std::shared_ptr<gfx::Lease> lease, std::uint64_t sequence) {
+    const auto [width, height] = window.scenePixels();
+    engine.submit(frameOf(sequence, width, height), lease->native(), [lease] {
+        lease->release();
+    });
+}
+
+/// A real Vulkan engine presents the scene into the window the adapter lent: frames complete on the GPU, the swapchain takes them, and
+/// the lease goes back only after the fence.
+int present() {
+    needBackend();
+    auto engine = makeEngine();
+    auto run    = start();
+    for (std::uint64_t sequence = 1; sequence <= 12; ++sequence) {
+        auto lease = run.session.surface().borrow();
+        require(lease.has_value(), "no borrow of a presentable surface");
+        require(lease->current() && lease->native() == run.window->sceneWindow(), "the borrow is not the scene window of the current generation");
+        submitLeased(*engine, *run.window, std::make_shared<gfx::Lease>(std::move(*lease)), sequence);
+        run.window->pump();
+    }
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine->completedFrames() == 12;
+                      }),
+            "the frames did not all complete: " + engine->lastFailure());
+    require(engine->failedFrames() == 0, "a frame failed: " + engine->lastFailure());
+    require(engine->presentedFrames() == 12, "the swapchain did not accept every frame: " + engine->lastFailure());
+    std::cout << engine->completedFrames() << " frames completed on " << engine->deviceName() << ", " << engine->presentedFrames()
+              << " accepted by the swapchain (not a count of frames seen on a screen)\n";
+    // Everything given back before the window goes, and the swapchain before the window.
+    engine->retire();
+    run.window->close();
+    run.window->pump();
+    const auto idle = run.session.awaitIdle(2s);
+    require(idle.has_value() && *idle == gfx::IdleStatus::idle, "the session never became idle");
+    require(run.window->counters()->surfaces == 0, "a surface was left behind");
+    return 0;
+}
+
+/// The window is resized while frames are presented: the swapchain is made again at the new size, frames keep completing, and no frame is
+/// shown at a stale size.
+int swapchain() {
+    needBackend();
+    auto          engine   = makeEngine();
+    auto          run      = start();
+    std::uint64_t sequence = 0;
+    const auto    frame    = [&] {
+        auto lease = run.session.surface().borrow();
+        require(lease.has_value(), "no borrow after the resize");
+        submitLeased(*engine, *run.window, std::make_shared<gfx::Lease>(std::move(*lease)), ++sequence);
+    };
+    frame();
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine->completedFrames() == 1;
+                      }),
+            "the first frame did not complete: " + engine->lastFailure());
+    const auto first = engine->swapchainsMade();
+    for (const auto [width, height] : {
+             std::pair{600, 420}, // each fits a 1024-pixel desktop with the panel beside it: a window is never larger than the screen
+             std::pair{540, 380},
+             std::pair{480, 340}
+    }) {
+        run.window->resize(width, height);
+        require(pumpUntil(*run.window,
+                          [&] {
+                              const auto g = run.session.surface().snapshot().geometry;
+                              return g && static_cast<int>(g->bounds.width) == width && static_cast<int>(g->bounds.height) == height;
+                          }),
+                "the geometry of the resize was never published");
+        frame();
+        run.window->pumpFor(100ms);
+    }
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine->completedFrames() == sequence;
+                      }),
+            "a frame after a resize did not complete: " + engine->lastFailure());
+    require(engine->failedFrames() == 0, "a frame failed during the resizes: " + engine->lastFailure());
+    require(engine->swapchainsMade() >= first + 3, "the swapchain was not made again at each size");
+    engine->retire();
+    return 0;
+}
+
+/// The window is closed while a command still waits on the GPU: the window is revoked at once, and released only after the command
+/// completed and the lease went back, with nothing left behind.
+int closeInFlight() {
+    needBackend();
+    auto engine = makeEngine();
+    auto run    = start();
+    engine->holdFrames();
+    auto lease = run.session.surface().borrow();
+    require(lease.has_value(), "no borrow");
+    auto held = std::make_shared<gfx::Lease>(std::move(*lease));
+    submitLeased(*engine, *run.window, held, 1);
+    const auto& counts = *run.window->counters();
+    const auto  scene  = run.window->sceneWindow();
+    run.window->close();
+    run.window->pump();
+    require(run.window->closed(), "the window did not close");
+    require(!held->current(), "the lease is still current after the window closed");
+    require(run.session.surface().snapshot().state == gfx::SurfaceState::detached, "the session did not detach with the window");
+    require(counts.released == 0 && counts.surfaces == 1, "the window was released while a command still used it");
+    require(IsWindow(scene), "the scene window was destroyed while a command still used it");
+    require(engine->completedFrames() == 0, "the command did not wait for the GPU event");
+    const auto idle = run.session.awaitIdle(300ms);
+    require(idle.has_value() && *idle == gfx::IdleStatus::timedOut, "the session reported idle with a command in flight");
+    engine->releaseFrames();
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine->completedFrames() == 1;
+                      }),
+            "the held command never completed: " + engine->lastFailure());
+    require(pumpUntil(
+                *run.window,
+                [&] {
+                    return counts.released == 1;
+                },
+                5s),
+            "the window was not released after the last command");
+    require(!IsWindow(scene), "the scene window outlived its release");
+    const auto done = run.session.awaitIdle(2s);
+    require(done.has_value() && *done == gfx::IdleStatus::idle, "the session never became idle");
+    require(counts.surfaces == 0 && counts.releasedTwice == 0 && counts.releasedAbroad == 0 && counts.views == 0, "something was left behind");
+    return 0;
+}
+
+/// The window is lost: engines stop, a command in flight finishes on the old window, a new window of a new generation is made, and the
+/// engine makes its swapchain on it.
+int targetLost() {
+    needBackend();
+    auto       engine = makeEngine();
+    auto       run    = start();
+    const auto first  = run.session.surface().snapshot().generation;
+    engine->holdFrames();
+    auto lease = run.session.surface().borrow();
+    require(lease.has_value(), "no borrow");
+    auto held = std::make_shared<gfx::Lease>(std::move(*lease));
+    submitLeased(*engine, *run.window, held, 1);
+    const auto lost = run.window->sceneWindow();
+    run.window->dropTarget("the scene window was destroyed");
+    run.window->pump();
+    require(!held->current(), "the lease of a lost window is still current");
+    require(run.window->counters()->released == 0 && IsWindow(lost), "the lost window was released under a command");
+    engine->releaseFrames();
+    require(pumpUntil(
+                *run.window,
+                [&] {
+                    return run.window->counters()->released == 1;
+                },
+                5s),
+            "the lost window was never released");
+    require(!IsWindow(lost), "the lost window was not destroyed at its release");
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return run.session.surface().snapshot().presentable();
+                      }),
+            "no new surface after the loss");
+    require(run.session.surface().snapshot().generation > first, "the new surface has the generation of the lost one");
+    auto again = run.session.surface().borrow();
+    require(again.has_value(), "no borrow of the new surface");
+    require(again->native() != lost, "the new surface is the window that was lost");
+    submitLeased(*engine, *run.window, std::make_shared<gfx::Lease>(std::move(*again)), 2);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine->completedFrames() == 2;
+                      }),
+            "the new window did not present: " + engine->lastFailure());
+    engine->retire();
+    return 0;
+}
+
+/// The page of the example, served by a real WebFront application to the web view that the window mounted, proves it is that view and
+/// gives a command to the scene that a real Vulkan engine presents; a refused value rejects the page's Promise.
+int command() {
+    needBackend();
+    const auto outcome = nativerender::runWinWindow(0, 1, 60, [](win32::Window& window, nativerender::Controls& controls) -> std::string {
+        const auto waitFor = [&](const std::string& expression, const std::string& expected) {
+            return pumpUntil(
+                window,
+                [&] {
+                    const auto value = window.evaluate(expression, 2s);
+                    return value && *value == expected;
+                },
+                20s);
+        };
+        // The page loads from the server of the application, connects, and attaches to the telemetry of the engine.
+        if (!waitFor("String(document.querySelector('#native-scene [name=telemetry]') !== null && !document.querySelector('#native-scene "
+                     "[name=telemetry]').textContent.startsWith('waiting'))",
+                     "true"))
+            return "the page of the example never received the telemetry of the engine";
+        static_cast<void>(window.evaluate("window.cameraDone = 'pending'; webFront.cppFunction('scene.camera')(0.9, 0.5, 7).then(() => { window.cameraDone = "
+                                          "'ok'; }, (e) => { window.cameraDone = String(e); })",
+                                          2s));
+        const auto changed = pumpUntil(window, [&] {
+            const auto camera = controls.snapshot().first.camera;
+            return camera.azimuth == 0.9 && camera.elevation == 0.5 && camera.distance == 7;
+        });
+        if (!changed)
+            return "the command of the page did not reach the controls of the engine";
+        if (!waitFor("window.cameraDone", "ok"))
+            return "the Promise of the camera command did not settle as fulfilled";
+        // A value out of range is refused at once, in the page: its Promise rejects and the scene is left as it was.
+        static_cast<void>(window.evaluate("globalThis.refusal = 'pending'; webFront.cppFunction('scene.camera')(0.9, 0.5, 1e9).then(() => { globalThis.refusal "
+                                          "= 'accepted'; }, () => { globalThis.refusal = 'rejected'; })",
+                                          2s));
+        if (!waitFor("globalThis.refusal", "rejected"))
+            return "a command with a value out of range was not rejected";
+        if (controls.snapshot().first.camera.distance != 7)
+            return "a refused command changed the scene";
+        return {};
+    });
+    return outcome;
+}
+
+#endif
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    try {
+        if (mode == "conformance")
+            return conformance();
+        if (mode == "scene")
+            return scene();
+        if (mode == "resize")
+            return resize();
+        if (mode == "zero-size")
+            return zeroSize();
+        if (mode == "hide")
+            return hide();
+        if (mode == "scale")
+            return scale();
+        if (mode == "page")
+            return page();
+        if (mode == "controller-failure")
+            return controllerFailure();
+        if (mode == "replaced-session")
+            return replacedSession();
+        if (mode == "absent")
+            return absent();
+#if defined(WEBFRONT_VULKAN_ENGINE)
+        if (mode == "present")
+            return present();
+        if (mode == "swapchain")
+            return swapchain();
+        if (mode == "close-in-flight")
+            return closeInFlight();
+        if (mode == "target-lost")
+            return targetLost();
+        if (mode == "command")
+            return command();
+#else
+        if (mode == "present" || mode == "swapchain" || mode == "close-in-flight" || mode == "target-lost" || mode == "command")
+            throw Skip{"built without the Vulkan headers"};
+#endif
+        std::cerr << "usage: webview2_surface conformance|scene|resize|zero-size|hide|scale|page|controller-failure|replaced-session|absent|present|swapchain|"
+                     "close-in-flight|target-lost|command\n";
+        return 2;
+    } catch (const Skip& skip) {
+        std::cout << "Skipped: " << skip.why << '\n';
+        return 77;
+    } catch (const Failure& failure) {
+        std::cerr << failure.why << '\n';
+        return 1;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

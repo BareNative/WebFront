@@ -12,6 +12,7 @@
 #include "Presenter.hpp"
 #include "SceneControls.hpp"
 #include "SceneUI.hpp"
+#include "WinWindow.hpp"
 #include <webfront/components/graphics/Session.hpp>
 #include <webfront/components/graphics/TestHost.hpp>
 
@@ -32,8 +33,8 @@
 //
 //   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz] [--window]
 //
-// `--window` (macOS, built with WEBFRONT_EMBED_WKWEBVIEW): the real stage, an AppKit window with the scene drawn by Metal into
-// the CAMetalLayer it lends and the page of the commands beside it (docs/NATIVE_RENDERING_MACOS.md); it runs for --seconds, or
+// `--window` (macOS built with WEBFRONT_EMBED_WKWEBVIEW, or Windows with WEBFRONT_EMBED_WEBVIEW2 and the Vulkan headers): the real stage, an AppKit window with
+// the scene drawn by Metal into the CAMetalLayer it lends and the page of the commands beside it (docs/NATIVE_RENDERING_MACOS.md); it runs for --seconds, or
 // until closed when --seconds is 0.
 //
 // This executable runs without any graphics SDK on the host of the test component and the engine of `SimulatedEngine`: it
@@ -138,8 +139,15 @@ int main(int argc, char** argv) {
             return 2;
         }
         return runMacWindow(options->seconds, options->load, options->rate);
+#elif defined(_WIN32) && defined(WEBFRONT_EMBED_WEBVIEW2) && defined(WEBFRONT_VULKAN_ENGINE)
+        if (options->modes != std::vector<nativerender::Mode>{nativerender::Mode::panel}) {
+            std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
+            return 2;
+        }
+        return runWinWindow(options->seconds, options->load, options->rate);
 #else
-        std::cerr << "--window needs macOS and a build with -DWEBFRONT_EMBED_WKWEBVIEW=ON (docs/NATIVE_RENDERING_MACOS.md)\n";
+        std::cerr << "--window needs macOS and -DWEBFRONT_EMBED_WKWEBVIEW=ON, or Windows and -DWEBFRONT_EMBED_WEBVIEW2=ON with the Vulkan headers "
+                     "(docs/NATIVE_RENDERING_MACOS.md, docs/NATIVE_RENDERING_WINDOWS.md)\n";
         return 2;
 #endif
     }

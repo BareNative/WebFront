@@ -42,7 +42,11 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   window with a `CAMetalLayer` beside a WKWebView ([guide](NATIVE_RENDERING_MACOS.md)) that lends the layer as a `cocoaLayer`
   surface to the example's Metal engine (the scene is ray traced on the CPU, Metal presents); verified on an Apple M2 with one
   screen, the presentation measure not yet run on it; the page cannot be drawn over that scene with public API (the web
-  view stays opaque, the overlay is refused with its measure, [guide](NATIVE_RENDERING_MACOS_OVERLAY.md)).
+  view stays opaque, the overlay is refused with its measure, [guide](NATIVE_RENDERING_MACOS_OVERLAY.md)). Windows has a
+  Win32 window with a scene HWND beside a windowed WebView2 ([guide](NATIVE_RENDERING_WINDOWS.md)) that lends the HWND as a
+  `win32Window` surface to the example's Vulkan engine (the scene is ray traced on the CPU, Vulkan presents); verified on
+  one RTX 4060 Ti and one monitor, the presentation measure not yet run on it, a move between monitors of different DPI not
+  exercised, and the page over the scene not offered yet (#927).
 - **Application spaces.** One process serves several independent users, each under `prefix/<segment>/` with its own
   functions, page handlers, broadcasts and routes (`app.spaces()`, `WebFront::Space`, #671); the application owns the
   spaces and ends them. A space isolates dispatch, not users of one process from each other. See [spaces](SPACES.md).

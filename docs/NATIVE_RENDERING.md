@@ -5,7 +5,7 @@ own scene, with its own GPU device and at its own rate, into a surface of a host
 ([ADR-031](adr/ADR-031-surface-de-rendu-natif.md)). Nothing else of WebFront includes it, and it needs no graphics
 SDK, JNI, UIKit nor CEF.
 
-**What this delivers is the contract, not a port.** No frontend of WebFront offers a surface yet (#901), there is no
+**What this delivers is the contract and its first desktop adapters** (Linux, macOS and Windows, #901), not a port to every host: there is no
 input routing (#902), no interface texture (#903), no Android or iOS adapter (#904), and no display rate has been
 measured. See [what is verified](#what-is-verified).
 
@@ -225,7 +225,8 @@ assert(container->resources().views == 0);
 | The desktop path (`Desktop.hpp`) and its conformance fixture, on the test host | unit tests, and out of the tree by `GraphicsConsumer` |
 | GTK 4 and WebKitGTK 6 window: conformance fixture, pixel copy, DMA-BUF import with a GPU buffer ([Linux guide](NATIVE_RENDERING_LINUX.md)) | real window on Wayland and under Xvfb; **no engine renders into it yet** |
 | macOS AppKit window with a `CAMetalLayer` beside a WKWebView: conformance fixture, resize, zero size, closing with a command in flight, lost target, page and commands, absence of Metal ([macOS guide](NATIVE_RENDERING_MACOS.md)) | real window, real Metal engine (CPU ray tracing presented through Metal); Apple M2, one screen |
-| A displayed rate, or a Windows, Android or iOS surface | **not verified** |
+| Windows Win32 window with a scene HWND beside a WebView2 controller: conformance fixture, scene and panel layout, resize, DPI scale, hide, closing with a command in flight, lost target, page and commands, absent runtime ([Windows guide](NATIVE_RENDERING_WINDOWS.md)) | real window, real Vulkan engine (CPU ray tracing presented through a swapchain); one RTX 4060 Ti, one monitor |
+| A displayed rate, or an Android or iOS surface | **not verified** |
 
 ## Public surface
 

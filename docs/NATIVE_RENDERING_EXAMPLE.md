@@ -60,6 +60,8 @@ presenting.
 
 On macOS, `--window` is the real stage: the AppKit window of [the macOS adapter](NATIVE_RENDERING_MACOS.md), the page of the commands
 served to its web view, and `MetalEngine`, which presents the scene into the window's `CAMetalLayer`.
+On Windows, `--window` is the Win32 window of [the Windows adapter](NATIVE_RENDERING_WINDOWS.md), the same page in its WebView2, and `VulkanEngine`,
+which presents the scene through a swapchain made on the HWND that the window lends.
 
 The executable of this example is, without `--window`, the headless loop: it runs the engine on the simulated host in each layout and prints what the
 presenter did. It does not serve `scenePage` itself, because it has no window to put a web view in. The path that a web view

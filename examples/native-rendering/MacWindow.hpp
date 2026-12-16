@@ -15,6 +15,7 @@
     #include "Presenter.hpp"
     #include "SceneControls.hpp"
     #include "SceneUI.hpp"
+    #include "ServerOnlyFrontend.hpp"
     #include <webfront/components/graphics/Desktop.hpp>
     #include <webfront/frontend/WKWebViewSurface.hpp>
     #include <webfront/WebFront.hpp>
@@ -32,22 +33,6 @@
 
 namespace nativerender {
 
-/// A frontend that only serves: the window belongs to the example, and the page is loaded by the web view the session mounts.
-struct ServerOnlyFrontend {
-    static constexpr webfront::frontend::Action action = webfront::frontend::Action::keepServerRunning;
-    static void                                 initialize() { }
-    static void                                 open(std::string_view, std::string_view) { }
-    static void                                 launch(std::string_view, std::string_view port, std::string_view) {
-        const std::scoped_lock lock{mutex};
-        bound = std::string(port);
-    }
-    static inline std::mutex  mutex;
-    static inline std::string bound;
-    static std::string        port() {
-        const std::scoped_lock lock{mutex};
-        return bound;
-    }
-};
 
 /// Runs the scene in an AppKit window with a Metal layer beside the web panel, for `seconds` or until the window is closed (0: until
 /// closed). 0 when frames were presented and the layer was given back.
