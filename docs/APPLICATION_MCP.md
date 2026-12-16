@@ -384,6 +384,7 @@ code->attach(*service);
   `webfront.timeout`, `webfront.code.limit` or `webfront.code.viewlost`, and the message carries the log.
 - `Options::clients` says which clients are offered the three tools and may call them, by the name they gave `initialize`
   (`mcp::Options::offerTool` is the general hook). A client that is not admitted has no such tool in its catalogue.
+- A script makes at most 256 calls, and at most 8 of them at once (`Limits::calls`, `Limits::concurrent`): a ninth call in progress ends it with `webfront.code.limit`, so a loop over many calls runs them in groups of eight with `Promise.all`.
 - The call that ends first ends the script: a client that cancels, a session that closes, the delay of `Limits::duration`
   (20 s) or the application that stops. Each call a script makes is reported with its execution number
   (`CallReport::execution`, `nested`), and with the `onCall` observer.

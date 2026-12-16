@@ -223,7 +223,7 @@ int main() {
                             Client     script{*service};
                             const auto answer = script.call(
                                 "code_read",
-                                R"({"script":"const pins = (await tools.list_pins()).pins.filter((p) => p.startsWith('P1'));\nconst all = await Promise.all(pins.map((pin) => tools.measure({pin})));\nall.sort((a, b) => b.volts - a.volts);\nreturn {pin: all[0].pin, volts: all[0].volts, count: all.length};"})");
+                                R"({"script":"const pins = (await tools.list_pins()).pins.filter((p) => p.startsWith('P1'));\nconst all = [];\nfor (let i = 0; i < pins.length; i += 8) all.push(...await Promise.all(pins.slice(i, i + 8).map((pin) => tools.measure({pin}))));\nall.sort((a, b) => b.volts - a.volts);\nreturn {pin: all[0].pin, volts: all[0].volts, count: all.length};"})");
                             // The answer is read, not searched: the pin, the voltage and the count must all be what the fixture defines.
                             bool ok = false;
                             std::cerr << "measures answer: " << answer.substr(0, 400) << " | expected " << truthPin << " " << truth << " " << truthCount << "\n";
