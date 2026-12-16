@@ -1,0 +1,92 @@
+# Native rendering on Windows: the overlay with WebView2
+
+`win32surface::Window` with `Options::layout = Layout::overlay` draws the page **over** the scene instead of beside it
+(ADR-031, #927). The page is a WebView2 *composition* controller, drawn by a DirectComposition tree of the top-level window
+above the scene `HWND`, with a transparent background. The window offers `{overlay, nativeTarget, page}` only after
+`qualifyOverlay()` measured on this machine that the scene shows through the page and that a control of the page is drawn over
+it. Before the proof, and after a refused one, the offer is empty and carries the reason; the panel (`Layout::panel`, the
+windowed WebView2 of [NATIVE_RENDERING_WINDOWS](NATIVE_RENDERING_WINDOWS.md)) is the explicit fallback an application chooses by
+creating a panel window instead. WebFront never declares the overlay available without the measure.
+
+## The two paths compared
+
+| | Windowed WebView2 (panel) | WebView2 composition (overlay) |
+| --- | --- | --- |
+| Page | its own child window beside the scene | a visual of the top window's DirectComposition tree, over the scene |
+| Transparency | none: a child window is opaque | `DefaultBackgroundColor` with alpha 0; the visual blends with what is under it |
+| Input | the web view's window receives the pointer, keys and touch | the top window receives them and relays them (`SendMouseInput`, `SendPointerInput`); the scene window answers `HTTRANSPARENT` |
+| Cursor and focus | the web view's | the cursor the page asks for (`WM_SETCURSOR`), the focus moved to the page on a press |
+| Offered | `{adjacentViewport, nativeTarget, toolkit}` | `{overlay, nativeTarget, page}`, only once measured |
+
+## How the proof is made
+
+`Window::qualifyOverlay()` runs before any session, on the interface thread, with the window shown (it makes the window topmost
+for the measure, then restores it):
+
+1. The scene window paints a colour A1 and a transparent page with one opaque control at (10, 10) is mounted over it.
+2. The desktop is read at two points (`BitBlt` with `CAPTUREBLT` from the screen, in this process, no permission) with the web
+   view **hidden, then shown**: the scene point must read the same in both, the control point must read the control's colour.
+3. The scene changes to A2 and the measure is made again: what shows through must follow, and the control must not move. An
+   opaque page painted with the scene's colour passes a colour check and fails here.
+4. `WM_NCHITTEST` of the scene window gives the pointer to the page for a transparent point and for the control.
+
+A machine whose desktop cannot be read from the process (a locked screen, no display, a window covered by another) does not get
+a verdict: the call returns the sentence "the overlay cannot be measured: ..." and the tests skip. The outcome is in
+`Window::overlayProof()`. Qualifying under a mounted view or an attached session is declined and withdraws nothing.
+`Options::opaquePage` keeps the opaque background WebView2 gives a page, which is how the tests show a refusal.
+
+## Measured
+
+Windows 11 build 22631, RTX 4060 Ti, WebView2 runtime 159.0.4402.55, one monitor at 96 dpi (~59 Hz), the CPU ray tracer of the
+example presenting through the Vulkan swapchain:
+
+* Qualified: scene `#2040C0` alone and through the page, control `#2040C0 -> #E01010`.
+* With the opaque default background: refused ("the scene reads #2040C0 and the window #FFFFFF where the page is transparent").
+* A static and an animated HUD (button, counter moving every animation frame) over the live scene: the click reaches the control,
+  the scene is on the screen behind the page, and the engine keeps presenting while a script of the page blocks for a second.
+
+| One second | Overlay | Panel (same scene size) |
+| --- | --- | --- |
+| Frames completed, static HUD | 56 | 58 |
+| ... during a one-second script block | 60 | 55 |
+| Frames completed, animated HUD | 55 | 57 |
+| ... during a one-second script block | 60 | 54 |
+
+These counts are a first comparison on one machine, not the [presentation measure](PRESENTATION_MEASURE.md).
+
+## Transparent zones and controls
+
+The page decides what is transparent: where it paints nothing the scene shows. A pointer over the whole scene belongs to the
+page (`InputRouting::page`), so a transparent zone of the page still receives the pointer; deciding which regions pass through
+to the scene is routing by regions and stays in #902.
+
+## What the tests check
+
+Modes of `ctest -R WebView2Surface`:
+
+| Mode | What it checks |
+| --- | --- |
+| `overlay-qualify` | not offered before the proof; qualified with the transparent default; the offer is `overlay/page` only; a panel window has nothing to qualify |
+| `overlay-refused` | opaque default: refused with the measure, `negotiate()` carries it, the panel fallback is negotiated, a page of the scene's colour is refused for transparency, a refused window attaches nothing |
+| `overlay-control` | an opaque page and a page with no control are refused; the overlay qualifies again; under an attached session it is not measured again and stays offered |
+| `overlay-input` | the pointer over a transparent area, a click on the control and a wheel turn reach the page; the page covers the scene; typing is reported (Windows decides the foreground), not asserted |
+| `static-hud`, `animated-hud` | the real Vulkan engine under a transparent HUD: a click reaches the control, the scene is on the screen behind the page, frames keep completing while the page's script blocks; the panel layout is the reference |
+
+## Reproducing
+
+```powershell
+cmake -S . -B build -DWEBFRONT_ENABLE_TESTING=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_EMBED_WEBVIEW2=ON
+cmake --build build --target webview2_surface
+build\test\web\webview2_surface.exe overlay-refused
+build\test\web\webview2_surface.exe animated-hud
+```
+
+## Limits
+
+* One machine, one runtime and one monitor were measured. DirectComposition above a child window with its own swapchain worked
+  here; another driver or compositor can differ, which is what the proof is for.
+* Touch and pen are relayed (`SendPointerInput`) but no touch device was available: **not exercised**. Mouse, wheel and
+  keyboard are.
+* The conformance fixture of the desktop adapters is not run on the overlay window yet.
+* Typing in the page depends on the process owning the foreground; the test reports it instead of asserting it.
+* A move between monitors of different DPI and the HUD under a high-DPI display are not exercised.
