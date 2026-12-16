@@ -391,6 +391,8 @@ code->attach(*service);
 - The call that ends first ends the script: a client that cancels, a session that closes, the delay of `Limits::duration`
   (20 s) or the application that stops. Each call a script makes is reported with its execution number
   (`CallReport::execution`, `nested`), and with the `onCall` observer.
+- Keep the `code` handle alive as long as the service: the tools hold it weakly, and fail ("The tools that run scripts are
+  gone") once it is destroyed. A helper that returns only the service has to hand the handle back with it.
 
 ## When to enable the tools that run scripts
 
@@ -405,16 +407,31 @@ result too large to read, or a long sequence of dependent calls, and the interes
 | 8 dependent stages | 12 | 1 | 2,016 | 235 |
 | 2 calls | 2 | 1 | 372 | 365 |
 
+With a model, the gain is large where the results are large. Median input tokens over five runs on the same fixture
+([records](CODE_MODE_BASELINE.md#results), 2026-12-16): Claude Code 2.1.348 with `claude-sonnet-5-5`, which has no code mode
+of its own, and Codex CLI 0.177.4 with `gpt-6.1-terra`, which has one:
+
+| Task | Claude Code, direct | Claude Code, script | Codex, direct | Codex, its own code mode | Codex, script |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 11 measures | 16,187 | 17,695 | 177,757 | 50,246 | 46,624 |
+| a log of 20,000 lines | 1,025,230 | 12,078 | 3,182,622 | 37,325 | 46,810 |
+| 8 dependent stages | 44,105 | 11,876 | 171,249 | 37,472 | 46,932 |
+| 2 calls | 14,932 | 11,336 | 56,988 | 37,157 | 46,585 |
+
+So offer the tools (`Options::clients`) to a client without a code mode of its own, and leave the direct catalogue, with
+output schemas, to one that has it.
+
 Prefer the direct call:
 
-- for one or two calls: a script saves no characters, the model writes three times more, and reads the declarations of the
-  tools (`code_api`, about 4.8 thousand characters for five tools) once;
+- for a few calls with small results: a script saves no characters and the model first reads the declarations of the tools
+  (`code_api`, about 4.8 thousand characters for five tools); with Claude Code the eleven measures, which it calls in
+  parallel, cost a little more in a script;
 - when each result must be read and judged by the model, or by a person, before the next step: a script runs on without
   looking;
 - when the application has no window, or runs only in a browser tab: a script runs only in a window of the application, and
   is otherwise refused with `webfront.code.noview`;
-- when the client already has its own code mode and the application's tools are few: its sandbox and its declarations are
-  the ones it was built with. The two can coexist: the application's tools stay available directly.
+- when the client already has its own code mode: its sandbox is the one it was built with, and the measures above show no
+  gain from a second one. The two can coexist: the application's tools stay available directly.
 
 What a script cannot do is the point, not a limit to work around: no network, no files, no page, only the tools the
 application exposes to the model, each one through the audience, the write switch and the report of a direct call. A tool
