@@ -528,7 +528,11 @@ int input() {
             }))
             return "a click on the pause control did not pause the engine";
 
-        // Keys on the focused control: a click puts the slider somewhere, each arrow moves it by one.
+        // Keys on the focused control: a click puts the slider somewhere, each arrow moves it by one. The load is what a frame
+        // costs: the slider is bounded first, so that llvmpipe on the CI runners still finishes the frames in flight at the close
+        // (at 35 passes and more one takes seconds, and the window cannot get its surface back in time).
+        static constexpr std::uint32_t lightLoad = 7;  // from 8 the scene also turns the ball into glass
+        static_cast<void>(window.evaluate("document.querySelector('#native-scene [name=load]').max = '" + std::to_string(lightLoad) + "'"));
         const auto load = elementArea(window, "#native-scene [name=load]");
         if (!load)
             return "no load control";
@@ -544,6 +548,8 @@ int input() {
                 return stage.controls.snapshot().first.load == before + 3;
             }))
             return "three arrow keys moved the load from " + std::to_string(before) + " to " + std::to_string(stage.controls.snapshot().first.load);
+        if (const auto reached = stage.controls.snapshot().first.load; reached > lightLoad)
+            return "the test left the scene at a load of " + std::to_string(reached) + ", too heavy for a software driver to close";
 
         // Typing and scrolling, in elements the test adds beside the page's own controls.
         static_cast<void>(window.evaluate(R"js((() => {
