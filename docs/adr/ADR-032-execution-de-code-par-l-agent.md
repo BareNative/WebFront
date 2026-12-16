@@ -10,15 +10,15 @@
 | 1.3 | 2026-12-16 | Proposée | Ambroise Leclerc | Choix de la vue par la preuve (#949) et outils `code_read`, `code_run`, `code_api` activés explicitement, offerts par client (#950). | Branche `950-code-tools` |
 | 1.4 | 2026-12-16 | Proposée | Ambroise Leclerc | Essais de l'exécuteur (#951, #952) : isolation qualifiée sur WebKitGTK et CEF, rejeu du protocole sans modèle, écarts constatés. Reste ouverte l'acceptation : essais avec un client et un modèle, WKWebView et WebView2, adoption par un consommateur réel. | Branche `952-code-example-and-measures` |
 | 1.5 | 2026-12-16 | Proposée | Ambroise Leclerc | Essais de la story d'acceptation (#942, #952) : isolation qualifiée aussi sur WKWebView et WebView2, fenêtre visible puis cachée ; allocation sans fin observée sur chaque moteur ; essais avec deux clients et leurs modèles ; adoption par un consommateur. Un résultat imbriqué sur plus de 32 niveaux est refusé. | Branches `942-code-qualification` et `942-trials` |
+| 1.6 | 2026-12-16 | Acceptée | Ambroise Leclerc | Acceptation (#942) : la mémoire non bornée du script est consignée comme limite, telle que mesurée par moteur, et le critère « l'application reste utilisable » ne couvre pas la perte ou le blocage du processus web par une allocation sans fin ; la reprise est suivie par #994. | Branche `942-trials` |
 
 ## État et portée
 
-**Proposée** le **2026-12-15** (version 1.0), sans code. L'ADR reste « Proposée » après les essais de la version 1.5 : les
-essais sur chaque moteur (#951), les mesures (#944, #952) et l'adoption par un consommateur sont faits, mais **un critère
-n'est pas tenu** : après une boucle qui alloue sans fin, l'application ne reste pas utilisable sur tous les moteurs (voir
-« Essais et écarts »). Pour l'accepter, il faut soit que l'application survive à la perte ou au blocage de son processus
-web, soit que la décision restreigne le critère à la limite déjà écrite dans le modèle de menace (la mémoire du script n'est
-pas bornée).
+**Proposée** le **2026-12-15** (version 1.0), sans code. **Acceptée** le **2026-12-16** (version 1.6) après les essais sur
+chaque moteur (#951), les mesures contre l'appel direct et le mode code d'un client (#944, #952) et l'adoption par un
+consommateur. L'acceptation porte sur une limite : **la mémoire du script n'est pas bornée, et une allocation sans fin peut
+coûter à l'application sa fenêtre** (voir « Essais et écarts »). La reprise après la perte du processus web est suivie par
+[#994](https://github.com/BareNative/WebFront/issues/994).
 
 Elle étend le MCP de l'application de l'[ADR-030](ADR-030-mcp-de-l-application-et-mcp-apps.md) d'un **exécuteur** : un
 outil qui reçoit un script écrit par le modèle, l'exécute, laisse le script appeler les outils exposés par l'application,
@@ -217,10 +217,18 @@ mode, les 100 réponses exactes.
 3. La page relais borne ses appels en cours, si bien qu'un script qui en lance trop à la fois peut finir en erreur d'outil
    plutôt qu'en `webfront.code.limit`, selon le moteur ; les deux l'arrêtent. Dans la fenêtre cachée de WebView2, la page a
    mis jusqu'à 3 s à répondre sous une inondation.
-4. **Une allocation sans fin emporte la fenêtre de l'application ou la laisse bloquée** sur WKWebView, WebKitGTK et
-   WebView2 ; seul CEF, essayé sous un plafond de mémoire, a arrêté le script à son échéance puis servi le suivant.
-   WebFront ne borne pas la mémoire. Le critère « une boucle infinie ou une vue perdue termine l'appel dans son délai, et
-   l'application reste utilisable » n'est pas tenu dans ce cas.
+4. **La mémoire du script n'est pas bornée** (limite acceptée). Avec une allocation sans fin, mesurée le 2026-12-16 :
+
+   | Moteur | Conditions | Résultat |
+   | --- | --- | --- |
+   | CEF | Linux, mémoire plafonnée à 3 Gio | L'exécution finit à son échéance, le script suivant s'exécute ; des processus de CEF signalent `stack smashing detected`. Pas d'essai sans plafond. |
+   | WKWebView | CI macOS, fenêtre visible puis cachée | La fenêtre est perdue (processus web tué ou en faute après 24 à 30 s, `webfront.code.viewlost`). |
+   | WebKitGTK | Linux, plafond de 3 Gio | La fenêtre est perdue (`webfront.code.viewlost` après 2 s). |
+   | WebKitGTK | CI Linux, sans plafond | WebKit tue le processus à 11 Go, l'exécution finit à son échéance, le script suivant n'est pas atteint. |
+   | WebView2 | CI Windows | L'exécution finit à son échéance, le script suivant n'est pas atteint dans les 180 s du test. |
+
+   Seul CEF, sous un plafond, a laissé l'application utilisable. [#994](https://github.com/BareNative/WebFront/issues/994) porte la détection de la perte, la
+   reprise de la vue et un essai par moteur.
 
 **Adoption (2026-12-16).** Essayée sur une copie jetable d'une application consommatrice (SiliconForge, 23 outils), sans
 rien publier dans son dépôt. Elle a changé deux fichiers : inclure `mcp/CodeTools.hpp`, appeler `enable` avant `serve` et
@@ -241,7 +249,7 @@ fiable qui agit avec les droits du jeton MCP, pas davantage.
 | Le script sort du cadre : réseau, stockage, document de la page, pont — élevée | Iframe `sandbox="allow-scripts"` (origine opaque), CSP dédiée, Worker neuf, aucun accès au pont, relais par la page qui vérifie la source des messages ; refus rejoués sur chaque moteur avec un témoin positif (#951). | Dépend de chaque moteur : un moteur qui échoue à un refus n'est pas annoncé comme pris en charge. Une faille du moteur web n'est pas du ressort de WebFront. |
 | Le script appelle ce que l'agent ne pourrait pas appeler — élevée | Le C++ applique audience, coupure des écritures et `mcp::Call` à chaque appel ; `code_read` n'appelle que `.readOnly`. | Un script d'écriture admis écrit autant que l'agent le pourrait directement ; la coupure s'applique appel par appel. |
 | Boucle infinie ou appels en rafale — moyenne | Échéance C++, bornes d'appels et de simultanéité, Worker détruit. | Les appels admis avant l'échéance vont à leur terme s'ils ont commencé. |
-| **Mémoire du script — moyenne** | Aucune : **rien ne la borne** dans une vue web. Une allocation sans fin est observée sur chaque moteur (#951). | Elle peut ralentir ou tuer la vue ; l'application doit rester utilisable et l'exécution suivante réussir. À défaut, cela est consigné comme limite, pas masqué. |
+| **Mémoire du script — moyenne** | Aucune : **rien ne la borne** dans une vue web. Une allocation sans fin est observée sur chaque moteur (#951). | Elle peut ralentir ou tuer la vue ; l'application doit rester utilisable et l'exécution suivante réussir. À défaut, cela est consigné comme limite, pas masqué. Constaté (version 1.6) : voir « Essais et écarts » ; reprise suivie par #994. |
 | Un résultat d'outil injecte des consignes — élevée | Un résultat d'outil est une **donnée** : le script peut la transmettre au modèle comme tout autre appel ; documenté. | Le script ne rend pas le texte moins dangereux, il le déplace. |
 | Une page sans preuve fabrique un résultat — élevée | Seule une vue prouvée ou cachée par l'application exécute (section 4). | Une vue compromise par une dépendance embarquée parle au modèle (déjà dans l'ADR-030). |
 | Messages forgés ou en inondation entre cadre et page — moyenne | Source vérifiée, échange lié à son exécution, messages tardifs écartés, volume borné. | À qualifier sur chaque moteur (#951). |
@@ -270,7 +278,9 @@ fiable qui agit avec les droits du jeton MCP, pas davantage.
 - Un script appelle plusieurs outils, en série et en parallèle, et rend un seul résultat au modèle, fenêtre visible puis cachée.
 - Chaque appel du script suit les règles d'un appel direct : audience, coupure des écritures, journal, annulation.
 - Le script n'atteint ni le réseau, ni le stockage, ni le pont, ni le document de la page, sur chaque moteur annoncé.
-- Une boucle infinie ou une vue perdue termine l'appel dans son délai, et l'application reste utilisable.
+- Une boucle infinie ou une vue perdue termine l'appel dans son délai, et l'application reste utilisable. **Exception
+  (version 1.6)** : une allocation sans fin, que rien ne borne, peut perdre ou bloquer le processus web de la vue et, avec
+  lui, la fenêtre ; c'est une limite consignée, non une garantie ([#994](https://github.com/BareNative/WebFront/issues/994)).
 - Sans activation, rien n'est publié ni lié ; `MinimalCoreAssets` passe sans changement.
 - Les gains et les pertes sont mesurés contre l'appel direct et contre le mode code des clients, et publiés avec client,
   modèle et date.
