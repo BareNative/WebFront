@@ -146,7 +146,14 @@ inline std::string objectType(const transport::Object& schema, std::size_t depth
             });
         }
         for (const auto& [position, name] : ordered) {
-            const transport::Object member{properties.raw(name)};
+            const auto raw = properties.raw(name);
+            if (raw == "false")
+                continue;  // a member that may not be there is not in the declaration
+            if (raw == "true") {
+                body += inner + propertyName(name) + (std::ranges::find(required, name) != required.end() ? "" : "?") + ": unknown;\n";
+                continue;
+            }
+            const transport::Object member{raw};
             const std::string       note = member.has("description") ? comment(member.string("description")) : std::string{};
             if (!note.empty())
                 body += inner + "/** " + note + " */\n";

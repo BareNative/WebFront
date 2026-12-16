@@ -198,6 +198,12 @@ const Scenario mcpDeclarationEdges{"Declarations are valid and honest for the sc
                                            check(contains(text, "name: string;"));
                                            check(contains(text, "[key: string]: unknown;"));
                                        });
+                                       then("a boolean schema for a member keeps the other members of the object", [] {
+                                           const auto text = ts(R"({"type":"object","properties":{"metadata":true,"never":false,"name":{"type":"string"}},"required":["name"],"additionalProperties":false})");
+                                           check(contains(text, "metadata?: unknown;"));
+                                           check(contains(text, "name: string;"));
+                                           check(!contains(text, "never"));
+                                       });
                                        then("an object that leaves other members open says so, and one that closes them does not", [] {
                                            check(contains(ts(R"({"type":"object","properties":{"name":{"type":"string"}}})"), "[key: string]: unknown;"));
                                            check(!contains(ts(R"({"type":"object","properties":{"name":{"type":"string"}},"additionalProperties":false})"), "[key: string]"));
