@@ -453,6 +453,21 @@ const Scenario mcpCodeLimits{
             require(ended(before + 1));
             requireEqual(told.outcomes[before].code, std::string(webfront::bridge_code::malformed));
         });
+        // The answer of a script wraps its value in an object, and the whole is bounded as a message: 32 levels.
+        then("the deepest result still fits in the answer that wraps it", [&] {
+            for (const std::size_t depth : {std::size_t{31}, std::size_t{32}}) {
+                const auto value  = std::string(depth, '[') + std::string(depth, ']');
+                const auto before = told.count();
+                engine->program   = [&](const std::shared_ptr<code::Channel>& channel) {
+                    channel->succeed(value);
+                };
+                static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
+                require(ended(before + 1));
+                checkEqual(told.outcomes[before].succeeded, depth == 31);
+                if (told.outcomes[before].succeeded)
+                    webfront::mcp::transport::validateInput("{\"value\":" + told.outcomes[before].value + "}");
+            }
+        });
     }};
 
 const Scenario mcpCodeEnd{"Whatever ends an execution stops its engine and its calls, and reports once", [] {

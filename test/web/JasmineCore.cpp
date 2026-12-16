@@ -14,19 +14,11 @@ namespace jasmine_fixture {
 void BrowserIntegrationTest::configureApplication(WebFrontConfig& config) {
     config.contentPolicy.allowMissingOrigin = false;
     config.allowPtyPages                    = true;
-#ifdef WEBFRONT_TEST_TLS_FIXTURE
-    const filesystem::path fixture(WEBFRONT_TEST_TLS_FIXTURE);
-    config.tlsCredentials      = make_shared<tls::Credentials>(fixture / "cert.pem", fixture / "key.pem");
-    config.remoteFileTransport = RemoteFileTransport::httpsByDeployment;
-#endif
 }
 
 void BrowserIntegrationTest::configure(TestWF& app) {
     log::info("Starting automated Jasmine browser integration test");
     webFront = &app;
-    app.cppFunction("expectedProtocol", [] {
-        return networking::secureTransport<TestNet> ? "https:"s : "http:"s;
-    });
     rejectedWebSocket.emplace();
     registerCallbacks();
     registerPtyPage(app,
@@ -48,25 +40,7 @@ void BrowserIntegrationTest::configure(TestWF& app) {
     registerMediaRoute(app);
     registerReadRoute(app);
     registerSpaces(app);
-    streamRoute = app.addRoute("/webfront/services/test-stream/", [](const http::RouteRequest& request) {
-        if (request.query.find("fail=1") != std::string_view::npos)
-            throw std::runtime_error("route failure requested by the spec");
-        std::uint64_t size = 0;
-        if (const auto at = request.query.find("size="); at != std::string_view::npos)
-            size = std::stoull(std::string(request.query.substr(at + 5)));
-        http::RouteReply reply;
-        reply.headers.emplace_back("Content-Type", "application/octet-stream");
-        reply.headers.emplace_back("Cache-Control", "no-store");
-        reply.contentLength = size;
-        reply.body          = [size, produced = std::uint64_t{0}](std::span<char> out) mutable {
-            const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(out.size(), size - produced));
-            for (std::size_t index = 0; index < count; ++index)
-                out[index] = static_cast<char>((((produced + index) * 7) + 3) % 251);
-            produced += count;
-            return count;
-        };
-        return reply;
-    });
+    streamRoute = addStreamRoute(app);
 }
 
 void BrowserIntegrationTest::registerSpaces(TestWF& app) {

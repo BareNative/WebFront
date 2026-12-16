@@ -192,10 +192,14 @@ export WEBFRONT_MCP_URL="$(jq -r '.mcpServers[].url' "$config")"
 export WEBFRONT_MCP_TOKEN="$(jq -r '.mcpServers[].headers.Authorization | ltrimstr("Bearer ")' "$config")"
 ```
 
-Start the host from that shell: it, and what it runs, inherit the token. The port also changes at each launch unless the
-application gives one (`Options::port`); give one for a host whose configuration holds a literal URL.
+Start the host from that shell: it, and what it runs, inherit the token. Quit it first: a desktop application that keeps a
+single instance does not take the variables of a second launch, the one already running keeps its own. The port also
+changes at each launch unless the application gives one (`Options::port`); give one for a host whose configuration holds a
+literal URL.
 
-Goose (`~/.config/goose/config.yaml`; both variables are substituted, so this entry stays valid):
+Goose (`~/.config/goose/config.yaml`; both variables are substituted, so this entry stays valid, and Goose desktop 1.63.0
+kept the references, not their values, when it rewrote the file). Without the variables, it reports that the extension
+failed to load:
 
 ```yaml
 extensions:
@@ -209,7 +213,8 @@ extensions:
       Authorization: Bearer ${WEBFRONT_MCP_TOKEN}
 ```
 
-Vibe (`~/.vibe/config.toml`), and Codex and ChatGPT Desktop (`~/.codex/config.toml`):
+Vibe CLI (`~/.vibe/config.toml`; Vibe Desktop has not been tried with this entry), and Codex and ChatGPT Desktop
+(`~/.codex/config.toml`):
 
 ```toml
 # Vibe
@@ -245,8 +250,8 @@ In the one try of VS Code 1.150.0, the Copilot session of the chat was not given
 agent looked for the token on the machine with shell commands: check that the tool is listed in the chat, and refuse those
 commands. A `401` or `403` makes VS Code offer an OAuth login, which WebFront does not have: cancel it.
 
-The Codex and Vibe entries match the connection checks of [PROJECT_STATUS](PROJECT_STATUS.md). The Goose entry comes from
-the source of Goose 1.62.0 and has not been tried; the VS Code one was tried without a relay on Linux.
+The Codex and Vibe entries match the connection checks of [PROJECT_STATUS](PROJECT_STATUS.md). The Goose entry was tried
+with Goose desktop 1.63.0 and the VS Code one with VS Code 1.150.0, both on Linux and without a relay.
 
 ## Views (MCP Apps)
 
@@ -390,7 +395,7 @@ code->attach(*service);
 - A script is the body of an async function. It returns a JSON value, and the answer is `{value, log, logCut, calls}`. A script
   that throws, runs too long, makes too many calls or loses its view is a tool error with the code `webfront.code.script`,
   `webfront.timeout`, `webfront.code.limit` or `webfront.code.viewlost`, and the message carries the log. The value nests at
-  most 32 levels, like an MCP message; a deeper one is `webfront.malformed`.
+  most 31 levels, since the answer wraps it and an MCP message nests at most 32; a deeper one is `webfront.malformed`.
 - `Options::clients` says which clients are offered the three tools and may call them, by the name they gave `initialize`
   (`mcp::Options::offerTool` is the general hook). A client that is not admitted has no such tool in its catalogue.
 - A script makes at most 256 calls, and at most 8 of them at once (`Limits::calls`, `Limits::concurrent`): a ninth call in progress ends it with `webfront.code.limit`, so a loop over many calls runs them in groups of eight with `Promise.all`.
