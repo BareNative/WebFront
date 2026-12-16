@@ -226,6 +226,11 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
     {
         const auto inject = suite.run("}, false); await caches.open('x'); workerMain(async (tools, console) => {");
         suite.expect(!inject.succeeded && inject.code == code::codes::script, "a script that tries to close its wrapper is a script error: " + valueOf(inject));
+        // The getter on the prototype of the global object is gone as well: nothing is left to take and call on `self`.
+        const auto chain = suite.run(
+            "const found = [];\nfor (let p = self; p; p = Object.getPrototypeOf(p))\n  for (const name of ['caches', 'indexedDB', 'fetch', 'WebSocket']) {\n"
+            "    const d = Object.getOwnPropertyDescriptor(p, name);\n    if (d && (d.get || typeof d.value === 'function')) found.push(name);\n  }\nreturn found;");
+        suite.expect(chain.succeeded && chain.value == "[]", "no capability is left on the prototype chain: " + valueOf(chain));
         const auto after = suite.run("return typeof caches;");
         suite.expect(after.succeeded && after.value == "\"undefined\"", "caches are still removed after it: " + valueOf(after));
     }

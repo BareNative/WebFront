@@ -174,11 +174,15 @@ function workerMain(harden) {
     let next = 1;
     if (harden) {
         // A second line behind the Content-Security-Policy, never the first: the policy refuses the network and importScripts.
+        // The capabilities are attributes of the prototypes of the global object, not only of the object: a getter left
+        // there could be taken and called on `self`. Each name is removed all along the chain.
         for (const name of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts", "indexedDB", "caches", "Worker",
                             "SharedWorker", "BroadcastChannel", "WebTransport", "FileReaderSync"]) {
-            try {
-                Object.defineProperty(self, name, {value: undefined, configurable: false, writable: false});
-            } catch (error) { }
+            for (let target = self; target && target !== Object.prototype; target = Object.getPrototypeOf(target)) {
+                try {
+                    Object.defineProperty(target, name, {value: undefined, configurable: false, writable: false});
+                } catch (error) { }
+            }
         }
     }
     class ToolError extends Error {
