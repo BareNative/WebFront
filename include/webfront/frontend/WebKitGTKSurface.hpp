@@ -1037,6 +1037,8 @@ private:
     void collectTimings(Object clock) {
         auto&              g        = detail::gtk();
         const std::int64_t painting = g.clockCounter(clock);
+        if (lastTimed < 0)  // GTK keeps the timings of the frames before the recording started: they are not part of it
+            lastTimed = painting - 1;
         // A frame is complete a few frames after it was painted: the next tick takes up where this one stopped.
         for (std::int64_t counter = std::max(lastTimed + 1, g.clockHistoryStart(clock)); counter < painting && timings.size() < timingLimit; ++counter) {
             const auto frame = g.clockTimings(clock, counter);

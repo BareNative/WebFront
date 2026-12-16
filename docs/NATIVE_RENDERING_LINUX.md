@@ -178,9 +178,9 @@ renderer, `imageImport`. Intervals between the compositor's presentation times o
 
 | Layout | p50 | p95 | p99 | max |
 | --- | --- | --- | --- | --- |
-| panel beside the scene | 16.65 to 16.66 ms | 16.89 to 16.94 ms | 17.15 to 17.65 ms | 30.9 to 50.7 ms |
-| static HUD over the scene | 16.66 to 16.67 ms | 16.88 to 16.92 ms | 16.97 to 17.11 ms | 18.1 to 39.1 ms |
-| animated HUD over the scene | 16.66 to 16.67 ms | 16.86 to 16.87 ms | 17.02 to 17.51 ms | 17.9 to 21.1 ms |
+| panel beside the scene | 16.66 ms | 16.85 to 16.86 ms | 17.00 to 17.08 ms | 17.2 to 29.4 ms |
+| static HUD over the scene | 16.66 ms | 16.88 to 16.89 ms | 17.02 to 17.06 ms | 17.7 to 43.0 ms |
+| animated HUD over the scene | 16.66 to 16.67 ms | 16.86 to 16.87 ms | 17.01 to 17.07 ms | 17.2 to 19.5 ms |
 
 At this size and on this GPU the overlay costs no frame: the three layouts keep the monitor's 60 Hz, and the isolated long
 intervals are not specific to one layout. It says nothing about a physical display, a higher refresh rate, a larger window,
