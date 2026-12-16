@@ -363,3 +363,27 @@ view and starts the script in it, or refuses it at once.
 Which frontends can open a hidden view: WKWebView and WebView2 keep their window hidden (`ViewOptions::visible = false`), and
 the application's own loop opens it. WebKitGTK and CEF have no hidden mode: with them, a script runs only while a window of
 the application is visible, and a headless application refuses. A window that WebFront cannot hide is never faked.
+
+## The tools that run scripts
+
+An application activates them explicitly with `mcp::code::CodeTools` (`webfront/mcp/CodeTools.hpp`); one that does not has no
+tool that runs code, and a client never sees one.
+
+```cpp
+auto code    = webfront::mcp::code::CodeTools<App>::enable(app, {.clients = [](std::string_view client) { return client == "my-agent"; }});
+auto service = webfront::mcp::serve(app, {.name = "bench", .offerTool = code->offer()});   // before serve: enable; after: attach
+code->attach(*service);
+```
+
+- `code_read` runs a script that may call the tools that only read; `code_run` one that may call every tool of the model, the
+  write switch deciding for each call as for a direct call (`enable` with `allowRun = false` leaves `code_run` out).
+- `code_api` gives the TypeScript declarations of the `tools` object of each (`mcp::typeScriptDeclarations`), without the three
+  tools, which a script cannot call: a script that tries gets `webfront.notFound`.
+- A script is the body of an async function. It returns a JSON value, and the answer is `{value, log, logCut, calls}`. A script
+  that throws, runs too long, makes too many calls or loses its view is a tool error with the code `webfront.code.script`,
+  `webfront.timeout`, `webfront.code.limit` or `webfront.code.viewlost`, and the message carries the log.
+- `Options::clients` says which clients are offered the three tools and may call them, by the name they gave `initialize`
+  (`mcp::Options::offerTool` is the general hook). A client that is not admitted has no such tool in its catalogue.
+- The call that ends first ends the script: a client that cancels, a session that closes, the delay of `Limits::duration`
+  (20 s) or the application that stops. Each call a script makes is reported with its execution number
+  (`CallReport::execution`, `nested`), and with the `onCall` observer.

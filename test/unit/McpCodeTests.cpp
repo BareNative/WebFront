@@ -125,7 +125,7 @@ struct Running {
     Watch                         watch;
     std::unique_ptr<mcp::Service> service;
 
-    Running() {
+    explicit Running(std::function<bool(std::string_view, std::string_view)> offer = {}) {
         app.mcpTool(
             "measure",
             [](const Probe& probe) {
@@ -166,7 +166,7 @@ struct Running {
         service = mcp::serve(app, {.name = "bench", .onCall = [this](const mcp::CallReport& report) {
                                        const std::scoped_lock lock{reports};
                                        seen.push_back(report);
-                                   }});
+                                   }, .offerTool = std::move(offer)});
         server  = std::thread([this] {
             app.run();
         });
@@ -700,3 +700,29 @@ const Scenario mcpCodeCloseAll{"Closing the service stops every script, even whe
                                        check(a->ended() && b->ended());
                                    });
                                }};
+
+const Scenario mcpCodeOffer{"A script sees the catalogue its client was offered, no more", [] {
+                                using namespace mcpcodetests;
+                                Running running{[](std::string_view tool, std::string_view client) {
+                                    return !(tool == "measure" && client == "agent");
+                                }};
+                                Told     told;
+                                Received received;
+                                auto     engine = std::make_shared<Scripted>();
+                                then("a tool withheld from the client is unknown to its script", [&] {
+                                    engine->program = [&](const std::shared_ptr<code::Channel>& channel) {
+                                        call(channel, received, "measure", R"({"pin":1})");
+                                        call(channel, received, "explode");
+                                    };
+                                    static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
+                                    require(eventually([&] {
+                                        return received.count() == 2;
+                                    }));
+                                    // the order of the answers is not fixed: one is the missing tool, the other the tool that fails by itself
+                                    int missing = 0;
+                                    for (std::size_t i = 0; i < 2; ++i)
+                                        if (received.at(i).code == std::string(webfront::bridge_code::notFound))
+                                            ++missing;
+                                    requireEqual(missing, 1);
+                                });
+                            }};

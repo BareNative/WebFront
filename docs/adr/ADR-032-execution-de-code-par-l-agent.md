@@ -7,6 +7,7 @@
 | 1.0 | 2026-12-15 | Proposée | Ambroise Leclerc | Décision initiale : l'application peut offrir à un agent d'exécuter un script JavaScript qui appelle les outils de son MCP ; le script tourne dans un Worker, dans un iframe isolé, dans une vue web de l'application ; aucun autre moteur (#943, épique #942). | Branche `943-adr-032-code-mode` |
 | 1.1 | 2026-12-16 | Proposée | Ambroise Leclerc | Exécuteur C++ (#947) : l'interface du moteur (`Engine`, `Channel`), une exécution qui rapporte une seule fois, les codes d'erreur (ceux du pont quand ils disent la cause, `webfront.code.*` sinon), `Call::execution` et `CallReport::execution` et `nested`, l'échéance appliquée par l'appelant qui attend. | Branche `947-code-executor` |
 | 1.2 | 2026-12-16 | Proposée | Ambroise Leclerc | Bac à sable dans la page (#948) : protocole entre le Worker, le cadre, la page et le C++ ; document, politique et nonce servis par un relais ; scripts livrés comme littéraux d'un en-tête hors du cœur ; premiers essais sous WebKitGTK. | Branche `948-code-sandbox` |
+| 1.3 | 2026-12-16 | Proposée | Ambroise Leclerc | Choix de la vue par la preuve (#949) et outils `code_read`, `code_run`, `code_api` activés explicitement, offerts par client (#950). | Branche `950-code-tools` |
 
 ## État et portée
 

@@ -8,7 +8,9 @@
 // LLM: real-browser test of webfront/mcp/CodeView.hpp; every refusal has a witness that shows the same request reaches the server from the page
 
 #include <webfront/mcp/Application.hpp>
-#include <webfront/mcp/CodeRunner.hpp>
+#include "../unit/McpHttpHarness.hpp"
+
+#include <webfront/mcp/CodeTools.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -295,6 +297,33 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
         const auto next = suite.run("return 4;");
         suite.expect(next.succeeded && next.value == "4", "the next script runs: " + valueOf(next));
     }
+    // An MCP client runs a script through code_run, as an agent does: the answer carries the value and the log, the calls are
+    // reported as nested, and a script that throws is a tool error with the code of the script.
+    {
+        const auto url   = suite.service.url();
+        const auto port  = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
+        const auto token = suite.service.clientEnvironment().at("WEBFRONT_MCP_TOKEN");
+        const auto hello = std::string(webfront::test::mcp::initialize);
+        const auto session = "Mcp-Session-Id: " + webfront::test::mcp::openSession(port, token, hello) + "\r\n";
+        const auto call    = [&](std::string_view name, std::string_view arguments) {
+            return webfront::test::mcp::roundTrip(port,
+                                                  webfront::test::mcp::post(port, token,
+                                                                            "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"" + std::string(name) + "\",\"arguments\":"
+                                                                                + std::string(arguments) + "}}",
+                                                                            session))
+                .body;
+        };
+        const auto good = call("code_run", R"({"script":"console.log('seen'); const r = await Promise.all([tools.measure({pin: 1}), tools.measure({pin: 2})]); return r.map((x) => x.value);"})");
+        suite.expect(good.find(R"("value":[2,4])") != std::string::npos && good.find("seen") != std::string::npos && good.find(R"("calls":2)") != std::string::npos,
+                     "code_run through MCP: " + good);
+        const auto bad = call("code_run", R"({"script":"throw new Error('nope');"})");
+        suite.expect(bad.find("\"isError\":true") != std::string::npos && bad.find("webfront.code.script") != std::string::npos && bad.find("nope") != std::string::npos,
+                     "a script that throws through MCP: " + bad);
+        const auto nested = call("code_run", R"({"script":"try { await tools.code_run({script: 'return 1'}); } catch (e) { return e.code; }"})");
+        suite.expect(nested.find("webfront.notFound") != std::string::npos, "a script cannot start a script: " + nested);
+        const auto timed = call("code_read", R"({"script":"try { await tools.set_stage({pin: 1}); } catch (e) { return e.code; }"})");
+        suite.expect(timed.find("webfront.notFound") != std::string::npos, "a reading script does not reach a tool that writes: " + timed);
+    }
     // The page that reloads while a script runs loses it: the owner is told at once, with the code of the loss.
     {
         auto ended = std::make_shared<std::promise<code::Outcome>>();
@@ -345,8 +374,10 @@ int main() {
                 },
                 mcp::expose{.model = true, .readOnly = true, .description = "Fails with a code of its own"});
             app.mcpTool("panel", [](const Probe&) {}, mcp::expose{.app = true, .description = "Only a view calls it"});
-            auto                    service = mcp::serve(app, {.name = "sandbox"});
-            code::ScriptRunner<App> runner{app, service->shared()};
+            auto tools   = code::CodeTools<App>::enable(app);
+            auto service = mcp::serve(app, {.name = "sandbox", .offerTool = tools->offer()});
+            tools->attach(*service);
+            auto& runner = tools->scripts();
             const auto              route = app.addRoute("/witness/", [&witness](const webfront::http::RouteRequest& request) {
                 witness.hit(std::string(request.path));
                 return webfront::http::textReply(webfront::http::Response::ok, "reached");
