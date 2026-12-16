@@ -1,0 +1,902 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-15
+//
+// WebFront — frontend
+// Role: macOS adapter of the native rendering contract: an AppKit window with a CAMetalLayer scene view beside a WKWebView (ADR-031, #928).
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: opt-in adapter (WEBFRONT_EMBED_WKWEBVIEW, WEBFRONT_ENABLE_NATIVE_RENDERING); main thread only; Cocoa and Metal through the Objective-C runtime, no GPU
+// call here
+
+// The Cocoa adapter of the native rendering contract (docs/NATIVE_RENDERING_MACOS.md). `Window` is a `DesktopContainer`: an NSWindow
+// whose content view holds two sibling AppKit views on the main thread, the scene view (layer-hosting, its layer a CAMetalLayer that the
+// window owns) and a WKWebView mounted by the session. The window lends the layer as a surface of kind `SurfaceKind::cocoaLayer`; the
+// engine creates its own MTLCommandQueue from `[layer device]`, presents its drawables into the layer and gives every lease back after
+// the last command that uses a drawable has completed. No Metal header is included and no Metal call is made here but the creation of
+// the layer's device: both frameworks are loaded with `dlopen`, like the Objective-C runtime the frontend already uses.
+//
+// @code
+// using namespace webfront::frontend::cocoasurface;
+// auto window = Window::create();             // throws if this is not the main thread or has no WindowServer; orUnavailable() offers nothing
+// window->show();
+// auto attachment = webfront::graphics::attachDesktop(window->interfaceLoop().executor(), window, options);
+// // ... the engine borrows the layer, presents Metal drawables into it, and gives every lease back ...
+// window->runUntilClosed();
+// session->awaitIdle(5s);
+// @endcode
+//
+// Geometry is published by revision from what AppKit reports: the size of the scene view in points, the backing scale factor of the
+// window (Retina), whether the window is visible (shown, not miniaturized, not occluded), and the maximum refresh rate of its screen.
+// A move to another screen, a change of scale, a resize and an occlusion each republish it; the drawable size of the layer follows.
+
+#pragma once
+
+#include "../components/graphics/Desktop.hpp"
+#include "../ContentPolicy.hpp"
+#include "UIExecutor.hpp"
+#include "WKWebViewWindow.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+
+#if defined(WEBFRONT_EMBED_WKWEBVIEW) && defined(__APPLE__)
+
+    #include <Block.h>
+    #include <CoreFoundation/CoreFoundation.h>
+    #include <CoreGraphics/CGGeometry.h>
+    #include <dispatch/dispatch.h>
+    #include <dlfcn.h>
+    #include <objc/message.h>
+    #include <objc/runtime.h>
+    #include <pthread.h>
+
+namespace webfront::frontend::cocoasurface {
+
+namespace cocoa = ::webfront::frontend::detail::cocoawindow;
+using cocoa::classNamed;
+using cocoa::msg;
+using cocoa::rectOf;
+
+/// @brief What this machine and this window offered, for a diagnostic.
+struct Environment {
+    bool        metal{false};
+    std::string device{};      ///< The name of the Metal device the layer uses, when there is one.
+    std::string diagnostic{};  ///< Why there is no Metal device, empty when there is one.
+    double      scale{1};      ///< The backing scale factor of the window now.
+    int         maxFramesPerSecond{0};
+    /// AppKit's own reading: the window is not visible (not shown, miniaturized, or occluded: a locked screen, a sleeping display,
+    /// another window over it). Independent of `Options::ignoreOcclusion`.
+    bool occluded{true};
+};
+
+/// @brief How the web view sits with the scene.
+enum class Layout : std::uint8_t {
+    panel,  ///< The web view is a column beside the scene (adjacent viewport).
+};
+
+/// @brief What the window keeps for a test to see that nothing is left behind.
+struct Counters {
+    std::atomic<std::size_t> views{0};           ///< Mounted web views not destroyed.
+    std::atomic<std::size_t> surfaces{0};        ///< Announced and not released.
+    std::atomic<std::size_t> released{0};        ///< Releases made.
+    std::atomic<std::size_t> releasedTwice{0};   ///< Always 0.
+    std::atomic<std::size_t> releasedAbroad{0};  ///< Releases off the interface thread: always 0.
+};
+
+struct Options {
+    std::string title{"WebFront native rendering"};
+    int         width{1100};      ///< Of the content, in points: the scene and the panel.
+    int         height{640};
+    int         panelWidth{360};  ///< The web view's width beside the scene.
+    Layout      layout{Layout::panel};
+    /// Not empty: the window offers no surface and says this, as a host that cannot present (a conformance fixture, or a policy).
+    std::string refuseSurface{};
+    /// Behave as a machine with no Metal device: the offer is empty and says so. For tests of the diagnostic.
+    bool withoutMetal{false};
+    /// Report the window visible whatever AppKit says of its occlusion. For a session where no window can be seen (a locked screen,
+    /// a sleeping display, a headless runner): frames are then submitted and complete, but nothing is displayed, and the geometry
+    /// says so no longer. Never for an application: a window that is not seen should not be presented into.
+    bool ignoreOcclusion{false};
+    /// The rules every navigation of the view obeys; the application's own origin is the one of the view's URL.
+    ContentPolicy contentPolicy{};
+};
+
+namespace detail {
+
+/// A Metal device, found without linking Metal: null when the machine has none (or Metal cannot be loaded). Retained: the caller releases it.
+inline id systemMetalDevice() {
+    static const auto create = [] {
+        void* metal = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_LAZY | RTLD_LOCAL);
+        return metal ? reinterpret_cast<id (*)()>(dlsym(metal, "MTLCreateSystemDefaultDevice")) : nullptr;
+    }();
+    return create ? create() : nullptr;
+}
+
+/// Whether this machine has a Metal device (a virtualized runner may have none): tests and examples that need one skip without it.
+inline bool metalAvailable() {
+    const auto device = systemMetalDevice();
+    if (device)
+        msg<void>(device, "release");
+    return device != nullptr;
+}
+
+/// Makes the classes of QuartzCore known to the runtime: AppKit loads it, but this does not depend on that.
+inline bool quartzCoreLoaded() {
+    static const bool loaded = dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_LAZY | RTLD_LOCAL) != nullptr;
+    return loaded;
+}
+
+inline id nsString(std::string_view value) {
+    return cocoa::string(value);
+}
+inline std::string utf8(id value) {
+    if (!value)
+        return {};
+    const auto bytes = msg<const char*>(value, "UTF8String");
+    return bytes ? bytes : "";
+}
+
+/// Sets the pointer a delegate method finds its owner by.
+inline void setOwner(id object, void* owner) noexcept {
+    object_setInstanceVariable(object, "webfrontOwner", owner);
+}
+inline void* ownerOf(id object) noexcept {
+    void* pointer = nullptr;
+    object_getInstanceVariable(object, "webfrontOwner", &pointer);
+    return pointer;
+}
+
+template <typename Function>
+void addMethod(Class cls, const char* selector, Function function, const char* signature) {
+    if (!class_addMethod(cls, sel_registerName(selector), reinterpret_cast<IMP>(function), signature))
+        throw std::runtime_error(std::string("WKWebViewSurface: cannot register ") + selector);
+}
+
+/// A class with an owner pointer, created once per process under a name that is its own.
+template <typename Configure>
+Class ownedClass(const char* name, Configure configure) {
+    if (auto existing = objc_lookUpClass(name))
+        return existing;
+    auto created = objc_allocateClassPair(objc_getClass("NSObject"), name, 0);
+    if (!created) {
+        if (auto existing = objc_lookUpClass(name))
+            return existing;
+        throw std::runtime_error(std::string("WKWebViewSurface: cannot register ") + name);
+    }
+    if (!class_addIvar(created, "webfrontOwner", sizeof(void*), static_cast<std::uint8_t>(std::countr_zero(alignof(void*))), "^v")) {
+        objc_disposeClassPair(created);
+        throw std::runtime_error("WKWebViewSurface: cannot register the owner storage");
+    }
+    configure(created);
+    objc_registerClassPair(created);
+    return created;
+}
+
+inline CGRect frameOf(id view) {
+    return cocoa::rectOf(view, "frame");
+}
+inline CGRect boundsOf(id view) {
+    return cocoa::rectOf(view, "bounds");
+}
+
+}  // namespace detail
+
+class View;
+
+/// @brief The AppKit window of the contract: a scene view with a CAMetalLayer, and the web view of the session, side by side.
+class Window final : public graphics::DesktopContainer, public std::enable_shared_from_this<Window> {
+public:
+    /// Builds the window, hidden. Throws std::runtime_error with the reason when this is not the main thread or no WindowServer
+    /// session exists; `orUnavailable()` turns that into a container that refuses. A machine with no Metal device still gets a window,
+    /// whose offer says so.
+    [[nodiscard]] static std::shared_ptr<Window> create(Options options = {}) {
+        return std::shared_ptr<Window>(new Window(std::move(options)));
+    }
+    /// The container to give a session when the window cannot be made: it offers nothing, with the reason.
+    [[nodiscard]] static std::shared_ptr<graphics::SurfaceContainer> orUnavailable(Options options = {});
+
+    Window(const Window&)            = delete;
+    Window& operator=(const Window&) = delete;
+    ~Window() override {
+        destroy();
+    }
+
+    graphics::Offer offer() override {
+        if (!settings.refuseSurface.empty())
+            return graphics::Offer::none(settings.refuseSurface);
+        if (closedFlag)
+            return graphics::Offer::none("the window is closed");
+        if (!device)
+            return graphics::Offer::none(metalWhy);
+        graphics::Offer result;
+        result.configurations.push_back({graphics::Composition::adjacentViewport, graphics::Presentation::nativeTarget, graphics::InputRouting::toolkit});
+        return result;
+    }
+
+    std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override;
+    /// Mounts a view that shows `html` (a test, a diagnostic page); it is subject to the same rules as `mountView()` for what it navigates to.
+    [[nodiscard]] std::unique_ptr<graphics::MountedView> mountHtml(std::string html);
+
+    /// Shows the window and brings it to the front.
+    void show() {
+        msg<void>(window, "makeKeyAndOrderFront:", static_cast<id>(nullptr));
+        msg<void>(application, "activateIgnoringOtherApps:", static_cast<BOOL>(true));
+        layoutPanes();
+        schedule();
+    }
+    /// Runs the main loop until the window is closed: a program with no loop of its own ends with it, after it has given back the
+    /// borrows of its engines (`Session::awaitIdle`).
+    void runUntilClosed() {
+        while (!closedFlag)
+            pumpFor(std::chrono::milliseconds(50));
+    }
+    /// Handles the events that are ready, without waiting; false when there were none.
+    bool pump() {
+        return pumpFor(std::chrono::milliseconds(0));
+    }
+    /// Handles events for at most `within`, returning as soon as nothing is pending when `within` is zero.
+    bool pumpFor(std::chrono::milliseconds within) {
+        cocoa::Owned pool(msg(classNamed("NSAutoreleasePool"), "new"));
+        bool         any   = false;
+        const auto   until = std::chrono::steady_clock::now() + within;
+        do {
+            const auto date = within.count() > 0 ? msg(classNamed("NSDate"), "dateWithTimeIntervalSinceNow:", 0.01) : msg(classNamed("NSDate"), "distantPast");
+            for (int round = 0; round < 64; ++round) {
+                const auto event = msg(application,
+                                       "nextEventMatchingMask:untilDate:inMode:dequeue:",
+                                       ~0UL,
+                                       date,
+                                       reinterpret_cast<id>(const_cast<__CFString*>(kCFRunLoopDefaultMode)),
+                                       static_cast<BOOL>(true));
+                if (!event)
+                    break;
+                msg<void>(application, "sendEvent:", event);
+                any = true;
+            }
+            if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true) == kCFRunLoopRunHandledSource)
+                any = true;
+            tickOnce();
+        } while (std::chrono::steady_clock::now() < until);
+        return any;
+    }
+    /// The interface loop of this window: work scheduled on its executor runs on the main thread.
+    [[nodiscard]] frontend::UIExecutorHost& interfaceLoop() noexcept {
+        return *uiHost;
+    }
+    [[nodiscard]] Environment environment() {
+        Environment result;
+        result.metal      = device != nullptr;
+        result.diagnostic = metalWhy;
+        if (device)
+            result.device = detail::utf8(msg(device, "name"));
+        result.scale    = backingScale();
+        result.occluded = !(msg<BOOL>(window, "isVisible") && !msg<BOOL>(window, "isMiniaturized")
+                            && (msg<unsigned long>(window, "occlusionState") & 2UL) != 0);
+        if (const auto screen = msg(window, "screen"); screen && msg<BOOL>(screen, "respondsToSelector:", sel_registerName("maximumFramesPerSecond")))
+            result.maxFramesPerSecond = static_cast<int>(msg<long>(screen, "maximumFramesPerSecond"));
+        return result;
+    }
+
+    // ---- what a test, or an application that makes the window wait, drives ----
+
+    /// Counts the window as visible whatever AppKit says of its occlusion (see `Options::ignoreOcclusion`), from now on.
+    void ignoreOcclusion(bool ignore) {
+        settings.ignoreOcclusion = ignore;
+        tickOnce();
+    }
+    /// The window announces no surface by itself while held: the application decides when (see `deferSurface()`).
+    void holdSurface(bool hold) noexcept {
+        holding = hold;
+    }
+    /// The window starts making its surface and completes it only at `completeSurface()`: a host whose creation is asynchronous.
+    void deferSurface() {
+        holding = true;
+        if (!announced && !pendingTicket)
+            pendingTicket = windowSurfaceRequested();
+    }
+    void completeSurface() noexcept {
+        holding = false;
+    }
+    /// The geometry last published to the session, empty before the surface.
+    [[nodiscard]] const std::optional<graphics::Geometry>& publishedGeometry() const noexcept {
+        return published;
+    }
+    [[nodiscard]] bool surfaceRequested() const noexcept {
+        return pendingTicket.has_value();
+    }
+    [[nodiscard]] bool surfaceAnnounced() const noexcept {
+        return announced;
+    }
+    /// A surface that was being made is refused, as a host that could not create it.
+    void failPendingSurface(std::string why) {
+        if (pendingTicket)
+            windowSurfaceFailed(std::move(why), std::exchange(pendingTicket, std::nullopt).value());
+    }
+    /// The target of the surface is gone (the layer, the device, the display): engines stop, and a new layer is made.
+    void dropTarget(std::string why) {
+        announced = false;
+        pendingTicket.reset();
+        published.reset();
+        detachLayer();
+        windowSurfaceLost(std::move(why));
+        schedule();  // a host that owns its loop gets the next turn that makes the new surface
+    }
+    /// A new session replaces the one the window served: it starts from no surface.
+    [[nodiscard]] std::unique_ptr<graphics::Subscription> watch(std::weak_ptr<graphics::ContainerEvents> events) override {
+        if (watched())
+            windowLost();  // the session that was served loses its surface, view and proof: the window serves the new one alone
+        resetAnnouncement();
+        auto subscription = DesktopContainer::watch(std::move(events));
+        schedule();
+        return subscription;
+    }
+    void watchEnded() override {
+        resetAnnouncement();
+    }
+    /// The user closes the window.
+    void close() {
+        if (!closedFlag)
+            msg<void>(window, "close");
+    }
+    /// Gives the scene this size, in points, and the window the room for it beside the panel.
+    void resize(int width, int height) {
+        const CGSize wanted{static_cast<CGFloat>(width + settings.panelWidth), static_cast<CGFloat>(height)};
+        msg<void, CGSize>(window, "setContentSize:", wanted);
+        layoutPanes();
+        tickOnce();
+    }
+    /// The size of the scene view, in points, as the layout gave it.
+    [[nodiscard]] std::pair<int, int> sceneSize() {
+        const auto bounds = detail::boundsOf(sceneView);
+        return {static_cast<int>(bounds.size.width), static_cast<int>(bounds.size.height)};
+    }
+    /// The frames of the two views in the content view: the scene, then the web view (empty before one is mounted).
+    [[nodiscard]] std::pair<CGRect, CGRect> paneFrames();
+    [[nodiscard]] bool                      closed() const noexcept {
+        return closedFlag;
+    }
+    /// Moves the window to another backing scale or screen as AppKit would report it, to test what the geometry does with it:
+    /// the handler is the one the window delegate runs.
+    void backingChanged() {
+        layoutPanes();
+        tickOnce();
+    }
+    /// Which view AppKit gives a point of the content view (in points, origin at the lower left): "scene", "web" or "none".
+    [[nodiscard]] std::string viewAt(double x, double y);
+    /// Runs `script` in the web view of the session and returns its value as text; empty when there is no view, on failure or on timeout.
+    /// Pumps the loop meanwhile, on the interface thread.
+    [[nodiscard]] std::optional<std::string> evaluate(const std::string& script, std::chrono::milliseconds within = std::chrono::seconds(10)) {
+        return webView ? evaluateIn(webView, script, within) : std::nullopt;
+    }
+    /// The layer of the scene view, null before the first surface.
+    [[nodiscard]] id sceneLayer() const noexcept {
+        return layer;
+    }
+    [[nodiscard]] id nativeWindow() const noexcept {
+        return window;
+    }
+    /// True while this object lives: a view that outlives the window asks before it touches it.
+    [[nodiscard]] std::shared_ptr<bool> alive() const noexcept {
+        return aliveFlag;
+    }
+    [[nodiscard]] const std::shared_ptr<Counters>& counters() const noexcept {
+        return held;
+    }
+
+private:
+    friend class View;
+
+    std::optional<std::string> evaluateIn(id target, const std::string& script, std::chrono::milliseconds within) {
+        auto answer  = std::make_shared<std::optional<std::optional<std::string>>>();
+        auto handler = ^(id result, id error) {
+            if (error || !result)
+                *answer = std::optional<std::string>{};
+            else
+                *answer = std::optional<std::string>{detail::utf8(msg(result, "description"))};
+        };
+        cocoa::Owned source(detail::nsString(script));
+        const auto   heap = Block_copy(handler);
+        msg<void>(target, "evaluateJavaScript:completionHandler:", source.value, heap);
+        Block_release(heap);
+        const auto limit = std::chrono::steady_clock::now() + within;
+        const auto alive = aliveFlag;
+        while (!*answer && std::chrono::steady_clock::now() < limit && *alive)
+            pumpFor(std::chrono::milliseconds(20));
+        return *answer ? **answer : std::optional<std::string>{};
+    }
+
+    explicit Window(Options options) : settings(std::move(options)), uiHost(std::make_shared<frontend::UIExecutorHost>()) {
+        if (!pthread_main_np())
+            throw std::runtime_error("WKWebViewSurface: create the window on the main thread");
+        cocoa::Owned pool(msg(classNamed("NSAutoreleasePool"), "new"));
+        application = msg(classNamed("NSApplication"), "sharedApplication");
+        if (!application)
+            throw std::runtime_error("WKWebViewSurface: no NSApplication (a WindowServer session is required)");
+        // A program that has not set a policy is a background process for AppKit: give it a Dock tile and windows that can show.
+        if (msg<long>(application, "activationPolicy") == 2L)
+            msg<BOOL>(application, "setActivationPolicy:", 0L);
+        msg<void>(application, "finishLaunching");
+        if (settings.withoutMetal) {
+            metalWhy = "this machine has no Metal device (simulated for the test)";
+        } else if (!detail::quartzCoreLoaded() || !objc_getClass("CAMetalLayer")) {
+            metalWhy = "QuartzCore does not provide CAMetalLayer on this system";
+        } else if ((device = detail::systemMetalDevice()); !device) {
+            metalWhy = "this machine has no Metal device (MTLCreateSystemDefaultDevice returned nothing)";
+        }
+        const CGRect bounds{
+            {                                   0,                                     0},
+            {static_cast<CGFloat>(settings.width), static_cast<CGFloat>(settings.height)}
+        };
+        window = msg(msg(classNamed("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:", bounds, 15UL, 2UL, static_cast<BOOL>(false));
+        if (!window)
+            throw std::runtime_error("WKWebViewSurface: cannot create the window (a WindowServer session is required)");
+        msg<void>(window, "setReleasedWhenClosed:", static_cast<BOOL>(false));
+        {
+            cocoa::Owned title(detail::nsString(settings.title));
+            msg<void>(window, "setTitle:", title.value);
+        }
+        content = msg(msg(classNamed("NSView"), "alloc"), "initWithFrame:", bounds);
+        msg<void>(window, "setContentView:", content);
+        sceneView = msg(msg(classNamed("NSView"), "alloc"), "initWithFrame:", bounds);
+        msg<void>(content, "addSubview:", sceneView);
+        delegate = msg(msg(reinterpret_cast<id>(delegateClass()), "alloc"), "init");
+        detail::setOwner(delegate, this);
+        msg<void>(window, "setDelegate:", delegate);
+        msg<void>(window, "center");
+        // The loop: the main queue runs the executor's jobs, woken from any thread.
+        uiHost->attach([host = std::weak_ptr<frontend::UIExecutorHost>{uiHost}] {
+            auto* waker = new std::weak_ptr<frontend::UIExecutorHost>(host);
+            dispatch_async_f(dispatch_get_main_queue(), waker, [](void* data) {
+                std::unique_ptr<std::weak_ptr<frontend::UIExecutorHost>> owner{static_cast<std::weak_ptr<frontend::UIExecutorHost>*>(data)};
+                cocoa::Owned                                             pool(msg(classNamed("NSAutoreleasePool"), "new"));
+                if (const auto target = owner->lock())
+                    target->drain();
+            });
+        });
+    }
+
+    static Class delegateClass() {
+        return detail::ownedClass("WebFrontSurfaceWindowDelegate", [](Class cls) {
+            const auto changed = +[](id self, SEL, id) {
+                if (auto* target = static_cast<Window*>(detail::ownerOf(self)))
+                    target->onWindowChange();
+            };
+            for (const char* name : {"windowDidResize:",
+                                     "windowDidMove:",
+                                     "windowDidChangeBackingProperties:",
+                                     "windowDidChangeScreen:",
+                                     "windowDidChangeOcclusionState:",
+                                     "windowDidMiniaturize:",
+                                     "windowDidDeminiaturize:",
+                                     "windowDidExpose:"})
+                detail::addMethod(cls, name, changed, "v@:@");
+            detail::addMethod(
+                cls,
+                "windowWillClose:",
+                +[](id self, SEL, id) {
+                    if (auto* target = static_cast<Window*>(detail::ownerOf(self)))
+                        target->onWindowClosing();
+                },
+                "v@:@");
+        });
+    }
+
+    [[nodiscard]] double backingScale() {
+        const double scale = msg<double>(window, "backingScaleFactor");
+        return scale > 0 ? scale : 1.0;
+    }
+
+    /// What AppKit says of the scene view now.
+    [[nodiscard]] graphics::Geometry geometry() {
+        const auto bounds  = detail::boundsOf(sceneView);
+        const auto scale   = backingScale();
+        bool       visible = msg<BOOL>(window, "isVisible") && !msg<BOOL>(window, "isMiniaturized");
+        if (visible && !settings.ignoreOcclusion)
+            visible = (msg<unsigned long>(window, "occlusionState") & 2UL) != 0;  // NSWindowOcclusionStateVisible
+        std::optional<double> refresh;
+        if (const auto screen = msg(window, "screen"); screen && msg<BOOL>(screen, "respondsToSelector:", sel_registerName("maximumFramesPerSecond")))
+            if (const auto rate = msg<long>(screen, "maximumFramesPerSecond"); rate > 0)
+                refresh = static_cast<double>(rate);
+        return {
+            .bounds    = {.x = 0, .y = 0, .width = bounds.size.width, .height = bounds.size.height},
+            .scale     = scale,
+            .rotation  = graphics::Rotation::none,
+            .safeArea  = {},
+            .visible   = visible && bounds.size.width >= 1 && bounds.size.height >= 1,
+            .refreshHz = refresh
+        };
+    }
+
+    /// Places the two panes in the content view and makes the layer follow the scene view.
+    void layoutPanes();
+
+    /// Tells the layer the pixels it covers; a size of zero is left as it was (Metal refuses to give a drawable for it).
+    void sizeLayer(const graphics::Geometry& where) {
+        if (!layer)
+            return;
+        msg<void, double>(layer, "setContentsScale:", where.scale);
+        const auto bounds = detail::boundsOf(sceneView);
+        msg<void, CGRect>(layer,
+                          "setFrame:",
+                          CGRect{
+                              {0, 0},
+                              bounds.size
+        });
+        const double width = bounds.size.width * where.scale, height = bounds.size.height * where.scale;
+        if (width >= 1 && height >= 1)
+            msg<void, CGSize>(layer, "setDrawableSize:", CGSize{std::floor(width + 0.5), std::floor(height + 0.5)});
+    }
+
+    /// A CAMetalLayer for the scene view, on the device of the window.
+    id makeLayer(const graphics::Geometry& where) {
+        const auto made = msg(msg(classNamed("CAMetalLayer"), "alloc"), "init");
+        msg<void>(made, "setDevice:", device);
+        msg<void, unsigned long>(made, "setPixelFormat:", 80UL);  // MTLPixelFormatBGRA8Unorm
+        msg<void, BOOL>(made, "setFramebufferOnly:", false);      // an engine may copy into its drawables
+        msg<void, BOOL>(made, "setOpaque:", true);
+        layer = made;
+        // A layer-hosting view: the layer is set before the view asks for one, and AppKit never replaces it.
+        msg<void>(sceneView, "setLayer:", made);
+        msg<void, BOOL>(sceneView, "setWantsLayer:", true);
+        sizeLayer(where);
+        return made;
+    }
+    void detachLayer() {
+        if (layer) {
+            msg<void>(sceneView, "setLayer:", static_cast<id>(nullptr));
+            layer = nullptr;
+        }
+    }
+
+    void resetAnnouncement() {
+        announced = false;
+        pendingTicket.reset();
+        published.reset();
+        detachLayer();
+    }
+
+    /// Asks the main queue for a turn of `tickOnce()`: a window shown or watched while the application's own loop runs announces
+    /// its surface without anyone pumping it.
+    void schedule() {
+        auto* context = new std::weak_ptr<Window>(weak_from_this());
+        dispatch_async_f(dispatch_get_main_queue(), context, [](void* data) {
+            std::unique_ptr<std::weak_ptr<Window>> owner{static_cast<std::weak_ptr<Window>*>(data)};
+            if (const auto self = owner->lock())
+                self->tickOnce();
+        });
+    }
+
+    void onWindowChange() noexcept {
+        try {
+            if (closedFlag)
+                return;
+            layoutPanes();
+            tickOnce();
+        } catch (...) {
+            // The session refused a notification that changes nothing here.
+        }
+    }
+    void onWindowClosing() noexcept {
+        try {
+            closedFlag = true;
+            resetAnnouncement();
+            windowClosed();  // the session detaches and destroys the view while the window still exists
+        } catch (...) {
+            // Closing goes on: the window is leaving.
+        }
+    }
+
+    void tickOnce() {
+        if (closedFlag || holding || !device)
+            return;
+        const auto where = geometry();
+        const bool ready = where.bounds.width >= 1 && where.bounds.height >= 1 && msg<BOOL>(window, "isVisible");
+        if (!announced && !pendingTicket && ready)
+            pendingTicket = windowSurfaceRequested();  // empty while nothing watches: asked again at the next turn
+        if (pendingTicket && ready) {
+            const auto              ticket = *std::exchange(pendingTicket, std::nullopt);
+            const auto              made   = makeLayer(where);
+            graphics::NativeSurface surface{.kind   = graphics::SurfaceKind::cocoaLayer,
+                                            .handle = made,
+                                            .release =
+                                                [made, counts = held, thread = uiThread, once = std::make_shared<std::atomic<bool>>(false)] {
+                                                    if (once->exchange(true)) {
+                                                        ++counts->releasedTwice;
+                                                        return;
+                                                    }
+                                                    ++counts->released;
+                                                    --counts->surfaces;
+                                                    if (std::this_thread::get_id() != thread)
+                                                        ++counts->releasedAbroad;
+                                                    msg<void>(made, "release");
+                                                },
+                                            .ticket   = ticket,
+                                            .geometry = where};
+            ++held->surfaces;
+            if (windowSurface(std::move(surface), ticket)) {
+                announced = true;
+                published = where;
+            } else if (layer == made) {
+                detachLayer();  // refused: the session released it already
+            }
+        } else if (announced) {
+            sizeLayer(where);
+            if (!published || !(where == *published)) {
+                published = where;
+                windowResized(where);
+            }
+        }
+    }
+
+    void destroy() noexcept {
+        *aliveFlag = false;
+        if (window) {
+            if (!closedFlag) {
+                closedFlag = true;
+                try {
+                    resetAnnouncement();
+                    windowClosed();
+                } catch (...) {
+                    // The session's own teardown is not this window's to report.
+                }
+            }
+            detail::setOwner(delegate, nullptr);
+            msg<void>(window, "setDelegate:", static_cast<id>(nullptr));
+            msg<void>(window, "orderOut:", static_cast<id>(nullptr));
+            msg<void>(window, "close");
+        }
+        detachLayer();
+        for (auto* object : {&sceneView, &content, &delegate, &window, &device})
+            if (*object)
+                msg<void>(std::exchange(*object, nullptr), "release");
+        uiHost->close();
+    }
+
+    Options                                   settings;
+    std::shared_ptr<bool>                     aliveFlag = std::make_shared<bool>(true);
+    std::shared_ptr<Counters>                 held      = std::make_shared<Counters>();
+    std::thread::id                           uiThread  = std::this_thread::get_id();
+    std::shared_ptr<frontend::UIExecutorHost> uiHost;
+    id                                        application{nullptr};
+    id                                        window{nullptr};
+    id                                        content{nullptr};
+    id                                        sceneView{nullptr};
+    id                                        delegate{nullptr};
+    id                                        layer{nullptr};    ///< The CAMetalLayer of the current surface, owned by the scene view.
+    id                                        device{nullptr};   ///< The MTLDevice of the layers; null when there is none (and `metalWhy` says why).
+    id                                        webView{nullptr};  ///< The web view mounted, null before one is.
+    std::string                               metalWhy;
+    bool                                      closedFlag{false};
+    bool                                      holding{false};
+    bool                                      announced{false};
+    std::optional<graphics::CreationTicket>   pendingTicket;
+    std::optional<graphics::Geometry>         published;
+};
+
+/// @brief A container that is never offered a surface: the toolkit is missing or there is no WindowServer, and it says why.
+class UnavailableContainer final : public graphics::DesktopContainer {
+public:
+    explicit UnavailableContainer(std::string reason) : why(std::move(reason)) { }
+    graphics::Offer offer() override {
+        return graphics::Offer::none(why);
+    }
+    std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest&) override {
+        return nullptr;
+    }
+
+private:
+    std::string why;
+};
+
+inline std::shared_ptr<graphics::SurfaceContainer> Window::orUnavailable(Options options) {
+    try {
+        return create(std::move(options));
+    } catch (const std::exception& error) {
+        return std::make_shared<UnavailableContainer>(error.what());
+    }
+}
+
+/// @brief The web view of a session, in the window's content view.
+class View final : public graphics::MountedView {
+public:
+    View(Window& owner, graphics::ViewLoad plan, webfront::detail::BoundContentPolicy rules, std::string html = {})
+        : window(&owner), policy(std::move(rules)), alive(owner.alive()), ownHtml(!html.empty()) {
+        // The address first: a view that cannot be made leaves nothing behind (a constructor that throws does not run the destructor).
+        id url = nullptr;
+        if (!ownHtml) {
+            cocoa::Owned address(detail::nsString(plan.url));
+            url = msg(classNamed("NSURL"), "URLWithString:", address.value);
+            if (!url)
+                throw std::runtime_error("WKWebViewSurface: the URL of the view is not valid");
+        }
+        cocoa::Owned configuration(msg(classNamed("WKWebViewConfiguration"), "new"));
+        // Its own data store, in memory: what a page of this window keeps does not reach the application's frontend or a profile.
+        msg<void>(configuration.value, "setWebsiteDataStore:", msg(classNamed("WKWebsiteDataStore"), "nonPersistentDataStore"));
+        if (!plan.startScript.empty()) {
+            cocoa::Owned source(detail::nsString(plan.startScript));
+            cocoa::Owned script(
+                msg(msg(classNamed("WKUserScript"), "alloc"), "initWithSource:injectionTime:forMainFrameOnly:", source.value, 0L, static_cast<BOOL>(true)));
+            msg<void>(msg(configuration.value, "userContentController"), "addUserScript:", script.value);
+        }
+        // A window that is not the key window of an active application still runs the page: the scene keeps moving beside it.
+        view = msg(msg(classNamed("WKWebView"), "alloc"), "initWithFrame:configuration:", detail::boundsOf(owner.content), configuration.value);
+        if (!view)
+            throw std::runtime_error("WKWebViewSurface: cannot create the web view");
+        navigation = msg(msg(reinterpret_cast<id>(delegateClass()), "alloc"), "init");
+        detail::setOwner(navigation, this);
+        msg<void>(view, "setNavigationDelegate:", navigation);
+        counters = owner.held;
+        ++counters->views;
+        msg<void>(owner.content, "addSubview:", view);
+        owner.webView = view;
+        owner.layoutPanes();
+        if (ownHtml) {
+            cocoa::Owned page(detail::nsString(html));
+            msg(view, "loadHTMLString:baseURL:", page.value, static_cast<id>(nullptr));
+        } else {
+            msg(view, "loadRequest:", msg(classNamed("NSURLRequest"), "requestWithURL:", url));
+        }
+    }
+    View(const View&)            = delete;
+    View& operator=(const View&) = delete;
+    ~View() override {
+        detail::setOwner(navigation, nullptr);
+        msg<void>(view, "setNavigationDelegate:", static_cast<id>(nullptr));
+        msg<void>(view, "stopLoading");
+        msg<void>(view, "removeFromSuperview");
+        if (*alive && window->webView == view)
+            window->webView = nullptr;
+        msg<void>(navigation, "release");
+        msg<void>(view, "release");
+        --counters->views;
+    }
+    [[nodiscard]] id native() const noexcept {
+        return view;
+    }
+    /// Runs `script` in the page and returns its value as text, pumping the loop meanwhile; empty on failure or timeout.
+    [[nodiscard]] std::optional<std::string> evaluate(const std::string& script, std::chrono::milliseconds within = std::chrono::seconds(10)) {
+        return *alive ? window->evaluateIn(view, script, within) : std::nullopt;
+    }
+    /// Whether the page is still loading its main document.
+    [[nodiscard]] bool loading() const {
+        return msg<BOOL>(view, "isLoading");
+    }
+    /// Navigations the content policy refused.
+    [[nodiscard]] std::size_t refused() const noexcept {
+        return blocked;
+    }
+
+private:
+    static Class delegateClass() {
+        return detail::ownedClass("WebFrontSurfaceNavigation", [](Class cls) {
+            detail::addMethod(
+                cls,
+                "webView:decidePolicyForNavigationAction:decisionHandler:",
+                +[](id self, SEL, id, id action, void (^decision)(long)) {
+                    auto* view = static_cast<View*>(detail::ownerOf(self));
+                    if (!view) {
+                        decision(0);
+                        return;
+                    }
+                    decision(view->admits(action) ? 1 : 0);
+                },
+                "v@:@@@?");
+            // A redirect does not necessarily produce another navigation-action callback: the response is checked too.
+            detail::addMethod(
+                cls,
+                "webView:decidePolicyForNavigationResponse:decisionHandler:",
+                +[](id self, SEL, id, id response, void (^decision)(long)) {
+                    auto* view = static_cast<View*>(detail::ownerOf(self));
+                    decision(view && view->admitsResponse(response) ? 1 : 0);
+                },
+                "v@:@@@?");
+            // A page may not open another window: the views of a session are the ones the host mounts.
+            detail::addMethod(
+                cls,
+                "webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:",
+                +[](id, SEL, id, id, id, id) -> id {
+                    return nullptr;
+                },
+                "@@:@@@@");
+        });
+    }
+    bool admitsResponse(id response) {
+        if (!msg<BOOL>(response, "isForMainFrame"))
+            return true;
+        const auto url  = msg(msg(response, "response"), "URL");
+        const auto text = detail::utf8(url ? msg(url, "absoluteString") : nullptr);
+        if ((ownHtml && (text == "about:blank" || text.empty())) || policy.allowsNavigation(text))
+            return true;
+        ++blocked;
+        return false;
+    }
+    bool admits(id action) {
+        const auto url   = msg(msg(action, "request"), "URL");
+        const auto text  = detail::utf8(url ? msg(url, "absoluteString") : nullptr);
+        const bool local = ownHtml && (text == "about:blank" || text.empty());
+        if (local || policy.allowsNavigation(text))
+            return true;
+        ++blocked;
+        return false;
+    }
+
+    Window*                              window;
+    webfront::detail::BoundContentPolicy policy;
+    std::shared_ptr<bool>                alive;
+    std::shared_ptr<Counters>            counters;
+    bool                                 ownHtml;
+    id                                   view{nullptr};
+    id                                   navigation{nullptr};
+    std::size_t                          blocked{0};
+};
+
+inline std::unique_ptr<graphics::MountedView> Window::mountView(const graphics::ViewRequest& request) {
+    webfront::detail::BoundContentPolicy rules{request.url, settings.contentPolicy};
+    auto                                 plan = graphics::planViewLoad(request, rules);
+    if (!plan)
+        throw std::runtime_error(plan.error());
+    return std::make_unique<View>(*this, std::move(*plan), std::move(rules));
+}
+
+inline std::unique_ptr<graphics::MountedView> Window::mountHtml(std::string html) {
+    webfront::detail::BoundContentPolicy rules{"http://127.0.0.1:9002/", settings.contentPolicy};
+    return std::make_unique<View>(*this, graphics::ViewLoad{.url = "about:blank", .startScript = {}}, std::move(rules), std::move(html));
+}
+
+inline void Window::layoutPanes() {
+    if (closedFlag)
+        return;
+    const auto   area  = detail::boundsOf(content);
+    const double width = area.size.width, height = area.size.height;
+    const double panel = std::min<double>(settings.panelWidth, width);
+    const double scene = std::max(0.0, width - panel);
+    msg<void, CGRect>(sceneView,
+                      "setFrame:",
+                      CGRect{
+                          {    0,      0},
+                          {scene, height}
+    });
+    if (webView)
+        msg<void, CGRect>(webView,
+                          "setFrame:",
+                          CGRect{
+                              {scene,      0},
+                              {panel, height}
+        });
+    if (layer)
+        sizeLayer(geometry());
+}
+
+inline std::pair<CGRect, CGRect> Window::paneFrames() {
+    return {detail::frameOf(sceneView), webView ? detail::frameOf(webView) : CGRect{}};
+}
+
+inline std::string Window::viewAt(double x, double y) {
+    // hitTest: takes the point in the coordinates of the superview, whose origin is the content view's own.
+    const auto hit = msg(content, "hitTest:", CGPoint{static_cast<CGFloat>(x), static_cast<CGFloat>(y)});
+    if (!hit)
+        return "none";
+    if (hit == sceneView || msg<BOOL>(hit, "isDescendantOf:", sceneView))
+        return "scene";
+    if (webView && (hit == webView || msg<BOOL>(hit, "isDescendantOf:", webView)))
+        return "web";
+    return "none";
+}
+
+}  // namespace webfront::frontend::cocoasurface
+
+#endif

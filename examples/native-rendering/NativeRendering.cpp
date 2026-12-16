@@ -8,6 +8,7 @@
 // LLM: example entry point; this build runs on the test host with the engine that draws nothing; real hosts come with their adapters
 
 #include "Engine.hpp"
+#include "MacWindow.hpp"
 #include "Presenter.hpp"
 #include "SceneControls.hpp"
 #include "SceneUI.hpp"
@@ -29,7 +30,11 @@
 // owns the engine and its thread; the host owns the window and its loop; WebFront only carries the commands of the web
 // interface and the telemetry of the engine. No pixel crosses the bridge.
 //
-//   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz]
+//   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz] [--window]
+//
+// `--window` (macOS, built with WEBFRONT_EMBED_WKWEBVIEW): the real stage, an AppKit window with the scene drawn by Metal into
+// the CAMetalLayer it lends and the page of the commands beside it (docs/NATIVE_RENDERING_MACOS.md); it runs for --seconds, or
+// until closed when --seconds is 0.
 //
 // This executable runs without any graphics SDK on the host of the test component and the engine of `SimulatedEngine`: it
 // exercises the attachment, the surface lifecycle and the pacing, and prints what each mode submitted. A host with a real
@@ -44,6 +49,7 @@ struct Options {
     std::uint32_t                   load{1};
     double                          seconds{1.0};
     double                          rate{60.0};
+    bool                            window{false};
 };
 
 std::optional<Options> parse(int argc, char** argv) {
@@ -90,6 +96,8 @@ std::optional<Options> parse(int argc, char** argv) {
                     return std::nullopt;
                 }
                 options.seconds = *seconds;
+            } else if (argument == "--window") {
+                options.window = true;
             } else if (argument == "--rate") {
                 const auto text = value();
                 if (!text)
@@ -109,8 +117,9 @@ std::optional<Options> parse(int argc, char** argv) {
             return std::nullopt;
         }
     }
-    if (options.seconds <= 0 || options.seconds > 3600 || options.rate < 1 || options.rate > 1000) {
-        std::cerr << "--seconds must be in (0, 3600] and --rate in [1, 1000]\n";
+    // 0 seconds is "until the window is closed": only the window can wait for that.
+    if (options.seconds < 0 || (options.seconds == 0 && !options.window) || options.seconds > 3600 || options.rate < 1 || options.rate > 1000) {
+        std::cerr << "--seconds must be in (0, 3600] (0 too with --window) and --rate in [1, 1000]\n";
         return std::nullopt;
     }
     return options;
@@ -122,6 +131,18 @@ int main(int argc, char** argv) {
     const auto options = parse(argc, argv);
     if (!options)
         return 2;
+    if (options->window) {
+#if defined(__APPLE__) && defined(WEBFRONT_EMBED_WKWEBVIEW)
+        if (options->modes != std::vector<nativerender::Mode>{nativerender::Mode::panel}) {
+            std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
+            return 2;
+        }
+        return runMacWindow(options->seconds, options->load, options->rate);
+#else
+        std::cerr << "--window needs macOS and a build with -DWEBFRONT_EMBED_WKWEBVIEW=ON (docs/NATIVE_RENDERING_MACOS.md)\n";
+        return 2;
+#endif
+    }
 
     // The host: a loop that the thread turns, and a container that stands for the window.
     webfront::graphics::testing::TestLoop loop;

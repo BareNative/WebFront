@@ -30,6 +30,7 @@
 #include <string>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace nativerender {
 
@@ -38,14 +39,35 @@ class SceneCommands {
 public:
     /// `layout` runs on the interface thread when the mode changes: the host moves its web view. `session` and `controls`
     /// must outlive the commands.
-    SceneCommands(webfront::graphics::Session& viewSession, Controls& sharedControls, std::function<void(Mode)> onLayout)
-        : session(viewSession), controls(sharedControls), layout(std::move(onLayout)) { }
+    SceneCommands(webfront::graphics::Session& viewSession, Controls& sharedControls, std::function<void(Mode)> onLayout, std::vector<Mode> offered = {})
+        : SceneCommands(
+              [&viewSession] {
+                  // Not owned: `viewSession` outlives the commands.
+                  return std::shared_ptr<webfront::graphics::Session>{std::shared_ptr<void>{}, &viewSession};
+              },
+              sharedControls,
+              std::move(onLayout),
+              std::move(offered)) { }
+    /// For an application whose commands are registered before its session exists (the server starts before the window mounts its
+    /// view): `source` gives the session, or null while there is none, and a command then fails like one of a replaced view. A command keeps the
+    /// session it was given until it returns: an application that lets go of its own reference while a callback runs destroys nothing under it.
+    SceneCommands(std::function<std::shared_ptr<webfront::graphics::Session>()> source,
+                  Controls&                                                     sharedControls,
+                  std::function<void(Mode)>                                     onLayout,
+                  std::vector<Mode>                                             offered = {})
+        : session(std::move(source)), controls(sharedControls), layout(std::move(onLayout)), modes(std::move(offered)) { }
 
     /// The refusal, if any, is the text of the rejection the page receives.
     [[nodiscard]] std::expected<void, std::string> submit(const webfront::ViewGrant& grant, const Command& command) const {
         if (auto valid = controls.check(command); !valid)
             return std::unexpected(valid.error());
-        const auto allowed = session.defer(grant, [shared = &controls, onLayout = layout, command] {
+        // A host that lays the page out in one way only refuses the other modes instead of acknowledging them.
+        if (const auto* mode = std::get_if<SetMode>(&command); mode && !modes.empty() && std::ranges::find(modes, mode->mode) == modes.end())
+            return std::unexpected("this window does not offer the mode " + std::string(toString(mode->mode)));
+        const auto current = session();
+        if (!current)
+            return std::unexpected("the scene has no session yet");
+        const auto allowed = current->defer(grant, [shared = &controls, onLayout = layout, command] {
             if (shared->post(command))
                 if (const auto* mode = std::get_if<SetMode>(&command); mode && onLayout)
                     onLayout(mode->mode);
@@ -56,15 +78,19 @@ public:
     }
     /// Whether the holder of `grant` is the view of the session.
     [[nodiscard]] std::expected<void, std::string> check(const webfront::ViewGrant& grant) const {
-        if (const auto allowed = session.access(grant); !allowed)
+        const auto current = session();
+        if (!current)
+            return std::unexpected("the scene has no session yet");
+        if (const auto allowed = current->access(grant); !allowed)
             return std::unexpected(std::string(toString(allowed.error())));
         return {};
     }
 
 private:
-    webfront::graphics::Session& session;
-    Controls&                    controls;
-    std::function<void(Mode)>    layout;
+    std::function<std::shared_ptr<webfront::graphics::Session>()> session;
+    Controls&                                                     controls;
+    std::function<void(Mode)>                                     layout;
+    std::vector<Mode>                                             modes;  ///< The modes the host lays out; empty: all of them.
 };
 
 /// The page: controls and a read-out, with every call's rejection shown, never left unhandled.

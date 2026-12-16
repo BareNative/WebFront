@@ -18,8 +18,8 @@ foreach(header IN LISTS headers)
     if(header MATCHES "/components/graphics/")
         continue()
     endif()
-    # The one adapter that is the graphics component's own: it joins it to a toolkit, and nothing includes it.
-    if(header MATCHES "/frontend/WebKitGTKSurface\\.hpp$")
+    # The adapters that are the graphics component's own: each joins it to a toolkit, and nothing includes them.
+    if(header MATCHES "/frontend/(WebKitGTKSurface|WKWebViewSurface)\\.hpp$")
         continue()
     endif()
     file(STRINGS "${header}" includes REGEX "#[ \t]*include.*graphics/")

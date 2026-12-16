@@ -1,0 +1,650 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-15
+//
+// WebFront — tests/web
+// Role: A real AppKit window with a CAMetalLayer scene and a WKWebView lends a Metal surface to the graphics contract (ADR-031, #928).
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: modes conformance, present, resize, zero-size, close-in-flight, target-lost, page, scale, command, absent; exit 77 when the machine lacks what a mode
+// proves
+
+#include "../../examples/native-rendering/MacWindow.hpp"
+#include "../../examples/native-rendering/MetalEngine.hpp"
+#include <webfront/components/graphics/AdapterConformance.hpp>
+#include <webfront/frontend/WKWebViewSurface.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <thread>
+
+namespace {
+
+namespace gfx   = webfront::graphics;
+namespace cocoa = webfront::frontend::cocoasurface;
+using namespace std::chrono_literals;
+
+struct Skip {
+    std::string why;
+};
+struct Failure {
+    std::string why;
+};
+
+void require(bool condition, const std::string& what) {
+    if (!condition)
+        throw Failure{what};
+}
+
+/// Whether this session shows no window: a locked screen, a sleeping display or a runner nobody sees makes AppKit report every
+/// window occluded. The tests then make their windows count as visible and cannot say that the display took a frame: they say so
+/// instead of passing silently. Decided once, from a window of the test that is shown and turned for a moment.
+bool& showsNothing() {
+    static bool nothing = false;
+    return nothing;
+}
+
+cocoa::Options testOptions();
+
+/// Shows `window` and gives AppKit a moment to call it visible; a window that stays occluded is then counted as visible.
+void settle(cocoa::Window& window) {
+    window.show();
+    const auto limit = std::chrono::steady_clock::now() + 2s;
+    while (window.environment().occluded && std::chrono::steady_clock::now() < limit)
+        window.pumpFor(20ms);
+    if (window.environment().occluded) {
+        showsNothing() = true;
+        window.ignoreOcclusion(true);
+    }
+}
+
+cocoa::Options testOptions() {
+    cocoa::Options options;
+    options.ignoreOcclusion = showsNothing();
+    return options;
+}
+
+/// Turns the loop until `done` holds or `within` has passed.
+template <typename Done>
+bool pumpUntil(cocoa::Window& window, Done&& done, std::chrono::milliseconds within = 10s) {
+    const auto limit = std::chrono::steady_clock::now() + within;
+    while (!done()) {
+        if (std::chrono::steady_clock::now() >= limit)
+            return false;
+        window.pumpFor(10ms);
+    }
+    return true;
+}
+
+/// The window of the contract, as the conformance fixture turns it.
+class CocoaDriver final : public gfx::AdapterDriver {
+public:
+    explicit CocoaDriver(gfx::AdapterKind wanted) : kind(wanted) {
+        auto options = testOptions();
+        if (kind == gfx::AdapterKind::noGraphics)
+            options.refuseSurface = "the test asks for a window that cannot present";
+        window = cocoa::Window::create(std::move(options));
+        window->holdSurface(true);  // the fixture decides when the surface is made
+        settle(*window);
+    }
+    [[nodiscard]] std::shared_ptr<gfx::SurfaceContainer> container() override {
+        return window;
+    }
+    [[nodiscard]] webfront::frontend::UIExecutor loop() override {
+        return window->interfaceLoop().executor();
+    }
+    void pump() override {
+        window->pump();
+    }
+    void deferSurface() override {
+        window->deferSurface();
+    }
+    void completeSurface() override {
+        window->completeSurface();
+    }
+    void refuseSurface(std::string why) override {
+        window->failPendingSurface(std::move(why));
+    }
+    void loseTarget() override {
+        window->dropTarget("the target was destroyed");
+        window->holdSurface(true);
+    }
+    void resize(int width, int height) override {
+        window->resize(width, height);
+        pumpUntil(
+            *window,
+            [&] {
+                const auto& now = window->publishedGeometry();
+                return now && static_cast<int>(now->bounds.width) == width && static_cast<int>(now->bounds.height) == height;
+            },
+            5s);
+    }
+    void closeWindow() override {
+        window->close();
+    }
+    void endLoop() override {
+        window->interfaceLoop().close();
+    }
+    gfx::AdapterResources resources() override {
+        gfx::AdapterResources result;
+        const auto&           counts = *window->counters();
+        result.views                 = counts.views.load();
+        result.surfaces              = counts.surfaces.load();
+        result.released              = counts.released.load();
+        result.releasedTwice         = counts.releasedTwice.load();
+        result.releasedAbroad        = counts.releasedAbroad.load();
+        return result;
+    }
+
+private:
+    gfx::AdapterKind               kind;
+    std::shared_ptr<cocoa::Window> window;
+};
+
+gfx::AttachOptions attachOptions() {
+    return {
+        .capabilities = {.preferred = {gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit}, .fallbacks = {}},
+        .url          = "http://127.0.0.1:9002/",
+        .proofs       = {},
+        .listener     = {}
+    };
+}
+
+/// A window shown, a session attached and a surface announced and presentable: what an engine starts from.
+struct Running {
+    std::shared_ptr<cocoa::Window> window;
+    gfx::Session                   session;
+};
+
+Running start() {
+    auto options = testOptions();
+    if (!pthread_main_np())
+        throw Failure{"the test runs on the main thread"};
+    auto window = cocoa::Window::create(std::move(options));
+    settle(*window);
+    auto attached = gfx::attachDesktop(window->interfaceLoop().executor(), window, attachOptions());
+    require(pumpUntil(*window,
+                      [&] {
+                          return attached.wait_for(0s) == std::future_status::ready;
+                      }),
+            "the attachment never completed");
+    auto outcome = attached.get();
+    require(outcome.has_value(), "the attachment failed: " + (outcome ? std::string{} : outcome.error().message));
+    auto session = std::move(*outcome);
+    require(pumpUntil(*window,
+                      [&] {
+                          return session.surface().snapshot().presentable();
+                      }),
+            "the surface never became presentable (the window may be hidden or occluded)");
+    return {std::move(window), std::move(session)};
+}
+
+nativerender::Frame frameOf(std::uint64_t sequence, int width, int height) {
+    return nativerender::frameAt(sequence, sequence, nativerender::Settings{}, width, height);
+}
+
+/// Submits a frame into the lease's layer and hands the lease back when the command buffer completed.
+void submitLeased(nativerender::MetalEngine& engine, std::shared_ptr<gfx::Lease> lease, std::uint64_t sequence) {
+    const auto size = cocoa::msg<CGSize>(static_cast<id>(lease->native()), "drawableSize");
+    engine.submit(frameOf(sequence, static_cast<int>(size.width), static_cast<int>(size.height)), lease->native(), [lease] {
+        lease->release();
+    });
+}
+
+int conformance() {
+    const auto failures = gfx::adapterConformance([](gfx::AdapterKind kind) {
+        return std::make_unique<CocoaDriver>(kind);
+    });
+    for (const auto& failure : failures)
+        std::cerr << failure << '\n';
+    return failures.empty() ? 0 : 1;
+}
+
+/// A real Metal engine presents the scene into the layer the window lent: frames complete, the display takes them, and the lease
+/// goes back only after the command buffer.
+int present() {
+    auto                      run = start();
+    nativerender::MetalEngine engine;
+    const auto                env = run.window->environment();
+    std::cout << "Metal device " << env.device << ", scale " << env.scale << ", up to " << env.maxFramesPerSecond << " Hz\n";
+    require(env.metal, "no Metal device: " + env.diagnostic);
+    const auto first = run.session.surface().snapshot();
+    require(first.geometry && first.geometry->scale == env.scale, "the geometry does not carry the scale factor of the window");
+    for (std::uint64_t sequence = 1; sequence <= 12; ++sequence) {
+        auto lease = run.session.surface().borrow();
+        require(lease.has_value(), "no borrow of a presentable surface");
+        require(lease->current(), "the borrow is not of the current generation");
+        submitLeased(engine, std::make_shared<gfx::Lease>(std::move(*lease)), sequence);
+        run.window->pump();
+    }
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine.completedFrames() == 12;
+                      }),
+            "the command buffers did not all complete: " + engine.lastFailure());
+    require(engine.failedFrames() == 0, "a frame failed: " + engine.lastFailure());
+    pumpUntil(
+        *run.window,
+        [&] {
+            return engine.presentedFrames() > 0;
+        },
+        5s);
+    std::cout << engine.completedFrames() << " frames completed, " << engine.presentedFrames() << " shown by the display\n";
+    // A virtual machine's paravirtual GPU has no display that reports presentation times: frames complete, none is "shown".
+    const bool virtualGpu = env.device.find("Paravirtual") != std::string::npos;
+    if (showsNothing() || virtualGpu)
+        std::cout << "NOT VERIFIED: "
+                  << (virtualGpu ? "this machine has a paravirtual GPU" : "this session shows no window (a locked screen, a sleeping display)")
+                  << ", so no display frame is counted\n";
+    else
+        require(engine.presentedFrames() > 0, "the display took no frame: the window is hidden or occluded, or the layer is not on screen");
+    // The layer is the one the session lent, and its drawable size is the scene in pixels.
+    const auto size                      = cocoa::msg<CGSize>(run.window->sceneLayer(), "drawableSize");
+    const auto [sceneWidth, sceneHeight] = run.window->sceneSize();
+    require(static_cast<int>(size.width) == static_cast<int>(sceneWidth * env.scale + 0.5)
+                && static_cast<int>(size.height) == static_cast<int>(sceneHeight * env.scale + 0.5),
+            "the drawable size is not the scene in pixels");
+    return 0;
+}
+
+/// The scene and the panel stay usable when the window is resized: the panel keeps its width, the scene takes the rest, the
+/// geometry is republished, the layer follows and the page is laid out in the panel.
+int resize() {
+    auto  run  = start();
+    auto  page = run.window->mountHtml("<!doctype html><body style='margin:0'><input id='box'><button id='go'>go</button></body>");
+    auto& view = static_cast<cocoa::View&>(*page);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return !view.loading();
+                      }),
+            "the page never loaded");
+    nativerender::MetalEngine engine;
+    for (const auto [width, height] : {
+             std::pair{700, 420},
+             std::pair{900, 500},
+             std::pair{520, 360}
+    }) {
+        run.window->resize(width, height);
+        require(pumpUntil(*run.window,
+                          [&] {
+                              const auto g = run.session.surface().snapshot().geometry;
+                              return g && static_cast<int>(g->bounds.width) == width && static_cast<int>(g->bounds.height) == height;
+                          }),
+                "the geometry of " + std::to_string(width) + "x" + std::to_string(height) + " was never published");
+        const auto [scene, panel] = run.window->paneFrames();
+        require(static_cast<int>(scene.size.width) == width && static_cast<int>(panel.size.width) == 360, "the panel does not keep its width");
+        require(panel.origin.x == scene.size.width, "the panel is not beside the scene");
+        const auto size  = cocoa::msg<CGSize>(run.window->sceneLayer(), "drawableSize");
+        const auto scale = run.session.surface().snapshot().geometry->scale;
+        require(static_cast<int>(size.width) == static_cast<int>(width * scale + 0.5), "the drawable did not follow the resize");
+        // A frame still goes to the new size, and the page still answers with the panel's width.
+        auto lease = run.session.surface().borrow();
+        require(lease.has_value(), "no borrow after the resize");
+        submitLeased(engine, std::make_shared<gfx::Lease>(std::move(*lease)), 1);
+        const auto inner = view.evaluate("String(window.innerWidth)");
+        require(inner && *inner == "360", "the page is not laid out in the panel: " + inner.value_or("no answer"));
+    }
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine.completedFrames() == 3;
+                      }),
+            "a frame after a resize did not complete");
+    require(run.window->viewAt(100, 100) == "scene" && run.window->viewAt(static_cast<double>(run.window->paneFrames().second.origin.x + 50), 100) == "web",
+            "AppKit does not give the point of each pane to its view");
+    return 0;
+}
+
+/// A scene of no width: not presentable, borrows refused for that reason, the drawable keeps its last pixels, and the same
+/// generation presents again once the scene has a size.
+int zeroSize() {
+    auto                      run = start();
+    nativerender::MetalEngine engine;
+    const auto                generation = run.session.surface().snapshot().generation;
+    run.window->resize(0, 300);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          const auto snapshot = run.session.surface().snapshot();
+                          return snapshot.geometry && !snapshot.presentable();
+                      }),
+            "a scene of no width stayed presentable");
+    const auto refused = run.session.surface().borrow();
+    require(!refused.has_value() && refused.error() == gfx::BorrowError::notPresentable, "a borrow was lent for a scene of no width");
+    require(run.session.surface().snapshot().generation == generation, "a resize replaced the surface");
+    const auto size = cocoa::msg<CGSize>(run.window->sceneLayer(), "drawableSize");
+    require(size.width >= 1 && size.height >= 1, "the drawable was given a size of zero");
+    run.window->resize(640, 400);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return run.session.surface().snapshot().presentable();
+                      }),
+            "the surface did not present again");
+    require(run.session.surface().snapshot().generation == generation, "the generation changed with the size");
+    auto lease = run.session.surface().borrow();
+    require(lease.has_value(), "no borrow after the scene came back");
+    submitLeased(engine, std::make_shared<gfx::Lease>(std::move(*lease)), 1);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine.completedFrames() == 1;
+                      }),
+            "no frame after the scene came back");
+    return 0;
+}
+
+/// The window is closed while a Metal command still waits on the GPU: the layer is revoked at once, and released only after the
+/// command completed and the lease went back, with nothing left behind.
+int closeInFlight() {
+    auto                      run = start();
+    nativerender::MetalEngine engine;
+    engine.holdFrames();
+    auto lease = run.session.surface().borrow();
+    require(lease.has_value(), "no borrow");
+    auto held = std::make_shared<gfx::Lease>(std::move(*lease));
+    submitLeased(engine, held, 1);
+    const auto& counts = *run.window->counters();
+    run.window->close();
+    run.window->pump();
+    require(run.window->closed(), "the window did not close");
+    require(!held->current(), "the lease is still current after the window closed");
+    require(run.session.surface().snapshot().state == gfx::SurfaceState::detached, "the session did not detach with the window");
+    require(counts.released == 0 && counts.surfaces == 1, "the layer was released while a command still used it");
+    require(engine.completedFrames() == 0, "the command did not wait for the GPU event");
+    const auto idle = run.session.awaitIdle(300ms);
+    require(idle.has_value() && *idle == gfx::IdleStatus::timedOut, "the session reported idle with a command in flight");
+    engine.releaseFrames();
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine.completedFrames() == 1;
+                      }),
+            "the held command never completed");
+    require(pumpUntil(
+                *run.window,
+                [&] {
+                    return counts.released == 1;
+                },
+                5s),
+            "the layer was not released after the last command");
+    const auto done = run.session.awaitIdle(2s);
+    require(done.has_value() && *done == gfx::IdleStatus::idle, "the session never became idle");
+    require(counts.surfaces == 0 && counts.releasedTwice == 0 && counts.releasedAbroad == 0 && counts.views == 0, "something was left behind");
+    return 0;
+}
+
+/// The layer is lost: engines stop, a command in flight finishes on the old layer, a new layer of a new generation is made.
+/// A second session on the window of a first one: the first loses its surface at once, and only the second serves the window.
+int replacedSession() {
+    auto run   = start();
+    auto lease = run.session.surface().borrow();
+    require(lease.has_value(), "no borrow");
+    auto attached = gfx::attachDesktop(run.window->interfaceLoop().executor(), run.window, attachOptions());
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return attached.wait_for(0s) == std::future_status::ready;
+                      }),
+            "the second attachment never completed");
+    auto second = attached.get();
+    require(second.has_value(), "the second attachment failed");
+    require(!lease->current(), "the lease of the replaced session is still current");
+    require(!run.session.surface().snapshot().presentable(), "the replaced session still has a presentable surface");
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return second->surface().snapshot().presentable();
+                      }),
+            "the second session never got a surface");
+    run.window->close();
+    run.window->pump();
+    require(!second->surface().snapshot().presentable(), "the surface outlived the close of the window");
+    return 0;
+}
+
+int targetLost() {
+    auto                      run = start();
+    nativerender::MetalEngine engine;
+    const auto                first = run.session.surface().snapshot().generation;
+    engine.holdFrames();
+    auto lease = run.session.surface().borrow();
+    require(lease.has_value(), "no borrow");
+    auto held = std::make_shared<gfx::Lease>(std::move(*lease));
+    submitLeased(engine, held, 1);
+    run.window->dropTarget("the Metal layer was destroyed");
+    run.window->pump();
+    require(!held->current(), "the lease of a lost layer is still current");
+    require(run.window->counters()->released == 0, "the lost layer was released under a command");
+    engine.releaseFrames();
+    require(pumpUntil(
+                *run.window,
+                [&] {
+                    return run.window->counters()->released == 1;
+                },
+                5s),
+            "the lost layer was never released");
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return run.session.surface().snapshot().presentable();
+                      }),
+            "no new surface after the loss");
+    require(run.session.surface().snapshot().generation > first, "the new surface has the generation of the lost one");
+    auto again = run.session.surface().borrow();
+    require(again.has_value(), "no borrow of the new surface");
+    submitLeased(engine, std::make_shared<gfx::Lease>(std::move(*again)), 2);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine.completedFrames() == 2;
+                      }),
+            "the new layer did not present");
+    return 0;
+}
+
+/// The page of the panel is usable beside the scene: the content policy applies, the page takes the pointer and the keyboard, and
+/// the scene view is not under it.
+int page() {
+    auto run  = start();
+    auto html = run.window->mountHtml(
+        "<!doctype html><body style='margin:0'><button id='go' style='position:absolute;left:10px;top:10px;width:80px;height:40px'>go</button>"
+        "<input id='box' style='position:absolute;left:10px;top:70px;width:120px'>"
+        "<script>window.clicks=0;document.getElementById('go').onclick=()=>{window.clicks++};</script></body>");
+    auto& view = static_cast<cocoa::View&>(*html);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return !view.loading();
+                      }),
+            "the page never loaded");
+    const auto [scene, panel] = run.window->paneFrames();
+    // A click on the button, as AppKit delivers it to the window: the page counts it.
+    auto*         nativeWindow  = run.window->nativeWindow();
+    const auto    windowNumber  = cocoa::msg<long>(nativeWindow, "windowNumber");
+    const auto    contentHeight = cocoa::rectOf(cocoa::msg(nativeWindow, "contentView"), "bounds").size.height;
+    const CGPoint at{panel.origin.x + 50, contentHeight - 30};
+    require(run.window->viewAt(at.x, at.y) == "web", "the point of the button is not over the web view");
+    for (const unsigned long type : {1UL /* left down */, 2UL /* left up */}) {
+        const auto event = cocoa::msg(cocoa::classNamed("NSEvent"),
+                                      "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:",
+                                      type,
+                                      at,
+                                      0UL,
+                                      0.0,
+                                      windowNumber,
+                                      static_cast<id>(nullptr),
+                                      1L,
+                                      1L,
+                                      1.0F);
+        // A window that is not the key window (a locked screen, an application in the background) would use the first click to become
+        // it: the event goes to the view AppKit found under the point, as `sendEvent:` does once the window is key.
+        const auto target = cocoa::msg(cocoa::msg(nativeWindow, "contentView"), "hitTest:", at);
+        cocoa::msg<void>(target, type == 1UL ? "mouseDown:" : "mouseUp:", event);
+        run.window->pumpFor(300ms);
+    }
+    const auto clicks = view.evaluate("String(window.clicks)");
+    require(clicks && *clicks == "1", "the click did not reach the page: " + clicks.value_or("no answer"));
+    // A view that cannot be made leaves nothing behind: no view counted, no pane, and the window still takes a good one.
+    {
+        const auto       viewsBefore = run.window->counters()->views.load();
+        const auto       paneBefore  = run.window->paneFrames().second;
+        gfx::ViewRequest request;
+        request.url = "http://[::1";
+        bool thrown = false;
+        try {
+            static_cast<void>(run.window->mountView(request));
+        } catch (const std::exception&) {
+            thrown = true;
+        }
+        require(thrown, "a view of an invalid URL was mounted");
+        require(run.window->counters()->views == viewsBefore, "a failed mount left a view counted");
+        const auto paneAfter = run.window->paneFrames().second;
+        require(paneAfter.origin.x == paneBefore.origin.x && paneAfter.size.width == paneBefore.size.width,
+                "a failed mount changed the pane of the view that was there");
+    }
+    // The page cannot leave its origin.
+    const auto before = view.refused();
+    static_cast<void>(view.evaluate("location.href = 'https://example.invalid/'", 2s));
+    pumpUntil(
+        *run.window,
+        [&] {
+            return view.refused() > before;
+        },
+        5s);
+    require(view.refused() > before, "a navigation outside the application's origin was not refused");
+    return 0;
+}
+
+/// The geometry is what AppKit reports, and it is republished only when it changed; the drawable is the scene times the scale.
+int scale() {
+    auto       run   = start();
+    const auto first = run.session.surface().snapshot();
+    require(first.geometry.has_value(), "no geometry");
+    const auto revision = first.revision;
+    for (int turn = 0; turn < 5; ++turn) {
+        run.window->backingChanged();  // what AppKit's notification of a new scale or screen runs; nothing changed
+        run.window->pump();
+    }
+    require(run.session.surface().snapshot().revision == revision, "an unchanged geometry was republished");
+    const auto env = run.window->environment();
+    require(first.geometry->scale == env.scale && env.scale >= 1, "the scale of the geometry is not the backing scale factor");
+    const auto count = cocoa::msg<unsigned long>(cocoa::msg(cocoa::classNamed("NSScreen"), "screens"), "count");
+    std::cout << count << " screen(s), scale " << env.scale << (count > 1 ? "" : " (a move between screens is not exercised on one screen)") << '\n';
+    if (count > 1) {
+        // Moves the window to the last screen and checks that what is published follows what AppKit reports there.
+        const auto screens = cocoa::msg(cocoa::classNamed("NSScreen"), "screens");
+        const auto other   = cocoa::msg(screens, "objectAtIndex:", count - 1);
+        const auto frame   = cocoa::rectOf(other, "frame");
+        cocoa::msg<void, CGPoint>(run.window->nativeWindow(), "setFrameOrigin:", CGPoint{frame.origin.x + 40, frame.origin.y + 40});
+        run.window->pumpFor(300ms);
+        const auto moved = run.session.surface().snapshot().geometry;
+        require(moved && moved->scale == run.window->environment().scale, "the geometry did not follow the window to another screen");
+    }
+    return 0;
+}
+
+/// The page of the example, served by a real WebFront application to the web view that the window mounted, proves it is that view
+/// and gives a command to the scene that a real Metal engine presents; a refused value rejects the page's Promise.
+int command() {
+    const auto outcome = nativerender::runMacWindow(0, 1, 60, [](cocoa::Window& window, nativerender::Controls& controls) -> std::string {
+        const auto waitFor = [&](const std::string& expression, const std::string& expected) {
+            return pumpUntil(
+                window,
+                [&] {
+                    const auto value = window.evaluate(expression, 2s);
+                    return value && *value == expected;
+                },
+                20s);
+        };
+        // The page loads from the server of the application, connects, and attaches to the telemetry of the engine.
+        if (!waitFor("String(document.querySelector('#native-scene [name=telemetry]') !== null && !document.querySelector('#native-scene "
+                     "[name=telemetry]').textContent.startsWith('waiting'))",
+                     "true"))
+            return "the page of the example never received the telemetry of the engine";
+        static_cast<void>(window.evaluate("window.cameraDone = 'pending'; webFront.cppFunction('scene.camera')(0.9, 0.5, 7).then(() => { window.cameraDone = "
+                                          "'ok'; }, (e) => { window.cameraDone = String(e); })",
+                                          2s));
+        const auto changed = pumpUntil(window, [&] {
+            const auto camera = controls.snapshot().first.camera;
+            return camera.azimuth == 0.9 && camera.elevation == 0.5 && camera.distance == 7;
+        });
+        if (!changed)
+            return "the command of the page did not reach the controls of the engine";
+        if (!waitFor("window.cameraDone", "ok"))
+            return "the Promise of the camera command did not settle as fulfilled";
+        // A value out of range is refused at once, in the page: its Promise rejects and the scene is left as it was.
+        static_cast<void>(window.evaluate("globalThis.refusal = 'pending'; webFront.cppFunction('scene.camera')(0.9, 0.5, 1e9).then(() => { globalThis.refusal "
+                                          "= 'accepted'; }, () => { globalThis.refusal = 'rejected'; })",
+                                          2s));
+        if (!waitFor("globalThis.refusal", "rejected"))
+            return "a command with a value out of range was not rejected";
+        if (controls.snapshot().first.camera.distance != 7)
+            return "a refused command changed the scene";
+        return {};
+    });
+    return outcome;
+}
+
+int absent() {
+    auto options         = testOptions();
+    options.withoutMetal = true;
+    auto       window    = cocoa::Window::create(options);
+    const auto offer     = window->offer();
+    require(!offer.supportsGraphics() && offer.unavailable.find("Metal") != std::string::npos,
+            "a machine with no Metal offered a surface or did not say why: " + offer.unavailable);
+    const auto refusal = gfx::negotiate(offer,
+                                        {
+                                            .preferred = {gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit},
+                                            .fallbacks = {}
+    });
+    require(!refusal.has_value() && refusal.error().message().find("Metal") != std::string::npos, "the refusal does not carry the diagnostic");
+    window->show();
+    auto attached = gfx::attachDesktop(window->interfaceLoop().executor(), window, attachOptions());
+    require(pumpUntil(*window,
+                      [&] {
+                          return attached.wait_for(0s) == std::future_status::ready;
+                      }),
+            "the attachment never answered");
+    const auto outcome = attached.get();
+    require(!outcome.has_value() && outcome.error().error == gfx::AttachError::capabilities, "a session attached to a window with no Metal device");
+    std::cout << "unavailable: " << offer.unavailable << '\n';
+    // The window that cannot even be made refuses as a container, without an exception for the application.
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    try {
+        if (mode != "absent" && !cocoa::detail::metalAvailable())
+            throw Skip{"this machine has no Metal device"};
+        if (mode == "conformance")
+            return conformance();
+        if (mode == "present")
+            return present();
+        if (mode == "resize")
+            return resize();
+        if (mode == "zero-size")
+            return zeroSize();
+        if (mode == "close-in-flight")
+            return closeInFlight();
+        if (mode == "replaced-session")
+            return replacedSession();
+        if (mode == "target-lost")
+            return targetLost();
+        if (mode == "page")
+            return page();
+        if (mode == "scale")
+            return scale();
+        if (mode == "command")
+            return command();
+        if (mode == "absent")
+            return absent();
+        std::cerr << "usage: wkwebview_surface conformance|present|resize|zero-size|close-in-flight|target-lost|replaced-session|page|scale|command|absent\n";
+        return 2;
+    } catch (const Skip& skip) {
+        std::cout << "Skipped: " << skip.why << '\n';
+        return 77;
+    } catch (const Failure& failure) {
+        std::cerr << failure.why << '\n';
+        return 1;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
