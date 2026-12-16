@@ -212,9 +212,9 @@ struct webfront::bridge::Struct<mcpcodetests::Probe> {
 
 const Scenario mcpCodeCalls{"The calls of a script follow the path of a direct call", [] {
                                 using namespace mcpcodetests;
-                                Running  running;
-                                Received received;
+                                Received received;  // what an execution may still write is declared before the service that stops it
                                 Told     told;
+                                Running  running;
                                 auto     engine = std::make_shared<Scripted>();
 
                                 then("parallel calls are answered and reported as the calls of their execution", [&] {
@@ -294,9 +294,9 @@ const Scenario mcpCodeAdmission{
     "A script is held to the audience and the write switch of a direct call",
     [] {
         using namespace mcpcodetests;
-        Running  running;
         Received received;
         Told     told;
+        Running  running;
         auto     engine = std::make_shared<Scripted>();
 
         then("a tool of a view alone, and an unknown one, are unknown tools", [&] {
@@ -357,8 +357,8 @@ const Scenario mcpCodeLimits{
     "Each bound of an execution ends it, with a code that says which",
     [] {
         using namespace mcpcodetests;
-        Running    running;
         Told       told;
+        Running    running;
         auto       engine = std::make_shared<Scripted>();
         const auto ended  = [&](std::size_t count) {
             return eventually([&] {
@@ -443,9 +443,9 @@ const Scenario mcpCodeLimits{
 
 const Scenario mcpCodeEnd{"Whatever ends an execution stops its engine and its calls, and reports once", [] {
                               using namespace mcpcodetests;
-                              Running  running;
                               Received received;
                               Told     told;
+                              Running  running;
                               auto     engine = std::make_shared<Scripted>();
 
                               then("a cancellation ends a script waiting for a tool, and the late result is dropped", [&] {
@@ -524,9 +524,9 @@ const Scenario mcpCodeOtherSessions{
     "A script that waits does not keep other sessions from being served",
     [] {
         using namespace mcpcodetests;
-        Running  running;
-        Received received;
+        Received received;  // declared before the service, which stops an execution that is still alive when the scenario ends
         Told     told;
+        Running  running;
         auto     engine = std::make_shared<Scripted>();
         engine->program = [&](const std::shared_ptr<code::Channel>& channel) {
             for (int i = 0; i < 4; ++i)
@@ -559,8 +559,8 @@ const Scenario mcpCodeRaces{
     "An execution that is ended while it starts or reports is still stopped and still joined",
     [] {
         using namespace mcpcodetests;
-        Running running;
         Told    told;
+        Running running;
         then("refused calls count toward the budget, so that a script cannot loop on a tool that is not there", [&] {
             auto            engine = std::make_shared<Scripted>();
             code::Limits    few;
@@ -642,8 +642,8 @@ const Scenario mcpCodeJoin{
     [] {
         using namespace mcpcodetests;
         then("close returns after a start that was running has returned", [] {
-            Running running;
             Told    told;
+            Running running;
             struct Slow final : code::Engine {
                 std::atomic<bool> inStart{false}, release{false}, startReturned{false};
                 void              start(std::string, std::weak_ptr<code::Channel>) override {
@@ -677,9 +677,9 @@ const Scenario mcpCodeJoin{
 const Scenario mcpCodeCloseAll{"Closing the service stops every script, even when the owner of one blocks", [] {
                                    using namespace mcpcodetests;
                                    then("the second script is told to stop while the first owner is still blocked", [] {
-                                       Running           running;
                                        std::atomic<bool> release{false}, firstIn{false};
                                        Told              told;
+                                       Running           running;
                                        auto              first  = std::make_shared<Scripted>();
                                        auto              second = std::make_shared<Scripted>();
                                        const auto        a      = code::Execution::start(running.host(), first, running.request(), [&](code::Outcome) {
@@ -703,11 +703,11 @@ const Scenario mcpCodeCloseAll{"Closing the service stops every script, even whe
 
 const Scenario mcpCodeOffer{"A script sees the catalogue its client was offered, no more", [] {
                                 using namespace mcpcodetests;
-                                Running running{[](std::string_view tool, std::string_view client) {
-                                    return !(tool == "measure" && client == "agent");
-                                }};
                                 Told     told;
                                 Received received;
+                                Running  running{[](std::string_view tool, std::string_view client) {
+                                    return !(tool == "measure" && client == "agent");
+                                }};
                                 auto     engine = std::make_shared<Scripted>();
                                 then("a tool withheld from the client is unknown to its script", [&] {
                                     engine->program = [&](const std::shared_ptr<code::Channel>& channel) {

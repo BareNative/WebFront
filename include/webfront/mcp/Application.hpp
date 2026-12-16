@@ -334,22 +334,26 @@ struct Host {
 
     /// Refuses further calls, stops the scripts and ends the calls that wait.
     void close() {
-        std::set<std::shared_ptr<PendingCall>>                                  ending;
-        std::vector<std::function<void(std::string_view, std::string_view)>> scripts;
+        using Stop = std::function<void(std::string_view, std::string_view)>;
+        std::set<std::shared_ptr<PendingCall>> ending;
+        std::vector<std::unique_ptr<Stop>>     scripts;
         {
             const std::scoped_lock lock{mutex};
             closed = true;
             ending = pending;
             for (const auto& [number, stop] : executions)
-                scripts.push_back(stop);
+                scripts.push_back(std::make_unique<Stop>(stop));
         }
         // The scripts are stopped from a thread of their own: the owner of one may block in its end, and the wait below, which
         // has a bound, must still be reached. The thread holds only what stops them (each holds its execution weakly).
-        // One thread for each, so that the owner of one that blocks cannot keep the others from being told to stop.
+        // One thread for each, so that the owner of one that blocks cannot keep the others from being told to stop. A thread is
+        // the only holder of its function (it is moved there, not copied), and the thread is not joined: nothing here may
+        // touch what it releases.
         for (auto& stop : scripts)
             std::thread([stop = std::move(stop)] {
-                stop(bridge_code::cancelled, "The MCP service closed; the effect of the script is unknown");
+                (*stop)(bridge_code::cancelled, "The MCP service closed; the effect of the script is unknown");
             }).detach();
+        scripts.clear();
         for (const auto& call : ending)
             call->abandon(bridge_code::cancelled, "The MCP service closed; the effect of the call is unknown");
         std::unique_lock lock{mutex};
