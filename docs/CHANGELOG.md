@@ -15,6 +15,7 @@ breaking change.
 
 ### Added
 
+- ADR-032 proposes that an application's MCP can run an agent's script, which calls the exposed tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine ([ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md), #943).
 - An optional contract of native rendering surfaces: capabilities with explicit fallbacks, sessions on a host's loop, borrowed surfaces and a test host ([NATIVE_RENDERING](NATIVE_RENDERING.md), ADR-031, #900).
 - The path that desktop adapters of native rendering surfaces share: container events, view load plan with content policy and proof, non-blocking attachment and a conformance fixture, with `webfront_link_graphics()` and the opt-in `WEBFRONT_ENABLE_NATIVE_RENDERING` ([NATIVE_RENDERING](NATIVE_RENDERING.md#desktop-adapters), #923).
 - A view a host mounts itself can prove which view it is, and its rights end with its proof ([NATIVE_RENDERING](NATIVE_RENDERING.md#views-and-access), #910).
