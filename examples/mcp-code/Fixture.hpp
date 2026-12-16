@@ -170,8 +170,12 @@ public:
             [](const PinArguments& arguments) {
                 if (arguments.pin.size() < 2 || arguments.pin[0] != 'P')
                     throw webfront::BridgeError("bench:unknown-pin", "No such pin");
-                const int index = std::atoi(arguments.pin.c_str() + 1);
-                if (index < 0 || index > 23 || pinName(index) != arguments.pin)
+                // The names the bench has are the only ones that count: a number outside `int` is never converted.
+                int index = -1;
+                for (int candidate = 0; candidate < 24 && index < 0; ++candidate)
+                    if (pinName(candidate) == arguments.pin)
+                        index = candidate;
+                if (index < 0)
                     throw webfront::BridgeError("bench:unknown-pin", "No such pin");
                 return Measurement{.pin = arguments.pin, .volts = voltsOf(index), .unit = "V"};
             },

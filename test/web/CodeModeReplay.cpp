@@ -195,10 +195,14 @@ int main() {
                             // The pin the fixture defines as the highest, computed apart from the answers that were read.
                             double      truth = -1;
                             std::string truthPin;
+                            int         truthCount = 0;
                             for (int i = 0; i < 24; ++i)
-                                if (mcp_code::pinName(i).starts_with("P1") && mcp_code::voltsOf(i) > truth) {
-                                    truth    = mcp_code::voltsOf(i);
-                                    truthPin = mcp_code::pinName(i);
+                                if (mcp_code::pinName(i).starts_with("P1")) {
+                                    ++truthCount;
+                                    if (mcp_code::voltsOf(i) > truth) {
+                                        truth    = mcp_code::voltsOf(i);
+                                        truthPin = mcp_code::pinName(i);
+                                    }
                                 }
                             record("measures", "direct", direct, 0, read && bestPin == truthPin && std::abs(best - truth) < 1e-9);
                             const auto before = nested.load();
@@ -206,7 +210,12 @@ int main() {
                             const auto answer = script.call(
                                 "code_read",
                                 R"({"script":"const pins = (await tools.list_pins()).pins.filter((p) => p.startsWith('P1'));\nconst all = await Promise.all(pins.map((pin) => tools.measure({pin})));\nall.sort((a, b) => b.volts - a.volts);\nreturn {pin: all[0].pin, volts: all[0].volts, count: all.length};"})");
-                            const bool ok = has(answer, "\"pin\":\"" + bestPin + "\"");
+                            // The answer is read, not searched: the pin, the voltage and the count must all be what the fixture defines.
+                            bool ok = false;
+                            if (const auto content = structured(answer)) {
+                                const webfront::mcp::transport::Object value{webfront::mcp::transport::Object{*content, bodyLimit}.raw("value"), bodyLimit};
+                                ok = value.string("pin") == truthPin && std::abs(std::stod(value.raw("volts")) - truth) < 1e-9 && value.raw("count") == std::to_string(truthCount);
+                            }
                             record("measures", "webfront-code", script, nested.load() - before, ok);
                         }
                         // The search in a large result.
