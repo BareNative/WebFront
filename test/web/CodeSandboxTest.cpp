@@ -221,6 +221,21 @@ void cases(Suite& suite, Witness& witness, const std::string& origin, const std:
         const auto next = suite.run("return 1 + 1;");
         suite.expect(next.succeeded && next.value == "2", "the next script runs: " + valueOf(next));
     }
+    // The text of a script is data: closing the wrapper does not run anything before the setup of the Worker, and on an
+    // engine where the policy alone does not cover CacheStorage, the removal of the globals still holds.
+    {
+        const auto inject = suite.run("}, false); await caches.open('x'); workerMain(async (tools, console) => {");
+        suite.expect(!inject.succeeded && inject.code == code::codes::script, "a script that tries to close its wrapper is a script error: " + valueOf(inject));
+        const auto after = suite.run("return typeof caches;");
+        suite.expect(after.succeeded && after.value == "\"undefined\"", "caches are still removed after it: " + valueOf(after));
+    }
+    // What the page relays is refused when it is over its bound, not cut into a valid-looking result.
+    {
+        const auto huge = suite.run("return 'x'.repeat(5 * 1024 * 1024);");
+        suite.expect(!huge.succeeded && huge.code == code::codes::limit, "a result of 5 MiB: " + valueOf(huge));
+        const auto longLine = suite.run("console.log('z'.repeat(10000));\nreturn 1;");
+        suite.expect(longLine.succeeded && longLine.log.find("[line cut]") != std::string::npos, "a long line says it was cut");
+    }
     // What the script cannot return, throws or cannot be parsed.
     {
         const auto cyclic = suite.run("const a = {};\na.self = a;\nreturn a;");

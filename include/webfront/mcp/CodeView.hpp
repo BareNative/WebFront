@@ -97,11 +97,19 @@ inline constexpr std::string_view runner = R"JS(
             state.ids.add(id);
             tell("webfront.code.call", run, id, tool, args);
         } else if (message.type === "log") {
-            if (typeof message.text !== "string" || state.lines >= maxLogLines || state.bytes >= maxLogBytes)
+            if (typeof message.text !== "string")
                 return;
+            if (state.lines >= maxLogLines || state.bytes >= maxLogBytes) {
+                // Said once, so that the owner knows the log was cut here and not by its own bound.
+                if (!state.logFull) {
+                    state.logFull = true;
+                    tell("webfront.code.log", run, "[the log was cut: the page relays no more lines]");
+                }
+                return;
+            }
             ++state.lines;
             state.bytes += message.text.length;
-            tell("webfront.code.log", run, message.text.slice(0, 4096));
+            tell("webfront.code.log", run, message.text.slice(0, 4112));  // 4096 characters and the mark of a line the frame cut
         } else if (message.type === "done") {
             finish(run, message.ok === true, typeof message.value === "string" ? message.value : "null",
                    typeof message.code === "string" ? message.code : "", typeof message.message === "string" ? message.message : "");
@@ -129,7 +137,7 @@ inline constexpr std::string_view runner = R"JS(
             frame.setAttribute("aria-hidden", "true");
             frame.tabIndex = -1;
             frame.hidden = true;
-            runs.set(run, {frame, key: key(), script, started: false, calls: 0, ids: new Set(), lines: 0, bytes: 0});
+            runs.set(run, {frame, key: key(), script, started: false, calls: 0, ids: new Set(), lines: 0, bytes: 0, logFull: false});
             frame.src = sandboxUrl;
             (document.body || document.documentElement).appendChild(frame);
         },
@@ -160,7 +168,7 @@ inline constexpr std::string_view runner = R"JS(
 /// The Worker's own program, run before the script: it gives the script `tools` and `console`, and turns off what the
 /// policy of the document already forbids. A function so that the document can turn it into the source of the Worker.
 inline constexpr std::string_view workerMain = R"JS(
-function workerMain(body, harden) {
+function workerMain(harden) {
     const post = self.postMessage.bind(self);
     const pending = new Map();
     let next = 1;
@@ -213,9 +221,38 @@ function workerMain(body, harden) {
         type: "done", ok: false, value: "null", code: "webfront.code.script",
         message: error && error.message !== undefined ? (error.name ? error.name + ": " : "") + error.message : String(error),
     });
+    const run = (script) => {
+        // The script is data until here, after the hardening above: it is compiled as the body of a function, and nothing it
+        // contains can run before, or beside, what this program set up.
+        let body;
+        try {
+            body = new (Object.getPrototypeOf(async function () { }).constructor)("tools", "console", script);
+        } catch (error) {
+            fail(error);
+            return;
+        }
+        Promise.resolve().then(() => body(tools, logger)).then((value) => {
+            let json;
+            try {
+                json = JSON.stringify(value);
+            } catch (error) {
+                fail(new TypeError("The result of the script cannot be serialized to JSON: " + error.message));
+                return;
+            }
+            post({type: "done", ok: true, value: json === undefined ? "null" : json, code: "", message: ""});
+        }, fail);
+    };
+    let started = false;
     self.onmessage = (event) => {
         const message = event.data;
-        if (!message || message.type !== "result" || !pending.has(message.id))
+        if (!message)
+            return;
+        if (message.type === "script" && !started && typeof message.script === "string") {
+            started = true;
+            run(message.script);
+            return;
+        }
+        if (message.type !== "result" || !pending.has(message.id))
             return;
         const {resolve, reject} = pending.get(message.id);
         pending.delete(message.id);
@@ -234,16 +271,6 @@ function workerMain(body, harden) {
         fail(new Error(String(message)));
         return true;
     };
-    Promise.resolve().then(() => body(tools, logger)).then((value) => {
-        let json;
-        try {
-            json = JSON.stringify(value);
-        } catch (error) {
-            fail(new TypeError("The result of the script cannot be serialized to JSON: " + error.message));
-            return;
-        }
-        post({type: "done", ok: true, value: json === undefined ? "null" : json, code: "", message: ""});
-    }, fail);
 }
 )JS";
 
@@ -258,18 +285,26 @@ inline constexpr std::string_view sandbox = R"JS(
     const send = (message) => host.postMessage(Object.assign({key}, message), "*");
     const fail = (message) => send({type: "done", ok: false, value: "null", code: "webfront.code.script", message});
     const text = (value, limit) => typeof value === "string" ? value.slice(0, limit) : "";
+    // What the protocol bounds is refused when it is over, never cut: a result that was cut could still be valid JSON.
+    const limit = 1 << 22;
+    const tooLarge = (value) => typeof value === "string" && value.length > limit;
     const forward = (message) => {
         if (!message || typeof message !== "object")
             return;
         if (message.type === "call" && Number.isSafeInteger(message.id) && typeof message.tool === "string" && typeof message.args === "string")
             send({type: "call", id: message.id, tool: message.tool, args: message.args});
         else if (message.type === "log")
-            send({type: "log", text: text(message.text, 4096)});
-        else if (message.type === "done")
-            send({type: "done", ok: message.ok === true, value: text(message.value, 1 << 22) || "null", code: text(message.code, 64), message: text(message.message, 4096)});
+            send({type: "log", text: typeof message.text === "string" && message.text.length > 4096 ? message.text.slice(0, 4096) + " [line cut]" : text(message.text, 4096)});
+        else if (message.type === "done") {
+            if (tooLarge(message.value))
+                send({type: "done", ok: false, value: "null", code: "webfront.code.limit", message: "The result of the script exceeds " + limit + " characters"});
+            else
+                send({type: "done", ok: message.ok === true, value: text(message.value, limit) || "null", code: text(message.code, 64), message: text(message.message, 4096)});
+        }
     };
     const start = (script) => {
-        const source = "(" + workerMain.toString() + ")(async (tools, console) => {\n" + script + "\n}, " + harden + ");\n";
+        // The source of the Worker does not hold the script: it is sent once the Worker has set itself up.
+        const source = "(" + workerMain.toString() + ")(" + harden + ");\n";
         address = URL.createObjectURL(new Blob([source], {type: "text/javascript"}));
         try {
             worker = new Worker(address);
@@ -283,6 +318,7 @@ inline constexpr std::string_view sandbox = R"JS(
             fail(text(event.message, 4096) || "The script could not be loaded");
         };
         worker.onmessageerror = () => fail("A message of the script could not be read");
+        worker.postMessage({type: "script", script});
     };
     window.addEventListener("message", (event) => {
         if (event.source !== host)
@@ -294,8 +330,10 @@ inline constexpr std::string_view sandbox = R"JS(
             key = message.key;
             start(message.script);
         } else if (message.type === "result" && message.key === key && worker !== null) {
-            worker.postMessage({type: "result", id: message.id, ok: message.ok === true, value: text(message.value, 1 << 22), code: text(message.code, 64),
-                                message: text(message.message, 4096)});
+            const refused = tooLarge(message.value);
+            worker.postMessage({type: "result", id: message.id, ok: refused ? false : message.ok === true, value: refused ? "" : text(message.value, limit),
+                                code: refused ? "webfront.code.limit" : text(message.code, 64),
+                                message: refused ? "The result of the tool exceeds " + limit + " characters" : text(message.message, 4096)});
         }
     });
     host.postMessage({type: "ready"}, "*");
@@ -313,8 +351,10 @@ inline std::string sandboxDocument(std::string_view nonce, bool harden) {
 /// The policy of that document: no network, no storage, no frames, no styles, no images, only its own script and Workers
 /// made from a `blob:` it creates. The `sandbox` directive keeps the document opaque whoever frames it.
 inline std::string sandboxPolicy(std::string_view nonce) {
+    // 'unsafe-eval' is for the Worker, which compiles the script it was given as data; the document runs one script, its own,
+    // and receives no text it could compile.
     return "default-src 'none'; script-src 'nonce-" + std::string(nonce)
-           + "'; worker-src blob:; connect-src 'none'; img-src 'none'; style-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; "
+           + "' 'unsafe-eval'; worker-src blob:; connect-src 'none'; img-src 'none'; style-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; "
              "frame-ancestors 'self'; sandbox allow-scripts";
 }
 
@@ -336,28 +376,9 @@ public:
     /// @throws std::logic_error when the application already has a relay
     /// @throws std::invalid_argument when the route is taken
     [[nodiscard]] static std::shared_ptr<ViewRelay> install(App& app, Options options = {}) {
-        auto relay                = std::shared_ptr<ViewRelay>(new ViewRelay(options));
-        auto state                = relay->state;
-        auto closing              = app.subscribeUIClosed([state](UI view) {
-            state->closed(view);
-        });
-        relay->closedSubscription = std::move(closing);
-        const bool registered     = app.template cppFunction<void, UI, std::string, std::int32_t, std::string, std::string>(
-            "webfront.code.call",
-            [state](UI view, std::string run, std::int32_t id, std::string tool, std::string arguments) {
-                state->call(view, run, id, std::move(tool), std::move(arguments));
-            });
-        if (!registered)
-            throw std::logic_error("The application already relays the scripts of an agent");
-        static_cast<void>(
-            app.template cppFunction<void, UI, std::string, std::string>("webfront.code.log", [state](UI view, std::string run, std::string text) {
-                state->log(view, run, text);
-            }));
-        static_cast<void>(app.template cppFunction<void, UI, std::string, bool, std::string, std::string, std::string>(
-            "webfront.code.done",
-            [state](UI view, std::string run, bool ok, std::string value, std::string code, std::string message) {
-                state->done(view, run, ok, std::move(value), std::move(code), std::move(message));
-            }));
+        auto relay = std::shared_ptr<ViewRelay>(new ViewRelay(options));
+        auto state = relay->state;
+        // The route first: it is the one a conflict can leave behind without harm, and its registration ends with `relay`.
         relay->route = app.addRoute(std::string(scripts::routePrefix), [harden = relay->harden](const http::RouteRequest& request) {
             if (request.path != scripts::sandboxPath)
                 return http::textReply(http::Response::notFound, "Not found");
@@ -369,6 +390,26 @@ public:
             reply.headers.emplace_back("Referrer-Policy", "no-referrer");
             return reply;
         });
+        relay->closedSubscription = app.subscribeUIClosed([state](UI view) {
+            state->closed(view);
+        });
+        // A name that is taken is a refusal of the whole installation, never a relay that loses what the page sends it.
+        if (!app.template cppFunction<void, UI, std::string, std::int32_t, std::string, std::string>(
+                "webfront.code.call",
+                [state](UI view, std::string run, std::int32_t id, std::string tool, std::string arguments) {
+                    state->call(view, run, id, std::move(tool), std::move(arguments));
+                }))
+            throw std::logic_error("The application already relays the scripts of an agent");
+        if (!app.template cppFunction<void, UI, std::string, std::string>("webfront.code.log", [state](UI view, std::string run, std::string text) {
+                state->log(view, run, text);
+            }))
+            throw std::logic_error("The application has a function named webfront.code.log: the relay of the scripts cannot be installed");
+        if (!app.template cppFunction<void, UI, std::string, bool, std::string, std::string, std::string>(
+                "webfront.code.done",
+                [state](UI view, std::string run, bool ok, std::string value, std::string code, std::string message) {
+                    state->done(view, run, ok, std::move(value), std::move(code), std::move(message));
+                }))
+            throw std::logic_error("The application has a function named webfront.code.done: the relay of the scripts cannot be installed");
         return relay;
     }
 

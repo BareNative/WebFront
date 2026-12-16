@@ -28,7 +28,9 @@ const Scenario codeSandboxDocument{"The sandbox document has a policy of its own
                                        then("the script carries the nonce the policy allows", [&] {
                                            check(contains(document, "<script nonce=\"abc123\">"));
                                            check(contains(policy, "script-src 'nonce-abc123'"));
-                                           check(!contains(policy, "unsafe-inline") && !contains(policy, "unsafe-eval"));
+                                           // The Worker compiles the script it receives as data, which needs unsafe-eval; nothing inline is ever allowed.
+                                           check(!contains(policy, "unsafe-inline"));
+                                           check(contains(policy, "'nonce-abc123' 'unsafe-eval'"));
                                        });
                                        then("no network, storage, frame, image or style is allowed, and the document stays sandboxed", [&] {
                                            check(contains(policy, "default-src 'none'"));
@@ -68,3 +70,13 @@ const Scenario codeRelayInstall{"A relay serves the scripts of one application o
                                         });
                                     });
                                 }};
+
+const Scenario codeRelayConflicts{"A relay that cannot take every name it needs is refused, and the route it took is released", [] {
+                                      webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
+                                      app.cppFunction("webfront.code.log", [](std::string) { });
+                                      then("the installation throws, and a corrected application installs it", [&] {
+                                          requireThrows<std::logic_error>([&] {
+                                              static_cast<void>(code::ViewRelay<webfront::WebFront>::install(app));
+                                          });
+                                      });
+                                  }};
