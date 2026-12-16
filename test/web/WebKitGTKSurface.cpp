@@ -48,27 +48,55 @@ void require(bool condition, const std::string& what) {
         throw Failure{what};
 }
 
+/// Where the overlay is known to qualify (the setup of the CTest cases), its refusal is a failure and not a skip.
+bool overlayRequired() {
+    const char* value = std::getenv("WEBFRONT_TEST_OVERLAY");
+    return value && std::string_view(value) == "require";
+}
+
 /// The window of the contract, as the conformance fixture turns it.
 class GtkDriver final : public gfx::AdapterDriver {
 public:
-    GtkDriver(gfx::AdapterKind wanted, std::shared_ptr<gtk::Window> existing) : kind(wanted), window(std::move(existing)) { }
+    GtkDriver(gfx::AdapterKind wanted, std::shared_ptr<gtk::Window> existing) : kind(wanted), overlay(false), window(std::move(existing)) { }
     /// Lets go of the window, as an application that drops its last reference does.
     void release() {
         window.reset();
     }
-    explicit GtkDriver(gfx::AdapterKind wanted) : kind(wanted) {
+    explicit GtkDriver(gfx::AdapterKind wanted, bool over = false) : kind(wanted), overlay(over) {
         gtk::Options options;
+        if (overlay)
+            options.layout = gtk::Layout::overlay;
         if (kind == gfx::AdapterKind::noGraphics)
             options.refuseImages = "the test asks for a window that cannot present";
         window = gtk::Window::create(std::move(options));
         window->holdSurface(true);  // the fixture decides when the surface is made
         window->show();
+        if (overlay && kind == gfx::AdapterKind::full) {
+            // The overlay is offered only with its proof, made on this display before a session asks.
+            const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (window->pictureSize().first < 128 && std::chrono::steady_clock::now() < limit)
+                window->pump();
+            if (const auto proof = window->qualifyOverlay(); !proof) {
+                const auto why = "the overlay is not qualified on this display: " + proof.error();
+                if (overlayRequired())
+                    throw Failure{why};
+                throw Skip{why};
+            }
+        }
     }
     [[nodiscard]] gfx::Request request() const override {
+        if (overlay)
+            return {
+                .preferred = {gfx::Composition::overlay, gfx::Presentation::cpuImageCopy, gfx::InputRouting::page},
+                .fallbacks = {}
+            };
         return {
             .preferred = {gfx::Composition::adjacentViewport, gfx::Presentation::cpuImageCopy, gfx::InputRouting::toolkit},
             .fallbacks = {}
         };
+    }
+    [[nodiscard]] gtk::Window& native() {
+        return *window;
     }
     std::shared_ptr<gfx::SurfaceContainer> container() override {
         return window;
@@ -123,12 +151,13 @@ public:
 
 private:
     gfx::AdapterKind             kind;
+    bool                         overlay;
     std::shared_ptr<gtk::Window> window;
 };
 
-int conformance() {
-    const auto failures = gfx::adapterConformance([](gfx::AdapterKind kind) {
-        return std::make_unique<GtkDriver>(kind);
+int conformance(bool overlay) {
+    const auto failures = gfx::adapterConformance([overlay](gfx::AdapterKind kind) {
+        return std::make_unique<GtkDriver>(kind, overlay);
     });
     for (const auto& failure : failures)
         std::cerr << failure << '\n';
@@ -254,6 +283,35 @@ int closeAndReattach() {
         lease->release();
     }
     return 0;
+}
+
+/// The probe of the overlay never touches the surface of a session that is already drawing: qualifying again is refused, and the
+/// engine's lease stays current and its sink keeps showing.
+int overlayLive() {
+    GtkDriver             driver{gfx::AdapterKind::full, true};
+    gfx::detail::Findings findings;
+    findings.begin("overlay with a live surface");
+    auto session = gfx::detail::attachAndCheck(driver, findings);
+    require(session.has_value(), "the overlay session did not attach");
+    // Attached, with its view mounted and no surface yet: the probe would cover the page, and is refused all the same.
+    require(!driver.native().qualifyOverlay().has_value(), "the overlay was qualified under an attached session that had no surface yet");
+    findings.expect(driver.native().offer().supportsGraphics(), "a refused probe withdrew the overlay before the first surface");
+    gfx::detail::makeSurface(driver, *session, findings);
+    auto lease = session->surface().borrow();
+    require(lease.has_value(), "no surface to borrow");
+    const auto again = driver.native().qualifyOverlay();
+    require(!again.has_value(), "the overlay was qualified under a session that is drawing");
+    // A probe that did not run changes nothing: the overlay is still offered, so the next surface of the session is accepted.
+    findings.expect(driver.native().offer().supportsGraphics(), "a refused probe withdrew the overlay that was qualified");
+    findings.expect(lease->current(), "qualifying again revoked the live surface");
+    auto*                     sink = static_cast<gfx::ImageSink*>(lease->native());
+    std::vector<std::uint8_t> pixels(64 * 64 * 4, 0x40);
+    findings.expect(sink->presentCpu({64, 64, 64 * 4, pixels.data()}).has_value(), "the engine's sink refused a frame after the second qualification");
+    const auto failures = findings.take();
+    for (const auto& failure : failures)
+        std::cerr << failure << '\n';
+    lease->release();
+    return failures.empty() ? 0 : 1;
 }
 
 /// Nothing validated: imageImport is not offered, with the reason, and a DMA-BUF is refused.
@@ -584,13 +642,77 @@ int importDmabuf() {
     return 0;
 }
 
+/// The overlay layout is offered only with a proof: the scene behind a transparent page, the control over it, the page owning
+/// the input. Where the display cannot show that, the window offers nothing and says why; the application's explicit fallback
+/// is then the adjacent layout, which is checked to still be offered.
+int overlay() {
+    gtk::Options options;
+    options.layout    = gtk::Layout::overlay;
+    auto       window = gtk::Window::create(options);
+    const auto before = window->offer();
+    require(!before.supportsGraphics() && !before.unavailable.empty(), "the overlay was offered before any proof");
+    window->show();
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->pictureSize().first >= 128;
+                      }),
+            "the window never got a size");
+    const auto env = window->environment();
+    std::cout << "GTK " << env.gtkMajor << '.' << env.gtkMinor << " " << gtk::toString(env.backend) << ", renderer "
+              << (env.renderer.empty() ? "?" : env.renderer) << '\n';
+    const auto proof = window->qualifyOverlay();
+    if (!proof) {
+        require(!window->offer().supportsGraphics(), "the overlay was offered after a refusal");
+        require(window->offer().unavailable == proof.error(), "the refusal is not the one the offer reports");
+        std::cout << "overlay refused: " << proof.error() << '\n';
+        // The fallback is real: a panel window of this display offers its own composition.
+        auto panel = gtk::Window::create();
+        require(panel->offer().provides({gfx::Composition::adjacentViewport, gfx::Presentation::cpuImageCopy, gfx::InputRouting::toolkit}),
+                "no adjacent fallback");
+        return overlayRequired() ? 1 : 0;
+    }
+    std::cout << "overlay qualified: scene " << std::hex << proof->scene << ", control " << proof->control << std::dec << '\n';
+    require(proof->sceneThrough && proof->controlOver && proof->pageOwnsInput, "an incomplete proof was accepted");
+    // The proof can fail: a page with an opaque background hides the scene, and the window then offers nothing again.
+    // The page keeps the same control and changes only the background: the refusal must be about the transparency.
+    const auto hidden = window->qualifyOverlay(
+        "<!doctype html><html style='background:#00ff00'><body style='margin:0;background:#00ff00'>"
+        "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;background:#e01010'></button></body></html>");
+    require(!hidden.has_value(), "an opaque page was qualified as an overlay");
+    require(hidden.error().find("does not show through") != std::string::npos, "the opaque page was refused for another reason: " + hidden.error());
+    require(hidden.error().find("control is not drawn") == std::string::npos, "the control was not rendered by the probe: " + hidden.error());
+    require(!window->offer().supportsGraphics(), "the overlay stayed offered after a failed proof");
+    std::cout << "opaque page refused: " << hidden.error() << '\n';
+    // An opaque page painted with the scene's own colour matches a colour check and hides the scene: only a scene that changes shows it.
+    const auto camouflaged = window->qualifyOverlay(
+        "<!doctype html><html style='background:#2040c0'><body style='margin:0;background:#2040c0'>"
+        "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;background:#e01010'></button></body></html>");
+    require(!camouflaged.has_value(), "an opaque page of the scene's colour was qualified as an overlay");
+    require(camouflaged.error().find("does not show through") != std::string::npos, "refused for another reason: " + camouflaged.error());
+    require(window->qualifyOverlay().has_value(), "the overlay did not qualify again");
+    const auto offer = window->offer();
+    for (const auto presentation : {gfx::Presentation::cpuImageCopy})
+        require(offer.provides({gfx::Composition::overlay, presentation, gfx::InputRouting::page}), "the qualified overlay is not offered");
+    require(!offer.provides({gfx::Composition::adjacentViewport, gfx::Presentation::cpuImageCopy, gfx::InputRouting::toolkit}),
+            "an overlay window offered the adjacent layout");
+    require(!offer.provides({gfx::Composition::overlay, gfx::Presentation::cpuImageCopy, gfx::InputRouting::toolkit}),
+            "toolkit input offered over a page that covers the scene");
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
     try {
         if (mode == "conformance")
-            return conformance();
+            return conformance(false);
+        if (mode == "conformance-overlay")
+            return conformance(true);
+        if (mode == "overlay")
+            return overlay();
+        if (mode == "overlay-live")
+            return overlayLive();
         if (mode == "close")
             return closeAndReattach();
         if (mode == "cpu-copy")
@@ -608,7 +730,7 @@ int main(int argc, char** argv) {
             std::cout << "unavailable: " << offer.unavailable << '\n';
             return 0;
         }
-        std::cerr << "usage: webkitgtk_surface conformance|close|cpu-copy|import-refused|import-dmabuf|absent\n";
+        std::cerr << "usage: webkitgtk_surface conformance|conformance-overlay|overlay|overlay-live|close|cpu-copy|import-refused|import-dmabuf|absent\n";
         return 2;
     } catch (const Skip& skip) {
         std::cout << "Skipped: " << skip.why << '\n';

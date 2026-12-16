@@ -70,7 +70,7 @@ function(webfront_add_webkitgtk_tests)
         add_executable(webkitgtk_surface "${source}/WebKitGTKSurface.cpp")
         target_link_libraries(webkitgtk_surface PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
         add_dependencies(webtest webkitgtk_surface)
-        foreach(mode conformance close cpu-copy import-refused import-dmabuf absent)
+        foreach(mode conformance conformance-overlay overlay overlay-live close cpu-copy import-refused import-dmabuf absent)
             if(mode STREQUAL "absent")
                 add_test(NAME WebKitGTKSurface-${mode} COMMAND webkitgtk_surface ${mode})
             elseif(display_runner)
@@ -81,11 +81,17 @@ function(webfront_add_webkitgtk_tests)
             webfront_set_browser_test_properties(WebKitGTKSurface-${mode} "${source}" 60)
             webfront_configure_webkitgtk_test(WebKitGTKSurface-${mode})
         endforeach()
-        if(TEST WebKitGTKSurface-import-dmabuf)  # registered only where a display runner exists
+        if(TEST WebKitGTKSurface-import-dmabuf)  # the tests below are registered only where a display runner exists
             set_tests_properties(WebKitGTKSurface-import-dmabuf PROPERTIES SKIP_RETURN_CODE 77)
             # The import needs a renderer that composites on the GPU: the software Cairo renderer of the other tests would copy.
             set_property(TEST WebKitGTKSurface-import-dmabuf APPEND PROPERTY ENVIRONMENT "GSK_RENDERER=gl")
         endif()
+        # The setup of these cases (Xvfb, the software Cairo renderer) is one where the overlay qualifies: a refusal is a failure.
+        foreach(overlay_test WebKitGTKSurface-overlay WebKitGTKSurface-conformance-overlay WebKitGTKSurface-overlay-live)
+            if(TEST ${overlay_test})
+                set_property(TEST ${overlay_test} APPEND PROPERTY ENVIRONMENT "WEBFRONT_TEST_OVERLAY=require")
+            endif()
+        endforeach()
         set_property(TEST WebKitGTKSurface-absent APPEND PROPERTY ENVIRONMENT "DISPLAY=" "WAYLAND_DISPLAY=")
     endif()
     # Short direct-channel correctness checks; no measurement batches or reports.

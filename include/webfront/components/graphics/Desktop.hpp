@@ -248,6 +248,10 @@ public:
         if (const auto target = events())
             static_cast<void>(target->containerLost());
     }
+    /// Whether a session is attached to this container now.
+    [[nodiscard]] bool watched() const {
+        return link && !link->events.expired();
+    }
     /// The generation of the current surface, 0 without one.
     [[nodiscard]] Generation windowGeneration() const noexcept {
         return current;
