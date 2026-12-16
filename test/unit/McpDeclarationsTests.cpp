@@ -120,7 +120,7 @@ const Scenario mcpTypeScriptTypes{
         then("a nested object is indented and a description becomes a comment that cannot end it", [] {
             const auto type = ts(R"({"type":"object","properties":{"inner":{"type":"object","properties":{"a":{"type":"string","description":"is */ here"}},)"
                                  R"("required":["a"]}},"required":["inner"],"additionalProperties":false})");
-            check(contains(type, "inner: {\n    /** is * / here */\n    a: string;\n  };"));
+            check(contains(type, "inner: {\n    /** is * / here */\n    a: string;\n    [key: string]: unknown;\n  };"));
             requireEqual(mcp::declarations::detail::comment("is */ here"), std::string("is * / here"));
         });
         then("a free object and a dictionary give an index signature", [] {
@@ -197,6 +197,18 @@ const Scenario mcpDeclarationEdges{"Declarations are valid and honest for the sc
                                            const auto text = ts(R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":{"type":"number"}})");
                                            check(contains(text, "name: string;"));
                                            check(contains(text, "[key: string]: unknown;"));
+                                       });
+                                       then("an object that leaves other members open says so, and one that closes them does not", [] {
+                                           check(contains(ts(R"({"type":"object","properties":{"name":{"type":"string"}}})"), "[key: string]: unknown;"));
+                                           check(!contains(ts(R"({"type":"object","properties":{"name":{"type":"string"}},"additionalProperties":false})"), "[key: string]"));
+                                       });
+                                       then("a schema that constrains the whole object keeps its parameter", [] {
+                                           mcp::detail::Tool pattern;
+                                           pattern.inputSchema = R"({"type":"object","patternProperties":{"^x":{"type":"number"}},"additionalProperties":false})";
+                                           check(!mcp::detail::takesNothing(pattern));
+                                           mcp::detail::Tool counted;
+                                           counted.inputSchema = R"({"type":"object","properties":{"a":{"type":"number"}},"minProperties":1})";
+                                           check(!mcp::detail::inputOptional(counted));
                                        });
                                        then("a description is cut between two characters, never in the middle of one", [] {
                                            std::string description(398, 'a');

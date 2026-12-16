@@ -159,8 +159,10 @@ inline std::string objectType(const transport::Object& schema, std::size_t depth
         return "Record<string, unknown>";
     if (extra == "false" && !schema.has("properties"))
         return "Record<string, never>";
-    // Absent or `true`, extra members are allowed by the schema and left out of the declaration: a program writes the
-    // members the tool describes. A schema for them is a dictionary and stays.
+    // Absent or `true`, extra members are allowed by the schema: with named members they stay possible to write and to read,
+    // as `unknown`. A schema for them is a dictionary and stays.
+    if (extra == "true" && schema.has("properties"))
+        body += inner + "[key: string]: unknown;\n";
     if (extra != "true" && extra != "false") {
         // The schema of the other members does not cover the named ones: with named members the index signature must admit
         // them too, which `unknown` does for any type.
@@ -275,14 +277,23 @@ inline bool callableByCode(const Tool& tool, const DeclarationOptions& options) 
 }
 
 /// Whether the arguments of a tool may all be left out (so is the parameter).
+/// Whether the schema constrains the object as a whole, beyond its named properties: a composition, a reference, a count of
+/// members, a pattern of names. Such a schema cannot be judged from `properties` and `required` alone.
+inline bool constrainsWhole(const transport::Object& schema) {
+    for (const auto* key : {"anyOf", "oneOf", "allOf", "not", "if", "then", "else", "$ref", "dependentRequired", "dependentSchemas", "dependencies",
+                            "minProperties", "maxProperties", "patternProperties", "propertyNames", "unevaluatedProperties"})
+        if (schema.has(key))
+            return true;
+    return false;
+}
+
 inline bool inputOptional(const Tool& tool) {
     try {
         const transport::Object schema{tool.inputSchema};
         // Only a schema that says what it requires in `required` can be judged: with a composition, a reference or a
         // constraint on the whole object, an empty object may be refused, and the parameter stays mandatory.
-        for (const auto* key : {"anyOf", "oneOf", "allOf", "not", "if", "then", "else", "$ref", "dependentRequired", "dependencies", "minProperties", "patternProperties", "propertyNames"})
-            if (schema.has(key))
-                return false;
+        if (constrainsWhole(schema))
+            return false;
         if (!schema.has("required"))
             return true;
         return declarations::detail::elements(schema.raw("required")).empty();
@@ -295,7 +306,7 @@ inline bool inputOptional(const Tool& tool) {
 inline bool takesNothing(const Tool& tool) {
     try {
         const transport::Object schema{tool.inputSchema};
-        return !schema.has("properties") && schema.raw("additionalProperties", "true") == "false";
+        return !schema.has("properties") && schema.raw("additionalProperties", "true") == "false" && !constrainsWhole(schema);
     } catch (const std::exception&) {
         return false;
     }
