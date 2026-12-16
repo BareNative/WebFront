@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2026-12-14 | Proposée | Ambroise Leclerc | Contrat de surface : responsabilités de l'hôte, du moteur et de WebFront, séquences sur ordinateur et dans un conteneur hébergé, table des transitions, threads, emprunts, délais et erreurs (#905, épique #900). | Branche `905-native-surface-adr` |
 | 1.1 | 2026-12-14 | Acceptée | Ambroise Leclerc | Contrat livré par #906 à #912 : noms des erreurs, preuve liée à la connexion, suspension propre au conteneur, revue des parcours simulés et surface publique. | Branche `912-graphics-consumer` |
+| 1.2 | 2026-12-17 | Proposée | Ambroise Leclerc | Routage des entrées (section 10) : modes et préférence, propriété d'un contact, gestes, causes de libération, régions interactives, repli sûr, limites par type d'entrée (#995, épique #902). | Branche `995-input-routing-adr` |
 
 ## État et chronologie
 
@@ -13,6 +14,9 @@
 du socle (#906 à #910), la revue des deux parcours mobiles simulés (#911) et le consommateur sans SDK (#912). La surface
 publique est inventoriée dans [NATIVE_RENDERING](../NATIVE_RENDERING.md#public-surface) ; les adaptateurs de #901 à #904
 peuvent encore la faire évoluer, par une nouvelle version de cette décision.
+
+La version 1.2, **proposée** le **2026-12-17**, fixe le routage des entrées (section 10) avant le routeur et les
+adaptateurs de #902 ; les versions 1.0 et 1.1 restent acceptées.
 
 ## Contexte
 
@@ -184,6 +188,123 @@ support), attachement (`noInterfaceLoop`, `wrongThread`, `invalidContainer`, `ca
 `notPresentable`), accès depuis une vue (`notAView`, `foreignView`, `replacedView`, `detached`). Une
 exception d'un rappel de l'hôte pendant l'attachement devient un échec d'attachement avec son message.
 
+### 10. Routage des entrées (version 1.2)
+
+`InputRouting` nomme qui décide du destinataire d'une entrée. **Destinataire** : la *page* (la vue web, donc le moteur web
+et la sémantique HTML) ou la *scène* (le moteur de rendu de l'application).
+
+#### 10.1 Les trois modes et leur ordre de préférence
+
+| Mode | Qui choisit | Ce que reçoit la page | Ce que reçoit la scène | Quand |
+| --- | --- | --- | --- | --- |
+| `toolkit` | le toolkit, selon la vue ou le widget sous le point | les entrées de sa vue | les entrées de la vue de la scène, hors de la page | viewport adjacent |
+| `page` | la page | toutes les entrées de sa vue | ce que la page relaie par ses commandes | superposition, mode simple |
+| `regions` | l'hôte, d'après les régions publiées par la page | les contacts commencés sur ses régions | les autres, sans passer par le navigateur | superposition, latence des entrées de la scène |
+
+Une application préfère `toolkit` quand il suffit, puis `page`, puis `regions`, qui reste facultatif. L'ordre reste le
+sien (section 4) : WebFront ne choisit pas à sa place. Dans une superposition, la vue web couvre la scène : un
+adaptateur n'y annonce pas `toolkit`, qui remettrait tout à la page.
+
+La **transparence visuelle ne choisit pas le destinataire** : un pixel transparent de la page peut lui revenir (zone de
+capture), un pixel opaque peut revenir à la scène (réticule). Seules les régions publiées décident ; aucun canal alpha
+n'est lu.
+
+#### 10.2 Propriété d'un contact
+
+Un **contact** va du début (doigt posé, pointe posée, premier bouton enfoncé) à la fin (`ended`) ou à l'annulation
+(`cancelled`). Les règles :
+
+1. Le destinataire est choisi au **début** et conservé jusqu'à la fin ou l'annulation, quoi que deviennent les régions
+   et quel que soit le point où le contact passe. C'est la **capture** : aucune autre règle ne la déplace.
+2. Chaque début reçoit **exactement une** fin ou annulation chez son propriétaire.
+3. Des boutons supplémentaires d'une souris ou d'un stylet déjà enfoncé rejoignent le même contact, qui finit quand le
+   dernier bouton est relâché.
+4. Des contacts simultanés commencés dans des zones différentes sont indépendants. **Aucun geste ne se forme entre
+   deux propriétaires** : la scène ne voit que ses contacts, la page que les siens. Un pincement à cheval sur une région
+   n'est donc un pincement pour personne.
+5. Un **survol** (pointeur sans contact) va au destinataire sous le point. Quand il change, l'ancien reçoit une sortie.
+6. Une **molette** sans phase va au destinataire sous le point. Un défilement à phases (pavé tactile, inertie) et un
+   geste du pavé (pincement, rotation) gardent le destinataire de leur début jusqu'à leur fin.
+7. Une entrée synthétisée par le système à partir d'une autre (souris issue du toucher ou du stylet) est écartée par
+   l'adaptateur : elle n'est distribuée qu'une fois.
+8. Les **gestes du système** (bords, accueil, changement d'application) sont prioritaires : l'adaptateur ne les retient
+   pas ; quand le système reprend un contact, il est annulé. Les marges sûres de la géométrie ne changent pas le
+   destinataire.
+
+| Avant | Événement | Après | Effet |
+| --- | --- | --- | --- |
+| aucun | début sur une région de la page, ou repli sûr (10.5) | à la page | l'adaptateur le remet à la vue web |
+| aucun | début hors des régions de la page | à la scène | mis en file pour le moteur |
+| aucun | début pour la scène sans surface, hors de la surface, ou file pleine | aucun | écarté en entier, fin comprise |
+| possédé | déplacement | inchangé | remis au propriétaire |
+| possédé | fin ou annulation | aucun | remise au propriétaire |
+| possédé | cause de libération (10.3) | aucun | **une** annulation au propriétaire ; la suite du contact est ignorée |
+| possédé | nouveau début avec le même identifiant | nouveau contact | l'ancien est d'abord annulé |
+| aucun | déplacement, fin ou annulation d'un contact inconnu | aucun | ignoré |
+| tout | événement d'une génération révolue | inchangé | ignoré |
+
+#### 10.3 Causes de libération
+
+Une libération annule les contacts, le survol, les défilements et les gestes en cours du côté indiqué, et libère les
+captures.
+
+| Cause | Scène | Page | Régions |
+| --- | --- | --- | --- |
+| perte de focus de la fenêtre | annulés | annulés | conservées |
+| suspension | annulés | annulés | conservées |
+| perte ou remplacement de la surface | annulés | conservés (la vue reste) | périmées |
+| remplacement de la vue, conteneur perdu | conservés | annulés | abandonnées |
+| déconnexion de la page | conservés | annulés | abandonnées |
+| détachement, fermeture | annulés | annulés | abandonnées |
+
+#### 10.4 Régions
+
+Une **publication** est la description complète, qui remplace la précédente, de ce qui revient à la page :
+
+| Champ | Sens |
+| --- | --- |
+| version | version du format (1) |
+| vue | prouvée par la connexion (`ui.viewGrant()`), jamais déclarée par la page |
+| génération, époque | la surface et la géométrie pour lesquelles la page a mesuré ; l'**époque** est un numéro de l'hôte, qui croît à chaque nouvelle génération et à chaque changement de taille, d'échelle, de rotation ou de marges |
+| document, séquence | identifiant tiré par chaque document chargé, et numéro croissant dans ce document |
+| fenêtre de vue | largeur et hauteur de la fenêtre visuelle de la page, en pixels CSS |
+| modale | toute la vue revient à la page |
+| régions | rectangles (repère : coin haut gauche de la fenêtre visuelle ; unité : pixel CSS), du bas vers le haut, chacun `page` ou `scene` |
+
+L'hôte rapporte un point à la fenêtre de vue en proportion de la vue (`x · largeur_CSS / largeur_logique`), si bien que
+ni le zoom de la page ni l'échelle de l'écran n'entrent dans la publication. Le destinataire d'un point est celui de la
+**région la plus haute** qui le contient ; hors de toute région d'une publication valide, c'est la scène.
+
+Bornes : au plus 256 régions, valeurs finies, tailles positives ou nulles, coordonnées de magnitude au plus 10⁷, fenêtre
+de vue strictement positive. Une publication hors bornes est refusée **et abandonne les précédentes** (repli sûr). Une
+publication d'une autre vue, d'une époque ou d'une génération révolue, ou d'une séquence passée, est ignorée sans rien
+changer. L'hôte demande à la page de republier quand l'époque change.
+
+#### 10.5 Repli sûr
+
+Sans publication valide (avant la première, après un rechargement, une reconnexion, un changement d'époque ou de vue,
+ou un dépassement des bornes), **la page reçoit tout** : le HTML reste utilisable et la scène reste commandable par le
+relais du mode `page`. La page écrit donc le même relais pour les deux modes : en `regions`, elle ne voit que ce que
+l'hôte lui laisse. Le diagnostic dit pourquoi les régions sont absentes. Il n'y a pas d'expiration par le temps : une
+page dont le script est bloqué garde ses régions, et la scène continue de recevoir ses entrées.
+
+#### 10.6 Limites d'un adaptateur
+
+`Configuration` ne décrit que le mode. Un conteneur dit, pour un mode donné et par type de pointeur (souris, toucher,
+stylet), ce qu'il fait de l'entrée : `routed` (vérifié avec de vrais événements ou des événements injectés, ce que le
+guide de l'adaptateur précise), `pageOnly` (remise à la page seulement), `unsupported`, ou `unverified` (défaut). Ces
+limites ne participent pas à la négociation : elles informent l'application et la matrice de qualification.
+
+#### 10.7 Threads et simulation
+
+Le routage, les publications acceptées et les libérations s'exécutent sur le thread d'interface. La scène lit ses
+entrées d'une **file bornée**, depuis son thread, sans bloquer l'interface : les déplacements se regroupent, les débuts,
+fins et annulations ne se perdent jamais (un début n'est accepté que si sa fin a sa place). La page ne fait aucun
+aller-retour synchrone par événement. Le contrat ne suppose ni messages Win32, ni CEF, ni souris : un événement neutre
+porte identifiant, type de pointeur, phase, position logique, boutons, pression si connue et horodatage, et chaque règle
+ci-dessus se vérifie par des événements simulés. Il vaut pour une texture de l'IHM (#903), où le moteur remet lui-même
+les entrées à la page, et pour les hôtes mobiles (#904).
+
 ## Séquence sur ordinateur, boucle de WebFront
 
 `show()` garde son contrat (ADR-007) : la fenêtre, la boucle et le secret de lancement restent ceux du frontend. Le
@@ -303,11 +424,11 @@ tardive), avec et sans remplacement de la vue, sans JNI, UIKit, GPU ni serveur.
 - **Bénéfice :** un moteur garde sa boucle, son périphérique et sa politique ; un hôte mobile garde sa boucle.
 - **Coût accepté :** l'hôte écrit un adaptateur et fournit la fonction de libération de chaque surface.
 - **Risque :** un moteur qui ne rend pas ses emprunts retarde la libération ; l'attente bornée le signale sans forcer.
-- **Limites :** aucun frontend ne propose encore de surface (#901) ; le routage des entrées relève de #902 et la texture
-  CEF de #903 ; les ports mobiles de #904.
+- **Limites :** aucun frontend ne propose encore de surface (#901) ; le routage des entrées relève de #902 (section 10)
+  et la texture CEF de #903 ; les ports mobiles de #904.
 
 ## Sources et vérification
 
-Issues #900 à #912. La proposition est à vérifier par les tests BDD de l'hôte de test (#907), les entrelacements
+Issues #900 à #912, puis #902 et #995 pour le routage des entrées. La proposition est à vérifier par les tests BDD de l'hôte de test (#907), les entrelacements
 contrôlés (#908), les géométries (#909), les vues et connexions (#910), les deux parcours mobiles simulés (#911) et le
 consommateur sans SDK (#912).
