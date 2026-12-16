@@ -121,7 +121,8 @@ target_compile_definitions(tests PRIVATE WEBFRONT_PTY_PROBE="$<TARGET_FILE:pty_p
 # helpers share names.
 if(WEBFRONT_TEST_UNITY_BATCH GREATER 0)
   set(_heavy WebFrontTests ReadBindingTests ViewAssociationTests BroadcastTests CommandsTests ApplicationTaskTests DeferredCallTests StdnetShutdownTests FrontendContractTests JsFunctionSenderTests
-      AutomationTests AutomationStateTests ReactStoreTests DeveloperTests CEFMacrosTests JasmineConsumerTests WfDriverTests BridgeLightTests)
+      AutomationTests AutomationStateTests ReactStoreTests DeveloperTests CEFMacrosTests JasmineConsumerTests WfDriverTests BridgeLightTests
+      SpaceTests McpApplicationTests McpCallTests IntrospectionTests WatchTests GraphicsViewTests)
   set_target_properties(tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE ${WEBFRONT_TEST_UNITY_BATCH})
   foreach(_source IN LISTS TESTS_LIST)
     cmake_path(GET _source STEM _stem)

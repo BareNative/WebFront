@@ -385,8 +385,8 @@ const Scenario shuttingApplication{"Shutting the application down joins its pend
                                    }};
 
 const Scenario identifiersFlight{"The identifiers of in-flight calls are claimed once and released on finish", {"deferred"}, [] {
-                                     detail::DeferredCalls calls;
-                                     const auto            key = calls.reserve(5);
+                                     webfront::detail::DeferredCalls calls;
+                                     const auto                      key = calls.reserve(5);
                                      require(key != 0);
                                      require(calls.reserve(5) == 0);
                                      require(calls.reserve(0) != 0);  // zero asks for no answer: never in flight
@@ -545,7 +545,7 @@ const Scenario streamBackPressure{"A stream suspends its producer while the conn
                                               require(written == 2);  // the opening mark fills one place of the window
                                           });
                                           andWhen("the page reads on", [&] {
-                                              for (int turns = 0; turns < 1000 && Socket::completeDeferredWrites() != 0; ++turns) { }
+                                              for (int turns = 0; turns < 1000 && Socket::completeDeferredWrites() != 0; ++turns) {}
                                               then("every value is sent, and the producer is released", [&] {
                                                   require(written == 100);
                                                   require(alive.expired());
@@ -553,7 +553,7 @@ const Scenario streamBackPressure{"A stream suspends its producer while the conn
                                           });
                                           andWhen("the connection closes", [&] {
                                               Socket::fail(std::make_error_code(std::errc::connection_reset));
-                                              for (int turns = 0; turns < 1000 && Socket::completeDeferredWrites() != 0; ++turns) { }
+                                              for (int turns = 0; turns < 1000 && Socket::completeDeferredWrites() != 0; ++turns) {}
                                               then("the producer is stopped without writing more", [&] {
                                                   require(written == 2);  // the opening mark fills one place of the window
                                                   require(alive.expired());
@@ -578,7 +578,7 @@ const Scenario streamOrder{"Published values leave before the values written aft
                                browser.connect();
                                Socket::deferWrites();
                                browser.call("states", 3);
-                               for (int turns = 0; turns < 100 && Socket::completeDeferredWrites() != 0; ++turns) { }
+                               for (int turns = 0; turns < 100 && Socket::completeDeferredWrites() != 0; ++turns) {}
                                then("the page receives everything in the order the producer sent it", [&] {
                                    require(Socket::wrote("state-two"));
                                    require(Socket::writtenAt("state-two") < Socket::writtenAt("ordered-three"));
