@@ -4,7 +4,7 @@
 //
 // WebFront — components/graphics
 // Role: Receives the regions the page of the session's view publishes and gives them to the router on the interface thread.
-// Thread: any-thread | Alloc: heap-init
+// Thread: thread-safe | Alloc: heap-init
 // LLM: ADR-031 section 10.4; the view comes from ui.viewGrant(), never from the page; synchronize() is the host's
 
 // The C++ side of @webfront/regions. An application with an InputRouter adds one channel:
