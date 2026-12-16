@@ -116,12 +116,21 @@ public:
 #endif
         if (::getsockname(listener.value, reinterpret_cast<sockaddr*>(&address), &size))
             throw std::runtime_error("The counting listener has no port");
-        bound  = ntohs(address.sin_port);
+        bound = ntohs(address.sin_port);
+    }
+    /// Starts counting, once a page connected. Not at construction: CEF runs main again in its subprocesses, and its zygote
+    /// must have a single thread when the frontend hands it over.
+    void start() {
+        if (worker.joinable())
+            return;
         worker = std::jthread([this](std::stop_token stop) {
             while (!stop.stop_requested())
                 if (transport::wait(listener.value, POLLIN, 50)) {
-                    const transport::Socket peer{::accept(listener.value, nullptr, nullptr)};
-                    ++accepted;
+                    const auto peer = ::accept(listener.value, nullptr, nullptr);
+                    if (peer != transport::invalid) {
+                        const transport::Socket closing{peer};
+                        ++accepted;
+                    }
                 }
         });
     }
@@ -139,6 +148,21 @@ private:
     unsigned short                      bound = 0;
     std::jthread                        worker;
 };
+
+std::string environment(const char* name) {
+#ifdef _MSC_VER
+    char*       value = nullptr;
+    std::size_t size  = 0;
+    if (_dupenv_s(&value, &size, name) || !value)
+        return {};
+    std::string result{value};
+    std::free(value);
+    return result;
+#else
+    const char* value = std::getenv(name);
+    return value ? value : "";
+#endif
+}
 
 webfront::Task invoke(std::function<void()> work) {
     work();
@@ -419,8 +443,8 @@ void cases(Suite& suite, Witness& witness, const Counter& counter, const std::st
     // Memory: nothing bounds it. The probe allocates up to a size of its own, then records how far the engine let it go. The
     // default is modest so that an ordinary run does not weigh on the machine; WEBFRONT_CODE_MEMORY_MIB asks for more.
     {
-        const char*       asked   = std::getenv("WEBFRONT_CODE_MEMORY_MIB");
-        const std::string size    = asked ? asked : "256";
+        const std::string asked   = environment("WEBFRONT_CODE_MEMORY_MIB");
+        const std::string size    = asked.empty() ? "256" : asked;
         const auto        start   = std::chrono::steady_clock::now();
         const auto        outcome = suite.run(
             "const keep = [];\ntry { while (keep.length * 64 < " + size
@@ -584,10 +608,11 @@ int main(int argc, char** argv) {
         }
     }
 #endif
+    std::cout << std::unitbuf;        // a run that CTest kills still says how far it went
     try {
         std::atomic<int> failed{-1};  // a page that never starts is a failure
         Witness          witness;
-        const Counter    counter;
+        Counter          counter;
         {
             // The application's own page may connect to the counting listener, so that it is the sandbox that refuses it.
             App app{
@@ -630,6 +655,7 @@ int main(int argc, char** argv) {
             std::optional<Suite> suite;
             std::jthread         worker;
             app.onUIStarted([&](UI ui) {
+                counter.start();
                 ui.addScript("window.probeFrames = () => window.webfrontCode ? window.webfrontCode.running() : 0;"
                              "window.probeControlResult = () => window.probeControl ? JSON.stringify(window.probeControl) : '';"
                              "window.probeEngine = () => navigator.userAgent + ' | ' + document.visibilityState;"
