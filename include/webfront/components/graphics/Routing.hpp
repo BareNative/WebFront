@@ -93,8 +93,8 @@ public:
             return {};
         auto cancelled = mounted != 0 ? release(ReleaseCause::viewReplaced) : std::vector<ContactId>{};
         mounted        = next;
-        published      = {};
-        replaced.clear();
+        judged         = {};
+        superseded.clear();
         return cancelled;
     }
     /// Takes back what `cause` affects. Returns the page's contacts, for the adapter to cancel them in the web view.
@@ -230,8 +230,8 @@ private:
         std::uint64_t sequence{0};
         bool          any{false};
     };
-    Judged                       published{};
-    std::deque<std::uint64_t>    replaced{};  ///< Documents of the view that another one followed.
+    Judged                       judged{};
+    std::deque<std::uint64_t>    superseded{};  ///< Documents of the view that another one followed.
     RegionsState                 state{RegionsState::absent};
     std::string                  why{"the page has published no region"};
     std::map<ContactId, Contact> contacts{};
@@ -263,17 +263,17 @@ private:
         }
     }
     [[nodiscard]] bool newer(const RegionSet& set) const {
-        if (published.any && published.document == set.document)
-            return set.sequence > published.sequence;
-        return std::ranges::find(replaced, set.document) == replaced.end();
+        if (judged.any && judged.document == set.document)
+            return set.sequence > judged.sequence;
+        return std::ranges::find(superseded, set.document) == superseded.end();
     }
     void remember(const RegionSet& set) {
-        if (published.any && published.document != set.document) {
-            replaced.push_back(published.document);
-            if (replaced.size() > rememberedDocuments)
-                replaced.pop_front();
+        if (judged.any && judged.document != set.document) {
+            superseded.push_back(judged.document);
+            if (superseded.size() > rememberedDocuments)
+                superseded.pop_front();
         }
-        published = {set.document, set.sequence, true};
+        judged = {set.document, set.sequence, true};
     }
     void dropRegions(std::string reason) {
         regions.reset();
