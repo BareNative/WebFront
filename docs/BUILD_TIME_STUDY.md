@@ -164,13 +164,14 @@ changes, so no object file was shared. It is now `test/web/TlsBrowserTest.cpp`, 
 specs that depend on the transport. Linux, g++ 15, Release with CEF, two compiles at a time, one run: the units of
 `webtest` that the program repeated take 337 s of compiler time in all, `TlsBrowserTest.cpp` takes 85 s.
 
-`WebFrontCEFHTTPSIntegration` runs `specs/tls-specs.mjs` (9 specs): `https:` and `wss:`, the origin checks of the bridge,
-messages over a TLS record and over 64 KiB in both directions, calls from C++ including from another thread, a streamed
+`WebFrontCEFHTTPSIntegration` runs `specs/tls-specs.mjs` (10 specs): `https:` and `wss:`, the origin checks of the bridge,
+messages over a TLS record and over 64 KiB in both directions, a WebSocket closed by the page, calls from C++ including from another thread, a streamed
 reply, and a read bound by a `Secure` cookie.
 
 No longer run over HTTPS: the rest of `webfront-specs.mjs` (bridge types and their refusals, DOM islands, forms,
-inspectors and watches, MCP view, media ranges, spaces, reconnection, a failing route). None of it goes through other
-code with TLS, which sits under the same connection coroutines; `WebFrontBrowserIntegration` runs all of it over HTTP.
+inspectors and watches, MCP view, media ranges, spaces, reconnection, a failing route). `WebFrontBrowserIntegration` runs
+all of it over HTTP, so their contracts stay tested; what no test runs any more is their combination with TLS, in
+particular a hosted MCP view opened from an `https:` origin.
 
 ## Run time
 

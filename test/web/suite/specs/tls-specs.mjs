@@ -52,6 +52,19 @@ describe('HTTPS transport', () => {
         await expectAsync(cppResultCall).toBeResolvedTo('js-result:from-cpp');
     });
 
+    // Over TLS the reply to a close frame is queued behind the writes and followed by close_notify.
+    it('answers a close of the page with its own close', async () => {
+        const socket = new WebSocket(webFront.socket.url, 'WebFront_0.1');
+        const within = (event, what) => new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error(`${what} timed out`)), 5000);
+            socket['on' + event] = value => { clearTimeout(timeout); resolve(value); };
+        });
+        await within('open', 'The second socket');
+        const closed = within('close', 'The close');
+        socket.close(1000);
+        expect((await closed).wasClean).toBeTrue();
+    });
+
     it('streams a reply produced by C++ over several records', async () => {
         const size = 100000;
         const response = await fetch(`/webfront/services/test-stream/pattern.bin?size=${size}`);
