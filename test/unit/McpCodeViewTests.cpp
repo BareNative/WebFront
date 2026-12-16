@@ -74,9 +74,11 @@ const Scenario codeRelayInstall{"A relay serves the scripts of one application o
 const Scenario codeRelayConflicts{"A relay that cannot take every name it needs is refused, and the route it took is released", [] {
                                       webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
                                       app.cppFunction("webfront.code.log", [](std::string) { });
-                                      then("the installation throws, and a corrected application installs it", [&] {
+                                      then("the installation throws, and takes nothing that would keep a corrected application from installing", [&] {
                                           requireThrows<std::logic_error>([&] {
                                               static_cast<void>(code::ViewRelay<webfront::WebFront>::install(app));
                                           });
+                                          check(!app.hasCppFunction("webfront.code.call"));
+                                          check(!app.hasCppFunction("webfront.code.done"));
                                       });
                                   }};

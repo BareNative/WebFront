@@ -376,6 +376,10 @@ public:
     /// @throws std::logic_error when the application already has a relay
     /// @throws std::invalid_argument when the route is taken
     [[nodiscard]] static std::shared_ptr<ViewRelay> install(App& app, Options options = {}) {
+        // Every name is checked before one is taken: a refusal leaves the application as it was, so that it can install again.
+        for (const auto* name : {"webfront.code.call", "webfront.code.log", "webfront.code.done"})
+            if (app.hasCppFunction(name))
+                throw std::logic_error(std::string("The application has a function named ") + name + ": the relay of the scripts cannot be installed");
         auto relay = std::shared_ptr<ViewRelay>(new ViewRelay(options));
         auto state = relay->state;
         // The route first: it is the one a conflict can leave behind without harm, and its registration ends with `relay`.
