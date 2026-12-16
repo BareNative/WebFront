@@ -34,6 +34,10 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 - The Win32 window can draw the page over the scene (`Layout::overlay`, WebView2 composition in a DirectComposition tree): offered only after a measured proof that the scene shows through and a control is over it, with input relayed, else refused with the measure and the panel as fallback ([NATIVE_RENDERING_WINDOWS_OVERLAY](NATIVE_RENDERING_WINDOWS_OVERLAY.md), #927).
 - A view a host mounts itself can prove which view it is, and its rights end with its proof ([NATIVE_RENDERING](NATIVE_RENDERING.md#views-and-access), #910).
 
+### Changed
+
+- The pull-request CI spends less time on Windows and macOS: `McpExposeRejects` checks on Linux only and a Windows build stops at its first error (#966).
+
 ## [1.5.1] - 2026-12-11
 
 WebFront 1.5.1 keeps developer environment 1.5.0. The application's MCP gets tools with their own schemas, a notice of

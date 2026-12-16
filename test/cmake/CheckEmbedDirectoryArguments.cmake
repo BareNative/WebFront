@@ -8,6 +8,15 @@ if(NOT ROOT OR NOT WORK_DIR)
 endif()
 file(REMOVE_RECURSE "${WORK_DIR}")
 
+# The project has no language: a generator that does not look for a compiler or a Visual Studio instance configures it in
+# a fraction of the time (26 configurations, 48 s under Windows with the default generator, #966). Ninja is a requirement
+# of the tests; without it the default generator stays.
+find_program(ninja NAMES ninja)
+set(generator)
+if(ninja)
+    set(generator -G Ninja)
+endif()
+
 # Configures a project with no language, whose target `app` is an INTERFACE library (also reachable as other::app), with
 # `body` after it.
 function(configure_case name body out_result out_output)
@@ -24,7 +33,7 @@ add_library(app INTERFACE)
 add_library(other::app ALIAS app)
 ${body}
 ")
-    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${project}" -B "${project}/build"
+    execute_process(COMMAND "${CMAKE_COMMAND}" ${generator} -S "${project}" -B "${project}/build"
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     set(${out_result} "${result}" PARENT_SCOPE)
     set(${out_output} "${output}${error}" PARENT_SCOPE)
