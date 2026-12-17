@@ -243,7 +243,7 @@ public:
     /// router's scene instead of the page; an empty `routed` gives the page everything again. The keyboard stays the page's.
     void routeInputs(graphics::RoutedInput routed) {
         releaseInputs(graphics::ReleaseCause::detached);
-        input = settings.layout == Layout::overlay && !closedFlag ? std::move(routed) : graphics::RoutedInput{};
+        input = overlayProven && !closedFlag ? std::move(routed) : graphics::RoutedInput{};
     }
 
     /// What a measured overlay showed: the pixels of the desktop as Windows composed them, with the web view hidden and shown.
