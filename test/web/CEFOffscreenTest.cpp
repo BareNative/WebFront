@@ -25,6 +25,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -387,10 +388,32 @@ int run() {
 }
 }  // namespace
 
-int main() {
+/// An accelerated runtime in a session without Wayland: the shared images are not offered, and why.
+int withoutWayland() {
+    ::unsetenv("WAYLAND_DISPLAY");
+    const auto profile = std::filesystem::temp_directory_path() / ("webfront-cef-x11-" + std::to_string(::getpid()));
+    struct Remove {
+        std::filesystem::path path;
+        ~Remove() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } remove{profile};
+    webfront::cef::OffscreenRuntime runtime{
+        {.wake = [] { }, .profile = profile, .accelerated = true}
+    };
+    graphics::UiTextureExchange exchange{std::make_shared<PixelFactory>(), {.composition = graphics::Composition::uiTexture}};
+    const auto                  container = std::make_shared<webfront::cef::OffscreenContainer>(runtime, exchange, webfront::detail::BoundContentPolicy{});
+    const auto                  offer     = container->offer();
+    require(offer.configurations.empty(), "shared images are offered under X11");
+    require(offer.unavailable.find("X11") != std::string::npos, "the refusal does not give its reason: " + offer.unavailable);
+    return 0;
+}
+
+int main(int argc, char** argv) {
     try {
         webfront::cef::initialize();
-        return run();
+        return argc > 1 && std::string_view(argv[1]) == "x11" ? withoutWayland() : run();
     } catch (const webfront::cef::CEFSubprocessExit& exit) {
         return exit.exit_code();
     } catch (const std::exception& error) {

@@ -95,7 +95,7 @@ and headers and Xlib) draws the same Boing Ball with Vulkan, composes over it a 
 (`Presentation::nativeTarget`). The page is transparent except where it draws.
 
 ```bash
-./examples/WebFrontNativeInterface --block --capture frame.ppm   # shared GPU images, in a Wayland session
+./examples/WebFrontNativeInterface --block --capture frame.ppm   # shared GPU images: a Wayland session only
 ./examples/WebFrontNativeInterface --cpu                         # pixels painted in memory, then uploaded
 ./examples/WebFrontNativeInterface --fallback                    # shared images if possible, else the CPU path
 ```
