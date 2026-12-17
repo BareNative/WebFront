@@ -249,6 +249,34 @@ per layout (the recorded process CPU time includes start-up and, on Wayland, the
 device's); refresh rates other than 60 Hz; other GPUs and compositors. Not verified: real pointer and key events under
 Wayland (the event test injects into X); touch, input methods and drag and drop.
 
+## Routing by regions
+
+A proven overlay also offers `{overlay, imageImport or cpuImageCopy, regions}`; routing does not depend on the presentation.
+Two ways to decide who gets an event were compared:
+
+* **Widget targeting** (`gtk_widget_set_can_target`, a widget over the web view): the choice is per widget, not per point;
+  choosing by point needs a GObject subclass overriding `contains`, and the events GTK would then deliver to the scene widget
+  reach the router no differently.
+* **A capture-phase controller on the `GtkOverlay`** (chosen): `Window::routeInputs({&router, synchronize})` adds a
+  `GtkEventControllerLegacy` that sees every event before the web view. It returns false for the page's, which arrive as GTK
+  made them, never re-emitted, and true for the scene's, which stop there.
+
+A gesture stays with whoever got its start. The scene loses its gesture when the window is no longer active, loses the grab or
+closes; the page's popups have surfaces of their own and are left alone. The keyboard stays the page's. A busy page does not
+delay the scene.
+
+Limits: the page is not told that the pointer went from it into a scene area (its hover style may remain), and the cursor
+there stays the last one the page asked for. A gesture the router takes back from the page (a new view or surface) is not
+cancelled in the page, which receives its end from GTK.
+
+| Input | X11 (private Xvfb, XTest, `cpuImageCopy`) | Wayland, Xwayland |
+| --- | --- | --- |
+| Pointer press, drag, wheel; busy page; loss of focus and closing during a gesture | checked in CI (`input-regression-regions`) | **not run** |
+| Touch sequences, stylus and pressure, touchpad pinch and rotation, grab taken by the compositor | implemented, **not run** | **not run** |
+| Input method, drag and drop, menus, AT-SPI | **not run** | **not run** |
+
+On a window that is not offered an overlay, `routeInputs()` does nothing and the panel is the fallback.
+
 ## What was validated
 
 | Environment | Result |
@@ -288,7 +316,8 @@ cmake --build build-gtk --target webkitgtk_surface webkitgtk_native_rendering
 ctest --test-dir build-gtk -R "WebKitGTKSurface|WebKitGTKNativeRendering" --output-on-failure
 ```
 
-`conformance`, `conformance-overlay`, `overlay`, `overlay-live`, `close`, `cpu-copy`, `import-refused` and `absent` run everywhere
+`input-regression`, `-overlay` and `-regions` play the [common input page](NATIVE_RENDERING.md#the-input-regression-page) with
+XTest events on a private Xvfb. `conformance`, `conformance-overlay`, `overlay`, `overlay-live`, `close`, `cpu-copy`, `import-refused` and `absent` run everywhere
 (CTest sets `WEBFRONT_TEST_OVERLAY=require`, where Xvfb and the software renderer qualify the overlay, so a refusal fails; without
 it the overlay modes record the refusal and its reason, and `conformance-overlay` skips with code 77); `import-dmabuf` skips (code 77) on a machine that
 cannot allocate or import a DMA-BUF, and then proves instead that `imageImport` is not offered. Set

@@ -15,6 +15,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- The GTK 4 overlay routes inputs by regions (`routeInputs`) with a capture-phase controller: the page receives its own events, the scene's stop before it; verified with XTest on a private X server, not on Wayland nor with a touch or pen device ([NATIVE_RENDERING_LINUX](NATIVE_RENDERING_LINUX.md#routing-by-regions), #1002)
 - The Windows overlay routes inputs by regions (`routeInputs`): only the page's gestures are relayed to WebView2, the scene gets the others; verified with posted messages, not with a touch or pen device ([NATIVE_RENDERING_WINDOWS_OVERLAY](NATIVE_RENDERING_WINDOWS_OVERLAY.md#routing-by-regions), #1000)
 - The macOS overlay routes inputs by regions (`routeInputs`), with AppKit's public API: the page keeps its gestures, the scene gets the others, even while the page is busy; like the overlay itself it is offered only where the proof passes, which the public API does not allow today ([NATIVE_RENDERING_MACOS_OVERLAY](NATIVE_RENDERING_MACOS_OVERLAY.md#routing-by-regions), #1001)
 - The native rendering example orbits and zooms the camera by pointer, wheel, pinch and keyboard over the scene, relayed by its page with Pointer Events ([NATIVE_RENDERING_EXAMPLE](NATIVE_RENDERING_EXAMPLE.md#gestures-over-the-scene), #998)
