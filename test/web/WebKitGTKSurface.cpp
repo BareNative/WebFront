@@ -645,6 +645,13 @@ int importDmabuf() {
     return 0;
 }
 
+void pumpFor(gtk::Window& window, std::chrono::milliseconds duration) {
+    const auto limit = std::chrono::steady_clock::now() + duration;
+    while (std::chrono::steady_clock::now() < limit)
+        if (!window.pump())
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+}
+
 /// The overlay layout is offered only with a proof: the scene behind a transparent page, the control over it, the page owning
 /// the input. Where the display cannot show that, the window offers nothing and says why; the application's explicit fallback
 /// is then the adjacent layout, which is checked to still be offered.
@@ -663,7 +670,35 @@ int overlay() {
     const auto env = window->environment();
     std::cout << "GTK " << env.gtkMajor << '.' << env.gtkMinor << " " << gtk::toString(env.backend) << ", renderer "
               << (env.renderer.empty() ? "?" : env.renderer) << '\n';
+    // What the window's opacity is while the proof turns the loop (#1050): its test colours must not be seen.
+    struct Watched {
+        void*  toplevel;
+        double highest{0};
+        int    looks{0};
+        bool   done{false};
+    } watched{window->nativeHandle()};
+    auto&      a             = webfront::frontend::detail::webkitgtk::api();
+    const auto widgetOpacity = gtk::detail::gtk().widgetGetOpacity;
+    static double (*readOpacity)(void*);
+    readOpacity = widgetOpacity;
+    a.idleAddFull(
+        200 /*G_PRIORITY_DEFAULT_IDLE*/,
+        [](void* data) -> int {
+            auto& seen = *static_cast<Watched*>(data);
+            if (seen.done)
+                return 0;
+            seen.highest = std::max(seen.highest, readOpacity(seen.toplevel));
+            ++seen.looks;
+            return 1;
+        },
+        &watched,
+        nullptr);
     const auto proof = window->qualifyOverlay();
+    watched.done     = true;
+    pumpFor(*window, std::chrono::milliseconds(20));
+    require(watched.looks > 0, "the proof did not turn the loop");
+    require(watched.highest <= 1.0 / 255 + 1e-9, "the window could be seen during the proof, at opacity " + std::to_string(watched.highest));
+    require(readOpacity(window->nativeHandle()) == 1.0, "the window did not get its opacity back");
     if (!proof) {
         require(!window->offer().supportsGraphics(), "the overlay was offered after a refusal");
         require(window->offer().unavailable == proof.error(), "the refusal is not the one the offer reports");
@@ -710,12 +745,6 @@ int overlay() {
     return 0;
 }
 
-void pumpFor(gtk::Window& window, std::chrono::milliseconds duration) {
-    const auto limit = std::chrono::steady_clock::now() + duration;
-    while (std::chrono::steady_clock::now() < limit)
-        if (!window.pump())
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-}
 
 /// What a session is told, as the fixture of the window controls reads it.
 class Recorded final : public gfx::ContainerEvents {
