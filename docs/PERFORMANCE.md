@@ -4,6 +4,9 @@ How the start of a WebFront application with a native window is measured, and wh
 are those of one machine: they compare two states of the code, they are not a guarantee, and no test applies them
 (`WebKitGTKStartupTime-*` only catches a regression of seconds, [WEBKITGTK](WEBKITGTK.md)).
 
+The cadence and latency of the native rendering surfaces have their own [protocol](PRESENTATION_MEASURE.md) and
+[matrix](NATIVE_RENDERING_MATRIX.md): measured on 60 Hz screens only.
+
 ## Protocol
 
 Measure the application as it is distributed: Release, link-time optimization, `strip -s`, the sandbox required and the

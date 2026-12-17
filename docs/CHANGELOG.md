@@ -22,6 +22,11 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 - The interface texture of a windowless view (`UiTextureExchange`): complete images copied during the browser's paint and lent to the engine, with bounded textures, invalidation and a simulated view; a new composition `uiTextureUpload` names the CPU path; no browser feeds it yet ([NATIVE_RENDERING](NATIVE_RENDERING.md#the-interface-texture), #1018)
 - ADR-031 1.3 proposes the interface texture of a windowless view: what the browser lends, the engine's copy, its identity and invalidation, synchronization, images in flight and a CPU path asked for by name ([ADR-031](adr/ADR-031-surface-de-rendu-natif.md), #1017)
 - What the pinned CEF hands to a windowless view on Linux, and the probe that shows it: the accelerated paint is observed on an AMD GPU under ozone Wayland, not under Xvfb or with the frontend's GPU switches ([CEF_OFFSCREEN](CEF_OFFSCREEN.md), #1016)
+- `WebFrontNativeRendering --window --report` on macOS measures the Metal window with the display's own times: intervals, displayed rate, latency of a camera change, and what a blocked page script or a miniaturized window does ([NATIVE_RENDERING_MACOS](NATIVE_RENDERING_MACOS.md#measuring-the-window), #932)
+- `WebFrontNativeRendering --window --report` measures the Windows window: GPU time of each frame, and when the composed desktop first showed it, read by DXGI desktop duplication from a marker drawn in the frame; first campaign on a 60 Hz screen (#932)
+- The Windows engine of the native rendering example ray traces the scene in a Vulkan compute shader (`--cpu` keeps the CPU) (#932)
+- The macOS engine of the native rendering example ray traces the scene in a Metal compute shader (`--cpu` keeps the CPU), and a measured run reports the GPU time of each frame (#932)
+- A matrix of what native rendering has demonstrated, refused and not tested on Windows, macOS and Linux, and a first campaign of the macOS panel on a 60 Hz screen; no configuration is qualified at 240 Hz ([NATIVE_RENDERING_MATRIX](NATIVE_RENDERING_MATRIX.md), #932)
 - A scenario to qualify input routing on real devices, its result format and matrix (nothing observed on a device yet), and `input-by-hand` modes of the surface tests to run it ([INPUT_DEVICE_QUALIFICATION](INPUT_DEVICE_QUALIFICATION.md), #1004)
 - A measure of the latency of the toolkit, page and region input paths, run by hand on macOS with injected events, up to the GPU completion of the frame ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md), #1003)
 - The GTK 4 overlay routes inputs by regions (`routeInputs`) with a capture-phase controller: the page receives its own events, the scene's stop before it; verified with XTest on a private X server, not on Wayland nor with a touch or pen device ([NATIVE_RENDERING_LINUX](NATIVE_RENDERING_LINUX.md#routing-by-regions), #1002)
@@ -58,6 +63,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Changed
 
+- The test driver gives a window that does not close its own exit status 73 (it was 71, the status of a time limit), keeps the command's output and report, says where the close got to and, on Windows, writes a memory dump (#888)
 - The pull-request CI spends less time on Windows and macOS: `McpExposeRejects` checks on Linux only, six more heavy test units compile four to a file, `EmbedDirectoryArguments` configures once and a Windows build stops at its first error (#966).
 
 ### Fixed
