@@ -639,6 +639,18 @@ const Scenario runOfARealStage{"A measured run keeps what happened in its window
                                                {4, 460}
                                            };
                                        });
+                                       then("a display that reported nothing answers no input, unless the path has no display feedback", [&] {
+                                           samples.displayed.clear();
+                                           for (const auto& frame : runFrames(samples, 100, 400))
+                                               check(!frame.input);
+                                           const auto without = runFrames(samples, 100, 400, false);
+                                           require(without.size() == 3U);
+                                           check(without[0].input == std::optional<std::int64_t>{150});
+                                           samples.displayed = {
+                                               {2, 230},
+                                               {4, 460}
+                                           };
+                                       });
                                        then("the frames shown in an interval are counted", [&] {
                                            check(displayedBetween(samples, 230, 460) == 1U);
                                            check(displayedBetween(samples, 231, 461) == 1U);

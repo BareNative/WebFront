@@ -28,9 +28,11 @@ struct RunSamples {
 
 /// @brief The frames produced in [from, to], with the stamps that fall in it: a stage that ends after the window is not known to
 /// have happened in the run. An input is answered by the first frame the display showed that was made with its revision or a
-/// later one (the first such frame made, when nothing reports the display): a frame the display dropped answers nothing. A
-/// frame that answers several inputs keeps the oldest, which waited longest.
-[[nodiscard]] inline std::vector<webfront::graphics::measure::FrameRecord> runFrames(const RunSamples& samples, std::int64_t from, std::int64_t to) {
+/// later one: a frame the display dropped answers nothing, and a run in which the display reported nothing has no answered
+/// input. On a path that has no display feedback at all (`displayReports` false), the first such frame made answers. A frame
+/// that answers several inputs keeps the oldest, which waited longest.
+[[nodiscard]] inline std::vector<webfront::graphics::measure::FrameRecord>
+runFrames(const RunSamples& samples, std::int64_t from, std::int64_t to, bool displayReports = true) {
     namespace measure = webfront::graphics::measure;
     auto events       = samples.events;
     std::ranges::sort(events, {}, &FrameEvent::sequence);
@@ -51,7 +53,7 @@ struct RunSamples {
             at(frame, measure::Stage::presentation) = event.completed;
         if (const auto shown = samples.displayed.find(event.sequence); shown != samples.displayed.end() && shown->second <= to)
             at(frame, measure::Stage::display) = shown->second;
-        const bool answers = samples.displayed.empty() || at(frame, measure::Stage::display).has_value();
+        const bool answers = !displayReports || at(frame, measure::Stage::display).has_value();
         if (answers && pending != samples.inputs.end() && pending->first <= event.settingsRevision) {
             frame.input = pending->second;
             while (pending != samples.inputs.end() && pending->first <= event.settingsRevision)

@@ -110,7 +110,9 @@ inline std::string measuredWindow(webfront::frontend::cocoasurface::Window& wind
     const auto finish  = began + length;
     const auto middle  = began + length / 2 - 500ms;
     bool       started = false, restored = false;
-    for (unsigned step = 0; std::chrono::steady_clock::now() < finish && !window.closed(); ++step) {
+    for (unsigned step = 0; std::chrono::steady_clock::now() < finish; ++step) {
+        if (window.closed())
+            return "the window was closed before the end of the measure";
         const auto stamp = steadyNanoseconds();
         if (const auto posted = controls.post(SetCamera{
                 {0.4 + 0.01 * (step % 50), 0.35, 6.0}
