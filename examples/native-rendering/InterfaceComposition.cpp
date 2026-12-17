@@ -630,6 +630,10 @@ int main(int argc, char** argv) {
             std::cerr << "--seconds must be in (0, 600]\n";
             return 2;
         }
+        if (options.engineOnly && options.measure.empty()) {
+            std::cerr << "--engine-only is a mode of --measure: the checks of a run need the interface\n";
+            return 2;
+        }
         // The first new image after a key answers it only while nothing else repaints the page.
         if (options.inputs && options.animated) {
             std::cerr << "--inputs cannot be measured with --animated: an animation frame would pass for the answer\n";
