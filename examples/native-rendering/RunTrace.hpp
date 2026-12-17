@@ -27,19 +27,19 @@ struct RunSamples {
 };
 
 /// @brief The frames produced in [from, to], with the stamps that fall in it: a stage that ends after the window is not known to
-/// have happened in the run. The first frame made with a revision answers its input.
+/// have happened in the run. An input is answered by the first frame the display showed that was made with its revision or a
+/// later one (the first such frame made, when nothing reports the display): a frame the display dropped answers nothing. A
+/// frame that answers several inputs keeps the oldest, which waited longest.
 [[nodiscard]] inline std::vector<webfront::graphics::measure::FrameRecord> runFrames(const RunSamples& samples, std::int64_t from, std::int64_t to) {
     namespace measure = webfront::graphics::measure;
     auto events       = samples.events;
     std::ranges::sort(events, {}, &FrameEvent::sequence);
     std::vector<measure::FrameRecord> frames;
-    std::uint64_t                     answered = 0;
-    const auto                        at       = [](measure::FrameRecord& frame, measure::Stage stage) -> auto& {
+    auto                              pending = samples.inputs.begin();  // the oldest input no frame has answered
+    const auto                        at      = [](measure::FrameRecord& frame, measure::Stage stage) -> auto& {
         return frame.at[static_cast<std::size_t>(stage)];
     };
     for (const auto& event : events) {
-        const bool first = event.settingsRevision > answered;
-        answered         = std::max(answered, event.settingsRevision);
         if (event.produced < from || event.produced > to)
             continue;
         measure::FrameRecord frame;
@@ -51,9 +51,12 @@ struct RunSamples {
             at(frame, measure::Stage::presentation) = event.completed;
         if (const auto shown = samples.displayed.find(event.sequence); shown != samples.displayed.end() && shown->second <= to)
             at(frame, measure::Stage::display) = shown->second;
-        if (first)
-            if (const auto input = samples.inputs.find(event.settingsRevision); input != samples.inputs.end())
-                frame.input = input->second;
+        const bool answers = samples.displayed.empty() || at(frame, measure::Stage::display).has_value();
+        if (answers && pending != samples.inputs.end() && pending->first <= event.settingsRevision) {
+            frame.input = pending->second;
+            while (pending != samples.inputs.end() && pending->first <= event.settingsRevision)
+                ++pending;
+        }
         frames.push_back(frame);
     }
     return frames;

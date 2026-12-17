@@ -620,11 +620,24 @@ const Scenario runOfARealStage{"A measured run keeps what happened in its window
                                            check(!at(frames[2], measure::Stage::presentation));
                                            check(!at(frames[2], measure::Stage::display));
                                        });
-                                       then("the input of a revision is answered by its first frame only", [&] {
+                                       then("an input is answered once, by the first frame of its revision that the display showed", [&] {
                                            require(frames.size() == 3U);
                                            check(frames[0].input == std::optional<std::int64_t>{150});
                                            check(!frames[1].input);
-                                           check(frames[2].input == std::optional<std::int64_t>{380});
+                                           check(!frames[2].input);  // made with the revision of the input, never shown: nothing answered it
+                                       });
+                                       then("a frame the display dropped leaves the input to the next one shown", [&] {
+                                           samples.displayed = {
+                                               {3, 330}
+                                           };
+                                           const auto later = runFrames(samples, 100, 400);
+                                           require(later.size() == 3U);
+                                           check(!later[0].input);
+                                           check(later[1].input == std::optional<std::int64_t>{150});
+                                           samples.displayed = {
+                                               {2, 230},
+                                               {4, 460}
+                                           };
                                        });
                                        then("the frames shown in an interval are counted", [&] {
                                            check(displayedBetween(samples, 230, 460) == 1U);
