@@ -41,6 +41,14 @@ describe('Optional @webfront/regions package', () => {
         expect(collect({viewport: view}).regions).toEqual([]);
     });
 
+    it('clips a positioned region to the transformed ancestor that contains it', () => {
+        for (const position of ['absolute', 'fixed']) {
+            root.innerHTML = `<div style="transform:translateX(0);overflow:hidden;width:50px;height:20px">
+                <div data-webfront-region style="position:${position};left:0;top:0;width:100px;height:40px"></div></div>`;
+            expect(collect({viewport: view}).regions).toEqual([{x: 0, y: 0, width: 50, height: 20, kind: 'page'}]);
+        }
+    });
+
     it('measures in the visual viewport, whatever the zoom', () => {
         root.innerHTML = `<div data-webfront-region style="position:absolute;left:10px;top:20px;width:40px;height:30px"></div>`;
         const pinched = collect({viewport: {offsetLeft: 5, offsetTop: 10, width: 400, height: 300}});
@@ -72,12 +80,13 @@ describe('Optional @webfront/regions package', () => {
 
     it('publishes again after a failure and after a reconnection', async () => {
         const calls = [];
-        let failing = true, reconnected;
+        let failing = true, early = true, reconnected;
         const webFront = {
             ready: Promise.resolve(),
             onReconnect: handler => { reconnected = handler; return () => { reconnected = undefined; }; },
             cppFunction: name => async (...args) => {
                 calls.push([name, ...args]);
+                if (name === 'graphics.regions.attach' && early) { early = false; throw new Error('no session yet'); }
                 if (name === 'graphics.regions.publish' && failing) { failing = false; throw new Error('link lost'); }
             },
         };
@@ -90,7 +99,7 @@ describe('Optional @webfront/regions package', () => {
             host.webfrontRegions.epoch(1, 1);
             await until(() => calls.filter(call => call[0] === 'graphics.regions.publish').length === 2);
             reconnected();
-            await until(() => calls.filter(call => call[0] === 'graphics.regions.attach').length === 2);
+            await until(() => calls.filter(call => call[0] === 'graphics.regions.attach').length === 3);
         } finally { publisher.dispose(); }
         expect(reconnected).toBeUndefined();
     });

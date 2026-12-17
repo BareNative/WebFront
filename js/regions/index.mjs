@@ -15,16 +15,23 @@ function visible(view, element) {
     return style.visibility !== 'hidden' && style.pointerEvents !== 'none';
 }
 
+// Whether this ancestor is the containing block of its absolutely (or fixed) positioned descendants.
+function contains(style, position) {
+    if (position === 'absolute' && style.position !== 'static') return true;
+    return [style.transform, style.translate, style.scale, style.rotate, style.perspective, style.filter, style.backdropFilter]
+        .some(value => value && value !== 'none') || /layout|paint|strict|content/.test(style.contain)
+        || /transform|perspective|filter|translate|scale|rotate/.test(style.willChange);
+}
+
 // The part of an element that its scrolling and clipping ancestors let through.
 function clipped(view, element) {
     const box = element.getBoundingClientRect();
     let left = box.left, top = box.top, right = box.right, bottom = box.bottom;
     let position = view.getComputedStyle(element).position;
     for (let node = element.parentElement; node && node !== view.document.documentElement; node = node.parentElement) {
-        if (position === 'fixed') break;
         const style = view.getComputedStyle(node);
-        // An absolutely positioned element is not clipped by what lies between it and its containing block.
-        if (position === 'absolute' && style.position === 'static') continue;
+        // An absolutely or fixed positioned element is not clipped by what lies between it and its containing block.
+        if ((position === 'absolute' || position === 'fixed') && !contains(style, position)) continue;
         if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
             const limit = node.getBoundingClientRect();
             left = Math.max(left, limit.left);
@@ -172,11 +179,18 @@ export function publishRegions(webFront, options = {}) {
         },
     };
     view.webfrontRegions = registry;
-    const attach = () => webFront.cppFunction('graphics.regions.attach')();
-    const ready = webFront.ready.then(attach);
+    // The host may not have its session yet: the page asks again, less often each time, until it is heard.
+    let again = 0;
+    const attach = (delay = 100) => webFront.cppFunction('graphics.regions.attach')().catch(error => {
+        report(error);
+        if (disposed) return;
+        view.clearTimeout(again);
+        return new Promise(resolve => { again = view.setTimeout(resolve, delay); }).then(() => attach(Math.min(2 * delay, 2000)));
+    });
+    const ready = webFront.ready.then(() => attach());
     ready.catch(report);
     // A reconnection is a new caller on the host's side: it attaches again, and is told what to measure for.
-    const offReconnect = webFront.onReconnect?.(() => { attach().catch(report); });
+    const offReconnect = webFront.onReconnect?.(() => { view.clearTimeout(again); attach(); });
 
     return {
         ready,
@@ -184,6 +198,7 @@ export function publishRegions(webFront, options = {}) {
         refresh: schedule,
         dispose() {
             disposed = true;
+            view.clearTimeout(again);
             offReconnect?.();
             sizes.disconnect();
             changes.disconnect();
