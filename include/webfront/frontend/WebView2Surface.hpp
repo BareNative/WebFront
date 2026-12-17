@@ -690,7 +690,7 @@ private:
 
     /// The relay of the overlay: the page owns the pointer over the whole scene, so the window gives it every mouse and pointer message.
     bool forwardMouse(UINT message, WPARAM wParam, LPARAM lParam);
-    bool forwardPointer(UINT message, WPARAM wParam);
+    bool forwardPointer(UINT message, WPARAM wParam, bool cancelled = false);
     bool applyCursor();
 
     // Routing by regions: what the router gives to the page goes on to `forwardMouse` and `forwardPointer`.
@@ -712,13 +712,17 @@ private:
         if (held && top && GetCapture() == top)
             ReleaseCapture();
     }
-    /// Tells the page that the mouse left it, when the router took back a gesture it had.
+    /// The router took back gestures the page had: the page is told that the mouse left it and that a touch or a pen was cancelled.
     void cancelInPage(const std::vector<graphics::ContactId>& contacts) {
-        if (std::find(contacts.begin(), contacts.end(), graphics::MouseStream::contact) == contacts.end())
-            return;
-        static_cast<void>(forwardMouse(WM_MOUSELEAVE, 0, 0));
-        if (top && GetCapture() == top)
-            ReleaseCapture();
+        for (const auto contact : contacts) {
+            if (contact == graphics::MouseStream::contact) {
+                static_cast<void>(forwardMouse(WM_MOUSELEAVE, 0, 0));
+                if (top && GetCapture() == top)
+                    ReleaseCapture();
+            } else {
+                static_cast<void>(forwardPointer(WM_POINTERUP, static_cast<WPARAM>(contact & 0xFFFFU), true));
+            }
+        }
     }
     [[nodiscard]] graphics::Point logicalPoint(POINT client) const {
         const auto scale = scaleOfWindow();
@@ -1057,7 +1061,7 @@ public:
         return SUCCEEDED(state->compositionController->SendMouseInput(static_cast<COREWEBVIEW2_MOUSE_EVENT_KIND>(message), keys, data, at));
     }
     /// Gives the page a touch or pen message (a mouse pointer arrives as mouse messages); false for anything else.
-    bool sendPointer(UINT message, WPARAM wParam) {
+    bool sendPointer(UINT message, WPARAM wParam, bool cancelled = false) {
         if (!state->compositionController || !state->environment3 || !state->visible)
             return false;
         const UINT32       id = GET_POINTERID_WPARAM(wParam);
@@ -1080,7 +1084,9 @@ public:
         info->put_PointerKind(static_cast<DWORD>(type));
         info->put_PointerId(common.pointerId);
         info->put_FrameId(common.frameId);
-        info->put_PointerFlags(common.pointerFlags);
+        // A contact taken back from the page ends for it as a cancelled one, whatever the device still does.
+        constexpr auto held = POINTER_FLAG_INCONTACT | POINTER_FLAG_FIRSTBUTTON | POINTER_FLAG_DOWN | POINTER_FLAG_UPDATE;
+        info->put_PointerFlags(cancelled ? (common.pointerFlags & ~static_cast<UINT32>(held)) | POINTER_FLAG_UP | POINTER_FLAG_CANCELED : common.pointerFlags);
         RECT deviceRect{}, displayRect{};
         if (common.sourceDevice)
             GetPointerDeviceRects(common.sourceDevice, &deviceRect, &displayRect);
@@ -1475,10 +1481,10 @@ inline bool Window::forwardMouse(UINT message, WPARAM wParam, LPARAM lParam) {
     return views.back()->sendMouse(message, wParam, lParam);
 }
 
-inline bool Window::forwardPointer(UINT message, WPARAM wParam) {
+inline bool Window::forwardPointer(UINT message, WPARAM wParam, bool cancelled) {
     if (settings.layout != Layout::overlay || views.empty() || closedFlag)
         return false;
-    return views.back()->sendPointer(message, wParam);
+    return views.back()->sendPointer(message, wParam, cancelled);
 }
 
 inline bool Window::applyCursor() {
@@ -1558,8 +1564,13 @@ inline bool Window::mouseMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     if (route.leavePage) {
         static_cast<void>(forwardMouse(WM_MOUSELEAVE, 0, 0));
     }
-    if (route.to == graphics::Recipient::page)
-        return forwardMouse(message, wParam, lParam);
+    if (route.to == graphics::Recipient::page) {
+        const bool relayed = forwardMouse(message, wParam, lParam);
+        // The relay captures on a press, not on a double click: the release must come back from outside the window too.
+        if (message != WM_MOUSEMOVE && !released)
+            SetCapture(top);
+        return relayed;
+    }
     // The scene keeps the gesture it started, outside the window too.
     if (route.to == graphics::Recipient::scene && message != WM_MOUSEMOVE && !released)
         SetCapture(top);
