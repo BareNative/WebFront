@@ -3,7 +3,9 @@
 The off-screen path (epic #903) lets an engine compose the page into its own final image: CEF renders a windowless view and
 hands each paint to the application, which copies it into a texture of the engine. This document records what the pinned CEF,
 **156.0.28+g57389f0** (Chromium 156.0.8078.88, `cmake/CEFIntegration.cmake`), actually does, observed with
-`test/tools/cef-offscreen-probe` (#1016). Nothing here is offered by a WebFront interface yet.
+`test/tools/cef-offscreen-probe` (#1016). WebFront offers this path to an engine with the windowless view of
+`frontend/CEFOffscreen.hpp` and the [interface texture](NATIVE_RENDERING.md); what it qualifies is in
+[the interface as a texture](INTERFACE_TEXTURE.md).
 
 The CEF headers disagree with each other: `cef_types_linux.h` says `shared_texture_enabled` is "only supported on Windows
 (D3D11)", while `OnAcceleratedPaint` describes IOSurfaces and DMA-BUF planes. On Linux with a physical GPU, the second is
