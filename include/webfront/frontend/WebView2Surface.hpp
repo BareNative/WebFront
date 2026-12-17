@@ -714,6 +714,10 @@ private:
             static_cast<void>(forwardMouse(WM_RBUTTONUP, 0, outside));
         if (buttons & 4U)
             static_cast<void>(forwardMouse(WM_MBUTTONUP, 0, outside));
+        if (buttons & 8U)
+            static_cast<void>(forwardMouse(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1), outside));
+        if (buttons & 16U)
+            static_cast<void>(forwardMouse(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON2), outside));
         static_cast<void>(forwardMouse(WM_MOUSELEAVE, 0, 0));
     }
     void releaseInputs(graphics::ReleaseCause cause) {
