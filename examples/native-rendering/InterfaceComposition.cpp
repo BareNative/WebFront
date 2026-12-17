@@ -479,8 +479,10 @@ int run(const Options& options) {
         const auto presented = std::ranges::any_of(trace.frames, [](const measure::FrameRecord& frame) {
             return frame.at[static_cast<std::size_t>(measure::Stage::presentation)].has_value();
         });
-        if (!presented || !engine.failure().empty()) {
-            std::cerr << "the measure is not valid: " << (presented ? engine.failure() : std::string("no frame was presented")) << '\n';
+        // A lost view leaves the scene running without the interface the measure is about.
+        const auto lost = view->container->failure();
+        if (!presented || !engine.failure().empty() || !lost.empty()) {
+            std::cerr << "the measure is not valid: " << (!presented ? std::string("no frame was presented") : lost.empty() ? engine.failure() : lost) << '\n';
             return 1;
         }
         return 0;
@@ -658,6 +660,10 @@ int main(int argc, char** argv) {
         }
         if (options.engineOnly && options.measure.empty()) {
             std::cerr << "--engine-only is a mode of --measure: the checks of a run need the interface\n";
+            return 2;
+        }
+        if (!options.measure.empty() && (options.popup || options.resize || !options.capture.empty())) {
+            std::cerr << "--popup, --resize and --capture belong to a run that checks, not to --measure\n";
             return 2;
         }
         // The first new image after a key answers it only while nothing else repaints the page.
