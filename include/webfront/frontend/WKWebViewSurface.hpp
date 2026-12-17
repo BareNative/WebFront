@@ -32,6 +32,7 @@
 #pragma once
 
 #include "../components/graphics/Desktop.hpp"
+#include "../components/graphics/NativeInput.hpp"
 #include "../ContentPolicy.hpp"
 #include "UIExecutor.hpp"
 #include "WKWebViewWindow.hpp"
@@ -197,10 +198,10 @@ void addMethod(Class cls, const char* selector, Function function, const char* s
 
 /// A class with an owner pointer, created once per process under a name that is its own.
 template <typename Configure>
-Class ownedClass(const char* name, Configure configure) {
+Class ownedClass(const char* name, Configure configure, const char* superclass = "NSObject") {
     if (auto existing = objc_lookUpClass(name))
         return existing;
-    auto created = objc_allocateClassPair(objc_getClass("NSObject"), name, 0);
+    auto created = objc_allocateClassPair(objc_getClass(superclass), name, 0);
     if (!created) {
         if (auto existing = objc_lookUpClass(name))
             return existing;
@@ -259,6 +260,8 @@ public:
                 return graphics::Offer::none(overlayWhy);
             // The page covers the scene, so it receives the inputs and relays the scene's actions.
             result.configurations.push_back({graphics::Composition::overlay, graphics::Presentation::nativeTarget, graphics::InputRouting::page});
+            // With regions the container chooses who receives each gesture; without a router, the page keeps them all.
+            result.configurations.push_back({graphics::Composition::overlay, graphics::Presentation::nativeTarget, graphics::InputRouting::regions});
             return result;
         }
         result.configurations.push_back({graphics::Composition::adjacentViewport, graphics::Presentation::nativeTarget, graphics::InputRouting::toolkit});
@@ -266,6 +269,18 @@ public:
     }
 
     std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override;
+    /// A mouse or a trackpad is routed by the overlay; macOS has no touch screen, and no pen was verified.
+    graphics::InputLimits inputLimits(graphics::InputRouting routing) override {
+        using graphics::InputSupport;
+        if (routing == graphics::InputRouting::regions && overlayProven)
+            return {.mouse = InputSupport::routed, .touch = InputSupport::unsupported, .pen = InputSupport::unverified};
+        if (routing == graphics::InputRouting::page && overlayProven)
+            return {.mouse = InputSupport::pageOnly, .touch = InputSupport::unsupported, .pen = InputSupport::unverified};
+        return {};
+    }
+    /// Interface thread, overlay only. From now on, a gesture that starts outside the regions of `input`'s router goes to the
+    /// router's scene instead of the page; an empty `input` gives the page everything again. The keyboard stays the page's.
+    void routeInputs(graphics::RoutedInput input);
     /// Mounts a view that shows `html` (a test, a diagnostic page); it is subject to the same rules as `mountView()` for what it navigates to.
     [[nodiscard]] std::unique_ptr<graphics::MountedView> mountHtml(std::string html);
 
@@ -551,6 +566,14 @@ private:
                 detail::addMethod(cls, name, changed, "v@:@");
             detail::addMethod(
                 cls,
+                "windowDidResignKey:",
+                +[](id self, SEL, id) {
+                    if (auto* target = static_cast<Window*>(detail::ownerOf(self)))
+                        target->releaseInputs(graphics::ReleaseCause::focusLost);
+                },
+                "v@:@");
+            detail::addMethod(
+                cls,
                 "windowWillClose:",
                 +[](id self, SEL, id) {
                     if (auto* target = static_cast<Window*>(detail::ownerOf(self)))
@@ -679,6 +702,7 @@ private:
     void onWindowClosing() noexcept {
         try {
             closedFlag = true;
+            releaseInputs(graphics::ReleaseCause::detached);
             resetAnnouncement();
             windowClosed();  // the session detaches and destroys the view while the window still exists
         } catch (...) {
@@ -746,12 +770,52 @@ private:
             msg<void>(window, "close");
         }
         detachLayer();
+        if (inputView) {
+            detail::setOwner(inputView, nullptr);
+            msg<void>(inputView, "removeFromSuperview");
+            msg<void>(std::exchange(inputView, nullptr), "release");
+        }
         for (auto* object : {&sceneView, &content, &delegate, &window, &device})
             if (*object)
                 msg<void>(std::exchange(*object, nullptr), "release");
         uiHost->close();
     }
 
+    // The view over the web view that takes the gestures of the scene: AppKit then keeps a gesture with whoever got its start.
+    static Class inputClass();
+    void         raiseInput() {
+        if (inputView)
+            msg<void>(content, "addSubview:", inputView);  // added again: above the web views
+    }
+    [[nodiscard]] graphics::Point logicalPoint(id event) const {
+        const auto at     = msg<CGPoint>(inputView, "convertPoint:fromView:", msg<CGPoint>(event, "locationInWindow"), static_cast<id>(nullptr));
+        const auto height = detail::boundsOf(inputView).size.height;
+        return {at.x, height - at.y};
+    }
+    static std::chrono::nanoseconds now() {
+        return std::chrono::steady_clock::now().time_since_epoch();
+    }
+    /// Whether the point, in the coordinates of the content view, is the scene's.
+    [[nodiscard]] bool sceneTakes(CGPoint at) {
+        if (!input || closedFlag)
+            return false;
+        static_cast<void>(input.update());
+        const auto height = detail::boundsOf(inputView).size.height;
+        return input.router->recipientAt({at.x, height - at.y}) == graphics::Recipient::scene;
+    }
+    void mouseEvent(id event, int step);  ///< 0 down, 1 drag or move, 2 up.
+    void scrolled(id event);
+    void gestured(id event, graphics::GestureKind kind);
+    void releaseInputs(graphics::ReleaseCause cause) {
+        if (!input)
+            return;
+        static_cast<void>(mouse.cancel({}, now()));
+        static_cast<void>(input.router->release(cause));  // AppKit delivers the page its own events: nothing to cancel there
+    }
+
+    graphics::RoutedInput                     input{};
+    graphics::MouseStream                     mouse{};
+    id                                        inputView{nullptr};
     Options                                   settings;
     std::shared_ptr<bool>                     aliveFlag = std::make_shared<bool>(true);
     std::shared_ptr<Counters>                 held      = std::make_shared<Counters>();
@@ -849,6 +913,7 @@ public:
         owner.views.push_back(view);
         msg<void>(owner.content, "addSubview:", view);
         owner.webView = view;
+        owner.raiseInput();
         owner.layoutPanes();
         if (ownHtml) {
             cocoa::Owned page(detail::nsString(html));
@@ -969,6 +1034,168 @@ inline std::unique_ptr<graphics::MountedView> Window::mountHtml(std::string html
     return std::make_unique<View>(*this, graphics::ViewLoad{.url = "about:blank", .startScript = {}}, std::move(rules), std::move(html));
 }
 
+inline void Window::routeInputs(graphics::RoutedInput routed) {
+    releaseInputs(graphics::ReleaseCause::detached);
+    input = std::move(routed);
+    if (settings.layout != Layout::overlay || closedFlag)
+        input = {};
+    if (!input || inputView)
+        return;
+    inputView = msg(msg(reinterpret_cast<id>(inputClass()), "alloc"), "initWithFrame:", detail::boundsOf(content));
+    detail::setOwner(inputView, this);
+    // Movements over it, and the arrow for a cursor: the page under it says nothing of the scene.
+    cocoa::Owned area(msg(msg(classNamed("NSTrackingArea"), "alloc"),
+                          "initWithRect:options:owner:userInfo:",
+                          CGRect{},
+                          static_cast<unsigned long>(0x01 /*entered*/ | 0x02 /*moved*/ | 0x04 /*cursor*/ | 0x80 /*always*/ | 0x200 /*visible rect*/),
+                          inputView,
+                          static_cast<id>(nullptr)));
+    msg<void>(inputView, "addTrackingArea:", area.value);
+    raiseInput();
+    layoutPanes();
+}
+
+inline void Window::mouseEvent(id event, int step) {
+    if (!input)
+        return;
+    static_cast<void>(input.update());
+    const auto at     = logicalPoint(event);
+    const auto number = msg<long>(event, "buttonNumber");
+    const auto button = number >= 0 && number < 32 ? 1U << static_cast<unsigned>(number) : 0U;
+    if (step == 0)
+        static_cast<void>(input.router->pointer(mouse.down(button, at, now())));
+    else if (step == 1)
+        static_cast<void>(input.router->pointer(mouse.move(at, now())));
+    else if (const auto up = mouse.up(button, at, now()))
+        static_cast<void>(input.router->pointer(*up));
+}
+
+inline void Window::scrolled(id event) {
+    if (!input)
+        return;
+    static_cast<void>(input.update());
+    const auto phaseOf = [](unsigned long phase) {
+        using graphics::GesturePhase;
+        if (phase & 1UL)
+            return GesturePhase::began;
+        if (phase & 8UL)
+            return GesturePhase::ended;
+        if (phase & 16UL)
+            return GesturePhase::cancelled;
+        return phase & 6UL ? GesturePhase::changed : GesturePhase::none;
+    };
+    const auto own      = msg<unsigned long>(event, "phase");
+    const auto momentum = msg<unsigned long>(event, "momentumPhase");
+    // A wheel counts lines, a trackpad points; AppKit's deltas say where the content goes, the router's where the view goes.
+    const double unit  = msg<BOOL>(event, "hasPreciseScrollingDeltas") ? 1.0 : 16.0;
+    const auto   route = input.router->wheel({.position = logicalPoint(event),
+                                              .deltaX   = -msg<double>(event, "scrollingDeltaX") * unit,
+                                              .deltaY   = -msg<double>(event, "scrollingDeltaY") * unit,
+                                              .phase    = phaseOf(own ? own : momentum),
+                                              .time     = now()});
+    // A scroll that started in the page stays there, even once the pointer is over the scene.
+    if (route.to == graphics::Recipient::page && webView)
+        msg<void>(webView, "scrollWheel:", event);
+}
+
+inline void Window::gestured(id event, graphics::GestureKind kind) {
+    if (!input)
+        return;
+    static_cast<void>(input.update());
+    const auto phase = msg<unsigned long>(event, "phase");
+    using graphics::GesturePhase;
+    const auto   read  = phase & 1UL ? GesturePhase::began : phase & 8UL ? GesturePhase::ended : phase & 16UL ? GesturePhase::cancelled : GesturePhase::changed;
+    const double delta = kind == graphics::GestureKind::magnify ? msg<double>(event, "magnification")
+                                                                : -static_cast<double>(msg<float>(event, "rotation")) * 3.14159265358979323846 / 180.0;
+    static_cast<void>(input.router->gesture({.kind = kind, .phase = read, .position = logicalPoint(event), .delta = delta, .time = now()}));
+}
+
+inline Class Window::inputClass() {
+    return detail::ownedClass(
+        "WebFrontSurfaceInput",
+        [](Class cls) {
+            static constexpr auto of = [](id self) {
+                return static_cast<Window*>(detail::ownerOf(self));
+            };
+            const auto pressed = +[](id self, SEL, id event) {
+                if (auto* target = of(self))
+                    target->mouseEvent(event, 0);
+            };
+            const auto moved = +[](id self, SEL, id event) {
+                if (auto* target = of(self))
+                    target->mouseEvent(event, 1);
+            };
+            const auto released = +[](id self, SEL, id event) {
+                if (auto* target = of(self))
+                    target->mouseEvent(event, 2);
+            };
+            for (const char* name : {"mouseDown:", "rightMouseDown:", "otherMouseDown:"})
+                detail::addMethod(cls, name, pressed, "v@:@");
+            for (const char* name : {"mouseMoved:", "mouseDragged:", "rightMouseDragged:", "otherMouseDragged:"})
+                detail::addMethod(cls, name, moved, "v@:@");
+            for (const char* name : {"mouseUp:", "rightMouseUp:", "otherMouseUp:"})
+                detail::addMethod(cls, name, released, "v@:@");
+            detail::addMethod(
+                cls,
+                "mouseExited:",
+                +[](id self, SEL, id event) {
+                    if (auto* target = of(self); target && target->input)
+                        static_cast<void>(target->input.router->pointer(target->mouse.leave(target->logicalPoint(event), now())));
+                },
+                "v@:@");
+            detail::addMethod(cls, "mouseEntered:", +[](id, SEL, id) { }, "v@:@");
+            detail::addMethod(
+                cls,
+                "cursorUpdate:",
+                +[](id, SEL, id) {
+                    msg<void>(msg(classNamed("NSCursor"), "arrowCursor"), "set");
+                },
+                "v@:@");
+            detail::addMethod(
+                cls,
+                "scrollWheel:",
+                +[](id self, SEL, id event) {
+                    if (auto* target = of(self))
+                        target->scrolled(event);
+                },
+                "v@:@");
+            detail::addMethod(
+                cls,
+                "magnifyWithEvent:",
+                +[](id self, SEL, id event) {
+                    if (auto* target = of(self))
+                        target->gestured(event, graphics::GestureKind::magnify);
+                },
+                "v@:@");
+            detail::addMethod(
+                cls,
+                "rotateWithEvent:",
+                +[](id self, SEL, id event) {
+                    if (auto* target = of(self))
+                        target->gestured(event, graphics::GestureKind::rotate);
+                },
+                "v@:@");
+            // The first click in an inactive window acts, as it does in the page.
+            detail::addMethod(
+                cls,
+                "acceptsFirstMouse:",
+                +[](id, SEL, id) -> BOOL {
+                    return true;
+                },
+                "B@:@");
+            // Nil lets AppKit go on to the web view under this one: only the scene's points are this view's.
+            detail::addMethod(
+                cls,
+                "hitTest:",
+                +[](id self, SEL, CGPoint at) -> id {
+                    auto* target = of(self);
+                    return target && target->sceneTakes(at) ? self : nullptr;
+                },
+                "@@:{CGPoint=dd}");
+        },
+        "NSView");
+}
+
 inline void Window::layoutPanes() {
     if (closedFlag)
         return;
@@ -989,6 +1216,13 @@ inline void Window::layoutPanes() {
                           CGRect{
                               {over ? 0 : scene,      0},
                               {           panel, height}
+        });
+    if (inputView)
+        msg<void, CGRect>(inputView,
+                          "setFrame:",
+                          CGRect{
+                              {    0,      0},
+                              {scene, height}
         });
     if (layer)
         sizeLayer(geometry());

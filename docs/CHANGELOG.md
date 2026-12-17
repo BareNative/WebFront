@@ -15,6 +15,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- The macOS overlay routes inputs by regions (`routeInputs`), with AppKit's public API: the page keeps its gestures, the scene gets the others, even while the page is busy; like the overlay itself it is offered only where the proof passes, which the public API does not allow today ([NATIVE_RENDERING_MACOS_OVERLAY](NATIVE_RENDERING_MACOS_OVERLAY.md#routing-by-regions), #1001)
 - The native rendering example orbits and zooms the camera by pointer, wheel, pinch and keyboard over the scene, relayed by its page with Pointer Events ([NATIVE_RENDERING_EXAMPLE](NATIVE_RENDERING_EXAMPLE.md#gestures-over-the-scene), #998)
 - One regression page runs on the three surface adapters with real events, beside the scene and over it: HTML keeps its behaviour, and what a session cannot inject (touch, pen, input method, drag and drop, cursor, system accessibility tree) is reported as not run; the adapters' conformance fixture now routes inputs over the published geometry (#999)
 - A page drawn over a native scene publishes the regions that are its own (`@webfront/regions`, `RegionChannel`), with a safe fallback to the page when they are missing, stale or out of bounds ([NATIVE_RENDERING](NATIVE_RENDERING.md#regions-published-by-the-page), #997)

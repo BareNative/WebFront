@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1050,7 +1051,7 @@ int overlayHud(bool animated) {
 
 
 /// The common regression page (#999) with the events AppKit delivers: in the panel, beside the scene, or over it.
-int inputRegression(bool overlay) {
+int inputRegression(bool overlay, bool regions = false) {
     auto options = testOptions();
     if (overlay) {
         options.layout        = cocoa::Layout::overlay;
@@ -1160,7 +1161,59 @@ int inputRegression(bool overlay) {
     desktop.shortcut = [&] {
         key("k", 40, 1UL << 20);  // Command
     };
-    const auto failures = inputregression::run(desktop, overlay ? "page routing over the scene" : "panel beside the scene");
+    int failures = 0;
+    if (!regions)
+        failures = inputregression::run(desktop, overlay ? "page routing over the scene" : "panel beside the scene");
+    else {
+        require(window->offer().provides({gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::regions}),
+                "the qualified overlay does not offer regions");
+        auto             queue = std::make_shared<gfx::SceneInputQueue>();
+        gfx::InputRouter router{queue};
+        const auto       bounds = cocoa::rectOf(content, "bounds").size;
+        router.surface(1,
+                       {
+                           .bounds = {.x = 0, .y = 0, .width = bounds.width, .height = bounds.height}
+        });
+        router.view(1);
+        std::istringstream values{view.evaluate("String(" + inputregression::sceneHole + ")").value_or("")};
+        double             width = 0, height = 0, x = 0, y = 0, w = 0, h = 0;
+        values >> width >> height >> x >> y >> w >> h;
+        require(width > 0 && w > 0, "the page did not say where its scene is");
+        gfx::RegionSet published{.view = 1, .generation = 1, .document = 1, .sequence = 1, .viewportWidth = width, .viewportHeight = height};
+        published.epoch   = router.epoch();
+        published.regions = {
+            {.x = 0, .y = 0, .width = width, .height = height,  .kind = gfx::RegionKind::page},
+            {.x = x, .y = y,     .width = w,      .height = h, .kind = gfx::RegionKind::scene}
+        };
+        require(router.publish(published) == gfx::RegionsVerdict::accepted, "the regions of the page were refused");
+        window->routeInputs({.router = &router, .synchronize = {}});
+        desktop.press = [&](double px, double py) {
+            mouse(1UL, point(px, py), cocoa::msg(content, "hitTest:", point(px, py)));
+        };
+        // The window stops being the key window, as AppKit tells its delegate.
+        desktop.interrupt = [&] {
+            cocoa::msg<void>(cocoa::msg(nativeWindow, "delegate"), "windowDidResignKey:", static_cast<id>(nullptr));
+        };
+        failures = inputregression::runRegions(
+            desktop,
+            [&] {
+                return queue->drain();
+            },
+            "regions over the scene");
+        // Closing during a gesture ends it for the scene: nothing stays held by a window that is gone.
+        static_cast<void>(queue->drain());
+        desktop.press(100, 270);
+        window->close();
+        window->pumpFor(500ms);
+        const auto ended = queue->drain();
+        require(std::ranges::any_of(ended,
+                                    [](const gfx::SceneInput& input) {
+                                        const auto* pointer = std::get_if<gfx::ScenePointer>(&input);
+                                        return pointer && pointer->event.phase == gfx::PointerPhase::cancelled;
+                                    }),
+                "closing the window during a gesture left it unfinished");
+        window->routeInputs({});
+    }
     require(failures == 0, std::to_string(failures) + " input regression scenarios failed");
     return 0;
 }
@@ -1206,14 +1259,17 @@ int main(int argc, char** argv) {
             return inputRegression(false);
         if (mode == "input-regression-overlay")
             return inputRegression(true);
+        if (mode == "input-regression-regions")
+            return inputRegression(true, true);
         if (mode == "command")
             return command();
         if (mode == "absent")
             return absent();
-        std::cerr << "usage: wkwebview_surface "
-                     "conformance|conformance-overlay|overlay-refused|overlay-control|overlay-declined|overlay-static-hud|overlay-animated-hud|present|resize|"
-                     "zero-size|close-in-flight|target-lost|replaced-session|page|scale|command|input-regression|input-regression-overlay|"
-                     "absent\n";
+        std::cerr
+            << "usage: wkwebview_surface "
+               "conformance|conformance-overlay|overlay-refused|overlay-control|overlay-declined|overlay-static-hud|overlay-animated-hud|present|resize|"
+               "zero-size|close-in-flight|target-lost|replaced-session|page|scale|command|input-regression|input-regression-overlay|input-regression-regions|"
+               "absent\n";
         return 2;
     } catch (const Skip& skip) {
         std::cout << "Skipped: " << skip.why << '\n';

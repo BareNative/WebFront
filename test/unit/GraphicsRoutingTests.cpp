@@ -7,6 +7,7 @@
 // Thread: worker-safe | Alloc: unrestricted
 // LLM: ADR-031 section 10; no toolkit, no GPU, no server; the sequence test counts one end for each beginning
 
+#include <webfront/components/graphics/NativeInput.hpp>
 #include <webfront/components/graphics/Routing.hpp>
 #include <webfront/testing/Bdd.hpp>
 
@@ -589,5 +590,27 @@ const Scenario randomSequences{"Given random contacts and releases, When the eng
                                        });
                                    });
                                }};
+
+const Scenario mouseStream{"The mouse is one contact from its first button down to its last one up", {"graphics"}, [] {
+                               MouseStream mouse;
+                               then("moving without a button hovers, and a release of nothing is nobody's", [&] {
+                                   require(mouse.move({1, 2}, {}).phase == PointerPhase::hover);
+                                   require(!mouse.up(1, {}, {}).has_value());
+                                   require(!mouse.cancel({}, {}).has_value());
+                               });
+                               then("a second button neither begins nor ends the contact", [&] {
+                                   require(mouse.down(1, {}, {}).phase == PointerPhase::began);
+                                   require(mouse.down(2, {}, {}).phase == PointerPhase::moved);
+                                   require(mouse.move({}, {}).phase == PointerPhase::moved && mouse.buttons() == 3);
+                                   require(mouse.up(1, {}, {})->phase == PointerPhase::moved);
+                                   require(mouse.up(2, {}, {})->phase == PointerPhase::ended);
+                                   require(mouse.buttons() == 0);
+                               });
+                               then("a capture taken back cancels what was down", [&] {
+                                   static_cast<void>(mouse.down(1, {}, {}));
+                                   require(mouse.cancel({}, {})->phase == PointerPhase::cancelled);
+                                   require(mouse.buttons() == 0 && mouse.leave({}, {}).phase == PointerPhase::left);
+                               });
+                           }};
 
 }  // namespace
