@@ -57,9 +57,13 @@ struct OffscreenShared {
     std::function<void()>                 wake;
     std::chrono::steady_clock::time_point due{std::chrono::steady_clock::now()};
     std::size_t                           browsers{0};
-    std::vector<std::function<void()>>    closers;  // one per view made, which closes its browser
-    frontend::UIExecutorHost              host;
-    bool                                  running{false};
+    struct Closer {
+        std::weak_ptr<void>   view;
+        std::function<void()> close;   // closes its browser
+    };
+    std::vector<Closer>      closers;  // of the views still there
+    frontend::UIExecutorHost host;
+    bool                     running{false};
 
     void requestPump(std::chrono::milliseconds delay) {
         std::function<void()> call;
@@ -175,8 +179,8 @@ public:
 
     /// Closes the views still open, waits for their browsers (ten seconds at most), then ends CEF. On the interface thread.
     ~OffscreenRuntime() {
-        for (const auto& close : std::exchange(shared->closers, {}))
-            close();
+        for (const auto& closer : std::exchange(shared->closers, {}))
+            closer.close();
         const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds{10};
         while (shared->browsers > 0 && std::chrono::steady_clock::now() < limit) {
             static_cast<void>(pump());
@@ -480,10 +484,13 @@ public:
         });
         mounted->apply(geometry);
         view = mounted;
-        shared->closers.emplace_back([weak = std::weak_ptr(mounted)] {
-            if (const auto target = weak.lock())
-                target->close();
+        std::erase_if(shared->closers, [](const auto& closer) {
+            return closer.view.expired();
         });
+        shared->closers.push_back({mounted, [weak = std::weak_ptr(mounted)] {
+                                       if (const auto target = weak.lock())
+                                           target->close();
+                                   }});
         return std::make_unique<detail::OffscreenMountedView>(std::move(mounted));
     }
 
