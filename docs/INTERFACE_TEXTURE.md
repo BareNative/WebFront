@@ -37,7 +37,7 @@ run under a headless compositor did not finish. Its own figures are in
 
 2026-12-17. AMD Ryzen 9 3900X, AMD Radeon AI PRO R9700, Mesa 26.2.4 RADV, Linux 7.0.0 (Ubuntu 26.04), Wayland session
 with the X11 window through XWayland, 960 x 540, a frame every 16.67 ms, 10 s after a warm-up, three runs of each mode;
-the table gives the median of the three. Load average of the machine between 3.4 and 8.4, from other work.
+the table gives the median of the three. Load average of the machine between 3.2 and 14.6, from other work.
 
 **The screen was locked and off.** Nothing here observes a display: the last stage is the GPU saying the frame is done.
 The first-in first-out present mode gives next to no image back in that state, so the runs forced mailbox.
@@ -50,19 +50,18 @@ done
 
 | Mode | Images of the interface copied in 600 frames | Interval between frames p50 / p95 / p99 (ms) | Submission to GPU done p50 / p95 (ms) | CPU (% of one core, all processes) | GPU busy (%, whole machine) | Memory (MiB, PSS) |
 |---|---|---|---|---|---|---|
-| Engine only (view open, not composed) | 0 | 16.66 / 16.79 / 17.02 | 0.30 / 0.40 | 3.5 | 5.3 | 414 |
-| Shared, still | 0 | 16.67 / 16.79 / 16.90 | 0.25 / 0.38 | 3.0 | 5.0 | 415 |
-| Shared, animated | 601 | 16.67 / 16.77 / 16.85 | 0.19 / 0.32 | 11.8 | 5.9 | 412 |
-| Shared, a key every 250 ms | 40 | 16.67 / 16.77 / 16.89 | 0.25 / 0.36 | 5.1 | 5.6 | 411 |
-| Shared, JavaScript blocked for 1 s | 0 | 16.66 / 16.80 / 18.12 | 0.26 / 0.50 | 13.6 | 5.6 | 421 |
-| Uploaded, still | 1 | 16.67 / 16.78 / 16.91 | 0.25 / 0.38 | 3.5 | 5.3 | 374 |
-| Uploaded, animated | 601 | 16.67 / 16.86 / 17.09 | 0.21 / 0.42 | 9.9 | 5.7 | 374 |
-| Uploaded, a key every 250 ms | 41 | 16.67 / 16.78 / 17.07 | 0.26 / 0.37 | 4.7 | 5.0 | 374 |
+| Engine only (view open, not composed) | 0 | 16.67 / 16.79 / 16.90 | 0.32 / 0.47 | 4.0 | 5.4 | 416 |
+| Shared, still | 0 | 16.67 / 16.80 / 17.05 | 0.26 / 0.41 | 3.6 | 5.1 | 415 |
+| Shared, animated | 601 | 16.67 / 16.79 / 16.98 | 0.26 / 0.39 | 13.4 | 6.2 | 417 |
+| Shared, a key every 250 ms | 40 | 16.67 / 16.80 / 16.97 | 0.27 / 0.40 | 5.3 | 5.1 | 417 |
+| Shared, JavaScript blocked for 1 s | 0 | 16.67 / 16.82 / 16.94 | 0.26 / 0.43 | 13.5 | 4.9 | 425 |
+| Uploaded, still | 1 | 16.67 / 16.80 / 17.21 | 0.29 / 0.50 | 3.9 | 5.2 | 377 |
+| Uploaded, animated | 601 | 16.67 / 16.79 / 16.93 | 0.27 / 0.40 | 10.2 | 6.5 | 378 |
+| Uploaded, a key every 250 ms | 41 | 16.67 / 16.79 / 17.09 | 0.26 / 0.42 | 5.2 | 5.0 | 378 |
 
-- Two of the 24 runs missed intervals (longer than 1.5 periods) or frames, both while the machine was busy with other work:
-  one shared animated run (8, with 565 frames) and one shared run with keys (1). The other 22 missed none.
+- None of the 24 runs missed an interval (longer than 1.5 periods) or a frame.
 - **Input to frame**, from the key given to the view to the GPU done with the first frame that shows the new image, p50 and
-  p95 of each of the three runs: shared 16 / 18, 12 / 16, 14 / 17 ms; uploaded 15 / 16, 10 / 13, 13 / 16 ms. About one
+  p95 of each of the three runs: shared 15 / 16, 13 / 21, 5 / 21 ms; uploaded 3 / 18, 17 / 18, 15 / 22 ms. About one
   frame: the p50 moves with where the key falls in the engine's period. The screen's own delay is not in it. A key given while an earlier one still waits for its image is
   not timed, and the run prints how many; there was none.
 - At this size the shared path is **not cheaper** than the upload: the browser paints on the GPU, and the processes use

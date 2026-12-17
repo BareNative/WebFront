@@ -23,6 +23,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -106,23 +107,19 @@ private:
     std::vector<webfront::graphics::measure::FrameRecord> frames;
 };
 
-/// The processes of this program: itself and its descendants (CEF's), from /proc.
+/// The processes of this program: itself and its descendants (CEF's), from the children each thread lists in /proc.
+/// Reading only them keeps the measure from paying for every process of the machine.
 inline std::vector<int> processTree() {
-    std::multimap<int, int> children;
-    for (const auto& entry : std::filesystem::directory_iterator("/proc")) {
-        const auto name = entry.path().filename().string();
-        if (name.empty() || name.find_first_not_of("0123456789") != std::string::npos)
-            continue;
-        std::ifstream file(entry.path() / "stat");
-        std::string   line;
-        std::getline(file, line);
-        if (const auto end = line.rfind(')'); end != std::string::npos && end + 4 < line.size())
-            children.emplace(std::atoi(line.c_str() + end + 4), std::stoi(name));
-    }
     std::vector<int> tree{static_cast<int>(::getpid())};
-    for (std::size_t next = 0; next < tree.size(); ++next)
-        for (auto [it, last] = children.equal_range(tree[next]); it != last; ++it)
-            tree.push_back(it->second);
+    for (std::size_t next = 0; next < tree.size(); ++next) {
+        std::error_code ended;  // a process or a thread may end while it is read
+        for (std::filesystem::directory_iterator task{"/proc/" + std::to_string(tree[next]) + "/task", ended}, last; !ended && task != last;
+             task.increment(ended)) {
+            std::ifstream children(task->path() / "children");
+            for (int child = 0; children >> child;)
+                tree.push_back(child);
+        }
+    }
     return tree;
 }
 
