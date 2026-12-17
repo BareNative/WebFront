@@ -23,6 +23,7 @@
 
 #include "../components/graphics/Desktop.hpp"
 #include "../components/graphics/ImageSink.hpp"
+#include "../components/graphics/NativeInput.hpp"
 #include "../ContentPolicy.hpp"
 #include "../ViewAssociation.hpp"
 #include "UIExecutor.hpp"
@@ -34,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -171,13 +173,38 @@ public:
     int (*isLoading)(Object)                                  = symbol<decltype(isLoading)>("webkit_web_view_is_loading");
     int (*mainIteration)(Object, int)                         = symbol<decltype(mainIteration)>("g_main_context_iteration");
     void (*formatsUnref)(Object)                              = optionalSymbol<decltype(formatsUnref)>("gdk_dmabuf_formats_unref");
-    std::int64_t (*clockCounter)(Object)                      = symbol<decltype(clockCounter)>("gdk_frame_clock_get_frame_counter");
-    std::int64_t (*clockHistoryStart)(Object)                 = symbol<decltype(clockHistoryStart)>("gdk_frame_clock_get_history_start");
-    Object (*clockTimings)(Object, std::int64_t)              = symbol<decltype(clockTimings)>("gdk_frame_clock_get_timings");
-    int (*timingsComplete)(Object)                            = symbol<decltype(timingsComplete)>("gdk_frame_timings_get_complete");
-    std::int64_t (*timingsPresentation)(Object)               = symbol<decltype(timingsPresentation)>("gdk_frame_timings_get_presentation_time");
-    std::int64_t (*timingsRefresh)(Object)                    = symbol<decltype(timingsRefresh)>("gdk_frame_timings_get_refresh_interval");
-    std::int64_t (*timingsFrameTime)(Object)                  = symbol<decltype(timingsFrameTime)>("gdk_frame_timings_get_frame_time");
+    // Routing by regions: a controller that sees every event of the overlay before the web view does.
+    struct Point2f {
+        float x{0}, y{0};
+    };
+    Object (*legacyNew)()                                             = symbol<decltype(legacyNew)>("gtk_event_controller_legacy_new");
+    void (*controllerPhase)(Object, int)                              = symbol<decltype(controllerPhase)>("gtk_event_controller_set_propagation_phase");
+    void (*addController)(Object, Object)                             = symbol<decltype(addController)>("gtk_widget_add_controller");
+    void (*removeController)(Object, Object)                          = symbol<decltype(removeController)>("gtk_widget_remove_controller");
+    void (*surfaceTransform)(Object, double*, double*)                = symbol<decltype(surfaceTransform)>("gtk_native_get_surface_transform");
+    int (*computePoint)(Object, Object, const Point2f*, Point2f*)     = symbol<decltype(computePoint)>("gtk_widget_compute_point");
+    int (*eventType)(Object)                                          = symbol<decltype(eventType)>("gdk_event_get_event_type");
+    Object (*eventSurface)(Object)                                    = symbol<decltype(eventSurface)>("gdk_event_get_surface");
+    int (*eventPosition)(Object, double*, double*)                    = symbol<decltype(eventPosition)>("gdk_event_get_position");
+    int (*eventEmulated)(Object)                                      = symbol<decltype(eventEmulated)>("gdk_event_get_pointer_emulated");
+    void* (*eventSequence)(Object)                                    = symbol<decltype(eventSequence)>("gdk_event_get_event_sequence");
+    Object (*eventTool)(Object)                                       = symbol<decltype(eventTool)>("gdk_event_get_device_tool");
+    int (*eventAxis)(Object, int, double*)                            = symbol<decltype(eventAxis)>("gdk_event_get_axis");
+    unsigned (*eventButton)(Object)                                   = symbol<decltype(eventButton)>("gdk_button_event_get_button");
+    int (*scrollDirection)(Object)                                    = symbol<decltype(scrollDirection)>("gdk_scroll_event_get_direction");
+    void (*scrollDeltas)(Object, double*, double*)                    = symbol<decltype(scrollDeltas)>("gdk_scroll_event_get_deltas");
+    int (*scrollUnit)(Object)                                         = optionalSymbol<decltype(scrollUnit)>("gdk_scroll_event_get_unit");
+    int (*pinchPhase)(Object)                                         = symbol<decltype(pinchPhase)>("gdk_touchpad_event_get_gesture_phase");
+    double (*pinchScale)(Object)                                      = symbol<decltype(pinchScale)>("gdk_touchpad_event_get_pinch_scale");
+    double (*pinchAngle)(Object)                                      = symbol<decltype(pinchAngle)>("gdk_touchpad_event_get_pinch_angle_delta");
+    int (*windowActive)(Object)                                       = symbol<decltype(windowActive)>("gtk_window_is_active");
+    std::int64_t (*clockCounter)(Object)                              = symbol<decltype(clockCounter)>("gdk_frame_clock_get_frame_counter");
+    std::int64_t (*clockHistoryStart)(Object)                         = symbol<decltype(clockHistoryStart)>("gdk_frame_clock_get_history_start");
+    Object (*clockTimings)(Object, std::int64_t)                      = symbol<decltype(clockTimings)>("gdk_frame_clock_get_timings");
+    int (*timingsComplete)(Object)                                    = symbol<decltype(timingsComplete)>("gdk_frame_timings_get_complete");
+    std::int64_t (*timingsPresentation)(Object)                       = symbol<decltype(timingsPresentation)>("gdk_frame_timings_get_presentation_time");
+    std::int64_t (*timingsRefresh)(Object)                            = symbol<decltype(timingsRefresh)>("gdk_frame_timings_get_refresh_interval");
+    std::int64_t (*timingsFrameTime)(Object)                          = symbol<decltype(timingsFrameTime)>("gdk_frame_timings_get_frame_time");
     Object (*evaluateFinish)(Object, Object, webkitgtk::Api::Error**) = symbol<decltype(evaluateFinish)>("webkit_web_view_evaluate_javascript_finish");
 };
 
@@ -668,9 +695,27 @@ public:
             result.configurations.push_back(
                 overlay ? graphics::Configuration{graphics::Composition::overlay, presentation, graphics::InputRouting::page}
                         : graphics::Configuration{graphics::Composition::adjacentViewport, presentation, graphics::InputRouting::toolkit});
+            // With regions the window chooses who receives each gesture; without a router, the page keeps them all.
+            if (overlay)
+                result.configurations.push_back({graphics::Composition::overlay, presentation, graphics::InputRouting::regions});
         }
         return result;
     }
+
+    /// The mouse is routed by the overlay; touch and pen take the same path but no device was verified.
+    graphics::InputLimits inputLimits(graphics::InputRouting routing) override {
+        using graphics::InputSupport;
+        if (settings.layout != Layout::overlay || !overlayProven)
+            return {};
+        if (routing == graphics::InputRouting::regions)
+            return {.mouse = InputSupport::routed, .touch = InputSupport::unverified, .pen = InputSupport::unverified};
+        if (routing == graphics::InputRouting::page)
+            return {.mouse = InputSupport::pageOnly, .touch = InputSupport::unverified, .pen = InputSupport::unverified};
+        return {};
+    }
+    /// Interface thread, overlay only. From now on, a gesture that starts outside the regions of `routed`'s router goes to the
+    /// router's scene instead of the page; an empty `routed` gives the page everything again. The keyboard stays the page's.
+    void routeInputs(graphics::RoutedInput routed);
 
     std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override;
     /// Mounts a view that shows `html` (a test, a diagnostic page); it is subject to the same rules as `mountView()` for what it navigates to.
@@ -1068,6 +1113,7 @@ private:
     }
     static int onCloseRequest(Object, Window* self) noexcept {
         try {
+            self->releaseInputs(graphics::ReleaseCause::detached);
             self->resetAnnouncement();
             self->windowClosed();  // the session detaches and destroys the view while the window still exists
         } catch (...) {
@@ -1081,6 +1127,7 @@ private:
         self->host->detach();
     }
     void destroy() noexcept {
+        input      = {};  // the application's router may already be gone
         *aliveFlag = false;
         auto& a    = api();
         if (window) {
@@ -1092,6 +1139,8 @@ private:
             }
             a.disconnect(window, closeHandler);
             a.disconnect(window, destroyHandler);
+            if (activeHandler)
+                a.disconnect(window, std::exchange(activeHandler, 0));
             if (picture) {
                 a.disconnect(picture, mapHandler);
                 a.disconnect(picture, unmapHandler);
@@ -1108,6 +1157,60 @@ private:
             a.loopUnref(std::exchange(loop, nullptr));
         uiHost->close();
     }
+
+    // Routing by regions. A gesture stays with whoever got its start, whatever the router takes back meanwhile: the events of
+    // the page's go on to it untouched, the others stop here.
+    static int onInput(Object controller, Object event, void* data) {
+        static_cast<void>(controller);
+        try {
+            return static_cast<Window*>(data)->routeEvent(event) ? 1 : 0;
+        } catch (...) {
+            return 0;  // no exception crosses GTK
+        }
+    }
+    static void onActive(Object, Object, void* data) {
+        auto* self = static_cast<Window*>(data);
+        try {
+            if (self->window && !detail::gtk().windowActive(self->window))
+                self->releaseInputs(graphics::ReleaseCause::focusLost);
+        } catch (...) {
+            // As above.
+        }
+    }
+    static std::chrono::nanoseconds now() {
+        return std::chrono::steady_clock::now().time_since_epoch();
+    }
+    /// The position of an event in the overlay, in logical units.
+    [[nodiscard]] std::optional<graphics::Point> positionOf(Object event) const {
+        auto&  g = detail::gtk();
+        double x = 0, y = 0, tx = 0, ty = 0;
+        if (!g.eventPosition(event, &x, &y))
+            return std::nullopt;
+        g.surfaceTransform(window, &tx, &ty);
+        const detail::Gtk::Point2f from{static_cast<float>(x - tx), static_cast<float>(y - ty)};
+        detail::Gtk::Point2f       to{};
+        if (!g.computePoint(window, content, &from, &to))
+            return std::nullopt;
+        return graphics::Point{to.x, to.y};
+    }
+    /// True when the event stops here.
+    bool routeEvent(Object event);
+    void releaseInputs(graphics::ReleaseCause cause) {
+        if (!input)
+            return;
+        static_cast<void>(mouse.cancel(lastPointer, now()));
+        static_cast<void>(input.router->release(cause));
+    }
+
+    graphics::RoutedInput                              input{};
+    graphics::MouseStream                              mouse{};
+    graphics::Point                                    lastPointer{};
+    graphics::Recipient                                mouseOwner{graphics::Recipient::none};
+    graphics::Recipient                                pinchOwner{graphics::Recipient::none};
+    double                                             pinchedTo{1.0};
+    std::map<graphics::ContactId, graphics::Recipient> touches;
+    Object                                             inputController{nullptr};
+    unsigned long                                      activeHandler{0};
 
     Options                                 settings;
     std::vector<Object>                     views;  ///< The web views mounted, the last one is that of the session.
@@ -1248,6 +1351,138 @@ inline std::unique_ptr<graphics::MountedView> Window::mountView(const graphics::
     if (!plan)
         throw std::runtime_error(plan.error());
     return std::make_unique<View>(*this, std::move(*plan), std::move(rules));
+}
+
+inline void Window::routeInputs(graphics::RoutedInput routed) {
+    releaseInputs(graphics::ReleaseCause::detached);
+    input = settings.layout == Layout::overlay && window ? std::move(routed) : graphics::RoutedInput{};
+    if (!input || inputController)
+        return;
+    auto& g         = detail::gtk();
+    inputController = g.legacyNew();
+    g.controllerPhase(inputController, 1 /*GTK_PHASE_CAPTURE*/);
+    api().connect(inputController, "event", reinterpret_cast<webkitgtk::Api::Callback>(onInput), this, nullptr, 0);
+    g.addController(content, inputController);  // the widget owns it
+    activeHandler = api().connect(window, "notify::is-active", reinterpret_cast<webkitgtk::Api::Callback>(onActive), this, nullptr, 0);
+}
+
+inline bool Window::routeEvent(Object event) {
+    using graphics::PointerPhase;
+    using graphics::Recipient;
+    auto& g = detail::gtk();
+    // A popup of the page (a list, a menu) has a surface of its own and is the page's.
+    if (!input || !window || g.eventSurface(event) != g.nativeSurface(window))
+        return false;
+    static_cast<void>(input.update());
+    const auto position = positionOf(event);
+    const auto type     = g.eventType(event);  // GdkEventType
+    // The pointer events GTK makes of a touch follow what the touch did.
+    if (type >= 1 && type <= 3 && g.eventEmulated(event))
+        return std::ranges::any_of(touches, [](const auto& touch) {
+            return touch.second != Recipient::page;
+        });
+    switch (type) {
+        case 1: {  // motion
+            if (!position)
+                return false;
+            lastPointer      = *position;
+            const auto route = input.router->pointer(mouse.move(lastPointer, now()));
+            return mouse.buttons() != 0 || mouseOwner == Recipient::scene ? mouseOwner != Recipient::page : route.to != Recipient::page;
+        }
+        case 2:    // button press
+        case 3: {  // button release
+            if (!position)
+                return false;
+            lastPointer       = *position;
+            const auto number = g.eventButton(event);
+            const auto button = number == 1 ? 1U : number == 3 ? 2U : number == 2 ? 4U : number == 8 ? 8U : number == 9 ? 16U : 0U;
+            if (type == 2) {
+                const bool first = mouse.buttons() == 0;
+                const auto route = input.router->pointer(mouse.down(button, lastPointer, now()));
+                if (first)
+                    mouseOwner = route.to;
+                return mouseOwner != Recipient::page;
+            }
+            if (const auto up = mouse.up(button, lastPointer, now()))
+                static_cast<void>(input.router->pointer(*up));
+            const bool stops = mouseOwner != Recipient::page;
+            if (mouse.buttons() == 0)
+                mouseOwner = Recipient::none;
+            return stops;
+        }
+        case 7:  // the pointer left the window
+            if (mouse.buttons() == 0)
+                static_cast<void>(input.router->pointer(mouse.leave(lastPointer, now())));
+            return false;
+        case 15: {  // scroll: the event has no position, the pointer's is the last one seen
+            double     dx = 0, dy = 0;
+            const auto direction = g.scrollDirection(event);
+            double     unit      = 48.0;
+            if (direction == 4 /*GDK_SCROLL_SMOOTH*/) {
+                g.scrollDeltas(event, &dx, &dy);
+                if (g.scrollUnit && g.scrollUnit(event) == 1 /*GDK_SCROLL_UNIT_SURFACE*/)
+                    unit = 1.0;
+            } else {
+                dy = direction == 0 ? -1.0 : direction == 1 ? 1.0 : 0.0;
+                dx = direction == 2 ? -1.0 : direction == 3 ? 1.0 : 0.0;
+            }
+            const auto route = input.router->wheel({.position = lastPointer, .deltaX = dx * unit, .deltaY = dy * unit, .time = now()});
+            return route.to != Recipient::page;
+        }
+        case 16:  // the grab is taken away
+            if (const auto cancelled = mouse.cancel(lastPointer, now()))
+                static_cast<void>(input.router->pointer(*cancelled));
+            return false;
+        case 17:    // touch begin
+        case 18:    // touch update
+        case 19:    // touch end
+        case 20: {  // touch cancel
+            if (!position)
+                return false;
+            const auto contact = (graphics::ContactId{1} << 63) | static_cast<graphics::ContactId>(reinterpret_cast<std::uintptr_t>(g.eventSequence(event)));
+            graphics::PointerEvent touch{.contact  = contact,
+                                         .type     = g.eventTool(event) ? graphics::PointerType::pen : graphics::PointerType::touch,
+                                         .phase    = type == 17   ? PointerPhase::began
+                                                     : type == 18 ? PointerPhase::moved
+                                                     : type == 19 ? PointerPhase::ended
+                                                                  : PointerPhase::cancelled,
+                                         .position = *position,
+                                         .buttons  = type < 19 ? 1U : 0U,
+                                         .time     = now()};
+            if (double pressure = 0; g.eventAxis(event, 5 /*GDK_AXIS_PRESSURE*/, &pressure))
+                touch.pressure = pressure;
+            const auto route = input.router->pointer(touch);
+            if (type == 17)
+                touches[contact] = route.to;
+            const auto found = touches.find(contact);
+            const bool stops = found != touches.end() && found->second != Recipient::page;
+            if (type >= 19 && found != touches.end())
+                touches.erase(found);
+            return stops;
+        }
+        case 22: {  // touchpad pinch, which also turns
+            const auto phase = g.pinchPhase(event);
+            const auto read  = phase == 0   ? graphics::GesturePhase::began
+                               : phase == 2 ? graphics::GesturePhase::ended
+                               : phase == 3 ? graphics::GesturePhase::cancelled
+                                            : graphics::GesturePhase::changed;
+            if (position)
+                lastPointer = *position;
+            const double scale = g.pinchScale(event);
+            const double grown = phase == 0 || pinchedTo <= 0 ? 0.0 : scale / pinchedTo - 1.0;
+            pinchedTo          = scale;
+            const auto route   = input.router->gesture(
+                {.kind = graphics::GestureKind::magnify, .phase = read, .position = lastPointer, .delta = grown, .time = now()});
+            if (const double turned = g.pinchAngle(event); turned != 0.0)
+                static_cast<void>(
+                    input.router->gesture({.kind = graphics::GestureKind::rotate, .phase = read, .position = lastPointer, .delta = turned, .time = now()}));
+            if (phase == 0)
+                pinchOwner = route.to;
+            return pinchOwner != Recipient::page;
+        }
+        default:
+            return false;
+    }
 }
 
 inline std::unique_ptr<graphics::MountedView> Window::mountHtml(std::string html) {

@@ -132,6 +132,16 @@ public:
         button(display, which, 0, 0);
         settle();
     }
+    /// The first button pressed at a point and kept down, then released where the pointer is.
+    void hold(double x, double y) {
+        moveTo(x, y);
+        button(display, 1, 1, 0);
+        settle();
+    }
+    void release() {
+        button(display, 1, 0, 0);
+        settle();
+    }
     /// A click in the middle of an area with `left`, `top`, `right` and `bottom`.
     template <typename Area>
     void click(const Area& area) {
