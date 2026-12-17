@@ -9,6 +9,7 @@
 
 #include "../../examples/native-rendering/Engine.hpp"
 #include "../../examples/native-rendering/Presenter.hpp"
+#include "../../examples/native-rendering/RunTrace.hpp"
 #include "../../examples/native-rendering/SceneControls.hpp"
 #include "../../examples/native-rendering/SceneUI.hpp"
 #include <webfront/components/graphics/Session.hpp>
@@ -32,6 +33,7 @@ using namespace webfront::graphics;
 using namespace webfront::graphics::testing;
 using namespace nativerender;
 using namespace std::chrono_literals;
+namespace measure = webfront::graphics::measure;
 
 namespace {
 
@@ -586,3 +588,53 @@ const Scenario interruptionIsLatched{"An interruption before a submission makes 
                                              });
                                          });
                                      }};
+
+const Scenario runOfARealStage{"A measured run keeps what happened in its window and pairs each input with the first frame that answers it",
+                               {"native-rendering"},
+                               [] {
+                                   RunSamples samples;
+                                   samples.events = {
+                                       {.sequence = 3, .settingsRevision = 2, .produced = 300, .submitted = 310, .completed = 320},
+                                       {.sequence = 1, .settingsRevision = 1,  .produced = 50,  .submitted = 60,  .completed = 70},
+                                       {.sequence = 2, .settingsRevision = 2, .produced = 200, .submitted = 210, .completed = 220},
+                                       {.sequence = 4, .settingsRevision = 3, .produced = 390, .submitted = 395, .completed = 450},
+                                   };
+                                   samples.displayed = {
+                                       {2, 230},
+                                       {4, 460}
+                                   };
+                                   samples.inputs = {
+                                       {2, 150},
+                                       {3, 380}
+                                   };
+                                   given("a window from 100 to 400", [&] {
+                                       const auto frames = runFrames(samples, 100, 400);
+                                       const auto at     = [](const auto& frame, measure::Stage stage) {
+                                           return frame.at[static_cast<std::size_t>(stage)];
+                                       };
+                                       then("only the frames made in it are kept, in order, with the stamps that fall in it", [&] {
+                                           require(frames.size() == 3U);
+                                           check(frames[0].sequence == 2U);
+                                           check(at(frames[0], measure::Stage::display) == std::optional<std::int64_t>{230});
+                                           check(!at(frames[1], measure::Stage::display));
+                                           check(!at(frames[2], measure::Stage::presentation));
+                                           check(!at(frames[2], measure::Stage::display));
+                                       });
+                                       then("the input of a revision is answered by its first frame only", [&] {
+                                           require(frames.size() == 3U);
+                                           check(frames[0].input == std::optional<std::int64_t>{150});
+                                           check(!frames[1].input);
+                                           check(frames[2].input == std::optional<std::int64_t>{380});
+                                       });
+                                       then("the frames shown in an interval are counted", [&] {
+                                           check(displayedBetween(samples, 230, 460) == 1U);
+                                           check(displayedBetween(samples, 231, 461) == 1U);
+                                           check(displayedBetween(samples, 0, 1000) == 2U);
+                                       });
+                                       then("the longest time without a frame on the display includes the edges of the window", [&] {
+                                           check(longestWithoutDisplay(samples, 100, 500) == 230);
+                                           check(longestWithoutDisplay(samples, 220, 1000) == 540);
+                                           check(longestWithoutDisplay(samples, 600, 700) == 100);
+                                       });
+                                   });
+                               }};

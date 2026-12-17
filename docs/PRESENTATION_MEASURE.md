@@ -59,6 +59,10 @@ On the test host (this build) the engine is `SimulatedEngine`: the traces have `
 same bench with the real engine of an adapter filling `Trace` with GPU timestamps and the compositor's feedback; the files are
 the same, and #902 and #903 compare them as they are.
 
+A real window of the example measures itself with `--report`: on Linux
+([cadence on a real screen](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen)) and on macOS
+([measuring the window](NATIVE_RENDERING_MACOS.md#measuring-the-window)). The Windows window has no such option.
+
 ## Format
 
 `webfront.presentation-summary.v1` (one run) and `webfront.presentation-campaign.v1` (parameters and runs): the bench adds `scriptStalled` to each run (whether the stall of `--block-js` ran; a run where it did not makes the command fail), UTF-8 JSON with
