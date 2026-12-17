@@ -282,6 +282,9 @@ assert(container->resources().views == 0);
 
 ## What is verified
 
+On real devices (touch, stylus, software keyboard, screen reader) input routing is **not tested**: the
+[scenario and the matrix](INPUT_DEVICE_QUALIFICATION.md) say what remains.
+
 | | Status |
 | --- | --- |
 | Contract on the test host: window, loss during a frame, rotation, remount, failures, concurrency | simulated, unit tests on Linux, macOS and Windows |

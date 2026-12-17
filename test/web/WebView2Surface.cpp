@@ -1076,7 +1076,7 @@ HudRun hudRun(bool overlay, bool animated) {
 }
 
 /// The common regression page (#999): posted mouse messages and `SendInput` keys, to the panel's page or through the overlay's relay.
-int inputRegression(bool over, bool regions = false) {
+int inputRegression(bool over, bool regions = false, bool byHand = false) {
     needBackend();
     std::shared_ptr<win32::Window> window;
     if (over) {
@@ -1095,6 +1095,32 @@ int inputRegression(bool over, bool regions = false) {
                       }),
             "the page never loaded: " + view.failure());
     window->pumpFor(500ms);
+    if (byHand) {
+        inputregression::Desktop hand;
+        hand.evaluate = [&](const std::string& expression) {
+            return view.evaluate(expression, 5s);
+        };
+        hand.pump = [&](std::chrono::milliseconds time) {
+            window->pumpFor(time);
+        };
+        auto             queue = std::make_shared<gfx::SceneInputQueue>();
+        gfx::InputRouter router{queue};
+        if (regions) {
+            inputregression::publishHole(router, hand);
+            window->routeInputs({.router = &router, .synchronize = {}});
+        }
+        const int code = inputregression::byHand(
+            hand,
+            [&] {
+                return queue->drain();
+            },
+            [&] {
+                return window->closed();
+            });
+        window->routeInputs({});
+        return code;
+    }
+
     const auto scale = window->environment().scale;
     const HWND top   = window->nativeWindow();
     const HWND sink  = over ? top : renderWindow(*window);
@@ -1266,6 +1292,8 @@ int main(int argc, char** argv) {
             return overlayInput();
         if (mode == "input-regression")
             return inputRegression(false);
+        if (mode == "input-by-hand" || mode == "input-by-hand-regions")  // docs/INPUT_DEVICE_QUALIFICATION.md
+            return inputRegression(true, mode == "input-by-hand-regions", true);
         if (mode == "input-regression-regions")
             return inputRegression(true, true);
         if (mode == "input-regression-overlay")

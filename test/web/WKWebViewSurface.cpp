@@ -1052,7 +1052,7 @@ int overlayHud(bool animated) {
 
 
 /// The common regression page (#999) with the events AppKit delivers: in the panel, beside the scene, or over it.
-int inputRegression(bool overlay, bool regions = false) {
+int inputRegression(bool overlay, bool regions = false, bool byHand = false) {
     auto options = testOptions();
     if (overlay) {
         options.layout        = cocoa::Layout::overlay;
@@ -1070,6 +1070,32 @@ int inputRegression(bool overlay, bool regions = false) {
                       }),
             "the page never loaded");
     window->pumpFor(500ms);
+
+    if (byHand) {
+        inputregression::Desktop hand;
+        hand.evaluate = [&](const std::string& expression) {
+            return view.evaluate(expression);
+        };
+        hand.pump = [&](std::chrono::milliseconds time) {
+            window->pumpFor(time);
+        };
+        auto             queue = std::make_shared<gfx::SceneInputQueue>();
+        gfx::InputRouter router{queue};
+        if (regions) {
+            inputregression::publishHole(router, hand);
+            window->routeInputs({.router = &router, .synchronize = {}});
+        }
+        const int code = inputregression::byHand(
+            hand,
+            [&] {
+                return queue->drain();
+            },
+            [&] {
+                return window->closed();
+            });
+        window->routeInputs({});
+        return code;
+    }
 
     auto*      nativeWindow  = window->nativeWindow();
     auto*      content       = cocoa::msg(nativeWindow, "contentView");
@@ -1260,8 +1286,10 @@ int main(int argc, char** argv) {
             return inputRegression(false);
         if (mode == "input-regression-overlay")
             return inputRegression(true);
-        if (mode == "input-latency")  // a measure run by hand: docs/INPUT_ROUTING_MEASURE.md
+        if (mode == "input-latency")                                     // a measure run by hand: docs/INPUT_ROUTING_MEASURE.md
             return inputlatency::run(100, transparentByKvc);
+        if (mode == "input-by-hand" || mode == "input-by-hand-regions")  // docs/INPUT_DEVICE_QUALIFICATION.md
+            return inputRegression(true, mode == "input-by-hand-regions", true);
         if (mode == "input-regression-regions")
             return inputRegression(true, true);
         if (mode == "command")
