@@ -223,6 +223,10 @@ export function publishRegions(webFront, options = {}) {
         /** For a change that no event announces, such as a script moving an element by a transform. */
         refresh: schedule,
         dispose() {
+            // Nothing will be measured any more: the page takes the whole view back before the last regions grow false.
+            if (!disposed && epoch !== 0)
+                webFront.cppFunction('graphics.regions.publish')(VERSION, documentId, ++sequence, generation, epoch,
+                    view.innerWidth, view.innerHeight, true, new Float64Array(0)).catch(report);
             disposed = true;
             wake?.();  // `ready` settles: nothing more is asked
             offReconnect?.();

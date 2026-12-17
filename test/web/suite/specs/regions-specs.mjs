@@ -224,5 +224,9 @@ describe('Optional @webfront/regions package', () => {
             expect(calls[4][8]).toBeTrue();
         } finally { publisher.dispose(); }
         expect(host.webfrontRegions).toBeUndefined();
+        // Disposed, the page takes the whole view back.
+        expect(calls.length).toBe(6);
+        expect(calls[5][8]).toBeTrue();
+        expect(calls[5][9].length).toBe(0);
     });
 });
