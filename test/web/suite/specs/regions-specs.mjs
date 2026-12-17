@@ -71,6 +71,16 @@ describe('Optional @webfront/regions package', () => {
         expect(calls).toEqual([]);
     });
 
+    it('settles ready when disposed between two attachments', async () => {
+        let attempts = 0;
+        const webFront = {ready: Promise.resolve(), cppFunction: () => async () => { ++attempts; throw new Error('no session yet'); }};
+        const publisher = publishRegions(webFront, {...options, target: hosted({}), onError: () => {}});
+        await until(() => attempts === 1);
+        publisher.dispose();
+        await publisher.ready;
+        expect(attempts).toBe(1);
+    });
+
     it('measures in the visual viewport, whatever the zoom', () => {
         root.innerHTML = `<div data-webfront-region style="position:absolute;left:10px;top:20px;width:40px;height:30px"></div>`;
         const pinched = collect({viewport: {offsetLeft: 5, offsetTop: 10, width: 400, height: 300}});

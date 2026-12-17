@@ -223,6 +223,14 @@ const Scenario publication{"The page of the view publishes its regions", {"graph
                                        require(stage.channel->synchronize() == std::vector<ContactId>{4});
                                        require(stage.channel->synchronize().empty());
                                    });
+                                   then("a connection that another replaced publishes nothing more", [&] {
+                                       const auto next = stage.page();
+                                       stage.attach(next);
+                                       stage.publish(page);
+                                       require(stage.router.regionsState() != RegionsState::valid);
+                                       stage.publish(next, {0, 0, 100, 50, 0}, 8);
+                                       require(stage.at(300, 200) == Recipient::scene);
+                                   });
                                    then("another view's page is refused", [&] {
                                        Stage      other;
                                        const auto stranger = other.page();

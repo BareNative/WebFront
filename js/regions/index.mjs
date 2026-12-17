@@ -180,12 +180,15 @@ export function publishRegions(webFront, options = {}) {
     };
     view.webfrontRegions = registry;
     // The host may not have its session yet: the page asks again, less often each time, until it is heard.
-    let again = 0;
+    let again = 0, wake = () => {};
     const attach = async (delay = 100) => disposed ? undefined : webFront.cppFunction('graphics.regions.attach')().catch(error => {
         report(error);
         if (disposed) return;
         view.clearTimeout(again);
-        return new Promise(resolve => { again = view.setTimeout(resolve, delay); }).then(() => attach(Math.min(2 * delay, 2000)));
+        return new Promise(resolve => {
+            wake = resolve;
+            again = view.setTimeout(resolve, delay);
+        }).then(() => attach(Math.min(2 * delay, 2000)));
     });
     const ready = webFront.ready.then(() => attach());
     ready.catch(report);
@@ -199,6 +202,7 @@ export function publishRegions(webFront, options = {}) {
         dispose() {
             disposed = true;
             view.clearTimeout(again);
+            wake();  // `ready` settles: nothing more is asked
             offReconnect?.();
             sizes.disconnect();
             changes.disconnect();

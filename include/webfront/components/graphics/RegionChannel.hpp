@@ -138,16 +138,17 @@ public:
                                 set = regionSetOfPage(version, document, sequence, generation, epoch, viewportWidth, viewportHeight, modal, values);
                             } catch (const std::invalid_argument&) {
                                 // Not a publication at all: what the view published before can no longer be trusted either.
-                                static_cast<void>(session->defer(grant, [held] {
-                                    if (held->router)
+                                static_cast<void>(session->defer(grant, [held, sender = grant.open] {
+                                    if (held->router && held->attached(sender))
                                         held->router->reject("the last publication of the page could not be read");
                                 }));
                                 throw;
                             }
                             const bool valid   = set.version == regionsVersion && withinBounds(set);
                             set.view           = grant.view;
-                            const auto allowed = session->defer(grant, [held, set = std::move(set)] {
-                                held->publish(set);
+                            const auto allowed = session->defer(grant, [held, set = std::move(set), sender = grant.open] {
+                                if (held->attached(sender))
+                                    held->publish(set);
                             });
                             if (!allowed)
                                 throw std::runtime_error(std::string(toString(allowed.error())));
@@ -222,6 +223,11 @@ private:
             page  = ui;
             grant = proof;
             announce();
+        }
+
+        /// Whether a publication comes from the connection attached last: a replaced one has nothing more to say.
+        [[nodiscard]] bool attached(const std::shared_ptr<const std::atomic<bool>>& connection) const noexcept {
+            return page && grant.open == connection;
         }
 
         /// Interface thread.
