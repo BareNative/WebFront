@@ -258,6 +258,7 @@ endfunction()
 #    - Linux: Shared libraries
 #
 function(copy_cef_runtime_files target_name cef_build_dir)
+    _cef_setup_paths()  # a direct call, from any directory
     set(target_dir "$<TARGET_FILE_DIR:${target_name}>")
     
     if(WIN32)
@@ -306,6 +307,7 @@ endfunction()
 #    - Resource PAK files (chrome_100_percent.pak, resources.pak, etc.)
 #
 function(copy_cef_resource_files target_name)
+    _cef_setup_paths()  # a direct call, from any directory
     set(target_dir "$<TARGET_FILE_DIR:${target_name}>")
     
     if(WIN32)
