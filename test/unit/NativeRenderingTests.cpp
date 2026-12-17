@@ -8,7 +8,9 @@
 // LLM: deterministic: the engine thread only moves when a step of the test lets a frame finish (SimulatedEngine in manual mode)
 
 #include "../../examples/native-rendering/Engine.hpp"
+#include "../../examples/native-rendering/FrameMarker.hpp"
 #include "../../examples/native-rendering/Presenter.hpp"
+#include "../../examples/native-rendering/RunTrace.hpp"
 #include "../../examples/native-rendering/SceneControls.hpp"
 #include "../../examples/native-rendering/SceneUI.hpp"
 #include <webfront/components/graphics/Session.hpp>
@@ -32,6 +34,7 @@ using namespace webfront::graphics;
 using namespace webfront::graphics::testing;
 using namespace nativerender;
 using namespace std::chrono_literals;
+namespace measure = webfront::graphics::measure;
 
 namespace {
 
@@ -118,6 +121,23 @@ const Scenario sceneIsReproducible{"A frame is a pure function of its tick and i
                                            });
                                        });
                                    }};
+
+const Scenario frameMarkerNamesItsFrame{"The marker of a measured frame names it, and other pixels are not taken for one", {"native-rendering"}, [] {
+                                            then("a marker reads back as the sequence it was drawn for, over 24 bits", [] {
+                                                for (const std::uint64_t sequence : {0ULL, 1ULL, 255ULL, 256ULL, 65'537ULL, 0xFFFFFFULL}) {
+                                                    const auto read = readFrameMarker(frameMarker(sequence));
+                                                    require(read.has_value());
+                                                    checkEqual(*read, static_cast<std::uint32_t>(sequence));
+                                                }
+                                                check(readFrameMarker(frameMarker(0x1000002ULL)) == 2U);
+                                            });
+                                            then("black, white and a marker with one wrong cell are refused", [] {
+                                                check(!readFrameMarker(0U));
+                                                check(!readFrameMarker(0xFFFFFFFFU));
+                                                for (std::uint32_t bit = 0; bit < frameMarkerBits; ++bit)
+                                                    check(!readFrameMarker(frameMarker(1234) ^ (1U << bit)));
+                                            });
+                                        }};
 
 const Scenario commandsAreChecked{"The commands of the page are checked, and refused ones change nothing", {"native-rendering"}, [] {
                                       given("shared controls", [] {
@@ -586,3 +606,84 @@ const Scenario interruptionIsLatched{"An interruption before a submission makes 
                                              });
                                          });
                                      }};
+
+const Scenario runOfARealStage{"A measured run keeps what happened in its window and pairs each input with the first frame that answers it",
+                               {"native-rendering"},
+                               [] {
+                                   RunSamples samples;
+                                   samples.events = {
+                                       {.sequence = 3, .settingsRevision = 2, .produced = 300, .submitted = 310, .completed = 320},
+                                       {.sequence = 1, .settingsRevision = 1,  .produced = 50,  .submitted = 60,  .completed = 70},
+                                       {.sequence = 2, .settingsRevision = 2, .produced = 200, .submitted = 210, .completed = 220},
+                                       {.sequence = 4, .settingsRevision = 3, .produced = 390, .submitted = 395, .completed = 450},
+                                   };
+                                   samples.displayed = {
+                                       {2, 230},
+                                       {4, 460}
+                                   };
+                                   samples.inputs = {
+                                       {2, 150},
+                                       {3, 380}
+                                   };
+                                   given("a window from 100 to 400", [&] {
+                                       const auto frames = runFrames(samples, 100, 400);
+                                       const auto at     = [](const auto& frame, measure::Stage stage) {
+                                           return frame.at[static_cast<std::size_t>(stage)];
+                                       };
+                                       then("only the frames made in it are kept, in order, with the stamps that fall in it", [&] {
+                                           require(frames.size() == 3U);
+                                           check(frames[0].sequence == 2U);
+                                           check(at(frames[0], measure::Stage::display) == std::optional<std::int64_t>{230});
+                                           check(!at(frames[1], measure::Stage::display));
+                                           check(!at(frames[2], measure::Stage::presentation));
+                                           check(!at(frames[2], measure::Stage::display));
+                                       });
+                                       then("an input is answered once, by the first frame of its revision that the display showed", [&] {
+                                           require(frames.size() == 3U);
+                                           check(frames[0].input == std::optional<std::int64_t>{150});
+                                           check(!frames[1].input);
+                                           check(!frames[2].input);  // made with the revision of the input, never shown: nothing answered it
+                                       });
+                                       then("a frame the display dropped leaves the input to the next one shown", [&] {
+                                           samples.displayed = {
+                                               {3, 330}
+                                           };
+                                           const auto later = runFrames(samples, 100, 400);
+                                           require(later.size() == 3U);
+                                           check(!later[0].input);
+                                           check(later[1].input == std::optional<std::int64_t>{150});
+                                           samples.displayed = {
+                                               {2, 230},
+                                               {4, 460}
+                                           };
+                                       });
+                                       then("a display that reported nothing answers no input, unless the path has no display feedback", [&] {
+                                           samples.displayed.clear();
+                                           for (const auto& frame : runFrames(samples, 100, 400))
+                                               check(!frame.input);
+                                           const auto without = runFrames(samples, 100, 400, false);
+                                           require(without.size() == 3U);
+                                           check(without[0].input == std::optional<std::int64_t>{150});
+                                           samples.displayed = {
+                                               {2, 230},
+                                               {4, 460}
+                                           };
+                                       });
+                                       then("a quantile is the value of its nearest rank", [&] {
+                                           check(quantileOf({}, 0.5) == 0.0);
+                                           check(quantileOf({4.0, 1.0, 3.0, 2.0}, 0.5) == 2.0);
+                                           check(quantileOf({4.0, 1.0, 3.0, 2.0}, 0.99) == 4.0);
+                                           check(quantileOf({4.0, 1.0}, 0.0) == 1.0);
+                                       });
+                                       then("the frames shown in an interval are counted", [&] {
+                                           check(displayedBetween(samples, 230, 460) == 1U);
+                                           check(displayedBetween(samples, 231, 461) == 1U);
+                                           check(displayedBetween(samples, 0, 1000) == 2U);
+                                       });
+                                       then("the longest time without a frame on the display includes the edges of the window", [&] {
+                                           check(longestWithoutDisplay(samples, 100, 500) == 230);
+                                           check(longestWithoutDisplay(samples, 220, 1000) == 540);
+                                           check(longestWithoutDisplay(samples, 600, 700) == 100);
+                                       });
+                                   });
+                               }};

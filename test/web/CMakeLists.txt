@@ -39,6 +39,8 @@ function(webfront_add_test_program target source)
     set(frontend WEBFRONT_TEST_FRONTEND)
     if(ARG_DRIVER)
         set(frontend WEBFRONT_DRIVER_FRONTEND)
+        # Where the driver dumps itself when its window does not close (#888); CI retains build/diagnostics/.
+        target_compile_definitions(${target} PRIVATE WEBFRONT_DRIVER_DUMP_DIRECTORY="${CMAKE_BINARY_DIR}/diagnostics")
     endif()
     target_compile_definitions(${target} PRIVATE ${frontend}=${WEBFRONT_WEBTEST_FRONTEND_TYPE} ${ARG_DEFINITIONS})
     webfront_setup_frontends_for_target(${target})
