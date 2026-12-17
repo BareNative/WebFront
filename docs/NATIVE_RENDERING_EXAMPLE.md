@@ -74,6 +74,19 @@ exercised by `NativeRenderingTests.cpp` against a real `WebFront` application an
 application with a real container (an adapter of #901) calls `install()` and serves `scenePage` as that test does. The
 telemetry stops going to a page that no longer is the view of the session, even if its connection stays open.
 
+## Gestures over the scene
+
+The page receives the gestures and relays the camera with `scene.camera`, the command its sliders already use: a drag
+orbits (mouse, pen or one finger), the wheel or a pinch zooms, and the arrow keys and `+`/`-` do both once the scene area
+has the focus. It takes Pointer Events with capture, so a gesture that ends over a button clicks nothing, ignores a third
+contact, sends at most one command per frame, and stops on `pointercancel`, on the loss of the window's focus, when the
+page is hidden and when the connection is lost.
+
+This is enough where the page covers the scene and receives its inputs (page routing, the only mode the overlays offer),
+and needs no native code. Its cost: an input of the scene waits for the page's script. A page that is busy delays the
+camera, not the presentation, which the engine keeps drawing. In the panel layout the scene's own window receives nothing
+from this: the free space of the panel, below the controls, takes the gestures.
+
 ## What is verified
 
 `test/unit/NativeRenderingTests.cpp`, without a GPU: the reproducible frames, the validation of the commands, the coalescing of

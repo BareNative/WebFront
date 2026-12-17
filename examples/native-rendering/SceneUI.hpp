@@ -105,7 +105,10 @@ inline const std::string scenePage = R"js(
         #native-scene label { display: block; margin: 4px 0; }
         #native-scene output { font: 12px monospace; white-space: pre; display: block; margin-top: 6px; }
         #native-scene .error { color: #ffb4a8; }
+        #native-scene .gestures { position: absolute; inset: 0; pointer-events: auto; touch-action: none; }
+        #native-scene .box { position: relative; }
     </style>
+    <div class="gestures" id="native-gestures" tabindex="0" role="application" aria-label="3D scene: drag or arrow keys to orbit, wheel, pinch or + and - to zoom"></div>
     <div class="box">
         <label>Azimuth <input type="range" name="azimuth" min="-3.14" max="3.14" step="0.01" value="0.6"></label>
         <label>Elevation <input type="range" name="elevation" min="0.05" max="1.4" step="0.01" value="0.35"></label>
@@ -119,8 +122,67 @@ inline const std::string scenePage = R"js(
     const field = (name) => root.querySelector(`[name=${name}]`);
     const fail = (error) => { field("error").textContent = String(error && error.message || error); };
     const call = (name, ...args) => webFront.cppFunction(name)(...args).then(() => { field("error").textContent = ""; }, fail);
-    const camera = () => call("scene.camera", ...["azimuth", "elevation", "distance"].map((name) => Number(field(name).value)));
-    for (const name of ["azimuth", "elevation", "distance"]) field(name).oninput = camera;
+    // The camera as the page asks for it. The sliders only show it: their steps would swallow the small moves of a gesture.
+    const names = ["azimuth", "elevation", "distance"], view = {};
+    for (const name of names) view[name] = Number(field(name).value);
+    let pending = 0;
+    const camera = () => { pending = 0; call("scene.camera", ...names.map((name) => view[name])); };
+    for (const name of names) field(name).oninput = () => { view[name] = Number(field(name).value); camera(); };
+
+    // Gestures over the scene: the page receives them and relays the camera, at most once a frame.
+    const surface = root.querySelector(".gestures"), contacts = new Map();
+    const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+    const moveCamera = (turn, tilt, zoom) => {
+        view.azimuth = Math.atan2(Math.sin(view.azimuth + turn), Math.cos(view.azimuth + turn));
+        view.elevation = clamp(view.elevation + tilt, 0.05, 1.4);
+        view.distance = clamp(view.distance * zoom, 2, 20);
+        for (const name of names) field(name).value = view[name];
+        pending ||= requestAnimationFrame(camera);
+    };
+    const spread = () => {
+        const [a, b] = [...contacts.values()];
+        return Math.hypot(a.x - b.x, a.y - b.y);
+    };
+    surface.onpointerdown = (event) => {
+        // One contact orbits, two pinch: a third one, or another button of the mouse, does nothing.
+        if (event.button !== 0 || contacts.size === 2) return;
+        surface.setPointerCapture(event.pointerId);
+        contacts.set(event.pointerId, {x: event.clientX, y: event.clientY});
+        surface.focus({preventScroll: true});
+        event.preventDefault();
+    };
+    surface.onpointermove = (event) => {
+        const contact = contacts.get(event.pointerId);
+        if (!contact) return;
+        const dx = event.clientX - contact.x, dy = event.clientY - contact.y;
+        const before = contacts.size === 2 ? spread() : 0;
+        Object.assign(contact, {x: event.clientX, y: event.clientY});
+        if (contacts.size === 1) moveCamera(-dx * 0.01, dy * 0.005, 1);
+        else if (before > 0 && spread() > 0) moveCamera(0, 0, before / spread());
+    };
+    const release = (event) => contacts.delete(event.pointerId);
+    surface.onpointerup = surface.onpointercancel = surface.onlostpointercapture = release;
+    surface.addEventListener("wheel", (event) => {
+        event.preventDefault();
+        moveCamera(0, 0, Math.exp(event.deltaY * (event.deltaMode ? 16 : 1) * 0.001));
+    }, {passive: false});
+    surface.onkeydown = (event) => {
+        const moves = {ArrowLeft: [0.1, 0, 1], ArrowRight: [-0.1, 0, 1], ArrowUp: [0, 0.05, 1], ArrowDown: [0, -0.05, 1],
+            "+": [0, 0, 0.9], "-": [0, 0, 1 / 0.9]};
+        if (!moves[event.key] || event.ctrlKey || event.metaKey || event.altKey) return;
+        event.preventDefault();
+        moveCamera(...moves[event.key]);
+    };
+    // An interruption leaves no gesture behind: what was not sent yet is not sent.
+    const interrupt = () => {
+        for (const id of contacts.keys()) if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
+        contacts.clear();
+        cancelAnimationFrame(pending);
+        pending = 0;
+    };
+    addEventListener("blur", interrupt);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) interrupt(); });
+    webFront.onDisconnect?.(interrupt);
     field("load").oninput = () => call("scene.load", Number(field("load").value));
     field("mode").onchange = () => call("scene.mode", field("mode").selectedIndex);
     field("paused").onchange = () => call("scene.pause", field("paused").checked);

@@ -634,6 +634,40 @@ int command() {
             return "a command with a value out of range was not rejected";
         if (controls.snapshot().first.camera.distance != 7)
             return "a refused command changed the scene";
+        // A drag over the scene, as AppKit delivers it, orbits the camera; the page relays it by the same command.
+        auto*      nativeWindow = window.nativeWindow();
+        auto*      content      = cocoa::msg(nativeWindow, "contentView");
+        const auto number       = cocoa::msg<long>(nativeWindow, "windowNumber");
+        const auto pane         = window.paneFrames().second;
+        const auto at           = [&](double x) {
+            return CGPoint{pane.origin.x + x, 60};  // below the controls, the panel is the gesture's
+        };
+        auto*      target = cocoa::msg(content, "hitTest:", at(100));
+        const auto mouse  = [&](unsigned long type, double x) {
+            const auto event = cocoa::msg(cocoa::classNamed("NSEvent"),
+                                          "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:",
+                                          type,
+                                          at(x),
+                                          0UL,
+                                          0.0,
+                                          number,
+                                          static_cast<id>(nullptr),
+                                          1L,
+                                          1L,
+                                          1.0F);
+            cocoa::msg<void>(target, type == 1UL ? "mouseDown:" : type == 2UL ? "mouseUp:" : "mouseDragged:", event);
+            window.pumpFor(100ms);
+        };
+        mouse(1UL, 100);
+        mouse(6UL, 150);
+        mouse(6UL, 200);
+        mouse(2UL, 200);
+        if (!pumpUntil(window, [&] {
+                return std::fabs(controls.snapshot().first.camera.azimuth - (0.6 - 1.0)) < 0.05;
+            }))
+            return "a drag over the scene did not orbit the camera: azimuth " + std::to_string(controls.snapshot().first.camera.azimuth);
+        if (controls.snapshot().first.camera.distance != 6)
+            return "a drag changed the distance, which the page holds at its own value";
         return {};
     });
     return outcome;

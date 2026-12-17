@@ -752,6 +752,25 @@ int command() {
             return "a command with a value out of range was not rejected";
         if (controls.snapshot().first.camera.distance != 7)
             return "a refused command changed the scene";
+        // A drag below the controls, where the panel is the gesture's, orbits the camera by the same command.
+        const HWND sink   = renderWindow(window);
+        const auto height = window.evaluate("String(innerHeight)", 2s);
+        if (sink == nullptr || !height)
+            return "the web view has no render window to receive a drag";
+        const auto scale = window.environment().scale;
+        const auto post  = [&](UINT message, WPARAM buttons, double x) {
+            PostMessageW(sink, message, buttons, MAKELPARAM(static_cast<int>(x * scale), static_cast<int>((std::stod(*height) - 40) * scale)));
+            window.pumpFor(100ms);
+        };
+        post(WM_MOUSEMOVE, 0, 100);
+        post(WM_LBUTTONDOWN, MK_LBUTTON, 100);
+        post(WM_MOUSEMOVE, MK_LBUTTON, 150);
+        post(WM_MOUSEMOVE, MK_LBUTTON, 200);
+        post(WM_LBUTTONUP, 0, 200);
+        if (!pumpUntil(window, [&] {
+                return std::fabs(controls.snapshot().first.camera.azimuth - (0.6 - 1.0)) < 0.05;
+            }))
+            return "a drag over the scene did not orbit the camera: azimuth " + std::to_string(controls.snapshot().first.camera.azimuth);
         return {};
     });
     return outcome;
