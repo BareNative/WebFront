@@ -459,7 +459,8 @@ int input() {
             window.focusEvents = [];
             addEventListener('blur', () => focusEvents.push('blur'));
             addEventListener('focus', () => focusEvents.push('focus'));
-            addEventListener('mousedown', (e) => { window.hit = e.target.id || e.target.tagName; });
+            // pointerdown, not mousedown: the gesture layer cancels the default of the first, which silences the second.
+            addEventListener('pointerdown', (e) => { window.hit = e.target.id || e.target.tagName; });
             return 'ok';
         })())js"));
         const auto field = elementArea(window, "#typed");
@@ -492,10 +493,24 @@ int input() {
 
         // A transparent area is the page's too: the scene under it receives nothing, and the field loses its focus.
         pointer.press(1, 900, 500);
-        if (!waitFor(window, "String(window.hit === 'HTML' || window.hit === 'BODY' || window.hit === 'native-scene')", "true"))
+        if (!waitFor(window, "String(window.hit === 'native-gestures')", "true"))
             return "a click on a transparent area did not reach the page";
         if (!waitFor(window, "String(document.activeElement.id !== 'typed')", "true"))
             return "the field kept the focus after a click elsewhere";
+
+        // No control moved the camera; a drag over the scene does, and one that ends on a button clicks nothing.
+        if (!(stage.controls.snapshot().first.camera == nativerender::Camera{}))
+            return "a control of the page moved the camera";
+        pointer.drag(800, 450, 900, 450);
+        if (!pumpUntil(window, [&] {
+                return stage.controls.snapshot().first.camera.azimuth < nativerender::Camera{}.azimuth - 0.9;
+            }))
+            return "a drag over the scene did not orbit the camera";
+        const bool paused = stage.controls.snapshot().first.paused;
+        pointer.drag(900, 500, (pause->left + pause->right) / 2, (pause->top + pause->bottom) / 2);
+        nativerender::gtkstage::pumpFor(window, std::chrono::milliseconds(500));
+        if (stage.controls.snapshot().first.paused != paused)
+            return "a gesture from the scene to a button clicked it";
         return {};
     });
 }
