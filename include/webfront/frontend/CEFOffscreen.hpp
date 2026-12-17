@@ -611,7 +611,7 @@ public:
             takeBack(routing);
             const auto route = routing.router->pointer(event);
             if (route.cancelledInPage)
-                view->input.cancel(event.contact);
+                view->input.takeBack(event.contact);
             if (route.leavePage)
                 view->input.leave();
             if (route.to != graphics::Recipient::page)
@@ -759,7 +759,7 @@ private:
     /// Cancels in the page the contacts the router took back since the last event.
     void takeBack(const graphics::RoutedInput& routing) {
         for (const auto contact : routing.update())
-            view->input.cancel(contact);
+            view->input.takeBack(contact);
     }
     [[nodiscard]] bool live() const noexcept {
         return view && !view->closed && view->browser;

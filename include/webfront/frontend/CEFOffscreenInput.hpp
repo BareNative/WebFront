@@ -132,7 +132,13 @@ public:
         if (const auto found = touches.find(contactId); found != touches.end()) {
             touch(found->second.id, CEF_TET_CANCELLED, found->second.at, 0, found->second.type);
             touches.erase(found);
-        } else if (contactId == mouseContact)
+        }
+    }
+    /// The same for a contact the router knows by its identifier only: a finger's, else the mouse's.
+    void takeBack(graphics::ContactId contactId) {
+        if (touches.contains(contactId))
+            cancel(contactId);
+        else if (contactId == mouseContact)
             cancelMouse();
     }
     /// The system takes back what is held: the page sees no click.
@@ -269,24 +275,23 @@ private:
     void contact(const graphics::PointerEvent& event, const KeyModifiers& keys) {
         using enum graphics::PointerPhase;
         const auto type     = event.type == graphics::PointerType::pen ? CEF_POINTER_TYPE_PEN : CEF_POINTER_TYPE_TOUCH;
-        last                = at(event.position, flags(keys));
+        const auto where    = at(event.position, flags(keys));
         const auto pressure = static_cast<float>(event.pressure.value_or(0));
         if (event.phase == began) {
-            touch(identifier(event.contact, type), CEF_TET_PRESSED, last, pressure, type);
-            touches[event.contact].at = last;
+            cancel(event.contact);  // an identifier used again while still down: its old contact ends first
+            touch(identifier(event.contact, type), CEF_TET_PRESSED, where, pressure, type);
+            touches[event.contact].at = where;
         } else if (const auto found = touches.find(event.contact); found != touches.end()) {
-            found->second.at = last;
+            found->second.at = where;
             const auto id    = found->second.id;
             const auto phase = event.phase == moved ? CEF_TET_MOVED : event.phase == ended ? CEF_TET_RELEASED : CEF_TET_CANCELLED;
             if (phase != CEF_TET_MOVED)
                 touches.erase(found);
-            touch(id, phase, last, pressure, type);
+            touch(id, phase, where, pressure, type);
         }
     }
     /// The browser's number for a contact of the host, whose own is wider: the smallest one no active contact has.
     [[nodiscard]] int identifier(graphics::ContactId contactId, cef_pointer_type_t type) {
-        if (const auto found = touches.find(contactId); found != touches.end())
-            return found->second.id;
         int id = 0;
         while (std::ranges::any_of(touches, [id](const auto& each) {
             return each.second.id == id;

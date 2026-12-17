@@ -428,6 +428,11 @@ int run(bool regions) {
     container->focus(false);
     container->focus(true);
     check("a finger is cancelled where it was", is("n.where", "30,195"));
+    static_cast<void>(desktop.evaluate("n.where='';n.gone='';'ok'"));
+    touch(5, gfx::PointerPhase::began, 30, 195);
+    touch(5, gfx::PointerPhase::began, 60, 195);  // used again while still down
+    check("an identifier used again ends its old contact first", is("n.gone+' '+n.where", "touch 30,195"));
+    touch(5, gfx::PointerPhase::ended, 60, 195);
 
     if (regions) {
         // Closing during a gesture of the scene ends it there.
