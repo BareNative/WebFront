@@ -1200,6 +1200,10 @@ private:
             return;
         static_cast<void>(mouse.cancel(lastPointer, now()));
         static_cast<void>(input.router->release(cause));
+        // What is left of a touch of the scene still stops here, but it no longer holds back anything else.
+        for (auto& [contact, owner] : touches)
+            if (owner != graphics::Recipient::page)
+                owner = graphics::Recipient::none;
     }
 
     graphics::RoutedInput                              input{};
@@ -1379,7 +1383,7 @@ inline bool Window::routeEvent(Object event) {
     // The pointer events GTK makes of a touch follow what the touch did.
     if (type >= 1 && type <= 3 && g.eventEmulated(event))
         return std::ranges::any_of(touches, [](const auto& touch) {
-            return touch.second != Recipient::page;
+            return touch.second == Recipient::scene;
         });
     switch (type) {
         case 1: {  // motion
@@ -1417,7 +1421,9 @@ inline bool Window::routeEvent(Object event) {
             if (mouse.buttons() == 0)
                 static_cast<void>(input.router->pointer(mouse.leave(lastPointer, now())));
             return false;
-        case 15: {  // scroll: the event has no position, the pointer's is the last one seen
+        case 15: {  // scroll: an event that says no position is where the pointer was last seen
+            if (position)
+                lastPointer = *position;
             double     dx = 0, dy = 0;
             const auto direction = g.scrollDirection(event);
             double     unit      = 48.0;
