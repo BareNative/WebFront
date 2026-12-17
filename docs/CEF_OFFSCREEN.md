@@ -71,11 +71,11 @@ These switches belong to the browser process, and a process has one CEF: the off
 
 ## Why ozone X11 is refused
 
-Under ozone X11 the description names no layout (`DRM_FORMAT_MOD_INVALID`). RADV returned the right pixels when given that
-value as an explicit modifier, but the Vulkan specification does not allow it, and the validation layer reports it
-(`VUID-VkImageCreateInfo-pNext-00990` and others). A layout that the description does not state cannot be imported portably:
-an unknown or invalid modifier is refused. A plain background would have hidden this: the probe checks a grid whose cells
-have different colours.
+Under ozone X11 the description names no layout (`DRM_FORMAT_MOD_INVALID`). Vulkan has no explicit import of such a buffer:
+passing that value as a modifier is not allowed, although RADV returned the right pixels when an early version of the probe
+did it, with validation errors (`VUID-VkImageCreateInfo-pNext-00990` and others). An unknown or invalid modifier is refused,
+by the probe too. A plain background would have hidden a wrong layout: the probe checks a grid whose cells have different
+colours.
 
 On a pure X11 session CEF has no Wayland platform, so the accelerated path is not available there.
 

@@ -56,12 +56,16 @@ inline WriteFence awaitWriteFence(int fd) {
     if (ioctl(fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &request) != 0 || request.fd < 0)
         return {false, std::string("no sync file exported (errno ") + std::to_string(errno) + ")"};
     pollfd     waited{request.fd, POLLIN, 0};
-    const bool signalled = poll(&waited, 1, 0) == 1;
-    const bool ready     = signalled || (poll(&waited, 1, 1000) == 1 && (waited.revents & POLLIN));
+    int        polled    = poll(&waited, 1, 0);
+    const bool signalled = polled == 1 && waited.revents == POLLIN;
+    if (polled == 0)
+        polled = poll(&waited, 1, 1000);
+    // A fence in error reports POLLERR, not readiness: the writer did not finish.
+    const bool ready = polled == 1 && waited.revents == POLLIN;
     close(request.fd);
     if (signalled)
         return {true, "implicit write fence already signalled"};
-    return {ready, ready ? "implicit write fence still pending, then signalled" : "implicit write fence not signalled within one second"};
+    return {ready, ready ? "implicit write fence still pending, then signalled" : "implicit write fence not signalled (error or one second)"};
 #else
     static_cast<void>(fd);
     return {false, "not observable: this kernel header has no DMA_BUF_IOCTL_EXPORT_SYNC_FILE"};
@@ -101,6 +105,10 @@ public:
             return std::unexpected("unknown CEF colour type " + std::to_string(frame.format));
         if (frame.planes.empty() || frame.width <= 0 || frame.height <= 0)
             return std::unexpected("an empty frame");
+        // "Invalid" is DRM's word for a layout the exporter does not state: Vulkan has no explicit import of it.
+        constexpr std::uint64_t modifierInvalid = 0x00ff'ffff'ffff'ffffULL;
+        if (frame.modifier == modifierInvalid)
+            return std::unexpected("DRM_FORMAT_MOD_INVALID: the description does not state the layout");
         if (const auto text = staged(static_cast<VkDeviceSize>(frame.width) * frame.height * 4); !text.empty())
             return std::unexpected(text);
 
@@ -179,6 +187,15 @@ private:
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         region.imageExtent      = {static_cast<std::uint32_t>(frame.width), static_cast<std::uint32_t>(frame.height), 1};
         vkCmdCopyImageToBuffer(commands, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging, 1, &region);
+        // Handed back as it came: released to the foreign queue in GENERAL, for Chromium's next use of the resource.
+        VkImageMemoryBarrier back = barrier;
+        back.srcAccessMask        = VK_ACCESS_TRANSFER_READ_BIT;
+        back.dstAccessMask        = 0;
+        back.oldLayout            = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        back.newLayout            = VK_IMAGE_LAYOUT_GENERAL;
+        back.srcQueueFamilyIndex  = family;
+        back.dstQueueFamilyIndex  = VK_QUEUE_FAMILY_FOREIGN_EXT;
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &back);
         vkEndCommandBuffer(commands);
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         submit.commandBufferCount = 1;
