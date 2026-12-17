@@ -92,6 +92,18 @@ function(webfront_add_webkitgtk_tests)
                 set_property(TEST ${overlay_test} APPEND PROPERTY ENVIRONMENT "WEBFRONT_TEST_OVERLAY=require")
             endif()
         endforeach()
+        # The common regression page (#999) injects XTest events: only on a private Xvfb, which the test also checks for.
+        if(display_runner)
+            foreach(mode input-regression input-regression-overlay)
+                add_test(NAME WebKitGTKSurface-${mode} COMMAND "${display_runner}" -a $<TARGET_FILE:webkitgtk_surface> ${mode})
+                webfront_set_browser_test_properties(WebKitGTKSurface-${mode} "${source}" 90)
+                webfront_configure_webkitgtk_test(WebKitGTKSurface-${mode})
+                set_tests_properties(WebKitGTKSurface-${mode} PROPERTIES SKIP_RETURN_CODE 77)
+                set_property(TEST WebKitGTKSurface-${mode} APPEND PROPERTY ENVIRONMENT "WEBFRONT_TEST_SHARED_DISPLAY=0"
+                    "WEBFRONT_TEST_PRIVATE_DISPLAY=1")
+            endforeach()
+            set_property(TEST WebKitGTKSurface-input-regression-overlay APPEND PROPERTY ENVIRONMENT "WEBFRONT_TEST_OVERLAY=require")
+        endif()
         set_property(TEST WebKitGTKSurface-absent APPEND PROPERTY ENVIRONMENT "DISPLAY=" "WAYLAND_DISPLAY=")
         # The example's Linux stage in that window: its Vulkan engine and its page (#930). Vulkan is loaded at run time; only the headers
         # are needed to build.

@@ -15,6 +15,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- One regression page runs on the three surface adapters with real events, beside the scene and over it: HTML keeps its behaviour, and what a session cannot inject (touch, pen, input method, drag and drop, cursor, system accessibility tree) is reported as not run; the adapters' conformance fixture now routes inputs over the published geometry (#999)
 - A page drawn over a native scene publishes the regions that are its own (`@webfront/regions`, `RegionChannel`), with a safe fallback to the page when they are missing, stale or out of bounds ([NATIVE_RENDERING](NATIVE_RENDERING.md#regions-published-by-the-page), #997)
 - An input router for a page drawn over a native scene: contact ownership, release causes, regions and a bounded queue of the scene's inputs, without any toolkit ([NATIVE_RENDERING](NATIVE_RENDERING.md#input-routing), #996)
 - ADR-031 1.2 proposes how inputs are routed between the scene and the page: contact ownership, release causes, interactive regions and a safe fallback ([ADR-031](adr/ADR-031-surface-de-rendu-natif.md), #995)

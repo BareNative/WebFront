@@ -254,6 +254,15 @@ The page publishes again after a scroll, a resize, a zoom or a change of the doc
 or modal takes the whole view. A change that no event announces needs `refresh()`. A page that does not use the package
 behaves as before.
 
+## The input regression page
+
+`test/web/InputRegression.hpp` is one page (controls, field, selection, list, scroller, modal, scene element) and one list
+of scenarios that the three surface adapters run with real events (`input-regression` beside the scene,
+`input-regression-overlay` with page routing over it). Each line says `PASS`, `FAIL` or `NOT RUN` with its reason. Touch,
+pen, input method composition, drag and drop, the cursor's shape and the accessibility tree the system exposes are not
+injected: they are not run, on every platform. On macOS the overlay is only reached with the test's non-public setting
+(the product refuses it), and drop-down menus are operated by the keyboard.
+
 ## Testing without a toolkit
 
 `TestHost.hpp` gives `testing::TestLoop` (turned by the test) and `testing::TestContainer` (injectable failures and

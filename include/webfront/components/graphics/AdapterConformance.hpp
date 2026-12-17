@@ -22,8 +22,10 @@
 
 #include "../../frontend/UIExecutor.hpp"
 #include "Desktop.hpp"
+#include "Routing.hpp"
 #include "Session.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -262,6 +264,66 @@ inline void makeSurface(AdapterDriver& driver, Session& session, Findings& findi
             findings.expect(after.geometry && after.geometry->bounds.width == 640 && after.geometry->bounds.height == 360,
                             "the published geometry is not the resized one");
             findings.expect(after.generation == before.generation, "a resize replaced the surface");
+        }
+    }
+
+    findings.begin("routing over the published geometry");
+    {
+        auto driver  = make(AdapterKind::full);
+        auto session = detail::attachAndCheck(*driver, findings);
+        if (session) {
+            detail::makeSurface(*driver, *session, findings);
+            auto        queue = std::make_shared<SceneInputQueue>();
+            InputRouter router{queue};
+            const auto  follow = [&] {
+                const auto shown = session->surface().snapshot();
+                if (shown.presentable() && shown.geometry)
+                    router.surface(shown.generation, *shown.geometry);
+                return shown;
+            };
+            const auto first = follow();
+            router.view(session->view());
+            findings.expect(first.geometry && first.geometry->bounds.width > 0, "a presentable surface has no size to route over");
+            if (first.geometry) {
+                const auto  bounds = first.geometry->bounds;
+                const Point middle{bounds.x + bounds.width / 2, bounds.y + bounds.height / 2};
+                findings.expect(router.recipientAt(middle) == Recipient::page, "without regions the page did not keep the input");
+                RegionSet nothing{.view           = session->view(),
+                                  .generation     = first.generation,
+                                  .epoch          = router.epoch(),
+                                  .document       = 1,
+                                  .sequence       = 1,
+                                  .viewportWidth  = bounds.width,
+                                  .viewportHeight = bounds.height};
+                findings.expect(router.publish(nothing) == RegionsVerdict::accepted, "regions of the current surface were refused");
+                findings.expect(router.pointer({.contact = 1, .phase = PointerPhase::began, .position = middle}).to == Recipient::scene,
+                                "a contact outside every region of the page did not reach the scene");
+                const auto begun  = queue->drain();
+                const auto pixels = first.geometry->pixels();
+                const auto at     = begun.empty() ? nullptr : std::get_if<ScenePointer>(&begun.front());
+                findings.expect(at != nullptr && at->at.pixelX > 0 && at->at.pixelY > 0 && at->at.pixelX < pixels.width + pixels.height
+                                    && at->at.pixelY < pixels.width + pixels.height,
+                                "the middle of the surface was not mapped inside its pixels");
+
+                driver->resize(640, 360);
+                detail::pumpUntil(*driver, [&] {
+                    const auto now = session->surface().snapshot();
+                    return now.geometry && now.geometry->bounds.width == 640;
+                });
+                follow();
+                findings.expect(router.regionsState() == RegionsState::stale, "regions measured before a resize stayed valid");
+
+                driver->loseTarget();
+                driver->pump();
+                static_cast<void>(router.release(ReleaseCause::surfaceLost));
+                const auto ended     = queue->drain();
+                const bool cancelled = std::ranges::any_of(ended, [](const SceneInput& input) {
+                    const auto* pointer = std::get_if<ScenePointer>(&input);
+                    return pointer && pointer->event.phase == PointerPhase::cancelled;
+                });
+                findings.expect(cancelled, "a contact of the scene was not cancelled when its surface was lost");
+                findings.expect(!session->surface().snapshot().presentable(), "a lost surface was still presentable");
+            }
         }
     }
 
