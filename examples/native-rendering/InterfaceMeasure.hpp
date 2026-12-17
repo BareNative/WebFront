@@ -38,9 +38,9 @@ inline std::int64_t nowNanoseconds() {
 /// The frames of the measured part of a run. observe() is the presenter's observer, on the engine thread.
 class Recorder {
 public:
-    /// How many images the browser published so far, and how many it had when the engine chose its last frame's image.
-    std::function<std::uint64_t()> published{};
-    std::function<std::uint64_t()> publishedBeforeShown{};
+    /// The number of the last image the browser published, and of the one the engine's last frame chose.
+    std::function<std::uint64_t()> publishedImage{};
+    std::function<std::uint64_t()> shownImage{};
     /// How many frames the engine presented: it finishes a frame it dropped as it finishes the others.
     std::function<std::uint64_t()> presented{};
     /// When the GPU finished the last frame: the presenter's own completion comes after the presentation call.
@@ -57,7 +57,7 @@ public:
         if (pending)
             ++unanswered;  // the next image answers the oldest input still waiting: this one is not timed
         else
-            pending = Pending{nowNanoseconds(), published ? published() : 0};
+            pending = Pending{nowNanoseconds(), publishedImage ? publishedImage() : 0};
     }
     void observe(const FrameEvent& event) {
         namespace measure = webfront::graphics::measure;
@@ -77,7 +77,7 @@ public:
         record.at[static_cast<std::size_t>(measure::Stage::submission)]   = measure::Nanoseconds{event.submitted};
         record.at[static_cast<std::size_t>(measure::Stage::presentation)] = measure::Nanoseconds{drawnAt ? drawnAt() : event.completed};
         // Only an image published after the input answers it: one painted before may still be on its way to a frame.
-        if (pending && publishedBeforeShown && publishedBeforeShown() > pending->published) {
+        if (pending && shownImage && shownImage() > pending->published) {
             record.input = measure::Nanoseconds{pending->time};
             pending.reset();
         }

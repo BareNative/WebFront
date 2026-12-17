@@ -345,11 +345,12 @@ int run(const Options& options) {
     presenting.maxInFlight   = 1;
     presenting.frameInterval = 16667us;
     interfacemeasure::Recorder recorder;
-    recorder.published = [&view] {
-        return view->exchange.statistics().copies;
+    recorder.publishedImage = [&view] {
+        const auto latest = view->exchange.acquire();
+        return latest ? latest->id().number : std::uint64_t{0};
     };
-    recorder.publishedBeforeShown = [&engine] {
-        return engine.publishedBeforeShown();
+    recorder.shownImage = [&engine] {
+        return engine.shownImage();
     };
     recorder.drawnAt = [&engine] {
         return engine.drawnAt();

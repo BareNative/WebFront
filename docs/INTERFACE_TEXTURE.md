@@ -61,7 +61,7 @@ done
 
 - None of the 24 runs missed an interval (longer than 1.5 periods) or a frame.
 - **Input to frame**, from the key given to the view to the GPU done with the first frame that shows the new image, p50 and
-  p95 of each of the three runs: shared 15 / 16, 13 / 21, 5 / 21 ms; uploaded 3 / 18, 17 / 18, 15 / 22 ms. About one
+  p95 of each of the three runs: shared 15 / 20, 17 / 18, 11 / 15 ms; uploaded 17 / 18, 13 / 14, 17 / 18 ms. About one
   frame: the p50 moves with where the key falls in the engine's period. The screen's own delay is not in it. A key given while an earlier one still waits for its image is
   not timed, and the run prints how many; there was none.
 - At this size the shared path is **not cheaper** than the upload: the browser paints on the GPU, and the processes use
