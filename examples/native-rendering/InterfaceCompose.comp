@@ -11,15 +11,17 @@ layout(std430, set = 0, binding = 0) buffer Pixels {
 layout(set = 0, binding = 1) uniform sampler2D ui;
 
 layout(push_constant) uniform Target {
-    uvec2 size;  // of the buffer, in pixels
+    uvec2 size;    // of the buffer, in pixels
+    ivec2 origin;  // of the texture in the buffer: a popup is not at the top left
 } target;
 
 void main() {
     uvec2 at = gl_GlobalInvocationID.xy;
-    // An interface of another size than the target is composed unscaled, from the top left.
-    if (any(greaterThanEqual(at, target.size)) || any(greaterThanEqual(ivec2(at), textureSize(ui, 0))))
+    // An interface of another size than the target is composed unscaled; what falls outside either one is left as it is.
+    ivec2 texel = ivec2(at) - target.origin;
+    if (any(greaterThanEqual(at, target.size)) || any(lessThan(texel, ivec2(0))) || any(greaterThanEqual(texel, textureSize(ui, 0))))
         return;
-    vec4 over  = texelFetch(ui, ivec2(at), 0);
+    vec4 over  = texelFetch(ui, texel, 0);
     uint index = at.y * target.size.x + at.x;
     vec4 under = unpackUnorm4x8(pixels[index]).zyxw;
     vec4 both  = over + under * (1.0 - over.a);

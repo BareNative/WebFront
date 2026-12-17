@@ -7,6 +7,7 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: requires WEBFRONT_EMBED_CEF and a display; one CEF per process, so one program runs every step in order
 
+#include "OffscreenFixture.hpp"
 #include <webfront/components/graphics/Session.hpp>
 #include <webfront/frontend/CEFOffscreen.hpp>
 #include <webfront/system/NativeFS.hpp>
@@ -15,11 +16,8 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
-#include <csignal>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -30,72 +28,16 @@
 #include <thread>
 #include <vector>
 
-#include <unistd.h>
 
 namespace {
 using namespace std::chrono_literals;
 namespace graphics = webfront::graphics;
+using namespace offscreentest;
 
 // The test serves the page and mounts its own view: the application's frontend is never opened.
 using App = webfront::BasicWF<webfront::NetProvider, webfront::fs::Multi<webfront::fs::NativeDebugFS, webfront::fs::IndexFS>>;
 
-void require(bool value, const std::string& message) {
-    if (!value)
-        throw std::runtime_error(message);
-}
-
-/// The engine of the test: its textures are vectors of pixels.
-struct Pixels final : graphics::UiTexture {
-    graphics::UiSize          size{};
-    std::vector<std::uint8_t> bytes;
-
-    explicit Pixels(graphics::UiSize wanted) : size(wanted), bytes(std::size_t{wanted.width} * wanted.height * 4) { }
-    std::expected<void, std::string> copy(const graphics::UiSource& source) override {
-        const auto* image = std::get_if<graphics::CpuImage>(&source);
-        if (!image || image->width != size.width || image->height != size.height)
-            return std::unexpected("not an image of this texture's size");
-        for (std::uint32_t row = 0; row < size.height; ++row)
-            std::memcpy(bytes.data() + std::size_t{row} * size.width * 4, image->pixels + std::size_t{row} * image->stride, std::size_t{size.width} * 4);
-        return {};
-    }
-};
-struct PixelFactory final : graphics::UiTextureFactory {
-    std::expected<std::unique_ptr<graphics::UiTexture>, std::string> create(graphics::UiSize size) override {
-        return std::make_unique<Pixels>(size);
-    }
-};
-
 constexpr std::uint32_t red = 0xff0000, blue = 0x0000ff, green = 0x00ff00;
-
-struct Loop {
-    std::mutex                                     mutex;
-    std::condition_variable                        woken;
-    bool                                           due{true};
-    std::optional<webfront::cef::OffscreenRuntime> runtime;
-
-    void wake() {
-        {
-            std::lock_guard lock(mutex);
-            due = true;
-        }
-        woken.notify_all();
-    }
-    template <typename Predicate>
-    bool until(Predicate done, std::chrono::milliseconds timeout = 10s) {
-        const auto limit = std::chrono::steady_clock::now() + timeout;
-        while (std::chrono::steady_clock::now() < limit) {
-            const auto sleep = runtime->pump();
-            if (done())
-                return true;
-            std::unique_lock lock(mutex);
-            woken.wait_for(lock, sleep, [&] {
-                return due;
-            });
-            due = false;
-        }
-        return done();
-    }
-};
 
 /// The colour (RGB) at the centre of the last image, and its size.
 struct Seen {
@@ -111,50 +53,6 @@ Seen look(graphics::UiTextureExchange& exchange) {
     const auto  offset = (std::size_t{texture->size.height / 2} * texture->size.width + texture->size.width / 2) * 4;
     const auto* pixel  = texture->bytes.data() + offset;  // B, G, R, A
     return {(std::uint32_t{pixel[2]} << 16) | (std::uint32_t{pixel[1]} << 8) | pixel[0], frame->size(), frame->id().number};
-}
-
-/// The parent of a process, 0 when it is gone (Linux).
-int parentOf(int process) {
-    std::ifstream file("/proc/" + std::to_string(process) + "/stat");
-    std::string   line;
-    std::getline(file, line);           // not istreambuf_iterator: GCC 13 reports a null dereference inside it
-    const auto name = line.rfind(')');  // the command's name may hold anything
-    return name == std::string::npos || name + 4 >= line.size() ? 0 : std::atoi(line.c_str() + name + 4);
-}
-
-std::string commandLineOf(int process) {
-    std::ifstream file("/proc/" + std::to_string(process) + "/cmdline", std::ios::binary);
-    std::string   line;
-    std::getline(file, line);  // the arguments are separated by zero bytes, which it keeps
-    return line;
-}
-
-/// SIGKILLs the render processes this program started (Linux). They are what CEF's zygotes forked, and may still show
-/// the zygote's command line: CEF was given a copy of argv, so a forked process cannot rewrite what /proc shows.
-int killRenderers() {
-    const auto zygote = [](const std::string& line) {
-        return line.find("--type=zygote") != std::string::npos;
-    };
-    std::vector<int> found;
-    for (const auto& entry : std::filesystem::directory_iterator("/proc")) {
-        const auto name = entry.path().filename().string();
-        if (name.empty() || name.find_first_not_of("0123456789") != std::string::npos)
-            continue;
-        const int process = std::stoi(name);
-        const int parent  = parentOf(process);
-        if (parent <= 1 || !(commandLineOf(process).find("--type=renderer") != std::string::npos || zygote(commandLineOf(process)))
-            || !zygote(commandLineOf(parent)))
-            continue;
-        for (int ancestor = parent; ancestor > 1; ancestor = parentOf(ancestor))
-            if (ancestor == ::getpid()) {
-                found.push_back(process);
-                break;
-            }
-    }
-    int killed = 0;
-    for (const int process : found)
-        killed += ::kill(process, SIGKILL) == 0;
-    return killed;
 }
 
 constexpr const char* page = R"html(<!DOCTYPE html>
@@ -454,7 +352,7 @@ int run() {
     }
 
     // A render process that dies takes its image with it.
-    require(killRenderers() > 0, "no render process was found");
+    require(killProcesses("renderer") > 0, "no render process was found");
     require(loop.until([&] {
         return !container->failure().empty();
     }),

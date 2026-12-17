@@ -45,7 +45,9 @@ html,body{margin:0;background:transparent;overflow:hidden;font:16px sans-serif;c
 #veil{top:112px;background:rgba(255,255,255,0.5)}
 #spinner{position:absolute;left:24px;top:200px;width:40px;height:40px;background:#f0a020;animation:turn 1s linear infinite}
 @keyframes turn{to{transform:rotate(1turn)}}
+#list{position:absolute;left:24px;top:260px;width:160px;height:28px}
 </style></head><body><div id="solid" class="block">interface</div><div id="veil" class="block">half</div>
+<select id="list"><option>one</option><option>two</option><option>three</option></select>
 <script src="WebFront.js"></script><script>
 if (location.hash === '#animated') document.body.insertAdjacentHTML('beforeend', '<div id="spinner"></div>');
 window.ui = { block: ms => { webFront.cppFunction('ui.blocking')(); setTimeout(() => { const end = Date.now() + Number(ms); while (Date.now() < end) {} }, 50); } };
@@ -59,6 +61,7 @@ struct Options {
     bool        block{false};
     bool        animated{false};
     bool        resize{false};
+    bool        popup{false};
     int         width{960};
     int         height{540};
     std::string device;
@@ -371,6 +374,48 @@ int run(const Options& options) {
         status = 1;
     }
 
+    // A drop-down list is composed above the page at its place, and leaves with it.
+    if (options.popup) {
+        const auto click = [&](graphics::PointerPhase phase, std::uint32_t buttons) {
+            view->container->pointer({
+                .contact  = 1,
+                .type     = graphics::PointerType::mouse,
+                .phase    = phase,
+                .position = {100, 274},
+                .buttons  = buttons,
+                .time     = std::chrono::steady_clock::now().time_since_epoch()
+            });
+        };
+        view->container->focus(true);
+        click(graphics::PointerPhase::began, 1);
+        click(graphics::PointerPhase::ended, 0);
+        // The centre of the list in the frame: opaque, so the scene is no longer seen there.
+        const auto covered = [&] {
+            const auto last = engine.capture();
+            if (last.popup.size.width == 0 || last.composed.empty())
+                return false;
+            const auto x = static_cast<std::uint32_t>(last.popup.x) + last.popup.size.width / 2;
+            const auto y = static_cast<std::uint32_t>(last.popup.y) + last.popup.size.height / 2;
+            if (x >= last.width || y >= last.height)
+                return false;
+            const auto at = std::size_t{y} * last.width + x;
+            return last.composed[at] != last.scene[at];
+        };
+        const bool shown = loop.until(covered, 5s);
+        view->container->key({.down = true, .code = 0x1b});  // Escape
+        view->container->key({.down = false, .code = 0x1b});
+        const bool gone = loop.until(
+            [&] {
+                return engine.capture().popup.size.width == 0;
+            },
+            5s);
+        if (!shown || !gone) {
+            std::cerr << (shown ? "the drop-down list did not leave the frames\n" : "the drop-down list was not composed\n");
+            status = 1;
+        } else
+            std::printf("a drop-down list was composed above the page, and left the frames\n");
+    }
+
     if (options.resize) {
         XResizeWindow(window.display, window.handle, static_cast<unsigned>(options.width + 160), static_cast<unsigned>(options.height + 90));
         XSync(window.display, False);
@@ -448,6 +493,8 @@ int main(int argc, char** argv) {
                 options.fallback = true;
             else if (argument == "--block")
                 options.block = true;
+            else if (argument == "--popup")
+                options.popup = true;
             else if (argument == "--resize")
                 options.resize = true;
             else if (argument == "--animated")
@@ -460,7 +507,7 @@ int main(int argc, char** argv) {
                 options.capture = value();
             else {
                 std::cerr << "usage: " << argv[0]
-                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--seconds s] [--device name] [--capture file.ppm]\n";
+                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--popup] [--seconds s] [--device name] [--capture file.ppm]\n";
                 return 2;
             }
         }
