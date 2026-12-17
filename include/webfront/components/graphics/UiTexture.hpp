@@ -532,6 +532,8 @@ public:
 
     /// Copies `source` into a texture and publishes it, then returns: the browser may then reuse the source. Never waits
     /// for the engine: an image nobody composed yet is replaced.
+    /// A browser lends an image with no mark of the state it was painted for: a late paint is recognized by its view and its
+    /// size. One of the same size, painted before a change of scale, is taken and then replaced by the next paint.
     [[nodiscard]] std::expected<UiImageId, UiPublishFailure> publish(UiViewToken view, UiLayer layer, const UiSource& source) {
         detail::UiExchangeCore::Graveyard gone{*core};
         std::shared_ptr<detail::UiSlot>   slot;
