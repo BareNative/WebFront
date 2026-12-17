@@ -700,23 +700,37 @@ private:
     void captureTaken() {
         if (!input)
             return;
+        const auto buttons = mouse.buttons();
         if (const auto cancelled = mouse.cancel(lastPointer, now()))
-            static_cast<void>(input.router->pointer(*cancelled));
+            if (input.router->pointer(*cancelled).to == graphics::Recipient::page)
+                endInPage(buttons);
+    }
+    /// A gesture the page had ends for it: its buttons are released outside of it, where nothing is clicked, and the mouse leaves.
+    void endInPage(std::uint32_t buttons) {
+        const auto outside = MAKELPARAM(-1, -1);
+        if (buttons & 1U)
+            static_cast<void>(forwardMouse(WM_LBUTTONUP, 0, outside));
+        if (buttons & 2U)
+            static_cast<void>(forwardMouse(WM_RBUTTONUP, 0, outside));
+        if (buttons & 4U)
+            static_cast<void>(forwardMouse(WM_MBUTTONUP, 0, outside));
+        static_cast<void>(forwardMouse(WM_MOUSELEAVE, 0, 0));
     }
     void releaseInputs(graphics::ReleaseCause cause) {
         if (!input)
             return;
-        const bool held = mouse.buttons() != 0;
+        const auto buttons = mouse.buttons();
+        const bool held    = buttons != 0;
         static_cast<void>(mouse.cancel(lastPointer, now()));
-        cancelInPage(input.router->release(cause));
+        cancelInPage(input.router->release(cause), buttons);
         if (held && top && GetCapture() == top)
             ReleaseCapture();
     }
     /// The router took back gestures the page had: the page is told that the mouse left it and that a touch or a pen was cancelled.
-    void cancelInPage(const std::vector<graphics::ContactId>& contacts) {
+    void cancelInPage(const std::vector<graphics::ContactId>& contacts, std::uint32_t buttons) {
         for (const auto contact : contacts) {
             if (contact == graphics::MouseStream::contact) {
-                static_cast<void>(forwardMouse(WM_MOUSELEAVE, 0, 0));
+                endInPage(buttons);
                 if (top && GetCapture() == top)
                     ReleaseCapture();
             } else {
@@ -1500,7 +1514,7 @@ inline bool Window::applyCursor() {
 inline bool Window::mouseMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     if (!input || closedFlag)
         return forwardMouse(message, wParam, lParam);
-    cancelInPage(input.update());
+    cancelInPage(input.update(), mouse.buttons());
     if (message == WM_MOUSELEAVE) {
         trackingMouse = false;
         static_cast<void>(input.router->pointer(mouse.leave(lastPointer, now())));
@@ -1586,7 +1600,7 @@ inline bool Window::pointerMessage(UINT message, WPARAM wParam) {
     POINTER_INPUT_TYPE type{};
     if (!GetPointerType(id, &type) || (type != PT_TOUCH && type != PT_PEN))
         return false;
-    cancelInPage(input.update());
+    cancelInPage(input.update(), mouse.buttons());
     const auto             contact = (graphics::ContactId{1} << 32) | id;  // apart from the mouse
     graphics::PointerEvent event{.contact = contact, .type = type == PT_TOUCH ? graphics::PointerType::touch : graphics::PointerType::pen};
     event.time = now();
