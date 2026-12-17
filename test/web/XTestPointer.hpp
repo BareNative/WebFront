@@ -84,11 +84,11 @@ public:
     }
     /// Learns where the page is on the root window from what the page says of a pointer move, and focuses the stage's window.
     std::string calibrate(int rootX = 500, int rootY = 400) {
-        static_cast<void>(evaluate("window.seen = ''; addEventListener('mousemove', (e) => { window.seen = e.clientX + ' ' + e.clientY; }); 'ok'"));
+        static_cast<void>(evaluate("window.pointerAt = ''; addEventListener('mousemove', (e) => { window.pointerAt = e.clientX + ' ' + e.clientY; }); 'ok'"));
         for (int attempt = 0; attempt < 20; ++attempt) {
             motion(display, 0, rootX + attempt % 2, rootY, 0);
             settle(100);
-            const auto seen = evaluate("window.seen");
+            const auto seen = evaluate("window.pointerAt");
             if (seen && !seen->empty()) {
                 std::istringstream values{*seen};
                 int                x = 0, y = 0;
