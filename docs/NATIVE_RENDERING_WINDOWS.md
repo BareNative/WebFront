@@ -70,10 +70,12 @@ for instance) the view reports why (`failure()`) and the scene keeps working.
 
 ## Vulkan engine of the example
 
-`examples/native-rendering/VulkanEngine.hpp` is what presents the scene: it ray traces the frame on the CPU (as the host-loop
-example does), copies it into the image the swapchain gave with a transfer command of its own queue, and presents it. **What is on
-the GPU, and what is not:** the instance, the device, the swapchain, the image copy, the fences and the presentation are Vulkan's;
-the shading is **not** a GPU shader. The swapchain is made again at each size and after an out-of-date presentation; its surface
+`examples/native-rendering/VulkanEngine.hpp` is what presents the scene: a compute shader (`BoingScene.comp`, from its committed
+SPIR-V, the one the Linux engine runs) ray traces the frame into a buffer of the GPU, and the same command buffer copies it into
+the image the swapchain gave, which the engine presents: no pixel is read or written by the CPU. `--cpu` ray traces on the CPU
+instead (`boing::pixel`, as in the host-loop example) and keeps the same copy and presentation. The load of the scene is how many
+times the shading is done. The shader writes `B8G8R8A8_UNORM`: a surface without it, or a device that refuses the pipeline, fails
+its frames with the reason, and the engine never changes to the CPU by itself. The swapchain is made again at each size and after an out-of-date presentation; its surface
 and swapchain are destroyed after the device went idle, at `retire()` or when the engine is given another window. A frame ends
 when its fence signals. "Presented" counts the presentations that the swapchain accepted, **not** frames seen on a screen.
 
@@ -105,6 +107,8 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 | `page` | a click delivered to the web view reaches the page; a navigation outside the application's origin is refused; a view with no URL is not mounted and leaves nothing counted; the panel is laid out again when a page over it goes |
 | `controller-failure` | a profile folder the runtime cannot use makes the view report the failure while the scene stays presentable |
 | `replaced-session` | a second session replaces the first, which loses its surface at once |
+| `gpu-frame` | what the compute shader draws is what `boing::pixel()` computes, for the opaque ball and for the glass one under load |
+| `present-cpu` | as `present`, with the CPU ray tracing |
 | `present` | 12 frames of the example engine complete on the GPU and the swapchain accepts them; the engine's swapchain and the surface are destroyed before the window; everything is given back |
 | `swapchain` | the window is resized while frames are presented: a swapchain is made at each size and no frame fails |
 | `close-in-flight` | a command that waits on the GPU (a `VkEvent` the test sets) is in flight when the window closes: the lease stops being current, the session detaches, the scene window is **not** destroyed and `awaitIdle` times out; once the command completes the window is released exactly once |
@@ -118,5 +122,6 @@ What this does not prove:
   latency or a displayed rate.
 - A move between monitors of different DPI, a change of DPI by the system, touch input, a refresh rate other than the monitor's
   and a monitor that goes away.
-- A Direct3D engine, a GPU shader, and routing by regions over the page (the overlay itself is [NATIVE_RENDERING_WINDOWS_OVERLAY](NATIVE_RENDERING_WINDOWS_OVERLAY.md), regions are #902).
+- The compute shader on a GPU other than the RTX 4060 Ti.
+- A Direct3D engine, and routing by regions over the page (the overlay itself is [NATIVE_RENDERING_WINDOWS_OVERLAY](NATIVE_RENDERING_WINDOWS_OVERLAY.md), regions are #902).
 - A run on a GitHub-hosted runner: those have no GPU, so the Vulkan modes skip there (exit 77) and the others run.

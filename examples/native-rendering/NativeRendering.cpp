@@ -36,9 +36,10 @@
 //   [--panel-fallback] [--report] [--output dir] [--size WxH] [--block-js] [--minimize] [--cpu]
 //
 // `--window` (macOS built with WEBFRONT_EMBED_WKWEBVIEW, or Windows with WEBFRONT_EMBED_WEBVIEW2 and the Vulkan headers): the real stage, an AppKit window with
-// the scene ray traced by a Metal compute shader (on the CPU with --cpu) into the CAMetalLayer it lends and the page of the commands beside it
-// (docs/NATIVE_RENDERING_MACOS.md); it runs for --seconds, or until closed when --seconds is 0. On Linux (WEBFRONT_EMBED_WEBKITGTK and the Vulkan headers) it
-// is a GTK 4 window whose engine renders with a compute shader and hands the window DMA-BUF images, or pixels with --cpu-copy (docs/NATIVE_RENDERING_LINUX.md).
+// the scene ray traced by a compute shader (Metal or Vulkan; on the CPU with --cpu) into the surface it lends and the page of the commands beside it
+// (docs/NATIVE_RENDERING_MACOS.md, docs/NATIVE_RENDERING_WINDOWS.md); it runs for --seconds, or until closed when --seconds is 0. On Linux
+// (WEBFRONT_EMBED_WEBKITGTK and the Vulkan headers) it is a GTK 4 window whose engine renders with a compute shader and hands the window DMA-BUF images, or
+// pixels with --cpu-copy (docs/NATIVE_RENDERING_LINUX.md).
 // --report and --output measure the window on Linux and macOS; --block-js and --minimize disturb the middle of a measured
 // macOS run, one at a time.
 //
@@ -61,7 +62,7 @@ struct Options {
     bool                            report{false};
     bool                            blockJs{false};
     bool                            minimize{false};
-    bool                            cpu{false};     ///< macOS: ray trace on the CPU, not with the compute shader.
+    bool                            cpu{false};     ///< macOS and Windows: ray trace on the CPU, not with the compute shader.
     std::string                     output{};
     int                             sceneWidth{0};  ///< 0: the window's default size.
     int                             sceneHeight{0};
@@ -199,10 +200,12 @@ int main(int argc, char** argv) {
         return 2;
     }
 #else
+    #if !defined(_WIN32)
     if (options->cpu) {
-        std::cerr << "--cpu is of the macOS window only\n";
+        std::cerr << "--cpu is of the macOS and Windows windows only\n";
         return 2;
     }
+    #endif
     if (options->blockJs || options->minimize) {
         std::cerr << "--block-js and --minimize are of the macOS window only\n";
         return 2;
@@ -248,7 +251,7 @@ int main(int argc, char** argv) {
             std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
             return 2;
         }
-        return runWinWindow(options->seconds, options->load, options->rate);
+        return runWinWindow(options->seconds, options->load, options->rate, {}, options->cpu ? VulkanEngine::Shading::cpu : VulkanEngine::Shading::gpu);
 #else
         std::cerr << "--window needs Linux and -DWEBFRONT_EMBED_WEBKITGTK=ON with the Vulkan headers, macOS and -DWEBFRONT_EMBED_WKWEBVIEW=ON, or "
                      "Windows and -DWEBFRONT_EMBED_WEBVIEW2=ON with the Vulkan headers (docs/NATIVE_RENDERING_LINUX.md, docs/NATIVE_RENDERING_MACOS.md, "

@@ -37,14 +37,17 @@ namespace nativerender {
 ///
 /// `drive`, when given, replaces the wait: it runs once the page can be loaded, on the interface thread, with the window and the
 /// controls, and returns the reason it failed, empty when it succeeded (a test of the page's commands drives the real page this way).
-inline int
-runWinWindow(double seconds, std::uint32_t load, double rate, std::function<std::string(webfront::frontend::win32surface::Window&, Controls&)> drive = {}) {
+inline int runWinWindow(double                                                                           seconds,
+                        std::uint32_t                                                                    load,
+                        double                                                                           rate,
+                        std::function<std::string(webfront::frontend::win32surface::Window&, Controls&)> drive   = {},
+                        VulkanEngine::Shading                                                            shading = VulkanEngine::Shading::gpu) {
     using namespace std::chrono_literals;
     namespace gfx   = webfront::graphics;
     namespace win32 = webfront::frontend::win32surface;
     using App       = webfront::WebFrontWithFrontend<ServerOnlyFrontend>;
 
-    VulkanEngine engine;
+    VulkanEngine engine{VulkanEngine::Options{.shading = shading}};
     if (const auto why = engine.probe(); !why.empty()) {
         std::cerr << "no Vulkan: " << why << '\n';
         return 77;
