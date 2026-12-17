@@ -7,16 +7,21 @@
 | 1.0 | 2026-12-14 | Proposée | Ambroise Leclerc | Contrat de surface : responsabilités de l'hôte, du moteur et de WebFront, séquences sur ordinateur et dans un conteneur hébergé, table des transitions, threads, emprunts, délais et erreurs (#905, épique #900). | Branche `905-native-surface-adr` |
 | 1.1 | 2026-12-14 | Acceptée | Ambroise Leclerc | Contrat livré par #906 à #912 : noms des erreurs, preuve liée à la connexion, suspension propre au conteneur, revue des parcours simulés et surface publique. | Branche `912-graphics-consumer` |
 | 1.2 | 2026-12-17 | Proposée | Ambroise Leclerc | Routage des entrées (section 10) : modes et préférence, propriété d'un contact, gestes, causes de libération, régions interactives, repli sûr, limites par type d'entrée (#995, épique #902). | Branche `995-input-routing-adr` |
+| 1.3 | 2026-12-17 | Proposée | Ambroise Leclerc | Texture de l'IHM d'une vue sans fenêtre (section 11) : ressource prêtée, copie du moteur, identité et invalidation, synchronisation, images en vol, voie CPU distincte (#1017, épique #903). | Branche `1017-ui-texture-adr` |
 
 ## État et chronologie
 
 **Proposée** le **2026-12-14** (version 1.0), sans code. **Acceptée** le **2026-12-14** (version 1.1) après les essais
-du socle (#906 à #910), la revue des deux parcours mobiles simulés (#911) et le consommateur sans SDK (#912). La surface
+du socle (#906 à #910), la revue des deux parcours mobiles simulés (#911) et le consommateur sans SDK (#912). La section 11 est à vérifier par les tests d'un producteur simulé (#1018), puis sur CEF
+(#1019, #1020). La surface
 publique est inventoriée dans [NATIVE_RENDERING](../NATIVE_RENDERING.md#public-surface) ; les adaptateurs de #901 à #904
 peuvent encore la faire évoluer, par une nouvelle version de cette décision.
 
 La version 1.2, **proposée** le **2026-12-17**, fixe le routage des entrées (section 10) avant le routeur et les
 adaptateurs de #902 ; les versions 1.0 et 1.1 restent acceptées.
+
+La version 1.3, **proposée** le **2026-12-17**, définit la texture de l'IHM (section 11) avant son interface et les
+adaptateurs CEF de #903, d'après ce que le prototype de #1016 a observé ([CEF_OFFSCREEN](../CEF_OFFSCREEN.md)).
 
 ## Contexte
 
@@ -85,7 +90,8 @@ surface change, et la surface peut disparaître puis revenir sans que la vue se 
 Avant toute allocation, l'attachement confronte la demande de l'application à l'offre du conteneur. Une configuration
 réunit trois choix indépendants :
 
-- la **composition** : viewport adjacent à la page, page superposée à la scène, ou texture de l'IHM que le moteur compose ;
+- la **composition** : viewport adjacent à la page, page superposée à la scène, ou texture de l'IHM que le moteur compose
+  (copiée de GPU à GPU, ou téléversée depuis la mémoire CPU : deux compositions, section 11.6) ;
 - la **présentation** : surface native que le moteur présente lui-même (*cible de présentation*), images du moteur
   importées par le compositeur de l'hôte, ou copie CPU de ces images ;
 - le **routage des entrées** : par le toolkit, par la page qui relaie, ou par régions natives.
@@ -306,6 +312,121 @@ porte identifiant, type de pointeur, phase, position logique, boutons, pression 
 ci-dessus se vérifie par des événements simulés. Il vaut pour une texture de l'IHM (#903), où le moteur remet lui-même
 les entrées à la page, et pour les hôtes mobiles (#904).
 
+### 11. Texture de l'IHM (version 1.3)
+
+Avec la composition `uiTexture`, une vue **sans fenêtre** peint l'IHM, et le moteur la compose dans sa propre image
+finale. Trois objets ont trois durées de vie distinctes :
+
+| Objet | Propriétaire | Durée de vie |
+| --- | --- | --- |
+| **Ressource prêtée** par le navigateur (tampon partagé ou pixels) | le navigateur | le rappel de peinture, et lui seul ; aucun descripteur, pointeur ni handle n'en sort |
+| **Texture de l'IHM** (la copie) | le moteur, qui la crée et la détruit à la demande de l'échange | de sa première copie à la fin de sa génération et de son dernier emprunt |
+| **Cible de présentation** | l'hôte, empruntée par le moteur (section 6) | la génération de surface |
+
+La texture ne dépend pas de la cible : un redimensionnement de la surface, une perte ou une suspension ne détruisent pas
+les textures de l'IHM ; la session ne sait rien d'elles. L'adaptateur qui relie les deux invalide les textures quand la
+vue est remplacée ou détachée, et publie la taille de la vue d'après la géométrie.
+
+#### 11.1 L'échange
+
+Un **échange** (`UiTextureExchange`) relie un **producteur** (l'adaptateur de la vue, sur le thread d'interface) et un
+**consommateur** (le moteur, sur ses threads). Le moteur lui fournit une **fabrique** de textures ; une texture sait se
+remplir d'une **source** et se détruire. La source décrit une image complète sans aucun type d'un navigateur ni d'un SDK
+graphique : un tampon DMA-BUF (format, modificateur, plans), des pixels en mémoire, ou un handle de partage de la
+plateforme (D3D11, IOSurface). La fabrique refuse, avec une raison, ce qu'elle ne sait pas lire : format, modificateur,
+périphérique.
+
+La copie a lieu **pendant le rappel du navigateur**, sur son thread, et ne rend la main qu'une fois :
+
+1. l'écriture de la source terminée (clôture implicite ou explicite de la source attendue) ;
+2. la lecture de la source terminée par le GPU ;
+3. la texture écrite complète et lisible par les files du moteur.
+
+Aucune autre preuve n'existe : le navigateur reprend la ressource au retour. Une copie asynchrone qui rendrait la main
+avant est interdite.
+
+#### 11.2 Identité et invalidation
+
+Une image publiée est identifiée par **(vue, génération, numéro)** : la vue prouvée (section 3), un numéro de
+génération de l'échange, croissant et jamais réutilisé, et un numéro d'image croissant dans la génération.
+
+| Cause | Effet | Emprunts en cours |
+| --- | --- | --- |
+| remplacement de la vue | nouvelle génération ; rien à composer jusqu'à la première image de la nouvelle vue | `stale` : le moteur les rend sans les composer de nouveau |
+| redimensionnement ou changement d'échelle | nouvelle génération ; une image de l'ancienne taille n'est plus proposée | `resized` : le moteur peut garder le sien jusqu'à la première image à la nouvelle taille, **sans l'étirer**, coin haut gauche, rogné |
+| perte du périphérique du moteur | nouvelle génération ; les anciennes textures ne sont plus proposées, une nouvelle fabrique est donnée | `stale` |
+| fin de la vue, détachement | plus rien n'est proposé ; publications refusées | `stale` |
+| arrêt | état final | `stale` ; l'arrêt attend, avec délai, la copie et les emprunts en cours |
+
+Une publication d'une vue ou d'une taille révolue est **refusée** (rappel tardif) sans copie.
+
+#### 11.3 Table des transitions d'une texture
+
+| État | Événement | État suivant | Effet |
+| --- | --- | --- | --- |
+| libre | début de copie (producteur) | en écriture | |
+| en écriture | copie réussie, génération courante | **dernière** | l'ancienne dernière devient libre, ou retenue si elle est empruntée ; jamais composée, elle compte comme abandonnée |
+| en écriture | copie échouée | libre | l'échec est compté et signalé ; la dernière reste |
+| en écriture | la génération a changé pendant la copie | détruite | l'image est abandonnée |
+| dernière | emprunt | dernière, empruntée | |
+| empruntée ou retenue | dernier emprunt rendu, génération courante | libre (ou dernière) | |
+| libre ou dernière | fin de sa génération | détruite | détruite une seule fois |
+| empruntée ou retenue | fin de sa génération | mourante | détruite au retour du dernier emprunt |
+
+#### 11.4 Threads, images en vol et mémoire
+
+| Thread | Ce qui s'y exécute |
+| --- | --- |
+| Interface de l'hôte | vue, taille, popup, publication (donc la copie) |
+| Threads du moteur | emprunt, composition, retour des emprunts, remplacement de la fabrique |
+
+- Aucun thread n'attend l'autre pour avancer : le producteur n'attend jamais le moteur, `acquire()` n'attend jamais le
+  navigateur et rend la **dernière image complète**, autant de fois que demandé. Une IHM immobile ne coûte donc aucune
+  copie.
+- Un emprunt couvre la composition **jusqu'à la fin des travaux du GPU** qui lisent la texture, comme pour la surface.
+  Le moteur détient au plus `F` emprunts à la fois (ses images en vol, 2 par défaut) ; un de plus est refusé.
+- Il faut au plus `F + 2` textures par couche : `F` empruntées, la dernière, et celle en écriture. Le producteur trouve
+  donc toujours une texture, sans toucher à une empruntée. Deux couches (page et popup) ; les générations mourantes
+  ajoutent au plus `F` textures empruntées.
+- Quand le moteur est en retard, la nouvelle image **remplace** la dernière non empruntée, qui est comptée comme
+  abandonnée. Il n'y a pas de file.
+- La fabrique et les textures sont appelées hors de tout verrou. Une texture est détruite sur le thread qui termine sa
+  dernière utilisation : sa destruction est sûre depuis tout thread.
+
+#### 11.5 Image, couleurs, échelle et popups
+
+- L'image est BGRA ou RGBA 8 bits, **alpha prémultiplié**, valeurs encodées sRGB, origine en haut à gauche ; ses
+  dimensions sont celles de la vue en pixels (unités logiques multipliées par l'échelle).
+- Le moteur compose dans l'espace encodé, comme le navigateur : `cible = source + (1 - alpha) × cible`, sur des vues
+  sans conversion sRGB. Un moteur qui calcule en linéaire encode sa scène avant cette passe.
+- Un **popup** (liste déroulante) est une seconde couche, avec sa propre image et son rectangle en pixels de la vue,
+  composée au-dessus de la page tant que le navigateur la montre.
+
+#### 11.6 La voie CPU est un choix distinct
+
+L'offre nomme deux compositions : `uiTexture`, où l'image du navigateur est copiée de GPU à GPU, et `uiTextureUpload`,
+où le navigateur peint en mémoire CPU et le moteur la téléverse. Elles se demandent et se négocient comme toute
+configuration (section 4) : la seconde n'est prise que si l'application l'a listée. Un conteneur n'annonce `uiTexture`
+que si la voie accélérée est vérifiée sur cette machine ; si le navigateur peint en mémoire CPU alors que `uiTexture`
+est retenue, la peinture est refusée et signalée, jamais téléversée en silence. Les deux exigent `nativeTarget`.
+
+#### 11.7 Entrées
+
+La vue sans fenêtre ne reçoit rien par elle-même. L'hôte reçoit les entrées de sa fenêtre, le routeur de la section 10
+décide, et l'adaptateur remet à la page celles qui lui reviennent, sur le thread d'interface ; la scène lit les siennes
+de la file. Les modes sont `page` et `regions` ; `toolkit` n'existe pas, aucune vue n'étant sous le pointeur.
+
+#### 11.8 Options écartées
+
+- **Importer la ressource prêtée et la garder** : le navigateur la réutilise au retour du rappel.
+- **Une texture unique réécrite en place** : impose d'attendre le moteur ou déchire l'image qu'il lit.
+- **Une file d'images** : ajoute de la latence sans rien montrer de plus, et sa borne impose d'attendre ou d'abandonner.
+- **Des copies partielles d'après les rectangles modifiés** : chaque texture aurait son propre retard à rattraper ; la
+  copie entière coûte une fraction de milliseconde ([CEF_OFFSCREEN](../CEF_OFFSCREEN.md)). À revoir si la mesure (#1024)
+  le justifie.
+- **Un champ de plus dans `Configuration` pour la source** : il n'aurait de sens que pour une composition.
+- **Un repli automatique sur la voie CPU** : cache une perte de performance et de garanties.
+
 ## Séquence sur ordinateur, boucle de WebFront
 
 `show()` garde son contrat (ADR-007) : la fenêtre, la boucle et le secret de lancement restent ceux du frontend. Le
@@ -426,7 +547,7 @@ tardive), avec et sans remplacement de la vue, sans JNI, UIKit, GPU ni serveur.
 - **Coût accepté :** l'hôte écrit un adaptateur et fournit la fonction de libération de chaque surface.
 - **Risque :** un moteur qui ne rend pas ses emprunts retarde la libération ; l'attente bornée le signale sans forcer.
 - **Limites :** aucun frontend ne propose encore de surface (#901) ; le routage des entrées relève de #902 (section 10)
-  et la texture CEF de #903 ; les ports mobiles de #904.
+  et la texture de l'IHM de la section 11 (#903) ; les ports mobiles de #904.
 
 ## Sources et vérification
 

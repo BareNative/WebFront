@@ -15,6 +15,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- ADR-031 1.3 proposes the interface texture of a windowless view: what the browser lends, the engine's copy, its identity and invalidation, synchronization, images in flight and a CPU path asked for by name ([ADR-031](adr/ADR-031-surface-de-rendu-natif.md), #1017)
 - What the pinned CEF hands to a windowless view on Linux, and the probe that shows it: the accelerated paint is observed on an AMD GPU under ozone Wayland, not under Xvfb or with the frontend's GPU switches ([CEF_OFFSCREEN](CEF_OFFSCREEN.md), #1016)
 - A scenario to qualify input routing on real devices, its result format and matrix (nothing observed on a device yet), and `input-by-hand` modes of the surface tests to run it ([INPUT_DEVICE_QUALIFICATION](INPUT_DEVICE_QUALIFICATION.md), #1004)
 - A measure of the latency of the toolkit, page and region input paths, run by hand on macOS with injected events, up to the GPU completion of the frame ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md), #1003)
