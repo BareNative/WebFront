@@ -352,6 +352,13 @@ const Scenario popupResized{
                 require(!late.has_value());
                 check(late.error().error == UiPublishError::wrongSize);
             });
+            then("a held frame drops its popup when the view is resized", [&] {
+                auto held = scene.exchange->acquire();
+                require(held->popup() != nullptr);
+                view.resize({8, 8});
+                check(held->validity() == UiValidity::resized);
+                check(held->popup() == nullptr);
+            });
             then("resized, the old image is not composed at the new rectangle", [&] {
                 view.showPopup({
                     1,

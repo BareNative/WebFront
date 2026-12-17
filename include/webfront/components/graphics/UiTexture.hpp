@@ -264,6 +264,7 @@ public:
     /// Ends the current state of the view. `lost` when the images of that state may no longer be composed at all.
     void invalidateLocked(bool lost, Textures& gone) {
         ++generation;
+        ++popupEpoch;  // a held popup is of the state that ends
         if (lost)
             ++lineage;
         retireLocked(page, gone);
