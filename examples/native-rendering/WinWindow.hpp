@@ -293,7 +293,7 @@ inline int runWinWindow(double                                                  
     std::string            unseen;
     std::string            undated;  ///< Why the measured run has no display times, or only some of them.
     if (measure.report) {
-        window->pumpFor(1s);  // the warm-up: the page is loaded and the first frames are shown
+        window->pumpFor(1s);         // the warm-up: the page is loaded and the first frames are shown
         // The scene window exists only once a session is attached: what covers it is asked now.
         unseen                = winstage::whyUnseen(window->nativeWindow(), window->sceneWindow());
         const auto     length = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
