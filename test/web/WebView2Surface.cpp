@@ -558,7 +558,8 @@ int gpuFrame() {
     auto engine = makeEngine();
     int  status = 0;
     for (const bool glass : {false, true}) {
-        const auto frame  = nativerender::frameAt(1, 100, nativerender::Settings{.load = glass ? 8U : 1U}, 320, 240);
+        const auto frame = nativerender::frameAt(1, 100, nativerender::Settings{.load = glass ? 8U : 1U}, 320, 240);
+        require(frame.ball.glass == (glass ? 1 : 0), "the load of the frame did not choose the expected ball");  // glass from a load of 8
         const auto pixels = engine->renderToMemory(frame);
         require(pixels.has_value(), pixels ? std::string() : pixels.error());
         int wrong = 0;
