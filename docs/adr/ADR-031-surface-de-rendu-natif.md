@@ -400,7 +400,8 @@ Une publication d'une vue ou d'une taille révolue est **refusée** (rappel tard
 - Le moteur compose dans l'espace encodé, comme le navigateur : `cible = source + (1 - alpha) × cible`, sur des vues
   sans conversion sRGB. Un moteur qui calcule en linéaire encode sa scène avant cette passe.
 - Un **popup** (liste déroulante) est une seconde couche, avec sa propre image et son rectangle en pixels de la vue,
-  composée au-dessus de la page tant que le navigateur la montre.
+  composée au-dessus de la page tant que le navigateur la montre ; fermé, ses textures sont libérées comme à une fin de
+  génération.
 
 #### 11.6 La voie CPU est un choix distinct
 
@@ -414,7 +415,7 @@ est retenue, la peinture est refusée et signalée, jamais téléversée en sile
 
 La vue sans fenêtre ne reçoit rien par elle-même. L'hôte reçoit les entrées de sa fenêtre, le routeur de la section 10
 décide, et l'adaptateur remet à la page celles qui lui reviennent, sur le thread d'interface ; la scène lit les siennes
-de la file. Les modes sont `page` et `regions` ; `toolkit` n'existe pas, aucune vue n'étant sous le pointeur.
+de la file. Un adaptateur y annonce `page` et `regions`, pas `toolkit` : aucune vue n'est sous le pointeur.
 
 #### 11.8 Options écartées
 
