@@ -273,7 +273,8 @@ int run() {
         graphics::UiTextureExchange accelerated{std::make_shared<PixelFactory>()};
         auto other = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, accelerated, webfront::detail::BoundContentPolicy{origin + "/", {}});
         const auto refused = graphics::Session::attach(loop.runtime->executor(), other, {.capabilities = wanted, .url = origin + "/index.html"});
-        require(!refused && refused.error().message.find("uploaded") != std::string::npos, "the refusal gives no reason");
+        require(!refused && refused.error().message.find("without acceleration") != std::string::npos,
+                "the refusal does not give its reason: " + (refused ? std::string{} : refused.error().message));
         graphics::UiTextureExchange beside{std::make_shared<PixelFactory>(), {.composition = graphics::Composition::adjacentViewport}};
         auto adjacent = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, beside, webfront::detail::BoundContentPolicy{origin + "/", {}});
         require(adjacent->offer().configurations.empty(), "a composition a windowless view cannot give was offered");
