@@ -128,6 +128,13 @@ describe('Optional @webfront/regions package', () => {
         expect(collect({viewport: view}).regions.map(region => region.width)).toEqual([100, 80, 20]);
     });
 
+    it('finds a small page element showing through a corner of a hole', () => {
+        root.innerHTML = `
+            <div data-webfront-region="scene" style="position:absolute;left:0;top:0;width:160px;height:120px"></div>
+            <div data-webfront-region style="position:absolute;z-index:1;left:40px;top:30px;width:12px;height:12px"></div>`;
+        expect(collect({viewport: view}).regions.map(region => region.kind)).toEqual(['scene', 'page']);
+    });
+
     it('publishes again when a clipping ancestor resizes', async () => {
         const calls = [], host = {};
         const webFront = {ready: Promise.resolve(), cppFunction: name => async (...args) => { calls.push([name, ...args]); }};
@@ -178,6 +185,8 @@ describe('Optional @webfront/regions package', () => {
         const menu = root.querySelector('[role=menu]'), dialog = root.querySelector('dialog');
         expect(collect().modal).toBeFalse();
         menu.style.display = 'block';
+        expect(collect().modal).toBeTrue();
+        menu.style.pointerEvents = 'none';  // it takes no pointer, and still covers
         expect(collect().modal).toBeTrue();
         menu.style.display = 'none';
         dialog.showModal();

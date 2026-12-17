@@ -20,3 +20,7 @@ page receives everything: relay the scene's gestures from the page too.
 
 Scrolling, resizing, zooming and DOM changes publish again, at most once per frame. A change no event announces, such as a
 script animating a transform, needs `refresh()`.
+
+Where a scene hole and a page element overlap, the engine's hit test decides, on a grid of samples at most 8 CSS pixels
+apart (33 a side at most): a piece of a page element smaller than that, showing between the samples, is not seen. Keep
+the holes and the controls apart, or make a floating control a region of its own.

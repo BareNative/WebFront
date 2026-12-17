@@ -15,6 +15,11 @@ function visible(view, element) {
     return style.visibility !== 'hidden' && style.pointerEvents !== 'none';
 }
 
+// Whether an element is drawn at all, whether or not it takes the pointer.
+function shown(view, element) {
+    return element.getClientRects().length > 0 && view.getComputedStyle(element).visibility !== 'hidden';
+}
+
 // Whether this ancestor is the containing block of its absolutely (or fixed) positioned descendants.
 function contains(style, position) {
     if (position === 'absolute' && style.position !== 'static') return true;
@@ -44,19 +49,25 @@ function clipped(view, element) {
     return {left, top, right, bottom};
 }
 
-// Whether a scene hole is painted over a page element: the engine's own hit test, which knows every stacking context, at a few
-// points of their overlap. Where one of them finds the page on top, or none can say, the page keeps the overlap.
+// Whether a scene hole is painted over a page element: the engine's own hit test, which knows every stacking context, on a
+// grid over their overlap, its edges included, at most 8 CSS pixels apart up to 33 samples a side. Where one sample finds the
+// page on top, or none can say, the page keeps the overlap.
 function holeOnTop(view, selector, hole, page) {
-    const left = Math.max(hole.box.left, page.box.left), right = Math.min(hole.box.right, page.box.right);
-    const top = Math.max(hole.box.top, page.box.top), bottom = Math.min(hole.box.bottom, page.box.bottom);
+    const left = Math.max(hole.box.left, page.box.left) + 0.5, right = Math.min(hole.box.right, page.box.right) - 0.5;
+    const top = Math.max(hole.box.top, page.box.top) + 0.5, bottom = Math.min(hole.box.bottom, page.box.bottom) - 0.5;
+    const columns = Math.min(32, Math.max(1, Math.ceil((right - left) / 8)));
+    const rows = Math.min(32, Math.max(1, Math.ceil((bottom - top) / 8)));
     let found = false;
-    for (const [fx, fy] of [[0.5, 0.5], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]]) {
-        for (const element of view.document.elementsFromPoint(left + fx * (right - left), top + fy * (bottom - top))) {
-            const owner = element.closest(selector);
-            if (owner === page.element) return false;
-            if (owner === hole.element) {
-                found = true;
-                break;
+    for (let row = 0; row <= rows; ++row) {
+        for (let column = 0; column <= columns; ++column) {
+            const hits = view.document.elementsFromPoint(left + (right - left) * column / columns, top + (bottom - top) * row / rows);
+            for (const element of hits) {
+                const owner = element.closest(selector);
+                if (owner === page.element) return false;
+                if (owner === hole.element) {
+                    found = true;
+                    break;
+                }
             }
         }
     }
@@ -94,7 +105,7 @@ export function collectRegions(view = globalThis, {selector = '[data-webfront-re
     viewport = view.visualViewport} = {}) {
     const offsetX = viewport?.offsetLeft ?? 0, offsetY = viewport?.offsetTop ?? 0;
     const width = viewport?.width ?? view.innerWidth, height = viewport?.height ?? view.innerHeight;
-    const covered = [...view.document.querySelectorAll(modal)].some(element => visible(view, element));
+    const covered = [...view.document.querySelectorAll(modal)].some(element => shown(view, element));
     const found = [];
     for (const element of view.document.querySelectorAll(selector)) {
         if (!visible(view, element)) continue;
