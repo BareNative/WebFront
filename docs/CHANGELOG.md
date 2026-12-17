@@ -16,6 +16,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 ### Added
 
 - `WebFrontNativeRendering --window --report` on macOS measures the Metal window with the display's own times: intervals, displayed rate, latency of a camera change, and what a blocked page script or a miniaturized window does ([NATIVE_RENDERING_MACOS](NATIVE_RENDERING_MACOS.md#measuring-the-window), #932)
+- The Windows engine of the native rendering example ray traces the scene in a Vulkan compute shader (`--cpu` keeps the CPU) (#932)
 - The macOS engine of the native rendering example ray traces the scene in a Metal compute shader (`--cpu` keeps the CPU), and a measured run reports the GPU time of each frame (#932)
 - A matrix of what native rendering has demonstrated, refused and not tested on Windows, macOS and Linux, and a first campaign of the macOS panel on a 60 Hz screen; no configuration is qualified at 240 Hz ([NATIVE_RENDERING_MATRIX](NATIVE_RENDERING_MATRIX.md), #932)
 - A scenario to qualify input routing on real devices, its result format and matrix (nothing observed on a device yet), and `input-by-hand` modes of the surface tests to run it ([INPUT_DEVICE_QUALIFICATION](INPUT_DEVICE_QUALIFICATION.md), #1004)

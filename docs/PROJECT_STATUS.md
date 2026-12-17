@@ -51,7 +51,7 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   screen, the presentation measure not yet run on it; the page cannot be drawn over that scene with public API (the web
   view stays opaque, the overlay is refused with its measure, [guide](NATIVE_RENDERING_MACOS_OVERLAY.md)). Windows has a
   Win32 window with a scene HWND beside a windowed WebView2 ([guide](NATIVE_RENDERING_WINDOWS.md)) that lends the HWND as a
-  `win32Window` surface to the example's Vulkan engine (the scene is ray traced on the CPU, Vulkan presents); verified on
+  `win32Window` surface to the example's Vulkan engine (the scene is ray traced by a compute shader, or on the CPU on request); verified on
   one RTX 4060 Ti and one monitor, the presentation measure not yet run on it, a move between monitors of different DPI not
   exercised. The page can be drawn over that scene by a WebView2 composition tree, offered only after a measured proof
   ([guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md)); touch is relayed but was not exercised.

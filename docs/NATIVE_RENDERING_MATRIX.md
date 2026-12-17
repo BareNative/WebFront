@@ -17,7 +17,7 @@ each records. **No configuration is qualified at 240 displayed frames a second**
 | --- | --- | --- | --- |
 | Guide | [Windows](NATIVE_RENDERING_WINDOWS.md), [overlay](NATIVE_RENDERING_WINDOWS_OVERLAY.md) | [macOS](NATIVE_RENDERING_MACOS.md), [overlay](NATIVE_RENDERING_MACOS_OVERLAY.md) | [Linux](NATIVE_RENDERING_LINUX.md) |
 | Machine | Windows 11, RTX 4060 Ti, one ~59 Hz monitor at 96 dpi | Apple M2, macOS 27, built-in 60 Hz Retina screen | AMD Radeon AI PRO R9700, GNOME 50, 60 Hz; Xvfb and lavapipe in CI |
-| Engine of the example | CPU ray tracing, Vulkan swapchain | Metal compute shader (CPU ray tracing with `--cpu`) | Vulkan compute shader, DMA-BUF images or pixels |
+| Engine of the example | Vulkan compute shader, swapchain (CPU ray tracing with `--cpu`) | Metal compute shader (CPU ray tracing with `--cpu`) | Vulkan compute shader, DMA-BUF images or pixels |
 
 ## Configurations
 
@@ -85,15 +85,14 @@ Two different things, not to be confused:
   second. The CPU ray tracing (`--cpu`) is far from the budget at load 1: at 60 frames a second the process used 6.4 to 6.9 of
   8 cores.
 
-For the Windows engine (CPU) and the Linux one (GPU compute) nothing was measured against this budget.
+For the Windows and Linux engines (GPU compute) nothing was measured against this budget.
 
 ## What remains before a cadence can be claimed
 
 1. A campaign on a physical 240 Hz screen, with the commands of the [Linux](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen) or
    [macOS](NATIVE_RENDERING_MACOS.md#measuring-the-window) guide and `--rate 240`.
 2. Display times for the Windows window (DXGI frame statistics or PresentMon), then its campaign.
-3. A GPU engine on Windows.
-4. A move between screens, different scales and a real X11 session.
-5. Latency from a system input to the display ([routing paths](INPUT_ROUTING_MEASURE.md) stop at the GPU completion).
+3. A move between screens, different scales and a real X11 session.
+4. Latency from a system input to the display ([routing paths](INPUT_ROUTING_MEASURE.md) stop at the GPU completion).
 
 No threshold of hardware is imposed on the generic CI.

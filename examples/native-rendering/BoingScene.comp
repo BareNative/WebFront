@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR CECILL-B
 // The Boing Ball of examples/host-loop/BoingScene.hpp as a compute shader, one ray per pixel. The C++ file is the reference:
 // change them together, with MetalShader.hpp (its Metal port), then regenerate BoingShaderSpirv.hpp (the command is at the top of that file). The test
-// `WebKitGTKNativeRendering-frame` compares what this shader draws with what boing::pixel() computes.
+// `WebKitGTKNativeRendering-frame` and `WebView2Surface-gpu-frame` compare what this shader draws with what boing::pixel() computes.
 #version 450
 
 layout(local_size_x = 8, local_size_y = 8) in;
