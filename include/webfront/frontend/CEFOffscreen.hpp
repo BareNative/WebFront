@@ -125,6 +125,18 @@ class OffscreenRuntime {
     std::thread::id                          owner{std::this_thread::get_id()};
     bool                                     pumping{false};
 
+    #ifdef _WIN32
+    /// The profile beside the executable, as on the other systems.
+    [[nodiscard]] static std::filesystem::path defaultProfile() {
+        std::wstring buffer(32768, L'\0');
+        const auto   length = ::GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (length == 0 || length >= buffer.size())
+            throw std::runtime_error("OffscreenRuntime: the executable's path cannot be read");
+        const std::filesystem::path executable{buffer.substr(0, length)};
+        return executable.parent_path() / "cef_cache" / executable.stem();
+    }
+    #endif
+
 public:
     /// Throws std::logic_error when the process already used CEF here, std::runtime_error when CEF cannot start.
     explicit OffscreenRuntime(OffscreenSettings options) {
@@ -154,6 +166,10 @@ public:
         settings.disable_signal_handlers      = true;               // the host's loop owns the process
         settings.log_severity                 = LOGSEVERITY_INFO;
         configurePlatformPaths(settings, options.profile.empty());  // no profile is made beside the executable for nothing
+    #ifdef _WIN32
+        if (options.profile.empty())
+            options.profile = defaultProfile();  // configurePlatformPaths() sets none here: without one CEF keeps it in memory
+    #endif
         if (!options.profile.empty()) {
             // One live process per profile, as for the default one: another gets a folder of its own (ProfileLease.hpp).
             const auto profile = frontend::leaseProfileDirectory(std::filesystem::absolute(options.profile));

@@ -1069,7 +1069,6 @@ inline void openWindow(std::string                                            ur
         throw std::logic_error("CEFFrontend: open() is already running; a process opens one window at a time");
     if (offscreenStarted())
         throw std::logic_error("CEFFrontend: an off-screen runtime started CEF in this process; a process has one CEF");
-    frontendStarted() = true;
     setKeychainEnvironment();
     // Build platform-appropriate CefMainArgs
     auto [argc, argv_vec] = getCommandLineArgs();
@@ -1107,6 +1106,7 @@ inline void openWindow(std::string                                            ur
     if (preserveSignalHandlers && (::sigaction(SIGINT, nullptr, &previousInt) || ::sigaction(SIGTERM, nullptr, &previousTerm)))
         throw std::runtime_error("Cannot preserve native signal handlers");
     #endif
+    frontendStarted()      = true;  // only now: a failure before this point leaves CEF free for an off-screen runtime
     const bool initialized = CefInitialize(main_args, settings, std::move(app), nullptr);
     #ifndef _WIN32
     // Chrome's browser startup can install handlers independently of ContentMain's setting.
