@@ -32,18 +32,18 @@ uses the non-public transparency setting of the tests' positive control: the pro
 
 | path | page | delivered to the engine | frame submitted | frame finished by the GPU | lost |
 | --- | --- | --- | --- | --- | --- |
-| toolkit | idle | 0.0 / 0.0 / 0.0 | 39.1 / 51.2 / 52.5 | 39.7 / 51.8 / 53.1 | 0 |
-| toolkit | animated | 0.0 / 0.0 / 0.0 | 40.5 / 50.9 / 53.6 | 41.1 / 51.5 / 54.2 | 0 |
-| toolkit | blocked 1 s | 0.0 / 0.0 / 0.0 | 51.6 / 60.1 / 61.0 | 52.2 / 60.8 / 61.7 | 0 |
-| page | idle | 19.5 / 35.0 / 865.8 | 64.7 / 75.3 / 929.1 | 65.5 / 76.1 / 929.9 | 6 |
-| page | animated | 2.2 / 10.9 / 12.2 | 67.5 / 76.8 / 80.8 | 68.2 / 77.5 / 81.6 | 0 |
-| page | blocked 1 s | 776.4 / 782.4 / 783.4 | 831.7 / 847.3 / 847.3 | 832.4 / 848.2 / 848.2 | 0 |
-| regions | idle | 0.0 / 0.0 / 0.0 | 62.1 / 71.4 / 75.2 | 62.8 / 72.1 / 75.9 | 0 |
-| regions | animated | 0.0 / 0.0 / 0.0 | 62.7 / 71.8 / 73.0 | 63.4 / 72.6 / 73.8 | 0 |
-| regions | blocked 1 s | 0.0 / 0.0 / 0.0 | 56.4 / 71.6 / 80.7 | 57.2 / 72.4 / 81.6 | 0 |
+| toolkit | idle | 0.0 / 0.0 / 0.0 | 39.7 / 51.2 / 52.9 | 40.3 / 51.8 / 53.6 | 0 |
+| toolkit | animated | 0.0 / 0.0 / 0.0 | 39.3 / 50.7 / 51.2 | 39.9 / 51.3 / 51.9 | 0 |
+| toolkit | blocked 1 s | 0.0 / 0.0 / 0.0 | 43.3 / 59.3 / 59.5 | 43.9 / 59.9 / 60.2 | 0 |
+| page | idle | 22.8 / 36.6 / 106.8 | 65.2 / 76.7 / 143.6 | 65.9 / 77.6 / 144.4 | 1 |
+| page | animated | 6.7 / 35.4 / 37.0 | 62.6 / 74.5 / 77.9 | 63.4 / 75.2 / 78.7 | 2 |
+| page | blocked 1 s | 775.9 / 784.8 / 785.2 | 833.4 / 847.7 / 849.6 | 834.2 / 848.5 / 850.4 | 0 |
+| regions | idle | 0.0 / 0.0 / 0.0 | 64.7 / 73.6 / 75.9 | 65.4 / 74.3 / 76.7 | 0 |
+| regions | animated | 0.0 / 0.0 / 0.0 | 64.9 / 74.8 / 78.4 | 65.6 / 75.6 / 79.2 | 0 |
+| regions | blocked 1 s | 0.0 / 0.0 / 0.0 | 47.4 / 72.9 / 74.0 | 48.2 / 73.6 / 74.8 | 0 |
 
-The router itself, with 256 regions (the most a publication may hold), 10 000 publications in a row: `publish` 0.7 µs at p50,
-0.75 µs at p99; finding that no region matches, 0.25 µs at p50.
+The router itself, with 256 regions (the most a publication may hold), 10 000 publications in a row: `publish` 0.75 µs at p50,
+0.8 µs at p99; finding that no region matches, 0.25 µs at p50.
 
 ## What it says, and what it does not
 
@@ -53,7 +53,7 @@ The router itself, with 256 regions (the most a publication may hold), 10 000 pu
 * **The 60 Hz frame pipeline dominates** what follows delivery.
 * Toolkit frames are submitted sooner than the two overlay paths. That difference is between a panel and an overlay window, not
   between routing modes (page and regions, both overlays, are alike); its cause was **not investigated**.
-* With an idle page, 6 presses in 100 were not answered within 3 s in both runs, and the tail reaches one second. It was **not
-  diagnosed**: WebKit slowing down a view nobody sees is a possibility, not a finding.
+* One or two presses in 100 of the page path were not answered within 3 s, in both runs. It was **not diagnosed**: WebKit
+  slowing down a view nobody sees is a possibility, not a finding.
 * Not measured: real devices, the event queue of the system before a view gets the event, the compositor and the display,
   touch and pen, Windows and Linux (their adapters can use the same scenarios).
