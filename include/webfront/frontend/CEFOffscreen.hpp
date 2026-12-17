@@ -155,8 +155,8 @@ public:
         settings.log_severity                 = LOGSEVERITY_INFO;
         configurePlatformPaths(settings, options.profile.empty());  // no profile is made beside the executable for nothing
         if (!options.profile.empty()) {
-            const auto profile = std::filesystem::absolute(options.profile);
-            std::filesystem::create_directories(profile);
+            // One live process per profile, as for the default one: another gets a folder of its own (ProfileLease.hpp).
+            const auto profile = frontend::leaseProfileDirectory(std::filesystem::absolute(options.profile));
             CefString(&settings.root_cache_path).FromString(profile.string());
             CefString(&settings.cache_path).FromString(profile.string());
             CefString(&settings.log_file).FromString((profile / "cef_debug.log").string());
@@ -177,7 +177,8 @@ public:
     OffscreenRuntime(OffscreenRuntime&&)                 = delete;
     OffscreenRuntime& operator=(OffscreenRuntime&&)      = delete;
 
-    /// Closes the views still open, waits for their browsers (ten seconds at most), then ends CEF. On the interface thread.
+    /// Closes the views still open, waits for their browsers (ten seconds at most), then ends CEF; CEF is left as it is when
+    /// a browser did not close. On the interface thread.
     ~OffscreenRuntime() {
         for (const auto& closer : std::exchange(shared->closers, {}))
             closer.close();
@@ -186,15 +187,18 @@ public:
             static_cast<void>(pump());
             std::this_thread::sleep_for(std::chrono::milliseconds{5});
         }
-        if (shared->browsers > 0)
-            log::error("CEF: {} off-screen view(s) did not close in time", shared->browsers);
+        const auto left = shared->browsers;
         shared->host.close();
         shared->running = false;
         {
             std::lock_guard lock(shared->mutex);
             shared->wake = {};
         }
-        CefShutdown();
+        // CEF may not be ended under a browser: what is left goes with the process.
+        if (left > 0)
+            log::error("CEF: {} off-screen view(s) did not close in time, CEF is left running", left);
+        else
+            CefShutdown();
     }
 
     /// Runs CEF's due work and the interface executor's queue. Returns how long the loop may sleep at most.

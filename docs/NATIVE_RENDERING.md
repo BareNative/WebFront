@@ -219,7 +219,7 @@ int main() {
 - **Loop**: the host keeps its loop (CEF's external message pump). `pump()` also runs the interface executor, on the
   thread the runtime was made on, which is the thread of every call of the runtime and its containers.
 - **Life**: CEF starts once in a process, and not beside `CEFFrontend`. Destroying the runtime closes the views still
-  open, waits for their browsers (ten seconds at most) and ends CEF. Closing a view does not ask the page.
+  open, waits for their browsers (ten seconds at most) and ends CEF, unless a browser did not close. Closing a view does not ask the page.
 - **Kept from `CEFFrontend`**: the content policy (mounting and navigation), the view proof, the refusal of popups.
   There is no window to put a dialog on: dialogs are dismissed, file choosers cancelled and downloads refused unless
   `OffscreenViewOptions` answers them; there is no context menu.
