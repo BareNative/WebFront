@@ -8,6 +8,7 @@
 | 1.1 | 2026-12-14 | Acceptée | Ambroise Leclerc | Contrat livré par #906 à #912 : noms des erreurs, preuve liée à la connexion, suspension propre au conteneur, revue des parcours simulés et surface publique. | Branche `912-graphics-consumer` |
 | 1.2 | 2026-12-17 | Proposée | Ambroise Leclerc | Routage des entrées (section 10) : modes et préférence, propriété d'un contact, gestes, causes de libération, régions interactives, repli sûr, limites par type d'entrée (#995, épique #902). | Branche `995-input-routing-adr` |
 | 1.3 | 2026-12-17 | Proposée | Ambroise Leclerc | Texture de l'IHM d'une vue sans fenêtre (section 11) : ressource prêtée, copie du moteur, identité et invalidation, synchronisation, images en vol, voie CPU distincte (#1017, épique #903). | Branche `1017-ui-texture-adr` |
+| 1.4 | 2026-12-17 | Acceptée | Ambroise Leclerc | Texture de l'IHM (section 11) acceptée après les adaptateurs et les mesures ; 11.6 révisée : `uiTexture` est annoncée sur une plateforme qualifiée et vérifiée à la première image (#1024, épique #903). | Branche `1024-composition-measure` |
 
 ## État et chronologie
 
@@ -22,6 +23,10 @@ adaptateurs de #902 ; les versions 1.0 et 1.1 restent acceptées.
 
 La version 1.3, **proposée** le **2026-12-17**, définit la texture de l'IHM (section 11) avant son interface et les
 adaptateurs CEF de #903, d'après ce que le prototype de #1016 a observé ([CEF_OFFSCREEN](../CEF_OFFSCREEN.md)).
+
+La version 1.4, **acceptée** le **2026-12-17**, accepte la section 11 après le producteur simulé (#1018), la vue CEF
+(#1019 à #1023) et les mesures ([INTERFACE_TEXTURE](../INTERFACE_TEXTURE.md), #1024), avec une révision de 11.6. La
+version 1.2 reste proposée.
 
 ## Contexte
 
@@ -407,9 +412,12 @@ Une publication d'une vue ou d'une taille révolue est **refusée** (rappel tard
 
 L'offre nomme deux compositions : `uiTexture`, où l'image du navigateur est copiée de GPU à GPU, et `uiTextureUpload`,
 où le navigateur peint en mémoire CPU et le moteur la téléverse. Elles se demandent et se négocient comme toute
-configuration (section 4) : la seconde n'est prise que si l'application l'a listée. Un conteneur n'annonce `uiTexture`
-que si la voie accélérée est vérifiée sur cette machine ; si le navigateur peint en mémoire CPU alors que `uiTexture`
-est retenue, la peinture est refusée et signalée, jamais téléversée en silence. Les deux exigent `nativeTarget`.
+configuration (section 4) : la seconde n'est prise que si l'application l'a listée. Les deux exigent `nativeTarget`.
+
+Un conteneur n'annonce `uiTexture` que sur une **plateforme qualifiée** (version 1.4). Il ne connaît ni le GPU du moteur
+ni ce que le navigateur prêtera avant la première peinture : celle-ci vérifie la machine. Si le navigateur peint en
+mémoire CPU, ou si le moteur refuse l'image (autre GPU, disposition illisible), la vue ne propose rien et dit pourquoi ;
+rien n'est téléversé en silence, et l'application qui a listé la voie CPU la demande par une nouvelle session.
 
 #### 11.7 Entrées
 

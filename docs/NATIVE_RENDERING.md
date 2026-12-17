@@ -6,7 +6,7 @@ own scene, with its own GPU device and at its own rate, into a surface of a host
 SDK, JNI, UIKit nor CEF.
 
 **What this delivers is the contract and its first desktop adapters** (Linux, macOS and Windows, #901), not a port to every host: the desktop
-adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), the [interface texture](#the-interface-texture) has its contract and a simulated view but no browser yet (#903), there is no Android or iOS adapter (#904), and no display rate has been
+adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), the [interface texture](INTERFACE_TEXTURE.md) of a windowless CEF view is supported on one Linux configuration, with uploaded pixels elsewhere on Linux (#903), there is no Android or iOS adapter (#904), and no display rate has been
 measured. See [what is verified](#what-is-verified).
 
 The application side, with an engine thread, commands and telemetry, is the [native rendering example](NATIVE_RENDERING_EXAMPLE.md).
@@ -236,6 +236,8 @@ int main() {
   it the size in pixels and applies the scale as a zoom: the page keeps its logical CSS size and its `devicePixelRatio`.
   Chromium keeps a zoom by origin, so two views of one origin at different scales are not supported.
 - **Where shared images are offered**: on Linux in a Wayland session only ([verdicts](#shared-images-by-system-and-api)).
+
+What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTURE](INTERFACE_TEXTURE.md).
 
 #### Shared images by system and API
 

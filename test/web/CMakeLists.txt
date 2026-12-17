@@ -500,9 +500,11 @@ if(WEBFRONT_EMBED_CEF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
             webfront_link_graphics(native_interface)
             target_compile_options(native_interface PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-missing-field-initializers>)
             add_test(NAME NativeRenderingInterfaceUpload COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --cpu --block --popup --resize --seconds 2)
+            add_test(NAME NativeRenderingInterfaceRecord COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --cpu --inputs --seconds 1
+                                                                 --measure "${CMAKE_CURRENT_BINARY_DIR}/interface-record")
             add_test(NAME NativeRenderingInterfaceFallback
                 COMMAND ${CMAKE_COMMAND} -E env --unset=WAYLAND_DISPLAY "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --fallback --seconds 2)
-            foreach(mode Upload Fallback)
+            foreach(mode Upload Record Fallback)
                 webfront_set_browser_test_properties(NativeRenderingInterface${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 120)
                 set_tests_properties(NativeRenderingInterface${mode} PROPERTIES SKIP_RETURN_CODE 77)
             endforeach()

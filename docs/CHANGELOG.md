@@ -15,6 +15,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- Measures, support matrix and choice criteria of the interface texture, a `--measure` mode of the composition example, and ADR-031 1.4 accepting it ([INTERFACE_TEXTURE](INTERFACE_TEXTURE.md), #1024)
 - Shared images of a windowless CEF view are offered on a Linux Wayland session only, with a verdict for each system and API; under X11 the offer now says why ([NATIVE_RENDERING](NATIVE_RENDERING.md#shared-images-by-system-and-api), #1023)
 - Drop-down lists of a windowless CEF view, composed above the page by the composition example, with the colour, size and loss behaviour documented and replayed without a GPU ([NATIVE_RENDERING](NATIVE_RENDERING.md#what-the-engine-composes), #1021)
 - The inputs of a windowless CEF view: mouse, touch, pen, wheel, keys, focus, composed text, cursor, selection and the page's own drag, with region routing to the scene and documented accessibility and input limits; the common input regression page passes on it ([NATIVE_RENDERING](NATIVE_RENDERING.md#inputs-of-a-windowless-view), #1022)

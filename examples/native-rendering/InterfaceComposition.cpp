@@ -12,7 +12,10 @@
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
+
 // After CEF's headers: Xlib.h, which the engine includes, defines names they use.
+#include "InterfaceMeasure.hpp"
 #include "Presenter.hpp"
 #include "VulkanInterfaceEngine.hpp"
 
@@ -51,6 +54,8 @@ html,body{margin:0;background:transparent;overflow:hidden;font:16px sans-serif;c
 <script src="WebFront.js"></script><script>
 if (location.hash === '#animated') document.body.insertAdjacentHTML('beforeend', '<div id="spinner"></div>');
 window.ui = { block: ms => { webFront.cppFunction('ui.blocking')(); setTimeout(() => { const end = Date.now() + Number(ms); while (Date.now() < end) {} }, 50); } };
+let pressed = 0;
+addEventListener('keydown', () => { document.getElementById('solid').style.background = ++pressed % 2 ? '#c04010' : '#10c080'; });
 webFront.ready.then(() => webFront.cppFunction('ui.ready')());
 </script></body></html>)html";
 
@@ -62,6 +67,9 @@ struct Options {
     bool        animated{false};
     bool        resize{false};
     bool        popup{false};
+    std::string measure{};      ///< A directory: the run is recorded there instead of checked.
+    bool        engineOnly{false};
+    bool        inputs{false};  ///< While measuring, a key every quarter of a second.
     int         width{960};
     int         height{540};
     std::string device;
@@ -336,8 +344,28 @@ int run(const Options& options) {
     presenting.height        = 0;
     presenting.maxInFlight   = 1;
     presenting.frameInterval = 16667us;
+    interfacemeasure::Recorder recorder;
+    recorder.publishedImage = [&view] {
+        const auto latest = view->exchange.acquire();
+        return latest ? latest->id().number : std::uint64_t{0};
+    };
+    recorder.shownImage = [&engine] {
+        return engine.shownImage();
+    };
+    recorder.drawnAt = [&engine] {
+        return engine.drawnAt();
+    };
+    recorder.presented = [&engine] {
+        return engine.presented();
+    };
+    if (!options.measure.empty())
+        presenting.observe = [&recorder](const FrameEvent& event) {
+            recorder.observe(event);
+        };
+    if (options.engineOnly)
+        engine.compose(std::nullopt);              // the view stays, nothing of it is composed
     Presenter presenter{view->session->surface(), engine, controls, presenting};
-    engine.keepCaptures(true);
+    engine.keepCaptures(options.measure.empty());  // reading frames back is no part of what is measured
     presenter.start();
     // The window's size is the view's and the frames': the presenter takes it from the surface's geometry.
     loop.turn = [&] {
@@ -351,6 +379,115 @@ int run(const Options& options) {
         view->container->hostGeometry(geometry);
     };
     loop.run(500ms);  // the first paints of a page follow one another
+
+    if (!options.measure.empty()) {
+        std::optional<App::UI> target;
+        {
+            const std::scoped_lock lock{mutex};
+            target = browser;
+        }
+        view->container->focus(true);
+        loop.run(1500ms);  // warm-up
+        interfacemeasure::ProcessorTime processor;
+        processor.sample();
+        const auto  copiedAt = view->exchange.statistics().copies;
+        const auto  began    = std::chrono::steady_clock::now();
+        const auto  length   = std::chrono::duration<double>(options.seconds);
+        auto        nextKey = began, nextSample = began;
+        double      gpu        = 0;
+        std::size_t gpuSamples = 0;
+        bool        blocked    = false;
+        auto        stalledAt  = std::chrono::steady_clock::time_point{};  // when the page said it was about to stall
+        const auto  follow     = loop.turn;
+        loop.turn              = [&] {
+            follow();
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= nextSample) {
+                processor.sample();
+                nextSample += 250ms;
+                if (const auto busy = interfacemeasure::gpuBusy()) {
+                    gpu += *busy;
+                    ++gpuSamples;
+                }
+            }
+            if (options.inputs && now >= nextKey) {
+                nextKey += 250ms;
+                recorder.input();
+                view->container->key({.down = true, .code = 'A'});
+                view->container->key({.down = false, .code = 'A'});
+            }
+            if (blocking && stalledAt == std::chrono::steady_clock::time_point{})
+                stalledAt = now;
+            if (options.block && !blocked && now - began >= length / 2) {
+                blocked = true;
+                target->jsFunction("ui.block")(1000);
+            }
+        };
+        recorder.start();
+        loop.run(std::chrono::duration_cast<std::chrono::milliseconds>(length));
+        // The page stalls for 1 s, 50 ms after it said so: a run that ended before measured something else.
+        const auto stalled = stalledAt != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() - stalledAt >= 1100ms;
+        namespace measure  = graphics::measure;
+        measure::Trace trace{.name  = std::string(options.engineOnly                                      ? "engine-only"
+                                                  : composition == graphics::Composition::uiTextureUpload ? "uploaded"
+                                                                                                          : "shared")
+                                      + (options.animated ? "-animated" : "-still") + (options.inputs ? "-inputs" : "") + (options.block ? "-blocked" : ""),
+                             .clock = "CLOCK_MONOTONIC"};
+        trace.frames  = recorder.take();
+        trace.sources = {measure::Source::cpuClock, measure::Source::cpuClock, measure::Source::cpuClock, measure::Source::none};
+        // Only the person who runs it knows what shows the window.
+        const auto* kind = std::getenv("WEBFRONT_DISPLAY_KIND");
+        trace.display    = kind && std::string_view(kind) == "physical" ? measure::DisplayKind::physical
+                           : kind && std::string_view(kind) == "xvfb"   ? measure::DisplayKind::xvfb
+                                                                        : measure::DisplayKind::unknown;
+        trace.targetHz   = 60;
+        processor.sample();
+        trace.cpuPercent = 100 * processor.seconds() / std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        if (gpuSamples > 0)
+            trace.gpuPercent = gpu / static_cast<double>(gpuSamples);
+        const auto processes = interfacemeasure::processTree();
+        const auto memory    = interfacemeasure::proportionalMegabytes(processes);
+        const auto copies    = view->exchange.statistics().copies - copiedAt;
+        loop.turn            = {};
+        static_cast<void>(presenter.stop());
+        // Records are made of dropped frames too: a measure needs frames on screen, and an engine that did not give up.
+        const auto presented = std::ranges::any_of(trace.frames, [](const measure::FrameRecord& frame) {
+            return frame.at[static_cast<std::size_t>(measure::Stage::presentation)].has_value();
+        });
+        // A lost view leaves the scene running without the interface the measure is about.
+        const auto lost = view->container->failure();
+        if (!presented || !engine.failure().empty() || !lost.empty()) {
+            std::cerr << "the measure is not valid: " << (!presented ? std::string("no frame was presented") : lost.empty() ? engine.failure() : lost) << '\n';
+            return 1;
+        }
+        if (options.block && !stalled) {
+            std::cerr << "the measure is not valid: the page did not stall for its second during the run\n";
+            return 1;
+        }
+        const std::filesystem::path directory{options.measure};
+        std::filesystem::create_directories(directory);
+        const auto write = [&](const char* extension, const std::string& content) {
+            std::ofstream file(directory / (trace.name + extension));
+            file << content;
+            file.close();
+            if (!file)
+                std::cerr << "cannot write " << (directory / (trace.name + extension)).string() << '\n';
+            return static_cast<bool>(file);
+        };
+        // The protocol's summary counts the copies of a frame; how many images of the interface the run copied is beside it.
+        const auto run = "{\"imagesCopied\":" + std::to_string(copies) + ",\"frames\":" + std::to_string(trace.frames.size()) + "}\n";
+        if (!write(".csv", measure::samplesCsv(trace)) || !write(".json", measure::toJson(measure::summarize(trace))) || !write(".run.json", run))
+            return 1;
+        std::printf("measure %s: %zu frames, %llu images copied, %.0f MiB (PSS, %zu processes)\n",
+                    trace.name.c_str(),
+                    trace.frames.size(),
+                    static_cast<unsigned long long>(copies),
+                    memory,
+                    processes.size());
+        if (options.inputs)
+            std::printf("%llu inputs without a latency of their own\n", static_cast<unsigned long long>(recorder.untimedInputs()));
+        return 0;
+    }
 
     const auto copiesBefore = view->exchange.statistics().copies;
     const auto framesBefore = engine.composedFrames();
@@ -493,6 +630,12 @@ int main(int argc, char** argv) {
                 options.fallback = true;
             else if (argument == "--block")
                 options.block = true;
+            else if (argument == "--measure")
+                options.measure = value();
+            else if (argument == "--engine-only")
+                options.engineOnly = true;
+            else if (argument == "--inputs")
+                options.inputs = true;
             else if (argument == "--popup")
                 options.popup = true;
             else if (argument == "--resize")
@@ -507,12 +650,26 @@ int main(int argc, char** argv) {
                 options.capture = value();
             else {
                 std::cerr << "usage: " << argv[0]
-                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--popup] [--seconds s] [--device name] [--capture file.ppm]\n";
+                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--popup] [--measure dir [--engine-only] [--inputs]] [--seconds s] "
+                             "[--device name] [--capture file.ppm]\n";
                 return 2;
             }
         }
         if (!(options.seconds > 0 && options.seconds <= 600)) {
             std::cerr << "--seconds must be in (0, 600]\n";
+            return 2;
+        }
+        if (options.engineOnly && options.measure.empty()) {
+            std::cerr << "--engine-only is a mode of --measure: the checks of a run need the interface\n";
+            return 2;
+        }
+        if (!options.measure.empty() && (options.popup || options.resize || !options.capture.empty())) {
+            std::cerr << "--popup, --resize and --capture belong to a run that checks, not to --measure\n";
+            return 2;
+        }
+        // The first new image after a key answers it only while nothing else repaints the page.
+        if (options.inputs && options.animated) {
+            std::cerr << "--inputs cannot be measured with --animated: an animation frame would pass for the answer\n";
             return 2;
         }
         return run(options);

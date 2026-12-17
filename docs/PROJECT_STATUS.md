@@ -55,6 +55,9 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   one RTX 4060 Ti and one monitor, the presentation measure not yet run on it, a move between monitors of different DPI not
   exercised. The page can be drawn over that scene by a WebView2 composition tree, offered only after a measured proof
   ([guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md)); touch is relayed but was not exercised.
+- **The interface as a texture (opt-in, CEF).** A windowless view composed by the application's engine: shared images on
+  Linux in a Wayland session (one AMD GPU), pixels painted in memory on Linux otherwise; not built nor run with CEF on
+  Windows or macOS, and no screen reader reaches the page. See [the guide](INTERFACE_TEXTURE.md) for the matrix and measures.
 - **Application spaces.** One process serves several independent users, each under `prefix/<segment>/` with its own
   functions, page handlers, broadcasts and routes (`app.spaces()`, `WebFront::Space`, #671); the application owns the
   spaces and ends them. A space isolates dispatch, not users of one process from each other. See [spaces](SPACES.md).

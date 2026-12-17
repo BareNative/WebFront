@@ -29,6 +29,9 @@ A frontend is a type with:
 - **URL.** Built-in frontends also provide `open(address, port, file)`, which `BasicWF` prefers when available. Build the URL with `frontend::detail::applicationUrl(address, port, file)` in `frontend/Url.hpp`: it uses the configured address and preserves URI query/fragment syntax and existing percent escapes. Spaces and UTF-8 bytes are encoded. For literal filename delimiters use `%23`, `%3F` and `%25`. The two-argument overload uses `127.0.0.1`; wildcard binds open their matching loopback address.
 - **Selection.** `webfront::WebFront` always uses the system browser. An application opts into another frontend with `webfront::WebFrontWithFrontend<...>`; enabling an embedded engine at configuration time never changes the default.
 
+A CEF view **without a window**, composed by the application's own engine, is not one of these frontends: it mounts in a
+host's loop (`frontend/CEFOffscreen.hpp`), see [the interface as a texture](INTERFACE_TEXTURE.md).
+
 ## View association
 
 `UI::isEmbeddedView()` tells whether a connection comes from the view of an embedded frontend of this application, and
