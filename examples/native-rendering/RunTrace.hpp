@@ -13,6 +13,8 @@
 #include <webfront/components/graphics/Measure.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <vector>
@@ -25,6 +27,15 @@ struct RunSamples {
     std::map<std::uint64_t, std::int64_t> displayed;  ///< Frame sequence, the instant the display showed it.
     std::map<std::uint64_t, std::int64_t> inputs;     ///< Settings revision, the instant the input that made it was posted.
 };
+
+/// @brief The value under which `quantile` (in [0, 1]) of the values fall, by the nearest rank; 0 without a value.
+[[nodiscard]] inline double quantileOf(std::vector<double> values, double quantile) {
+    if (values.empty())
+        return 0;
+    std::ranges::sort(values);
+    const auto rank = static_cast<std::size_t>(std::ceil(quantile * static_cast<double>(values.size())));
+    return values[std::min(values.size() - 1, rank == 0 ? 0 : rank - 1)];
+}
 
 /// @brief The frames produced in [from, to], with the stamps that fall in it: a stage that ends after the window is not known to
 /// have happened in the run. An input is answered by the first frame the display showed that was made with its revision or a

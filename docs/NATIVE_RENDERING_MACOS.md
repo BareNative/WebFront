@@ -78,10 +78,12 @@ cmake --build build --target WebFrontNativeRendering
 
 `--window` opens the window, serves the page of the commands with a WebFront application that has no frontend of its own (the
 window is the example's), mounts it in the panel, and presents the Boing Ball with `MetalEngine`
-(`examples/native-rendering/MetalEngine.hpp`). **What is on the GPU, and what is not:** the pixels of a frame are ray traced on the
-CPU, as in the host-loop example, at the drawable size; a blit command of the engine's own queue copies them into the drawable,
-which the same command buffer presents. The swapchain, the queue, the drawable lifetime, the completion and the presentation are
-Metal's and the engine's; the shading is **not** a GPU shader. A Metal compute port of the scene is future work.
+(`examples/native-rendering/MetalEngine.hpp`). A compute shader (`MetalShader.hpp`, the Metal port of `BoingScene.comp`, compiled
+by the engine at run time) ray traces the frame at the drawable size into a private buffer of the GPU, and a blit command of the
+same command buffer copies it into the drawable, which that buffer presents: no pixel is read or written by the CPU. `--cpu` ray
+traces on the CPU instead (`boing::pixel`, as in the host-loop example) and keeps the same blit and presentation. The load of the
+scene is how many times the shading is done. A device that cannot compile the shader fails its frames with the reason: the engine
+never changes to the CPU by itself.
 
 ## Measuring the window
 
@@ -93,7 +95,8 @@ WEBFRONT_DISPLAY_KIND=physical ./build/examples/WebFrontNativeRendering --window
 of production, submission, command buffer completion and **display** (`MTLDrawable.presentedTime`, "when the drawable was displayed
 onscreen", taken as the compositor's feedback of the [protocol](PRESENTATION_MEASURE.md) and converted from `mach_absolute_time` to
 the engine's clock), the displayed rate, the latency from a camera change to the first displayed frame made with it, the CPU time of
-the process and the longest time without a new frame on the display. `--output` writes `panel.json` and `panel.csv`. `--block-js`
+the process, the time the GPU ran each command buffer (`GPUStartTime` to `GPUEndTime`) and the longest time without a new frame on
+the display. `--output` writes `panel.json` and `panel.csv`. `--block-js`
 makes the page's script loop for one second in the middle of the window, and `--minimize` miniaturizes the window for one second;
 one at a time. Both say how many frames the display showed meanwhile.
 
@@ -103,6 +106,8 @@ looks at which AppKit still called it unseen (another window, a sleeping display
 not zero**. A run where no window can be seen from the start ends with status 77.
 
 ### A campaign on a 60 Hz screen
+
+This campaign ran the CPU ray tracing (`--cpu`), before the compute shader; [the next one](#the-compute-shader) ran the shader.
 
 Apple M2 (8 cores), macOS 27.2.1, the built-in 60 Hz Retina screen, panel layout, scene of 1480 x 1280 pixels, load 1, on a machine
 with other work (1 min load average 7 to 16). Runs of 10 s, five of each of the first three scenarios, interleaved, then three
@@ -120,6 +125,26 @@ in the steady runs. Miniaturized, 30 to 35 frames were still displayed while the
 was about 1 s, and presentation resumed. The samples' summaries are in
 [`benchmarks/macos-native-rendering-screen-2026-12-17.json`](benchmarks/macos-native-rendering-screen-2026-12-17.json). The figures
 say nothing above 60 Hz: see [the matrix](NATIVE_RENDERING_MATRIX.md#the-gap-to-417-ms).
+
+### The compute shader
+
+The same machine, screen and scene (1480 x 1280) with the compute shader, idle this time (1 min load average 2.5 to 3.1): three
+runs of 10 s of each scenario, interleaved; no run had the window unseen. Ranges over the runs:
+
+| Scenario | Displayed rate | Display interval p50 / p99 | Camera change to display, p50 / p99 | GPU time of a frame, p50 / p99 |
+| --- | --- | --- | --- | --- |
+| steady | 59.9 Hz | 16.67 / 16.67 ms | 56 to 67 / 66 to 80 ms | 1.40 to 1.42 / 1.75 to 1.88 ms |
+| page script blocked 1 s | 59.9 to 60.0 Hz | 16.67 / 16.67 ms | 53 to 61 / 64 to 76 ms | 1.35 to 1.41 / 1.71 to 1.90 ms |
+| window miniaturized 1 s | 53.4 to 54.1 Hz | 16.67 / 16.67 ms | 68 to 70 / 899 to 1052 ms | 1.42 / 1.84 to 1.95 ms |
+| `--rate 240` | 59.8 to 60.0 Hz | 16.67 / 16.67 ms | 73 to 88 / 81 to 97 ms | 1.41 to 1.42 / 1.69 to 1.81 ms |
+| `--load 8` (glass ball, eight passes) | 18.2 to 18.7 Hz | 50 to 67 / 100 ms | 162 to 178 / 226 to 231 ms | 91 to 92 / 133 to 146 ms |
+
+The GPU time is `GPUStartTime` to `GPUEndTime` of the command buffer (shader and copy to the drawable); the longest one seen at
+load 1 was 6.5 ms. With the script blocked, 60 frames were displayed during that second. Miniaturized, 35 or 36 frames were still
+displayed and the longest time without a new one was about 0.5 s. The process used 16 to 18 % of one core at load 1; the CPU campaign above ran on a
+loaded machine, so the two do not compare run for run. The latency from a camera change is not lower than with the CPU ray tracing;
+this campaign does not say why. Summaries:
+[`benchmarks/macos-native-rendering-gpu-2026-12-17.json`](benchmarks/macos-native-rendering-gpu-2026-12-17.json).
 
 ## The overlay
 
@@ -140,6 +165,8 @@ a real `CAMetalLayer`, the real `WKWebView`, and the real Metal engine where a f
 | Mode (`ctest -R WKWebViewSurface`) | What it proves |
 | --- | --- |
 | `conformance` | the fixture of the desktop adapters: deferred creation, refusal and recovery, loss of the target, resize, closing during a borrow, two windows |
+| `gpu-frame` | what the compute shader draws is what `boing::pixel()` computes, for the opaque ball and for the glass one under load |
+| `present-cpu` | as `present`, with the CPU ray tracing |
 | `present` | 12 frames of the example engine complete on the GPU and the display takes them (the layer's presented handler sees a presentation time); the drawable size is the scene in pixels |
 | `resize` | the panel keeps its width, the scene takes the rest, the geometry is republished at each size, the drawable follows, a frame goes to the new size, the page is laid out in the panel (`innerWidth`) |
 | `zero-size` | a scene of no width is not presentable, borrows are refused for that reason, the generation survives, the drawable is never given zero pixels |
@@ -164,4 +191,4 @@ What this does not prove:
   [Measuring the window](#measuring-the-window).
 - A move between two screens, a change of scale by the system and a display with a refresh rate other than 60 Hz.
 - What each configuration has and has not shown, on the three systems: [the matrix](NATIVE_RENDERING_MATRIX.md).
-- A real Vulkan engine (see above), a Metal compute shader, and the sandbox of a distributed macOS application.
+- A real Vulkan engine (see above), the compute shader on a GPU other than the Apple M2 and the CI's virtual one, and the sandbox of a distributed macOS application.

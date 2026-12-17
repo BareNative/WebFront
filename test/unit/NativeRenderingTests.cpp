@@ -651,6 +651,12 @@ const Scenario runOfARealStage{"A measured run keeps what happened in its window
                                                {4, 460}
                                            };
                                        });
+                                       then("a quantile is the value of its nearest rank", [&] {
+                                           check(quantileOf({}, 0.5) == 0.0);
+                                           check(quantileOf({4.0, 1.0, 3.0, 2.0}, 0.5) == 2.0);
+                                           check(quantileOf({4.0, 1.0, 3.0, 2.0}, 0.99) == 4.0);
+                                           check(quantileOf({4.0, 1.0}, 0.0) == 1.0);
+                                       });
                                        then("the frames shown in an interval are counted", [&] {
                                            check(displayedBetween(samples, 230, 460) == 1U);
                                            check(displayedBetween(samples, 231, 461) == 1U);
