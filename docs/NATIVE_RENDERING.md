@@ -235,8 +235,51 @@ int main() {
   a hidden view does not paint. CEF 156 paints one pixel per unit of the view rectangle it is given, so the adapter gives
   it the size in pixels and applies the scale as a zoom: the page keeps its logical CSS size and its `devicePixelRatio`.
   Chromium keeps a zoom by origin, so two views of one origin at different scales are not supported.
-- **Not yet**: input (the limits say `unsupported`, #1022) and drop-down lists (#1021). Shared images are read on Linux
-  only (#1023).
+- **Not yet**: drop-down lists (#1021). Shared images are read on Linux only (#1023).
+
+#### Inputs of a windowless view
+
+A view without a window receives nothing by itself: the host gives the container what its own window reports, on the
+interface thread.
+
+| Call | What the page gets |
+|---|---|
+| `pointer(PointerEvent)` | A mouse as mouse events (double and triple clicks counted), a finger or a pen as touch events only, so a tap makes one click. Positions are those of `Geometry::bounds`; scale and zoom are applied. A cancelled contact makes no click. |
+| `wheel(WheelEvent)` | A wheel event, with the neutral direction. |
+| `key(KeyInput)` | Key down, the character it types, key up, with modifiers: the Windows virtual key code, the system's code and the character. With `meta` or `control` held nothing is typed; a host says AltGr with `KeyModifiers::altGraph`. |
+| `focus(bool)` | The page's focus; losing it takes back every button and contact, from the page and the scene. |
+| `compose()`, `commit()`, `cancelComposition()` | The text of the host's input method; `caret()` says where to show its candidates. |
+| `selectedText()` | The selection, for the host's clipboard or menu. |
+| `OffscreenViewOptions::cursorChanged` | The shape the page asks of the pointer, which the host's window shows. |
+
+`routeInputs()` gives the router of [input routing](#input-routing) and offers `InputRouting::regions`: what starts outside
+the page's regions goes to the scene's queue. The causes of release apply: focus lost, surface hidden, view replaced or
+closed. A drag the page starts is followed inside the view and dropped there.
+
+Limits, by type of input (`inputLimits()`):
+
+| Input | `page` | `regions` | Seen with |
+|---|---|---|---|
+| Mouse, wheel, keyboard | page only | routed (keyboard: page) | events given to the adapter, `CEFOffscreenInput` |
+| Touch | page only | routed | events given to the adapter; no real screen |
+| Pen | unverified | unverified | nothing: given as a pen, no test |
+
+- **Not tested**: a real device of any kind, the system's input method (the composition is given by the test), gestures of
+  a touchpad, a drag from or to another application (not supported), the `Tab` key leaving the last control of the page.
+- **No context menu**, and no clipboard of the system beyond what Chromium does by itself.
+- The host that owns no toolkit translates its own events; the example does not forward its window's inputs.
+
+#### Accessibility of a windowless view
+
+Off screen, Chromium can compute the page's accessibility tree but creates **no object of the platform's accessibility
+API** (no AT-SPI, UI Automation or NSAccessibility node): there is no window for them to belong to. A screen reader sees
+the host's window and nothing of the page in it; keyboard focus moves inside the page without being announced.
+
+A relay would have to enable Chromium's accessibility (`SetAccessibilityState`), receive its tree and updates
+(`CefAccessibilityHandler`), build and keep the platform's objects in the host's window, carry positions through scale
+and scrolling, and route the reader's actions back. WebFront does not do it, and nothing here was tried with a reader.
+**When accessibility is required, use another composition**: a windowed view beside the scene (`adjacentViewport`, the
+system's web view or `CEFFrontend`'s window), or an `overlay` whose accessibility was checked.
 
 The `CEFOffscreen` test runs the CPU path with the real engine under Xvfb, on Linux; other systems are untested. The
 accelerated path is run on a physical GPU with [the example](NATIVE_RENDERING_EXAMPLE.md#scene-and-interface-in-one-gpu-frame).
@@ -332,7 +375,8 @@ What the toolkit, page and region paths cost, on one machine: [latency of the in
 ## The input regression page
 
 `test/web/InputRegression.hpp` is one page (controls, field, selection, list, scroller, modal, scene element) and one list
-of scenarios that the three surface adapters run with real events (`input-regression` beside the scene,
+of scenarios that the three surface adapters run with real events, and the windowless CEF view with events given to it
+(`CEFOffscreenInput`, both routings) (`input-regression` beside the scene,
 `input-regression-overlay` with page routing over it). Each line says `PASS`, `FAIL` or `NOT RUN` with its reason. Touch,
 pen, input method composition, drag and drop, the cursor's shape and the accessibility tree the system exposes are not
 injected: they are not run, on every platform. On macOS the overlay is only reached with the test's non-public setting

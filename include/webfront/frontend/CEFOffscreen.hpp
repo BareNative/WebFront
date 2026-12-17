@@ -5,7 +5,7 @@
 // WebFront — frontend
 // Role: A CEF view without a window, run by the host's own loop, whose images feed a UiTextureExchange (ADR-031, section 11).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: requires WEBFRONT_EMBED_CEF; opt-in, unrelated to CEFFrontend; one CEF per process; no input yet
+// LLM: requires WEBFRONT_EMBED_CEF; opt-in, unrelated to CEFFrontend; one CEF per process; inputs come from the host only
 
 // An application that composes the interface into its own scene includes this header; no other header of WebFront does.
 // It keeps its loop: `OffscreenRuntime` asks to be pumped, and `OffscreenContainer` is the `graphics::SurfaceContainer`
@@ -17,8 +17,10 @@
 
 #include "../components/graphics/Desktop.hpp"
 #include "../components/graphics/ImageSink.hpp"
+#include "../components/graphics/NativeInput.hpp"
 #include "../components/graphics/UiTexture.hpp"
 #include "CEF.hpp"
+#include "CEFOffscreenInput.hpp"
 
 #ifdef WEBFRONT_EMBED_CEF
 
@@ -271,6 +273,8 @@ struct OffscreenViewOptions {
     /// A folder for downloads; empty: they are refused.
     std::filesystem::path                   downloadDirectory{};
     std::function<void(const std::string&)> downloadFinished{};
+    /// The page asks for another shape of the pointer: the host's window shows it.
+    std::function<void(CursorShape)> cursorChanged{};
 };
 
 namespace detail {
@@ -283,6 +287,11 @@ struct OffscreenView {
     CefRefPtr<CefBrowser>       browser{};
     std::string                 failure{};
     bool                        closed{false};
+    OffscreenInput              input{};
+    /// The router of the container's inputs, shared so that closing the view ends the scene's gestures too.
+    std::shared_ptr<graphics::RoutedInput> routed{std::make_shared<graphics::RoutedInput>()};
+    std::string                            selection{};  ///< The text selected in the page.
+    std::optional<CefRect>                 caret{};      ///< Where the text being composed ends, in painted pixels.
 
     explicit OffscreenView(graphics::UiTextureExchange textures) : exchange(std::move(textures)) { }
 
@@ -314,6 +323,9 @@ struct OffscreenView {
         if (!browser)
             return;
         const auto host = browser->GetHost();
+        input.target(host, {geometry.bounds.x, geometry.bounds.y}, scale());
+        if (!geometry.visible)
+            input.cancel();
         host->WasHidden(!geometry.visible);
         host->SetWindowlessFrameRate(std::clamp(static_cast<int>(std::lround(geometry.refreshHz.value_or(60))), 1, 240));
         zoom();
@@ -327,6 +339,10 @@ struct OffscreenView {
         if (std::exchange(closed, true))
             return;
         exchange.endView(token);
+        if (*routed)
+            static_cast<void>(routed->router->release(graphics::ReleaseCause::detached));
+        input.cancel();  // nothing stays held in a page on its way out
+        input.forget();
         if (browser)
             browser->GetHost()->CloseBrowser(true);  // the host's request is not a navigation: the page is not asked
     }
@@ -348,6 +364,29 @@ public:
         };
         downloadDirectory  = options.downloadDirectory;
         downloadFinished   = options.downloadFinished;
+        cursorChanged      = options.cursorChanged;
+    }
+
+    bool OnCursorChange(CefRefPtr<CefBrowser>, CefCursorHandle, cef_cursor_type_t type, const CefCursorInfo&) override {
+        if (cursorChanged)
+            cursorChanged(cursorShape(type));
+        return true;  // no window of CEF's to give a cursor to
+    }
+    bool StartDragging(CefRefPtr<CefBrowser>, CefRefPtr<CefDragData> data, DragOperationsMask operations, int, int) override {
+        view->input.startDrag(data->Clone(), static_cast<cef_drag_operations_mask_t>(operations));
+        return view->input.dragging();
+    }
+    void UpdateDragCursor(CefRefPtr<CefBrowser>, DragOperation operation) override {
+        view->input.dragCursor(static_cast<cef_drag_operations_mask_t>(operation));
+    }
+    void OnTextSelectionChanged(CefRefPtr<CefBrowser>, const CefString& text, const CefRange&) override {
+        view->selection = text.ToString();
+    }
+    void OnImeCompositionRangeChanged(CefRefPtr<CefBrowser>, const CefRange&, const RectList& characters) override {
+        if (characters.empty())
+            view->caret.reset();
+        else
+            view->caret = characters.back();
     }
 
     CefRefPtr<CefRenderHandler> GetRenderHandler() override {
@@ -431,8 +470,13 @@ public:
     }
     void OnBeforeClose(CefRefPtr<CefBrowser>) override {
         view->browser = nullptr;
-        if (!view->closed)
-            view->exchange.endView(view->token);  // it closed by itself: its last image is not the interface any more
+        view->input.forget();
+        if (!view->closed) {
+            // It closed by itself: its last image is not the interface any more, and the scene's gestures end.
+            view->exchange.endView(view->token);
+            if (*view->routed)
+                static_cast<void>(view->routed->router->release(graphics::ReleaseCause::detached));
+        }
         --shared->browsers;
     }
     bool OnBeforeDownload(CefRefPtr<CefBrowser>                browser,
@@ -474,6 +518,7 @@ private:
         view->exchange.endView(view->token);
     }
 
+    std::function<void(CursorShape)> cursorChanged;
     std::shared_ptr<OffscreenView>   view;
     std::shared_ptr<OffscreenShared> shared;
     bool                             loaded{false};  // the first document is there
@@ -507,6 +552,7 @@ class OffscreenContainer : public graphics::DesktopContainer {
     std::shared_ptr<detail::OffscreenView>   view;
     graphics::Geometry                       geometry{};
     std::uint64_t                            resizes{0};
+    std::shared_ptr<graphics::RoutedInput>   routed{std::make_shared<graphics::RoutedInput>()};
 
 public:
     OffscreenContainer(const OffscreenRuntime&              runtime,
@@ -532,11 +578,114 @@ public:
         if (composition == graphics::Composition::uiTexture)
             return graphics::Offer::none("the shared images of this system are not read yet: it offers uiTextureUpload only");
     #endif
-        return graphics::Offer{{{composition, graphics::Presentation::nativeTarget, graphics::InputRouting::page}}, {}};
+        return graphics::Offer{
+            {{composition, graphics::Presentation::nativeTarget, graphics::InputRouting::page},
+             {composition, graphics::Presentation::nativeTarget, graphics::InputRouting::regions}},
+            {}
+        };
     }
-    [[nodiscard]] graphics::InputLimits inputLimits(graphics::InputRouting) override {
+    /// What was verified with injected events (docs/NATIVE_RENDERING.md); a pen is given as one, and nothing was verified.
+    [[nodiscard]] graphics::InputLimits inputLimits(graphics::InputRouting routing) override {
         using enum graphics::InputSupport;
-        return {unsupported, unsupported, unsupported};  // nothing is forwarded to a windowless view yet (#1022)
+        if (routing == graphics::InputRouting::page)
+            return {pageOnly, pageOnly, unverified};
+        if (routing == graphics::InputRouting::regions)
+            return {graphics::InputSupport::routed, graphics::InputSupport::routed, unverified};
+        return {};
+    }
+
+    // ---- the inputs of the host's window: nothing reaches a view without one otherwise. Interface thread. ----
+
+    /// From now on, what starts outside the regions of `routing`'s router goes to the router's scene instead of the page; an
+    /// empty `routing` gives the page everything again. The keyboard stays the page's. The router is used until then,
+    /// and when the view closes: give an empty routing before destroying it.
+    void routeInputs(graphics::RoutedInput routing) {
+        releaseInputs(graphics::ReleaseCause::detached);
+        *routed = std::move(routing);
+    }
+    /// A mouse, a finger or a pen, at a position in the units of Geometry::bounds.
+    void pointer(const graphics::PointerEvent& event, const KeyModifiers& keys = {}) {
+        if (!live())
+            return;
+        if (const auto& routing = *routed) {
+            takeBack(routing);
+            const auto route = routing.router->pointer(event);
+            if (route.cancelledInPage)
+                view->input.takeBack(event.contact);
+            if (route.leavePage)
+                view->input.leave();
+            if (route.to != graphics::Recipient::page)
+                return;
+        }
+        view->input.pointer(event, keys);
+    }
+    void wheel(const graphics::WheelEvent& event, const KeyModifiers& keys = {}) {
+        if (!live())
+            return;
+        if (const auto& routing = *routed) {
+            takeBack(routing);
+            const auto route = routing.router->wheel(event);
+            if (route.leavePage)
+                view->input.leave();
+            if (route.to != graphics::Recipient::page)
+                return;
+        }
+        view->input.wheel(event, keys);
+    }
+    void key(const KeyInput& input) {
+        if (live())
+            view->input.key(input);
+    }
+    /// The host's window gained or lost the keyboard. Losing it takes back what was held, from the page and the scene.
+    void focus(bool gained) {
+        if (!gained)
+            releaseInputs(graphics::ReleaseCause::focusLost);
+        if (live())
+            view->browser->GetHost()->SetFocus(gained);
+    }
+    /// A contact cannot go on (ADR-031, section 10): the focus, the surface or the view is going.
+    void releaseInputs(graphics::ReleaseCause cause) {
+        if (const auto& routing = *routed)
+            static_cast<void>(routing.router->release(cause));
+        if (cause != graphics::ReleaseCause::surfaceLost && live())
+            view->input.cancel();
+    }
+
+    // ---- text composed by the host's input method ----
+
+    /// The text being composed, shown in the focused field with the caret at its end.
+    void compose(const std::string& text) {
+        if (!live() || text.empty())
+            return;
+        const CefString         composed(text);
+        const auto              length = static_cast<std::uint32_t>(composed.length());
+        CefCompositionUnderline underline;
+        underline.range            = {0, length};
+        underline.color            = 0xff000000;
+        underline.background_color = 0;
+        view->browser->GetHost()->ImeSetComposition(composed, {underline}, CefRange::InvalidRange(), {length, length});
+    }
+    void commit(const std::string& text) {
+        if (live())
+            view->browser->GetHost()->ImeCommitText(text, CefRange::InvalidRange(), 0);
+    }
+    void cancelComposition() {
+        if (live())
+            view->browser->GetHost()->ImeCancelComposition();
+    }
+    /// Where the host's input method shows its candidates: the end of the composed text, in the units of Geometry::bounds.
+    [[nodiscard]] std::optional<graphics::LogicalRect> caret() const {
+        if (!view || !view->caret)
+            return std::nullopt;
+        const auto scale = view->scale();
+        return graphics::LogicalRect{geometry.bounds.x + view->caret->x / scale,
+                                     geometry.bounds.y + view->caret->y / scale,
+                                     view->caret->width / scale,
+                                     view->caret->height / scale};
+    }
+    /// The text selected in the page, for the host's clipboard or menu.
+    [[nodiscard]] std::string selectedText() const {
+        return view ? view->selection : std::string{};
     }
 
     [[nodiscard]] std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override {
@@ -547,6 +696,7 @@ public:
             throw std::runtime_error(load.error());
         auto mounted      = std::make_shared<detail::OffscreenView>(exchange);
         mounted->geometry = geometry;
+        mounted->routed   = routed;
         mounted->token    = mounted->exchange.beginView(request.view, mounted->pixels(), mounted->scale());
 
         CefRefPtr<detail::OffscreenClient> client(new detail::OffscreenClient(policy, mounted, shared, options));
@@ -606,11 +756,21 @@ public:
     }
 
 private:
+    /// Cancels in the page the contacts the router took back since the last event.
+    void takeBack(const graphics::RoutedInput& routing) {
+        for (const auto contact : routing.update())
+            view->input.takeBack(contact);
+    }
+    [[nodiscard]] bool live() const noexcept {
+        return view && !view->closed && view->browser;
+    }
     void resizeView(const graphics::Geometry& next) {
         if (!next.valid())
             return;  // the session refuses it with its reason: nothing of it reaches CEF
         ++resizes;
         geometry = next;
+        if (!next.visible && *routed)
+            static_cast<void>(routed->router->release(graphics::ReleaseCause::suspended));
         if (view && !view->closed)
             view->apply(next);
     }
