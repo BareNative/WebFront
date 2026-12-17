@@ -38,9 +38,9 @@
 #include <mutex>
 #include <optional>
 #include <set>
-#include <thread>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -240,14 +240,14 @@ private:
             told(copy);
     }
 
-    std::mutex                 mutex;
-    std::condition_variable    changed;
-    std::optional<std::string> answer;
-    std::string                ended;
-    std::optional<TaskHandle>  task;
-    std::atomic<bool>          answered{false};
+    std::mutex                              mutex;
+    std::condition_variable                 changed;
+    std::optional<std::string>              answer;
+    std::string                             ended;
+    std::optional<TaskHandle>               task;
+    std::atomic<bool>                       answered{false};
     std::function<void(const std::string&)> observer;
-    bool                       notified = false;
+    bool                                    notified = false;
 };
 
 /// The calls waiting for the application's context at once. A call that timed out stays queued until the application

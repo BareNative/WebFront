@@ -2746,7 +2746,7 @@ private:
     std::filesystem::path                   httpDocRoot;
     ContentPolicy                           contentPolicy;
     WindowOptions                           windowOptions;
-    const std::string                       viewSecret = detail::newViewSecret();  // this launch's proof of an embedded view
+    const std::string                       viewSecret  = detail::newViewSecret();  // this launch's proof of an embedded view
     const std::shared_ptr<ViewProofs>       hostedViews = std::make_shared<ViewProofs>();
     const bool                              trustLoopbackClients;
     const bool                              ptyPagesAllowed;
@@ -2770,13 +2770,13 @@ private:
         std::thread::id                       thread;
         bool                                  closed;
         enum class Stage { handshaking, starting, started };
-        Stage                                   stage = Stage::handshaking;  // starting while its onUIStarted handlers run
-        std::vector<detail::BroadcastCall<Net>> deferred;                    // sendToStartedLinks() calls while starting
-        bool                                    viewAssociated = false;      // presented the launch secret of an embedded view
-        std::uint64_t                           viewId         = 0;          // the hosted view whose proof it presented
-        std::uint64_t                           viewProof      = 0;          // and which proof of that view
+        Stage                                   stage = Stage::handshaking;                                  // starting while its onUIStarted handlers run
+        std::vector<detail::BroadcastCall<Net>> deferred;                                                    // sendToStartedLinks() calls while starting
+        bool                                    viewAssociated = false;                                      // presented the launch secret of an embedded view
+        std::uint64_t                           viewId         = 0;                                          // the hosted view whose proof it presented
+        std::uint64_t                           viewProof      = 0;                                          // and which proof of that view
         std::shared_ptr<std::atomic<bool>>      open           = std::make_shared<std::atomic<bool>>(true);  // for ViewGrant
-        bool                                    loopbackPeer   = false;      // peer address was the loopback (read only with trustLoopbackClients)
+        bool                                    loopbackPeer   = false;  // peer address was the loopback (read only with trustLoopbackClients)
         std::shared_ptr<detail::DeferredCalls>  deferredCalls  = std::make_shared<detail::DeferredCalls>();  // calls a callback answers later
         std::shared_ptr<SpaceState>             space{};   // the space the page was loaded in; null outside the spaces
         std::string                             path{};    // the path of the upgrade, within the space (UI::path)
@@ -2908,9 +2908,9 @@ private:
                         found->second.pageId = event.page;
                         space                = found->second.space;
                         // Raised once, never lowered: the secret is judged at the single handshake WebLink dispatches.
-                        const auto hosted            = hostedViews->match(event.text);
-                        found->second.viewId         = hosted.view;
-                        found->second.viewProof      = hosted.proof;
+                        const auto hosted       = hostedViews->match(event.text);
+                        found->second.viewId    = hosted.view;
+                        found->second.viewProof = hosted.proof;
                         if (hosted.view != 0)
                             stillLocal = [proofs = hostedViews, hosted] {
                                 return proofs->active(hosted.view, hosted.proof);

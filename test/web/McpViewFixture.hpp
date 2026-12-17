@@ -41,7 +41,7 @@ struct Request {
     bool give{};
 };
 struct Bag {
-    std::map<std::string, std::int32_t>      counts;
+    std::map<std::string, std::int32_t>     counts;
     std::variant<std::int32_t, std::string> choice;
 };
 

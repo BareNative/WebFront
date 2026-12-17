@@ -249,7 +249,7 @@ const Scenario sessionViews{"A session answers only its current view and drops t
                                         require(!ran);
                                         require(one->view() != viewOne);
                                         require(one->access(holdOne).error() == ViewAccessError::replacedView);
-                                        require(one->defer(holdOne, [] {}).error() == ViewAccessError::replacedView);
+                                        require(one->defer(holdOne, [] { }).error() == ViewAccessError::replacedView);
                                         require(!proofs->active(viewOne));
                                         require(one->access(grantOf(*proofs, first->requests.back().launch.secret)).has_value());
                                         require(two->access(holdTwo).has_value());
@@ -289,9 +289,9 @@ const Scenario connectionsAndViews{"Only a connection that presents the proof of
                                        require(one.has_value() && two.has_value());
                                        const auto secretOne = first->requests.front().launch.secret;
                                        const auto files     = served.app.addReadRoute("/webfront/services/graphics-test/",
-                                                                                  [](const webfront::http::RouteRequest&, const webfront::ReadGrant&) {
+                                                                                      [](const webfront::http::RouteRequest&, const webfront::ReadGrant&) {
                                                                                       return webfront::http::RouteReply{};
-                                                                                  });
+                                                                                      });
                                        require(first->requests.front().launch.origin == "http://127.0.0.1:" + std::string(served.app.port()));
 
                                        std::optional<ProvenPage> pageOne;

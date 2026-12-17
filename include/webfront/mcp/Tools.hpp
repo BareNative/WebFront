@@ -52,10 +52,10 @@ struct Visibility {
 
 /// The context of one call of a tool registered for MCP alone, which receives it as its first parameter (`const Call&`).
 struct Call {
-    std::string                              tool;
-    std::size_t                              session = 0;    ///< The MCP session, numbered by this service in the order of their `initialize`.
-    std::string                              client;         ///< The name the client declares: it proves nothing.
-    Visibility                               visibility;
+    std::string tool;
+    std::size_t session = 0;  ///< The MCP session, numbered by this service in the order of their `initialize`.
+    std::string client;       ///< The name the client declares: it proves nothing.
+    Visibility  visibility;
     /// The execution of the script that makes this call, 0 for a call a client makes itself (ADR-032). A tool may read it to
     /// tell a script from a person's request; the rules it is subject to are those of a direct call.
     std::size_t                              execution = 0;
