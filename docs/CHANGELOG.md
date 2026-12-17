@@ -15,6 +15,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- An input router for a page drawn over a native scene: contact ownership, release causes, regions and a bounded queue of the scene's inputs, without any toolkit ([NATIVE_RENDERING](NATIVE_RENDERING.md#input-routing), #996)
 - ADR-031 1.2 proposes how inputs are routed between the scene and the page: contact ownership, release causes, interactive regions and a safe fallback ([ADR-031](adr/ADR-031-surface-de-rendu-natif.md), #995)
 - `frontend::WKWebViewFrontendWithOptions` gives a `BasicWF` application the options of its WKWebView window, a hidden window among them, as `WebView2FrontendWithOptions` does ([WKWEBVIEW](WKWEBVIEW.md#window-visibility), #942).
 - TypeScript declarations of an application's MCP catalogue (`mcp::typeScriptDeclarations`, `Service::declarations`), and a development warning for a tool of the model that announces no `outputSchema`; the served catalogue does not change ([APPLICATION_MCP](APPLICATION_MCP.md#results-for-a-program-as-well-as-for-a-model), #945).
