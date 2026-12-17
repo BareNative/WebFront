@@ -168,6 +168,8 @@ public:
     void (*overlayAdd)(Object, Object)                        = symbol<decltype(overlayAdd)>("gtk_overlay_add_overlay");
     void (*overlayRemove)(Object, Object)                     = symbol<decltype(overlayRemove)>("gtk_overlay_remove_overlay");
     Object (*widgetPick)(Object, double, double, int)         = symbol<decltype(widgetPick)>("gtk_widget_pick");
+    void (*unfullscreen)(Object)                              = symbol<decltype(unfullscreen)>("gtk_window_unfullscreen");
+    int (*isFullscreen)(Object)                               = symbol<decltype(isFullscreen)>("gtk_window_is_fullscreen");
     int (*isAncestor)(Object, Object)                         = symbol<decltype(isAncestor)>("gtk_widget_is_ancestor");
     void (*loadHtml)(Object, const char*, const char*)        = symbol<decltype(loadHtml)>("webkit_web_view_load_html");
     int (*isLoading)(Object)                                  = symbol<decltype(isLoading)>("webkit_web_view_is_loading");
@@ -622,6 +624,10 @@ struct Options {
     /// Not empty: the window offers no surface and says this, as a toolkit that cannot present (a conformance fixture, or a policy).
     std::string refuseImages{};
     Layout      layout{Layout::panel};
+    /// Set: ask GTK for its dark (true) or light (false) theme, title bar included, and the views report it as
+    /// `prefers-color-scheme`. Empty: the session decides. It is a setting of the display, so it applies to every window of
+    /// the process.
+    std::optional<bool> darkTheme{};
     /// The rules every navigation of the view obeys; the application's own origin is the one of the view's URL.
     ContentPolicy contentPolicy{};
 };
@@ -922,6 +928,28 @@ public:
         api().widgetSizeRequest(picture, width, height);
         api().windowSize(window, width + (settings.layout == Layout::overlay ? 0 : settings.panelWidth), height);
     }
+    /// Asks the compositor to make the window cover its monitor, or to give it back its size. It is a request: it takes effect
+    /// after some turns of the loop, when the geometry published to the session follows, and a display without a window
+    /// manager (a bare X server) ignores it. Interface thread; nothing once the window is closed.
+    void setFullscreen(bool on) {
+        if (window)
+            on ? api().windowFullscreen(window) : detail::gtk().unfullscreen(window);
+    }
+    /// Whether the window covers its monitor now, as the compositor says. Interface thread.
+    [[nodiscard]] bool isFullscreen() {
+        return window && detail::gtk().isFullscreen(window) != 0;
+    }
+    /// The title of the window. Interface thread; nothing once the window is closed.
+    void setTitle(const std::string& title) {
+        if (window)
+            api().windowTitle(window, title.c_str());
+    }
+    /// The `GtkWindow*` of this window, for what the adapter does not offer. Null once the window is closed. Use it on the
+    /// interface thread only, and do not keep it: GTK destroys it when the window closes. It stays the adapter's: do not
+    /// destroy it, change its child or disconnect its handlers.
+    [[nodiscard]] void* nativeHandle() const noexcept {
+        return window;
+    }
     /// The size of the picture, in logical units, as GTK allocated it.
     [[nodiscard]] std::pair<int, int> pictureSize() {
         return picture ? std::pair{detail::gtk().widgetWidth(picture), detail::gtk().widgetHeight(picture)} : std::pair{0, 0};
@@ -951,7 +979,10 @@ private:
         webkitgtk::initialize(settings.sandbox);
         auto& a = api();
         auto& g = detail::gtk();
-        window  = a.windowNew();
+        if (settings.darkTheme)
+            if (const auto preferences = a.settingsDefault())
+                a.objectSet(preferences, "gtk-application-prefer-dark-theme", *settings.darkTheme ? 1 : 0, nullptr);
+        window = a.windowNew();
         a.windowTitle(window, settings.title.c_str());
         a.windowSize(window, settings.width, settings.height);
         const bool overlay = settings.layout == Layout::overlay;

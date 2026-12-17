@@ -10,6 +10,10 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+### Added
+
+- The GTK window of native rendering goes full screen and back, changes its title, can ask for the dark theme and gives its `GtkWindow` as an escape hatch; the example has a full screen button ([Linux](NATIVE_RENDERING_LINUX.md#window-controls), #1051)
+
 ### Fixed
 
 - Under Linux, a session without a settings service no longer leaves a WebKitGTK page on a 0 x 0 viewport, and an overlay whose page has none is refused (#1048)

@@ -70,6 +70,21 @@ publishes comes from the picture widget: its size in logical units, the scale of
 zero-sized) and the refresh rate of the monitor the surface is on, republished at each frame tick when it changed. A resize
 republishes a new revision of the same generation; closing the window (`close-request`) ends the session before the widgets go.
 
+## Window controls
+
+`setFullscreen(bool)`, `isFullscreen()` and `setTitle()` act on the window after its creation, and `Options::darkTheme`
+asks GTK for its dark or light theme, title bar and `prefers-color-scheme` of the views included. The theme is a setting of
+the display, so it applies to every window of the process; left empty, the session decides. Full screen is a request to
+the compositor: it takes effect after some turns of the loop, the published geometry follows as for any resize, and a
+display without a window manager (a bare X server) ignores it.
+
+For what the adapter does not offer, `nativeHandle()` gives the `GtkWindow*` (#1051). It is an escape hatch: use it on the
+interface thread only, never keep it (it is null once the window has closed), and do not destroy the window, replace its
+child or disconnect the adapter's handlers.
+
+The methods take the names of the frontends' `WindowControl` where it has one. The Win32 and Cocoa surface windows offer
+none of these today.
+
 ## The example's engine and window
 
 `WebFrontNativeRendering --window` is the Linux stage of the [example](NATIVE_RENDERING_EXAMPLE.md): a window of this adapter,
@@ -320,6 +335,10 @@ cmake -S . -B build-gtk -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_ENABLE_TESTING=
 cmake --build build-gtk --target webkitgtk_surface webkitgtk_native_rendering
 ctest --test-dir build-gtk -R "WebKitGTKSurface|WebKitGTKNativeRendering" --output-on-failure
 ```
+
+`window-controls` also runs as a Wayland client of a headless weston (`WebKitGTKSurfaceWayland-window-controls`), where the
+window really covers its output; `WebKitGTKNativeRenderingWayland-fullscreen` does the same with the example's button. Both
+are registered where weston is installed.
 
 `input-regression`, `-overlay` and `-regions` play the [common input page](NATIVE_RENDERING.md#the-input-regression-page) with
 XTest events on a private Xvfb. `conformance`, `conformance-overlay`, `overlay`, `overlay-live`, `close`, `cpu-copy`, `import-refused` and `absent` run everywhere

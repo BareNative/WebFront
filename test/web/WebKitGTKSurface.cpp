@@ -5,7 +5,7 @@
 // WebFront — tests/web
 // Role: A real GTK 4 window with a WebKitGTK 6 view lends a surface of images to the graphics contract (ADR-031, #930).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes conformance, no-resolution, cpu-copy, import-refused, import-dmabuf, absent; exit 77 when the machine lacks what a mode proves
+// LLM: modes conformance, window-controls, no-resolution, cpu-copy, import-refused, import-dmabuf, absent; exit 77 when the machine lacks what a mode proves
 
 #include "InputRegression.hpp"
 #include "XTestPointer.hpp"
@@ -717,6 +717,115 @@ void pumpFor(gtk::Window& window, std::chrono::milliseconds duration) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
 }
 
+/// What a session is told, as the fixture of the window controls reads it.
+class Recorded final : public gfx::ContainerEvents {
+public:
+    gfx::SessionResult containerLost() override {
+        return {};
+    }
+    gfx::SessionResult containerClosed() override {
+        return {};
+    }
+    std::expected<gfx::CreationTicket, gfx::SessionError> surfaceRequested() override {
+        return gfx::CreationTicket{1};
+    }
+    std::expected<gfx::Generation, gfx::SessionError> surfaceAvailable(gfx::NativeSurface surface) override {
+        sink     = static_cast<gtk::GenerationSink*>(surface.handle);
+        geometry = surface.geometry;
+        release  = std::move(surface.release);
+        return gfx::Generation{1};
+    }
+    gfx::SessionResult surfaceLost(gfx::Generation, std::string) override {
+        return {};
+    }
+    gfx::SessionResult surfaceFailed(std::string, gfx::CreationTicket) override {
+        return {};
+    }
+    gfx::SessionResult geometryChanged(gfx::Generation, const gfx::Geometry& value, std::uint64_t) override {
+        geometry = value;
+        return {};
+    }
+    gfx::SessionResult suspend() override {
+        return {};
+    }
+    gfx::SessionResult resume() override {
+        return {};
+    }
+
+    gtk::GenerationSink*         sink{nullptr};
+    std::optional<gfx::Geometry> geometry;
+    std::function<void()>        release;
+};
+
+/// Full screen and back, the title, the theme and the native handle (#1051). A window covers its monitor only under a
+/// window manager or a compositor: on a bare X server the request is made and the size part is not run.
+int windowControls() {
+    gtk::Options options;
+    options.darkTheme = true;
+    options.width     = 600;
+    options.height    = 400;
+    auto window       = gtk::Window::create(options);
+    auto events       = std::make_shared<Recorded>();
+    auto watching     = window->watch(events);
+    window->show();
+    require(pumpUntil(*window,
+                      [&] {
+                          return events->sink && events->geometry && events->geometry->presentable();
+                      }),
+            "no surface was announced");
+    auto& a    = webfront::frontend::detail::webkitgtk::api();
+    int   dark = 0;
+    a.objectGet(a.settingsDefault(), "gtk-application-prefer-dark-theme", &dark, nullptr);
+    require(dark == 1, "the dark theme was not asked for");
+    require(window->nativeHandle() != nullptr, "an open window has no native handle");
+    window->setTitle("renamed");
+    require(std::string_view(a.windowGetTitle(window->nativeHandle())) == "renamed", "the title did not change");
+
+    const auto before  = events->geometry->bounds;
+    const bool managed = window->environment().backend == gtk::Backend::wayland;
+    window->setFullscreen(true);
+    if (managed) {
+        require(pumpUntil(*window,
+                          [&] {
+                              return window->isFullscreen() && events->geometry->bounds.width > before.width && events->geometry->bounds.height > before.height;
+                          }),
+                "full screen did not reach the published geometry");
+        const auto [width, height] = window->pictureSize();
+        const std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4, 0x80);
+        const auto                      shown = window->images()->shownFrames();
+        require(events->sink
+                    ->presentCpu({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), static_cast<std::size_t>(width) * 4, pixels.data()})
+                    .has_value(),
+                "a frame was refused in full screen");
+        require(pumpUntil(*window,
+                          [&] {
+                              return window->images()->shownFrames() > shown;
+                          }),
+                "no frame was shown in full screen");
+        window->setFullscreen(false);
+        require(pumpUntil(*window,
+                          [&] {
+                              return !window->isFullscreen() && events->geometry->bounds == before;
+                          }),
+                "the window did not get its size back");
+    } else {
+        std::cout << "not run: no window manager on this display, the size in full screen is not measured\n";
+        window->setFullscreen(false);
+    }
+    window->close();
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->closed();
+                      }),
+            "the window did not close");
+    require(window->nativeHandle() == nullptr && !window->isFullscreen(), "a closed window kept its handle");
+    window->setFullscreen(true);
+    window->setTitle("gone");
+    if (events->release)
+        events->release();
+    return 0;
+}
+
 /// A session without a settings service leaves GTK's `gtk-xft-dpi` at -1 (#1048): the page must still get the widget's size.
 int noResolution() {
     webfront::frontend::detail::webkitgtk::initialize();
@@ -901,6 +1010,8 @@ int main(int argc, char** argv) {
             return conformance(true);
         if (mode == "overlay")
             return overlay();
+        if (mode == "window-controls")
+            return windowControls();
         if (mode == "no-resolution")
             return noResolution();
         if (mode == "input-regression")
@@ -931,7 +1042,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         std::cerr << "usage: webkitgtk_surface "
-                     "conformance|conformance-overlay|overlay|no-resolution|overlay-live|input-regression|input-regression-overlay|input-regression-regions|"
+                     "conformance|conformance-overlay|overlay|window-controls|no-resolution|overlay-live|input-regression|input-regression-overlay|input-"
+                     "regression-regions|"
                      "close|cpu-copy|"
                      "import-refused|import-"
                      "dmabuf|absent\n";
