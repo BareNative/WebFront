@@ -293,7 +293,8 @@ page dont le script est bloqué garde ses régions, et la scène continue de rec
 `Configuration` ne décrit que le mode. Un conteneur dit, pour un mode donné et par type de pointeur (souris, toucher,
 stylet), ce qu'il fait de l'entrée : `routed` (vérifié avec de vrais événements ou des événements injectés, ce que le
 guide de l'adaptateur précise), `pageOnly` (remise à la page seulement), `unsupported`, ou `unverified` (défaut). Ces
-limites ne participent pas à la négociation : elles informent l'application et la matrice de qualification.
+limites ne participent pas à la négociation : elles informent l'application et la
+[matrice de qualification](../INPUT_DEVICE_QUALIFICATION.md), qui distingue l'observé sur appareil, le simulé, le refusé et le non testé.
 
 #### 10.7 Threads et simulation
 

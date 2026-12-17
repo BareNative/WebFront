@@ -10,6 +10,7 @@
 #pragma once
 
 #include <webfront/components/graphics/Input.hpp>
+#include <webfront/components/graphics/Routing.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -18,6 +19,7 @@
 #include <functional>
 #include <iostream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -325,6 +327,56 @@ inline int runRegions(const Desktop& desktop, const std::function<std::vector<we
          {"touch", "pen", "composition of an input method", "drag and drop", "gestures of the system", "the accessibility tree the system exposes"})
         report("NOT RUN", name, "no injection in an automated session");
     return failures;
+}
+
+/// For a person at the device (#1004): publishes the hole of the scene element as the page would, once. The window must not be
+/// resized afterwards.
+inline void publishHole(webfront::graphics::InputRouter& router, const Desktop& desktop) {
+    namespace gfx = webfront::graphics;
+    std::istringstream values{desktop.evaluate("String(" + sceneHole + ")").value_or("")};
+    double             width = 0, height = 0, x = 0, y = 0, w = 0, h = 0;
+    values >> width >> height >> x >> y >> w >> h;
+    router.surface(1,
+                   {
+                       .bounds = {.x = 0, .y = 0, .width = width, .height = height}
+    });
+    router.view(1);
+    gfx::RegionSet set{.view = 1, .generation = 1, .document = 1, .sequence = 1, .viewportWidth = width, .viewportHeight = height};
+    set.epoch   = router.epoch();
+    set.regions = {
+        {.x = 0, .y = 0, .width = width, .height = height,  .kind = gfx::RegionKind::page},
+        {.x = x, .y = y,     .width = w,      .height = h, .kind = gfx::RegionKind::scene}
+    };
+    if (router.publish(set) != gfx::RegionsVerdict::accepted)
+        std::cout << "the regions of the page were refused: the page keeps every input" << std::endl;
+}
+
+/// Prints what the scene and the page receive until the window is closed: docs/INPUT_DEVICE_QUALIFICATION.md says what to do.
+inline int byHand(const Desktop& desktop, const std::function<std::vector<webfront::graphics::SceneInput>()>& drain, const std::function<bool()>& closed) {
+    namespace gfx = webfront::graphics;
+    using namespace std::chrono_literals;
+    constexpr const char* types[]  = {"mouse", "touch", "pen"};
+    constexpr const char* phases[] = {"began", "moved", "ended", "cancelled", "hover", "left"};
+    std::string           before;
+    std::cout << "do the steps of docs/INPUT_DEVICE_QUALIFICATION.md, then close the window" << std::endl;
+    while (!closed()) {
+        desktop.pump(50ms);
+        for (const auto& input : drain()) {
+            if (const auto* pointer = std::get_if<gfx::ScenePointer>(&input))
+                std::cout << "scene " << types[static_cast<int>(pointer->event.type)] << ' ' << pointer->event.contact << ' '
+                          << phases[static_cast<int>(pointer->event.phase)] << " at " << pointer->at.x << ' ' << pointer->at.y
+                          << (pointer->event.pressure ? " pressure " + std::to_string(*pointer->event.pressure) : std::string{}) << std::endl;
+            else if (const auto* wheel = std::get_if<gfx::SceneWheel>(&input))
+                std::cout << "scene wheel " << wheel->event.deltaX << ' ' << wheel->event.deltaY << std::endl;
+            else
+                std::cout << "scene gesture" << std::endl;
+        }
+        const auto now = desktop.evaluate("JSON.stringify([seen, document.activeElement.id, document.getElementById('first').value])");
+        if (now && *now != before)
+            std::cout << "page " << *now << std::endl;
+        before = now.value_or(before);
+    }
+    return 0;
 }
 
 }  // namespace inputregression

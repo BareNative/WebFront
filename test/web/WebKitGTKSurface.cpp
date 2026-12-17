@@ -711,7 +711,7 @@ void pumpFor(gtk::Window& window, std::chrono::milliseconds duration) {
 }
 
 /// The common regression page (#999) with the events of a private X server: in the panel, beside the scene, or over it.
-int inputRegression(bool over, bool regions = false) {
+int inputRegression(bool over, bool regions = false, bool byHand = false) {
     gtk::Options options;
     options.layout = over ? gtk::Layout::overlay : gtk::Layout::panel;
     auto window    = gtk::Window::create(options);
@@ -735,6 +735,32 @@ int inputRegression(bool over, bool regions = false) {
                           return window->evaluate("document.title").value_or("") == "input regression";
                       }),
             "the page never loaded");
+    if (byHand) {
+        inputregression::Desktop hand;
+        hand.evaluate = [&](const std::string& expression) {
+            return window->evaluate(expression);
+        };
+        hand.pump = [&](std::chrono::milliseconds time) {
+            pumpFor(*window, time);
+        };
+        auto             queue = std::make_shared<gfx::SceneInputQueue>();
+        gfx::InputRouter router{queue};
+        if (regions) {
+            inputregression::publishHole(router, hand);
+            window->routeInputs({.router = &router, .synchronize = {}});
+        }
+        const int code = inputregression::byHand(
+            hand,
+            [&] {
+                return queue->drain();
+            },
+            [&] {
+                return window->closed();
+            });
+        window->routeInputs({});
+        return code;
+    }
+
     xinject::Pointer pointer{[&window](std::chrono::milliseconds time) {
                                  pumpFor(*window, time);
                              },
@@ -841,6 +867,8 @@ int main(int argc, char** argv) {
             return overlay();
         if (mode == "input-regression")
             return inputRegression(false);
+        if (mode == "input-by-hand" || mode == "input-by-hand-regions")  // docs/INPUT_DEVICE_QUALIFICATION.md
+            return inputRegression(true, mode == "input-by-hand-regions", true);
         if (mode == "input-regression-regions")
             return inputRegression(true, true);
         if (mode == "input-regression-overlay")
