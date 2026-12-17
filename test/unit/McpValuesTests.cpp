@@ -49,10 +49,10 @@ struct Narrow {
     float ratio{};
 };
 struct Bag {
-    std::map<std::string, int>              counts;
-    std::unordered_map<std::string, Range>  ranges;
-    std::variant<int, std::string, Range>   choice;
-    std::vector<std::string> many;
+    std::map<std::string, int>             counts;
+    std::unordered_map<std::string, Range> ranges;
+    std::variant<int, std::string, Range>  choice;
+    std::vector<std::string>               many;
 };
 struct Impossible {
     float ratio{};
@@ -450,9 +450,7 @@ const Scenario mcpValueDictionariesAndVariants{
             bag.choice        = std::string("é");
             bag.many          = {"x", "y"};
             const auto result = values::encode<Bag>(bag);
-            checkEqual(
-                result.structured,
-                R"({"counts":{"a":1,"b":2},"ranges":{"z":{"low":0,"high":1}},"choice":{"index":1,"value":"é"},"many":["x","y"]})");
+            checkEqual(result.structured, R"({"counts":{"a":1,"b":2},"ranges":{"z":{"low":0,"high":1}},"choice":{"index":1,"value":"é"},"many":["x","y"]})");
             const auto bare = values::encode<std::map<std::string, int>>({
                 {"k", 1}
             });

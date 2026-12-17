@@ -106,7 +106,7 @@ public:
     }
 
 private:
-    CodeTools(App& application, Options options) : app(application), settings(std::move(options)) {}
+    CodeTools(App& application, Options options) : app(application), settings(std::move(options)) { }
 
     std::vector<std::string> withheld() const {
         std::vector<std::string> list{std::string(code::names::read), std::string(code::names::api)};
@@ -213,7 +213,7 @@ private:
         }
         return {.structured = "{\"value\":" + outcome.value + ",\"log\":" + json::quote(outcome.log) + ",\"logCut\":" + (outcome.logCut ? "true" : "false")
                               + ",\"calls\":" + std::to_string(outcome.calls) + "}",
-                .text = {}};
+                .text       = {}};
     }
 
     ResultTask<JsonResult> execute(std::shared_ptr<CodeTools> keep, Reach reach, Call call, std::string arguments) {
@@ -262,8 +262,8 @@ private:
                     // The script still waited for a view: it never ran, and its delay is used up all the same.
                     const std::scoped_lock lock{told->mutex};
                     Outcome                late;
-                    late.code    = std::string(bridge_code::timeout);
-                    late.message = "The script did not start within its delay: no view could run it. Nothing was executed.";
+                    late.code     = std::string(bridge_code::timeout);
+                    late.message  = "The script did not start within its delay: no view could run it. Nothing was executed.";
                     told->outcome = std::move(late);
                 }
                 continue;

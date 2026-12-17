@@ -127,79 +127,77 @@ const Scenario codeOneRunnerPerApplication{"One runner serves the scripts of an 
                                                });
                                            }};
 
-const Scenario codeRunnerWaits{
-    "A script that waits for a view is told once, whatever ends the wait",
-    [] {
-        using Runner = code::ScriptRunner<webfront::WebFront>;
-        then("its delay counts from the call: a view that comes too late is a timeout, and nothing ran", [] {
-            Headless headless;
-            Runner::Options options;
-            options.openDelay  = 2s;
-            options.openHidden = [] { };
-            Runner runner{headless.app, headless.service->shared(), options};
-            auto   request            = headless.request();
-            request.limits.duration   = 120ms;
-            auto promise = std::make_shared<std::promise<code::Outcome>>();
-            auto future  = promise->get_future();
-            runner.run(std::move(request), [promise](code::Outcome outcome) {
-                promise->set_value(std::move(outcome));
-            });
-            require(future.wait_for(5s) == std::future_status::ready);
-            const auto outcome = future.get();
-            checkEqual(outcome.code, std::string(webfront::bridge_code::timeout));
-            check(outcome.message.find("Nothing was executed") != std::string::npos);
-        });
-        then("a runner destroyed meanwhile leaves the waiting request what it needs to be told", [] {
-            Headless headless;
-            Runner::Options options;
-            options.openDelay  = 150ms;
-            options.openHidden = [] { };
-            auto runner  = std::make_unique<Runner>(headless.app, headless.service->shared(), options);
-            auto promise = std::make_shared<std::promise<code::Outcome>>();
-            auto future  = promise->get_future();
-            runner->run(headless.request(), [promise](code::Outcome outcome) {
-                promise->set_value(std::move(outcome));
-            });
-            runner.reset();
-            require(future.wait_for(5s) == std::future_status::ready);
-            checkEqual(future.get().code, std::string(code::codes::noView));
-        });
-        then("a request cancelled while it waits is told what its owner said, and nothing ran", [] {
-            Headless headless;
-            Runner::Options options;
-            options.openDelay  = 30s;
-            options.openHidden = [] { };
-            Runner runner{headless.app, headless.service->shared(), options};
-            auto   handle  = std::make_shared<code::Handle>();
-            auto   promise = std::make_shared<std::promise<code::Outcome>>();
-            auto   future  = promise->get_future();
-            runner.run(
-                headless.request(),
-                [promise](code::Outcome outcome) {
-                    promise->set_value(std::move(outcome));
-                },
-                handle);
-            handle->cancel("bench.stopped", "The caller gave up");
-            require(future.wait_for(5s) == std::future_status::ready);
-            const auto outcome = future.get();
-            checkEqual(outcome.code, std::string("bench.stopped"));
-            checkEqual(outcome.message, std::string("The caller gave up"));
-        });
-        then("the stop of the application tells it that nothing ran", [] {
-            auto promise = std::make_shared<std::promise<code::Outcome>>();
-            auto future  = promise->get_future();
-            {
-                Headless headless;
-                Runner::Options options;
-                options.openDelay  = 60s;
-                options.openHidden = [] { };
-                Runner runner{headless.app, headless.service->shared(), options};
-                runner.run(headless.request(), [promise](code::Outcome outcome) {
-                    promise->set_value(std::move(outcome));
-                });
-                std::this_thread::sleep_for(100ms);
-            }  // the application stops here, with the request still waiting
-            require(future.wait_for(5s) == std::future_status::ready);
-            checkEqual(future.get().code, std::string(webfront::bridge_code::cancelled));
-        });
-    }};
+const Scenario codeRunnerWaits{"A script that waits for a view is told once, whatever ends the wait", [] {
+                                   using Runner = code::ScriptRunner<webfront::WebFront>;
+                                   then("its delay counts from the call: a view that comes too late is a timeout, and nothing ran", [] {
+                                       Headless        headless;
+                                       Runner::Options options;
+                                       options.openDelay  = 2s;
+                                       options.openHidden = [] { };
+                                       Runner runner{headless.app, headless.service->shared(), options};
+                                       auto   request          = headless.request();
+                                       request.limits.duration = 120ms;
+                                       auto promise            = std::make_shared<std::promise<code::Outcome>>();
+                                       auto future             = promise->get_future();
+                                       runner.run(std::move(request), [promise](code::Outcome outcome) {
+                                           promise->set_value(std::move(outcome));
+                                       });
+                                       require(future.wait_for(5s) == std::future_status::ready);
+                                       const auto outcome = future.get();
+                                       checkEqual(outcome.code, std::string(webfront::bridge_code::timeout));
+                                       check(outcome.message.find("Nothing was executed") != std::string::npos);
+                                   });
+                                   then("a runner destroyed meanwhile leaves the waiting request what it needs to be told", [] {
+                                       Headless        headless;
+                                       Runner::Options options;
+                                       options.openDelay  = 150ms;
+                                       options.openHidden = [] { };
+                                       auto runner        = std::make_unique<Runner>(headless.app, headless.service->shared(), options);
+                                       auto promise       = std::make_shared<std::promise<code::Outcome>>();
+                                       auto future        = promise->get_future();
+                                       runner->run(headless.request(), [promise](code::Outcome outcome) {
+                                           promise->set_value(std::move(outcome));
+                                       });
+                                       runner.reset();
+                                       require(future.wait_for(5s) == std::future_status::ready);
+                                       checkEqual(future.get().code, std::string(code::codes::noView));
+                                   });
+                                   then("a request cancelled while it waits is told what its owner said, and nothing ran", [] {
+                                       Headless        headless;
+                                       Runner::Options options;
+                                       options.openDelay  = 30s;
+                                       options.openHidden = [] { };
+                                       Runner runner{headless.app, headless.service->shared(), options};
+                                       auto   handle  = std::make_shared<code::Handle>();
+                                       auto   promise = std::make_shared<std::promise<code::Outcome>>();
+                                       auto   future  = promise->get_future();
+                                       runner.run(
+                                           headless.request(),
+                                           [promise](code::Outcome outcome) {
+                                               promise->set_value(std::move(outcome));
+                                           },
+                                           handle);
+                                       handle->cancel("bench.stopped", "The caller gave up");
+                                       require(future.wait_for(5s) == std::future_status::ready);
+                                       const auto outcome = future.get();
+                                       checkEqual(outcome.code, std::string("bench.stopped"));
+                                       checkEqual(outcome.message, std::string("The caller gave up"));
+                                   });
+                                   then("the stop of the application tells it that nothing ran", [] {
+                                       auto promise = std::make_shared<std::promise<code::Outcome>>();
+                                       auto future  = promise->get_future();
+                                       {
+                                           Headless        headless;
+                                           Runner::Options options;
+                                           options.openDelay  = 60s;
+                                           options.openHidden = [] { };
+                                           Runner runner{headless.app, headless.service->shared(), options};
+                                           runner.run(headless.request(), [promise](code::Outcome outcome) {
+                                               promise->set_value(std::move(outcome));
+                                           });
+                                           std::this_thread::sleep_for(100ms);
+                                       }  // the application stops here, with the request still waiting
+                                       require(future.wait_for(5s) == std::future_status::ready);
+                                       checkEqual(future.get().code, std::string(webfront::bridge_code::cancelled));
+                                   });
+                               }};

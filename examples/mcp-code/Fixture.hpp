@@ -67,14 +67,14 @@ template <>
 struct webfront::bridge::Struct<mcp_code::Measurement> {
     static constexpr std::string_view name   = "Measurement";
     static constexpr auto             fields = std::tuple{field("pin", &mcp_code::Measurement::pin),
-                                              field("volts", &mcp_code::Measurement::volts),
-                                              field("unit", &mcp_code::Measurement::unit)};
+                                                          field("volts", &mcp_code::Measurement::volts),
+                                                          field("unit", &mcp_code::Measurement::unit)};
 };
 template <>
 struct webfront::bridge::Struct<mcp_code::LogArguments> {
     static constexpr std::string_view name   = "LogArguments";
     static constexpr auto             fields = std::tuple{field("offset", &mcp_code::LogArguments::offset, 0, 19999),
-                                              field("limit", &mcp_code::LogArguments::limit, 1, 500)};
+                                                          field("limit", &mcp_code::LogArguments::limit, 1, 500)};
 };
 template <>
 struct webfront::bridge::Struct<mcp_code::LogPage> {

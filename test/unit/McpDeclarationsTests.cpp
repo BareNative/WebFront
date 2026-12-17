@@ -42,9 +42,9 @@ template <>
 struct webfront::bridge::Struct<mcpdeclarationstests::Reading> {
     static constexpr std::string_view name   = "Reading";
     static constexpr auto             fields = std::tuple{field("value", &mcpdeclarationstests::Reading::value),
-                                              field("unit", &mcpdeclarationstests::Reading::unit),
-                                              field("samples", &mcpdeclarationstests::Reading::samples),
-                                              field("history", &mcpdeclarationstests::Reading::history)};
+                                                          field("unit", &mcpdeclarationstests::Reading::unit),
+                                                          field("samples", &mcpdeclarationstests::Reading::samples),
+                                                          field("history", &mcpdeclarationstests::Reading::history)};
 };
 
 namespace {
@@ -67,7 +67,7 @@ webfront::WebFront& catalogue(webfront::WebFront& app) {
             return Reading{};
         },
         mcp::expose{.model = true, .readOnly = true, .description = "Measure a signal on a pin"});
-    app.mcpTool("reset", [] {}, mcp::expose{.model = true, .description = "Reset the bench"});
+    app.mcpTool("reset", [] { }, mcp::expose{.model = true, .description = "Reset the bench"});
     app.mcpTool(
         "count",
         [] {
@@ -89,7 +89,7 @@ webfront::WebFront& catalogue(webfront::WebFront& app) {
         },
         mcp::expose{.model = true, .description = "A tool that announces no result"},
         mcp::JsonSchema{.input = R"({"type":"object","properties":{"what":{"type":"string"}}})"});
-    app.mcpTool("panel", [](const Pin&) {}, mcp::expose{.app = true, .description = "Only for a view"});
+    app.mcpTool("panel", [](const Pin&) { }, mcp::expose{.app = true, .description = "Only for a view"});
     return app;
 }
 
@@ -106,7 +106,8 @@ const Scenario mcpTypeScriptTypes{
             requireEqual(ts(R"({"type":"array","items":{"type":"number"}})"), std::string("number[]"));
             requireEqual(ts(R"({"type":"array","items":{"anyOf":[{"type":"string"},{"type":"null"}]}})"), std::string("Array<(string | null)>"));
             requireEqual(ts(R"({"type":["string","null"]})"), std::string("(string | null)"));
-            requireEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"},{"type":"number"}],"minItems":2,"items":false})"), std::string("[string, number]"));
+            requireEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"},{"type":"number"}],"minItems":2,"items":false})"),
+                         std::string("[string, number]"));
         });
         then("an enumeration and a constant are literals", [] {
             requireEqual(ts(R"({"enum":["a","b",3,null]})"), std::string(R"(("a" | "b" | 3 | null))"));
@@ -142,40 +143,41 @@ const Scenario mcpTypeScriptTypes{
         });
     }};
 
-const Scenario mcpCatalogueDeclarations{"The declarations of the catalogue describe what a script may call", [] {
-                                            webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
-                                            catalogue(app);
-                                            const auto text = mcp::typeScriptDeclarations(app, "bench");
-                                            then("each tool of the model is a method with its arguments and its structured result", [&] {
-                                                check(contains(text, "declare const tools: {"));
-                                                check(contains(text, "/** Measure a signal on a pin. Read-only. */"));
-                                                check(contains(text,
-                                                               "measure(input: {\n    pin: number;\n    label: string;\n  }): Promise<{\n    value: number;"));
-                                                check(contains(text, "samples: (number | null);"));
-                                                check(contains(text, "history: number[];"));
-                                            });
-                                            then("a tool without arguments takes none, and one without result resolves to void", [&] {
-                                                check(contains(text, "reset(): Promise<void>;"));
-                                                check(contains(text, "count(): Promise<{\n    value: number;\n  }>;"));
-                                            });
-                                            then("a tool with its own schema gets its types, or `unknown` when it announces no result", [&] {
-                                                check(contains(text, "notes(input?: Record<string, unknown>): Promise<{\n    notes: string[];\n    [key: string]: unknown;\n  }>;"));
-                                                check(contains(text, "legacy(input?: {\n    what?: string;\n    [key: string]: unknown;\n  }): Promise<unknown>;"));
-                                            });
-                                            then("a tool for a view alone is not there", [&] {
-                                                check(!contains(text, "panel("));
-                                            });
-                                            then("a script that must not write sees the tools that only read", [&] {
-                                                const auto reading = mcp::typeScriptDeclarations(app, "bench", {.readOnlyOnly = true});
-                                                check(contains(reading, "measure("));
-                                                check(!contains(reading, "reset("));
-                                                check(!contains(reading, "legacy("));
-                                            });
-                                            then("the same text is the one a running service serves", [&] {
-                                                const auto service = mcp::serve(app, {.name = "bench"});
-                                                requireEqual(service->declarations(), text);
-                                            });
-                                        }};
+const Scenario mcpCatalogueDeclarations{
+    "The declarations of the catalogue describe what a script may call",
+    [] {
+        webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
+        catalogue(app);
+        const auto text = mcp::typeScriptDeclarations(app, "bench");
+        then("each tool of the model is a method with its arguments and its structured result", [&] {
+            check(contains(text, "declare const tools: {"));
+            check(contains(text, "/** Measure a signal on a pin. Read-only. */"));
+            check(contains(text, "measure(input: {\n    pin: number;\n    label: string;\n  }): Promise<{\n    value: number;"));
+            check(contains(text, "samples: (number | null);"));
+            check(contains(text, "history: number[];"));
+        });
+        then("a tool without arguments takes none, and one without result resolves to void", [&] {
+            check(contains(text, "reset(): Promise<void>;"));
+            check(contains(text, "count(): Promise<{\n    value: number;\n  }>;"));
+        });
+        then("a tool with its own schema gets its types, or `unknown` when it announces no result", [&] {
+            check(contains(text, "notes(input?: Record<string, unknown>): Promise<{\n    notes: string[];\n    [key: string]: unknown;\n  }>;"));
+            check(contains(text, "legacy(input?: {\n    what?: string;\n    [key: string]: unknown;\n  }): Promise<unknown>;"));
+        });
+        then("a tool for a view alone is not there", [&] {
+            check(!contains(text, "panel("));
+        });
+        then("a script that must not write sees the tools that only read", [&] {
+            const auto reading = mcp::typeScriptDeclarations(app, "bench", {.readOnlyOnly = true});
+            check(contains(reading, "measure("));
+            check(!contains(reading, "reset("));
+            check(!contains(reading, "legacy("));
+        });
+        then("the same text is the one a running service serves", [&] {
+            const auto service = mcp::serve(app, {.name = "bench"});
+            requireEqual(service->declarations(), text);
+        });
+    }};
 
 const Scenario mcpOutputSchemaNotice{"A tool of the model without an announced result is noticed", [] {
                                          webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
@@ -187,59 +189,63 @@ const Scenario mcpOutputSchemaNotice{"A tool of the model without an announced r
                                          });
                                      }};
 
-const Scenario mcpDeclarationEdges{"Declarations are valid and honest for the schemas that are easy to get wrong", [] {
-                                       then("a tuple has the length the schema allows", [] {
-                                           checkEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"},{"type":"number"}],"minItems":2,"items":false})"), "[string, number]");
-                                           checkEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"},{"type":"number"}]})"), "[string?, number?, ...unknown[]]");
-                                           checkEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"}],"minItems":1,"items":{"type":"number"}})"), "[string, ...number[]]");
-                                       });
-                                       then("named members do not conflict with the schema of the others", [] {
-                                           const auto text = ts(R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":{"type":"number"}})");
-                                           check(contains(text, "name: string;"));
-                                           check(contains(text, "[key: string]: unknown;"));
-                                       });
-                                       then("a boolean schema for a member keeps the other members of the object", [] {
-                                           const auto text = ts(R"({"type":"object","properties":{"metadata":true,"never":false,"name":{"type":"string"}},"required":["name"],"additionalProperties":false})");
-                                           check(contains(text, "metadata?: unknown;"));
-                                           check(contains(text, "name: string;"));
-                                           check(!contains(text, "never"));
-                                       });
-                                       then("an object that leaves other members open says so, and one that closes them does not", [] {
-                                           check(contains(ts(R"({"type":"object","properties":{"name":{"type":"string"}}})"), "[key: string]: unknown;"));
-                                           check(!contains(ts(R"({"type":"object","properties":{"name":{"type":"string"}},"additionalProperties":false})"), "[key: string]"));
-                                       });
-                                       then("a schema that constrains the whole object keeps its parameter", [] {
-                                           mcp::detail::Tool pattern;
-                                           pattern.inputSchema = R"({"type":"object","patternProperties":{"^x":{"type":"number"}},"additionalProperties":false})";
-                                           check(!mcp::detail::takesNothing(pattern));
-                                           mcp::detail::Tool counted;
-                                           counted.inputSchema = R"({"type":"object","properties":{"a":{"type":"number"}},"minProperties":1})";
-                                           check(!mcp::detail::inputOptional(counted));
-                                       });
-                                       then("a description is cut between two characters, never in the middle of one", [] {
-                                           std::string description(398, 'a');
-                                           description += "\xC3\xA9\xC3\xA9";  // the first é ends at the 400th byte, the second would end at the 402nd
-                                           const auto text = ts("{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"string\",\"description\":\"" + description + "\"}}}");
-                                           check(contains(text, std::string(398, 'a') + "\xC3\xA9"));
-                                           check(!contains(text, std::string(398, 'a') + "\xC3\xA9\xC3\xA9"));
-                                           const auto before = text.find(std::string(398, 'a'));
-                                           const auto after  = text.find("*/");
-                                           require(before != std::string::npos && after != std::string::npos);
-                                           const auto written = text.substr(before, after - before);
-                                           for (std::size_t i = 0; i < written.size(); ++i) {
-                                               const auto c = static_cast<unsigned char>(written[i]);
-                                               if (c >= 0xC0) {
-                                                   require(i + 1 < written.size());
-                                                   check((static_cast<unsigned char>(written[i + 1]) & 0xC0) == 0x80);
-                                               }
-                                           }
-                                       });
-                                       then("a parameter stays mandatory when the schema may refuse an empty object", [] {
-                                           mcp::detail::Tool composed;
-                                           composed.inputSchema = R"({"type":"object","oneOf":[{"required":["a"]},{"required":["b"]}],"properties":{"a":{"type":"number"},"b":{"type":"number"}}})";
-                                           check(!mcp::detail::inputOptional(composed));
-                                           mcp::detail::Tool plain;
-                                           plain.inputSchema = R"({"type":"object","properties":{"a":{"type":"number"}}})";
-                                           check(mcp::detail::inputOptional(plain));
-                                       });
-                                   }};
+const Scenario mcpDeclarationEdges{
+    "Declarations are valid and honest for the schemas that are easy to get wrong",
+    [] {
+        then("a tuple has the length the schema allows", [] {
+            checkEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"},{"type":"number"}],"minItems":2,"items":false})"), "[string, number]");
+            checkEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"},{"type":"number"}]})"), "[string?, number?, ...unknown[]]");
+            checkEqual(ts(R"({"type":"array","prefixItems":[{"type":"string"}],"minItems":1,"items":{"type":"number"}})"), "[string, ...number[]]");
+        });
+        then("named members do not conflict with the schema of the others", [] {
+            const auto text = ts(R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":{"type":"number"}})");
+            check(contains(text, "name: string;"));
+            check(contains(text, "[key: string]: unknown;"));
+        });
+        then("a boolean schema for a member keeps the other members of the object", [] {
+            const auto text = ts(
+                R"({"type":"object","properties":{"metadata":true,"never":false,"name":{"type":"string"}},"required":["name"],"additionalProperties":false})");
+            check(contains(text, "metadata?: unknown;"));
+            check(contains(text, "name: string;"));
+            check(!contains(text, "never"));
+        });
+        then("an object that leaves other members open says so, and one that closes them does not", [] {
+            check(contains(ts(R"({"type":"object","properties":{"name":{"type":"string"}}})"), "[key: string]: unknown;"));
+            check(!contains(ts(R"({"type":"object","properties":{"name":{"type":"string"}},"additionalProperties":false})"), "[key: string]"));
+        });
+        then("a schema that constrains the whole object keeps its parameter", [] {
+            mcp::detail::Tool pattern;
+            pattern.inputSchema = R"({"type":"object","patternProperties":{"^x":{"type":"number"}},"additionalProperties":false})";
+            check(!mcp::detail::takesNothing(pattern));
+            mcp::detail::Tool counted;
+            counted.inputSchema = R"({"type":"object","properties":{"a":{"type":"number"}},"minProperties":1})";
+            check(!mcp::detail::inputOptional(counted));
+        });
+        then("a description is cut between two characters, never in the middle of one", [] {
+            std::string description(398, 'a');
+            description    += "\xC3\xA9\xC3\xA9";  // the first é ends at the 400th byte, the second would end at the 402nd
+            const auto text = ts("{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"string\",\"description\":\"" + description + "\"}}}");
+            check(contains(text, std::string(398, 'a') + "\xC3\xA9"));
+            check(!contains(text, std::string(398, 'a') + "\xC3\xA9\xC3\xA9"));
+            const auto before = text.find(std::string(398, 'a'));
+            const auto after  = text.find("*/");
+            require(before != std::string::npos && after != std::string::npos);
+            const auto written = text.substr(before, after - before);
+            for (std::size_t i = 0; i < written.size(); ++i) {
+                const auto c = static_cast<unsigned char>(written[i]);
+                if (c >= 0xC0) {
+                    require(i + 1 < written.size());
+                    check((static_cast<unsigned char>(written[i + 1]) & 0xC0) == 0x80);
+                }
+            }
+        });
+        then("a parameter stays mandatory when the schema may refuse an empty object", [] {
+            mcp::detail::Tool composed;
+            composed.inputSchema =
+                R"({"type":"object","oneOf":[{"required":["a"]},{"required":["b"]}],"properties":{"a":{"type":"number"},"b":{"type":"number"}}})";
+            check(!mcp::detail::inputOptional(composed));
+            mcp::detail::Tool plain;
+            plain.inputSchema = R"({"type":"object","properties":{"a":{"type":"number"}}})";
+            check(mcp::detail::inputOptional(plain));
+        });
+    }};

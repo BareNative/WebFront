@@ -56,20 +56,20 @@ template <>
 struct webfront::bridge::Struct<Probe> {
     static constexpr std::string_view name   = "Probe";
     static constexpr auto             fields = std::tuple{field("pin", &Probe::pin, 0, 30),
-                                              field("label", &Probe::label),
-                                              field("average", &Probe::average),
-                                              field("samples", &Probe::samples),
-                                              field("ranges", &Probe::ranges),
-                                              field("note", &Probe::note)};
+                                                          field("label", &Probe::label),
+                                                          field("average", &Probe::average),
+                                                          field("samples", &Probe::samples),
+                                                          field("ranges", &Probe::ranges),
+                                                          field("note", &Probe::note)};
 };
 template <>
 struct webfront::bridge::Struct<Reading> {
     static constexpr std::string_view name   = "Reading";
     static constexpr auto             fields = std::tuple{field("value", &Reading::value),
-                                              field("unit", &Reading::unit),
-                                              field("samples", &Reading::samples),
-                                              field("history", &Reading::history),
-                                              field("range", &Reading::range)};
+                                                          field("unit", &Reading::unit),
+                                                          field("samples", &Reading::samples),
+                                                          field("history", &Reading::history),
+                                                          field("range", &Reading::range)};
 };
 
 int main(int argc, char** argv) {
@@ -102,7 +102,7 @@ int main(int argc, char** argv) {
             return std::vector<int>{1, 2};
         },
         mcp::expose{.model = true, .readOnly = true, .description = "The pins in use"});
-    app.mcpTool("reset", [] {}, mcp::expose{.model = true, .description = "Reset the bench"});
+    app.mcpTool("reset", [] { }, mcp::expose{.model = true, .description = "Reset the bench"});
     app.mcpTool(
         "settings",
         [](const std::string&) {
@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
         },
         mcp::expose{.model = true, .description = "A tool that announces no result"},
         mcp::JsonSchema{.input = R"({"type":"object","properties":{"what":{"type":"string"}}})"});
-    app.mcpTool("view_only", [](const Probe&) {}, mcp::expose{.app = true, .description = "A tool for a view alone"});
+    app.mcpTool("view_only", [](const Probe&) { }, mcp::expose{.app = true, .description = "A tool for a view alone"});
 
     const std::filesystem::path output = argv[1];
     if (output.has_parent_path())

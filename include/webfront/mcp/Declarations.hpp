@@ -176,7 +176,7 @@ inline std::string objectType(const transport::Object& schema, std::size_t depth
         // The schema of the other members does not cover the named ones: with named members the index signature must admit
         // them too, which `unknown` does for any type.
         const auto others = schema.has("properties") ? std::string("unknown") : translate(extra, depth + 1, inner);
-        body += inner + "[key: string]: " + others + ";\n";
+        body             += inner + "[key: string]: " + others + ";\n";
     }
     return body.empty() ? "{}" : "{\n" + body + std::string(indent) + "}";
 }
@@ -289,8 +289,22 @@ inline bool callableByCode(const Tool& tool, const DeclarationOptions& options) 
 /// Whether the schema constrains the object as a whole, beyond its named properties: a composition, a reference, a count of
 /// members, a pattern of names. Such a schema cannot be judged from `properties` and `required` alone.
 inline bool constrainsWhole(const transport::Object& schema) {
-    for (const auto* key : {"anyOf", "oneOf", "allOf", "not", "if", "then", "else", "$ref", "dependentRequired", "dependentSchemas", "dependencies",
-                            "minProperties", "maxProperties", "patternProperties", "propertyNames", "unevaluatedProperties"})
+    for (const auto* key : {"anyOf",
+                            "oneOf",
+                            "allOf",
+                            "not",
+                            "if",
+                            "then",
+                            "else",
+                            "$ref",
+                            "dependentRequired",
+                            "dependentSchemas",
+                            "dependencies",
+                            "minProperties",
+                            "maxProperties",
+                            "patternProperties",
+                            "propertyNames",
+                            "unevaluatedProperties"})
         if (schema.has(key))
             return true;
     return false;
