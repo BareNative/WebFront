@@ -41,6 +41,8 @@ public:
 
     /// How many frames the engine presented: it finishes a frame it dropped as it finishes the others.
     std::function<std::uint64_t()> presented{};
+    /// When the GPU finished the last frame: the presenter's own completion comes after the presentation call.
+    std::function<std::int64_t()> drawnAt{};
 
     void start() {
         const std::scoped_lock lock{mutex};
@@ -50,7 +52,10 @@ public:
     /// An input was given to the page now: the first frame that composes another image answers it.
     void input() {
         const std::scoped_lock lock{mutex};
-        pending = Pending{nowNanoseconds(), shownImage ? shownImage() : 0};
+        if (pending)
+            ++unanswered;  // the next image answers the oldest input still waiting: this one is not timed
+        else
+            pending = Pending{nowNanoseconds(), shownImage ? shownImage() : 0};
     }
     void observe(const FrameEvent& event) {
         namespace measure = webfront::graphics::measure;
@@ -68,12 +73,17 @@ public:
             }
         }
         record.at[static_cast<std::size_t>(measure::Stage::submission)]   = measure::Nanoseconds{event.submitted};
-        record.at[static_cast<std::size_t>(measure::Stage::presentation)] = measure::Nanoseconds{event.completed};
+        record.at[static_cast<std::size_t>(measure::Stage::presentation)] = measure::Nanoseconds{drawnAt ? drawnAt() : event.completed};
         if (pending && shownImage && shownImage() != pending->image) {
             record.input = measure::Nanoseconds{pending->time};
             pending.reset();
         }
         frames.push_back(record);
+    }
+    /// The inputs that have no latency of their own: given while an earlier one waited, or still waiting.
+    [[nodiscard]] std::uint64_t untimedInputs() {
+        const std::scoped_lock lock{mutex};
+        return unanswered + (pending ? 1 : 0);
     }
     [[nodiscard]] std::vector<webfront::graphics::measure::FrameRecord> take() {
         const std::scoped_lock lock{mutex};
@@ -89,6 +99,7 @@ private:
     std::mutex                                            mutex;
     bool                                                  recording{false};
     std::uint64_t                                         counted{0};
+    std::uint64_t                                         unanswered{0};
     std::optional<Pending>                                pending;
     std::vector<webfront::graphics::measure::FrameRecord> frames;
 };

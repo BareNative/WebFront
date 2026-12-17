@@ -684,6 +684,10 @@ public:
     [[nodiscard]] std::uint64_t presented() const noexcept {
         return frames.load();
     }
+    /// When the GPU said the last frame was done, before it was given to the presentation; on the steady clock.
+    [[nodiscard]] std::int64_t drawnAt() const noexcept {
+        return drawn.load();
+    }
     /// The number of the interface's image the last frame composed; 0 before one.
     [[nodiscard]] std::uint64_t shownImage() const noexcept {
         return composedImage.load();
@@ -894,6 +898,7 @@ private:
                         VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
         if (!commands.run(*device, acquired, rendered[at]))
             return fail("the device refused the frame");
+        drawn = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if (keep) {
             const std::scoped_lock lock{mutex};
             last.width     = width;
@@ -976,6 +981,7 @@ private:
     std::atomic<bool>                                    interrupted{false};
     std::atomic<bool>                                    capturing{false};
     std::atomic<std::uint64_t>                           frames{0}, withInterface{0}, composedImage{0};
+    std::atomic<std::int64_t>                            drawn{0};
     mutable std::mutex                                   mutex;
     std::optional<webfront::graphics::UiTextureExchange> exchange;
     ComposedCapture                                      last;

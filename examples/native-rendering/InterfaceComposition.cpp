@@ -346,6 +346,9 @@ int run(const Options& options) {
     recorder.shownImage = [&engine] {
         return engine.shownImage();
     };
+    recorder.drawnAt = [&engine] {
+        return engine.drawnAt();
+    };
     recorder.presented = [&engine] {
         return engine.presented();
     };
@@ -452,6 +455,8 @@ int run(const Options& options) {
                     static_cast<unsigned long long>(copies),
                     memory,
                     processes.size());
+        if (options.inputs)
+            std::printf("%llu inputs without a latency of their own\n", static_cast<unsigned long long>(recorder.untimedInputs()));
         return trace.frames.empty() ? 1 : 0;
     }
 
