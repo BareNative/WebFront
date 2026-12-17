@@ -8,6 +8,7 @@
 // LLM: deterministic: the engine thread only moves when a step of the test lets a frame finish (SimulatedEngine in manual mode)
 
 #include "../../examples/native-rendering/Engine.hpp"
+#include "../../examples/native-rendering/FrameMarker.hpp"
 #include "../../examples/native-rendering/Presenter.hpp"
 #include "../../examples/native-rendering/RunTrace.hpp"
 #include "../../examples/native-rendering/SceneControls.hpp"
@@ -120,6 +121,23 @@ const Scenario sceneIsReproducible{"A frame is a pure function of its tick and i
                                            });
                                        });
                                    }};
+
+const Scenario frameMarkerNamesItsFrame{"The marker of a measured frame names it, and other pixels are not taken for one", {"native-rendering"}, [] {
+                                            then("a marker reads back as the sequence it was drawn for, over 24 bits", [] {
+                                                for (const std::uint64_t sequence : {0ULL, 1ULL, 255ULL, 256ULL, 65'537ULL, 0xFFFFFFULL}) {
+                                                    const auto read = readFrameMarker(frameMarker(sequence));
+                                                    require(read.has_value());
+                                                    checkEqual(*read, static_cast<std::uint32_t>(sequence));
+                                                }
+                                                check(readFrameMarker(frameMarker(0x1000002ULL)) == 2U);
+                                            });
+                                            then("black, white and a marker with one wrong cell are refused", [] {
+                                                check(!readFrameMarker(0U));
+                                                check(!readFrameMarker(0xFFFFFFFFU));
+                                                for (std::uint32_t bit = 0; bit < frameMarkerBits; ++bit)
+                                                    check(!readFrameMarker(frameMarker(1234) ^ (1U << bit)));
+                                            });
+                                        }};
 
 const Scenario commandsAreChecked{"The commands of the page are checked, and refused ones change nothing", {"native-rendering"}, [] {
                                       given("shared controls", [] {

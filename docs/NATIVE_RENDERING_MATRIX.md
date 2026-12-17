@@ -16,7 +16,7 @@ each records. **No configuration is qualified at 240 displayed frames a second**
 | | Windows | macOS | Linux |
 | --- | --- | --- | --- |
 | Guide | [Windows](NATIVE_RENDERING_WINDOWS.md), [overlay](NATIVE_RENDERING_WINDOWS_OVERLAY.md) | [macOS](NATIVE_RENDERING_MACOS.md), [overlay](NATIVE_RENDERING_MACOS_OVERLAY.md) | [Linux](NATIVE_RENDERING_LINUX.md) |
-| Machine | Windows 11, RTX 4060 Ti, one ~59 Hz monitor at 96 dpi | Apple M2, macOS 27, built-in 60 Hz Retina screen | AMD Radeon AI PRO R9700, GNOME 50, 60 Hz; Xvfb and lavapipe in CI |
+| Machine | Windows 11, RTX 4060 Ti, one 59.9 Hz monitor at 96 dpi | Apple M2, macOS 27, built-in 60 Hz Retina screen | AMD Radeon AI PRO R9700, GNOME 50, 60 Hz; Xvfb and lavapipe in CI |
 | Engine of the example | Vulkan compute shader, swapchain (CPU ray tracing with `--cpu`) | Metal compute shader (CPU ray tracing with `--cpu`) | Vulkan compute shader, DMA-BUF images or pixels |
 
 ## Configurations
@@ -49,9 +49,9 @@ Touch, pen, software keyboard, input method and screen reader on a device: **not
 | | Windows | macOS | Linux |
 | --- | --- | --- | --- |
 | Resize | demonstrated | demonstrated | demonstrated |
-| Page script blocked for 1 s, panel | the engine keeps completing frames (a count, not a display) | demonstrated: 60 frames displayed during the second (50 to 56 with the CPU engine) | not tested |
+| Page script blocked for 1 s, panel | demonstrated: 60 frames reached the desktop during the second | demonstrated: 60 frames displayed during the second (50 to 56 with the CPU engine) | not tested |
 | Page script blocked for 1 s, HUD | the engine keeps completing frames | only with the tests' setting | demonstrated: the engine presents and GTK shows new images |
-| Minimised or hidden | demonstrated: not presentable, borrows refused, same generation on return | demonstrated: 0.5 s without a new frame (about 1 s with the CPU engine) for a window miniaturized about 1 s, then presentation resumes | not tested |
+| Minimised or hidden | demonstrated: not presentable, borrows refused, same generation on return; 1.1 to 1.2 s without a new frame for a window minimized about 1 s | demonstrated: 0.5 s without a new frame (about 1 s with the CPU engine) for a window miniaturized about 1 s, then presentation resumes | not tested |
 | Move to another screen, monitor removed | not tested | not tested (one screen; the test follows a move only where a second screen exists) | not tested |
 | Scale other than 1 | not tested | demonstrated (Retina, 2) | not tested |
 
@@ -61,10 +61,10 @@ Only times that observe the display count here. A count of frames completed by t
 
 | | Windows | macOS | Linux |
 | --- | --- | --- | --- |
-| Source of the display times | none: the window has no `--report` | `MTLDrawable.presentedTime` | `wp_presentation` (Wayland), `_NET_WM_FRAME_TIMINGS` (Xwayland) |
-| Layouts measured at 60 Hz | none | panel | panel, static HUD, animated HUD |
-| Interval, p50 / p99 | not measured | 16.67 / 16.67 ms (16.67 / 33.33 ms with the CPU engine, loaded machine) | 16.67 / 16.67 to 50.00 ms ([table](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen)) |
-| Input to display | not measured | camera change posted to the controls: p50 56 to 67 ms (50 to 53 ms with the CPU engine); no system event | not measured |
+| Source of the display times | DXGI desktop duplication: the time of the composition, not of the scan out | `MTLDrawable.presentedTime` | `wp_presentation` (Wayland), `_NET_WM_FRAME_TIMINGS` (Xwayland) |
+| Layouts measured at 60 Hz | panel | panel | panel, static HUD, animated HUD |
+| Interval, p50 / p99 | 16.7 / 19.0 to 21.3 ms (16.7 / 35 to 43 ms with the CPU engine; [table](NATIVE_RENDERING_WINDOWS.md#campaign-on-a-real-screen)) | 16.67 / 16.67 ms (16.67 / 33.33 ms with the CPU engine, loaded machine) | 16.67 / 16.67 to 50.00 ms ([table](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen)) |
+| Input to display | camera change posted to the controls: p50 64 to 93 ms (24 to 29 ms at 30 frames a second); no system event | camera change posted to the controls: p50 56 to 67 ms (50 to 53 ms with the CPU engine); no system event | not measured |
 | 240 Hz | not measured | not measured | not measured |
 | Engine alone (`engine-only`) | not offered by the window | not offered by the window | not offered by the window |
 
@@ -81,17 +81,21 @@ Two different things, not to be confused:
   1.9 ms, one frame at 6.5 ms), within the 4.17 ms budget. This is a time of execution measured at 60 frames a second, **not a
   displayed rate**: it leaves out the CPU's part of a frame and the presentation, and says nothing of the GPU's behaviour at four
   times that rate. Asked for 240 Hz, the engine still showed 60: the screen paces the drawables.
-- **Not reached** under load: at load 8 (glass ball, eight passes) a frame takes about 92 ms of GPU time and 18 are displayed a
+- **On the RTX 4060 Ti**, at load 1 the compute shader and the copy take 0.5 ms of GPU time a frame (p50; p99 2.2 to 2.8 ms,
+  maximum 3.9 ms), within the budget; at load 8 they take 5.6 to 6.3 ms (p50), **beyond it**, while 60 frames a second are still
+  displayed. These are execution times measured at 60 frames a second, with the clocks the driver chose for that pace.
+- **Not reached** under load on the Apple M2: at load 8 (glass ball, eight passes) a frame takes about 92 ms of GPU time and 18 are displayed a
   second. The CPU ray tracing (`--cpu`) is far from the budget at load 1: at 60 frames a second the process used 6.4 to 6.9 of
   8 cores.
 
-For the Windows and Linux engines (GPU compute) nothing was measured against this budget.
+For the Linux engine (GPU compute) nothing was measured against this budget.
 
 ## What remains before a cadence can be claimed
 
-1. A campaign on a physical 240 Hz screen, with the commands of the [Linux](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen) or
-   [macOS](NATIVE_RENDERING_MACOS.md#measuring-the-window) guide and `--rate 240`.
-2. Display times for the Windows window (DXGI frame statistics or PresentMon), then its campaign.
+1. A campaign on a physical 240 Hz screen, with the commands of the [Linux](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen),
+   [macOS](NATIVE_RENDERING_MACOS.md#measuring-the-window) or [Windows](NATIVE_RENDERING_WINDOWS.md#measuring-the-window) guide and
+   `--rate 240`.
+2. On Windows, a check of the composition times against what the screen shows (PresentMon, or an external capture).
 3. A move between screens, different scales and a real X11 session.
 4. Latency from a system input to the display ([routing paths](INPUT_ROUTING_MEASURE.md) stop at the GPU completion).
 

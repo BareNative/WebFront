@@ -90,6 +90,56 @@ cmake --build build --target WebFrontNativeRendering
 Prerequisites: Windows 10 or later, the WebView2 Evergreen runtime, a Vulkan driver (`vulkan-1.dll` and a device that can present to
 a window), and the Vulkan headers at build time. Without the runtime or a Vulkan device the example exits with 77 and says which.
 
+## Measuring the window
+
+```powershell
+$env:WEBFRONT_DISPLAY_KIND = "physical"
+.\build\examples\WebFrontNativeRendering.exe --window --report --seconds 10 --output results
+```
+
+`--report` puts the window above the others, keeps the display on, warms up for one second, then records for `--seconds` (at least
+3) the engine's stamps, a camera change posted every 100 ms, the time the GPU ran each command buffer (timestamp queries) and, for
+each frame, when the composed desktop first showed it. `--output` writes `panel.json` and `panel.csv` in the format of
+[the presentation measure](PRESENTATION_MEASURE.md). `--block-js` makes the page's script loop for one second in the middle of the
+run, and `--minimize` minimizes the window for one second; one at a time. A session that shows no window (locked, or a window over
+the scene) measures nothing and exits with 77; during a run, the summary counts the looks that found the scene covered. A run
+without display times, or whose capture stopped before its end, writes its report and also exits with 77.
+
+**Where the display times come from.** A measured frame carries a marker: 32 black and white cells, 128 x 4 pixels at its top left,
+that spell its sequence. A thread duplicates the desktop (DXGI desktop duplication), reads those pixels at each update and dates the
+frame with the time Windows gives the update (`LastPresentTime`, on the performance counter). The summary calls this **compositor
+feedback**. Its limits:
+
+- it is the time of the composition that showed the frame, not of the pixels on the panel: the scan out and the monitor add their
+  own delay, which only an external capture or a photodiode sees;
+- duplicating the desktop may keep composed a window that Windows would otherwise have shown directly;
+- an update that comes and goes between two looks of the thread has no time (the summary counts them, whatever drew them);
+- a remote desktop, a locked session or a rotated monitor gives no time, and the summary says why.
+
+`VK_EXT_present_timing` was tried first, on driver 617.42: at 60 frames a second it dated every other frame only (a time of zero
+for the others) while the duplication of the desktop saw 60 changes a second. It is not used.
+
+### Campaign on a real screen
+
+[Raw summaries](benchmarks/windows-native-rendering-screen-2026-12-17.json), 2026-12-17: RTX 4060 Ti, driver 617.42, one
+1920x1080 monitor at 59.9 Hz, scene of 1100x640 pixels, three runs of 10 s per line, on a desktop in use (load not controlled).
+
+| Run | Displayed a second | Interval p50 / p99 (ms) | Posted camera change to display, p50 (ms) | GPU time p50 / p99 (ms) |
+| --- | --- | --- | --- | --- |
+| steady | 59.8 to 59.9 | 16.7 / 19.6 to 20.5 | 76 to 91 | 0.5 / 2.2 to 2.8 |
+| `--rate 30` | 30.1 | 33.4 / 52 | 24 to 29 | 0.4 / 0.5 to 1.0 |
+| `--rate 240` | 59.4 to 59.8 | 16.7 / 19.8 to 21.3 | 76 to 80 | 0.5 / 2.4 to 2.7 |
+| `--load 8` | 59.6 to 59.9 | 16.7 / 19.0 to 21.3 | 64 to 80 | 5.6 to 6.3 / 7.6 to 8.4 |
+| `--block-js` | 59.8 to 59.9 | 16.7 / 19.0 to 20.4 | 79 to 93 | 0.5 / 2.5 to 2.6 |
+| `--minimize` | 52.3 to 52.7 (1 s minimized) | 16.7 / 32 | 81 to 95 | 0.3 to 0.5 / 2.2 to 2.7 |
+| `--cpu` | 52.1 to 52.9 | 16.7 / 35 to 43 | 38 to 44 | copy only: 1.7 / 3.2 to 3.9 |
+
+- While the page's script was blocked for 1 s, 60 frames reached the desktop during that second, in each of the three runs.
+- Minimized for about 1 s, one frame reached the desktop meanwhile; the longest time without a new one was 1.1 to 1.2 s.
+- The higher latency at 60 frames a second than at 30 is consistent with frames waiting in the FIFO swapchain when they are
+  produced at the display's pace; this was not isolated.
+- The CPU engine used two to three cores (CPU 200 to 280 %) and missed frames; the GPU engine used 1 to 3 % of one core.
+
 ## What was validated
 
 Machine: Windows 11 Pro for Workstations 10.0.22631, NVIDIA GeForce RTX 4060 Ti (driver 32.0.16.1742), WebView2 runtime
@@ -109,6 +159,7 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 | `replaced-session` | a second session replaces the first, which loses its surface at once |
 | `gpu-frame` | what the compute shader draws is what `boing::pixel()` computes, for the opaque ball and for the glass one under load |
 | `present-cpu` | as `present`, with the CPU ray tracing |
+| `display-times` | the GPU times every frame, and a duplication of the desktop sees most of 30 frames, after their submission and in their order (skips without a visible window or where the desktop cannot be duplicated) |
 | `present` | 12 frames of the example engine complete on the GPU and the swapchain accepts them; the engine's swapchain and the surface are destroyed before the window; everything is given back |
 | `swapchain` | the window is resized while frames are presented: a swapchain is made at each size and no frame fails |
 | `close-in-flight` | a command that waits on the GPU (a `VkEvent` the test sets) is in flight when the window closes: the lease stops being current, the session detaches, the scene window is **not** destroyed and `awaitIdle` times out; once the command completes the window is released exactly once |

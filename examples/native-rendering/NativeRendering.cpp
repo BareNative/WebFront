@@ -40,8 +40,8 @@
 // (docs/NATIVE_RENDERING_MACOS.md, docs/NATIVE_RENDERING_WINDOWS.md); it runs for --seconds, or until closed when --seconds is 0. On Linux
 // (WEBFRONT_EMBED_WEBKITGTK and the Vulkan headers) it is a GTK 4 window whose engine renders with a compute shader and hands the window DMA-BUF images, or
 // pixels with --cpu-copy (docs/NATIVE_RENDERING_LINUX.md).
-// --report and --output measure the window on Linux and macOS; --block-js and --minimize disturb the middle of a measured
-// macOS run, one at a time.
+// --report and --output measure the window; --block-js and --minimize disturb the middle of a measured macOS or Windows run, one
+// at a time.
 //
 // This executable runs without any graphics SDK on the host of the test component and the engine of `SimulatedEngine`: it
 // exercises the attachment, the surface lifecycle and the pacing, and prints what each mode submitted. A host with a real
@@ -190,30 +190,22 @@ int main(int argc, char** argv) {
         return 2;
     }
 #endif
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)
     if (options->blockJs && options->minimize) {
         std::cerr << "--block-js and --minimize are measured one at a time\n";
         return 2;
     }
     if (options->report && !(options->seconds >= 3)) {
-        std::cerr << "a measured macOS run needs --seconds of at least 3\n";
+        std::cerr << "a measured macOS or Windows run needs --seconds of at least 3\n";
         return 2;
     }
 #else
-    #if !defined(_WIN32)
     if (options->cpu) {
         std::cerr << "--cpu is of the macOS and Windows windows only\n";
         return 2;
     }
-    #endif
     if (options->blockJs || options->minimize) {
-        std::cerr << "--block-js and --minimize are of the macOS window only\n";
-        return 2;
-    }
-#endif
-#if defined(_WIN32)
-    if (options->report) {
-        std::cerr << "--report and --output are of the Linux and macOS windows only\n";
+        std::cerr << "--block-js and --minimize are of the macOS and Windows windows only\n";
         return 2;
     }
 #endif
@@ -251,7 +243,12 @@ int main(int argc, char** argv) {
             std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
             return 2;
         }
-        return runWinWindow(options->seconds, options->load, options->rate, {}, options->cpu ? VulkanEngine::Shading::cpu : VulkanEngine::Shading::gpu);
+        return runWinWindow(options->seconds,
+                            options->load,
+                            options->rate,
+                            {},
+                            options->cpu ? VulkanEngine::Shading::cpu : VulkanEngine::Shading::gpu,
+                            {.report = options->report, .output = options->output, .blockJs = options->blockJs, .minimize = options->minimize});
 #else
         std::cerr << "--window needs Linux and -DWEBFRONT_EMBED_WEBKITGTK=ON with the Vulkan headers, macOS and -DWEBFRONT_EMBED_WKWEBVIEW=ON, or "
                      "Windows and -DWEBFRONT_EMBED_WEBVIEW2=ON with the Vulkan headers (docs/NATIVE_RENDERING_LINUX.md, docs/NATIVE_RENDERING_MACOS.md, "
