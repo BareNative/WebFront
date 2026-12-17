@@ -688,10 +688,9 @@ public:
     [[nodiscard]] std::int64_t drawnAt() const noexcept {
         return drawn.load();
     }
-    /// The number of the interface's image the last frame composed; 0 before one.
-    [[nodiscard]] std::uint64_t shownImage() const {
+    [[nodiscard]] std::uint64_t publishedBeforeShown() const {
         const std::scoped_lock choosing{selection};
-        return composedImage;
+        return composedAfter;  // how many images had been published when the last frame chose its own
     }
     [[nodiscard]] std::uint64_t composedFrames() const noexcept {
         return withInterface.load();
@@ -823,11 +822,11 @@ private:
             // Choosing the image and saying which one are one step for whoever asks: a key given in between would take this
             // image, published before it, for its answer.
             const std::scoped_lock choosing{selection};
+            const auto             published = source ? source->statistics().copies : 0;
             if (source)
                 if (auto latest = source->acquire(); latest && latest->validity() != webfront::graphics::UiValidity::stale)
                     interface.emplace(std::move(*latest));
-            if (interface)
-                composedImage = interface->id().number;
+            composedAfter = published;
         }
         const auto* texture = interface ? static_cast<const detail::InterfaceTexture*>(interface->page()) : nullptr;
 
@@ -986,10 +985,11 @@ private:
     bool                                                 stale{false};
     std::atomic<bool>                                    interrupted{false};
     std::atomic<bool>                                    capturing{false};
-    std::atomic<std::uint64_t>                           frames{0}, withInterface{0}, composedImage{0};
+    std::atomic<std::uint64_t>                           frames{0}, withInterface{0};
     std::atomic<std::int64_t>                            drawn{0};
     mutable std::mutex                                   mutex;
     mutable std::mutex                                   selection;  ///< The image of the interface a frame takes.
+    std::uint64_t                                        composedAfter{0};
     std::optional<webfront::graphics::UiTextureExchange> exchange;
     ComposedCapture                                      last;
     std::string                                          problem;

@@ -12,6 +12,7 @@
 #include "Presenter.hpp"
 #include <webfront/components/graphics/Measure.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -36,9 +37,9 @@ inline std::int64_t nowNanoseconds() {
 /// The frames of the measured part of a run. observe() is the presenter's observer, on the engine thread.
 class Recorder {
 public:
-    /// The image of the interface the last drawn frame composed.
-    std::function<std::uint64_t()> shownImage{};
-
+    /// How many images the browser published so far, and how many it had when the engine chose its last frame's image.
+    std::function<std::uint64_t()> published{};
+    std::function<std::uint64_t()> publishedBeforeShown{};
     /// How many frames the engine presented: it finishes a frame it dropped as it finishes the others.
     std::function<std::uint64_t()> presented{};
     /// When the GPU finished the last frame: the presenter's own completion comes after the presentation call.
@@ -55,7 +56,7 @@ public:
         if (pending)
             ++unanswered;  // the next image answers the oldest input still waiting: this one is not timed
         else
-            pending = Pending{nowNanoseconds(), shownImage ? shownImage() : 0};
+            pending = Pending{nowNanoseconds(), published ? published() : 0};
     }
     void observe(const FrameEvent& event) {
         namespace measure = webfront::graphics::measure;
@@ -74,7 +75,8 @@ public:
         }
         record.at[static_cast<std::size_t>(measure::Stage::submission)]   = measure::Nanoseconds{event.submitted};
         record.at[static_cast<std::size_t>(measure::Stage::presentation)] = measure::Nanoseconds{drawnAt ? drawnAt() : event.completed};
-        if (pending && shownImage && shownImage() != pending->image) {
+        // Only an image published after the input answers it: one painted before may still be on its way to a frame.
+        if (pending && publishedBeforeShown && publishedBeforeShown() > pending->published) {
             record.input = measure::Nanoseconds{pending->time};
             pending.reset();
         }
@@ -94,7 +96,7 @@ public:
 private:
     struct Pending {
         std::int64_t  time;
-        std::uint64_t image;
+        std::uint64_t published;
     };
     std::mutex                                            mutex;
     bool                                                  recording{false};
@@ -144,6 +146,34 @@ inline double processorSeconds(const std::vector<int>& processes) {
     }
     return ticks / static_cast<double>(::sysconf(_SC_CLK_TCK));
 }
+
+/// The processor time of the program's processes over a run, followed one by one: CEF may start or end some meanwhile.
+class ProcessorTime {
+public:
+    /// Call at the start, then regularly: what a process used since the last call before it ended is lost.
+    void sample() {
+        for (const int process : processTree()) {
+            const auto used        = processorSeconds({process});
+            const auto [at, added] = seen.try_emplace(process, Used{started ? 0 : used, used});
+            if (!added)
+                at->second.last = std::max(at->second.last, used);
+        }
+        started = true;
+    }
+    [[nodiscard]] double seconds() const {
+        double total = 0;
+        for (const auto& [process, used] : seen)
+            total += used.last - used.first;
+        return total;
+    }
+
+private:
+    struct Used {
+        double first, last;
+    };
+    std::map<int, Used> seen;
+    bool                started{false};
+};
 
 /// The proportional set size of the processes, in MiB: shared pages are counted once between them.
 inline double proportionalMegabytes(const std::vector<int>& processes) {

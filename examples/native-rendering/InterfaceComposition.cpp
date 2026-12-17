@@ -343,8 +343,11 @@ int run(const Options& options) {
     presenting.maxInFlight   = 1;
     presenting.frameInterval = 16667us;
     interfacemeasure::Recorder recorder;
-    recorder.shownImage = [&engine] {
-        return engine.shownImage();
+    recorder.published = [&view] {
+        return view->exchange.statistics().copies;
+    };
+    recorder.publishedBeforeShown = [&engine] {
+        return engine.publishedBeforeShown();
     };
     recorder.drawnAt = [&engine] {
         return engine.drawnAt();
@@ -382,11 +385,11 @@ int run(const Options& options) {
         }
         view->container->focus(true);
         loop.run(1500ms);  // warm-up
-        const auto  processes = interfacemeasure::processTree();
-        const auto  usedAt    = interfacemeasure::processorSeconds(processes);
-        const auto  copiedAt  = view->exchange.statistics().copies;
-        const auto  began     = std::chrono::steady_clock::now();
-        const auto  length    = std::chrono::duration<double>(options.seconds);
+        interfacemeasure::ProcessorTime processor;
+        processor.sample();
+        const auto  copiedAt = view->exchange.statistics().copies;
+        const auto  began    = std::chrono::steady_clock::now();
+        const auto  length   = std::chrono::duration<double>(options.seconds);
         auto        nextKey = began, nextSample = began;
         double      gpu        = 0;
         std::size_t gpuSamples = 0;
@@ -396,7 +399,8 @@ int run(const Options& options) {
             follow();
             const auto now = std::chrono::steady_clock::now();
             if (now >= nextSample) {
-                nextSample += 100ms;
+                processor.sample();
+                nextSample += 250ms;
                 if (const auto busy = interfacemeasure::gpuBusy()) {
                     gpu += *busy;
                     ++gpuSamples;
@@ -429,13 +433,14 @@ int run(const Options& options) {
                            : kind && std::string_view(kind) == "xvfb"   ? measure::DisplayKind::xvfb
                                                                         : measure::DisplayKind::unknown;
         trace.targetHz   = 60;
-        trace.cpuPercent = 100 * (interfacemeasure::processorSeconds(processes) - usedAt)
-                           / std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        processor.sample();
+        trace.cpuPercent = 100 * processor.seconds() / std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
         if (gpuSamples > 0)
             trace.gpuPercent = gpu / static_cast<double>(gpuSamples);
-        const auto memory = interfacemeasure::proportionalMegabytes(processes);
-        const auto copies = view->exchange.statistics().copies - copiedAt;
-        loop.turn         = {};
+        const auto processes = interfacemeasure::processTree();
+        const auto memory    = interfacemeasure::proportionalMegabytes(processes);
+        const auto copies    = view->exchange.statistics().copies - copiedAt;
+        loop.turn            = {};
         static_cast<void>(presenter.stop());
         const std::filesystem::path directory{options.measure};
         std::filesystem::create_directories(directory);
