@@ -154,8 +154,10 @@ export function publishRegions(webFront, options = {}) {
     const watch = () => {
         sizes.disconnect();
         sizes.observe(view.document.documentElement);
+        // An ancestor that resizes changes what it clips, without the marked element changing size.
         for (const element of view.document.querySelectorAll(options.selector ?? '[data-webfront-region]'))
-            sizes.observe(element);
+            for (let node = element; node && node !== view.document.documentElement; node = node.parentElement)
+                sizes.observe(node);
     };
     const changes = new view.MutationObserver(records => {
         if (records.some(record => record.type === 'childList' || record.attributeName === 'data-webfront-region')) watch();

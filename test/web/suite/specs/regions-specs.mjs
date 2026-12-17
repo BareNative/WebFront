@@ -116,6 +116,25 @@ describe('Optional @webfront/regions package', () => {
         expect(collect({viewport: view}).regions.map(region => region.kind)).toEqual(['scene', 'page']);
     });
 
+    it('publishes again when a clipping ancestor resizes', async () => {
+        const calls = [], host = {};
+        const webFront = {ready: Promise.resolve(), cppFunction: name => async (...args) => { calls.push([name, ...args]); }};
+        root.innerHTML = `<div id="frame" style="overflow:hidden;width:50px;height:20px">
+            <div data-webfront-region style="width:40px;height:40px"></div></div>`;
+        const sheet = root.appendChild(document.createElement('style'));
+        const publisher = publishRegions(webFront, {...options, target: hosted(host)});
+        const published = () => calls.filter(call => call[0] === 'graphics.regions.publish');
+        try {
+            await publisher.ready;
+            host.webfrontRegions.epoch(1, 1);
+            await until(() => published().length === 1);
+            // A rule of a style sheet changes no attribute and no text of the observed elements' own.
+            sheet.sheet.insertRule('#frame { height: 40px !important }');
+            await until(() => published().length === 2);
+            expect(published()[1][9][3]).toBe(40);
+        } finally { publisher.dispose(); }
+    });
+
     it('publishes again after a failure and after a reconnection', async () => {
         const calls = [];
         let failing = true, early = true, reconnected;
