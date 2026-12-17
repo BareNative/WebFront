@@ -1,0 +1,1644 @@
+{
+ "date": "2026-12-17",
+ "command": "WebFrontNativeRendering --window --report --seconds 10 --output <dir> [--block-js | --minimize | --rate 240]",
+ "environment": {
+  "machine": "Apple M2 laptop (8 CPU cores, 16 GB), built-in display, 2560x1664 pixels, 60 Hz",
+  "system": "macOS 27.2.1",
+  "display": "physical",
+  "composition": "adjacent viewport beside a CAMetalLayer, composited by the WindowServer",
+  "screens": 1,
+  "engine": "CPU ray tracing of a 1480x1280 scene, presented through Metal; other work on the machine (1 min load average in each run)"
+ },
+ "runs": [
+  {
+   "scenario": "steady",
+   "repetition": 1,
+   "exit": 0,
+   "load1m": 16.08,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.2003219,
+    "inputToImageMs": {
+     "p50": 49.995042,
+     "p95": 64.722209,
+     "p99": 69.669459,
+     "max": 69.669459
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 635.465841,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 595,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 16.803083,
+       "p95": 18.010333,
+       "p99": 19.818,
+       "max": 28.263209
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 595,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 16.803125,
+       "p95": 18.01025,
+       "p99": 19.817916,
+       "max": 28.263458
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 594,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 16.774917,
+       "p95": 19.716167,
+       "p99": 21.336208,
+       "max": 28.224584
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 593,
+      "missedSequences": 0,
+      "missedIntervals": 8,
+      "intervalMs": {
+       "p50": 16.666583,
+       "p95": 16.666708,
+       "p99": 33.333125,
+       "max": 33.333209
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 33 ms",
+     "the window was unseen at 0 of 95 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us"
+    ]
+   }
+  },
+  {
+   "scenario": "blocked-javascript",
+   "repetition": 1,
+   "exit": 0,
+   "load1m": 14.56,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 58.5078549,
+    "inputToImageMs": {
+     "p50": 50.265792,
+     "p95": 64.459001,
+     "p99": 66.66375,
+     "max": 66.66375
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 618.938511,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 591,
+      "missedSequences": 0,
+      "missedIntervals": 5,
+      "intervalMs": {
+       "p50": 16.836083,
+       "p95": 18.896583,
+       "p99": 24.536667,
+       "max": 32.229042
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 591,
+      "missedSequences": 0,
+      "missedIntervals": 5,
+      "intervalMs": {
+       "p50": 16.836042,
+       "p95": 18.896583,
+       "p99": 24.536708,
+       "max": 32.229
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 590,
+      "missedSequences": 0,
+      "missedIntervals": 5,
+      "intervalMs": {
+       "p50": 16.890834,
+       "p95": 20.195667,
+       "p99": 24.621042,
+       "max": 32.228958
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 589,
+      "missedSequences": 0,
+      "missedIntervals": 15,
+      "intervalMs": {
+       "p50": 16.666542,
+       "p95": 16.666708,
+       "p99": 33.333125,
+       "max": 33.333417
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 33 ms",
+     "the window was unseen at 0 of 95 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us",
+     "the page's script was blocked for 1000 ms: 53 frames displayed meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "miniaturized",
+   "repetition": 1,
+   "exit": 0,
+   "load1m": 13.86,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 53.1118606,
+    "inputToImageMs": {
+     "p50": 53.101667,
+     "p95": 66.678333,
+     "p99": 959.595917,
+     "max": 959.595917
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 568.968227,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 538,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 16.796542,
+       "p95": 19.037417,
+       "p99": 21.501292,
+       "max": 883.150916
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 538,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 16.796417,
+       "p95": 19.037542,
+       "p99": 21.502209,
+       "max": 883.152041
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 537,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 16.901042,
+       "p95": 19.880375,
+       "p99": 23.348125,
+       "max": 888.976
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 533,
+      "missedSequences": 3,
+      "missedIntervals": 10,
+      "intervalMs": {
+       "p50": 16.666542,
+       "p95": 16.666666,
+       "p99": 33.333083,
+       "max": 33.333208
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 999 ms",
+     "the window was unseen at 0 of 77 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us",
+     "the window was miniaturized for 927 ms: 34 frames displayed meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "steady",
+   "repetition": 2,
+   "exit": 0,
+   "load1m": 13.88,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.1991005,
+    "inputToImageMs": {
+     "p50": 50.982167,
+     "p95": 63.094959,
+     "p99": 66.686458,
+     "max": 66.686458
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 641.668873,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 595,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.770167,
+       "p95": 17.808625,
+       "p99": 19.356542,
+       "max": 22.242709
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 595,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.771917,
+       "p95": 17.808458,
+       "p99": 19.356417,
+       "max": 22.242791
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 594,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.808667,
+       "p95": 19.226083,
+       "p99": 20.539459,
+       "max": 22.788542
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 592,
+      "missedSequences": 0,
+      "missedIntervals": 8,
+      "intervalMs": {
+       "p50": 16.666542,
+       "p95": 16.666667,
+       "p99": 33.333041,
+       "max": 33.333208
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 33 ms",
+     "the window was unseen at 0 of 94 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us"
+    ]
+   }
+  },
+  {
+   "scenario": "blocked-javascript",
+   "repetition": 2,
+   "exit": 0,
+   "load1m": 13.5,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.0054196,
+    "inputToImageMs": {
+     "p50": 50.020334,
+     "p95": 63.710709,
+     "p99": 70.652542,
+     "max": 70.652542
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 646.123985,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 596,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 16.791,
+       "p95": 18.424958,
+       "p99": 19.749542,
+       "max": 26.757666
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 596,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 16.790958,
+       "p95": 18.425,
+       "p99": 19.749542,
+       "max": 26.75825
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 595,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 16.7635,
+       "p95": 19.375958,
+       "p99": 20.81925,
+       "max": 26.982875
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 594,
+      "missedSequences": 0,
+      "missedIntervals": 10,
+      "intervalMs": {
+       "p50": 16.666542,
+       "p95": 16.666667,
+       "p99": 33.333042,
+       "max": 33.333125
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 33 ms",
+     "the window was unseen at 0 of 94 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us",
+     "the page's script was blocked for 1000 ms: 56 frames displayed meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "miniaturized",
+   "repetition": 2,
+   "exit": 0,
+   "load1m": 12.86,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 53.467737,
+    "inputToImageMs": {
+     "p50": 54.136918,
+     "p95": 69.538584,
+     "p99": 952.456459,
+     "max": 952.456459
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 584.943978,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 539,
+      "missedSequences": 0,
+      "missedIntervals": 2,
+      "intervalMs": {
+       "p50": 16.817875,
+       "p95": 17.8595,
+       "p99": 19.938875,
+       "max": 870.505666
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 539,
+      "missedSequences": 0,
+      "missedIntervals": 2,
+      "intervalMs": {
+       "p50": 16.818,
+       "p95": 17.859708,
+       "p99": 19.939,
+       "max": 870.50675
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 538,
+      "missedSequences": 0,
+      "missedIntervals": 2,
+      "intervalMs": {
+       "p50": 16.802833,
+       "p95": 19.510208,
+       "p99": 21.602917,
+       "max": 878.535708
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 533,
+      "missedSequences": 4,
+      "missedIntervals": 7,
+      "intervalMs": {
+       "p50": 16.666542,
+       "p95": 16.666666,
+       "p99": 33.333042,
+       "max": 33.333208
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 983 ms",
+     "the window was unseen at 0 of 77 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us",
+     "the window was miniaturized for 909 ms: 33 frames displayed meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "steady",
+   "repetition": 3,
+   "exit": 0,
+   "load1m": 13.29,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.003768,
+    "inputToImageMs": {
+     "p50": 50.194875,
+     "p95": 62.979625,
+     "p99": 66.676208,
+     "max": 66.676208
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 645.300926,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 595,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.838,
+       "p95": 18.177416,
+       "p99": 19.703083,
+       "max": 24.50975
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 595,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.838208,
+       "p95": 18.177375,
+       "p99": 19.702791,
+       "max": 24.509917
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 595,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.864709,
+       "p95": 19.607209,
+       "p99": 22.532875,
+       "max": 24.569708
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 593,
+      "missedSequences": 0,
+      "missedIntervals": 10,
+      "intervalMs": {
+       "p50": 16.666542,
+       "p95": 16.666666,
+       "p99": 33.333083,
+       "max": 33.333166
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 33 ms",
+     "the window was unseen at 0 of 95 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us"
+    ]
+   }
+  },
+  {
+   "scenario": "blocked-javascript",
+   "repetition": 3,
+   "exit": 0,
+   "load1m": 13.96,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 58.7026138,
+    "inputToImageMs": {
+     "p50": 51.067374,
+     "p95": 62.201374,
+     "p99": 67.610208,
+     "max": 67.610208
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 646.513397,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 592,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 16.858458,
+       "p95": 19.116583,
+       "p99": 20.459458,
+       "max": 29.56775
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 592,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 16.858459,
+       "p95": 19.116583,
+       "p99": 20.45925,
+       "max": 29.56775
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 591,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 16.922541,
+       "p95": 19.570583,
+       "p99": 20.988166,
+       "max": 29.585958
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 589,
+      "missedSequences": 0,
+      "missedIntervals": 13,
+      "intervalMs": {
+       "p50": 16.666542,
+       "p95": 16.666667,
+       "p99": 33.333084,
+       "max": 33.333166
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 33 ms",
+     "the window was unseen at 0 of 94 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us",
+     "the page's script was blocked for 1000 ms: 55 frames displayed meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "miniaturized",
+   "repetition": 3,
+   "exit": 0,
+   "load1m": 12.8,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 52.4003972,
+    "inputToImageMs": {
+     "p50": 49.455166,
+     "p95": 66.122625,
+     "p99": 1056.02717,
+     "max": 1056.02717
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 577.666568,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 531,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 16.841042,
+       "p95": 18.479875,
+       "p99": 21.80325,
+       "max": 995.234583
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 531,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 16.840916,
+       "p95": 18.479875,
+       "p99": 21.803166,
+       "max": 995.235375
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 530,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 16.852042,
+       "p95": 19.948042,
+       "p99": 23.250542,
+       "max": 1014.7825
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 525,
+      "missedSequences": 3,
+      "missedIntervals": 12,
+      "intervalMs": {
+       "p50": 16.666542,
+       "p95": 16.666667,
+       "p99": 33.333125,
+       "max": 33.33325
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 1083 ms",
+     "the window was unseen at 0 of 77 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us",
+     "the window was miniaturized for 1008 ms: 31 frames displayed meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "steady",
+   "repetition": 4,
+   "exit": 0,
+   "load1m": 12.61,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 58.8986135,
+    "inputToImageMs": {
+     "p50": 50.014459,
+     "p95": 62.132251,
+     "p99": 66.118292,
+     "max": 66.118292
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 646.911974,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 591,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 16.784917,
+       "p95": 18.305792,
+       "p99": 20.855959,
+       "max": 25.110417
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 591,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 16.784959,
+       "p95": 18.305167,
+       "p99": 20.855125,
+       "max": 25.110292
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 590,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.843,
+       "p95": 19.568792,
+       "p99": 21.346959,
+       "max": 24.586292
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 589,
+      "missedSequences": 0,
+      "missedIntervals": 11,
+      "intervalMs": {
+       "p50": 16.666542,
+       "p95": 16.666667,
+       "p99": 33.333083,
+       "max": 33.333167
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 33 ms",
+     "the window was unseen at 0 of 94 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us"
+    ]
+   }
+  },
+  {
+   "scenario": "blocked-javascript",
+   "repetition": 4,
+   "exit": 0,
+   "load1m": 12.44,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 58.3977798,
+    "inputToImageMs": {
+     "p50": 50.183168,
+     "p95": 62.094918,
+     "p99": 64.483293,
+     "max": 64.483293
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 650.980261,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 586,
+      "missedSequences": 0,
+      "missedIntervals": 3,
+      "intervalMs": {
+       "p50": 16.85225,
+       "p95": 19.184041,
+       "p99": 21.862458,
+       "max": 26.549833
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 586,
+      "missedSequences": 0,
+      "missedIntervals": 3,
+      "intervalMs": {
+       "p50": 16.852292,
+       "p95": 19.183666,
+       "p99": 21.8625,
+       "max": 26.549875
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 585,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 16.975333,
+       "p95": 19.78575,
+       "p99": 21.914334,
+       "max": 26.597958
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 584,
+      "missedSequences": 0,
+      "missedIntervals": 16,
+      "intervalMs": {
+       "p50": 16.666542,
+       "p95": 16.666667,
+       "p99": 33.333083,
+       "max": 33.333333
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 33 ms",
+     "the window was unseen at 0 of 94 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us",
+     "the page's script was blocked for 1000 ms: 55 frames displayed meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "miniaturized",
+   "repetition": 4,
+   "exit": 0,
+   "load1m": 11.54,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 52.040182,
+    "inputToImageMs": {
+     "p50": 51.773125,
+     "p95": 64.124792,
+     "p99": 1082.91342,
+     "max": 1082.91342
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 597.703464,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 530,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 16.889167,
+       "p95": 18.543417,
+       "p99": 21.497792,
+       "max": 997.539
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 530,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 16.889625,
+       "p95": 18.543292,
+       "p99": 21.497083,
+       "max": 997.539541
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 529,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 17.0715,
+       "p95": 19.413875,
+       "p99": 22.749667,
+       "max": 1010.97683
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 524,
+      "missedSequences": 3,
+      "missedIntervals": 14,
+      "intervalMs": {
+       "p50": 16.666542,
+       "p95": 16.666667,
+       "p99": 33.333125,
+       "max": 33.333167
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 1116 ms",
+     "the window was unseen at 0 of 76 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us",
+     "the window was miniaturized for 1025 ms: 35 frames displayed meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "steady",
+   "repetition": 5,
+   "exit": 0,
+   "load1m": 10.75,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 56.8795926,
+    "inputToImageMs": {
+     "p50": 52.620792,
+     "p95": 63.550792,
+     "p99": 68.844084,
+     "max": 68.844084
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 688.187664,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 568,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 17.273583,
+       "p95": 19.728917,
+       "p99": 20.871459,
+       "max": 26.571625
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 568,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 17.273541,
+       "p95": 19.728292,
+       "p99": 20.8715,
+       "max": 26.571625
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 567,
+      "missedSequences": 0,
+      "missedIntervals": 1,
+      "intervalMs": {
+       "p50": 17.452458,
+       "p95": 19.943917,
+       "p99": 21.109667,
+       "max": 26.601583
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 566,
+      "missedSequences": 0,
+      "missedIntervals": 31,
+      "intervalMs": {
+       "p50": 16.666542,
+       "p95": 33.333,
+       "p99": 33.333125,
+       "max": 33.333167
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 33 ms",
+     "the window was unseen at 0 of 94 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us"
+    ]
+   }
+  },
+  {
+   "scenario": "blocked-javascript",
+   "repetition": 5,
+   "exit": 0,
+   "load1m": 11.25,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 54.2908424,
+    "inputToImageMs": {
+     "p50": 53.487125,
+     "p95": 66.678626,
+     "p99": 72.733376,
+     "max": 72.733376
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 679.558878,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 545,
+      "missedSequences": 0,
+      "missedIntervals": 3,
+      "intervalMs": {
+       "p50": 18.175375,
+       "p95": 21.281292,
+       "p99": 23.755166,
+       "max": 28.558875
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 545,
+      "missedSequences": 0,
+      "missedIntervals": 3,
+      "intervalMs": {
+       "p50": 18.17525,
+       "p95": 21.281125,
+       "p99": 23.755583,
+       "max": 28.559083
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 544,
+      "missedSequences": 0,
+      "missedIntervals": 3,
+      "intervalMs": {
+       "p50": 18.220666,
+       "p95": 21.261875,
+       "p99": 23.77475,
+       "max": 28.645042
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 543,
+      "missedSequences": 0,
+      "missedIntervals": 57,
+      "intervalMs": {
+       "p50": 16.666583,
+       "p95": 33.333084,
+       "p99": 33.333167,
+       "max": 33.333167
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 33 ms",
+     "the window was unseen at 0 of 94 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us",
+     "the page's script was blocked for 1000 ms: 50 frames displayed meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "miniaturized",
+   "repetition": 5,
+   "exit": 0,
+   "load1m": 12.03,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 48.3809326,
+    "inputToImageMs": {
+     "p50": 54.659959,
+     "p95": 68.030167,
+     "p99": 1058.84371,
+     "max": 1058.84371
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 614.062601,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 490,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 18.287958,
+       "p95": 20.78175,
+       "p99": 24.048666,
+       "max": 998.636041
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 490,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 18.287958,
+       "p95": 20.78175,
+       "p99": 24.048709,
+       "max": 998.637208
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 489,
+      "missedSequences": 0,
+      "missedIntervals": 4,
+      "intervalMs": {
+       "p50": 18.28875,
+       "p95": 20.967209,
+       "p99": 24.078708,
+       "max": 1010.888
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 484,
+      "missedSequences": 3,
+      "missedIntervals": 50,
+      "intervalMs": {
+       "p50": 16.666583,
+       "p95": 33.333125,
+       "p99": 33.333167,
+       "max": 49.999667
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 1099 ms",
+     "the window was unseen at 0 of 77 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us",
+     "the window was miniaturized for 1031 ms: 30 frames displayed meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "target-240",
+   "repetition": 1,
+   "exit": 0,
+   "load1m": 7.19,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 240,
+    "periodMs": 4.16666667,
+    "display": "physical",
+    "displayedHz": 60.0002362,
+    "inputToImageMs": {
+     "p50": 71.805209,
+     "p95": 79.608917,
+     "p99": 80.884375,
+     "max": 80.884375
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 651.766738,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 606,
+      "missedSequences": 0,
+      "missedIntervals": 605,
+      "intervalMs": {
+       "p50": 16.658,
+       "p95": 18.336542,
+       "p99": 20.334041,
+       "max": 29.4855
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 606,
+      "missedSequences": 0,
+      "missedIntervals": 605,
+      "intervalMs": {
+       "p50": 16.658042,
+       "p95": 18.336625,
+       "p99": 20.334,
+       "max": 29.485459
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 605,
+      "missedSequences": 0,
+      "missedIntervals": 604,
+      "intervalMs": {
+       "p50": 16.653208,
+       "p95": 18.251292,
+       "p99": 20.3385,
+       "max": 29.375958
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 603,
+      "missedSequences": 0,
+      "missedIntervals": 602,
+      "intervalMs": {
+       "p50": 16.666584,
+       "p95": 16.666709,
+       "p99": 16.66675,
+       "max": 16.666792
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 16 ms",
+     "the window was unseen at 0 of 95 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us"
+    ]
+   }
+  },
+  {
+   "scenario": "target-240",
+   "repetition": 2,
+   "exit": 0,
+   "load1m": 8.28,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 240,
+    "periodMs": 4.16666667,
+    "display": "physical",
+    "displayedHz": 60.00031,
+    "inputToImageMs": {
+     "p50": 71.969584,
+     "p95": 80.678417,
+     "p99": 81.124834,
+     "max": 81.124834
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 667.555438,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 606,
+      "missedSequences": 0,
+      "missedIntervals": 605,
+      "intervalMs": {
+       "p50": 16.688625,
+       "p95": 18.276916,
+       "p99": 19.456083,
+       "max": 21.299917
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 606,
+      "missedSequences": 0,
+      "missedIntervals": 605,
+      "intervalMs": {
+       "p50": 16.688666,
+       "p95": 18.277,
+       "p99": 19.456208,
+       "max": 21.3
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 605,
+      "missedSequences": 0,
+      "missedIntervals": 604,
+      "intervalMs": {
+       "p50": 16.679042,
+       "p95": 18.301666,
+       "p99": 19.385833,
+       "max": 21.276583
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 602,
+      "missedSequences": 0,
+      "missedIntervals": 601,
+      "intervalMs": {
+       "p50": 16.666583,
+       "p95": 16.666667,
+       "p99": 16.66675,
+       "max": 16.66675
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 16 ms",
+     "the window was unseen at 0 of 95 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us"
+    ]
+   }
+  },
+  {
+   "scenario": "target-240",
+   "repetition": 3,
+   "exit": 0,
+   "load1m": 8.77,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "macOS panel (Metal, WKWebView)",
+    "clock": "std::chrono::steady_clock; display stamps converted from mach_absolute_time",
+    "targetHz": 240,
+    "periodMs": 4.16666667,
+    "display": "physical",
+    "displayedHz": 60.0003577,
+    "inputToImageMs": {
+     "p50": 70.508958,
+     "p95": 80.493084,
+     "p99": 81.082709,
+     "max": 81.082709
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 668.418525,
+    "gpuPercent": null,
+    "copiesPerFrame": 2,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 606,
+      "missedSequences": 0,
+      "missedIntervals": 605,
+      "intervalMs": {
+       "p50": 16.664958,
+       "p95": 18.571417,
+       "p99": 19.91375,
+       "max": 22.711166
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 606,
+      "missedSequences": 0,
+      "missedIntervals": 605,
+      "intervalMs": {
+       "p50": 16.664959,
+       "p95": 18.571417,
+       "p99": 19.91375,
+       "max": 22.710083
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 605,
+      "missedSequences": 0,
+      "missedIntervals": 604,
+      "intervalMs": {
+       "p50": 16.659667,
+       "p95": 18.630791,
+       "p99": 19.941625,
+       "max": 22.590625
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 602,
+      "missedSequences": 0,
+      "missedIntervals": 601,
+      "intervalMs": {
+       "p50": 16.666583,
+       "p95": 16.666667,
+       "p99": 16.666708,
+       "max": 16.666958
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1480x1280 pixels, load 1",
+     "maximum refresh of the screen reported by AppKit: 60 Hz, on Apple M2",
+     "longest time without a new frame on the display: 16 ms",
+     "the window was unseen at 0 of 95 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "clock offset drift over the run: 0 us"
+    ]
+   }
+  }
+ ]
+}

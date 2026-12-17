@@ -33,12 +33,15 @@
 // interface and the telemetry of the engine. No pixel crosses the bridge.
 //
 //   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz] [--window] [--cpu-copy]
-//   [--panel-fallback] [--report] [--output dir] [--size WxH]
+//   [--panel-fallback] [--report] [--output dir] [--size WxH] [--block-js] [--minimize] [--cpu]
 //
 // `--window` (macOS built with WEBFRONT_EMBED_WKWEBVIEW, or Windows with WEBFRONT_EMBED_WEBVIEW2 and the Vulkan headers): the real stage, an AppKit window with
-// the scene drawn by Metal into the CAMetalLayer it lends and the page of the commands beside it (docs/NATIVE_RENDERING_MACOS.md); it runs for --seconds, or
-// until closed when --seconds is 0. On Linux (WEBFRONT_EMBED_WEBKITGTK and the Vulkan headers) it is a GTK 4 window whose engine renders with a
-// compute shader and hands the window DMA-BUF images, or pixels with --cpu-copy (docs/NATIVE_RENDERING_LINUX.md).
+// the scene ray traced by a compute shader (Metal or Vulkan; on the CPU with --cpu) into the surface it lends and the page of the commands beside it
+// (docs/NATIVE_RENDERING_MACOS.md, docs/NATIVE_RENDERING_WINDOWS.md); it runs for --seconds, or until closed when --seconds is 0. On Linux
+// (WEBFRONT_EMBED_WEBKITGTK and the Vulkan headers) it is a GTK 4 window whose engine renders with a compute shader and hands the window DMA-BUF images, or
+// pixels with --cpu-copy (docs/NATIVE_RENDERING_LINUX.md).
+// --report and --output measure the window; --block-js and --minimize disturb the middle of a measured macOS or Windows run, one
+// at a time.
 //
 // This executable runs without any graphics SDK on the host of the test component and the engine of `SimulatedEngine`: it
 // exercises the attachment, the surface lifecycle and the pacing, and prints what each mode submitted. A host with a real
@@ -57,6 +60,9 @@ struct Options {
     bool                            cpuCopy{false};
     bool                            panelFallback{false};
     bool                            report{false};
+    bool                            blockJs{false};
+    bool                            minimize{false};
+    bool                            cpu{false};     ///< macOS and Windows: ray trace on the CPU, not with the compute shader.
     std::string                     output{};
     int                             sceneWidth{0};  ///< 0: the window's default size.
     int                             sceneHeight{0};
@@ -114,6 +120,14 @@ std::optional<Options> parse(int argc, char** argv) {
                 options.panelFallback = true;
             } else if (argument == "--report") {
                 options.report = true;
+            } else if (argument == "--block-js") {
+                options.blockJs = true;
+                options.report  = true;
+            } else if (argument == "--cpu") {
+                options.cpu = true;
+            } else if (argument == "--minimize") {
+                options.minimize = true;
+                options.report   = true;
             } else if (argument == "--size") {
                 const auto text = value();
                 if (!text)
@@ -166,13 +180,32 @@ int main(int argc, char** argv) {
     const auto options = parse(argc, argv);
     if (!options)
         return 2;
-    if ((options->cpuCopy || options->panelFallback || options->report || options->sceneWidth > 0) && !options->window) {
-        std::cerr << "--cpu-copy, --panel-fallback, --report, --output and --size need --window\n";
+    if ((options->cpuCopy || options->panelFallback || options->report || options->cpu || options->sceneWidth > 0) && !options->window) {
+        std::cerr << "--cpu-copy, --panel-fallback, --report, --output, --size and --cpu need --window\n";
         return 2;
     }
 #if !defined(__linux__)
-    if (options->cpuCopy || options->panelFallback || options->report || options->sceneWidth > 0) {
-        std::cerr << "--cpu-copy, --panel-fallback, --report, --output and --size are of the Linux window only\n";
+    if (options->cpuCopy || options->panelFallback || options->sceneWidth > 0) {
+        std::cerr << "--cpu-copy, --panel-fallback and --size are of the Linux window only\n";
+        return 2;
+    }
+#endif
+#if defined(__APPLE__) || defined(_WIN32)
+    if (options->blockJs && options->minimize) {
+        std::cerr << "--block-js and --minimize are measured one at a time\n";
+        return 2;
+    }
+    if (options->report && !(options->seconds >= 3)) {
+        std::cerr << "a measured macOS or Windows run needs --seconds of at least 3\n";
+        return 2;
+    }
+#else
+    if (options->cpu) {
+        std::cerr << "--cpu is of the macOS and Windows windows only\n";
+        return 2;
+    }
+    if (options->blockJs || options->minimize) {
+        std::cerr << "--block-js and --minimize are of the macOS and Windows windows only\n";
         return 2;
     }
 #endif
@@ -199,13 +232,23 @@ int main(int argc, char** argv) {
             std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
             return 2;
         }
-        return runMacWindow(options->seconds, options->load, options->rate);
+        return runMacWindow(options->seconds,
+                            options->load,
+                            options->rate,
+                            {},
+                            {.report = options->report, .output = options->output, .blockJs = options->blockJs, .minimize = options->minimize},
+                            options->cpu ? MetalEngine::Shading::cpu : MetalEngine::Shading::gpu);
 #elif defined(_WIN32) && defined(WEBFRONT_EMBED_WEBVIEW2) && defined(WEBFRONT_VULKAN_ENGINE)
         if (options->modes != std::vector<nativerender::Mode>{nativerender::Mode::panel}) {
             std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
             return 2;
         }
-        return runWinWindow(options->seconds, options->load, options->rate);
+        return runWinWindow(options->seconds,
+                            options->load,
+                            options->rate,
+                            {},
+                            options->cpu ? VulkanEngine::Shading::cpu : VulkanEngine::Shading::gpu,
+                            {.report = options->report, .output = options->output, .blockJs = options->blockJs, .minimize = options->minimize});
 #else
         std::cerr << "--window needs Linux and -DWEBFRONT_EMBED_WEBKITGTK=ON with the Vulkan headers, macOS and -DWEBFRONT_EMBED_WKWEBVIEW=ON, or "
                      "Windows and -DWEBFRONT_EMBED_WEBVIEW2=ON with the Vulkan headers (docs/NATIVE_RENDERING_LINUX.md, docs/NATIVE_RENDERING_MACOS.md, "
