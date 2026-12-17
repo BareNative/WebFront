@@ -184,14 +184,19 @@ inline double proportionalMegabytes(const std::vector<int>& processes) {
     return kilobytes / 1024;
 }
 
-/// How busy the first GPU that says so is, in percent: the whole machine's use of it, not this program's (amdgpu).
+/// How busy the machine's only GPU that says so is, in percent: everyone's use of it, not this program's (amdgpu). Nothing
+/// when several say so: which one the engine draws on is not known here.
 inline std::optional<double> gpuBusy() {
-    for (int card = 0; card < 4; ++card) {
+    std::optional<double> only;
+    for (int card = 0; card < 8; ++card) {
         std::ifstream file("/sys/class/drm/card" + std::to_string(card) + "/device/gpu_busy_percent");
-        if (double busy = 0; file >> busy)
-            return busy;
+        if (double busy = 0; file >> busy) {
+            if (only)
+                return std::nullopt;
+            only = busy;
+        }
     }
-    return std::nullopt;
+    return only;
 }
 
 }  // namespace nativerender::interfacemeasure

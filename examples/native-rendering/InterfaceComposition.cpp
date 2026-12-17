@@ -449,6 +449,20 @@ int run(const Options& options) {
         const auto copies    = view->exchange.statistics().copies - copiedAt;
         loop.turn            = {};
         static_cast<void>(presenter.stop());
+        // Records are made of dropped frames too: a measure needs frames on screen, and an engine that did not give up.
+        const auto presented = std::ranges::any_of(trace.frames, [](const measure::FrameRecord& frame) {
+            return frame.at[static_cast<std::size_t>(measure::Stage::presentation)].has_value();
+        });
+        // A lost view leaves the scene running without the interface the measure is about.
+        const auto lost = view->container->failure();
+        if (!presented || !engine.failure().empty() || !lost.empty()) {
+            std::cerr << "the measure is not valid: " << (!presented ? std::string("no frame was presented") : lost.empty() ? engine.failure() : lost) << '\n';
+            return 1;
+        }
+        if (options.block && !stalled) {
+            std::cerr << "the measure is not valid: the page did not stall for its second during the run\n";
+            return 1;
+        }
         const std::filesystem::path directory{options.measure};
         std::filesystem::create_directories(directory);
         const auto write = [&](const char* extension, const std::string& content) {
@@ -459,10 +473,6 @@ int run(const Options& options) {
                 std::cerr << "cannot write " << (directory / (trace.name + extension)).string() << '\n';
             return static_cast<bool>(file);
         };
-        if (options.block && !stalled) {
-            std::cerr << "the measure is not valid: the page did not stall for its second during the run\n";
-            return 1;
-        }
         // The protocol's summary counts the copies of a frame; how many images of the interface the run copied is beside it.
         const auto run = "{\"imagesCopied\":" + std::to_string(copies) + ",\"frames\":" + std::to_string(trace.frames.size()) + "}\n";
         if (!write(".csv", measure::samplesCsv(trace)) || !write(".json", measure::toJson(measure::summarize(trace))) || !write(".run.json", run))
@@ -475,16 +485,6 @@ int run(const Options& options) {
                     processes.size());
         if (options.inputs)
             std::printf("%llu inputs without a latency of their own\n", static_cast<unsigned long long>(recorder.untimedInputs()));
-        // Records are made of dropped frames too: a measure needs frames on screen, and an engine that did not give up.
-        const auto presented = std::ranges::any_of(trace.frames, [](const measure::FrameRecord& frame) {
-            return frame.at[static_cast<std::size_t>(measure::Stage::presentation)].has_value();
-        });
-        // A lost view leaves the scene running without the interface the measure is about.
-        const auto lost = view->container->failure();
-        if (!presented || !engine.failure().empty() || !lost.empty()) {
-            std::cerr << "the measure is not valid: " << (!presented ? std::string("no frame was presented") : lost.empty() ? engine.failure() : lost) << '\n';
-            return 1;
-        }
         return 0;
     }
 

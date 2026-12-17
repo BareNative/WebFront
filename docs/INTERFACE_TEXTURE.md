@@ -48,7 +48,7 @@ for mode in --engine-only "" --animated --inputs --block --cpu "--cpu --animated
 done
 ```
 
-| Mode | Images of the interface copied in 600 frames | Interval between frames p50 / p95 / p99 (ms) | Submission to GPU done p50 / p95 (ms) | CPU (% of one core, all processes) | GPU busy (%, whole machine) | Memory (MiB, PSS) |
+| Mode | Images of the interface copied in 600 frames | Interval between frames p50 / p95 / p99 (ms) | Submission to GPU done p50 / p95 (ms) | CPU (% of one core, all processes) | GPU busy (%, the only GPU, everyone's use) | Memory (MiB, PSS) |
 |---|---|---|---|---|---|---|
 | Engine only (view open, not composed) | 0 | 16.67 / 16.79 / 16.90 | 0.32 / 0.47 | 4.0 | 5.4 | 416 |
 | Shared, still | 0 | 16.67 / 16.80 / 17.05 | 0.26 / 0.41 | 3.6 | 5.1 | 415 |
