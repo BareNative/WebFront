@@ -331,8 +331,10 @@ struct OffscreenView {
         zoom();
         host->NotifyScreenInfoChanged();
         host->WasResized();
-        if (geometry.visible)
+        if (geometry.visible) {
             host->Invalidate(PET_VIEW);
+            host->Invalidate(PET_POPUP);  // an open list does not paint again by itself
+        }
     }
 
     void close() {
@@ -736,8 +738,10 @@ public:
         // The exchange asks for a new image after a new factory or a failed copy: only post, from whatever thread.
         mounted->exchange.onRepaintNeeded(mounted->token, [loop = shared->host.executor(), weak = std::weak_ptr(mounted)] {
             graphics::detail::postToInterface(loop, loop.session(), [weak] {
-                if (const auto target = weak.lock(); target && target->browser && !target->closed)
+                if (const auto target = weak.lock(); target && target->browser && !target->closed) {
                     target->browser->GetHost()->Invalidate(PET_VIEW);
+                    target->browser->GetHost()->Invalidate(PET_POPUP);  // nothing is painted when no list is open
+                }
             });
         });
         mounted->apply(geometry);

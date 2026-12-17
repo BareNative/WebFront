@@ -222,6 +222,14 @@ int run() {
             near(area.y, 138, "top");  // under the control
             near(area.size.width, 140, "width");
         }
+        // The engine loses its device with the list open: the list is painted again, not only the page.
+        const auto copied = exchange.statistics().copies;
+        exchange.replaceFactory(std::make_shared<PixelFactory>());
+        require(loop.until([&] {
+            const auto frame = exchange.acquire();
+            return exchange.statistics().copies > copied && frame && frame->page() && frame->popup();
+        }),
+                "the open list did not come back after the device was replaced");
         const auto key = [&](int code) {
             container->key({.down = true, .code = code});
             container->key({.down = false, .code = code});
