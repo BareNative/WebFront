@@ -33,7 +33,8 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
 - **Images from the host.** [The image stream example](IMAGE_STREAMS.md) sends JPEG frames (libjpeg, searched on Linux by
   default) or typed-array pixels over the bridge; it is checked in the browser tests' engine. On the Jetson Orin Nano
   runner neither portable track holds 30 images a second at 960 x 720; its figures are in that guide.
-- **Native rendering surfaces.** The optional `components/graphics/` component fixes how a host lends a
+- **Native rendering surfaces.** No configuration is qualified at 240 displayed frames a second; the
+  [matrix](NATIVE_RENDERING_MATRIX.md) says what each system demonstrates, refuses and has not tested. The optional `components/graphics/` component fixes how a host lends a
   surface to an application's engine and how a hosted view proves itself ([guide](NATIVE_RENDERING.md), ADR-031). It is
   verified on a test host that simulates a window, an Android Activity and UIKit scenes. Linux has a GTK 4 and
   WebKitGTK 6 window ([guide](NATIVE_RENDERING_LINUX.md)) that lends an image sink: `cpuImageCopy`, and `imageImport` only
@@ -46,11 +47,11 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   events only, and [no touch, stylus, software keyboard or screen reader](INPUT_DEVICE_QUALIFICATION.md) was tried. Input
   latency was [measured once, on macOS, to GPU completion](INPUT_ROUTING_MEASURE.md). macOS has an AppKit
   window with a `CAMetalLayer` beside a WKWebView ([guide](NATIVE_RENDERING_MACOS.md)) that lends the layer as a `cocoaLayer`
-  surface to the example's Metal engine (the scene is ray traced on the CPU, Metal presents); verified on an Apple M2 with one
+  surface to the example's Metal engine (the scene is ray traced by a compute shader, or on the CPU on request); verified on an Apple M2 with one
   screen, the presentation measure not yet run on it; the page cannot be drawn over that scene with public API (the web
   view stays opaque, the overlay is refused with its measure, [guide](NATIVE_RENDERING_MACOS_OVERLAY.md)). Windows has a
   Win32 window with a scene HWND beside a windowed WebView2 ([guide](NATIVE_RENDERING_WINDOWS.md)) that lends the HWND as a
-  `win32Window` surface to the example's Vulkan engine (the scene is ray traced on the CPU, Vulkan presents); verified on
+  `win32Window` surface to the example's Vulkan engine (the scene is ray traced by a compute shader, or on the CPU on request); verified on
   one RTX 4060 Ti and one monitor, the presentation measure not yet run on it, a move between monitors of different DPI not
   exercised. The page can be drawn over that scene by a WebView2 composition tree, offered only after a measured proof
   ([guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md)); touch is relayed but was not exercised.

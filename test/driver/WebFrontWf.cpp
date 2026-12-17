@@ -15,7 +15,7 @@
 //
 // The environment defaults to the provisioned bootstrap archive (cmake/WebFrontBootstrap.cmake); the project is the
 // directory wf reads and writes. Exit status: the command's own status; 64 usage; 70 bootstrap failure (archive missing,
-// wrong integrity, incompatible protocol or API); 71 time limit of the driver; 72 the browser closed without a result.
+// wrong integrity, incompatible protocol or API); 71 time limit of the driver; 72 the browser closed without a result; 73 the window did not close when asked.
 
 #include "WfDriver.hpp"
 

@@ -13,6 +13,8 @@
 
     #include "MetalEngine.hpp"
     #include "Presenter.hpp"
+    #include "RunReport.hpp"
+    #include "RunTrace.hpp"
     #include "SceneControls.hpp"
     #include "SceneUI.hpp"
     #include "ServerOnlyFrontend.hpp"
@@ -20,18 +22,131 @@
     #include <webfront/frontend/WKWebViewSurface.hpp>
     #include <webfront/WebFront.hpp>
 
+    #include <algorithm>
     #include <atomic>
     #include <chrono>
     #include <condition_variable>
     #include <cstdio>
     #include <functional>
     #include <iostream>
+    #include <map>
     #include <memory>
     #include <mutex>
     #include <optional>
     #include <string>
+    #include <string_view>
+
+    #include <sys/resource.h>
+    #include <time.h>
 
 namespace nativerender {
+
+/// @brief What a run of the window measures, beside what it always prints (docs/PRESENTATION_MEASURE.md).
+struct MacMeasure {
+    bool        report{false};    ///< Print the intervals and the latency of a measured window that starts after a warm-up of 1 s.
+    std::string output{};         ///< Empty, or a directory where the summary (JSON) and the samples (CSV) are written.
+    bool        blockJs{false};   ///< The page's script loops for 1 s in the middle of the window.
+    bool        minimize{false};  ///< The window is miniaturized for 1 s in the middle of the window.
+};
+
+namespace macstage {
+
+/// Nanoseconds of mach_absolute_time, the clock of `presentedTime`.
+inline std::int64_t uptimeNanoseconds() {
+    return static_cast<std::int64_t>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+}
+inline std::int64_t steadyNanoseconds() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+/// What to add to a mach_absolute_time instant to read it on the presenter's steady clock.
+inline std::int64_t steadyMinusUptime() {
+    return steadyNanoseconds() - uptimeNanoseconds();
+}
+inline double cpuSeconds() {
+    rusage usage{};
+    getrusage(RUSAGE_SELF, &usage);
+    const auto seconds = [](const timeval& value) {
+        return static_cast<double>(value.tv_sec) + static_cast<double>(value.tv_usec) * 1e-6;
+    };
+    return seconds(usage.ru_utime) + seconds(usage.ru_stime);
+}
+/// What the engine's and Metal's threads record.
+struct Recorder {
+    std::mutex                      mutex;
+    RunSamples                      samples;  ///< Under `mutex`.
+    std::map<std::uint64_t, double> gpuMs;    ///< Under `mutex`: frame sequence, how long the GPU ran its command buffer.
+};
+
+/// What the middle of the measured window did to the run.
+struct Disturbance {
+    std::string  what{};                 ///< Empty: nothing.
+    std::int64_t from{0}, to{0};         ///< On the presenter's steady clock.
+    unsigned     samples{0}, hidden{0};  ///< Looks at the window, and those that found it unseen for no reason of the run.
+};
+
+/// Drives the measured window: a camera change every 100 ms, posted to the controls (not an event of the system), and the
+/// disturbance in its middle. Returns why it could not, empty when it did.
+inline std::string measuredWindow(webfront::frontend::cocoasurface::Window& window,
+                                  Controls&                                 controls,
+                                  Recorder&                                 recorder,
+                                  const MacMeasure&                         measure,
+                                  std::chrono::steady_clock::duration       length,
+                                  Disturbance&                              disturbance) {
+    using namespace std::chrono_literals;
+    namespace cocoa    = webfront::frontend::cocoasurface;
+    const auto began   = std::chrono::steady_clock::now();
+    const auto finish  = began + length;
+    const auto middle  = began + length / 2 - 500ms;
+    bool       started = false, restored = false;
+    for (unsigned step = 0; std::chrono::steady_clock::now() < finish; ++step) {
+        if (window.closed())
+            return "the window was closed before the end of the measure";
+        const auto stamp = steadyNanoseconds();
+        if (const auto posted = controls.post(SetCamera{
+                {0.4 + 0.01 * (step % 50), 0.35, 6.0}
+        })) {
+            const std::scoped_lock lock{recorder.mutex};
+            recorder.samples.inputs[*posted] = stamp;
+        }
+        if (!started && std::chrono::steady_clock::now() >= middle) {
+            started = true;
+            if (measure.blockJs) {
+                if (!window.evaluate("setTimeout(() => { const from = Date.now(); while (Date.now() < from + 1000); window.stalled = from; }, 0); 'armed'"))
+                    return "the page did not take the script that blocks it";
+            } else if (measure.minimize) {
+                disturbance.what = "the window was miniaturized";
+                disturbance.from = steadyNanoseconds();
+                cocoa::msg<void>(window.nativeWindow(), "miniaturize:", static_cast<id>(nullptr));
+            }
+        }
+        window.pumpFor(100ms);
+        // A window another one covers, or a screen that sleeps, is not presented: the run says it, the reader discards it. The
+        // second a miniaturized window needs to come back is not counted.
+        if (!(started && measure.minimize && std::chrono::steady_clock::now() < middle + 2s)) {
+            ++disturbance.samples;
+            disturbance.hidden += window.environment().occluded ? 1U : 0U;
+        }
+        if (started && measure.minimize && !restored && std::chrono::steady_clock::now() >= middle + 1s) {
+            restored       = true;
+            disturbance.to = steadyNanoseconds();
+            cocoa::msg<void>(window.nativeWindow(), "deminiaturize:", static_cast<id>(nullptr));
+        }
+    }
+    if (measure.blockJs) {
+        const auto ran = window.evaluate("String(window.stalled || '')");
+        if (!ran || ran->empty())
+            return "the script that blocks the page did not run";
+        // The page's clock is the system's: brought to the steady clock, to the millisecond.
+        const auto wall  = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        const auto from  = std::stoll(*ran) * 1'000'000 + (steadyNanoseconds() - wall);
+        disturbance.what = "the page's script was blocked";
+        disturbance.from = from;
+        disturbance.to   = from + 1'000'000'000;
+    }
+    return {};
+}
+
+}  // namespace macstage
 
 
 /// Runs the scene in an AppKit window with a Metal layer beside the web panel, for `seconds` or until the window is closed (0: until
@@ -39,8 +154,15 @@ namespace nativerender {
 ///
 /// `drive`, when given, replaces the wait: it runs once the page can be loaded, on the interface thread, with the window and the
 /// controls, and returns the reason it failed, empty when it succeeded (a test of the page's commands drives the real page this way).
-inline int
-runMacWindow(double seconds, std::uint32_t load, double rate, std::function<std::string(webfront::frontend::cocoasurface::Window&, Controls&)> drive = {}) {
+///
+/// With `measure.report`, the run lasts `seconds` after a warm-up of one second and prints what docs/PRESENTATION_MEASURE.md
+/// defines; it returns 77 when no window can be seen, as nothing would be displayed.
+inline int runMacWindow(double                                                                           seconds,
+                        std::uint32_t                                                                    load,
+                        double                                                                           rate,
+                        std::function<std::string(webfront::frontend::cocoasurface::Window&, Controls&)> drive   = {},
+                        const MacMeasure&                                                                measure = {},
+                        MetalEngine::Shading                                                             shading = MetalEngine::Shading::gpu) {
     using namespace std::chrono_literals;
     namespace gfx   = webfront::graphics;
     namespace cocoa = webfront::frontend::cocoasurface;
@@ -60,9 +182,20 @@ runMacWindow(double seconds, std::uint32_t load, double rate, std::function<std:
     // says that the display shows none of the frames.
     for (const auto settled = std::chrono::steady_clock::now() + 2s; window->environment().occluded && std::chrono::steady_clock::now() < settled;)
         window->pumpFor(20ms);
+    if (window->environment().occluded && measure.report) {
+        std::cerr << "no window can be seen in this session: there is nothing to measure\n";
+        return 77;
+    }
     if (window->environment().occluded) {
         std::cout << "No window can be seen in this session (locked screen, sleeping display): frames are presented anyway and the display shows none.\n";
         window->ignoreOcclusion(true);
+    }
+
+    if (measure.report) {
+        // Nothing may cover what is measured: above the other windows (NSFloatingWindowLevel), and on every Space, a
+        // full-screen application's included (CanJoinAllSpaces and FullScreenAuxiliary).
+        cocoa::msg<void, long>(window->nativeWindow(), "setLevel:", 3L);
+        cocoa::msg<void, unsigned long>(window->nativeWindow(), "setCollectionBehavior:", (1UL << 0) | (1UL << 8));
     }
 
     Controls                      controls{Settings{.load = load}};
@@ -117,23 +250,55 @@ runMacWindow(double seconds, std::uint32_t load, double rate, std::function<std:
     }
     published.notify_all();
 
-    MetalEngine        engine;
+    const auto           recorder = std::make_shared<macstage::Recorder>();
+    const auto           offset   = macstage::steadyMinusUptime();
+    MetalEngine::Options drawing;
+    drawing.shading = shading;
     Presenter::Options presenting;
+    if (measure.report) {
+        drawing.displayed = [recorder, offset](std::uint64_t sequence, double seconds) {
+            const std::scoped_lock lock{recorder->mutex};
+            recorder->samples.displayed[sequence] = static_cast<std::int64_t>(seconds * 1e9) + offset;
+        };
+        drawing.timed = [recorder](std::uint64_t sequence, double seconds) {
+            const std::scoped_lock lock{recorder->mutex};
+            recorder->gpuMs[sequence] = seconds * 1e3;
+        };
+        presenting.observe = [recorder](const FrameEvent& event) {
+            const std::scoped_lock lock{recorder->mutex};
+            recorder->samples.events.push_back(event);
+        };
+    }
+    MetalEngine engine{std::move(drawing)};
     presenting.frameInterval = std::chrono::microseconds{static_cast<long>(1e6 / rate)};
     presenting.publish       = hub.publisher();
     Presenter presenter{session->surface(), engine, controls, presenting};
     presenter.start();
 
-    const auto  limit = seconds > 0 ? std::chrono::steady_clock::now()
-                                          + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds))
-                                    : std::chrono::steady_clock::time_point::max();
-    std::string drivenFailure;
-    if (drive)
+    const auto            limit = seconds > 0 ? std::chrono::steady_clock::now()
+                                                    + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds))
+                                              : std::chrono::steady_clock::time_point::max();
+    std::string           drivenFailure;
+    std::int64_t          measuredFrom = 0, measuredTo = 0;
+    double                cpuPercent = 0;
+    macstage::Disturbance disturbance;
+    if (measure.report) {
+        window->pumpFor(1s);  // the warm-up: the page is loaded and the first frames are shown
+        const auto length = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
+        const auto cpu    = macstage::cpuSeconds();
+        measuredFrom      = macstage::steadyNanoseconds();
+        drivenFailure     = macstage::measuredWindow(*window, controls, *recorder, measure, length, disturbance);
+        measuredTo        = macstage::steadyNanoseconds();
+        cpuPercent        = 100.0 * (macstage::cpuSeconds() - cpu) * 1e9 / static_cast<double>(measuredTo - measuredFrom);
+        window->pumpFor(200ms);  // the display reports the last frames after they were shown
+    } else if (drive)
         drivenFailure = drive(*window, controls);
     else
         while (!window->closed() && std::chrono::steady_clock::now() < limit)
             window->pumpFor(20ms);
-    const auto done = presenter.telemetry();
+    const auto done         = presenter.telemetry();
+    const auto environment_ = window->environment();
+    const auto scenePixels  = window->publishedGeometry() ? window->publishedGeometry()->pixels() : gfx::PixelRect{};
     window->close();
     window->pump();
     const bool stopped = presenter.stop();
@@ -152,6 +317,41 @@ runMacWindow(double seconds, std::uint32_t load, double rate, std::function<std:
     if (!drivenFailure.empty()) {
         std::cerr << drivenFailure << '\n';
         return 1;
+    }
+    if (measure.report) {
+        const std::scoped_lock lock{recorder->mutex};
+        namespace m = webfront::graphics::measure;
+        m::Trace   trace;
+        const bool onCpu = shading == MetalEngine::Shading::cpu;
+        trace.name       = std::string("macOS panel (Metal, WKWebView, ") + (onCpu ? "CPU" : "GPU") + " ray tracing)";
+        trace.clock      = "std::chrono::steady_clock; display stamps converted from mach_absolute_time";
+        trace.sources    = {m::Source::cpuClock, m::Source::cpuClock, m::Source::cpuClock, m::Source::compositorFeedback};
+        trace.display    = declaredDisplay();
+        trace.targetHz   = rate;
+        trace.frames     = runFrames(recorder->samples, measuredFrom, measuredTo);
+        trace.cpuPercent = cpuPercent;
+        // The CPU's pixels into a Metal buffer and that buffer into the drawable, or the shader's buffer into the drawable.
+        trace.copiesPerFrame = onCpu ? 2 : 1;
+        std::vector<std::string> notes{
+            "scene " + std::to_string(scenePixels.width) + "x" + std::to_string(scenePixels.height) + " pixels, load " + std::to_string(load),
+            "maximum refresh of the screen reported by AppKit: " + std::to_string(environment_.maxFramesPerSecond) + " Hz, on " + environment_.device,
+            "longest time without a new frame on the display: " + std::to_string(longestWithoutDisplay(recorder->samples, measuredFrom, measuredTo) / 1'000'000)
+                + " ms",
+            "the window was unseen at " + std::to_string(disturbance.hidden) + " of " + std::to_string(disturbance.samples) + " looks",
+            "input: a camera change posted to the controls of the scene, not an event of the system",
+            "clock offset drift over the run: " + std::to_string((macstage::steadyMinusUptime() - offset) / 1000) + " us"};
+        std::vector<double> gpu;
+        for (const auto& frame : trace.frames)
+            if (const auto timed = recorder->gpuMs.find(frame.sequence); timed != recorder->gpuMs.end())
+                gpu.push_back(timed->second);
+        char times[128];
+        std::snprintf(times, sizeof(times), "p50 %.2f ms, p99 %.2f ms, max %.2f ms", quantileOf(gpu, 0.5), quantileOf(gpu, 0.99), quantileOf(gpu, 1.0));
+        notes.push_back("GPU time of a command buffer (" + std::string(onCpu ? "copies only" : "shader and copy") + "): " + times);
+        if (!disturbance.what.empty())
+            notes.push_back(disturbance.what + " for " + std::to_string((disturbance.to - disturbance.from) / 1'000'000)
+                            + " ms: " + std::to_string(displayedBetween(recorder->samples, disturbance.from, disturbance.to)) + " frames displayed meanwhile");
+        if (!writeRunReport(measure.output, trace, notes))
+            return 1;
     }
     return done.completed > 0 && engine.failedFrames() == 0 ? 0 : 1;
 }

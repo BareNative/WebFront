@@ -6,8 +6,8 @@
 // Role: A real Win32 window with a scene HWND and a WebView2 controller lends a window surface to the graphics contract (ADR-031, #926).
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: modes overlay-qualify, overlay-refused, overlay-control, overlay-input, static-hud, animated-hud (#927), conformance, scene, resize, zero-size, hide,
-// scale, page, controller-failure, replaced-session, absent (no GPU), present, swapchain, close-in-flight, target-lost, command (Vulkan); exit 77 when the
-// machine lacks the WebView2 runtime or a Vulkan device
+// scale, page, controller-failure, replaced-session, absent (no GPU), present, present-cpu, gpu-frame, display-times, swapchain, close-in-flight, target-lost,
+// command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan device
 
 #include "../../examples/native-rendering/WinWindow.hpp"
 #include "InputRegression.hpp"
@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -75,8 +76,8 @@ void needBackend() {
 
 #if defined(WEBFRONT_VULKAN_ENGINE)
 /// A Vulkan engine that can present on this machine, or a skip.
-std::unique_ptr<nativerender::VulkanEngine> makeEngine() {
-    auto engine = std::make_unique<nativerender::VulkanEngine>();
+std::unique_ptr<nativerender::VulkanEngine> makeEngine(nativerender::VulkanEngine::Shading shading = nativerender::VulkanEngine::Shading::gpu) {
+    auto engine = std::make_unique<nativerender::VulkanEngine>(nativerender::VulkanEngine::Options{.shading = shading});
     if (const auto why = engine->probe(); !why.empty())
         throw Skip{why};
     return engine;
@@ -552,9 +553,39 @@ void submitLeased(nativerender::VulkanEngine& engine, win32::Window& window, std
 
 /// A real Vulkan engine presents the scene into the window the adapter lent: frames complete on the GPU, the swapchain takes them, and
 /// the lease goes back only after the fence.
-int present() {
-    needBackend();
+/// The compute shader of the engine draws what boing::pixel(), its reference, computes: the opaque ball, and the glass one with
+/// its beams under load.
+int gpuFrame() {
     auto engine = makeEngine();
+    int  status = 0;
+    for (const bool glass : {false, true}) {
+        const auto frame = nativerender::frameAt(1, 100, nativerender::Settings{.load = glass ? 8U : 1U}, 320, 240);
+        require(frame.ball.glass == (glass ? 1 : 0), "the load of the frame did not choose the expected ball");  // glass from a load of 8
+        const auto pixels = engine->renderToMemory(frame);
+        require(pixels.has_value(), pixels ? std::string() : pixels.error());
+        int wrong = 0;
+        for (int y = 0; y < 240; ++y)
+            for (int x = 0; x < 320; ++x) {
+                const auto rgba     = boing::pixel(frame.ball, x, y);
+                const auto expected = 0xFF000000U | ((rgba & 0xFFU) << 16) | (rgba & 0xFF00U) | ((rgba >> 16) & 0xFFU);
+                const auto found    = (*pixels)[static_cast<std::size_t>(y) * 320 + static_cast<std::size_t>(x)];
+                for (int shift = 0; shift < 24; shift += 8)
+                    if (std::abs(static_cast<int>((found >> shift) & 0xFF) - static_cast<int>((expected >> shift) & 0xFF)) > 12) {
+                        ++wrong;
+                        break;
+                    }
+            }
+        std::cout << (glass ? "glass" : "opaque") << " ball: " << wrong << " of " << 320 * 240 << " pixels differ on " << engine->deviceName() << '\n';
+        // Edges and the noisy haze of the glass ball round differently; a wrong port differs over whole areas.
+        if (wrong > 320 * 240 / 50)
+            status = 1;
+    }
+    return status;
+}
+
+int present(nativerender::VulkanEngine::Shading shading = nativerender::VulkanEngine::Shading::gpu) {
+    needBackend();
+    auto engine = makeEngine(shading);
     auto run    = start();
     for (std::uint64_t sequence = 1; sequence <= 12; ++sequence) {
         auto lease = run.session.surface().borrow();
@@ -579,6 +610,68 @@ int present() {
     const auto idle = run.session.awaitIdle(2s);
     require(idle.has_value() && *idle == gfx::IdleStatus::idle, "the session never became idle");
     require(run.window->counters()->surfaces == 0, "a surface was left behind");
+    return 0;
+}
+
+/// The GPU times every frame, and a duplication of the desktop reads in them which frame it shows: most of the frames are seen,
+/// after their submission and in their order. Skipped where no window can be seen or the desktop cannot be duplicated.
+int displayTimes() {
+    needBackend();
+    std::mutex                            mutex;
+    std::map<std::uint64_t, std::int64_t> shown, submitted;
+    std::map<std::uint64_t, double>       gpu;
+    nativerender::VulkanEngine::Options   options;
+    options.marker = true;
+    options.timed  = [&](std::uint64_t sequence, double seconds) {
+        const std::scoped_lock lock{mutex};
+        gpu[sequence] = seconds;
+    };
+    auto engine = std::make_unique<nativerender::VulkanEngine>(std::move(options));
+    if (const auto why = engine->probe(); !why.empty())
+        throw Skip{why};
+    auto                         run = start();
+    nativerender::DesktopCapture capture{run.window->sceneWindow(), [&](std::uint64_t sequence, std::int64_t at) {
+                                             const std::scoped_lock lock{mutex};
+                                             shown.try_emplace(sequence, at);
+                                         }};
+    run.window->pumpFor(200ms);
+    for (std::uint64_t sequence = 1; sequence <= 30; ++sequence) {
+        auto lease = run.session.surface().borrow();
+        require(lease.has_value(), "no borrow of a presentable surface");
+        {
+            const std::scoped_lock lock{mutex};
+            submitted[sequence] = nativerender::winstage::steadyNanoseconds();
+        }
+        submitLeased(*engine, *run.window, std::make_shared<gfx::Lease>(std::move(*lease)), sequence);
+        run.window->pumpFor(33ms);
+    }
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine->completedFrames() == 30;
+                      }),
+            "the frames did not all complete: " + engine->lastFailure());
+    run.window->pumpFor(300ms);
+    const bool seen = nativerender::winstage::whyUnseen(run.window->nativeWindow(), run.window->sceneWindow()).empty();
+    capture.stop();
+    require(engine->failedFrames() == 0, "a frame failed: " + engine->lastFailure());
+    const std::scoped_lock lock{mutex};
+    require(gpu.size() == 30, "the GPU did not time every frame");
+    for (const auto& [sequence, seconds] : gpu)
+        require(seconds > 0 && seconds < 1, "a GPU time is not one of a frame");
+    if (!seen)
+        throw Skip{"no window can be seen in this session (locked screen): the display shows none of the frames"};
+    if (const auto why = capture.report().unavailable; !why.empty())
+        throw Skip{why};
+    std::cout << shown.size() << " of 30 frames were seen on the desktop, " << capture.report().missedUpdates << " updates missed\n";
+    require(shown.size() >= 20, "too few of the frames were seen on the desktop");
+    std::int64_t previous = 0;
+    for (const auto& [sequence, at] : shown) {
+        require(submitted.contains(sequence), "the capture read a frame that was never submitted");
+        require(at >= submitted[sequence], "a frame was shown before it was submitted");
+        require(at - submitted[sequence] < 1'000'000'000, "a frame was shown more than a second after it was submitted");
+        require(at >= previous, "the frames were not shown in their order");
+        previous = at;
+    }
     return 0;
 }
 
@@ -1307,6 +1400,12 @@ int main(int argc, char** argv) {
             return overlayHud(true);
         if (mode == "present")
             return present();
+        if (mode == "present-cpu")
+            return present(nativerender::VulkanEngine::Shading::cpu);
+        if (mode == "gpu-frame")
+            return gpuFrame();
+        if (mode == "display-times")
+            return displayTimes();
         if (mode == "swapchain")
             return swapchain();
         if (mode == "close-in-flight")
@@ -1316,13 +1415,14 @@ int main(int argc, char** argv) {
         if (mode == "command")
             return command();
 #else
-        if (mode == "static-hud" || mode == "animated-hud" || mode == "present" || mode == "swapchain" || mode == "close-in-flight" || mode == "target-lost"
-            || mode == "command")
+        if (mode == "static-hud" || mode == "animated-hud" || mode == "present" || mode == "present-cpu" || mode == "gpu-frame" || mode == "display-times"
+            || mode == "swapchain" || mode == "close-in-flight" || mode == "target-lost" || mode == "command")
             throw Skip{"built without the Vulkan headers"};
 #endif
         std::cerr << "usage: webview2_surface "
                      "conformance|scene|resize|zero-size|hide|scale|page|controller-failure|replaced-session|absent|overlay-qualify|overlay-refused|overlay-"
-                     "control|overlay-input|input-regression|input-regression-overlay|input-regression-regions|static-hud|animated-hud|present|swapchain|"
+                     "control|overlay-input|input-regression|input-regression-overlay|input-regression-regions|static-hud|animated-hud|present|present-cpu|gpu-"
+                     "frame|display-times|swapchain|"
                      "close-in-flight|target-lost|command\n";
         return 2;
     } catch (const Skip& skip) {
