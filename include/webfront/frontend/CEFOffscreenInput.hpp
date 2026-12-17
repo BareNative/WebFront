@@ -32,6 +32,7 @@ struct KeyModifiers {
     bool control{false};
     bool alt{false};
     bool meta{false};
+    bool altGraph{false};  ///< AltGr is held: the character is text, even where it is reported as Control and Alt.
 };
 
 /// @brief A key going down or up, as the host's toolkit reports it.
@@ -106,12 +107,9 @@ public:
         event.type                                   = input.down ? KEYEVENT_RAWKEYDOWN : KEYEVENT_KEYUP;
         host->SendKeyEvent(event);
         // A key that types sends its character apart; with a command key it types nothing.
-        // Where AltGr is reported as Control and Alt, what it types is neither a letter nor a digit of ASCII.
-        const bool altGr = input.modifiers.control && input.modifiers.alt && input.character > U' '
-                           && !(input.character < 0x80 && std::isalnum(static_cast<unsigned char>(input.character)));
-        if (!input.down || input.character == 0 || input.modifiers.meta || (input.modifiers.control && !altGr))
+        if (!input.down || input.character == 0 || input.modifiers.meta || (input.modifiers.control && !input.modifiers.altGraph))
             return;
-        if (altGr)  // text, not a shortcut
+        if (input.modifiers.altGraph)  // text, however the system reports the key: not a shortcut
             event.modifiers = flags({.shift = input.modifiers.shift});
         // Above U+FFFF a character is two UTF-16 units, each sent in its turn.
         const auto                    above = static_cast<std::uint32_t>(input.character) - 0x10000U;
@@ -132,7 +130,7 @@ public:
         if (!host)
             return;
         if (const auto found = touches.find(contactId); found != touches.end()) {
-            touch(found->second.id, CEF_TET_CANCELLED, last, 0, found->second.type);
+            touch(found->second.id, CEF_TET_CANCELLED, found->second.at, 0, found->second.type);
             touches.erase(found);
         } else if (contactId == mouseContact)
             cancelMouse();
@@ -142,7 +140,7 @@ public:
         if (!host)
             return;
         for (const auto& [contactId, held_] : std::exchange(touches, {}))
-            touch(held_.id, CEF_TET_CANCELLED, last, 0, held_.type);
+            touch(held_.id, CEF_TET_CANCELLED, held_.at, 0, held_.type);
         cancelMouse();
     }
 
@@ -197,6 +195,7 @@ private:
     struct Contact {
         int                id;
         cef_pointer_type_t type;
+        CefMouseEvent      at;  ///< Where it was last: its cancellation happens there.
     };
     static constexpr std::pair<std::uint32_t, cef_mouse_button_type_t> buttons[]{
         {1U,   MBT_LEFT},
@@ -274,7 +273,9 @@ private:
         const auto pressure = static_cast<float>(event.pressure.value_or(0));
         if (event.phase == began) {
             touch(identifier(event.contact, type), CEF_TET_PRESSED, last, pressure, type);
+            touches[event.contact].at = last;
         } else if (const auto found = touches.find(event.contact); found != touches.end()) {
+            found->second.at = last;
             const auto id    = found->second.id;
             const auto phase = event.phase == moved ? CEF_TET_MOVED : event.phase == ended ? CEF_TET_RELEASED : CEF_TET_CANCELLED;
             if (phase != CEF_TET_MOVED)
@@ -291,7 +292,7 @@ private:
             return each.second.id == id;
         }))
             ++id;
-        touches.emplace(contactId, Contact{id, type});
+        touches.emplace(contactId, Contact{id, type, {}});
         return id;
     }
     void touch(int id, cef_touch_event_type_t phase, const CefMouseEvent& where, float pressure, cef_pointer_type_t type) {

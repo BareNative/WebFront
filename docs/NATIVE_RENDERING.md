@@ -246,7 +246,7 @@ interface thread.
 |---|---|
 | `pointer(PointerEvent)` | A mouse as mouse events (double and triple clicks counted), a finger or a pen as touch events only, so a tap makes one click. Positions are those of `Geometry::bounds`; scale and zoom are applied. A cancelled contact makes no click. |
 | `wheel(WheelEvent)` | A wheel event, with the neutral direction. |
-| `key(KeyInput)` | Key down, the character it types, key up, with modifiers: the Windows virtual key code, the system's code and the character. |
+| `key(KeyInput)` | Key down, the character it types, key up, with modifiers: the Windows virtual key code, the system's code and the character. With `meta` or `control` held nothing is typed; a host says AltGr with `KeyModifiers::altGraph`. |
 | `focus(bool)` | The page's focus; losing it takes back every button and contact, from the page and the scene. |
 | `compose()`, `commit()`, `cancelComposition()` | The text of the host's input method; `caret()` says where to show its candidates. |
 | `selectedText()` | The selection, for the host's clipboard or menu. |

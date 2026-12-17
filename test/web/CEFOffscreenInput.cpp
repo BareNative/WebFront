@@ -359,7 +359,7 @@ int run(bool regions) {
     check("committed text replaces the composition", is("i.value", "漢"));
     host.tap(0, U'😀');
     check("a character above U+FFFF is typed", is("i.value", "漢😀"));
-    host.tap(0, U'@', {.control = true, .alt = true});  // AltGr, as some systems report it
+    host.tap(0, U'@', {.control = true, .alt = true, .altGraph = true});  // AltGr, as some systems report it
     check("a character typed with AltGr arrives", is("i.value", "漢😀@"));
     static_cast<void>(desktop.evaluate("i.value='漢';'ok'"));
     check("a double click selects, and the host can read the selection", [&] {
@@ -422,6 +422,12 @@ int run(bool regions) {
     container->focus(false);
     container->focus(true);
     check("a pen taken back is cancelled as a pen", is("n.gone", "pen"));
+    static_cast<void>(desktop.evaluate("n.where='';z.addEventListener('pointercancel',e=>{n.where=Math.round(e.clientX)+','+Math.round(e.clientY)});'ok'"));
+    touch(4, gfx::PointerPhase::began, 30, 195);
+    host.pointer(host.mouse.move({200, 300}, now()));
+    container->focus(false);
+    container->focus(true);
+    check("a finger is cancelled where it was", is("n.where", "30,195"));
 
     if (regions) {
         // Closing during a gesture of the scene ends it there.
