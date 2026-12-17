@@ -11,6 +11,7 @@
 #include "../../examples/native-rendering/MacWindow.hpp"
 #include "../../examples/native-rendering/MetalEngine.hpp"
 #include "InputRegression.hpp"
+#include "WKWebViewInputLatency.hpp"
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/WKWebViewSurface.hpp>
 
@@ -1259,6 +1260,8 @@ int main(int argc, char** argv) {
             return inputRegression(false);
         if (mode == "input-regression-overlay")
             return inputRegression(true);
+        if (mode == "input-latency")  // a measure run by hand: docs/INPUT_ROUTING_MEASURE.md
+            return inputlatency::run(100, transparentByKvc);
         if (mode == "input-regression-regions")
             return inputRegression(true, true);
         if (mode == "command")
