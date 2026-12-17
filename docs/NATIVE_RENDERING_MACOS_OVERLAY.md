@@ -37,7 +37,23 @@ The comparison is against the same window with the view hidden, so the colour sp
 in `Window::overlayProof()`.
 
 Only after the three checks pass does the offer say `{overlay, nativeTarget, page}` (page input routing: the page covers the scene
-and relays its actions). It never offers `adjacentViewport` or `toolkit` routing for an overlay window.
+and relays its actions), and `{overlay, nativeTarget, regions}` (below). It never offers `adjacentViewport` or `toolkit`
+routing for an overlay window. With the public API the proof refuses, so neither is offered to an application today.
+
+## Routing by regions
+
+`Window::routeInputs({&router, synchronize})` puts a view over the web view whose `hitTest:` answers only for the points the
+[router](NATIVE_RENDERING.md#input-routing) gives to the scene: AppKit then keeps a gesture with whoever got its start, and
+the page receives its own events from AppKit, never re-sent. The scene gets the mouse, the wheel and a trackpad's scroll
+(momentum included), pinch and rotation; the keyboard stays the page's, so a shortcut keeps working after a gesture in the
+scene. A gesture of the scene is cancelled when the window stops being the key window or closes. A busy page does not delay
+the scene.
+
+| Input | On macOS 27.2.1, Apple M2, with the positive control |
+| --- | --- |
+| Mouse press, drag, wheel; busy page; loss of focus and closing during a gesture | verified with events given to AppKit's views (`input-regression-regions`) |
+| Trackpad momentum, pinch, rotation; hover and cursor; first click in an inactive window | implemented, **not run** |
+| Pen pressure, input method, drag and drop, system gestures, VoiceOver | **not run**; no pen is read |
 
 ## The positive control
 
@@ -53,8 +69,9 @@ Modes of `ctest -R WKWebViewSurface`, on the real window, WKWebView and Metal en
 | Mode | What it checks |
 | --- | --- |
 | `overlay-refused` | public API only: not offered before and after the proof, the refusal is the measured one, `negotiate()` carries it, the panel fallback is negotiated, a refused window attaches nothing (if a system makes the view transparent, the qualified contract is checked instead) |
-| `overlay-control` | the control qualifies; an opaque page and an opaque page of the scene's colour are refused for the transparency, not the control; the overlay is offered with page routing only |
+| `overlay-control` | the control qualifies; an opaque page and an opaque page of the scene's colour are refused for the transparency, not the control; the overlay is offered with page and region routing only |
 | `overlay-declined` | qualifying under an attached session is declined and withdraws nothing |
+| `input-regression`, `-overlay`, `-regions` | the [common input page](NATIVE_RENDERING.md#the-input-regression-page), beside the scene, over it, and routed by regions |
 | `conformance-overlay` | the fixture of the desktop adapters on the overlay window (skipped if the control is not transparent) |
 | `overlay-static-hud`, `overlay-animated-hud` | a real Metal engine under a transparent HUD: a click reaches the control, typing reaches the field, frames keep completing while the page's script blocks for a second, a resize keeps both usable; the same run in the panel layout is the reference (this machine: about 110 frames in the overlay against 155 in the panel over the same time, and 17 completed during the one-second script block) |
 
