@@ -168,14 +168,19 @@ public:
     void (*overlayAdd)(Object, Object)                        = symbol<decltype(overlayAdd)>("gtk_overlay_add_overlay");
     void (*overlayRemove)(Object, Object)                     = symbol<decltype(overlayRemove)>("gtk_overlay_remove_overlay");
     Object (*widgetPick)(Object, double, double, int)         = symbol<decltype(widgetPick)>("gtk_widget_pick");
-    double (*widgetGetOpacity)(Object)                        = symbol<decltype(widgetGetOpacity)>("gtk_widget_get_opacity");
-    void (*unfullscreen)(Object)                              = symbol<decltype(unfullscreen)>("gtk_window_unfullscreen");
-    int (*isFullscreen)(Object)                               = symbol<decltype(isFullscreen)>("gtk_window_is_fullscreen");
-    int (*isAncestor)(Object, Object)                         = symbol<decltype(isAncestor)>("gtk_widget_is_ancestor");
-    void (*loadHtml)(Object, const char*, const char*)        = symbol<decltype(loadHtml)>("webkit_web_view_load_html");
-    int (*isLoading)(Object)                                  = symbol<decltype(isLoading)>("webkit_web_view_is_loading");
-    int (*mainIteration)(Object, int)                         = symbol<decltype(mainIteration)>("g_main_context_iteration");
-    void (*formatsUnref)(Object)                              = optionalSymbol<decltype(formatsUnref)>("gdk_dmabuf_formats_unref");
+    // Telling the web view its pointer is gone (#1049): GTK makes no event of its own for it, its controllers take the signal.
+    Object (*observeControllers)(Object)               = symbol<decltype(observeControllers)>("gtk_widget_observe_controllers");
+    unsigned (*itemCount)(Object)                      = symbol<decltype(itemCount)>("g_list_model_get_n_items");
+    Object (*itemAt)(Object, unsigned)                 = symbol<decltype(itemAt)>("g_list_model_get_item");  ///< A reference of the caller's.
+    std::uintptr_t (*motionControllerType)()           = symbol<decltype(motionControllerType)>("gtk_event_controller_motion_get_type");
+    double (*widgetGetOpacity)(Object)                 = symbol<decltype(widgetGetOpacity)>("gtk_widget_get_opacity");
+    void (*unfullscreen)(Object)                       = symbol<decltype(unfullscreen)>("gtk_window_unfullscreen");
+    int (*isFullscreen)(Object)                        = symbol<decltype(isFullscreen)>("gtk_window_is_fullscreen");
+    int (*isAncestor)(Object, Object)                  = symbol<decltype(isAncestor)>("gtk_widget_is_ancestor");
+    void (*loadHtml)(Object, const char*, const char*) = symbol<decltype(loadHtml)>("webkit_web_view_load_html");
+    int (*isLoading)(Object)                           = symbol<decltype(isLoading)>("webkit_web_view_is_loading");
+    int (*mainIteration)(Object, int)                  = symbol<decltype(mainIteration)>("g_main_context_iteration");
+    void (*formatsUnref)(Object)                       = optionalSymbol<decltype(formatsUnref)>("gdk_dmabuf_formats_unref");
     // Routing by regions: a controller that sees every event of the overlay before the web view does.
     struct Point2f {
         float x{0}, y{0};
@@ -1233,6 +1238,26 @@ private:
     }
     /// True when the event stops here.
     bool routeEvent(Object event);
+    /// The pointer passed from the page to the scene: the web view is told it left, as it is when the pointer leaves the
+    /// widget, so that the page's hover ends, `:hover` included (#1049).
+    void leavePage() {
+        if (views.empty())
+            return;
+        auto&      g           = detail::gtk();
+        auto&      a           = api();
+        const auto controllers = g.observeControllers(views.back());
+        for (unsigned index = 0, count = g.itemCount(controllers); index < count; ++index)
+            if (const auto controller = g.itemAt(controllers, index)) {
+                if (g.isA(controller, g.motionControllerType()))
+                    a.emitByName(controller, "leave");
+                a.unref(controller);
+            }
+        a.unref(controllers);
+    }
+    void follow(const graphics::Route& route) {
+        if (route.leavePage)
+            leavePage();
+    }
     void releaseInputs(graphics::ReleaseCause cause) {
         if (!input)
             return;
@@ -1437,6 +1462,7 @@ inline bool Window::routeEvent(Object event) {
                 return false;
             lastPointer      = *position;
             const auto route = input.router->pointer(mouse.move(lastPointer, now()));
+            follow(route);
             return mouse.buttons() != 0 ? mouseOwner != Recipient::page : route.to != Recipient::page;
         }
         case 2:    // button press
@@ -1451,6 +1477,7 @@ inline bool Window::routeEvent(Object event) {
             if (type == 2) {
                 const bool first = mouse.buttons() == 0;
                 const auto route = input.router->pointer(mouse.down(button, lastPointer, now()));
+                follow(route);
                 if (first)
                     mouseOwner = route.to;
                 return mouseOwner != Recipient::page;
@@ -1506,6 +1533,7 @@ inline bool Window::routeEvent(Object event) {
             if (double pressure = 0; g.eventAxis(event, 5 /*GDK_AXIS_PRESSURE*/, &pressure))
                 touch.pressure = pressure;
             const auto route = input.router->pointer(touch);
+            follow(route);  // a touch of the scene ends a hover of the mouse in the page
             if (type == 17)
                 touches[contact] = route.to;
             const auto found = touches.find(contact);
