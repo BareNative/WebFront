@@ -17,6 +17,7 @@
 
     #include <algorithm>
     #include <array>
+    #include <cctype>
     #include <chrono>
     #include <cmath>
     #include <cstdint>
@@ -105,8 +106,13 @@ public:
         event.type                                   = input.down ? KEYEVENT_RAWKEYDOWN : KEYEVENT_KEYUP;
         host->SendKeyEvent(event);
         // A key that types sends its character apart; with a command key it types nothing.
-        if (!input.down || input.character == 0 || input.modifiers.control || input.modifiers.meta)
+        // Where AltGr is reported as Control and Alt, what it types is neither a letter nor a digit of ASCII.
+        const bool altGr = input.modifiers.control && input.modifiers.alt && input.character > U' '
+                           && !(input.character < 0x80 && std::isalnum(static_cast<unsigned char>(input.character)));
+        if (!input.down || input.character == 0 || input.modifiers.meta || (input.modifiers.control && !altGr))
             return;
+        if (altGr)  // text, not a shortcut
+            event.modifiers = flags({.shift = input.modifiers.shift});
         // Above U+FFFF a character is two UTF-16 units, each sent in its turn.
         const auto                    above = static_cast<std::uint32_t>(input.character) - 0x10000U;
         const std::array<char16_t, 2> units{single ? character : static_cast<char16_t>(0xd800U + (above >> 10U)),
@@ -126,7 +132,7 @@ public:
         if (!host)
             return;
         if (const auto found = touches.find(contactId); found != touches.end()) {
-            touch(found->second, CEF_TET_CANCELLED, last, 0, CEF_POINTER_TYPE_TOUCH);
+            touch(found->second.id, CEF_TET_CANCELLED, last, 0, found->second.type);
             touches.erase(found);
         } else if (contactId == mouseContact)
             cancelMouse();
@@ -135,8 +141,8 @@ public:
     void cancel() {
         if (!host)
             return;
-        for (const auto& [contactId, id] : std::exchange(touches, {}))
-            touch(id, CEF_TET_CANCELLED, last, 0, CEF_POINTER_TYPE_TOUCH);
+        for (const auto& [contactId, held_] : std::exchange(touches, {}))
+            touch(held_.id, CEF_TET_CANCELLED, last, 0, held_.type);
         cancelMouse();
     }
 
@@ -188,6 +194,10 @@ public:
     }
 
 private:
+    struct Contact {
+        int                id;
+        cef_pointer_type_t type;
+    };
     static constexpr std::pair<std::uint32_t, cef_mouse_button_type_t> buttons[]{
         {1U,   MBT_LEFT},
         {2U,  MBT_RIGHT},
@@ -263,9 +273,9 @@ private:
         last                = at(event.position, flags(keys));
         const auto pressure = static_cast<float>(event.pressure.value_or(0));
         if (event.phase == began) {
-            touch(identifier(event.contact), CEF_TET_PRESSED, last, pressure, type);
+            touch(identifier(event.contact, type), CEF_TET_PRESSED, last, pressure, type);
         } else if (const auto found = touches.find(event.contact); found != touches.end()) {
-            const auto id    = found->second;
+            const auto id    = found->second.id;
             const auto phase = event.phase == moved ? CEF_TET_MOVED : event.phase == ended ? CEF_TET_RELEASED : CEF_TET_CANCELLED;
             if (phase != CEF_TET_MOVED)
                 touches.erase(found);
@@ -273,15 +283,15 @@ private:
         }
     }
     /// The browser's number for a contact of the host, whose own is wider: the smallest one no active contact has.
-    [[nodiscard]] int identifier(graphics::ContactId contactId) {
+    [[nodiscard]] int identifier(graphics::ContactId contactId, cef_pointer_type_t type) {
         if (const auto found = touches.find(contactId); found != touches.end())
-            return found->second;
+            return found->second.id;
         int id = 0;
         while (std::ranges::any_of(touches, [id](const auto& each) {
-            return each.second == id;
+            return each.second.id == id;
         }))
             ++id;
-        touches.emplace(contactId, id);
+        touches.emplace(contactId, Contact{id, type});
         return id;
     }
     void touch(int id, cef_touch_event_type_t phase, const CefMouseEvent& where, float pressure, cef_pointer_type_t type) {
@@ -302,19 +312,19 @@ private:
         host->DragSourceSystemDragEnded();
     }
 
-    CefRefPtr<CefBrowserHost>          host;
-    graphics::Point                    origin{};
-    double                             scale{1};
-    CefMouseEvent                      last{};
-    graphics::ContactId                mouseContact{graphics::MouseStream::contact};
-    std::uint32_t                      held{0};
-    std::map<graphics::ContactId, int> touches;
-    CefRefPtr<CefDragData>             dragData;
-    CefBrowserHost::DragOperationsMask allowed{};
-    cef_drag_operations_mask_t         dragEffect{DRAG_OPERATION_NONE};
-    cef_mouse_button_type_t            pressed{MBT_LEFT};
-    std::chrono::nanoseconds           pressedAt{0};
-    int                                pressedX{0}, pressedY{0}, clicks{0};
+    CefRefPtr<CefBrowserHost>              host;
+    graphics::Point                        origin{};
+    double                                 scale{1};
+    CefMouseEvent                          last{};
+    graphics::ContactId                    mouseContact{graphics::MouseStream::contact};
+    std::uint32_t                          held{0};
+    std::map<graphics::ContactId, Contact> touches;
+    CefRefPtr<CefDragData>                 dragData;
+    CefBrowserHost::DragOperationsMask     allowed{};
+    cef_drag_operations_mask_t             dragEffect{DRAG_OPERATION_NONE};
+    cef_mouse_button_type_t                pressed{MBT_LEFT};
+    std::chrono::nanoseconds               pressedAt{0};
+    int                                    pressedX{0}, pressedY{0}, clicks{0};
 };
 
 [[nodiscard]] inline CursorShape cursorShape(cef_cursor_type_t type) noexcept {
