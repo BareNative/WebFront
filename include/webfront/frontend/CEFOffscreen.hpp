@@ -277,9 +277,15 @@ struct OffscreenView {
         return geometry.scale > 0 ? geometry.scale : 1;
     }
     /// The size in pixels the view paints: that of the surface, edge by edge as Geometry::pixels() rounds them.
+    /// Empty while there is no surface: then no image is taken.
     [[nodiscard]] graphics::UiSize pixels() const {
         const auto surface = geometry.pixels();
-        return {static_cast<std::uint32_t>(std::max(1, surface.width)), static_cast<std::uint32_t>(std::max(1, surface.height))};
+        return {static_cast<std::uint32_t>(std::max(0, surface.width)), static_cast<std::uint32_t>(std::max(0, surface.height))};
+    }
+    /// What CEF is told: it needs a pixel to paint, which the exchange refuses when there is no surface.
+    [[nodiscard]] graphics::UiSize painted() const {
+        const auto size = pixels();
+        return {std::max<std::uint32_t>(1, size.width), std::max<std::uint32_t>(1, size.height)};
     }
     /// CEF 156 paints a windowless view at one pixel per unit of its rectangle whatever device_scale_factor says
     /// (observed on Linux): the view is therefore given its size in pixels, and the page the scale as a zoom, which
@@ -336,11 +342,11 @@ public:
     }
 
     void GetViewRect(CefRefPtr<CefBrowser>, CefRect& rect) override {
-        const auto size = view->pixels();
+        const auto size = view->painted();
         rect            = CefRect(0, 0, static_cast<int>(size.width), static_cast<int>(size.height));
     }
     bool GetScreenInfo(CefRefPtr<CefBrowser>, CefScreenInfo& info) override {
-        const auto size          = view->pixels();
+        const auto size          = view->painted();
         info.device_scale_factor = 1;
         info.depth               = 24;
         info.depth_per_component = 8;
@@ -525,6 +531,8 @@ public:
 
 private:
     void resizeView(const graphics::Geometry& next) {
+        if (!next.valid())
+            return;  // the session refuses it with its reason: nothing of it reaches CEF
         geometry = next;
         if (view && !view->closed)
             view->apply(next);

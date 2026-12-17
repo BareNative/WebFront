@@ -24,6 +24,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -348,6 +349,32 @@ int run() {
         std::lock_guard lock(mutex);
         require(metrics == "400x300@2", "the page does not see the logical size and the scale: " + metrics);
     }
+
+    // An invalid geometry changes nothing of the view; an empty surface offers no image.
+    auto invalid  = geometry;
+    invalid.scale = std::numeric_limits<double>::quiet_NaN();
+    container->hostGeometry(invalid);
+    paint("#00ff00");
+    require(loop.until([&] {
+        return look(exchange).colour == green && look(exchange).size == graphics::UiSize{800, 600};
+    }),
+            "an invalid geometry changed the view");
+    auto empty          = geometry;
+    empty.bounds.width  = 0;
+    empty.bounds.height = 0;
+    container->hostGeometry(empty);
+    require(!loop.until(
+                [&] {
+                    return look(exchange).size == graphics::UiSize{1, 1};
+                },
+                500ms),
+            "an empty surface was given an image");
+    container->hostGeometry(geometry);
+    paint("#0000ff");
+    require(loop.until([&] {
+        return look(exchange).colour == blue && look(exchange).size == graphics::UiSize{800, 600};
+    }),
+            "nothing painted once the surface is back");
 
     geometry.visible = false;
     container->hostGeometry(geometry);
