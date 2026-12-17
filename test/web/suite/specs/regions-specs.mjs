@@ -116,6 +116,18 @@ describe('Optional @webfront/regions package', () => {
         expect(collect({viewport: view}).regions.map(region => region.kind)).toEqual(['scene', 'page']);
     });
 
+    it('leaves an overlap to the page where the page is on top of part of it', () => {
+        root.innerHTML = `
+            <div data-webfront-region style="position:absolute;left:0;top:0;width:100px;height:100px"></div>
+            <div data-webfront-region="scene" style="position:absolute;left:0;top:0;width:80px;height:80px"></div>
+            <div data-webfront-region style="position:absolute;left:0;top:0;width:20px;height:20px"></div>`;
+        const kinds = collect({viewport: view}).regions.map(region => `${region.kind}:${region.width}`);
+        expect(kinds).toEqual(['page:100', 'scene:80', 'page:20']);
+        root.children[1].style.zIndex = '2';
+        root.children[2].style.zIndex = '3';
+        expect(collect({viewport: view}).regions.map(region => region.width)).toEqual([100, 80, 20]);
+    });
+
     it('publishes again when a clipping ancestor resizes', async () => {
         const calls = [], host = {};
         const webFront = {ready: Promise.resolve(), cppFunction: name => async (...args) => { calls.push([name, ...args]); }};

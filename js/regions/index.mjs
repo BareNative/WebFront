@@ -44,17 +44,23 @@ function clipped(view, element) {
     return {left, top, right, bottom};
 }
 
-// Which of two overlapping elements the engine paints on top: its own hit test, which knows every stacking context. When it
-// cannot say, the page's element is taken as the higher one.
-function higher(view, selector, a, b) {
-    const x = (Math.max(a.box.left, b.box.left) + Math.min(a.box.right, b.box.right)) / 2;
-    const y = (Math.max(a.box.top, b.box.top) + Math.min(a.box.bottom, b.box.bottom)) / 2;
-    for (const element of view.document.elementsFromPoint(x, y)) {
-        const owner = element.closest(selector);
-        if (owner === a.element) return a;
-        if (owner === b.element) return b;
+// Whether a scene hole is painted over a page element: the engine's own hit test, which knows every stacking context, at a few
+// points of their overlap. Where one of them finds the page on top, or none can say, the page keeps the overlap.
+function holeOnTop(view, selector, hole, page) {
+    const left = Math.max(hole.box.left, page.box.left), right = Math.min(hole.box.right, page.box.right);
+    const top = Math.max(hole.box.top, page.box.top), bottom = Math.min(hole.box.bottom, page.box.bottom);
+    let found = false;
+    for (const [fx, fy] of [[0.5, 0.5], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]]) {
+        for (const element of view.document.elementsFromPoint(left + fx * (right - left), top + fy * (bottom - top))) {
+            const owner = element.closest(selector);
+            if (owner === page.element) return false;
+            if (owner === hole.element) {
+                found = true;
+                break;
+            }
+        }
     }
-    return a.region.kind === 'page' ? a : b;
+    return found;
 }
 
 // The order of overlapping regions only matters between the page's and the scene's holes: each such pair is put in the order
@@ -66,7 +72,7 @@ function stacked(view, selector, found) {
         found.forEach((other, j) => {
             const a = hole.box, b = other.box;
             if (other.region.kind !== 'page' || a.left >= b.right || b.left >= a.right || a.top >= b.bottom || b.top >= a.bottom) return;
-            const [low, high] = higher(view, selector, hole, other) === hole ? [j, i] : [i, j];
+            const [low, high] = holeOnTop(view, selector, hole, other) ? [j, i] : [i, j];
             above[low].push(high);
             ++waiting[high];
         });
