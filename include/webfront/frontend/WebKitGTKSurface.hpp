@@ -1213,6 +1213,7 @@ private:
     graphics::Recipient                                pinchOwner{graphics::Recipient::none};
     double                                             pinchedTo{1.0};
     std::map<graphics::ContactId, graphics::Recipient> touches;
+    std::optional<bool>                                emulatedStops;  ///< Of the press GTK made of a touch.
     Object                                             inputController{nullptr};
     unsigned long                                      activeHandler{0};
 
@@ -1359,7 +1360,7 @@ inline std::unique_ptr<graphics::MountedView> Window::mountView(const graphics::
 
 inline void Window::routeInputs(graphics::RoutedInput routed) {
     releaseInputs(graphics::ReleaseCause::detached);
-    input = settings.layout == Layout::overlay && window ? std::move(routed) : graphics::RoutedInput{};
+    input = overlayProven && window ? std::move(routed) : graphics::RoutedInput{};
     if (!input || inputController)
         return;
     auto& g         = detail::gtk();
@@ -1381,10 +1382,17 @@ inline bool Window::routeEvent(Object event) {
     const auto position = positionOf(event);
     const auto type     = g.eventType(event);  // GdkEventType
     // The pointer events GTK makes of a touch follow what the touch did.
-    if (type >= 1 && type <= 3 && g.eventEmulated(event))
-        return std::ranges::any_of(touches, [](const auto& touch) {
+    // A release goes where its press went, even once the touch itself has ended.
+    if (type >= 1 && type <= 3 && g.eventEmulated(event)) {
+        const bool scene = emulatedStops.value_or(std::ranges::any_of(touches, [](const auto& touch) {
             return touch.second == Recipient::scene;
-        });
+        }));
+        if (type == 2)
+            emulatedStops = scene;
+        else if (type == 3)
+            emulatedStops.reset();
+        return scene;
+    }
     switch (type) {
         case 1: {  // motion
             if (!position)
