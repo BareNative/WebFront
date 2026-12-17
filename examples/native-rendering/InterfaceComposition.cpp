@@ -410,9 +410,9 @@ int run(const Options& options) {
         recorder.start();
         loop.run(std::chrono::duration_cast<std::chrono::milliseconds>(length));
         namespace measure = graphics::measure;
-        measure::Trace trace{.name  = std::string(options.engineOnly ? "engine-only"
-                                                  : options.cpu      ? "uploaded"
-                                                                     : "shared")
+        measure::Trace trace{.name  = std::string(options.engineOnly                                      ? "engine-only"
+                                                  : composition == graphics::Composition::uiTextureUpload ? "uploaded"
+                                                                                                          : "shared")
                                       + (options.animated ? "-animated" : "-still") + (options.inputs ? "-inputs" : "") + (options.block ? "-blocked" : ""),
                              .clock = "CLOCK_MONOTONIC"};
         trace.frames  = recorder.take();
@@ -612,6 +612,11 @@ int main(int argc, char** argv) {
         }
         if (!(options.seconds > 0 && options.seconds <= 600)) {
             std::cerr << "--seconds must be in (0, 600]\n";
+            return 2;
+        }
+        // The first new image after a key answers it only while nothing else repaints the page.
+        if (options.inputs && options.animated) {
+            std::cerr << "--inputs cannot be measured with --animated: an animation frame would pass for the answer\n";
             return 2;
         }
         return run(options);
