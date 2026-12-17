@@ -129,11 +129,21 @@ public:
                                        double              viewportHeight,
                                        bool                modal,
                                        std::vector<double> values) {
-                            auto       set     = regionSetOfPage(version, document, sequence, generation, epoch, viewportWidth, viewportHeight, modal, values);
                             const auto grant   = ui.viewGrant();
                             const auto session = held->source();
                             if (!session)
                                 throw std::runtime_error("the scene has no session yet");
+                            RegionSet set;
+                            try {
+                                set = regionSetOfPage(version, document, sequence, generation, epoch, viewportWidth, viewportHeight, modal, values);
+                            } catch (const std::invalid_argument&) {
+                                // Not a publication at all: what the view published before can no longer be trusted either.
+                                static_cast<void>(session->defer(grant, [held] {
+                                    if (held->router)
+                                        held->router->reject("the last publication of the page could not be read");
+                                }));
+                                throw;
+                            }
                             const bool valid   = set.version == regionsVersion && withinBounds(set);
                             set.view           = grant.view;
                             const auto allowed = session->defer(grant, [held, set = std::move(set)] {
@@ -148,9 +158,11 @@ public:
     }
 
     /// Interface thread. Brings the router up to date with the session and the publishing page, and returns the contacts of
-    /// the page it cancelled, for the adapter to cancel them in the web view.
+    /// the page cancelled since the last call, including while a publication was handled: the adapter cancels them in the
+    /// web view.
     std::vector<ContactId> synchronize() {
-        return state->synchronize();
+        state->synchronize();
+        return std::exchange(state->cancelled, {});
     }
 
 private:
@@ -163,14 +175,15 @@ private:
         webfront::ViewGrant                       grant{};
         std::uint64_t                             announced{0};
         bool                                      suspended{false};
+        std::vector<ContactId>                    cancelled{};  ///< Not yet taken by the host.
 
-        std::vector<ContactId> synchronize() {
+        void take(const std::vector<ContactId>& more) {
+            cancelled.insert(cancelled.end(), more.begin(), more.end());
+        }
+
+        void synchronize() {
             if (!router)
-                return {};
-            std::vector<ContactId> cancelled;
-            const auto             take = [&](std::vector<ContactId> more) {
-                cancelled.insert(cancelled.end(), more.begin(), more.end());
-            };
+                return;
             const auto session = source();
             if (!session || !session->attached()) {
                 if (router->viewId() != 0 || router->generation() != 0) {
@@ -178,7 +191,7 @@ private:
                     take(router->view(0));
                 }
                 page.reset();
-                return cancelled;
+                return;
             }
             take(router->view(session->view()));
             const auto snapshot = session->surface().snapshot();
@@ -197,16 +210,15 @@ private:
             }
             if (page && router->epoch() != announced)
                 announce();
-            return cancelled;
         }
 
         /// Interface thread. A new page (a reload, a reconnection) starts without the regions of the one it replaces.
         void attach(const UI& ui, const webfront::ViewGrant& proof) {
             if (!router)
                 return;
-            static_cast<void>(synchronize());
+            synchronize();
             if (page)
-                static_cast<void>(router->release(ReleaseCause::disconnected));
+                take(router->release(ReleaseCause::disconnected));
             page  = ui;
             grant = proof;
             announce();
@@ -216,7 +228,7 @@ private:
         void publish(const RegionSet& set) {
             if (!router)
                 return;
-            static_cast<void>(synchronize());
+            synchronize();
             if (router->publish(set) == RegionsVerdict::staleEpoch && page)
                 announce();
         }

@@ -3,6 +3,7 @@
 
 const VERSION = 1;
 const MAX_REGIONS = 256;
+const RETRIES = 5;
 const MODAL = 'dialog:modal, [data-webfront-modal], [role="menu"], [popover]:popover-open';
 
 function visible(view, element) {
@@ -36,22 +37,43 @@ function clipped(view, element) {
     return {left, top, right, bottom};
 }
 
-// The stacking of an element: the z-index of each positioned ancestor, from the root, then the order of the document.
-function layers(view, element) {
-    const chain = [];
-    for (let node = element; node && node !== view.document.documentElement; node = node.parentElement) {
-        const style = view.getComputedStyle(node);
-        if (style.zIndex !== 'auto') chain.unshift(Number(style.zIndex));
+// Which of two overlapping elements the engine paints on top: its own hit test, which knows every stacking context. When it
+// cannot say, the page's element is taken as the higher one.
+function higher(view, selector, a, b) {
+    const x = (Math.max(a.box.left, b.box.left) + Math.min(a.box.right, b.box.right)) / 2;
+    const y = (Math.max(a.box.top, b.box.top) + Math.min(a.box.bottom, b.box.bottom)) / 2;
+    for (const element of view.document.elementsFromPoint(x, y)) {
+        const owner = element.closest(selector);
+        if (owner === a.element) return a;
+        if (owner === b.element) return b;
     }
-    return chain;
+    return a.region.kind === 'page' ? a : b;
 }
 
-function below(a, b) {
-    for (let i = 0; i < Math.max(a.chain.length, b.chain.length); ++i) {
-        const difference = (a.chain[i] ?? 0) - (b.chain[i] ?? 0);
-        if (difference) return difference;
+// The order of overlapping regions only matters between the page's and the scene's holes: each such pair is put in the order
+// the engine paints it, the others keep the order of the document. Contradicting pairs leave the holes at the bottom.
+function stacked(view, selector, found) {
+    const above = found.map(() => []), waiting = found.map(() => 0);
+    found.forEach((hole, i) => {
+        if (hole.region.kind !== 'scene') return;
+        found.forEach((other, j) => {
+            const a = hole.box, b = other.box;
+            if (other.region.kind !== 'page' || a.left >= b.right || b.left >= a.right || a.top >= b.bottom || b.top >= a.bottom) return;
+            const [low, high] = higher(view, selector, hole, other) === hole ? [j, i] : [i, j];
+            above[low].push(high);
+            ++waiting[high];
+        });
+    });
+    const sorted = [], ready = found.map((_, i) => i).filter(i => !waiting[i]);
+    while (ready.length) {
+        ready.sort((a, b) => a - b);
+        const next = ready.shift();
+        sorted.push(found[next]);
+        for (const high of above[next])
+            if (!--waiting[high]) ready.push(high);
     }
-    return a.order - b.order;
+    if (sorted.length === found.length) return sorted;
+    return [...found].sort((a, b) => (a.region.kind === 'page') - (b.region.kind === 'page'));
 }
 
 /** The regions of the page as the host expects them: in CSS pixels of the visual viewport, from the bottom to the top. */
@@ -61,19 +83,18 @@ export function collectRegions(view = globalThis, {selector = '[data-webfront-re
     const width = viewport?.width ?? view.innerWidth, height = viewport?.height ?? view.innerHeight;
     const covered = [...view.document.querySelectorAll(modal)].some(element => visible(view, element));
     const found = [];
-    let order = 0;
     for (const element of view.document.querySelectorAll(selector)) {
-        ++order;
         if (!visible(view, element)) continue;
         const box = clipped(view, element);
         const left = Math.max(box.left - offsetX, 0), top = Math.max(box.top - offsetY, 0);
         const right = Math.min(box.right - offsetX, width), bottom = Math.min(box.bottom - offsetY, height);
         if (right <= left || bottom <= top) continue;
-        found.push({chain: layers(view, element), order, region: {x: left, y: top, width: right - left, height: bottom - top,
-            kind: element.getAttribute('data-webfront-region') === 'scene' ? 'scene' : 'page'}});
+        found.push({element, box: {left: left + offsetX, top: top + offsetY, right: right + offsetX, bottom: bottom + offsetY},
+            region: {x: left, y: top, width: right - left, height: bottom - top,
+                kind: element.getAttribute('data-webfront-region') === 'scene' ? 'scene' : 'page'}});
     }
-    found.sort(below);
-    return {viewportWidth: width, viewportHeight: height, modal: covered, regions: found.map(entry => entry.region)};
+    return {viewportWidth: width, viewportHeight: height, modal: covered,
+        regions: stacked(view, selector, found).map(entry => entry.region)};
 }
 
 // A publication beyond the bounds is refused by the host: a page with too many regions takes the whole view instead.
@@ -94,7 +115,7 @@ export function publishRegions(webFront, options = {}) {
     const view = options.target ?? globalThis;
     const report = options.onError ?? (error => console.error('WebFront regions', error));
     const documentId = Math.floor(Math.random() * 0x7fffffff) + 1;
-    let generation = 0, epoch = 0, sequence = 0, sent = '', scheduled = false, disposed = false;
+    let generation = 0, epoch = 0, sequence = 0, failures = 0, sent = '', scheduled = false, disposed = false;
 
     let fallback = 0;
     const send = () => {
@@ -108,7 +129,12 @@ export function publishRegions(webFront, options = {}) {
         if (key === sent) return;
         sent = key;
         webFront.cppFunction('graphics.regions.publish')(VERSION, documentId, ++sequence, generation, epoch,
-            description.viewportWidth, description.viewportHeight, modal, values).catch(report);
+            description.viewportWidth, description.viewportHeight, modal, values).then(() => { failures = 0; }, error => {
+            report(error);
+            if (disposed || failures >= RETRIES) return;
+            sent = '';
+            view.setTimeout(schedule, 100 * 2 ** failures++);
+        });
     };
     const schedule = () => {
         if (scheduled || disposed) return;
@@ -140,13 +166,17 @@ export function publishRegions(webFront, options = {}) {
         epoch(nextGeneration, nextEpoch) {
             generation = nextGeneration;
             epoch = nextEpoch;
+            failures = 0;
             sent = '';
             schedule();
         },
     };
     view.webfrontRegions = registry;
-    const ready = webFront.ready.then(() => webFront.cppFunction('graphics.regions.attach')());
+    const attach = () => webFront.cppFunction('graphics.regions.attach')();
+    const ready = webFront.ready.then(attach);
     ready.catch(report);
+    // A reconnection is a new caller on the host's side: it attaches again, and is told what to measure for.
+    const offReconnect = webFront.onReconnect?.(() => { attach().catch(report); });
 
     return {
         ready,
@@ -154,6 +184,7 @@ export function publishRegions(webFront, options = {}) {
         refresh: schedule,
         dispose() {
             disposed = true;
+            offReconnect?.();
             sizes.disconnect();
             changes.disconnect();
             for (const [target, name] of events) target.removeEventListener(name, schedule, {capture: true});

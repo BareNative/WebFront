@@ -10,6 +10,13 @@ const until = async predicate => {
     }
 };
 
+// The window of this page, where what the publisher installs for its host stays apart in `host`.
+const hosted = host => new Proxy(window, {
+    get: (object, key) => key in host ? host[key] : typeof object[key] === 'function' ? object[key].bind(object) : object[key],
+    set: (object, key, value) => { host[key] = value; return true; },
+    deleteProperty: (object, key) => delete host[key],
+});
+
 describe('Optional @webfront/regions package', () => {
     let root;
     const options = {selector: '#regions-fixture [data-webfront-region]', modal: '#regions-fixture dialog:modal, #regions-fixture [role="menu"]'};
@@ -54,6 +61,40 @@ describe('Optional @webfront/regions package', () => {
         expect(collect({viewport: view}).regions.map(region => region.kind)).toEqual(['page', 'scene']);
     });
 
+    it('follows the paint order of stacking contexts that no z-index shows', () => {
+        // The transform keeps the hole's z-index inside its context, below the page element that follows it.
+        root.innerHTML = `
+            <div style="position:absolute;transform:translateZ(0);left:0;top:0">
+                <div data-webfront-region="scene" style="position:absolute;z-index:9;left:0;top:0;width:50px;height:50px"></div></div>
+            <div data-webfront-region style="position:absolute;left:0;top:0;width:100px;height:100px"></div>`;
+        expect(collect({viewport: view}).regions.map(region => region.kind)).toEqual(['scene', 'page']);
+    });
+
+    it('publishes again after a failure and after a reconnection', async () => {
+        const calls = [];
+        let failing = true, reconnected;
+        const webFront = {
+            ready: Promise.resolve(),
+            onReconnect: handler => { reconnected = handler; return () => { reconnected = undefined; }; },
+            cppFunction: name => async (...args) => {
+                calls.push([name, ...args]);
+                if (name === 'graphics.regions.publish' && failing) { failing = false; throw new Error('link lost'); }
+            },
+        };
+        const host = {};
+        const target = hosted(host);
+        root.innerHTML = `<div data-webfront-region style="width:10px;height:10px"></div>`;
+        const publisher = publishRegions(webFront, {...options, target, onError: () => {}});
+        try {
+            await publisher.ready;
+            host.webfrontRegions.epoch(1, 1);
+            await until(() => calls.filter(call => call[0] === 'graphics.regions.publish').length === 2);
+            reconnected();
+            await until(() => calls.filter(call => call[0] === 'graphics.regions.attach').length === 2);
+        } finally { publisher.dispose(); }
+        expect(reconnected).toBeUndefined();
+    });
+
     it('gives the whole view to an open menu or modal', () => {
         root.innerHTML = `<div role="menu" style="display:none">menu</div><dialog>dialog</dialog>`;
         const menu = root.querySelector('[role=menu]'), dialog = root.querySelector('dialog');
@@ -71,11 +112,7 @@ describe('Optional @webfront/regions package', () => {
         const calls = [];
         const webFront = {ready: Promise.resolve(), cppFunction: name => async (...args) => { calls.push([name, ...args]); }};
         const host = {};
-        const target = new Proxy(window, {
-            get: (object, key) => key in host ? host[key] : typeof object[key] === 'function' ? object[key].bind(object) : object[key],
-            set: (object, key, value) => { host[key] = value; return true; },
-            deleteProperty: (object, key) => delete host[key],
-        });
+        const target = hosted(host);
         root.innerHTML = `<div data-webfront-region style="position:absolute;left:0;top:0;width:100px;height:50px"></div>`;
         const publisher = publishRegions(webFront, {...options, target});
         try {

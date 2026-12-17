@@ -138,6 +138,12 @@ public:
         why.clear();
         return RegionsVerdict::accepted;
     }
+    /// A publication of the view that could not even be read: the regions are dropped and the page receives everything.
+    void reject(std::string reason) {
+        regions.reset();
+        state = RegionsState::refused;
+        why   = std::move(reason);
+    }
     /// The number of the current geometry, which a publication must carry.
     [[nodiscard]] std::uint64_t epoch() const noexcept {
         return epochNumber;

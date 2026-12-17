@@ -208,6 +208,21 @@ const Scenario publication{"The page of the view publishes its regions", {"graph
                                        stage.publish(reloaded, {0, 0, 100, 50, 0}, 8);
                                        require(stage.at(300, 200) == Recipient::scene);
                                    });
+                                   then("a publication that cannot be read drops what was accepted", [&] {
+                                       require(rejected([&] {
+                                           stage.publish(page, {1, 2, 3});
+                                       }));
+                                       require(stage.router.regionsState() == RegionsState::refused);
+                                       require(stage.at(300, 200) == Recipient::page);
+                                   });
+                                   then("a contact cancelled while a page was attached is still handed to the host", [&] {
+                                       const auto& bounds = stage.session->surface().snapshot().geometry.value_or(Geometry{}).bounds;
+                                       const Point button{bounds.x + 50, bounds.y + 25};
+                                       require(stage.router.pointer({.contact = 4, .phase = PointerPhase::began, .position = button}).to == Recipient::page);
+                                       stage.attach(stage.page());  // another document of the view takes over
+                                       require(stage.channel->synchronize() == std::vector<ContactId>{4});
+                                       require(stage.channel->synchronize().empty());
+                                   });
                                    then("another view's page is refused", [&] {
                                        Stage      other;
                                        const auto stranger = other.page();

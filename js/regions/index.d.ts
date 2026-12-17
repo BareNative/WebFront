@@ -38,5 +38,9 @@ export interface RegionOptions extends CollectOptions {
 }
 
 export function publishRegions(
-    webFront: {ready: PromiseLike<unknown>; cppFunction(name: string): (...args: any[]) => Promise<unknown>},
+    webFront: {
+        ready: PromiseLike<unknown>;
+        cppFunction(name: string): (...args: any[]) => Promise<unknown>;
+        onReconnect?(handler: () => void): () => void;
+    },
     options?: RegionOptions): RegionPublisher;
