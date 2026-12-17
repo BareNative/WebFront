@@ -32,12 +32,12 @@ function clipped(view, element) {
         const style = view.getComputedStyle(node);
         // An absolutely or fixed positioned element is not clipped by what lies between it and its containing block.
         if ((position === 'absolute' || position === 'fixed') && !contains(style, position)) continue;
-        if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+        const horizontal = style.overflowX !== 'visible', vertical = style.overflowY !== 'visible';
+        if (horizontal || vertical) {
             const limit = node.getBoundingClientRect();
-            left = Math.max(left, limit.left);
-            top = Math.max(top, limit.top);
-            right = Math.min(right, limit.right);
-            bottom = Math.min(bottom, limit.bottom);
+            // Each axis on its own: `overflow-x: clip` leaves the other one visible.
+            if (horizontal) [left, right] = [Math.max(left, limit.left), Math.min(right, limit.right)];
+            if (vertical) [top, bottom] = [Math.max(top, limit.top), Math.min(bottom, limit.bottom)];
         }
         position = style.position;
     }

@@ -81,6 +81,12 @@ describe('Optional @webfront/regions package', () => {
         expect(attempts).toBe(1);
     });
 
+    it('clips each axis on its own', () => {
+        root.innerHTML = `<div style="overflow-x:clip;width:50px;height:20px">
+            <div data-webfront-region style="width:100px;height:40px"></div></div>`;
+        expect(collect({viewport: view}).regions[0]).toEqual({x: 0, y: 0, width: 50, height: 40, kind: 'page'});
+    });
+
     it('measures in the visual viewport, whatever the zoom', () => {
         root.innerHTML = `<div data-webfront-region style="position:absolute;left:10px;top:20px;width:40px;height:30px"></div>`;
         const pinched = collect({viewport: {offsetLeft: 5, offsetTop: 10, width: 400, height: 300}});
