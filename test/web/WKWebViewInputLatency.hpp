@@ -277,6 +277,9 @@ inline std::vector<Cell> measurePath(Path path, int samples, int blockedSamples,
                 3s);
             press(2UL, target);
             static_cast<void>(queue->drain());
+            // A press the page never heard of would leave its count behind: take it again.
+            if (!answered && path == Path::page)
+                stamps.expected = std::stoi(window->evaluate("String(window.presses||0)", 10s).value_or("0"));
             if (sample < 0) {
                 stamps.injected = 0;
                 continue;
