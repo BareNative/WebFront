@@ -22,6 +22,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <unistd.h>
@@ -38,9 +39,13 @@ public:
     /// The image of the interface the last drawn frame composed.
     std::function<std::uint64_t()> shownImage{};
 
+    /// How many frames the engine presented: it finishes a frame it dropped as it finishes the others.
+    std::function<std::uint64_t()> presented{};
+
     void start() {
         const std::scoped_lock lock{mutex};
         recording = true;
+        counted   = presented ? presented() : 0;
     }
     /// An input was given to the page now: the first frame that composes another image answers it.
     void input() {
@@ -53,7 +58,15 @@ public:
         if (!recording)
             return;
         measure::FrameRecord record{.sequence = event.sequence};
-        record.at[static_cast<std::size_t>(measure::Stage::production)]   = measure::Nanoseconds{event.produced};
+        record.at[static_cast<std::size_t>(measure::Stage::production)] = measure::Nanoseconds{event.produced};
+        // A dropped frame was neither submitted nor completed: it is a missed sequence of those stages, and answers no input.
+        if (presented) {
+            const auto now = presented();
+            if (now == std::exchange(counted, now)) {
+                frames.push_back(record);
+                return;
+            }
+        }
         record.at[static_cast<std::size_t>(measure::Stage::submission)]   = measure::Nanoseconds{event.submitted};
         record.at[static_cast<std::size_t>(measure::Stage::presentation)] = measure::Nanoseconds{event.completed};
         if (pending && shownImage && shownImage() != pending->image) {
@@ -75,6 +88,7 @@ private:
     };
     std::mutex                                            mutex;
     bool                                                  recording{false};
+    std::uint64_t                                         counted{0};
     std::optional<Pending>                                pending;
     std::vector<webfront::graphics::measure::FrameRecord> frames;
 };

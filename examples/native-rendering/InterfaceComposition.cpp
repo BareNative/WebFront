@@ -346,6 +346,9 @@ int run(const Options& options) {
     recorder.shownImage = [&engine] {
         return engine.shownImage();
     };
+    recorder.presented = [&engine] {
+        return engine.presented();
+    };
     if (!options.measure.empty())
         presenting.observe = [&recorder](const FrameEvent& event) {
             recorder.observe(event);
@@ -433,8 +436,16 @@ int run(const Options& options) {
         static_cast<void>(presenter.stop());
         const std::filesystem::path directory{options.measure};
         std::filesystem::create_directories(directory);
-        std::ofstream(directory / (trace.name + ".csv")) << measure::samplesCsv(trace);
-        std::ofstream(directory / (trace.name + ".json")) << measure::toJson(measure::summarize(trace));
+        const auto write = [&](const char* extension, const std::string& content) {
+            std::ofstream file(directory / (trace.name + extension));
+            file << content;
+            file.close();
+            if (!file)
+                std::cerr << "cannot write " << (directory / (trace.name + extension)).string() << '\n';
+            return static_cast<bool>(file);
+        };
+        if (!write(".csv", measure::samplesCsv(trace)) || !write(".json", measure::toJson(measure::summarize(trace))))
+            return 1;
         std::printf("measure %s: %zu frames, %llu images copied, %.0f MiB (PSS, %zu processes)\n",
                     trace.name.c_str(),
                     trace.frames.size(),
