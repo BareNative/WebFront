@@ -98,6 +98,43 @@ const Scenario driverRepeats{"The driver repeats its close request until the win
                                  });
                              }};
 
+const Scenario driverWindowLeftOpen{
+    "A window that does not close is reported with what the close reached",
+    [] {
+        using namespace std::chrono_literals;
+        using webfront::frontend::detail::CloseStage;
+        using webfront::frontend::detail::CloseTrace;
+        CloseTrace                          trace;
+        const auto                          asked = std::chrono::steady_clock::now();
+        webfront::testdriver::CloseAttempts attempts;
+        given("a close that was posted twice and never received", [&] {
+            require(attempts.note(true));
+            require(attempts.note(true));
+            require(!attempts.note(false));
+            trace.note(CloseStage::posted);
+            trace.note(CloseStage::posted);
+            const auto report = webfront::testdriver::closeFailureReport(true, 0, {}, attempts, 10s, trace.describe(asked));
+            then("the report says so, with the command's status", [&] {
+                require(report.find("did not close within 10 s") != std::string::npos);
+                require(report.find("exit status 73") != std::string::npos);
+                require(report.find("command had ended with status 0") != std::string::npos);
+                require(report.find("Close requests: 3, handed to the interface loop: 2, the last one refused") != std::string::npos);
+                require(report.find("close message posted at ") != std::string::npos);
+                require(report.find("(2 times)") != std::string::npos);
+                require(report.find("close message received") == std::string::npos);
+            });
+        });
+        given("a command without a result and a frontend that noted nothing", [&] {
+            trace.reset();
+            const auto report = webfront::testdriver::closeFailureReport(false, 71, "The time limit of the driver elapsed", {}, 10s, trace.describe(asked));
+            then("both are said", [&] {
+                require(report.find("no result: The time limit of the driver elapsed") != std::string::npos);
+                require(report.find("no close stage was reached") != std::string::npos);
+                require(trace.times(CloseStage::posted) == 0U);
+            });
+        });
+    }};
+
 const Scenario pageEnd{"The page's end releases the driver's close without a time limit", [] {
                            using namespace std::chrono_literals;
                            webfront::testdriver::DriverDeadline deadline{1h};
