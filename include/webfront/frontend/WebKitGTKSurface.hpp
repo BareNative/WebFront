@@ -1446,9 +1446,8 @@ inline bool Window::routeEvent(Object event) {
             const auto route = input.router->wheel({.position = lastPointer, .deltaX = dx * unit, .deltaY = dy * unit, .time = now()});
             return route.to != Recipient::page;
         }
-        case 16:  // the grab is taken away
-            if (const auto cancelled = mouse.cancel(lastPointer, now()))
-                static_cast<void>(input.router->pointer(*cancelled));
+        case 16:  // the grab is taken away: every gesture in progress ends
+            releaseInputs(graphics::ReleaseCause::focusLost);
             return false;
         case 17:    // touch begin
         case 18:    // touch update
