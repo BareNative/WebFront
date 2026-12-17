@@ -49,9 +49,8 @@
 #ifdef _WIN32
     #include <webfront/system/WindowsCompat.hpp>
 
-    #include <windows.h>
-
     #include <dbghelp.h>
+    #include <windows.h>
     #pragma comment(lib, "dbghelp.lib")
 #endif
 
@@ -430,23 +429,27 @@ struct CloseAttempts {
 
     bool note(bool handed) noexcept {
         ++requests;
-        accepted += handed ? 1U : 0U;
+        accepted           += handed ? 1U : 0U;
         return lastAccepted = handed;
     }
 };
 
 /// What the driver says when its window outlives its patience (#888): whether the command had ended, what the close
 /// requests answered and the stages the frontend reached (`frontend::detail::CloseTrace`, which only WebView2 notes).
-inline std::string closeFailureReport(
-    bool hasResult, int status, std::string_view failure, const CloseAttempts& attempts, std::chrono::seconds patience, std::string_view stages) {
+inline std::string closeFailureReport(bool                 hasResult,
+                                      int                  status,
+                                      std::string_view     failure,
+                                      const CloseAttempts& attempts,
+                                      std::chrono::seconds patience,
+                                      std::string_view     stages) {
     std::string text = "The browser window did not close within " + std::to_string(patience.count()) + " s of the driver's request (exit status "
                        + std::to_string(windowStatus) + ")\n";
     if (hasResult)
         text += "The command had ended with status " + std::to_string(status) + "\n";
     else
         text += "The command had no result" + (failure.empty() ? std::string{} : ": " + std::string(failure)) + "\n";
-    text += "Close requests: " + std::to_string(attempts.requests) + ", handed to the interface loop: " + std::to_string(attempts.accepted)
-            + ", the last one " + (attempts.lastAccepted ? "handed" : "refused (no interface loop)") + "\n";
+    text += "Close requests: " + std::to_string(attempts.requests) + ", handed to the interface loop: " + std::to_string(attempts.accepted) + ", the last one "
+            + (attempts.lastAccepted ? "handed" : "refused (no interface loop)") + "\n";
     return text + "Close stages of the window, from the first request:\n" + std::string(stages);
 }
 
