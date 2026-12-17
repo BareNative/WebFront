@@ -151,9 +151,9 @@ public:
         settings.windowless_rendering_enabled = true;
         settings.external_message_pump        = true;
         settings.multi_threaded_message_loop  = false;
-        settings.disable_signal_handlers      = true;  // the host's loop owns the process
+        settings.disable_signal_handlers      = true;               // the host's loop owns the process
         settings.log_severity                 = LOGSEVERITY_INFO;
-        configurePlatformPaths(settings);
+        configurePlatformPaths(settings, options.profile.empty());  // no profile is made beside the executable for nothing
         if (!options.profile.empty()) {
             const auto profile = std::filesystem::absolute(options.profile);
             std::filesystem::create_directories(profile);
@@ -253,19 +253,13 @@ struct OffscreenView {
 
     explicit OffscreenView(graphics::UiTextureExchange textures) : exchange(std::move(textures)) { }
 
-    [[nodiscard]] int logicalWidth() const {
-        return std::max(1, static_cast<int>(std::lround(geometry.bounds.width)));
-    }
-    [[nodiscard]] int logicalHeight() const {
-        return std::max(1, static_cast<int>(std::lround(geometry.bounds.height)));
-    }
     [[nodiscard]] double scale() const {
         return geometry.scale > 0 ? geometry.scale : 1;
     }
-    /// The size in pixels the view paints: what CEF is told the view's size is.
+    /// The size in pixels the view paints: that of the surface, edge by edge as Geometry::pixels() rounds them.
     [[nodiscard]] graphics::UiSize pixels() const {
-        return {static_cast<std::uint32_t>(std::max(1L, std::lround(logicalWidth() * scale()))),
-                static_cast<std::uint32_t>(std::max(1L, std::lround(logicalHeight() * scale())))};
+        const auto surface = geometry.pixels();
+        return {static_cast<std::uint32_t>(std::max(1, surface.width)), static_cast<std::uint32_t>(std::max(1, surface.height))};
     }
     /// CEF 156 paints a windowless view at one pixel per unit of its rectangle whatever device_scale_factor says
     /// (observed on Linux): the view is therefore given its size in pixels, and the page the scale as a zoom, which
