@@ -10,6 +10,7 @@
 
 #include "../../examples/native-rendering/MacWindow.hpp"
 #include "../../examples/native-rendering/MetalEngine.hpp"
+#include "InputRegression.hpp"
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/WKWebViewSurface.hpp>
 
@@ -20,6 +21,8 @@
 #include <string>
 #include <string_view>
 #include <thread>
+
+#include <CoreGraphics/CoreGraphics.h>
 
 namespace {
 
@@ -998,6 +1001,123 @@ int overlayHud(bool animated) {
     return 0;
 }
 
+
+/// The common regression page (#999) with the events AppKit delivers: in the panel, beside the scene, or over it.
+int inputRegression(bool overlay) {
+    auto options = testOptions();
+    if (overlay) {
+        options.layout        = cocoa::Layout::overlay;
+        options.configureView = transparentByKvc;  // the product refuses the overlay on this system: the test's positive control
+    }
+    auto window = cocoa::Window::create(std::move(options));
+    settle(*window);
+    if (overlay)
+        qualifyControlOrSkip(*window);
+    auto  html = window->mountHtml(inputregression::page(overlay));
+    auto& view = static_cast<cocoa::View&>(*html);
+    require(pumpUntil(*window,
+                      [&] {
+                          return !view.loading();
+                      }),
+            "the page never loaded");
+    window->pumpFor(500ms);
+
+    auto*      nativeWindow  = window->nativeWindow();
+    auto*      content       = cocoa::msg(nativeWindow, "contentView");
+    const auto windowNumber  = cocoa::msg<long>(nativeWindow, "windowNumber");
+    const auto contentHeight = cocoa::rectOf(content, "bounds").size.height;
+    const auto left          = overlay ? 0.0 : window->paneFrames().second.origin.x;
+    const auto point         = [=](double x, double y) {
+        return CGPoint{left + x, contentHeight - y};
+    };
+    // A window that is not the key window would use the first click to become it: the event goes to the view under the point.
+    const auto mouse = [&](unsigned long type, CGPoint at, id target) {
+        const auto event = cocoa::msg(cocoa::classNamed("NSEvent"),
+                                      "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:",
+                                      type,
+                                      at,
+                                      0UL,
+                                      0.0,
+                                      windowNumber,
+                                      static_cast<id>(nullptr),
+                                      1L,
+                                      1L,
+                                      1.0F);
+        cocoa::msg<void>(target, type == 1UL ? "mouseDown:" : type == 2UL ? "mouseUp:" : "mouseDragged:", event);
+        window->pumpFor(60ms);
+    };
+    const auto key = [&](const char* characters, unsigned short code, unsigned long modifiers) {
+        const auto text = cw::Owned(cw::string(characters));
+        for (const unsigned long type : {10UL, 11UL}) {  // key down, key up
+            const auto event = cocoa::msg(
+                cocoa::classNamed("NSEvent"),
+                "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:",
+                type,
+                CGPoint{0, 0},
+                modifiers,
+                0.0,
+                windowNumber,
+                static_cast<id>(nullptr),
+                text.value,
+                text.value,
+                static_cast<BOOL>(false),
+                code);
+            cocoa::msg<void>(cocoa::msg(nativeWindow, "firstResponder"), type == 10UL ? "keyDown:" : "keyUp:", event);
+        }
+        window->pumpFor(100ms);
+    };
+
+    inputregression::Desktop desktop;
+    desktop.evaluate = [&](const std::string& expression) {
+        return view.evaluate(expression);
+    };
+    desktop.pump = [&](std::chrono::milliseconds time) {
+        window->pumpFor(time);
+    };
+    desktop.click = [&](double x, double y) {
+        const auto at     = point(x, y);
+        const auto target = cocoa::msg(content, "hitTest:", at);
+        mouse(1UL, at, target);
+        mouse(2UL, at, target);
+    };
+    desktop.drag = [&](double x, double y, double toX, double toY) {
+        const auto target = cocoa::msg(content, "hitTest:", point(x, y));
+        mouse(1UL, point(x, y), target);
+        for (int step = 1; step <= 4; ++step)
+            mouse(6UL, point(x + (toX - x) * step / 4, y + (toY - y) * step / 4), target);
+        mouse(2UL, point(toX, toY), target);
+    };
+    desktop.wheelDown = [&](double x, double y) {
+        // A CGEvent's global coordinates have their origin at the top left: AppKit reads this one back at the window's point.
+        const auto at     = point(x, y);
+        const auto height = CGDisplayBounds(CGMainDisplayID()).size.height;
+        for (int notch = 0; notch < 3; ++notch) {
+            const auto scroll = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 1, -40);
+            CGEventSetLocation(scroll, CGPoint{at.x, height - at.y});
+            const auto event = cocoa::msg(cocoa::classNamed("NSEvent"), "eventWithCGEvent:", scroll);
+            cocoa::msg<void>(cocoa::msg(content, "hitTest:", at), "scrollWheel:", event);
+            CFRelease(scroll);
+            window->pumpFor(60ms);
+        }
+    };
+    desktop.type = [&](char letter) {
+        const char text[2]{letter, 0};
+        key(text, 0, 0UL);
+    };
+    desktop.tab = [&] {
+        key("\t", 48, 0UL);
+    };
+    desktop.arrowRight = [&] {
+        key("\uF703", 124, 1UL << 23 | 1UL << 21);  // function and numeric pad, as the arrow keys say
+    };
+    desktop.shortcut = [&] {
+        key("k", 40, 1UL << 20);  // Command
+    };
+    const auto failures = inputregression::run(desktop, overlay ? "page routing over the scene" : "panel beside the scene");
+    require(failures == 0, std::to_string(failures) + " input regression scenarios failed");
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1035,13 +1155,18 @@ int main(int argc, char** argv) {
             return page();
         if (mode == "scale")
             return scale();
+        if (mode == "input-regression")
+            return inputRegression(false);
+        if (mode == "input-regression-overlay")
+            return inputRegression(true);
         if (mode == "command")
             return command();
         if (mode == "absent")
             return absent();
         std::cerr << "usage: wkwebview_surface "
                      "conformance|conformance-overlay|overlay-refused|overlay-control|overlay-declined|overlay-static-hud|overlay-animated-hud|present|resize|"
-                     "zero-size|close-in-flight|target-lost|replaced-session|page|scale|command|absent\n";
+                     "zero-size|close-in-flight|target-lost|replaced-session|page|scale|command|input-regression|input-regression-overlay|"
+                     "absent\n";
         return 2;
     } catch (const Skip& skip) {
         std::cout << "Skipped: " << skip.why << '\n';

@@ -7,6 +7,8 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: modes conformance, cpu-copy, import-refused, import-dmabuf, absent; exit 77 when the machine lacks what a mode proves
 
+#include "InputRegression.hpp"
+#include "XTestPointer.hpp"
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/WebKitGTKSurface.hpp>
 #include <webfront/WebFront.hpp>
@@ -700,6 +702,79 @@ int overlay() {
     return 0;
 }
 
+void pumpFor(gtk::Window& window, std::chrono::milliseconds duration) {
+    const auto limit = std::chrono::steady_clock::now() + duration;
+    while (std::chrono::steady_clock::now() < limit)
+        if (!window.pump())
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+}
+
+/// The common regression page (#999) with the events of a private X server: in the panel, beside the scene, or over it.
+int inputRegression(bool over) {
+    gtk::Options options;
+    options.layout = over ? gtk::Layout::overlay : gtk::Layout::panel;
+    auto window    = gtk::Window::create(options);
+    window->show();
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->pictureSize().first >= 128;
+                      }),
+            "the window never got a size");
+    if (over) {
+        const auto proof = window->qualifyOverlay();
+        if (!proof) {
+            if (overlayRequired())
+                throw Failure{"the overlay did not qualify: " + proof.error()};
+            throw Skip{"the overlay is not qualified on this display: " + proof.error()};
+        }
+    }
+    const auto view = window->mountHtml(inputregression::page(over));
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->evaluate("document.title").value_or("") == "input regression";
+                      }),
+            "the page never loaded");
+    xinject::Pointer pointer{[&window](std::chrono::milliseconds time) {
+                                 pumpFor(*window, time);
+                             },
+                             [&window](const std::string& script) {
+                                 return window->evaluate(script);
+                             }};
+    // A point inside the page: over the scene, or in the panel at its right.
+    const auto insideX = over ? 300 : window->pictureSize().first + 100;
+    if (auto why = pointer.calibrate(insideX, 250); !why.empty())
+        throw Failure{why};
+
+    inputregression::Desktop desktop;
+    desktop.evaluate = pointer.evaluate;
+    desktop.pump     = pointer.pump;
+    desktop.click    = [&](double x, double y) {
+        pointer.press(1, x, y);
+    };
+    desktop.drag = [&](double x, double y, double toX, double toY) {
+        pointer.drag(x, y, toX, toY);
+    };
+    desktop.wheelDown = [&](double x, double y) {
+        for (int notch = 0; notch < 3; ++notch)
+            pointer.press(5, x, y);
+    };
+    desktop.type = [&](char letter) {
+        pointer.tap(static_cast<unsigned char>(letter));
+    };
+    desktop.tab = [&] {
+        pointer.tap(0xff09);  // XK_Tab
+    };
+    desktop.arrowRight = [&] {
+        pointer.tap(0xff53);  // XK_Right
+    };
+    desktop.shortcut = [&] {
+        pointer.chord(0xffe3, 'k');  // XK_Control_L
+    };
+    const auto failures = inputregression::run(desktop, over ? "page routing over the scene" : "panel beside the scene");
+    require(failures == 0, std::to_string(failures) + " input regression scenarios failed");
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -711,6 +786,10 @@ int main(int argc, char** argv) {
             return conformance(true);
         if (mode == "overlay")
             return overlay();
+        if (mode == "input-regression")
+            return inputRegression(false);
+        if (mode == "input-regression-overlay")
+            return inputRegression(true);
         if (mode == "overlay-live")
             return overlayLive();
         if (mode == "close")
@@ -730,7 +809,9 @@ int main(int argc, char** argv) {
             std::cout << "unavailable: " << offer.unavailable << '\n';
             return 0;
         }
-        std::cerr << "usage: webkitgtk_surface conformance|conformance-overlay|overlay|overlay-live|close|cpu-copy|import-refused|import-dmabuf|absent\n";
+        std::cerr << "usage: webkitgtk_surface "
+                     "conformance|conformance-overlay|overlay|overlay-live|input-regression|input-regression-overlay|close|cpu-copy|import-refused|import-"
+                     "dmabuf|absent\n";
         return 2;
     } catch (const Skip& skip) {
         std::cout << "Skipped: " << skip.why << '\n';

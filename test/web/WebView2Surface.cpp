@@ -10,6 +10,7 @@
 // machine lacks the WebView2 runtime or a Vulkan device
 
 #include "../../examples/native-rendering/WinWindow.hpp"
+#include "InputRegression.hpp"
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/WebView2Surface.hpp>
 
@@ -366,8 +367,8 @@ int scale() {
     return 0;
 }
 
-/// A click delivered to the render window of the web view reaches the page.
-void click(win32::Window& window, int x, int y) {
+/// The page's render window: what Windows would give the pointer to in a panel.
+HWND renderWindow(win32::Window& window) {
     HWND target = nullptr;
     EnumChildWindows(
         window.nativeWindow(),
@@ -381,6 +382,12 @@ void click(win32::Window& window, int x, int y) {
             return TRUE;
         },
         reinterpret_cast<LPARAM>(&target));
+    return target;
+}
+
+/// A click delivered to the render window of the web view reaches the page.
+void click(win32::Window& window, int x, int y) {
+    const HWND target = renderWindow(window);
     require(target != nullptr, "the web view has no render window to receive a click");
 
     const LPARAM at = MAKELPARAM(x, y);
@@ -1048,6 +1055,99 @@ HudRun hudRun(bool overlay, bool animated) {
     return result;
 }
 
+/// The common regression page (#999): posted mouse messages and `SendInput` keys, to the panel's page or through the overlay's relay.
+int inputRegression(bool over) {
+    needBackend();
+    std::shared_ptr<win32::Window> window;
+    if (over) {
+        window         = overlayWindow();
+        const auto why = measureOrSkip(window->qualifyOverlay());
+        require(why.empty(), "the overlay did not qualify: " + why);
+    } else {
+        window = win32::Window::create();
+        settle(*window);
+    }
+    auto  html = window->mountHtml(inputregression::page(over));
+    auto& view = static_cast<win32::detail::View&>(*html);
+    require(pumpUntil(*window,
+                      [&] {
+                          return view.created() && !view.loading();
+                      }),
+            "the page never loaded: " + view.failure());
+    window->pumpFor(500ms);
+    const auto scale = window->environment().scale;
+    const HWND top   = window->nativeWindow();
+    const HWND sink  = over ? top : renderWindow(*window);
+    require(sink != nullptr, "the web view has no render window to receive events");
+    const auto at = [&](double x, double y) {
+        return MAKELPARAM(static_cast<int>(x * scale), static_cast<int>(y * scale));
+    };
+    const auto post = [&](UINT message, WPARAM wParam, double x, double y) {
+        PostMessageW(sink, message, wParam, at(x, y));
+        window->pumpFor(60ms);
+    };
+    const auto stroke = [&](WORD key, DWORD flags) {
+        INPUT input{};
+        input.type = INPUT_KEYBOARD;
+        input.ki   = {key, static_cast<WORD>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC)), flags, 0, 0};
+        SetForegroundWindow(top);
+        SendInput(1, &input, sizeof(INPUT));
+        window->pumpFor(40ms);
+    };
+    const auto tap = [&](WORD key, DWORD flags = 0) {
+        stroke(key, flags);
+        stroke(key, flags | KEYEVENTF_KEYUP);
+        window->pumpFor(80ms);
+    };
+
+    inputregression::Desktop desktop;
+    desktop.keysNeedTheForeground = true;
+    desktop.evaluate              = [&](const std::string& expression) {
+        return view.evaluate(expression, 5s);
+    };
+    desktop.pump = [&](std::chrono::milliseconds time) {
+        window->pumpFor(time);
+    };
+    desktop.click = [&](double x, double y) {
+        post(WM_MOUSEMOVE, 0, x, y);
+        post(WM_LBUTTONDOWN, MK_LBUTTON, x, y);
+        post(WM_LBUTTONUP, 0, x, y);
+    };
+    desktop.drag = [&](double x, double y, double toX, double toY) {
+        post(WM_MOUSEMOVE, 0, x, y);
+        post(WM_LBUTTONDOWN, MK_LBUTTON, x, y);
+        for (int step = 1; step <= 4; ++step)
+            post(WM_MOUSEMOVE, MK_LBUTTON, x + (toX - x) * step / 4, y + (toY - y) * step / 4);
+        post(WM_LBUTTONUP, 0, toX, toY);
+    };
+    desktop.wheelDown = [&](double x, double y) {
+        // The wheel carries screen coordinates.
+        POINT screen{static_cast<LONG>(x * scale), static_cast<LONG>(y * scale)};
+        ClientToScreen(sink, &screen);
+        for (int notch = 0; notch < 3; ++notch) {
+            PostMessageW(sink, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(screen.x, screen.y));
+            window->pumpFor(80ms);
+        }
+    };
+    desktop.type = [&](char letter) {
+        tap(static_cast<WORD>(std::toupper(letter)));
+    };
+    desktop.tab = [&] {
+        tap(VK_TAB);
+    };
+    desktop.arrowRight = [&] {
+        tap(VK_RIGHT, KEYEVENTF_EXTENDEDKEY);
+    };
+    desktop.shortcut = [&] {
+        stroke(VK_CONTROL, 0);
+        tap('K');
+        stroke(VK_CONTROL, KEYEVENTF_KEYUP);
+    };
+    const auto failures = inputregression::run(desktop, over ? "page routing over the scene" : "panel beside the scene");
+    require(failures == 0, std::to_string(failures) + " input regression scenarios failed");
+    return 0;
+}
+
 int overlayHud(bool animated) {
     const auto over = hudRun(true, animated);
     const auto side = hudRun(false, animated);
@@ -1092,6 +1192,10 @@ int main(int argc, char** argv) {
             return overlayControl();
         if (mode == "overlay-input")
             return overlayInput();
+        if (mode == "input-regression")
+            return inputRegression(false);
+        if (mode == "input-regression-overlay")
+            return inputRegression(true);
         if (mode == "absent")
             return absent();
 #if defined(WEBFRONT_VULKAN_ENGINE)
@@ -1116,7 +1220,7 @@ int main(int argc, char** argv) {
 #endif
         std::cerr << "usage: webview2_surface "
                      "conformance|scene|resize|zero-size|hide|scale|page|controller-failure|replaced-session|absent|overlay-qualify|overlay-refused|overlay-"
-                     "control|overlay-input|static-hud|animated-hud|present|swapchain|"
+                     "control|overlay-input|input-regression|input-regression-overlay|static-hud|animated-hud|present|swapchain|"
                      "close-in-flight|target-lost|command\n";
         return 2;
     } catch (const Skip& skip) {

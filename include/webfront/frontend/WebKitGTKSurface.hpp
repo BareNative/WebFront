@@ -673,6 +673,8 @@ public:
     }
 
     std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override;
+    /// Mounts a view that shows `html` (a test, a diagnostic page); it is subject to the same rules as `mountView()` for what it navigates to.
+    [[nodiscard]] std::unique_ptr<graphics::MountedView> mountHtml(std::string html);
 
     /// What a measured overlay showed: the pixels at two places of the window as the renderer composited them.
     struct OverlayProof {
@@ -1246,6 +1248,11 @@ inline std::unique_ptr<graphics::MountedView> Window::mountView(const graphics::
     if (!plan)
         throw std::runtime_error(plan.error());
     return std::make_unique<View>(*this, std::move(*plan), std::move(rules));
+}
+
+inline std::unique_ptr<graphics::MountedView> Window::mountHtml(std::string html) {
+    webfront::detail::BoundContentPolicy rules{"http://127.0.0.1:9002/", settings.contentPolicy};
+    return std::make_unique<View>(*this, graphics::ViewLoad{.url = "about:blank", .startScript = {}}, std::move(rules), std::move(html));
 }
 
 inline std::optional<std::string> Window::evaluate(const std::string& script, std::chrono::milliseconds within) {
