@@ -724,10 +724,10 @@ private:
         if (!input)
             return;
         const auto buttons = mouse.buttons();
-        const bool held    = buttons != 0;
+        const bool pressed = buttons != 0;
         static_cast<void>(mouse.cancel(lastPointer, now()));
         cancelInPage(input.router->release(cause), buttons);
-        if (held && top && GetCapture() == top)
+        if (pressed && top && GetCapture() == top)
             ReleaseCapture();
     }
     /// The router took back gestures the page had: the page is told that the mouse left it and that a touch or a pen was cancelled.
@@ -1650,7 +1650,7 @@ inline bool Window::applySceneCursor() {
     POINT at{};
     if (!GetCursorPos(&at) || !ScreenToClient(top, &at) || input.router->recipientAt(logicalPoint(at)) != graphics::Recipient::scene)
         return false;
-    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));  // IDC_ARROW
     return true;
 }
 
