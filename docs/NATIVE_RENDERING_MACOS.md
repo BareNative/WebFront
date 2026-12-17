@@ -102,6 +102,25 @@ the display add, not that of an input. While it measures, the window floats abov
 looks at which AppKit still called it unseen (another window, a sleeping display, a screen saver): **discard a run where that count is
 not zero**. A run where no window can be seen from the start ends with status 77.
 
+### A campaign on a 60 Hz screen
+
+Apple M2 (8 cores), macOS 27.2.1, the built-in 60 Hz Retina screen, panel layout, scene of 1480 x 1280 pixels, load 1, on a machine
+with other work (1 min load average 7 to 16). Runs of 10 s, five of each of the first three scenarios, interleaved, then three
+asking for 240 Hz; no run had the window unseen. Ranges over the runs:
+
+| Scenario | Displayed rate | Display interval p50 / p99 | Camera change to display, p50 / p99 |
+| --- | --- | --- | --- |
+| steady | 56.9 to 59.2 Hz | 16.67 / 33.33 ms | 50 to 53 / 66 to 70 ms |
+| page script blocked 1 s | 54.3 to 59.0 Hz | 16.67 / 33.33 ms | 50 to 53 / 64 to 73 ms |
+| window miniaturized 1 s | 48.4 to 53.5 Hz | 16.67 / 33.33 ms | 49 to 55 / 950 to 1085 ms |
+| `--rate 240` | 60.0 Hz | 16.67 / 16.67 ms | 70 to 72 / 81 ms |
+
+With the script blocked, 50 to 56 frames were displayed during that second and the longest time without a new frame stayed 33 ms, as
+in the steady runs. Miniaturized, 30 to 35 frames were still displayed while the window left the screen, the longest time without one
+was about 1 s, and presentation resumed. The samples' summaries are in
+[`benchmarks/macos-native-rendering-screen-2026-12-17.json`](benchmarks/macos-native-rendering-screen-2026-12-17.json). The figures
+say nothing above 60 Hz: see [the matrix](NATIVE_RENDERING_MATRIX.md#the-gap-to-417-ms).
+
 ## The overlay
 
 The page over the scene is **not offered** on the system measured: the public API leaves a WKWebView opaque. The window refuses it
@@ -144,4 +163,5 @@ What this does not prove:
 - The figures of the tests above are counts, not a latency or a displayed rate: those are the subject of
   [Measuring the window](#measuring-the-window).
 - A move between two screens, a change of scale by the system and a display with a refresh rate other than 60 Hz.
+- What each configuration has and has not shown, on the three systems: [the matrix](NATIVE_RENDERING_MATRIX.md).
 - A real Vulkan engine (see above), a Metal compute shader, and the sandbox of a distributed macOS application.
