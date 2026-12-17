@@ -60,8 +60,9 @@ same bench with the real engine of an adapter filling `Trace` with GPU timestamp
 the same, and #902 and #903 compare them as they are.
 
 A real window of the example measures itself with `--report`: on Linux
-([cadence on a real screen](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen)) and on macOS
-([measuring the window](NATIVE_RENDERING_MACOS.md#measuring-the-window)). The Windows window has no such option.
+([cadence on a real screen](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen)), on macOS
+([measuring the window](NATIVE_RENDERING_MACOS.md#measuring-the-window)) and on Windows
+([measuring the window](NATIVE_RENDERING_WINDOWS.md#measuring-the-window)), whose display times come from a duplication of the desktop.
 
 ## Format
 
@@ -80,7 +81,7 @@ None is required: they are where the stamps come from.
 | --- | --- | --- | --- |
 | Linux, Wayland | the `wp_presentation` protocol (feedback with the display's time, sequence and refresh); `WAYLAND_DEBUG=1` to see it | `nvidia-smi dmon`, `intel_gpu_top`, `radeontop`; `perf stat`, `pidstat` | a high-speed camera or a photodiode |
 | Linux, X11 | the Present extension's `PresentCompleteNotify`; `VK_GOOGLE_display_timing` or `VK_EXT_present_timing` where the driver has them | as above | as above |
-| Windows | DXGI frame statistics (`GetFrameStatistics`), PresentMon, the ETW events of DXGI and DWM | PresentMon, the GPU counters of the driver, Task Manager | a capture card or a photodiode |
+| Windows | DXGI desktop duplication (the time of each composed desktop), DXGI frame statistics (`GetFrameStatistics`), PresentMon, the ETW events of DXGI and DWM | PresentMon, the GPU counters of the driver, Task Manager | a capture card or a photodiode |
 | macOS | `MTLDrawable.presentedTime` and `addPresentedHandler`, the Metal System Trace of Instruments | Instruments, `powermetrics` | a high-speed camera |
 
 ## Clocks
@@ -111,7 +112,8 @@ and the exports on synthetic traces whose values are computed by hand. `NativeBe
 A first campaign with a real engine on a physical screen is in the
 [Linux adapter's guide](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen): display times from a compositor, one 60 Hz screen, one
 GPU. A second one is in the [macOS guide](NATIVE_RENDERING_MACOS.md#measuring-the-window): one 60 Hz screen, with the latency of a
-camera change posted to the controls, not of a system input. Windows has no display times yet, and **no campaign has run above
+camera change posted to the controls, not of a system input. A third one is in the [Windows guide](NATIVE_RENDERING_WINDOWS.md#campaign-on-a-real-screen): the same, with the
+times of the composed desktop. **No campaign has run above
 60 Hz**: see [the matrix](NATIVE_RENDERING_MATRIX.md).
 
 A toolkit's "presentation time" is not necessarily one: GTK 4.22's on Wayland is an estimate from the frame callback. Name the

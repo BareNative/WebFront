@@ -28,6 +28,7 @@
 
     #include "../../include/webfront/system/WindowsCompat.hpp"
     #include "BoingShaderSpirv.hpp"
+    #include "FrameMarker.hpp"
 
     #include <algorithm>
     #include <array>
@@ -123,7 +124,13 @@ namespace vulkan {
         X(vkCmdBindPipeline)                                                                                                                                   \
         X(vkCmdBindDescriptorSets)                                                                                                                             \
         X(vkCmdPushConstants)                                                                                                                                  \
-        X(vkCmdDispatch)
+        X(vkCmdDispatch)                                                                                                                                       \
+        X(vkCreateQueryPool)                                                                                                                                   \
+        X(vkDestroyQueryPool)                                                                                                                                  \
+        X(vkCmdResetQueryPool)                                                                                                                                 \
+        X(vkCmdWriteTimestamp)                                                                                                                                 \
+        X(vkCmdFillBuffer)                                                                                                                                     \
+        X(vkGetQueryPoolResults)
 
 /// @brief The loader of Vulkan on this machine, or why there is none.
 struct Loader {
@@ -171,6 +178,11 @@ public:
         Shading  shading{Shading::gpu};
         unsigned threads{std::max(1U, std::thread::hardware_concurrency())};  ///< For the CPU ray tracing of a frame.
         unsigned maxInFlight{2};                                              ///< Frames whose fence has not signaled.
+        /// Draws, at the top left of each frame, `frameMarkerWidth` x `frameMarkerHeight` pixels that spell its sequence: what a
+        /// capture of the desktop reads to say which frame the display shows (DesktopCapture.hpp). A measured run only.
+        bool marker{false};
+        /// Told how long the GPU ran the command buffer of a completed frame (timestamps at its start and end), on a thread of the engine.
+        std::function<void(std::uint64_t sequence, double gpuSeconds)> timed{};
     };
 
     VulkanEngine() : VulkanEngine(Options{}) { }
@@ -358,6 +370,7 @@ private:
     };
     struct Pending {
         std::size_t           slot;
+        std::uint64_t         sequence;
         std::function<void()> done;
     };
 
@@ -501,6 +514,8 @@ private:
         WF_VK_DEVICE_FUNCTIONS(WF_VK_LOAD_DEVICE)
     #undef WF_VK_LOAD_DEVICE
         vkGetDeviceQueue(device, queueFamily, 0, &queue);
+        if (settings.timed)
+            makeTimestamps();
         VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         poolInfo.flags            = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         poolInfo.queueFamilyIndex = queueFamily;
@@ -624,6 +639,25 @@ private:
             vkCmdDispatch(slot.commands, (width + 7) / 8, (height + 7) / 8, 1);
         }
     }
+    /// Writes the marker of `sequence` over the top left of the frame in the buffer of the slot.
+    void mark(const Slot& slot, std::uint64_t sequence, std::uint32_t width, bool onCpu) {
+        const auto code = frameMarker(sequence);
+        for (std::uint32_t row = 0; row < frameMarkerHeight; ++row)
+            for (std::uint32_t bit = 0; bit < frameMarkerBits; ++bit) {
+                const std::uint32_t colour = (code >> bit) & 1U ? 0xFFFFFFFFU : 0xFF000000U;
+                const auto          first  = static_cast<VkDeviceSize>(row) * width + static_cast<VkDeviceSize>(bit) * frameMarkerCell;
+                if (onCpu)
+                    std::fill_n(static_cast<std::uint32_t*>(slot.mapped) + first, frameMarkerCell, colour);
+                else
+                    vkCmdFillBuffer(slot.commands, slot.buffer, first * 4, frameMarkerCell * 4, colour);
+            }
+        if (!onCpu) {
+            VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+        }
+    }
     /// Makes what the shader wrote visible to the stage that uses it next.
     void shaderWrites(VkCommandBuffer commands, VkPipelineStageFlags to, VkAccessFlags access) {
         VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -632,6 +666,25 @@ private:
         vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, to, 0, 1, &barrier, 0, nullptr, 0, nullptr);
     }
 
+    /// Two timestamps a slot, when the queue keeps any: without them `Options::timed` is never called.
+    void makeTimestamps() {
+        std::uint32_t count = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, nullptr);
+        std::vector<VkQueueFamilyProperties> families(count);
+        vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, families.data());
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(physical, &properties);
+        const auto bits = families[queueFamily].timestampValidBits;
+        if (bits == 0)
+            return;
+        timestampMask   = bits >= 64 ? ~0ULL : (1ULL << bits) - 1;
+        timestampPeriod = properties.limits.timestampPeriod;
+        VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        info.queryType  = VK_QUERY_TYPE_TIMESTAMP;
+        info.queryCount = static_cast<std::uint32_t>(slots.size() * 2);
+        if (vkCreateQueryPool(device, &info, nullptr, &timestamps) != VK_SUCCESS)
+            timestamps = nullptr;
+    }
     VkEvent makeEvent() {
         VkEventCreateInfo info{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
         VkEvent           made = nullptr;
@@ -660,6 +713,8 @@ private:
             VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
             info.size  = bytes;
             info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+            if (settings.marker)
+                info.usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
             if (settings.shading == Shading::gpu)
                 info.usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
             info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -738,6 +793,8 @@ private:
                     vkDestroyFence(device, slot.fence, nullptr);
             }
             destroyPipeline();
+            if (timestamps)
+                vkDestroyQueryPool(device, timestamps, nullptr);
             if (gate)
                 vkDestroyEvent(device, gate, nullptr);
             if (pool)
@@ -944,6 +1001,11 @@ private:
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(slot.commands, &begin);
+        const auto firstQuery = static_cast<std::uint32_t>(slotIndex * 2);
+        if (timestamps) {
+            vkCmdResetQueryPool(slot.commands, timestamps, firstQuery, 2);
+            vkCmdWriteTimestamp(slot.commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps, firstQuery);
+        }
         VkEvent waitFor = nullptr;
         {
             const std::scoped_lock state{shared->mutex};
@@ -954,8 +1016,10 @@ private:
             vkCmdWaitEvents(slot.commands, 1, &waitFor, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, nullptr, 0, nullptr, 0, nullptr);
         if (!onCpu) {
             draw(slot, frame, size.width, size.height);
-            shaderWrites(slot.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+            shaderWrites(slot.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
         }
+        if (settings.marker && size.width >= frameMarkerWidth && size.height >= frameMarkerHeight)
+            mark(slot, frame.sequence, size.width, onCpu);
         VkImageMemoryBarrier toTransfer{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         toTransfer.srcAccessMask       = 0;
         toTransfer.dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -976,6 +1040,8 @@ private:
         toPresent.oldLayout            = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         toPresent.newLayout            = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
         vkCmdPipelineBarrier(slot.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &toPresent);
+        if (timestamps)
+            vkCmdWriteTimestamp(slot.commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, firstQuery + 1);
         vkEndCommandBuffer(slot.commands);
         const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
         VkSubmitInfo               submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -1011,7 +1077,7 @@ private:
         // The fence of this slot is what the waiter thread waits for: `done` runs when it signaled.
         {
             const std::scoped_lock pending{shared->mutex};
-            queued.push_back({slotIndex, done});
+            queued.push_back({slotIndex, frame.sequence, done});
             if (!waiter.joinable())
                 waiter = std::thread([this] {
                     waitFences();
@@ -1054,6 +1120,19 @@ private:
             if (waited == VK_SUCCESS) {
                 const std::scoped_lock lock{gpu};
                 vkQueueWaitIdle(queue);
+                if (timestamps) {
+                    std::array<std::uint64_t, 2> at{};
+                    if (vkGetQueryPoolResults(device,
+                                              timestamps,
+                                              static_cast<std::uint32_t>(next.slot * 2),
+                                              2,
+                                              sizeof(at),
+                                              at.data(),
+                                              sizeof(std::uint64_t),
+                                              VK_QUERY_RESULT_64_BIT)
+                        == VK_SUCCESS)
+                        settings.timed(next.sequence, static_cast<double>((at[1] - at[0]) & timestampMask) * timestampPeriod * 1e-9);
+                }
             }
             {
                 const std::scoped_lock lock{gpu};
@@ -1084,6 +1163,9 @@ private:
     VkPipelineLayout         pipelineLayout{nullptr};
     VkPipeline               pipeline{nullptr};
     VkDescriptorPool         descriptors{nullptr};
+    VkQueryPool              timestamps{nullptr};
+    std::uint64_t            timestampMask{0};
+    double                   timestampPeriod{1};
     VkFormat                 format{VK_FORMAT_UNDEFINED};
     VkExtent2D               extent{};
     std::vector<VkImage>     images;
