@@ -102,7 +102,8 @@ $env:WEBFRONT_DISPLAY_KIND = "physical"
 each frame, when the composed desktop first showed it. `--output` writes `panel.json` and `panel.csv` in the format of
 [the presentation measure](PRESENTATION_MEASURE.md). `--block-js` makes the page's script loop for one second in the middle of the
 run, and `--minimize` minimizes the window for one second; one at a time. A session that shows no window (locked, or a window over
-the scene) measures nothing and exits with 77; during a run, the summary counts the looks that found the scene covered.
+the scene) measures nothing and exits with 77; during a run, the summary counts the looks that found the scene covered. A run
+without display times, or whose capture stopped before its end, writes its report and also exits with 77.
 
 **Where the display times come from.** A measured frame carries a marker: 32 black and white cells, 128 x 4 pixels at its top left,
 that spell its sequence. A thread duplicates the desktop (DXGI desktop duplication), reads those pixels at each update and dates the

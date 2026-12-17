@@ -291,6 +291,7 @@ inline int runWinWindow(double                                                  
     DesktopCapture::Report captured;
     winstage::Disturbance  disturbance;
     std::string            unseen;
+    std::string            undated;  ///< Why the measured run has no display times, or only some of them.
     if (measure.report) {
         window->pumpFor(1s);  // the warm-up: the page is loaded and the first frames are shown
         // The scene window exists only once a session is attached: what covers it is asked now.
@@ -388,12 +389,18 @@ inline int runWinWindow(double                                                  
         if (!disturbance.what.empty())
             notes.push_back(disturbance.what + " for " + std::to_string((disturbance.to - disturbance.from) / 1'000'000) + " ms: "
                             + std::to_string(displayedBetween(recorder->samples, disturbance.from, disturbance.to)) + " frames reached the desktop meanwhile");
+        if (!stamped || !captured.unavailable.empty())
+            undated = captured.unavailable.empty() ? "the capture read no frame" : captured.unavailable;
         if (!writeRunReport(measure.output, trace, notes))
             return 1;
     }
     if (done.completed == 0 || engine.failedFrames() != 0) {
         std::cerr << "frames failed: " << engine.lastFailure() << '\n';
         return 1;
+    }
+    if (!undated.empty()) {
+        std::cerr << "the display was not measured: " << undated << '\n';
+        return 77;
     }
     return 0;
 }
