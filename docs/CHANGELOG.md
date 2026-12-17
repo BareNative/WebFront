@@ -54,13 +54,13 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 - The pull-request CI spends less time on Windows and macOS: `McpExposeRejects` checks on Linux only, six more heavy test units compile four to a file, `EmbedDirectoryArguments` configures once and a Windows build stops at its first error (#966).
 
-### Security
-
-- A script of an agent can no longer stop the application with a deeply nested result, nor report its own failure as a timeout or a lost view: the value nests at most 31 levels and a failure of the script is `webfront.code.script` ([APPLICATION_MCP](APPLICATION_MCP.md#the-tools-that-run-scripts), ADR-032, #942).
-
 ### Fixed
 
 - `setup_cef_for_target` and `webfront_setup_frontends_for_target` called from a parent project now copy CEF's resource and runtime files instead of copying none (#1016)
+
+### Security
+
+- A script of an agent can no longer stop the application with a deeply nested result, nor report its own failure as a timeout or a lost view: the value nests at most 31 levels and a failure of the script is `webfront.code.script` ([APPLICATION_MCP](APPLICATION_MCP.md#the-tools-that-run-scripts), ADR-032, #942).
 
 ## [1.5.1] - 2026-12-11
 
