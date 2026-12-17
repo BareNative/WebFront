@@ -49,6 +49,28 @@ describe('Optional @webfront/regions package', () => {
         }
     });
 
+    it('clips a positioned region by what clips its containing block, not by what it escapes', () => {
+        const inside = containing => `<div style="overflow:hidden;width:50px;height:20px">
+            <div style="${containing}"><div data-webfront-region style="position:absolute;left:0;top:0;width:100px;height:40px"></div></div></div>`;
+        root.innerHTML = inside('position:relative;width:200px;height:200px');
+        expect(collect({viewport: view}).regions[0]).toEqual({x: 0, y: 0, width: 50, height: 20, kind: 'page'});
+        // An absolutely positioned containing block is not in the flow of the static box: the engine draws it whole.
+        root.innerHTML = inside('position:absolute;width:200px;height:200px');
+        expect(collect({viewport: view}).regions[0]).toEqual({x: 0, y: 0, width: 100, height: 40, kind: 'page'});
+        expect(document.elementFromPoint(80, 30).hasAttribute('data-webfront-region')).toBeTrue();
+    });
+
+    it('does not attach once disposed', async () => {
+        const calls = [];
+        let start;
+        const webFront = {ready: new Promise(resolve => { start = resolve; }), cppFunction: name => async () => { calls.push(name); }};
+        const publisher = publishRegions(webFront, {...options, target: hosted({})});
+        publisher.dispose();
+        start();
+        await publisher.ready;
+        expect(calls).toEqual([]);
+    });
+
     it('measures in the visual viewport, whatever the zoom', () => {
         root.innerHTML = `<div data-webfront-region style="position:absolute;left:10px;top:20px;width:40px;height:30px"></div>`;
         const pinched = collect({viewport: {offsetLeft: 5, offsetTop: 10, width: 400, height: 300}});

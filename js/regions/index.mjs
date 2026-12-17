@@ -181,7 +181,7 @@ export function publishRegions(webFront, options = {}) {
     view.webfrontRegions = registry;
     // The host may not have its session yet: the page asks again, less often each time, until it is heard.
     let again = 0;
-    const attach = (delay = 100) => webFront.cppFunction('graphics.regions.attach')().catch(error => {
+    const attach = async (delay = 100) => disposed ? undefined : webFront.cppFunction('graphics.regions.attach')().catch(error => {
         report(error);
         if (disposed) return;
         view.clearTimeout(again);
