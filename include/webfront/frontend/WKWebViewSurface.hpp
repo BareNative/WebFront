@@ -753,6 +753,7 @@ private:
     }
 
     void destroy() noexcept {
+        input      = {};  // the application's router may already be gone
         *aliveFlag = false;
         if (window) {
             if (!closedFlag) {
@@ -1040,8 +1041,8 @@ inline std::unique_ptr<graphics::MountedView> Window::mountHtml(std::string html
 inline void Window::routeInputs(graphics::RoutedInput routed) {
     releaseInputs(graphics::ReleaseCause::detached);
     input = std::move(routed);
-    if (settings.layout != Layout::overlay || closedFlag)
-        input = {};
+    if (!overlayProven || closedFlag)
+        input = {};  // only a proven overlay offers regions
     if (!input)
         return;
     if (inputView) {  // a view may have been mounted above it while nothing was routed
