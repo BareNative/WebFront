@@ -124,13 +124,12 @@ class OffscreenRuntime {
 public:
     /// Throws std::logic_error when the process already used CEF here, std::runtime_error when CEF cannot start.
     explicit OffscreenRuntime(OffscreenSettings options) {
-        static std::atomic_flag started = ATOMIC_FLAG_INIT;
         if (frontend::uiExecutorHostOf<frontend::CEFFrontend>().executor().available())
             throw std::logic_error("OffscreenRuntime: CEFFrontend is running; a process has one CEF");
-        if (started.test_and_set())
-            throw std::logic_error("OffscreenRuntime: CEF can be initialized once in a process");
         if (!options.wake)
             throw std::logic_error("OffscreenRuntime: the host gave no way to wake its loop");
+        if (detail::offscreenStarted())
+            throw std::logic_error("OffscreenRuntime: CEF can be initialized once in a process");
         shared->wake = std::move(options.wake);
         setKeychainEnvironment();
         auto [argc, arguments] = getCommandLineArgs();
@@ -159,6 +158,8 @@ public:
             CefString(&settings.log_file).FromString((profile / "cef_debug.log").string());
         }
         CefRefPtr<CefApp> app(new detail::OffscreenApp(shared));
+        if (detail::offscreenStarted().exchange(true))  // claimed only once nothing else can fail before CEF starts
+            throw std::logic_error("OffscreenRuntime: CEF can be initialized once in a process");
         if (!CefInitialize(mainArgs, settings, std::move(app), nullptr))
             throw std::runtime_error("CEF initialization failed");
         shared->running = true;
@@ -341,9 +342,18 @@ public:
                 view->failure = published.error().diagnostic;
     }
 
+    // Not the base's: it closes the browser from inside this callback, which ends the process for a windowless one.
+    void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode error, const CefString& text, const CefString&) override {
+        if (loaded || !frame->IsMain() || error == ERR_ABORTED)
+            return;
+        view->failure = "CEF initial navigation failed: " + text.ToString();
+        view->exchange.endView(view->token);  // the engine's error page is not the interface
+    }
     void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int status) override {
-        if (frame->IsMain())
+        if (frame->IsMain()) {
+            loaded = true;
             view->zoom();  // a new document may have come with another zoom
+        }
         SimpleCEFClient::OnLoadEnd(browser, frame, status);
     }
 
@@ -353,6 +363,8 @@ public:
     }
     void OnBeforeClose(CefRefPtr<CefBrowser>) override {
         view->browser = nullptr;
+        if (!view->closed)
+            view->exchange.endView(view->token);  // it closed by itself: its last image is not the interface any more
         --shared->browsers;
     }
     bool OnBeforeDownload(CefRefPtr<CefBrowser>                browser,
@@ -378,6 +390,7 @@ public:
 private:
     std::shared_ptr<OffscreenView>   view;
     std::shared_ptr<OffscreenShared> shared;
+    bool                             loaded{false};  // the first document is there
 };
 
 class OffscreenMountedView final : public graphics::MountedView {

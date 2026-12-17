@@ -90,6 +90,8 @@ public:
     #include "../networking/SenderHeaders.hpp"
     #include "CEFWindow.hpp"
 
+    #include <atomic>
+
     #include "cef_app.h"
     #include "cef_browser.h"
     #include "cef_browser_process_handler.h"
@@ -1039,6 +1041,12 @@ private:
     #endif
 };
 
+/// Set for good once a windowless runtime (CEFOffscreen.hpp) started CEF: a process has one, and it is that one's.
+inline std::atomic<bool>& offscreenStarted() {
+    static std::atomic<bool> started{false};
+    return started;
+}
+
 inline void openWindow(std::string                                            url,
                        webfront::detail::BoundContentPolicy                   contentPolicy,
                        CefRefPtr<SimpleCEFClient>                             client                 = nullptr,
@@ -1052,6 +1060,8 @@ inline void openWindow(std::string                                            ur
     // one, before host.attach() could refuse it, and the first connection's dialogs would be parented to the new window.
     if (frontend::uiExecutorHostOf<frontend::CEFFrontend>().executor().available())
         throw std::logic_error("CEFFrontend: open() is already running; a process opens one window at a time");
+    if (offscreenStarted())
+        throw std::logic_error("CEFFrontend: an off-screen runtime started CEF in this process; a process has one CEF");
     setKeychainEnvironment();
     // Build platform-appropriate CefMainArgs
     auto [argc, argv_vec] = getCommandLineArgs();

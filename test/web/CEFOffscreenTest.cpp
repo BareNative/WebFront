@@ -27,6 +27,8 @@
 #include <thread>
 #include <vector>
 
+#include <unistd.h>
+
 namespace {
 using namespace std::chrono_literals;
 namespace graphics = webfront::graphics;
@@ -123,7 +125,15 @@ webFront.ready.then(() => webFront.cppFunction("off.ready")());
 </script></body></html>)html";
 
 int run() {
-    const auto root = std::filesystem::current_path() / "cef-offscreen-page";
+    // A folder of this run only: the profile is written to, and two builds may run the test at once.
+    struct Folder {
+        std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-cef-offscreen-" + std::to_string(::getpid()));
+        ~Folder() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } folder;
+    const auto root = folder.path / "page";
     std::filesystem::create_directories(root);
     std::ofstream(root / "index.html") << page;
 
@@ -174,7 +184,7 @@ int run() {
                                                               [&loop] {
                                                                   loop.wake();
                                                               },
-                                                          .profile = std::filesystem::current_path() / "cef-offscreen-profile"});
+                                                          .profile = folder.path / "profile"});
     const std::string origin = "http://127.0.0.1:" + std::string(app.port());
     const auto        count  = [&] {
         std::lock_guard lock(mutex);
@@ -219,6 +229,29 @@ int run() {
         require(!refused && refused.error().message.find("uploaded") != std::string::npos, "the refusal gives no reason");
         const auto foreign = graphics::Session::attach(loop.runtime->executor(), container, {.capabilities = wanted, .url = "http://example.invalid/"});
         require(!foreign && foreign.error().error == graphics::AttachError::hostFailure, "a URL outside the policy was mounted");
+    }
+
+    // A first page that cannot be loaded is reported, and nothing is offered for it.
+    {
+        const std::string nowhere = "http://127.0.0.1:1/";
+        auto unreachable = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, exchange, webfront::detail::BoundContentPolicy{nowhere, {}});
+        auto failing     = graphics::Session::attach(loop.runtime->executor(), unreachable, {.capabilities = wanted, .url = nowhere});
+        require(failing.has_value(), "the unreachable view was not mounted");
+        require(loop.until([&] {
+            return !unreachable->failure().empty();
+        }),
+                "the failed load was not reported");
+        static_cast<void>(loop.until(
+            [] {
+                return false;
+            },
+            300ms));  // the engine's error page is painted meanwhile
+        require(!exchange.acquire().has_value(), "an image of a view that failed is offered");
+        require(failing->detach().has_value(), "the failed view did not detach");
+        require(loop.until([&] {
+            return loop.runtime->state()->browsers == 0;
+        }),
+                "the failed view did not close");
     }
 
     auto session = graphics::Session::attach(loop.runtime->executor(), container, {.capabilities = wanted, .url = origin + "/index.html", .proofs = proofs});
