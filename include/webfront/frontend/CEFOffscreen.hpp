@@ -445,6 +445,7 @@ class OffscreenContainer : public graphics::DesktopContainer {
     OffscreenViewOptions                     options;
     std::shared_ptr<detail::OffscreenView>   view;
     graphics::Geometry                       geometry{};
+    std::uint64_t                            resizes{0};
 
 public:
     OffscreenContainer(const OffscreenRuntime&              runtime,
@@ -516,8 +517,13 @@ public:
 
     /// The host's window is ready to be presented into: announced to the session, with its geometry for the view.
     std::optional<graphics::Generation> hostSurface(graphics::NativeSurface surface) {
-        resizeView(surface.geometry);
-        return windowSurface(std::move(surface));
+        const auto next       = surface.geometry;
+        const auto before     = resizes;
+        const auto generation = windowSurface(std::move(surface));
+        // A refused surface changes nothing of the view, and a geometry given while it was published is the newer one.
+        if (generation && resizes == before)
+            resizeView(next);
+        return generation;
     }
     /// The size, scale, visibility or rate of the host's window changed. A hidden view stops painting.
     void hostGeometry(const graphics::Geometry& next) {
@@ -533,6 +539,7 @@ private:
     void resizeView(const graphics::Geometry& next) {
         if (!next.valid())
             return;  // the session refuses it with its reason: nothing of it reaches CEF
+        ++resizes;
         geometry = next;
         if (view && !view->closed)
             view->apply(next);

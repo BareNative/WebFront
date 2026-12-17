@@ -314,6 +314,13 @@ int run() {
                 30s),
             "no image of the page: " + container->failure());
     require(look(exchange).size == graphics::UiSize{320, 200}, "not the size of the surface");
+    require(!container->hostSurface({.handle = nullptr, .geometry = {.bounds = {0, 0, 640, 400}}}).has_value(), "a surface without a handle was taken");
+    require(!loop.until(
+                [&] {
+                    return look(exchange).size != graphics::UiSize{320, 200};
+                },
+                500ms),
+            "a refused surface changed the view");
     {
         std::lock_guard lock(mutex);
         require(provenView != 0, "the page did not prove its view");
