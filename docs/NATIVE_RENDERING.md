@@ -196,8 +196,40 @@ if (auto frame = interface.acquire()) {                              // the engi
   soon as the paint returns.
 - `uiTextureUpload` is the same with pixels in CPU memory, chosen by name: an exchange takes one way or the other.
 
-`TestInterface.hpp` simulates the view and the textures. No adapter feeds the exchange yet: CEF's is #1019 and #1020
-([CEF_OFFSCREEN](CEF_OFFSCREEN.md)).
+`TestInterface.hpp` simulates the view and the textures.
+
+### A windowless CEF view, painted on the CPU
+
+`frontend/CEFOffscreen.hpp` (with `WEBFRONT_EMBED_CEF`) mounts such a view in the host's own loop. It has the CPU path
+only, so the application asks for `Composition::uiTextureUpload` by name and gives an exchange of that composition; any
+other request is refused with its reason. `CEFFrontend` and its applications are unchanged.
+
+```cpp
+int main() {
+    webfront::cef::initialize();                        // first: CEF's subprocesses are this executable started again
+    webfront::cef::OffscreenRuntime cef{{.wake = [&] { loop.wake(); }}};   // thread-safe: only post
+    UiTextureExchange interface{textures, {.composition = Composition::uiTextureUpload}};
+    auto view = std::make_shared<webfront::cef::OffscreenContainer>(cef, interface, policy);
+    auto session = Session::attach(cef.executor(), view, {.capabilities = wanted, .url = url, .proofs = app.viewProofs()});
+    view->hostSurface(windowSurface);                   // the host's window, with its geometry
+    loop.run([&] { return cef.pump(); });               // pump() when woken, and at the latest after what it returned
+}
+```
+
+- **Loop**: the host keeps its loop (CEF's external message pump). `pump()` also runs the interface executor, on the
+  thread the runtime was made on, which is the thread of every call of the runtime and its containers.
+- **Life**: CEF starts once in a process, and not beside `CEFFrontend`. Destroying the runtime closes the views still
+  open, waits for their browsers (ten seconds at most) and ends CEF, unless a browser did not close. Closing a view does not ask the page.
+- **Kept from `CEFFrontend`**: the content policy (mounting and navigation), the view proof, the refusal of popups.
+  There is no window to put a dialog on: dialogs are dismissed, file choosers cancelled and downloads refused unless
+  `OffscreenViewOptions` answers them; there is no context menu.
+- **Geometry**: the view takes its size, scale, visibility and refresh rate from `hostSurface()` and `hostGeometry()`;
+  a hidden view does not paint. CEF 156 paints one pixel per unit of the view rectangle it is given, so the adapter gives
+  it the size in pixels and applies the scale as a zoom: the page keeps its logical CSS size and its `devicePixelRatio`.
+  Chromium keeps a zoom by origin, so two views of one origin at different scales are not supported.
+- **Not yet**: input (the limits say `unsupported`, #1022), drop-down lists (#1021), the accelerated path (#1020).
+
+The `CEFOffscreen` test runs it with the real engine under Xvfb, on Linux; other systems are untested.
 
 ## Diagnostics
 

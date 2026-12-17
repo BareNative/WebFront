@@ -49,6 +49,13 @@ waits for its own copy to complete before returning, since nothing else tells CE
 Importing with an explicit Vulkan modifier and copying, with the wait, took 0.4 to 0.6 ms per paint once warm (25 to 50 ms
 for the first one, which creates the device): a figure of this probe, not a measure of the composed path (#1024).
 
+## Scale
+
+The pinned CEF paints a windowless view at one pixel per unit of the rectangle `GetViewRect` answers, whatever
+`device_scale_factor` `GetScreenInfo` reports (observed with the CPU path on Linux, with and without the GPU). The
+adapter therefore answers the size in pixels and zooms the page by the scale
+([NATIVE_RENDERING](NATIVE_RENDERING.md#a-windowless-cef-view-painted-on-the-cpu)).
+
 ## Rate
 
 | Setting | Animated page, 4 s | Static page, 4 s |
