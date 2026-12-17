@@ -135,4 +135,6 @@ latency or cost is judged by the run; see [the measures](INTERFACE_TEXTURE.md#me
 `test/unit/NativeRenderingTests.cpp`, without a GPU: the reproducible frames, the validation of the commands, the coalescing of
 the telemetry, a lease held until the GPU is done, no submission after a loss, the resume on a new generation, suspension,
 the close of the window, a replaced view whose queued command is dropped, and an engine that advances while the page never
-answers. Real presentation, display rate and input latency are **not measured** here: see [#925](https://github.com/BareNative/WebFront/issues/925).
+answers. These tests measure no real presentation, display rate or latency: the campaigns run by hand on 60 Hz screens do, and
+[the matrix](NATIVE_RENDERING_MATRIX.md#displayed-cadence-and-latency) gathers their figures. The latency from a system input to the
+display is **not measured**.
