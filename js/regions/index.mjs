@@ -180,20 +180,24 @@ export function publishRegions(webFront, options = {}) {
     };
     view.webfrontRegions = registry;
     // The host may not have its session yet: the page asks again, less often each time, until it is heard.
-    let again = 0, wake = () => {};
+    let again = 0, wake = null;  // `wake` ends the wait before the next attempt, when there is one
     const attach = async (delay = 100) => disposed ? undefined : webFront.cppFunction('graphics.regions.attach')().catch(error => {
         report(error);
         if (disposed) return;
         view.clearTimeout(again);
         return new Promise(resolve => {
-            wake = resolve;
-            again = view.setTimeout(resolve, delay);
+            wake = () => {
+                wake = null;
+                view.clearTimeout(again);
+                resolve();
+            };
+            again = view.setTimeout(() => wake?.(), delay);
         }).then(() => attach(Math.min(2 * delay, 2000)));
     });
     const ready = webFront.ready.then(() => attach());
     ready.catch(report);
     // A reconnection is a new caller on the host's side: it attaches again, and is told what to measure for.
-    const offReconnect = webFront.onReconnect?.(() => { view.clearTimeout(again); attach(); });
+    const offReconnect = webFront.onReconnect?.(() => wake ? wake() : void attach());
 
     return {
         ready,
@@ -201,8 +205,7 @@ export function publishRegions(webFront, options = {}) {
         refresh: schedule,
         dispose() {
             disposed = true;
-            view.clearTimeout(again);
-            wake();  // `ready` settles: nothing more is asked
+            wake?.();  // `ready` settles: nothing more is asked
             offReconnect?.();
             sizes.disconnect();
             changes.disconnect();
