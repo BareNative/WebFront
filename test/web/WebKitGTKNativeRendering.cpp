@@ -459,7 +459,8 @@ int input() {
             window.focusEvents = [];
             addEventListener('blur', () => focusEvents.push('blur'));
             addEventListener('focus', () => focusEvents.push('focus'));
-            addEventListener('mousedown', (e) => { window.hit = e.target.id || e.target.tagName; });
+            // pointerdown, not mousedown: the gesture layer cancels the default of the first, which silences the second.
+            addEventListener('pointerdown', (e) => { window.hit = e.target.id || e.target.tagName; });
             return 'ok';
         })())js"));
         const auto field = elementArea(window, "#typed");
