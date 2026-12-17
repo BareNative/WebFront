@@ -107,6 +107,7 @@ and headers and Xlib) draws the same Boing Ball with Vulkan, composes over it a 
 | `--block` | Holds the page's JavaScript for one second and counts the frames presented meanwhile. |
 | `--resize` | Enlarges the window during the run and checks that scene and interface follow. |
 | `--popup` | Opens the page's drop-down list and checks that it is composed above the page, then leaves. |
+| `--measure dir` | Records the run ([format](PRESENTATION_MEASURE.md#format)) instead of checking it; with `--engine-only` or `--inputs`. |
 | `--device name` | A Vulkan device by a part of its name; a discrete GPU by default. |
 | `--capture file.ppm` | Writes the last composed image. |
 
@@ -127,7 +128,7 @@ Observed on an AMD Radeon AI PRO R9700 (Mesa RADV), Wayland session, the window 
 while the page is still, presentation going on while JavaScript is held, and no error from the Khronos validation layer.
 Under Xvfb, CI runs the uploaded path and the refusal of shared images on a software device
 (`NativeRenderingInterfaceUpload`, `NativeRenderingInterfaceFallback`). Other drivers and compositors are untested; no
-latency or cost is measured here (#1024).
+latency or cost is judged by the run; see [the measures](INTERFACE_TEXTURE.md#measures).
 
 ## What is verified
 

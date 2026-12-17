@@ -684,6 +684,10 @@ public:
     [[nodiscard]] std::uint64_t presented() const noexcept {
         return frames.load();
     }
+    /// The number of the interface's image the last frame composed; 0 before one.
+    [[nodiscard]] std::uint64_t shownImage() const noexcept {
+        return composedImage.load();
+    }
     [[nodiscard]] std::uint64_t composedFrames() const noexcept {
         return withInterface.load();
     }
@@ -814,6 +818,8 @@ private:
             if (auto latest = source->acquire(); latest && latest->validity() != webfront::graphics::UiValidity::stale)
                 interface.emplace(std::move(*latest));
         const auto* texture = interface ? static_cast<const detail::InterfaceTexture*>(interface->page()) : nullptr;
+        if (texture)
+            composedImage = interface->id().number;
 
         const auto* popup = interface ? static_cast<const detail::InterfaceTexture*>(interface->popup()) : nullptr;
         const auto  place = popup ? interface->popupRect() : webfront::graphics::UiRect{};
@@ -969,7 +975,7 @@ private:
     bool                                                 stale{false};
     std::atomic<bool>                                    interrupted{false};
     std::atomic<bool>                                    capturing{false};
-    std::atomic<std::uint64_t>                           frames{0}, withInterface{0};
+    std::atomic<std::uint64_t>                           frames{0}, withInterface{0}, composedImage{0};
     mutable std::mutex                                   mutex;
     std::optional<webfront::graphics::UiTextureExchange> exchange;
     ComposedCapture                                      last;
