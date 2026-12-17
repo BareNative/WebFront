@@ -218,7 +218,9 @@ const Scenario codeToolsFilter{"code_api describes the catalogue of the client t
                                        requireThrows<std::invalid_argument>([&] {
                                            static_cast<void>(code::CodeTools<webfront::WebFront>::enable(app));
                                        });
-                                       for (const auto& tool : *app.mcpCatalog().snapshot())
+                                       // Named: GCC 13 destroys the temporary shared_ptr of *snapshot() before the loop reads it.
+                                       const auto catalogue = app.mcpCatalog().snapshot();
+                                       for (const auto& tool : *catalogue)
                                            check(tool.name != "code_read" && tool.name != "code_run");
                                    });
                                }};

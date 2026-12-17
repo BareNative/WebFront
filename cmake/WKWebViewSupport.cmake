@@ -35,6 +35,12 @@ function(webfront_add_wkwebview_tests)
             webfront_set_browser_test_properties("WKWebViewSurface-${mode}" "${webtest_source_dir}" 90)
             set_property(TEST "WKWebViewSurface-${mode}" APPEND PROPERTY SKIP_RETURN_CODE 77)  # no Metal device (a virtualized runner)
         endforeach()
+        # These modes send events to their window, which needs it to stay the active one: a window another test opens beside them takes
+        # that place, whatever resource lock that test holds.
+        foreach(mode page command overlay-refused overlay-control overlay-declined overlay-static-hud overlay-animated-hud input-regression
+                input-regression-overlay input-regression-regions)
+            set_tests_properties("WKWebViewSurface-${mode}" PROPERTIES RUN_SERIAL TRUE)
+        endforeach()
     endif()
     # Measurement is manual; the short contract checks remain ordinary browser tests.
     add_executable(wkwebview_transport_benchmark EXCLUDE_FROM_ALL "${webtest_source_dir}/WKWebViewTransportBenchmark.cpp")
