@@ -218,6 +218,18 @@ To treat first: the grouped heavy files of `tests`, which bound the build, then 
 the units of `webtest`. Parsing is a minority of the time (about 10 s of a unit that takes a minute or more alone): what costs is what the
 units instantiate and generate.
 
+## Which test units could use the light header (#975)
+
+None of the unit tests. Of the files of `test/unit` that include `WebFront.hpp`, all instantiate the application, use
+`BasicUI`, which that header defines (`JsFunctionSenderTests`), or have the header as their subject (`CEFMacrosTests`,
+`VideoEncoderTest`). `BridgeLightPage` already uses `Bridge.hpp`.
+
+In `webtest`, the callbacks that only exchange values (the echoes of lists, containers and bitsets) were moved to a unit of
+their own on `Bridge.hpp`, and not adopted. MSVC 14.52.37025 on an i7-8700, four compiles at a time, one clean build of each: the
+seven units of `webtest` took 428 s of compiler time before, the eight after took 433 s. The new unit costs 18 s, and every
+unit that keeps `WebFront.hpp` and the application costs 45 s or more whatever it defines: moving callbacks out of such a
+unit saves nothing unless the unit itself disappears.
+
 ## Run time
 
 The suite took 256 s (Linux) and 271 s (Windows). Its chain of dependent cases is `SelfBuildSession` -> `DeveloperFixtures`
