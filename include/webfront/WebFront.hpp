@@ -75,7 +75,7 @@ template <typename App>
 struct BridgeHost;
 }  // namespace detail
 
-inline constexpr std::string_view version = "1.5.1";
+inline constexpr std::string_view version = "1.6.0";
 
 namespace testing {
 /// Test-only access to the connection identifiers of an application; not part of the API.
