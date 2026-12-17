@@ -604,11 +604,10 @@ public:
         if (!live())
             return;
         if (const auto& routing = *routed) {
-            if (!routing.update().empty())
-                view->input.cancel();
+            takeBack(routing);
             const auto route = routing.router->pointer(event);
             if (route.cancelledInPage)
-                view->input.cancel();
+                view->input.cancel(event.contact);
             if (route.leavePage)
                 view->input.leave();
             if (route.to != graphics::Recipient::page)
@@ -620,7 +619,7 @@ public:
         if (!live())
             return;
         if (const auto& routing = *routed) {
-            static_cast<void>(routing.update());
+            takeBack(routing);
             const auto route = routing.router->wheel(event);
             if (route.leavePage)
                 view->input.leave();
@@ -753,6 +752,11 @@ public:
     }
 
 private:
+    /// Cancels in the page the contacts the router took back since the last event.
+    void takeBack(const graphics::RoutedInput& routing) {
+        for (const auto contact : routing.update())
+            view->input.cancel(contact);
+    }
     [[nodiscard]] bool live() const noexcept {
         return view && !view->closed && view->browser;
     }

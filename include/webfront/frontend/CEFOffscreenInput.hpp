@@ -16,6 +16,7 @@
     #include "CEF.hpp"
 
     #include <algorithm>
+    #include <array>
     #include <chrono>
     #include <cmath>
     #include <cstdint>
@@ -98,24 +99,48 @@ public:
         event.native_key_code  = input.nativeCode;
         event.modifiers        = flags(input.modifiers);
         event.is_system_key    = false;
-        const auto character   = input.character <= 0xffff ? static_cast<char16_t>(input.character) : char16_t{0};
+        const bool single      = input.character <= 0xffff;
+        const auto character   = single ? static_cast<char16_t>(input.character) : char16_t{0};
         event.character = event.unmodified_character = character;
         event.type                                   = input.down ? KEYEVENT_RAWKEYDOWN : KEYEVENT_KEYUP;
         host->SendKeyEvent(event);
         // A key that types sends its character apart; with a command key it types nothing.
-        if (input.down && character != 0 && !input.modifiers.control && !input.modifiers.meta) {
-            event.type             = KEYEVENT_CHAR;
-            event.windows_key_code = character;
+        if (!input.down || input.character == 0 || input.modifiers.control || input.modifiers.meta)
+            return;
+        // Above U+FFFF a character is two UTF-16 units, each sent in its turn.
+        const auto                    above = static_cast<std::uint32_t>(input.character) - 0x10000U;
+        const std::array<char16_t, 2> units{single ? character : static_cast<char16_t>(0xd800U + (above >> 10U)),
+                                            single ? char16_t{0} : static_cast<char16_t>(0xdc00U + (above & 0x3ffU))};
+        for (const auto unit : units) {
+            if (unit == 0)
+                continue;
+            event.type      = KEYEVENT_CHAR;
+            event.character = event.unmodified_character = unit;
+            event.windows_key_code                       = unit;
             host->SendKeyEvent(event);
         }
     }
 
+    /// The router took this contact back from the page: only it is cancelled, the others go on.
+    void cancel(graphics::ContactId contactId) {
+        if (!host)
+            return;
+        if (const auto id = static_cast<int>(contactId); touches.erase(id) != 0)
+            touch(id, CEF_TET_CANCELLED, last, 0, CEF_POINTER_TYPE_TOUCH);
+        else if (contactId == mouseContact)
+            cancelMouse();
+    }
     /// The system takes back what is held: the page sees no click.
     void cancel() {
         if (!host)
             return;
         for (const auto id : std::exchange(touches, {}))
             touch(id, CEF_TET_CANCELLED, last, 0, CEF_POINTER_TYPE_TOUCH);
+        cancelMouse();
+    }
+
+private:
+    void cancelMouse() {
         if (dragData) {
             host->DragTargetDragLeave();
             endDrag(DRAG_OPERATION_NONE);
@@ -133,6 +158,8 @@ public:
         }
         clicks = 0;
     }
+
+public:
     /// The view is gone: nothing is held any more.
     void forget() {
         host     = nullptr;
@@ -189,12 +216,16 @@ private:
         using enum graphics::PointerPhase;
         if (event.phase == cancelled)
             return cancel();
+        // Gone over the edge with a button down, the press goes on: its release or its cancellation ends it.
+        if (event.phase == left) {
+            last = at(event.position, flags(keys) | buttonFlags());
+            return host->SendMouseMoveEvent(last, true);
+        }
+        mouseContact               = event.contact;
         const std::uint32_t before = held;
-        const std::uint32_t now    = event.phase == hover || event.phase == left || event.phase == ended ? 0U : event.buttons & 7U;
+        const std::uint32_t now    = event.phase == hover || event.phase == ended ? 0U : event.buttons & 7U;
         held                       = now;
         last                       = at(event.position, flags(keys) | buttonFlags());
-        if (event.phase == left)
-            return host->SendMouseMoveEvent(last, true);
         if (now == before) {
             if (dragData)
                 return host->DragTargetDragOver(last, allowed);
@@ -263,6 +294,7 @@ private:
     graphics::Point                    origin{};
     double                             scale{1};
     CefMouseEvent                      last{};
+    graphics::ContactId                mouseContact{graphics::MouseStream::contact};
     std::uint32_t                      held{0};
     std::set<int>                      touches;
     CefRefPtr<CefDragData>             dragData;

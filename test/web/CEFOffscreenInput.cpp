@@ -357,6 +357,9 @@ int run(bool regions) {
               3s));
     container->commit("漢");
     check("committed text replaces the composition", is("i.value", "漢"));
+    host.tap(0, U'😀');
+    check("a character above U+FFFF is typed", is("i.value", "漢😀"));
+    static_cast<void>(desktop.evaluate("i.value='漢';'ok'"));
     check("a double click selects, and the host can read the selection", [&] {
         loop.run(600ms);
         host.click(16, 18);
@@ -380,6 +383,11 @@ int run(bool regions) {
     check("losing the focus during a press makes no click", is("n.clicks", "0"));
     host.click(40, 80);
     check("and the next click is one", is("n.clicks", "1"));
+    loop.run(600ms);
+    host.press(40, 80);
+    host.pointer(host.mouse.leave({300, 80}, now()));
+    host.release(40, 80);
+    check("leaving the view with a button held keeps the press", is("n.clicks", "2"));
 
     if (regions) {
         // Closing during a gesture of the scene ends it there.
@@ -391,6 +399,26 @@ int run(bool regions) {
         hole.regions = {
             {.x = 0, .y = 0, .width = 260, .height = 340, .kind = gfx::RegionKind::scene}
         };
+        hole.regions.front().kind = gfx::RegionKind::page;
+        check("the regions of two fingers were accepted", router.publish(hole) == gfx::RegionsVerdict::accepted);
+        static_cast<void>(desktop.evaluate("n.up=0;z.addEventListener('pointerup',()=>{n.up++});'ok'"));
+        const auto finger = [&](gfx::ContactId id, gfx::PointerPhase phase, double x, double y) {
+            host.pointer({
+                .contact  = id,
+                .type     = gfx::PointerType::touch,
+                .phase    = phase,
+                .position = {x, y},
+                .time     = now()
+            });
+        };
+        finger(8, gfx::PointerPhase::began, 30, 195);
+        finger(7, gfx::PointerPhase::began, 40, 80);
+        finger(7, gfx::PointerPhase::began, 40, 80);  // the identifier is used again: its old contact alone is taken back
+        finger(8, gfx::PointerPhase::ended, 30, 195);
+        finger(7, gfx::PointerPhase::ended, 40, 80);
+        check("a finger taken back leaves the others", is("n.up", "1"));
+        hole.regions.front().kind = gfx::RegionKind::scene;
+        hole.sequence             = 2;
         check("the regions of the last gesture were accepted", router.publish(hole) == gfx::RegionsVerdict::accepted);
         static_cast<void>(queue->drain());
         host.press(100, 100);
