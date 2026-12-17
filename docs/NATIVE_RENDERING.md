@@ -302,7 +302,11 @@ On real devices (touch, stylus, software keyboard, screen reader) input routing 
 | Windows Win32 window with a scene HWND beside a WebView2 controller: conformance fixture, scene and panel layout, resize, DPI scale, hide, closing with a command in flight, lost target, page and commands, absent runtime ([Windows guide](NATIVE_RENDERING_WINDOWS.md)) | real window, real Vulkan engine (CPU ray tracing presented through a swapchain); one RTX 4060 Ti, one monitor |
 | Windows overlay: a WebView2 composition controller in a DirectComposition tree over the scene window, offered only after a measured proof; refusal and panel fallback, input relay, static and animated HUD against the panel ([Windows overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md)) | real window, real Vulkan engine; one RTX 4060 Ti, one monitor; touch not exercised |
 | A displayed rate on Linux: compositor or window manager times on one 60 Hz screen, one AMD GPU ([Linux guide](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen)) | native Wayland and Xwayland; no real X11 session, no latency |
-| A displayed rate on Windows or macOS, or an Android or iOS surface | **not verified** |
+| A displayed rate on macOS: the panel on one 60 Hz screen, one Apple M2 ([macOS guide](NATIVE_RENDERING_MACOS.md#measuring-the-window)) | camera changes posted to the controls; no system input |
+| A displayed rate on Windows, any rate above 60 Hz, or an Android or iOS surface | **not verified** |
+
+[The matrix](NATIVE_RENDERING_MATRIX.md) says, for each configuration of the panel and of the HUD on the three systems, what is
+demonstrated, refused and not tested.
 
 ## Public surface
 

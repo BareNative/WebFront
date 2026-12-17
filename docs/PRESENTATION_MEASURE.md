@@ -110,8 +110,9 @@ and the exports on synthetic traces whose values are computed by hand. `NativeBe
 
 A first campaign with a real engine on a physical screen is in the
 [Linux adapter's guide](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen): display times from a compositor, one 60 Hz screen, one
-GPU. **No input latency to a screen has been measured**, and the campaigns that cover the other systems and faster screens are
-still to run (#932).
+GPU. A second one is in the [macOS guide](NATIVE_RENDERING_MACOS.md#measuring-the-window): one 60 Hz screen, with the latency of a
+camera change posted to the controls, not of a system input. Windows has no display times yet, and **no campaign has run above
+60 Hz**: see [the matrix](NATIVE_RENDERING_MATRIX.md).
 
 A toolkit's "presentation time" is not necessarily one: GTK 4.22's on Wayland is an estimate from the frame callback. Name the
 source only after checking where the stamp comes from.
