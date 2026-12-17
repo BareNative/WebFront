@@ -10,6 +10,7 @@
 #pragma once
 
 #include <webfront/components/graphics/Input.hpp>
+#include <webfront/components/graphics/Routing.hpp>
 
 #include <algorithm>
 #include <chrono>
