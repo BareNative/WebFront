@@ -25,6 +25,7 @@ WebFront 是一个 C++ UI 框架，用来构建现代、响应式的界面。它
 - **实时查看 C++ 状态。** 在开发环境中，检查器显示已注册的 C++ 函数及其调用、已连接的浏览器、锁定的依赖包、桥接状态，以及用 `app.watch` 声明的对象，并在界面运行时持续刷新。见[用生命游戏体验](#5-体验界面)和 [Watches](WATCHES.md)。
 - **锁定开发依赖。** 开发环境固定版本，经 SHA-512 校验后在首次使用时缓存。项目清单和锁文件记录团队与智能体共同使用的依赖。
 - **为现有 C++ 软件添加界面。** 保留事件循环、工作线程、设备控制和 SIMD 或 CUDA 计算。界面可以打开在原生窗口或系统浏览器中，也可以同时运行多个应用或窗口。见[宿主集成指南](HOST_INTEGRATION.md)。
+- **以原生 GPU 速度渲染。** 在应用窗口中呈现你自己的 Vulkan 或 Metal 场景，Web 界面位于场景旁边，在平台允许时也可叠加在场景之上。像素不经过桥接，即使页面繁忙，引擎仍保持自己的线程和节奏。见[实测结果](#原生-gpu-渲染)和[原生渲染](NATIVE_RENDERING.md)。
 - **直接传输带类型的数据。** 数值数组、压缩位集、标准库容器和你描述的结构体通过二进制 WebSocket 桥接传输，无需转换成 JSON 或 Base64。C++ 可以向页面推送数据流，调用可以取消或设置时限，`wf check` 会按 C++ 函数检查页面代码。见[桥接类型](BRIDGE_TYPES.md)和[异步执行模型](ASYNC_EXECUTION.md)。
 - **测试并分发应用。** 在 CMake 构建之外，可使用浏览器测试运行器、无障碍检查和公开的 `webfront::bdd` 框架。嵌入最终界面后，可以生成安装包和软件物料清单，并用签名更新替换可执行文件。见[测试](#测试你的应用)、[无障碍](ACCESSIBILITY.md)和[分发](DISTRIBUTION.md)。
 - **自由选择界面技术。** 可以使用 React，也可直接用 C++ 创建 [DOM 岛](DOM.md)，或根据 C++ 类型描述生成[表单和检查器](FORMS.md)。
@@ -67,6 +68,44 @@ build/examples/WebFrontHostLoop --engine cuda --glass --stats
 
 Linux 上的 WebKitGTK 默认使用开发模式，沙箱处于关闭状态。分发时启用 `-DWEBFRONT_DISTRIBUTION=ON`，并在需要时随应用打包沙箱配置。见[开发与分发](WEBKITGTK.md#development-and-distribution)。
 
+## 原生 GPU 渲染
+
+**引擎直接绘制到原生表面，由 Web 页面控制。** 1.6 新增：WebFront 将应用窗口中的一个表面借给你的引擎。引擎保留自己的 GPU 设备、线程和节奏，界面通过桥接发送命令并接收遥测数据。图像无需编码，也不会发送到页面。
+
+随附的[示例](NATIVE_RENDERING_EXAMPLE.md)用计算着色器对 Boing Ball 进行光线追踪。以下数据在 60 Hz 物理屏幕上测得，界面位于场景旁的面板中：
+
+| 系统 | 场景 | 显示间隔 p50 / p99 | 每帧 GPU 时间 p50 |
+| --- | --- | ---: | ---: |
+| Windows 11、RTX 4060 Ti、Vulkan | 1100 × 640 | 16.7 / 19.6–20.5 ms | **0.5 ms** |
+| macOS 27、Apple M2、Metal | 1480 × 1280 | 16.67 / 16.67 ms | **1.4 ms** |
+| Linux（Wayland）、Radeon AI PRO R9700、Vulkan | 2560 × 1440 | 16.67 / 16.67–50.00 ms | 未测量 |
+
+- **节奏由屏幕决定。** Windows 和 macOS 测试每秒显示 59.8 至 59.9 帧；Linux 上引擎每秒生成 60 帧，测试机器同时有其他负载。60 Hz 下每帧为 16.67 ms，上述 GPU 时间将其中大部分留给你的场景。
+- **页面繁忙不会使场景停止。** 页面的 JavaScript 阻塞一秒期间，macOS 的屏幕和 Windows 的合成桌面仍收到 60 帧。
+- **CPU 占用低。** 在 Windows 上使用 GPU 引擎时，进程占用单个核心的 1% 至 3%。
+
+以上是每个系统一台机器、在示例的轻负载下（Windows 和 macOS 一遍着色，Linux 两遍）的观测值，场景越重开销越大。从 C++ 提交相机变化到显示，macOS 的中位数为 56 至 67 ms，Windows 为 76 至 91 ms。所有测试均未使用高于 60 Hz 的屏幕，因此不声明更高的显示帧率。测试条件以及被拒绝或未测试的配置见[验证矩阵](NATIVE_RENDERING_MATRIX.md)。
+
+**选择页面与场景的组合方式：**
+
+| 布局 | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| 页面在场景旁边 | [Win32 + WebView2](NATIVE_RENDERING_WINDOWS.md) | [AppKit + WKWebView](NATIVE_RENDERING_MACOS.md) | [GTK 4 + WebKitGTK](NATIVE_RENDERING_LINUX.md) |
+| 页面叠加在场景之上 | 运行时通过[实测检查](NATIVE_RENDERING_WINDOWS_OVERLAY.md)后可用 | [拒绝](NATIVE_RENDERING_MACOS_OVERLAY.md)：公开 API 使视图保持不透明 | 运行时通过[实测检查](NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene)后可用 |
+| 页面作为[引擎图像中的纹理](INTERFACE_TEXTURE.md)（CEF） | 未验证 | 未验证 | Wayland 上共享 GPU 图像（AMD），或由 CPU 上传像素 |
+
+在纹理布局中，静止的界面**不产生新的复制**：使用共享 GPU 图像时，600 帧内复制次数为零。页面叠加在场景之上时，可以发布接收输入的[区域](NATIVE_RENDERING.md#input-routing)，其余输入交给场景；触摸和手写笔设备尚未验证。
+
+在仓库根目录运行示例：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON
+cmake --build build --config Release --target WebFrontNativeRendering --parallel 2
+build/examples/WebFrontNativeRendering --window --seconds 0
+```
+
+示例需要平台的[原生窗口引擎](#2-打开应用内的开发环境)；在 Windows 和 Linux 上，还需要上述平台指南列出的 Vulkan 依赖。使用 Visual Studio 时，可执行文件位于 `build/examples/Release/`。
+
 ## 性能设计
 
 重计算留在原生代码中，界面只接收所需数据。数值缓冲区保留具体类型，位集保持压缩格式，桥接调用以异步方式执行。服务使用独立线程，计算循环和工作线程可以独立运行。可选的 React 适配器按浏览器合并 C++ 状态快照，DOM API 则批量提交写入。
@@ -88,6 +127,7 @@ Linux 上的 WebKitGTK 默认使用开发模式，沙箱处于关闭状态。分
 
 - **与编程智能体一起工作**。参阅[开发流程](#与编程智能体协作)和[应用自动化](#让智能体操作你的应用)。
 - **试用 WebFront**。从 [Hello World](#hello-world)开始，再体验[生命游戏教程](#从-c-模拟到可分发的生命游戏)。
+- **显示 GPU 场景**。参阅[原生 GPU 渲染](#原生-gpu-渲染)及其[示例](NATIVE_RENDERING_EXAMPLE.md)。
 - **为现有软件添加界面**。参阅 [CMake 集成](#集成到现有项目)和[宿主循环示例](../examples/host-loop/HostLoop.cpp)。
 - **准备投入生产**。参阅[测试](#测试你的应用)、[接口约定与限制](#接口约定与限制)和[支持状态](PROJECT_STATUS.md)。
 
@@ -445,6 +485,16 @@ auto mcp = webfront::mcp::serve(app, {.name = "bench"});
 ```
 
 该服务只监听回环地址，每次启动都生成新的令牌。它与上面的开发自动化相互独立，在发行构建中同样可用。并非所有宿主都会显示视图，请参阅[已试用的宿主](PROJECT_STATUS.md)。[应用 MCP 指南 →](APPLICATION_MCP.md) · [测量示例 →](../examples/mcp-measure/)
+
+**让智能体用脚本完成循环。** 1.6 新增：智能体无需为每次调用消耗一轮模型交互，可以发送一段脚本来调用你公开的函数，只返回最终结果。该功能需显式启用，并由你决定哪些客户端可以看到它：
+
+```cpp
+auto code    = webfront::mcp::code::CodeTools<App>::enable(app, {.clients = [](std::string_view client) { return client == "my-agent"; }});
+auto service = webfront::mcp::serve(app, {.name = "bench", .offerTool = code->offer()});
+code->attach(*service);
+```
+
+在 [`mcp-code` 示例](../examples/mcp-code/)中，十一次测量只需一轮，而不是十二轮。脚本在沙箱框架内的 Worker 中运行，时长和调用次数均有限制；但其内存没有上限，可能导致应用失去窗口。见[何时启用](APPLICATION_MCP.md#when-to-enable-the-tools-that-run-scripts)。
 
 ## 生产项目功能
 

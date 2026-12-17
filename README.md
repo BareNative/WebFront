@@ -25,6 +25,7 @@ The animation shows the C++ application and the Game of Life example, with termi
 - **See your C++ state live.** In the developer environment, inspectors show the registered C++ functions and their calls, the connected browsers, the locked packages, the bridge, and the objects you declare with `app.watch`, refreshed while the interface runs. [Try it with Life →](#5-try-the-result) · [Watches →](docs/WATCHES.md)
 - **Build with locked dependencies.** The pinned developer environment is verified with SHA-512 and cached on first use. The project manifest and lockfile record the dependencies for your team and your agents. [Developer environment →](docs/DEVELOPER_ENVIRONMENT.md)
 - **Give existing C++ software a UI.** Keep your event loop, worker threads, device control and SIMD or CUDA workloads. Open a native window or use the system browser, and run multiple applications or windows side by side. [Host integration →](docs/HOST_INTEGRATION.md)
+- **Render at native GPU speed.** Present your own Vulkan or Metal scene in the application's window, with the web interface beside it or, where the platform allows, over it. No pixel crosses the bridge, and your engine keeps its own thread and pace even when the page is busy. [Measured results →](#native-gpu-rendering) · [Native rendering →](docs/NATIVE_RENDERING.md)
 - **Move typed data directly.** Numeric arrays, packed bitsets, standard containers and your own described structures cross a binary WebSocket bridge without JSON or base64 conversion. C++ can stream values to the page, calls can be cancelled or time-limited, and `wf check` verifies the page against your C++ functions. [Bridge types →](docs/BRIDGE_TYPES.md) · [Execution model →](docs/ASYNC_EXECUTION.md)
 - **Test and ship your application.** Use the browser test runner, accessibility checks and the public `webfront::bdd` framework alongside your CMake build. Embed the finished UI, build a platform installer with its bill of materials, and replace executables with signed updates. [Test →](#test-your-application) · [Accessibility →](docs/ACCESSIBILITY.md) · [Distribution →](docs/DISTRIBUTION.md)
 - **Choose your UI stack.** Use TypeScript, React and browser-compatible packages, or build DOM islands directly from C++. Optional forms and inspectors derive from C++ type descriptors. [DOM →](docs/DOM.md) · [React →](docs/REACT.md) · [Forms →](docs/FORMS.md)
@@ -67,6 +68,44 @@ Run these commands from the repository root after configuration. CUDA detection 
 
 On Linux, WebKitGTK defaults to development mode with its sandbox disabled. For distribution, select `-DWEBFRONT_DISTRIBUTION=ON` and package the application's sandbox profile where required. [Development and distribution →](docs/WEBKITGTK.md#development-and-distribution)
 
+## Native GPU rendering
+
+**Your engine draws straight into a native surface, and the web page drives it.** New in 1.6: WebFront lends your engine a surface of the application's window. The engine keeps its GPU device, its thread and its pace; the interface sends commands and receives telemetry through the bridge. No frame is encoded or sent to the page.
+
+The included [example](docs/NATIVE_RENDERING_EXAMPLE.md) ray traces the Boing Ball in a compute shader. Measured on physical 60 Hz screens, with the interface in a panel beside the scene:
+
+| System | Scene | Displayed interval, p50 / p99 | GPU time per frame, p50 |
+| --- | --- | ---: | ---: |
+| Windows 11, RTX 4060 Ti, Vulkan | 1100 × 640 | 16.7 / 19.6–20.5 ms | **0.5 ms** |
+| macOS 27, Apple M2, Metal | 1480 × 1280 | 16.67 / 16.67 ms | **1.4 ms** |
+| Linux (Wayland), Radeon AI PRO R9700, Vulkan | 2560 × 1440 | 16.67 / 16.67–50.00 ms | not measured |
+
+- **The screen sets the pace.** The Windows and macOS runs displayed 59.8 to 59.9 images a second; on Linux the engine produced 60 a second, on a machine loaded by other work. A frame lasts 16.67 ms at 60 Hz, so the GPU times above leave most of it to your scene.
+- **A busy page does not stop the scene.** With the page's JavaScript blocked for one second, 60 frames still reached the screen on macOS and the composed desktop on Windows.
+- **Little CPU.** On Windows, the process used 1 to 3 % of one core with the GPU engine.
+
+These are observations of one machine per system, at the example's light load (one pass on Windows and macOS, two on Linux); a heavier scene costs more. From a camera change posted in C++ to its display, the median was 56 to 67 ms on macOS and 76 to 91 ms on Windows. No run used a screen above 60 Hz, so no higher displayed rate is claimed. The [matrix](docs/NATIVE_RENDERING_MATRIX.md) gives the conditions and what is refused or not tested.
+
+**Choose how the page meets the scene:**
+
+| Layout | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Page beside the scene | [Win32 + WebView2](docs/NATIVE_RENDERING_WINDOWS.md) | [AppKit + WKWebView](docs/NATIVE_RENDERING_MACOS.md) | [GTK 4 + WebKitGTK](docs/NATIVE_RENDERING_LINUX.md) |
+| Page over the scene | After a [measured check](docs/NATIVE_RENDERING_WINDOWS_OVERLAY.md) at run time | [Refused](docs/NATIVE_RENDERING_MACOS_OVERLAY.md): the public API keeps the view opaque | After a [measured check](docs/NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene) at run time |
+| Page as a [texture in your engine's image](docs/INTERFACE_TEXTURE.md) (CEF) | Not qualified | Not qualified | Shared GPU images on Wayland (AMD), or pixels uploaded by the CPU |
+
+In the texture layout, a still interface costs **no new copy**: none over 600 frames with shared GPU images. Over a scene, the page can publish the [regions](docs/NATIVE_RENDERING.md#input-routing) that receive input, and the scene gets the rest; touch and pen devices are not qualified yet.
+
+To run the example, from the repository root:
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON
+cmake --build build --config Release --target WebFrontNativeRendering --parallel 2
+build/examples/WebFrontNativeRendering --window --seconds 0
+```
+
+It needs the platform's [native window engine](#2-add-a-window-and-bootstrap-the-tools) and, on Windows and Linux, the Vulkan prerequisites of the platform guides above. With Visual Studio the executable is in `build/examples/Release/`.
+
 ## Performance by design
 
 Keep heavy computation native and send the data the interface needs: numeric buffers stay typed, bitsets stay packed, and bridge calls are asynchronous. The server has its own thread; your compute loop and workers remain independent. The optional React adapter coalesces C++ snapshots per browser, and the DOM API batches writes.
@@ -89,6 +128,7 @@ Scene: 960 × 720, four rays per pixel; window: 800 × 600 CSS pixels on an X11 
 - **Work with a coding agent:** [developer workflow](#developing-with-an-agent) and [application automation](#let-an-agent-drive-your-application).
 - **Evaluate the library:** [Hello World](#hello-world), then the [Game of Life walkthrough](#game-of-life-from-console-to-native-application).
 - **Add a UI to existing software:** [CMake integration](#use-webfront-in-your-project) and the [host loop example](examples/host-loop/HostLoop.cpp).
+- **Display a GPU scene:** [native rendering](#native-gpu-rendering) and its [example](docs/NATIVE_RENDERING_EXAMPLE.md).
 - **Plan production:** [testing](#test-your-application), [contracts and limitations](#contracts-and-limitations) and [support status](docs/PROJECT_STATUS.md).
 
 ## Developing with an agent
@@ -453,11 +493,19 @@ auto mcp = webfront::mcp::serve(app, {.name = "bench"});
 
 The service listens on the loopback only and each launch draws its own token. It is apart from the developer automation above and works in distribution builds. Not every host shows views: the [tried hosts](docs/PROJECT_STATUS.md) say which do. [Application MCP guide →](docs/APPLICATION_MCP.md) · [Measure example →](examples/mcp-measure/)
 
+**Let the agent script the loop.** New in 1.6: instead of one model turn for each call, an agent can send a script that calls your exposed functions and returns only the final answer. You activate it explicitly and choose which clients see it:
+
+```cpp
+auto code    = webfront::mcp::code::CodeTools<App>::enable(app, {.clients = [](std::string_view client) { return client == "my-agent"; }});
+auto service = webfront::mcp::serve(app, {.name = "bench", .offerTool = code->offer()});
+code->attach(*service);
+```
+
+In the [`mcp-code` example](examples/mcp-code/), eleven measures take one turn instead of twelve. The script runs in a Worker inside a sandboxed frame, with limits on its duration and its calls; nothing bounds its memory, which can cost the application its window. [When to enable it →](docs/APPLICATION_MCP.md#when-to-enable-the-tools-that-run-scripts)
+
 ## Capabilities for production projects
 
-Beyond the basic bridge, WebFront provides [owned application coroutines and cancellation](docs/ASYNC_EXECUTION.md), [typed streams and call time limits](docs/ASYNC_EXECUTION.md), opt-in reconnection, [caller policies for C++ functions](docs/CONTENT_POLICY.md), broadcasts to connected browsers, [application spaces](docs/SPACES.md) serving several independent users from one process, [C++ DOM islands](docs/DOM.md), [forms and TypeScript declarations](docs/FORMS.md), [window control, menus, notification icons and global shortcuts](docs/FRONTENDS.md), [C++ state stores](docs/STORE.md) for any UI library, the [React `Island` adapter](docs/REACT.md), [image streams](docs/IMAGE_STREAMS.md) with [hardware video encoding](docs/VIDEO.md), and a [contract for native rendering surfaces](docs/NATIVE_RENDERING.md) (on Linux, a [GTK 4 window](docs/NATIVE_RENDERING_LINUX.md) lends one; on macOS, an [AppKit window with a Metal layer](docs/NATIVE_RENDERING_MACOS.md); on Windows, a [Win32 window with a scene HWND beside WebView2](docs/NATIVE_RENDERING_WINDOWS.md)). Adopt these independently; React is not required by the core. Availability of window features and encoders depends on the platform.
-
-An application can also draw its own GPU scene beside or under its web page ([native rendering](docs/NATIVE_RENDERING.md)); [the matrix](docs/NATIVE_RENDERING_MATRIX.md) says what each system has demonstrated, and no cadence above 60 Hz is claimed.
+Beyond the basic bridge, WebFront provides [owned application coroutines and cancellation](docs/ASYNC_EXECUTION.md), [typed streams and call time limits](docs/ASYNC_EXECUTION.md), opt-in reconnection, [caller policies for C++ functions](docs/CONTENT_POLICY.md), broadcasts to connected browsers, [application spaces](docs/SPACES.md) serving several independent users from one process, [C++ DOM islands](docs/DOM.md), [forms and TypeScript declarations](docs/FORMS.md), [window control, menus, notification icons and global shortcuts](docs/FRONTENDS.md), [C++ state stores](docs/STORE.md) for any UI library, the [React `Island` adapter](docs/REACT.md), [image streams](docs/IMAGE_STREAMS.md) with [hardware video encoding](docs/VIDEO.md), and [native GPU rendering](#native-gpu-rendering). Adopt these independently; React is not required by the core. Availability of window features and encoders depends on the platform.
 
 For release history, migration notes and breaking changes, see the [changelog](docs/CHANGELOG.md). The [project status](docs/PROJECT_STATUS.md) records current validation and limitations; it is the reference when selecting a platform or frontend for production.
 
