@@ -10,6 +10,7 @@ import {ptyPackage} from '../../../js/developer/scripts/pty-package.mjs';
 import {reactPackage} from '../../../js/developer/scripts/react-package.mjs';
 import {storePackage} from '../../../js/developer/scripts/store-package.mjs';
 import {servicesPackage} from '../../../js/developer/scripts/services-package.mjs';
+import {regionsPackage} from '../../../js/developer/scripts/regions-package.mjs';
 
 export default async function (context) {
     if (context.args.length) throw new Error('Usage: wf run test-registry');
@@ -23,6 +24,7 @@ export default async function (context) {
     packages.push(await reactPackage(project));
     packages.push(await storePackage(project));
     packages.push(await servicesPackage(project));
+    packages.push(await regionsPackage(project));
     const {files, integrities} = await registryFiles([...packages, ...syntheticPackages()]);
     for (const [name, bytes] of files) await project.write(`build-registry/${name}`, bytes);
     await project.write('build-registry/integrities.json', JSON.stringify(integrities, null, 2) + '\n');

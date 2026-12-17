@@ -9,6 +9,7 @@ file(MAKE_DIRECTORY "${PROJECT}" "${PROJECT}/include/webfront/system" "${PROJECT
 file(COPY "${SOURCE}/LICENSE" DESTINATION "${PROJECT}")
 file(COPY "${SOURCE}/js/pty" DESTINATION "${PROJECT}/js")
 file(COPY "${SOURCE}/js/react" DESTINATION "${PROJECT}/js")
+file(COPY "${SOURCE}/js/regions" DESTINATION "${PROJECT}/js")
 file(COPY "${SOURCE}/js/services" DESTINATION "${PROJECT}/js")
 file(COPY "${SOURCE}/js/store" DESTINATION "${PROJECT}/js")
 file(COPY "${SOURCE}/js/core" DESTINATION "${PROJECT}/js")

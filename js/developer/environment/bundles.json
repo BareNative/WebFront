@@ -69,7 +69,7 @@
   "js/developer/tools/archive.mjs": "da63bb9d796ddfd24ed945b15c53f66a0400eb177886fd4f1c8fd10cafb5a91b",
   "js/developer/tools/distribution.mjs": "43dfdccc912693db46fd095fd78ae79325abab672d99f89fd569914ef3499cad",
   "js/developer/scripts/build.mjs": "27d759235705433fc942b6bca2f2833273125a265e89884f953c85320cbe68ae",
-  "js/developer/webfront.project.json": "1e6058e1c905f39ab4e1f794e71e208847543c804fa30d85cf20e71d306329d1",
+  "js/developer/webfront.project.json": "1f1791bb0cf8f70ec11c2f194a6a32630b8a755c9a66c7be50c10acd7cf6c7b8",
   "js/core/bootstrap/bootstrap.bundle.mjs": "57815d2a007cf844d4e304635a6989011a7d04ad3768ba9bb3dc932f4b2ca101",
   "js/developer/environment/packages.bundle.mjs": "6ec8804aaf287f2f5951cf0dd5880ddbfc816515b28ea1084377685b183783a0",
   "include/webfront/system/DeveloperReleaseData.hpp": "a34ca47b31632713d147ed8a53a48a6345ecd639d4485a85994dc1fbcd1eb163"

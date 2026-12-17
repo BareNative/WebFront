@@ -9,6 +9,7 @@
 
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/components/graphics/Desktop.hpp>
+#include <webfront/components/graphics/RegionChannel.hpp>
 #include <webfront/components/graphics/Routing.hpp>
 #include <webfront/components/graphics/Session.hpp>
 
