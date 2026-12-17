@@ -595,6 +595,7 @@ struct ComposedCapture {
     std::vector<std::uint32_t> composed;
     std::vector<std::uint32_t> scene;
     webfront::graphics::UiSize interface{};
+    webfront::graphics::UiRect popup{};  ///< Where a drop-down list was composed; empty without one.
 };
 
 /// The engine of the example: scene and interface in one GPU frame. The `target` of submit() is the X11 window it was opened
@@ -650,20 +651,21 @@ public:
         scenePipeline   = pipeline(shaders::boingScene, sizeof(shaders::boingScene));
         composePipeline = pipeline(shaders::interfaceCompose, sizeof(shaders::interfaceCompose));
         const std::array<VkDescriptorPoolSize, 2> sizes{
-            {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}
+            {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}}
         };
-        VkDescriptorPoolCreateInfo pool{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1, .poolSizeCount = 2, .pPoolSizes = sizes.data()};
+        VkDescriptorPoolCreateInfo pool{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 2, .poolSizeCount = 2, .pPoolSizes = sizes.data()};
         VkSamplerCreateInfo        samplerInfo{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         VkSemaphoreCreateInfo      semaphore{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         if (!scenePipeline || !composePipeline || vkCreateDescriptorPool(device->handle, &pool, nullptr, &descriptors) != VK_SUCCESS
             || vkCreateSampler(device->handle, &samplerInfo, nullptr, &sampler) != VK_SUCCESS
             || vkCreateSemaphore(device->handle, &semaphore, nullptr, &acquired) != VK_SUCCESS || !commands.make(*device))
             return "the pipelines cannot be made on " + device->name;
-        VkDescriptorSetAllocateInfo allocation{.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-                                               .descriptorPool     = descriptors,
-                                               .descriptorSetCount = 1,
-                                               .pSetLayouts        = &setLayout};
-        return vkAllocateDescriptorSets(device->handle, &allocation, &set) == VK_SUCCESS ? std::string{} : "no descriptor set";
+        const std::array<VkDescriptorSetLayout, 2> each{setLayout, setLayout};  // the page's and the popup's
+        VkDescriptorSetAllocateInfo                allocation{.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                                              .descriptorPool     = descriptors,
+                                                              .descriptorSetCount = 2,
+                                                              .pSetLayouts        = each.data()};
+        return vkAllocateDescriptorSets(device->handle, &allocation, descriptorSets.data()) == VK_SUCCESS ? std::string{} : "no descriptor set";
     }
     /// The interface to compose; empty, the scene is presented alone.
     void compose(std::optional<webfront::graphics::UiTextureExchange> interface) {
@@ -813,22 +815,11 @@ private:
                 interface.emplace(std::move(*latest));
         const auto* texture = interface ? static_cast<const detail::InterfaceTexture*>(interface->page()) : nullptr;
 
-        const VkDescriptorBufferInfo        buffer{pixels.handle, 0, VK_WHOLE_SIZE};
-        const VkDescriptorImageInfo         sampled{sampler, texture ? texture->sampled() : VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        std::array<VkWriteDescriptorSet, 2> writes{};
-        writes[0] = {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                     .dstSet          = set,
-                     .dstBinding      = 0,
-                     .descriptorCount = 1,
-                     .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                     .pBufferInfo     = &buffer};
-        writes[1] = {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                     .dstSet          = set,
-                     .dstBinding      = 1,
-                     .descriptorCount = 1,
-                     .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                     .pImageInfo      = &sampled};
-        vkUpdateDescriptorSets(device->handle, texture ? 2U : 1U, writes.data(), 0, nullptr);
+        const auto* popup = interface ? static_cast<const detail::InterfaceTexture*>(interface->popup()) : nullptr;
+        const auto  place = popup ? interface->popupRect() : webfront::graphics::UiRect{};
+
+        describe(descriptorSets[0], texture);
+        describe(descriptorSets[1], popup);
 
         commands.begin();
         const SceneConstants constants{
@@ -837,7 +828,7 @@ private:
             {        width,        height, static_cast<std::uint32_t>(scene.glass),             0}
         };
         vkCmdBindPipeline(commands.buffer, VK_PIPELINE_BIND_POINT_COMPUTE, scenePipeline);
-        vkCmdBindDescriptorSets(commands.buffer, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
+        vkCmdBindDescriptorSets(commands.buffer, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &descriptorSets[0], 0, nullptr);
         vkCmdPushConstants(commands.buffer, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
         vkCmdDispatch(commands.buffer, (width + 7) / 8, (height + 7) / 8, 1);
         const bool         keep = capturing && texture;
@@ -851,10 +842,15 @@ private:
                 vkCmdCopyBuffer(commands.buffer, pixels.handle, sceneCopy.handle, 1, &whole);
                 memory(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, VK_ACCESS_SHADER_WRITE_BIT);
             }
-            const std::uint32_t target[2]{width, height};
             vkCmdBindPipeline(commands.buffer, VK_PIPELINE_BIND_POINT_COMPUTE, composePipeline);
-            vkCmdPushConstants(commands.buffer, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(target), target);
-            vkCmdDispatch(commands.buffer, (width + 7) / 8, (height + 7) / 8, 1);
+            blend(descriptorSets[0], width, height, 0, 0);
+            if (popup) {  // above the page, at its place
+                memory(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                       VK_ACCESS_SHADER_WRITE_BIT,
+                       VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                blend(descriptorSets[1], width, height, place.x, place.y);
+            }
             memory(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
             if (keep)
                 vkCmdCopyBuffer(commands.buffer, pixels.handle, composedCopy.handle, 1, &whole);
@@ -897,6 +893,7 @@ private:
             last.width     = width;
             last.height    = height;
             last.interface = interface->size();
+            last.popup     = place;
             last.composed.assign(static_cast<const std::uint32_t*>(composedCopy.mapped),
                                  static_cast<const std::uint32_t*>(composedCopy.mapped) + std::size_t{width} * height);
             last.scene.assign(static_cast<const std::uint32_t*>(sceneCopy.mapped),
@@ -923,6 +920,32 @@ private:
         }
     }
 
+    /// The frame's buffer and, when there is one, the texture a dispatch composes over it.
+    void describe(VkDescriptorSet set, const detail::InterfaceTexture* texture) {
+        const VkDescriptorBufferInfo        buffer{pixels.handle, 0, VK_WHOLE_SIZE};
+        const VkDescriptorImageInfo         sampled{sampler, texture ? texture->sampled() : VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        std::array<VkWriteDescriptorSet, 2> writes{};
+        writes[0] = {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                     .dstSet          = set,
+                     .dstBinding      = 0,
+                     .descriptorCount = 1,
+                     .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                     .pBufferInfo     = &buffer};
+        writes[1] = {.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                     .dstSet          = set,
+                     .dstBinding      = 1,
+                     .descriptorCount = 1,
+                     .descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                     .pImageInfo      = &sampled};
+        vkUpdateDescriptorSets(device->handle, texture ? 2U : 1U, writes.data(), 0, nullptr);
+    }
+    /// Composes the texture of `set` over the frame's buffer, its top left at (x, y).
+    void blend(VkDescriptorSet set, std::uint32_t width, std::uint32_t height, std::int32_t x, std::int32_t y) {
+        const std::int32_t target[4]{static_cast<std::int32_t>(width), static_cast<std::int32_t>(height), x, y};
+        vkCmdBindDescriptorSets(commands.buffer, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(commands.buffer, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(target), target);
+        vkCmdDispatch(commands.buffer, (width + 7) / 8, (height + 7) / 8, 1);
+    }
     void memory(VkPipelineStageFlags after, VkPipelineStageFlags before, VkAccessFlags wrote, VkAccessFlags reads) {
         VkMemoryBarrier change{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = wrote, .dstAccessMask = reads};
         vkCmdPipelineBarrier(commands.buffer, after, before, 0, 1, &change, 0, nullptr, 0, nullptr);
@@ -934,7 +957,7 @@ private:
     VkPipeline                                           scenePipeline{VK_NULL_HANDLE};
     VkPipeline                                           composePipeline{VK_NULL_HANDLE};
     VkDescriptorPool                                     descriptors{VK_NULL_HANDLE};
-    VkDescriptorSet                                      set{VK_NULL_HANDLE};
+    std::array<VkDescriptorSet, 2>                       descriptorSets{};
     VkSampler                                            sampler{VK_NULL_HANDLE};
     VkSemaphore                                          acquired{VK_NULL_HANDLE};
     detail::Commands                                     commands{};

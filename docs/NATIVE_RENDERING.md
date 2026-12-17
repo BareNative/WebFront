@@ -235,7 +235,28 @@ int main() {
   a hidden view does not paint. CEF 156 paints one pixel per unit of the view rectangle it is given, so the adapter gives
   it the size in pixels and applies the scale as a zoom: the page keeps its logical CSS size and its `devicePixelRatio`.
   Chromium keeps a zoom by origin, so two views of one origin at different scales are not supported.
-- **Not yet**: drop-down lists (#1021). Shared images are read on Linux only (#1023).
+- **Not yet**: shared images are read on Linux only (#1023).
+
+#### What the engine composes
+
+- **Colours**: each pixel is sRGB, 8 bits, **premultiplied** by its alpha, as the browser paints it: no colour channel is
+  above the alpha, soft edges of text and shadows included, and `#808080` arrives as 128. The page's background is
+  transparent unless the page paints one. The engine composes `ui + scene * (1 - alpha)` without converting again; a
+  target in another space (linear, HDR) is the engine's conversion.
+- **Drop-down lists** are an image of their own (`UiFrame::popup()`, placed at `popupRect()` in the view's pixels), to
+  compose above the page. They leave the frames when the list closes.
+- **Sizes**: an image is offered only at the size of the view it was painted for; after a change of size or scale the
+  engine composes the previous image unscaled, never stretched, until the new one comes. Old textures are given back.
+
+| Loss | What happens | Seen with |
+|---|---|---|
+| The engine's device | The application gives a new factory (`UiTextureExchange::replaceFactory`): old images are dropped and the view paints again. | `CEFOffscreenRendering`, textures in memory |
+| The page's render process | No image, `failure()` says why; `remount()` gives a new view. | `CEFOffscreen` |
+| CEF's GPU process | CEF starts another; painting went on. | `CEFOffscreenRendering`, images painted in memory only |
+| Close: before a surface, before the first image, with a list open, a new size pending, the runtime with a view open | The browser closes, no image stays offered. | `CEFOffscreenRendering` |
+
+A GPU process that dies while images are shared, and a real device loss of the Vulkan engine (the example stops with an
+error), were not tried.
 
 #### Inputs of a windowless view
 

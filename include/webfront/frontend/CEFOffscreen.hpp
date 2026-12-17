@@ -331,8 +331,10 @@ struct OffscreenView {
         zoom();
         host->NotifyScreenInfoChanged();
         host->WasResized();
-        if (geometry.visible)
+        if (geometry.visible) {
             host->Invalidate(PET_VIEW);
+            host->Invalidate(PET_POPUP);  // an open list does not paint again by itself
+        }
     }
 
     void close() {
@@ -367,6 +369,20 @@ public:
         cursorChanged      = options.cursorChanged;
     }
 
+    // A drop-down list is painted apart, at a place given in the view's pixels: composed above the page, never into it.
+    void OnPopupShow(CefRefPtr<CefBrowser>, bool show) override {
+        if (!show)
+            view->exchange.placePopup(view->token, std::nullopt);
+    }
+    void OnPopupSize(CefRefPtr<CefBrowser>, const CefRect& rect) override {
+        if (rect.width > 0 && rect.height > 0)
+            view->exchange.placePopup(view->token,
+                                      graphics::UiRect{
+                                          rect.x,
+                                          rect.y,
+                                          {static_cast<std::uint32_t>(rect.width), static_cast<std::uint32_t>(rect.height)}
+            });
+    }
     bool OnCursorChange(CefRefPtr<CefBrowser>, CefCursorHandle, cef_cursor_type_t type, const CefCursorInfo&) override {
         if (cursorChanged)
             cursorChanged(cursorShape(type));
@@ -411,7 +427,7 @@ public:
     /// The resource is lent for the duration of the call: the engine copies it before this returns, and nothing of it, a
     /// descriptor included, is kept.
     void OnAcceleratedPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const CefAcceleratedPaintInfo& info) override {
-        if (type != PET_VIEW || view->closed || !view->geometry.visible)
+        if (view->closed || !view->geometry.visible)
             return;
         std::uint32_t fourcc{0};
         if (info.format == CEF_COLOR_TYPE_BGRA_8888)
@@ -432,18 +448,18 @@ public:
                                     .modifier = info.modifier};
         for (int plane = 0; plane < info.plane_count; ++plane)
             image.planes.push_back({info.planes[plane].fd, static_cast<std::uint32_t>(info.planes[plane].offset), info.planes[plane].stride});
-        publish(image);
+        publish(layerOf(type), image);
     }
     #endif
     void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const void* buffer, int width, int height) override {
-        // Drop-down lists (PET_POPUP) are not composed yet.
-        if (type != PET_VIEW || view->closed || !view->geometry.visible || !buffer || width <= 0 || height <= 0)
+        if (view->closed || !view->geometry.visible || !buffer || width <= 0 || height <= 0)
             return;
         if (view->exchange.composition() == graphics::Composition::uiTexture) {
             refuseImages("CEF painted in memory: this session has no accelerated painting");
             return;
         }
-        publish(graphics::CpuImage{static_cast<std::uint32_t>(width),
+        publish(layerOf(type),
+                graphics::CpuImage{static_cast<std::uint32_t>(width),
                                    static_cast<std::uint32_t>(height),
                                    static_cast<std::size_t>(width) * 4,
                                    static_cast<const std::uint8_t*>(buffer)});
@@ -501,9 +517,12 @@ public:
     }
 
 private:
-    void publish(const graphics::UiSource& image) {
+    [[nodiscard]] static graphics::UiLayer layerOf(PaintElementType type) noexcept {
+        return type == PET_POPUP ? graphics::UiLayer::popup : graphics::UiLayer::page;
+    }
+    void publish(graphics::UiLayer layer, const graphics::UiSource& image) {
         // The exchange refuses an image of another size than the view's: a late one.
-        const auto published = view->exchange.publish(view->token, graphics::UiLayer::page, image);
+        const auto published = view->exchange.publish(view->token, layer, image);
         if (published || published.error().diagnostic.empty())
             return;
         view->failure = published.error().diagnostic;
@@ -719,8 +738,10 @@ public:
         // The exchange asks for a new image after a new factory or a failed copy: only post, from whatever thread.
         mounted->exchange.onRepaintNeeded(mounted->token, [loop = shared->host.executor(), weak = std::weak_ptr(mounted)] {
             graphics::detail::postToInterface(loop, loop.session(), [weak] {
-                if (const auto target = weak.lock(); target && target->browser && !target->closed)
+                if (const auto target = weak.lock(); target && target->browser && !target->closed) {
                     target->browser->GetHost()->Invalidate(PET_VIEW);
+                    target->browser->GetHost()->Invalidate(PET_POPUP);  // nothing is painted when no list is open
+                }
             });
         });
         mounted->apply(geometry);
