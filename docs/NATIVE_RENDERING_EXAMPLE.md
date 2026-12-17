@@ -87,6 +87,47 @@ and needs no native code. Its cost: an input of the scene waits for the page's s
 camera, not the presentation, which the engine keeps drawing. In the panel layout the scene's own window receives nothing
 from this: the free space of the panel, below the controls, takes the gestures.
 
+## Scene and interface in one GPU frame
+
+`WebFrontNativeInterface` (Linux, `-DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_EMBED_CEF=ON`, with the Vulkan loader
+and headers and Xlib) draws the same Boing Ball with Vulkan, composes over it a web page painted by a windowless CEF view
+([the adapter](NATIVE_RENDERING.md#a-windowless-cef-view)), and presents one image into an X11 window it owns
+(`Presentation::nativeTarget`). The page is transparent except where it draws.
+
+```bash
+./examples/WebFrontNativeInterface --block --capture frame.ppm   # shared GPU images, in a Wayland session
+./examples/WebFrontNativeInterface --cpu                         # pixels painted in memory, then uploaded
+./examples/WebFrontNativeInterface --fallback                    # shared images if possible, else the CPU path
+```
+
+| Option | Effect |
+|---|---|
+| `--seconds s` | Length of the run (4). |
+| `--animated` | A turning square in the page: the interface is copied as it changes. |
+| `--block` | Holds the page's JavaScript for one second and counts the frames presented meanwhile. |
+| `--resize` | Enlarges the window during the run and checks that scene and interface follow. |
+| `--device name` | A Vulkan device by a part of its name; a discrete GPU by default. |
+| `--capture file.ppm` | Writes the last composed image. |
+
+The program exits with 0 when the frames were presented, a still interface was not copied again, and the composed image is
+source-over of the premultiplied interface on the scene (an opaque block, a half-transparent one, an empty area);
+with 1 when a check fails; with 77, and the reason, when the machine cannot do what was asked.
+
+- **A window that is not shown**: with the first-in first-out present mode, a compositor that does not show the window
+  (hidden, covered, screen off) gives no image back, and next to nothing is presented; `--block` then fails.
+- **One frame at a time**: the engine takes the last complete image of the exchange, keeps it until the fence of its frame
+  signalled, then gives it back. The exchange never writes a texture that is held.
+- **The lent image**: `copy()` waits for the writer's implicit fence, imports the DMA-BUF, blits it into the engine's
+  texture, waits for that and destroys the import before returning, so CEF reuses its resource only after the read.
+- **Device**: CEF does not say which GPU it paints with. An image the engine's device cannot import is refused with the
+  modifier or the reason; `--device` picks another.
+
+Observed on an AMD Radeon AI PRO R9700 (Mesa RADV), Wayland session, the window through XWayland: both paths, no copy
+while the page is still, presentation going on while JavaScript is held, and no error from the Khronos validation layer.
+Under Xvfb, CI runs the uploaded path and the refusal of shared images on a software device
+(`NativeRenderingInterfaceUpload`, `NativeRenderingInterfaceFallback`). Other drivers and compositors are untested; no
+latency or cost is measured here (#1024).
+
 ## What is verified
 
 `test/unit/NativeRenderingTests.cpp`, without a GPU: the reproducible frames, the validation of the commands, the coalescing of

@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-17
+//
+// WebFront — examples
+// Role: The Boing Ball and a web interface in one GPU frame: a windowless CEF view lends its images, an X11 window shows both.
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: docs/NATIVE_RENDERING_EXAMPLE.md; Linux, CEF and Vulkan; exit 77 is "this machine cannot", with the reason
+
+#include <webfront/components/graphics/Session.hpp>
+#include <webfront/frontend/CEFOffscreen.hpp>
+#include <webfront/system/NativeFS.hpp>
+#include <webfront/WebFront.hpp>
+
+// After CEF's headers: Xlib.h, which the engine includes, defines names they use.
+#include "Presenter.hpp"
+#include "VulkanInterfaceEngine.hpp"
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+
+namespace {
+using namespace std::chrono_literals;
+using namespace nativerender;
+namespace graphics = webfront::graphics;
+
+// The example serves the page and mounts its own view: the application's frontend is never opened.
+using App = webfront::BasicWF<webfront::NetProvider, webfront::fs::Multi<webfront::fs::NativeDebugFS, webfront::fs::IndexFS>>;
+
+// A transparent page: an opaque block, a half-transparent one, and nothing elsewhere. The checks below read these places.
+constexpr const char* page = R"html(<!DOCTYPE html><html><head><style>
+html,body{margin:0;background:transparent;overflow:hidden;font:16px sans-serif;color:#000}
+.block{position:absolute;left:24px;width:160px;height:72px;line-height:72px;text-align:center}
+#solid{top:24px;background:#10c080}
+#veil{top:112px;background:rgba(255,255,255,0.5)}
+#spinner{position:absolute;left:24px;top:200px;width:40px;height:40px;background:#f0a020;animation:turn 1s linear infinite}
+@keyframes turn{to{transform:rotate(1turn)}}
+</style></head><body><div id="solid" class="block">interface</div><div id="veil" class="block">half</div>
+<script src="WebFront.js"></script><script>
+if (location.hash === '#animated') document.body.insertAdjacentHTML('beforeend', '<div id="spinner"></div>');
+window.ui = { block: ms => { webFront.cppFunction('ui.blocking')(); setTimeout(() => { const end = Date.now() + Number(ms); while (Date.now() < end) {} }, 50); } };
+webFront.ready.then(() => webFront.cppFunction('ui.ready')());
+</script></body></html>)html";
+
+struct Options {
+    double      seconds{4};
+    bool        cpu{false};
+    bool        fallback{false};
+    bool        block{false};
+    bool        animated{false};
+    bool        resize{false};
+    int         width{960};
+    int         height{540};
+    std::string device;
+    std::string capture;
+};
+
+constexpr int unavailable = 77;
+
+struct Loop {
+    std::mutex                                     mutex;
+    std::condition_variable                        woken;
+    bool                                           due{true};
+    std::optional<webfront::cef::OffscreenRuntime> runtime;
+    std::function<void()>                          turn{};  ///< What the host does each time round: its window's events.
+
+    void wake() {
+        {
+            const std::scoped_lock lock{mutex};
+            due = true;
+        }
+        woken.notify_all();
+    }
+    /// Turns the loop until `done` or `timeout`: CEF's work and the calls posted to this thread.
+    template <typename Predicate>
+    bool until(Predicate done, std::chrono::milliseconds timeout) {
+        const auto limit = std::chrono::steady_clock::now() + timeout;
+        while (std::chrono::steady_clock::now() < limit) {
+            const auto sleep = runtime->pump();
+            if (turn)
+                turn();
+            if (done())
+                return true;
+            std::unique_lock lock{mutex};
+            woken.wait_for(lock, sleep, [&] {
+                return due;
+            });
+            due = false;
+        }
+        return done();
+    }
+    void run(std::chrono::milliseconds duration) {
+        static_cast<void>(until(
+            [] {
+                return false;
+            },
+            duration));
+    }
+};
+
+/// The window of the example. Xlib is asked from this thread only; the engine has a connection of its own.
+struct Window {
+    ::Display* display{nullptr};
+    ::Window   handle{0};
+
+    bool open(int width, int height) {
+        display = XOpenDisplay(nullptr);
+        if (!display)
+            return false;
+        handle = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, static_cast<unsigned>(width), static_cast<unsigned>(height), 0, 0, 0);
+        XStoreName(display, handle, "WebFront - scene and interface");
+        XMapWindow(display, handle);
+        XSync(display, False);
+        return true;
+    }
+    ~Window() {
+        if (display) {
+            if (handle)
+                XDestroyWindow(display, handle);
+            XCloseDisplay(display);
+        }
+    }
+};
+
+/// Compares the last composed frame with what source-over of a premultiplied interface must give at three places.
+bool checkCapture(const ComposedCapture& capture) {
+    if (capture.composed.empty() || capture.width < 200 || capture.height < 200) {
+        std::cerr << "no composed frame was captured\n";
+        return false;
+    }
+    const auto at = [&](const std::vector<std::uint32_t>& pixels, std::uint32_t x, std::uint32_t y) {
+        return pixels[std::size_t{y} * capture.width + x];
+    };
+    const auto near = [](std::uint32_t a, std::uint32_t b) {
+        for (int shift = 0; shift < 24; shift += 8)
+            if (std::abs(static_cast<int>((a >> shift) & 0xff) - static_cast<int>((b >> shift) & 0xff)) > 3)
+                return false;
+        return true;
+    };
+    bool       good  = true;
+    const auto check = [&](bool value, const char* what, std::uint32_t got) {
+        if (!value) {
+            std::fprintf(stderr, "capture: %s (got %08x)\n", what, got);
+            good = false;
+        }
+    };
+    // B, G, R, A in memory: 0xAARRGGBB as a little-endian word.
+    check(near(at(capture.composed, 32, 32), 0xff10c080), "the opaque block of the page does not cover the scene", at(capture.composed, 32, 32));
+    const auto under = at(capture.scene, 32, 120);
+    const auto half  = 0xff000000U | (((under & 0xfefefe) >> 1) + 0x808080);
+    check(near(at(capture.composed, 32, 120), half), "the half-transparent block is not mixed with the scene", at(capture.composed, 32, 120));
+    const auto x = capture.width - 40, y = capture.height - 40;
+    check(near(at(capture.composed, x, y), at(capture.scene, x, y)), "the scene does not show through the transparent page", at(capture.composed, x, y));
+    return good;
+}
+
+bool writePpm(const std::string& path, const ComposedCapture& capture) {
+    std::ofstream file(path, std::ios::binary);
+    file << "P6\n" << capture.width << ' ' << capture.height << "\n255\n";
+    for (const auto pixel : capture.composed) {
+        const char colour[3]{static_cast<char>(pixel >> 16), static_cast<char>(pixel >> 8), static_cast<char>(pixel)};
+        file.write(colour, 3);
+    }
+    return static_cast<bool>(file);
+}
+
+int run(const Options& options) {
+    struct Folder {
+        std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-interface-" + std::to_string(::getpid()));
+        ~Folder() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } folder;
+    const auto root = folder.path / "page";
+    std::filesystem::create_directories(root);
+    std::ofstream(root / "index.html") << page;
+
+    Window window;
+    if (!window.open(options.width, options.height)) {
+        std::cerr << "unavailable: no X11 display\n";
+        return unavailable;
+    }
+    ::Display* rendering = XOpenDisplay(nullptr);
+    struct Closing {
+        ::Display* display;
+        ~Closing() {
+            if (display)
+                XCloseDisplay(display);
+        }
+    } closing{rendering};
+    auto device = std::make_shared<VulkanInterfaceDevice>();
+    if (const auto why = device->open(rendering, window.handle, options.device); !why.empty()) {
+        std::cerr << "unavailable: " << why << '\n';
+        return unavailable;
+    }
+    VulkanInterfaceEngine engine{device};
+    if (const auto why = engine.prepare(); !why.empty()) {
+        std::cerr << "unavailable: " << why << '\n';
+        return unavailable;
+    }
+    std::cout << "Vulkan device: " << device->name << '\n';
+
+    App                    app(webfront::WebFrontConfig{.port = "0", .documentRoot = root});
+    const auto             proofs = app.viewProofs();
+    std::mutex             mutex;
+    std::optional<App::UI> browser;
+    std::atomic<bool>      blocking{false};
+    Loop                   loop;
+    app.cppFunction("ui.ready", [&](App::UI ui) {
+        const std::scoped_lock lock{mutex};
+        browser = ui;
+        loop.wake();
+    });
+    app.cppFunction("ui.blocking", [&] {
+        blocking = true;
+        loop.wake();
+    });
+    std::thread server([&app] {
+        app.run();
+    });
+    struct Stop {
+        App&         app;
+        std::thread& server;
+        ~Stop() {
+            app.stop();
+            server.join();
+        }
+    } stop{app, server};
+
+    loop.runtime.emplace(webfront::cef::OffscreenSettings{.wake =
+                                                              [&loop] {
+                                                                  loop.wake();
+                                                              },
+                                                          .profile     = folder.path / "profile",
+                                                          .accelerated = !options.cpu});
+    const std::string origin = "http://127.0.0.1:" + std::string(app.port());
+    const std::string url    = origin + "/index.html" + (options.animated ? "#animated" : "");
+
+    /// One view and its session, by the composition asked for.
+    struct View {
+        graphics::UiTextureExchange                        exchange;
+        std::shared_ptr<webfront::cef::OffscreenContainer> container;
+        std::optional<graphics::Session>                   session;
+    };
+    const auto show = [&](graphics::Composition composition) -> std::optional<View> {
+        graphics::UiTextureExchange exchange{
+            engine.textures(),
+            {.composition = composition, .framesInFlight = 1}
+        };
+        auto container = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, exchange, webfront::detail::BoundContentPolicy{origin + "/", {}});
+        auto session   = graphics::Session::attach(
+            loop.runtime->executor(),
+            container,
+            {.capabilities = {.preferred = {composition, graphics::Presentation::nativeTarget, graphics::InputRouting::page}}, .url = url, .proofs = proofs});
+        if (!session) {
+            std::cerr << "unavailable: " << session.error().message << '\n';
+            return std::nullopt;
+        }
+        return View{std::move(exchange), std::move(container), std::move(*session)};
+    };
+
+    auto               composition = options.cpu ? graphics::Composition::uiTextureUpload : graphics::Composition::uiTexture;
+    auto               view        = show(composition);
+    graphics::Geometry geometry;
+    geometry.bounds  = {0, 0, static_cast<double>(options.width), static_cast<double>(options.height)};
+    geometry.scale   = 1;
+    geometry.visible = true;
+    const auto lend  = [&](View& shown) {
+        engine.compose(shown.exchange);
+        return shown.container
+            ->hostSurface({.kind = graphics::SurfaceKind::x11Window, .handle = reinterpret_cast<void*>(window.handle), .release = [] { }, .geometry = geometry})
+            .has_value();
+    };
+    if (view && !lend(*view)) {
+        std::cerr << "the host refused its surface\n";
+        return 1;
+    }
+
+    // Ready: the page spoke, and either its first image is there or the view said why there will be none.
+    const auto ready = [&](View& shown) {
+        static_cast<void>(loop.until(
+            [&] {
+                const std::scoped_lock lock{mutex};
+                return !shown.container->failure().empty() || (browser && shown.exchange.statistics().copies > 0);
+            },
+            10s));
+        const std::scoped_lock lock{mutex};
+        return browser.has_value() && shown.container->failure().empty() && shown.exchange.statistics().copies > 0;
+    };
+    // 77 says that this machine cannot do what was asked: shared images only. A CPU path that fails is a failure.
+    if (!view || !ready(*view)) {
+        const auto why = !view                                ? std::string("the view cannot be attached")
+                         : view->container->failure().empty() ? std::string("the page gave no image or did not connect")
+                                                              : view->container->failure();
+        if (composition != graphics::Composition::uiTexture) {
+            std::cerr << "the interface failed: " << why << '\n';
+            return 1;
+        }
+        std::cerr << "accelerated painting is unavailable: " << why << '\n';
+        if (!options.fallback)
+            return unavailable;
+        // The application lists the CPU path: it asks for it by name, nothing changes path by itself (ADR-031).
+        std::cerr << "falling back to uploaded pixels, as asked\n";
+        engine.compose(std::nullopt);
+        view.reset();  // the session detaches and the view closes
+        {
+            const std::scoped_lock lock{mutex};
+            browser.reset();
+        }
+        composition = graphics::Composition::uiTextureUpload;
+        view        = show(composition);
+        if (!view || !lend(*view) || !ready(*view)) {
+            std::cerr << "the CPU path is unavailable too\n";
+            return 1;
+        }
+    }
+    std::cout << "interface: " << (composition == graphics::Composition::uiTexture ? "shared GPU images" : "pixels painted in memory, uploaded") << '\n';
+
+    Controls           controls{Settings{.load = 1}};
+    Presenter::Options presenting;
+    presenting.width         = 0;  // that of the surface
+    presenting.height        = 0;
+    presenting.maxInFlight   = 1;
+    presenting.frameInterval = 16667us;
+    Presenter presenter{view->session->surface(), engine, controls, presenting};
+    engine.keepCaptures(true);
+    presenter.start();
+    // The window's size is the view's and the frames': the presenter takes it from the surface's geometry.
+    loop.turn = [&] {
+        XWindowAttributes now{};
+        if (XGetWindowAttributes(window.display, window.handle, &now) == 0 || now.width <= 0 || now.height <= 0)
+            return;
+        if (now.width == static_cast<int>(geometry.bounds.width) && now.height == static_cast<int>(geometry.bounds.height))
+            return;
+        geometry.bounds.width  = now.width;
+        geometry.bounds.height = now.height;
+        view->container->hostGeometry(geometry);
+    };
+    loop.run(500ms);  // the first paints of a page follow one another
+
+    const auto copiesBefore = view->exchange.statistics().copies;
+    const auto framesBefore = engine.composedFrames();
+    loop.run(std::chrono::milliseconds(static_cast<int>(options.seconds * 1000)));
+    const auto copies = view->exchange.statistics().copies - copiesBefore;
+    const auto frames = engine.composedFrames() - framesBefore;
+    std::printf("%llu frames composed and presented, %llu images of the interface copied\n",
+                static_cast<unsigned long long>(frames),
+                static_cast<unsigned long long>(copies));
+    int status = 0;
+    if (frames == 0) {
+        std::cerr << "nothing was composed: " << engine.failure() << '\n';
+        status = 1;
+    }
+    if (!options.animated && copies > 2) {
+        std::cerr << "a still interface was copied again\n";
+        status = 1;
+    }
+    if (options.animated && copies < 2) {
+        std::cerr << "the animated interface was not copied again\n";
+        status = 1;
+    }
+
+    if (options.resize) {
+        XResizeWindow(window.display, window.handle, static_cast<unsigned>(options.width + 160), static_cast<unsigned>(options.height + 90));
+        XSync(window.display, False);
+        const auto grown = [&] {
+            const auto last = engine.capture();
+            return last.width == static_cast<std::uint32_t>(options.width + 160) && last.height == static_cast<std::uint32_t>(options.height + 90)
+                   && last.interface == graphics::UiSize{last.width, last.height};
+        };
+        if (!loop.until(grown, 5s)) {
+            std::cerr << "the frames did not follow the window's new size\n";
+            status = 1;
+        } else
+            std::printf("the scene and the interface follow the window's new size\n");
+    }
+
+    if (options.block) {
+        std::optional<App::UI> target;
+        {
+            const std::scoped_lock lock{mutex};
+            target = browser;
+        }
+        target->jsFunction("ui.block")(1000);
+        static_cast<void>(loop.until(
+            [&] {
+                return blocking.load();
+            },
+            5s));
+        loop.run(150ms);
+        const auto before = engine.composedFrames();
+        loop.run(700ms);  // inside the blocked second
+        const auto during = engine.composedFrames() - before;
+        std::printf("%llu frames presented during 0.7 s of blocked JavaScript\n", static_cast<unsigned long long>(during));
+        if (!blocking || during < 20) {
+            std::cerr << "the presentation stopped with the page's JavaScript\n";
+            status = 1;
+        }
+    }
+
+    // An interface lost on the way (a copy refused, a render process gone) leaves the scene alone on screen.
+    if (!view->container->failure().empty()) {
+        std::cerr << "the interface was lost during the run: " << view->container->failure() << '\n';
+        status = 1;
+    }
+
+    static_cast<void>(presenter.stop());
+    loop.turn          = {};
+    const auto capture = engine.capture();
+    if (!checkCapture(capture))
+        status = 1;
+    if (!options.capture.empty() && !writePpm(options.capture, capture)) {
+        std::cerr << "the capture cannot be written\n";
+        status = 1;
+    }
+    engine.compose(std::nullopt);
+    view.reset();
+    loop.run(200ms);
+    return status;
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+    try {
+        webfront::cef::initialize();  // CEF's subprocesses are this program started again
+        Options options;
+        for (int i = 1; i < argc; ++i) {
+            const std::string_view argument = argv[i];
+            const auto             value    = [&]() -> std::string {
+                if (++i >= argc)
+                    throw std::invalid_argument(std::string(argument) + " needs a value");
+                return argv[i];
+            };
+            if (argument == "--cpu")
+                options.cpu = true;
+            else if (argument == "--fallback")
+                options.fallback = true;
+            else if (argument == "--block")
+                options.block = true;
+            else if (argument == "--resize")
+                options.resize = true;
+            else if (argument == "--animated")
+                options.animated = true;
+            else if (argument == "--seconds")
+                options.seconds = std::stod(value());
+            else if (argument == "--device")
+                options.device = value();
+            else if (argument == "--capture")
+                options.capture = value();
+            else {
+                std::cerr << "usage: " << argv[0]
+                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--seconds s] [--device name] [--capture file.ppm]\n";
+                return 2;
+            }
+        }
+        if (!(options.seconds > 0 && options.seconds <= 600)) {
+            std::cerr << "--seconds must be in (0, 600]\n";
+            return 2;
+        }
+        return run(options);
+    } catch (const webfront::cef::CEFSubprocessExit& exit) {
+        return exit.exit_code();
+    } catch (const std::exception& error) {
+        std::cerr << "WebFrontNativeInterface: " << error.what() << '\n';
+        return 1;
+    }
+}

@@ -101,6 +101,22 @@ if(WEBFRONT_ENABLE_NATIVE_RENDERING)
             message(STATUS "Native rendering: no Vulkan headers found, the Linux window stage is not built")
         endif()
     endif()
+    # Scene and interface in one GPU frame: a windowless CEF view lends its images to a Vulkan engine that presents into an X11
+    # window (docs/NATIVE_RENDERING_EXAMPLE.md). Linux with CEF, the Vulkan loader and headers, and Xlib.
+    if(UNIX AND NOT APPLE AND WEBFRONT_EMBED_CEF)
+        find_package(Vulkan QUIET)
+        find_package(X11 QUIET)
+        if(Vulkan_FOUND AND X11_FOUND)
+            add_executable(WebFrontNativeInterface native-rendering/InterfaceComposition.cpp)
+            target_link_libraries(WebFrontNativeInterface PRIVATE WebFront WebFront_warnings WebFront_options Vulkan::Vulkan X11::X11)
+            # Vulkan's structures are filled by naming the members that are not zero.
+            target_compile_options(WebFrontNativeInterface PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-missing-field-initializers>)
+            webfront_link_graphics(WebFrontNativeInterface)
+            webfront_setup_frontends_for_target(WebFrontNativeInterface)
+        else()
+            message(STATUS "Native rendering: no Vulkan loader or Xlib found, scene and interface composition is not built")
+        endif()
+    endif()
     # The bench of docs/PRESENTATION_MEASURE.md: a measurement tool, built on request and never run as a measure by CTest.
     add_executable(WebFrontNativeBench native-rendering/PresentationBench.cpp)
     target_link_libraries(WebFrontNativeBench PRIVATE WebFront WebFront_warnings WebFront_options)

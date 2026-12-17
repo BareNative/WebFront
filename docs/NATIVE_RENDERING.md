@@ -198,11 +198,19 @@ if (auto frame = interface.acquire()) {                              // the engi
 
 `TestInterface.hpp` simulates the view and the textures.
 
-### A windowless CEF view, painted on the CPU
+### A windowless CEF view
 
-`frontend/CEFOffscreen.hpp` (with `WEBFRONT_EMBED_CEF`) mounts such a view in the host's own loop. It has the CPU path
-only, so the application asks for `Composition::uiTextureUpload` by name and gives an exchange of that composition; any
-other request is refused with its reason. `CEFFrontend` and its applications are unchanged.
+`frontend/CEFOffscreen.hpp` (with `WEBFRONT_EMBED_CEF`) mounts such a view in the host's own loop, by one of two paths
+that the application asks for by name, with an exchange of that composition:
+
+- `Composition::uiTextureUpload`: the page is painted in memory and the engine uploads the pixels;
+- `Composition::uiTexture` (Linux): the runtime is started with `OffscreenSettings::accelerated`, the browser lends each
+  image as a DMA-BUF during `OnAcceleratedPaint` and the engine copies it before the call returns; nothing of it, a
+  descriptor included, is kept. Where the browser paints in memory after all (no accelerated painting), or the engine
+  cannot import the image (another GPU, a layout it cannot read), the view offers nothing and `failure()` says why. The
+  adapter never changes path by itself: the application that lists the CPU path detaches and asks for it.
+
+Any other request is refused with its reason. `CEFFrontend` and its applications are unchanged.
 
 ```cpp
 int main() {
@@ -227,9 +235,11 @@ int main() {
   a hidden view does not paint. CEF 156 paints one pixel per unit of the view rectangle it is given, so the adapter gives
   it the size in pixels and applies the scale as a zoom: the page keeps its logical CSS size and its `devicePixelRatio`.
   Chromium keeps a zoom by origin, so two views of one origin at different scales are not supported.
-- **Not yet**: input (the limits say `unsupported`, #1022), drop-down lists (#1021), the accelerated path (#1020).
+- **Not yet**: input (the limits say `unsupported`, #1022) and drop-down lists (#1021). Shared images are read on Linux
+  only (#1023).
 
-The `CEFOffscreen` test runs it with the real engine under Xvfb, on Linux; other systems are untested.
+The `CEFOffscreen` test runs the CPU path with the real engine under Xvfb, on Linux; other systems are untested. The
+accelerated path is run on a physical GPU with [the example](NATIVE_RENDERING_EXAMPLE.md#scene-and-interface-in-one-gpu-frame).
 
 ## Diagnostics
 
