@@ -27,6 +27,7 @@
 #if defined(WEBFRONT_EMBED_WEBVIEW2) && defined(_WIN32)
 
     #include "../components/graphics/Desktop.hpp"
+    #include "../components/graphics/NativeInput.hpp"
     #include "../ContentPolicy.hpp"
     #include "UIExecutor.hpp"
 
@@ -219,10 +220,30 @@ public:
                 return graphics::Offer::none(overlayWhy);
             // The page covers the scene, so it receives the inputs and relays the scene's actions.
             result.configurations.push_back({graphics::Composition::overlay, graphics::Presentation::nativeTarget, graphics::InputRouting::page});
+            // With regions the window chooses who receives each gesture; without a router, the page keeps them all.
+            result.configurations.push_back({graphics::Composition::overlay, graphics::Presentation::nativeTarget, graphics::InputRouting::regions});
             return result;
         }
         result.configurations.push_back({graphics::Composition::adjacentViewport, graphics::Presentation::nativeTarget, graphics::InputRouting::toolkit});
         return result;
+    }
+
+    /// The mouse is routed by the overlay; touch and pen are relayed by the same path but no device was verified.
+    graphics::InputLimits inputLimits(graphics::InputRouting routing) override {
+        using graphics::InputSupport;
+        if (settings.layout != Layout::overlay || !overlayProven)
+            return {};
+        if (routing == graphics::InputRouting::regions)
+            return {.mouse = InputSupport::routed, .touch = InputSupport::unverified, .pen = InputSupport::unverified};
+        if (routing == graphics::InputRouting::page)
+            return {.mouse = InputSupport::pageOnly, .touch = InputSupport::unverified, .pen = InputSupport::unverified};
+        return {};
+    }
+    /// Interface thread, overlay only. From now on, a gesture that starts outside the regions of `routed`'s router goes to the
+    /// router's scene instead of the page; an empty `routed` gives the page everything again. The keyboard stays the page's.
+    void routeInputs(graphics::RoutedInput routed) {
+        releaseInputs(graphics::ReleaseCause::detached);
+        input = overlayProven && !closedFlag ? std::move(routed) : graphics::RoutedInput{};
     }
 
     /// What a measured overlay showed: the pixels of the desktop as Windows composed them, with the web view hidden and shown.
@@ -518,7 +539,7 @@ private:
                 case WM_MOUSEWHEEL:
                 case WM_MOUSEHWHEEL:
                 case WM_MOUSELEAVE:
-                    if (self->forwardMouse(message, wParam, lParam))
+                    if (self->mouseMessage(message, wParam, lParam))
                         return 0;
                     break;
                 case WM_POINTERDOWN:
@@ -527,15 +548,23 @@ private:
                 case WM_POINTERENTER:
                 case WM_POINTERLEAVE:
                 case WM_POINTERCAPTURECHANGED:
-                    if (self->forwardPointer(message, wParam))
+                    if (self->pointerMessage(message, wParam))
                         return 0;
                     break;
                 case WM_SETCURSOR:
-                    if (LOWORD(lParam) == HTCLIENT && self->applyCursor())
+                    if (LOWORD(lParam) == HTCLIENT && (self->applySceneCursor() || self->applyCursor()))
                         return TRUE;
                     break;
                 case WM_ERASEBKGND:
                     return 1;
+                case WM_ACTIVATE:
+                    if (LOWORD(wParam) == WA_INACTIVE)
+                        self->releaseInputs(graphics::ReleaseCause::focusLost);
+                    break;
+                case WM_CAPTURECHANGED:
+                    if (reinterpret_cast<HWND>(lParam) != handle)
+                        self->captureTaken();
+                    break;
                 case WM_CLOSE:
                     self->onWindowClosing();
                     return 0;  // the window is hidden, not destroyed: the engine may still hold the scene HWND
@@ -661,8 +690,65 @@ private:
 
     /// The relay of the overlay: the page owns the pointer over the whole scene, so the window gives it every mouse and pointer message.
     bool forwardMouse(UINT message, WPARAM wParam, LPARAM lParam);
-    bool forwardPointer(UINT message, WPARAM wParam);
+    bool forwardPointer(UINT message, WPARAM wParam, bool cancelled = false);
     bool applyCursor();
+
+    // Routing by regions: what the router gives to the page goes on to `forwardMouse` and `forwardPointer`.
+    bool mouseMessage(UINT message, WPARAM wParam, LPARAM lParam);
+    bool pointerMessage(UINT message, WPARAM wParam);
+    bool applySceneCursor();
+    void captureTaken() {
+        if (!input)
+            return;
+        const auto buttons = mouse.buttons();
+        if (const auto cancelled = mouse.cancel(lastPointer, now()))
+            if (input.router->pointer(*cancelled).to == graphics::Recipient::page)
+                endInPage(buttons);
+    }
+    /// A gesture the page had ends for it: its buttons are released outside of it, where nothing is clicked, and the mouse leaves.
+    void endInPage(std::uint32_t buttons) {
+        const auto outside = MAKELPARAM(-1, -1);
+        if (buttons & 1U)
+            static_cast<void>(forwardMouse(WM_LBUTTONUP, 0, outside));
+        if (buttons & 2U)
+            static_cast<void>(forwardMouse(WM_RBUTTONUP, 0, outside));
+        if (buttons & 4U)
+            static_cast<void>(forwardMouse(WM_MBUTTONUP, 0, outside));
+        if (buttons & 8U)
+            static_cast<void>(forwardMouse(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON1), outside));
+        if (buttons & 16U)
+            static_cast<void>(forwardMouse(WM_XBUTTONUP, MAKEWPARAM(0, XBUTTON2), outside));
+        static_cast<void>(forwardMouse(WM_MOUSELEAVE, 0, 0));
+    }
+    void releaseInputs(graphics::ReleaseCause cause) {
+        if (!input)
+            return;
+        const auto buttons = mouse.buttons();
+        const bool pressed = buttons != 0;
+        static_cast<void>(mouse.cancel(lastPointer, now()));
+        cancelInPage(input.router->release(cause), buttons);
+        if (pressed && top && GetCapture() == top)
+            ReleaseCapture();
+    }
+    /// The router took back gestures the page had: the page is told that the mouse left it and that a touch or a pen was cancelled.
+    void cancelInPage(const std::vector<graphics::ContactId>& contacts, std::uint32_t buttons) {
+        for (const auto contact : contacts) {
+            if (contact == graphics::MouseStream::contact) {
+                endInPage(buttons);
+                if (top && GetCapture() == top)
+                    ReleaseCapture();
+            } else {
+                static_cast<void>(forwardPointer(WM_POINTERUP, static_cast<WPARAM>(contact & 0xFFFFU), true));
+            }
+        }
+    }
+    [[nodiscard]] graphics::Point logicalPoint(POINT client) const {
+        const auto scale = scaleOfWindow();
+        return {static_cast<double>(client.x) / scale, static_cast<double>(client.y) / scale};
+    }
+    [[nodiscard]] static std::chrono::nanoseconds now() {
+        return std::chrono::steady_clock::now().time_since_epoch();
+    }
     /// The composition device, its target on the top window and its root visual, made on the first view of an overlay window.
     bool ensureCompositor(std::string& why);
     /// The colour the desktop shows at a point of the client area (pixels), by reading it from the screen.
@@ -692,6 +778,7 @@ private:
     }
     void onWindowClosing() noexcept {
         try {
+            releaseInputs(graphics::ReleaseCause::detached);
             closedFlag = true;
             ShowWindow(top, SW_HIDE);
             resetAnnouncement();
@@ -779,6 +866,7 @@ private:
     }
 
     void destroy() noexcept {
+        input      = {};  // the application's router may already be gone
         *aliveFlag = false;
         if (top) {
             if (!closedFlag) {
@@ -842,6 +930,9 @@ private:
     bool                                      layingOut{false};
     bool                                      qualifying{false};
     bool                                      overlayProven{false};
+    graphics::RoutedInput                     input{};
+    graphics::MouseStream                     mouse{};
+    graphics::Point                           lastPointer{};
     bool                                      trackingMouse{false};
     std::string                               overlayWhy{"the overlay layout is not qualified on this machine: call qualifyOverlay()"};
     std::optional<OverlayProof>               overlayResult;
@@ -988,7 +1079,7 @@ public:
         return SUCCEEDED(state->compositionController->SendMouseInput(static_cast<COREWEBVIEW2_MOUSE_EVENT_KIND>(message), keys, data, at));
     }
     /// Gives the page a touch or pen message (a mouse pointer arrives as mouse messages); false for anything else.
-    bool sendPointer(UINT message, WPARAM wParam) {
+    bool sendPointer(UINT message, WPARAM wParam, bool cancelled = false) {
         if (!state->compositionController || !state->environment3 || !state->visible)
             return false;
         const UINT32       id = GET_POINTERID_WPARAM(wParam);
@@ -1011,7 +1102,9 @@ public:
         info->put_PointerKind(static_cast<DWORD>(type));
         info->put_PointerId(common.pointerId);
         info->put_FrameId(common.frameId);
-        info->put_PointerFlags(common.pointerFlags);
+        // A contact taken back from the page ends for it as a cancelled one, whatever the device still does.
+        constexpr auto held = POINTER_FLAG_INCONTACT | POINTER_FLAG_FIRSTBUTTON | POINTER_FLAG_DOWN | POINTER_FLAG_UPDATE;
+        info->put_PointerFlags(cancelled ? (common.pointerFlags & ~static_cast<UINT32>(held)) | POINTER_FLAG_UP | POINTER_FLAG_CANCELED : common.pointerFlags);
         RECT deviceRect{}, displayRect{};
         if (common.sourceDevice)
             GetPointerDeviceRects(common.sourceDevice, &deviceRect, &displayRect);
@@ -1406,10 +1499,10 @@ inline bool Window::forwardMouse(UINT message, WPARAM wParam, LPARAM lParam) {
     return views.back()->sendMouse(message, wParam, lParam);
 }
 
-inline bool Window::forwardPointer(UINT message, WPARAM wParam) {
+inline bool Window::forwardPointer(UINT message, WPARAM wParam, bool cancelled) {
     if (settings.layout != Layout::overlay || views.empty() || closedFlag)
         return false;
-    return views.back()->sendPointer(message, wParam);
+    return views.back()->sendPointer(message, wParam, cancelled);
 }
 
 inline bool Window::applyCursor() {
@@ -1420,6 +1513,147 @@ inline bool Window::applyCursor() {
         return true;
     }
     return false;
+}
+
+inline bool Window::mouseMessage(UINT message, WPARAM wParam, LPARAM lParam) {
+    if (!input || closedFlag)
+        return forwardMouse(message, wParam, lParam);
+    cancelInPage(input.update(), mouse.buttons());
+    if (message == WM_MOUSELEAVE) {
+        trackingMouse = false;
+        static_cast<void>(input.router->pointer(mouse.leave(lastPointer, now())));
+        return forwardMouse(message, wParam, lParam);
+    }
+    // Windows also says a touch or a pen as a mouse: the pointer messages already routed it.
+    if ((static_cast<std::uint64_t>(GetMessageExtraInfo()) & 0xFFFFFF00U) == 0xFF515700U)
+        return true;
+    POINT      at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+    const bool wheel = message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL;
+    if (wheel)
+        ScreenToClient(top, &at);  // the wheel carries screen coordinates
+    lastPointer = logicalPoint(at);
+    if (wheel) {
+        const double turned = static_cast<double>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA * 48.0;
+        const bool   across = message == WM_MOUSEHWHEEL;
+        const auto   route  = input.router->wheel({.position = lastPointer, .deltaX = across ? turned : 0.0, .deltaY = across ? 0.0 : -turned, .time = now()});
+        return route.to != graphics::Recipient::page || forwardMouse(message, wParam, lParam);
+    }
+    if (!trackingMouse) {
+        TRACKMOUSEEVENT track{sizeof track, TME_LEAVE, top, 0};
+        trackingMouse = TrackMouseEvent(&track) != 0;
+    }
+    std::uint32_t button = 0;
+    switch (message) {
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONUP:
+        case WM_LBUTTONDBLCLK:
+            button = 1U;
+            break;
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONUP:
+        case WM_RBUTTONDBLCLK:
+            button = 2U;
+            break;
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONUP:
+        case WM_MBUTTONDBLCLK:
+            button = 4U;
+            break;
+        case WM_XBUTTONDOWN:
+        case WM_XBUTTONUP:
+        case WM_XBUTTONDBLCLK:
+            button = GET_XBUTTON_WPARAM(wParam) == XBUTTON1 ? 8U : 16U;
+            break;
+        default:
+            break;
+    }
+    const bool      released = message == WM_LBUTTONUP || message == WM_RBUTTONUP || message == WM_MBUTTONUP || message == WM_XBUTTONUP;
+    graphics::Route route;
+    if (message == WM_MOUSEMOVE)
+        route = input.router->pointer(mouse.move(lastPointer, now()));
+    else if (released) {
+        const auto up = mouse.up(button, lastPointer, now());
+        if (!up)
+            return true;
+        route = input.router->pointer(*up);
+    } else {
+        route = input.router->pointer(mouse.down(button, lastPointer, now()));
+    }
+    if (route.leavePage) {
+        static_cast<void>(forwardMouse(WM_MOUSELEAVE, 0, 0));
+    }
+    if (route.to == graphics::Recipient::page) {
+        const bool relayed = forwardMouse(message, wParam, lParam);
+        // The relay captures on a press, not on a double click: the release must come back from outside the window too.
+        if (message != WM_MOUSEMOVE && !released)
+            SetCapture(top);
+        return relayed;
+    }
+    // The scene keeps the gesture it started, outside the window too.
+    if (route.to == graphics::Recipient::scene && message != WM_MOUSEMOVE && !released)
+        SetCapture(top);
+    if (released && mouse.buttons() == 0 && GetCapture() == top)
+        ReleaseCapture();
+    return true;
+}
+
+inline bool Window::pointerMessage(UINT message, WPARAM wParam) {
+    if (!input || closedFlag)
+        return forwardPointer(message, wParam);
+    const UINT32       id = GET_POINTERID_WPARAM(wParam);
+    POINTER_INPUT_TYPE type{};
+    if (!GetPointerType(id, &type) || (type != PT_TOUCH && type != PT_PEN))
+        return false;
+    cancelInPage(input.update(), mouse.buttons());
+    const auto             contact = (graphics::ContactId{1} << 32) | id;  // apart from the mouse
+    graphics::PointerEvent event{.contact = contact, .type = type == PT_TOUCH ? graphics::PointerType::touch : graphics::PointerType::pen};
+    event.time = now();
+    POINTER_INFO info{};
+    if (GetPointerInfo(id, &info)) {
+        POINT at = info.ptPixelLocation;
+        ScreenToClient(top, &at);
+        event.position = logicalPoint(at);
+    }
+    if (POINTER_PEN_INFO pen{}; type == PT_PEN && GetPointerPenInfo(id, &pen) && (pen.penMask & PEN_MASK_PRESSURE))
+        event.pressure = static_cast<double>(pen.pressure) / 1024.0;
+    const bool touching = IS_POINTER_INCONTACT_WPARAM(wParam);
+    switch (message) {
+        case WM_POINTERDOWN:
+            event.phase   = graphics::PointerPhase::began;
+            event.buttons = 1;
+            break;
+        case WM_POINTERUPDATE:
+            event.phase   = touching ? graphics::PointerPhase::moved : graphics::PointerPhase::hover;
+            event.buttons = touching ? 1U : 0U;
+            break;
+        case WM_POINTERUP:
+            event.phase = IS_POINTER_CANCELED_WPARAM(wParam) ? graphics::PointerPhase::cancelled : graphics::PointerPhase::ended;
+            break;
+        case WM_POINTERCAPTURECHANGED:
+            event.phase = graphics::PointerPhase::cancelled;
+            break;
+        case WM_POINTERLEAVE:
+            event.phase = graphics::PointerPhase::left;
+            break;
+        default:  // entering says nothing the router needs: the page hears it for its own points
+            return input.router->recipientAt(event.position) != graphics::Recipient::page || forwardPointer(message, wParam);
+    }
+    const auto route = input.router->pointer(event);
+    if (route.leavePage)  // a pen that hovers from the page into the scene
+        static_cast<void>(forwardPointer(WM_POINTERLEAVE, wParam));
+    if (route.to == graphics::Recipient::page)
+        return forwardPointer(message, wParam);
+    return true;  // the scene's, or nobody's: Windows must not make a mouse of it
+}
+
+inline bool Window::applySceneCursor() {
+    if (!input || closedFlag)
+        return false;
+    POINT at{};
+    if (!GetCursorPos(&at) || !ScreenToClient(top, &at) || input.router->recipientAt(logicalPoint(at)) != graphics::Recipient::scene)
+        return false;
+    SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));  // IDC_ARROW
+    return true;
 }
 
 inline std::optional<std::uint32_t> Window::readDesktop(int x, int y) const {

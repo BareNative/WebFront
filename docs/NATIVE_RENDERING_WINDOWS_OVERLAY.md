@@ -54,11 +54,26 @@ example presenting through the Vulkan swapchain:
 
 These counts are a first comparison on one machine, not the [presentation measure](PRESENTATION_MEASURE.md).
 
+## Routing by regions
+
+After the proof the window also offers `{overlay, nativeTarget, regions}`. `Window::routeInputs({&router, synchronize})` makes
+the relay ask the [router](NATIVE_RENDERING.md#input-routing) first: only the page's gestures reach WebView2
+(`SendMouseInput`, `SendPointerInput`), the scene's are queued for the engine, and a mouse message that Windows synthesizes from
+a touch or a pen is dropped. The scene keeps the capture of a gesture it started, has the arrow cursor, and loses the gesture
+when the window is no longer active, loses the capture or closes. The keyboard stays the page's. A busy page does not delay the
+scene.
+
+| Input | State |
+| --- | --- |
+| Mouse press, drag, wheel; busy page; deactivation and closing during a gesture | simulated in CI with posted messages (`input-regression-regions`); **not observed with a device** |
+| Touch and pen (`WM_POINTER*`), their pressure and cancellation; cursor; capture taken by another window | implemented, **not run** |
+| Input method, drag and drop, system gestures, UI Automation, several monitors of different DPI | **not run** |
+
 ## Transparent zones and controls
 
-The page decides what is transparent: where it paints nothing the scene shows. A pointer over the whole scene belongs to the
-page (`InputRouting::page`), so a transparent zone of the page still receives the pointer; deciding which regions pass through
-to the scene is routing by regions and stays in #902.
+The page decides what is transparent: where it paints nothing the scene shows. Under `InputRouting::page` a pointer over the
+whole scene belongs to the page, so a transparent zone of the page still receives it; under `regions` the page publishes which
+areas pass through to the scene.
 
 ## What the tests check
 
@@ -66,9 +81,10 @@ Modes of `ctest -R WebView2Surface`:
 
 | Mode | What it checks |
 | --- | --- |
-| `overlay-qualify` | not offered before the proof; qualified with the transparent default; the offer is `overlay/page` only; a panel window has nothing to qualify |
+| `overlay-qualify` | not offered before the proof; qualified with the transparent default; the offer is `overlay` with page or region routing only; a panel window has nothing to qualify |
 | `overlay-refused` | opaque default: refused with the measure, `negotiate()` carries it, the panel fallback is negotiated, a page of the scene's colour is refused for transparency, a refused window attaches nothing |
 | `overlay-control` | an opaque page and a page with no control are refused; the overlay qualifies again; under an attached session it is not measured again and stays offered |
+| `input-regression`, `-overlay`, `-regions` | the [common input page](NATIVE_RENDERING.md#the-input-regression-page), beside the scene, over it, and routed by regions |
 | `overlay-input` | the pointer over a transparent area, a click on the control and a wheel turn reach the page; the page covers the scene; typing is reported (Windows decides the foreground), not asserted |
 | `static-hud`, `animated-hud` | the real Vulkan engine under a transparent HUD: a click reaches the control, the scene is on the screen behind the page, frames keep completing while the page's script blocks; the panel layout is the reference |
 
