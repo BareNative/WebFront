@@ -33,12 +33,14 @@
 // interface and the telemetry of the engine. No pixel crosses the bridge.
 //
 //   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz] [--window] [--cpu-copy]
-//   [--panel-fallback] [--report] [--output dir] [--size WxH]
+//   [--panel-fallback] [--report] [--output dir] [--size WxH] [--block-js] [--minimize]
 //
 // `--window` (macOS built with WEBFRONT_EMBED_WKWEBVIEW, or Windows with WEBFRONT_EMBED_WEBVIEW2 and the Vulkan headers): the real stage, an AppKit window with
 // the scene drawn by Metal into the CAMetalLayer it lends and the page of the commands beside it (docs/NATIVE_RENDERING_MACOS.md); it runs for --seconds, or
 // until closed when --seconds is 0. On Linux (WEBFRONT_EMBED_WEBKITGTK and the Vulkan headers) it is a GTK 4 window whose engine renders with a
 // compute shader and hands the window DMA-BUF images, or pixels with --cpu-copy (docs/NATIVE_RENDERING_LINUX.md).
+// --report and --output measure the window on Linux and macOS; --block-js and --minimize disturb the middle of a measured
+// macOS run, one at a time.
 //
 // This executable runs without any graphics SDK on the host of the test component and the engine of `SimulatedEngine`: it
 // exercises the attachment, the surface lifecycle and the pacing, and prints what each mode submitted. A host with a real
@@ -57,6 +59,8 @@ struct Options {
     bool                            cpuCopy{false};
     bool                            panelFallback{false};
     bool                            report{false};
+    bool                            blockJs{false};
+    bool                            minimize{false};
     std::string                     output{};
     int                             sceneWidth{0};  ///< 0: the window's default size.
     int                             sceneHeight{0};
@@ -114,6 +118,12 @@ std::optional<Options> parse(int argc, char** argv) {
                 options.panelFallback = true;
             } else if (argument == "--report") {
                 options.report = true;
+            } else if (argument == "--block-js") {
+                options.blockJs = true;
+                options.report  = true;
+            } else if (argument == "--minimize") {
+                options.minimize = true;
+                options.report   = true;
             } else if (argument == "--size") {
                 const auto text = value();
                 if (!text)
@@ -171,8 +181,29 @@ int main(int argc, char** argv) {
         return 2;
     }
 #if !defined(__linux__)
-    if (options->cpuCopy || options->panelFallback || options->report || options->sceneWidth > 0) {
-        std::cerr << "--cpu-copy, --panel-fallback, --report, --output and --size are of the Linux window only\n";
+    if (options->cpuCopy || options->panelFallback || options->sceneWidth > 0) {
+        std::cerr << "--cpu-copy, --panel-fallback and --size are of the Linux window only\n";
+        return 2;
+    }
+#endif
+#if defined(__APPLE__)
+    if (options->blockJs && options->minimize) {
+        std::cerr << "--block-js and --minimize are measured one at a time\n";
+        return 2;
+    }
+    if (options->report && !(options->seconds >= 3)) {
+        std::cerr << "a measured macOS run needs --seconds of at least 3\n";
+        return 2;
+    }
+#else
+    if (options->blockJs || options->minimize) {
+        std::cerr << "--block-js and --minimize are of the macOS window only\n";
+        return 2;
+    }
+#endif
+#if defined(_WIN32)
+    if (options->report) {
+        std::cerr << "--report and --output are of the Linux and macOS windows only\n";
         return 2;
     }
 #endif
@@ -199,7 +230,11 @@ int main(int argc, char** argv) {
             std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
             return 2;
         }
-        return runMacWindow(options->seconds, options->load, options->rate);
+        return runMacWindow(options->seconds,
+                            options->load,
+                            options->rate,
+                            {},
+                            {.report = options->report, .output = options->output, .blockJs = options->blockJs, .minimize = options->minimize});
 #elif defined(_WIN32) && defined(WEBFRONT_EMBED_WEBVIEW2) && defined(WEBFRONT_VULKAN_ENGINE)
         if (options->modes != std::vector<nativerender::Mode>{nativerender::Mode::panel}) {
             std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";

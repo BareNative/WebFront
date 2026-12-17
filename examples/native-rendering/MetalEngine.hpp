@@ -66,6 +66,9 @@ public:
     struct Options {
         unsigned threads{std::max(1U, std::thread::hardware_concurrency())};  ///< For the CPU ray tracing of a frame.
         unsigned maxInFlight{2};  ///< Frames whose command buffer has not completed: at most the layer's drawables minus one.
+        /// Told when the display showed a frame, with `MTLDrawable.presentedTime` (seconds of mach_absolute_time), on a thread of
+        /// Metal and possibly after the engine is gone: what it captures must own what it writes to. Never for a dropped drawable.
+        std::function<void(std::uint64_t sequence, double presentedSeconds)> displayed{};
     };
 
     MetalEngine() : MetalEngine(Options{}) { }
@@ -307,9 +310,15 @@ private:
         send<void>(blit, "endEncoding");
         send<void>(commands, "presentDrawable:", drawable);
         const auto state            = shared;  // the blocks own it: they may run after this engine is gone
+        const auto observer         = settings.displayed;
+        const auto sequence         = frame.sequence;
         auto       presentedHandler = ^(id shown) {
-            if (send<double>(shown, "presentedTime") > 0)
-                ++state->presented;
+            const auto at = send<double>(shown, "presentedTime");
+            if (at <= 0)
+                return;
+            ++state->presented;
+            if (observer)
+                observer(sequence, at);
         };
         const auto presentedCopy = Block_copy(presentedHandler);
         send<void>(drawable, "addPresentedHandler:", presentedCopy);

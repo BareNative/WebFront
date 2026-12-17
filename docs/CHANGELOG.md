@@ -15,6 +15,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- `WebFrontNativeRendering --window --report` on macOS measures the Metal window with the display's own times: intervals, displayed rate, latency of a camera change, and what a blocked page script or a miniaturized window does ([NATIVE_RENDERING_MACOS](NATIVE_RENDERING_MACOS.md#measuring-the-window), #932)
 - A scenario to qualify input routing on real devices, its result format and matrix (nothing observed on a device yet), and `input-by-hand` modes of the surface tests to run it ([INPUT_DEVICE_QUALIFICATION](INPUT_DEVICE_QUALIFICATION.md), #1004)
 - A measure of the latency of the toolkit, page and region input paths, run by hand on macOS with injected events, up to the GPU completion of the frame ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md), #1003)
 - The GTK 4 overlay routes inputs by regions (`routeInputs`) with a capture-phase controller: the page receives its own events, the scene's stop before it; verified with XTest on a private X server, not on Wayland nor with a touch or pen device ([NATIVE_RENDERING_LINUX](NATIVE_RENDERING_LINUX.md#routing-by-regions), #1002)

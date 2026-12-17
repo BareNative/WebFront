@@ -83,6 +83,25 @@ CPU, as in the host-loop example, at the drawable size; a blit command of the en
 which the same command buffer presents. The swapchain, the queue, the drawable lifetime, the completion and the presentation are
 Metal's and the engine's; the shading is **not** a GPU shader. A Metal compute port of the scene is future work.
 
+## Measuring the window
+
+```bash
+WEBFRONT_DISPLAY_KIND=physical ./build/examples/WebFrontNativeRendering --window --report --seconds 10 --output out
+```
+
+`--report` measures `--seconds` (3 or more) after a warm-up of one second and prints, for the frames of that window, the intervals
+of production, submission, command buffer completion and **display** (`MTLDrawable.presentedTime`, "when the drawable was displayed
+onscreen", taken as the compositor's feedback of the [protocol](PRESENTATION_MEASURE.md) and converted from `mach_absolute_time` to
+the engine's clock), the displayed rate, the latency from a camera change to the first displayed frame made with it, the CPU time of
+the process and the longest time without a new frame on the display. `--output` writes `panel.json` and `panel.csv`. `--block-js`
+makes the page's script loop for one second in the middle of the window, and `--minimize` miniaturizes the window for one second;
+one at a time. Both say how many frames the display showed meanwhile.
+
+The camera change is posted to the controls of the scene, not injected as an event of the system: the latency is what the scene and
+the display add, not that of an input. While it measures, the window floats above the others on every Space. The summary counts the
+looks at which AppKit still called it unseen (another window, a sleeping display, a screen saver): **discard a run where that count is
+not zero**. A run where no window can be seen from the start ends with status 77.
+
 ## The overlay
 
 The page over the scene is **not offered** on the system measured: the public API leaves a WKWebView opaque. The window refuses it
@@ -122,7 +141,7 @@ as visible (`Options::ignoreOcclusion`) and **say that the display took no frame
 
 What this does not prove:
 
-- The [presentation measure](PRESENTATION_MEASURE.md) (#925) has not been run on this path: its bench drives the test host. The
-  figures above are counts, not a latency or a displayed rate.
+- The figures of the tests above are counts, not a latency or a displayed rate: those are the subject of
+  [Measuring the window](#measuring-the-window).
 - A move between two screens, a change of scale by the system and a display with a refresh rate other than 60 Hz.
 - A real Vulkan engine (see above), a Metal compute shader, and the sandbox of a distributed macOS application.
