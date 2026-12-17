@@ -101,6 +101,10 @@ function(webfront_add_webview2_tests)
             webfront_set_browser_test_properties("WebView2Surface-${mode}" "${webtest_source_dir}" 90)
             set_property(TEST "WebView2Surface-${mode}" APPEND PROPERTY SKIP_RETURN_CODE 77)  # no WebView2 runtime or no Vulkan device
         endforeach()
+        # These modes inject the input of the system, which goes to the foreground window: a window another test opens beside them
+        # takes it, whatever resource lock that test holds.
+        set_tests_properties(WebView2Surface-overlay-input WebView2Surface-input-regression WebView2Surface-input-regression-overlay
+            WebView2Surface-input-regression-regions PROPERTIES RUN_SERIAL TRUE)
     endif()
     # Short direct-channel correctness checks; no measurement batches or reports.
     add_executable(webview2_transport_contracts "${webtest_source_dir}/WebView2TransportBenchmark.cpp")
