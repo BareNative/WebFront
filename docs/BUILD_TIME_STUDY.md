@@ -230,6 +230,36 @@ seven units of `webtest` took 428 s of compiler time before, the eight after too
 unit that keeps `WebFront.hpp` and the application costs 45 s or more whatever it defines: moving callbacks out of such a
 unit saves nothing unless the unit itself disappears.
 
+## Merging test programs that instantiate the same application (#976)
+
+Adopted for one pair: `code_sandbox` and `code_mode_replay` are now `code_engine_tests`, compiled as one unit
+(`UNITY_BUILD`), with one command and one process per CTest case (`CodeSandbox`, `CodeModeReplay`). MSVC 14.52.37025 on
+an i7-8700, one compile at a time, two runs: apart they took 40 to 42 s each, together they take 42 s. A change to either
+file costs what it cost before. Two translation units in one program would have saved a link only.
+
+The other programs, with what they instantiate and their compiler time on the hosted runner (medians of #974):
+
+| Program | Application | Seconds |
+|---|---|---:|
+| `frontend_lifecycle` | test frontends of its own, three application types | 257 |
+| `automation_host` | developer application, driver frontend | 221 |
+| `webview2_surface` | native rendering host | 148 |
+| `developer_integration` | developer application, test frontend, fixture filesystem | 143 |
+| `mcp_code_example` | the example, built so that it does not drift | 141 |
+| `jasmine_consumer` | `BasicWF`, driver frontend, `DefaultFS` | 140 |
+| `webfront-wf` | the driver's application | 140 |
+| `mcp_measure_recipe` | `webfront::WebFront` | 134 |
+| `webview2_transport_contracts` | WebView2 transport | 134 |
+| `mcp_measure_example` | the example | 132 |
+| `host_loop_video`, `reference_host`, `image_stream_example`, `tls_interop`, `webview2_lifecycle` | one each | 101 to 122 |
+| `mcp_view_test`, `mcp_declarations`, `multi_instance` | `webfront::WebFront` | 82 to 116 |
+| `inspector_distribution`, `mcp_distribution` | compiled with `WEBFRONT_DISTRIBUTION=1` | 103, 24 |
+
+Not merged, because nothing was measured: `mcp_view_test`, `mcp_measure_recipe`, `mcp_declarations` and `multi_instance`
+share `webfront::WebFront`, the next candidates, but the first two generate views of the same name. Not candidates: the
+programs whose start-up, watchdog or native close is what the case proves, those of another distribution or frontend type,
+and the examples.
+
 ## Run time
 
 The suite took 256 s (Linux) and 271 s (Windows). Its chain of dependent cases is `SelfBuildSession` -> `DeveloperFixtures`
