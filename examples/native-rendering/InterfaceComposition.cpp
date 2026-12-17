@@ -12,6 +12,8 @@
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
+
 // After CEF's headers: Xlib.h, which the engine includes, defines names they use.
 #include "InterfaceMeasure.hpp"
 #include "Presenter.hpp"
@@ -462,7 +464,15 @@ int run(const Options& options) {
                     processes.size());
         if (options.inputs)
             std::printf("%llu inputs without a latency of their own\n", static_cast<unsigned long long>(recorder.untimedInputs()));
-        return trace.frames.empty() ? 1 : 0;
+        // Records are made of dropped frames too: a measure needs frames on screen, and an engine that did not give up.
+        const auto presented = std::ranges::any_of(trace.frames, [](const measure::FrameRecord& frame) {
+            return frame.at[static_cast<std::size_t>(measure::Stage::presentation)].has_value();
+        });
+        if (!presented || !engine.failure().empty()) {
+            std::cerr << "the measure is not valid: " << (presented ? engine.failure() : std::string("no frame was presented")) << '\n';
+            return 1;
+        }
+        return 0;
     }
 
     const auto copiesBefore = view->exchange.statistics().copies;
