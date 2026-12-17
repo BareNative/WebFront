@@ -23,7 +23,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -116,15 +115,18 @@ Seen look(graphics::UiTextureExchange& exchange) {
 
 /// The parent of a process, 0 when it is gone (Linux).
 int parentOf(int process) {
-    std::ifstream     file("/proc/" + std::to_string(process) + "/stat");
-    const std::string line{std::istreambuf_iterator<char>(file), {}};
-    const auto        name = line.rfind(')');  // the command's name may hold anything
+    std::ifstream file("/proc/" + std::to_string(process) + "/stat");
+    std::string   line;
+    std::getline(file, line);           // not istreambuf_iterator: GCC 13 reports a null dereference inside it
+    const auto name = line.rfind(')');  // the command's name may hold anything
     return name == std::string::npos || name + 4 >= line.size() ? 0 : std::atoi(line.c_str() + name + 4);
 }
 
 std::string commandLineOf(int process) {
     std::ifstream file("/proc/" + std::to_string(process) + "/cmdline", std::ios::binary);
-    return {std::istreambuf_iterator<char>(file), {}};
+    std::string   line;
+    std::getline(file, line);  // the arguments are separated by zero bytes, which it keeps
+    return line;
 }
 
 /// SIGKILLs the render processes this program started (Linux). They are what CEF's zygotes forked, and may still show
