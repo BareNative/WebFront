@@ -800,6 +800,9 @@ private:
         if (!input || closedFlag)
             return false;
         static_cast<void>(input.update());
+        const auto frame = detail::frameOf(inputView);
+        if (at.x < frame.origin.x || at.y < frame.origin.y || at.x >= frame.origin.x + frame.size.width || at.y >= frame.origin.y + frame.size.height)
+            return false;
         const auto height = detail::boundsOf(inputView).size.height;
         return input.router->recipientAt({at.x, height - at.y}) == graphics::Recipient::scene;
     }
@@ -1039,8 +1042,13 @@ inline void Window::routeInputs(graphics::RoutedInput routed) {
     input = std::move(routed);
     if (settings.layout != Layout::overlay || closedFlag)
         input = {};
-    if (!input || inputView)
+    if (!input)
         return;
+    if (inputView) {  // a view may have been mounted above it while nothing was routed
+        raiseInput();
+        layoutPanes();
+        return;
+    }
     inputView = msg(msg(reinterpret_cast<id>(inputClass()), "alloc"), "initWithFrame:", detail::boundsOf(content));
     detail::setOwner(inputView, this);
     // Movements over it, and the arrow for a cursor: the page under it says nothing of the scene.
@@ -1107,7 +1115,10 @@ inline void Window::gestured(id event, graphics::GestureKind kind) {
     const auto   read  = phase & 1UL ? GesturePhase::began : phase & 8UL ? GesturePhase::ended : phase & 16UL ? GesturePhase::cancelled : GesturePhase::changed;
     const double delta = kind == graphics::GestureKind::magnify ? msg<double>(event, "magnification")
                                                                 : -static_cast<double>(msg<float>(event, "rotation")) * 3.14159265358979323846 / 180.0;
-    static_cast<void>(input.router->gesture({.kind = kind, .phase = read, .position = logicalPoint(event), .delta = delta, .time = now()}));
+    const auto   route = input.router->gesture({.kind = kind, .phase = read, .position = logicalPoint(event), .delta = delta, .time = now()});
+    // As for a scroll: a gesture that started in the page stays there.
+    if (route.to == graphics::Recipient::page && webView)
+        msg<void>(webView, kind == graphics::GestureKind::magnify ? "magnifyWithEvent:" : "rotateWithEvent:", event);
 }
 
 inline Class Window::inputClass() {
