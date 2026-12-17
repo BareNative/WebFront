@@ -97,11 +97,12 @@ const Scenario capabilitiesNegotiation{
         });
         given("combinations that make no sense", [&] {
             const std::vector<Configuration> impossible{
-                {Composition::uiTexture,  Presentation::imageImport, InputRouting::regions},
-                {Composition::uiTexture, Presentation::cpuImageCopy,    InputRouting::page},
+                {      Composition::uiTexture,  Presentation::imageImport, InputRouting::regions},
+                {      Composition::uiTexture, Presentation::cpuImageCopy,    InputRouting::page},
+                {Composition::uiTextureUpload,  Presentation::imageImport,    InputRouting::page},
             };
             then("every routing is left to the host's offer", [&] {
-                for (const auto composition : {Composition::adjacentViewport, Composition::overlay, Composition::uiTexture})
+                for (const auto composition : {Composition::adjacentViewport, Composition::overlay, Composition::uiTexture, Composition::uiTextureUpload})
                     for (const auto input : {InputRouting::toolkit, InputRouting::page, InputRouting::regions}) {
                         const Configuration routed{composition, Presentation::nativeTarget, input};
                         const auto          selection = negotiate({.configurations = {routed}}, {.preferred = routed, .fallbacks = {}});

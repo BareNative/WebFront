@@ -6,7 +6,7 @@ own scene, with its own GPU device and at its own rate, into a surface of a host
 SDK, JNI, UIKit nor CEF.
 
 **What this delivers is the contract and its first desktop adapters** (Linux, macOS and Windows, #901), not a port to every host: the desktop
-adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), there is no interface texture (#903), no Android or iOS adapter (#904), and no display rate has been
+adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), the [interface texture](#the-interface-texture) has its contract and a simulated view but no browser yet (#903), there is no Android or iOS adapter (#904), and no display rate has been
 measured. See [what is verified](#what-is-verified).
 
 The application side, with an engine thread, commands and telemetry, is the [native rendering example](NATIVE_RENDERING_EXAMPLE.md).
@@ -159,7 +159,7 @@ Two scenes are two sessions with no shared state.
 
 ## Capabilities and fallbacks
 
-A configuration is a composition (`adjacentViewport`, `overlay`, `uiTexture`), a presentation (`nativeTarget`,
+A configuration is a composition (`adjacentViewport`, `overlay`, `uiTexture`, `uiTextureUpload`), a presentation (`nativeTarget`,
 `imageImport`, `cpuImageCopy`) and an input routing (`toolkit`, `page`, `regions`). The container offers, the
 application asks for one and lists the fallbacks it accepts, in order. Only those can be selected: WebFront never moves
 to a CPU copy, a video or an external browser by itself. The selection is `session.selection()`; a refusal names each
@@ -167,6 +167,37 @@ configuration and what it lacks. A remount requires the same configuration (`cap
 
 A host without graphics support answers `Offer::none(why)`: the application keeps its other way to show images
 ([image streams](IMAGE_STREAMS.md), [video](VIDEO.md)) if it chooses to.
+
+## The interface texture
+
+With `uiTexture`, a view without a window paints the interface and the engine composites it into its own image
+([ADR-031](adr/ADR-031-surface-de-rendu-natif.md), section 11). `UiTexture.hpp` is the exchange between the view's
+adapter and the engine. The engine gives it a factory of textures; a texture knows how to fill itself from the image the
+browser lends, during the paint only:
+
+```cpp
+UiTextureExchange interface{std::make_shared<MyTextures>(device)};   // create(size) and copy(source)
+auto view = interface.beginView(viewId, {1280, 720});                // the adapter, on the interface thread
+interface.publish(view, UiLayer::page, source);                      // in the browser's paint: copies, then returns
+
+if (auto frame = interface.acquire()) {                              // the engine, each frame: never waits
+    engine.composite(static_cast<MyTexture&>(*frame->page()));
+    engine.releaseWhenDone(std::move(*frame));                       // when the GPU finished reading it
+}
+```
+
+- `acquire()` gives the last complete image, again and again while the page does not change: a still interface costs no
+  copy. The engine holds at most `UiExchangeOptions::framesInFlight` frames, so at most that many plus two textures
+  exist per layer (the page, and the popup of a drop-down list).
+- A faster view replaces the image nobody composed; the statistics count it.
+- `beginView`, `resize`, `replaceFactory` (a lost device), `endView` and `stop` end the current state: a held frame says
+  `stale` (give it back) or `resized` (it may be composed unscaled until the next image), and late paints are refused.
+- `copy()` returns only when the source is no longer read and the texture is complete: the browser reuses the resource as
+  soon as the paint returns.
+- `uiTextureUpload` is the same with pixels in CPU memory, chosen by name: an exchange takes one way or the other.
+
+`TestInterface.hpp` simulates the view and the textures. No adapter feeds the exchange yet: CEF's is #1019 and #1020
+([CEF_OFFSCREEN](CEF_OFFSCREEN.md)).
 
 ## Diagnostics
 
@@ -319,6 +350,8 @@ On real devices (touch, stylus, software keyboard, screen reader) input routing 
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
 | `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
 | `ImageSink.hpp` | `ImageSink`, `DmabufFormat`, `DmabufImage`, `DmabufPlane`, `CpuImage`, `fourccArgb8888`, `fourccXrgb8888` (the surface of kind `imageSink`) |
+| `UiTexture.hpp` | `UiSize`, `UiRect`, `UiPixelFormat`, `UiSharedImage`, `UiSource`, `sizeOf`, `UiTexture`, `UiTextureFactory`, `UiLayer`, `UiImageId`, `UiViewToken`, `UiPublishError`, `UiPublishFailure`, `UiAcquireError`, `UiValidity`, `UiExchangeOptions`, `UiStatistics`, `UiFrame`, `UiTextureExchange` |
+| `TestInterface.hpp` | `testing::UiTextureLog`, `testing::UiTextureControl`, `testing::TestUiTexture`, `testing::TestUiFactory`, `testing::TestInterfaceProducer`, `testing::markOf`, `testing::shown`, `testing::shownPopup` |
 | `AdapterConformance.hpp` | `AdapterKind`, `AdapterResources`, `AdapterDriver`, `AdapterFactory`, `adapterConformance` |
 | `Measure.hpp` | `measure::Stage`, `Source`, `DisplayKind`, `FrameRecord`, `Trace`, `Summary`, `summarize`, `toJson`, `samplesCsv`, `frameBudgetMs` ([PRESENTATION_MEASURE](PRESENTATION_MEASURE.md)) |
 | `Session.hpp` | `AttachError`, `ViewAccessError`, `AttachFailure`, `AttachOptions`, `Session` |

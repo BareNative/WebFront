@@ -42,6 +42,7 @@ enum class Composition : std::uint8_t {
     adjacentViewport,  ///< The scene has its own rectangle beside the page.
     overlay,           ///< The page is drawn over the scene.
     uiTexture,         ///< The interface is rendered to a texture that the engine composites into its scene.
+    uiTextureUpload,   ///< The same, the interface painted in CPU memory and uploaded: only when the application asks for it.
 };
 
 /// @brief Who puts the engine's images on screen.
@@ -83,6 +84,8 @@ struct InputLimits {
             return "overlay";
         case Composition::uiTexture:
             return "interface texture";
+        case Composition::uiTextureUpload:
+            return "uploaded interface texture";
     }
     return "unknown composition";
 }
@@ -131,7 +134,7 @@ struct Configuration {
 [[nodiscard]] constexpr std::optional<std::string_view> incompatibility(const Configuration& value) noexcept {
     // Which input a host can route is its own business, said by its offer: a page can capture a pointer beside it, and an
     // offscreen view can be fed by a toolkit. Only two compositors on the same interface make no sense anywhere.
-    if (value.composition == Composition::uiTexture && value.presentation != Presentation::nativeTarget)
+    if ((value.composition == Composition::uiTexture || value.composition == Composition::uiTextureUpload) && value.presentation != Presentation::nativeTarget)
         return "the engine composites the interface texture itself, so it presents a native target";
     return std::nullopt;
 }
