@@ -5,8 +5,8 @@ own scene, with its own GPU device and at its own rate, into a surface of a host
 ([ADR-031](adr/ADR-031-surface-de-rendu-natif.md)). Nothing else of WebFront includes it, and it needs no graphics
 SDK, JNI, UIKit nor CEF.
 
-**What this delivers is the contract and its first desktop adapters** (Linux, macOS and Windows, #901), not a port to every host: the macOS
-adapter alone routes inputs by regions, on an overlay its public API cannot yet prove (#902), there is no interface texture (#903), no Android or iOS adapter (#904), and no display rate has been
+**What this delivers is the contract and its first desktop adapters** (Linux, macOS and Windows, #901), not a port to every host: the Windows
+and macOS adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), there is no interface texture (#903), no Android or iOS adapter (#904), and no display rate has been
 measured. See [what is verified](#what-is-verified).
 
 The application side, with an engine thread, commands and telemetry, is the [native rendering example](NATIVE_RENDERING_EXAMPLE.md).

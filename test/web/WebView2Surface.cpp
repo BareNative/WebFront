@@ -22,6 +22,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1075,7 +1076,7 @@ HudRun hudRun(bool overlay, bool animated) {
 }
 
 /// The common regression page (#999): posted mouse messages and `SendInput` keys, to the panel's page or through the overlay's relay.
-int inputRegression(bool over) {
+int inputRegression(bool over, bool regions = false) {
     needBackend();
     std::shared_ptr<win32::Window> window;
     if (over) {
@@ -1162,7 +1163,59 @@ int inputRegression(bool over) {
         tap('K');
         stroke(VK_CONTROL, KEYEVENTF_KEYUP);
     };
-    const auto failures = inputregression::run(desktop, over ? "page routing over the scene" : "panel beside the scene");
+    int failures = 0;
+    if (!regions) {
+        failures = inputregression::run(desktop, over ? "page routing over the scene" : "panel beside the scene");
+    } else {
+        require(window->offer().provides({gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::regions}),
+                "the qualified overlay does not offer regions");
+        auto               queue = std::make_shared<gfx::SceneInputQueue>();
+        gfx::InputRouter   router{queue};
+        std::istringstream values{view.evaluate("String(" + inputregression::sceneHole + ")", 5s).value_or("")};
+        double             width = 0, height = 0, x = 0, y = 0, w = 0, h = 0;
+        values >> width >> height >> x >> y >> w >> h;
+        require(width > 0 && w > 0, "the page did not say where its scene is");
+        router.surface(1,
+                       {
+                           .bounds = {.x = 0, .y = 0, .width = width, .height = height}
+        });
+        router.view(1);
+        gfx::RegionSet published{.view = 1, .generation = 1, .document = 1, .sequence = 1, .viewportWidth = width, .viewportHeight = height};
+        published.epoch   = router.epoch();
+        published.regions = {
+            {.x = 0, .y = 0, .width = width, .height = height,  .kind = gfx::RegionKind::page},
+            {.x = x, .y = y,     .width = w,      .height = h, .kind = gfx::RegionKind::scene}
+        };
+        require(router.publish(published) == gfx::RegionsVerdict::accepted, "the regions of the page were refused");
+        window->routeInputs({.router = &router, .synchronize = {}});
+        desktop.press = [&](double px, double py) {
+            post(WM_MOUSEMOVE, 0, px, py);
+            post(WM_LBUTTONDOWN, MK_LBUTTON, px, py);
+        };
+        // The window stops being the active one, as Windows tells it.
+        desktop.interrupt = [&] {
+            SendMessageW(top, WM_ACTIVATE, WA_INACTIVE, 0);
+        };
+        failures = inputregression::runRegions(
+            desktop,
+            [&] {
+                return queue->drain();
+            },
+            "regions over the scene");
+        // Closing during a gesture ends it for the scene.
+        static_cast<void>(queue->drain());
+        desktop.press(100, 270);
+        window->close();
+        window->pumpFor(500ms);
+        const auto ended = queue->drain();
+        require(std::ranges::any_of(ended,
+                                    [](const gfx::SceneInput& routed) {
+                                        const auto* pointer = std::get_if<gfx::ScenePointer>(&routed);
+                                        return pointer && pointer->event.phase == gfx::PointerPhase::cancelled;
+                                    }),
+                "closing the window during a gesture left it unfinished");
+        window->routeInputs({});
+    }
     require(failures == 0, std::to_string(failures) + " input regression scenarios failed");
     return 0;
 }
@@ -1213,6 +1266,8 @@ int main(int argc, char** argv) {
             return overlayInput();
         if (mode == "input-regression")
             return inputRegression(false);
+        if (mode == "input-regression-regions")
+            return inputRegression(true, true);
         if (mode == "input-regression-overlay")
             return inputRegression(true);
         if (mode == "absent")
@@ -1239,7 +1294,7 @@ int main(int argc, char** argv) {
 #endif
         std::cerr << "usage: webview2_surface "
                      "conformance|scene|resize|zero-size|hide|scale|page|controller-failure|replaced-session|absent|overlay-qualify|overlay-refused|overlay-"
-                     "control|overlay-input|input-regression|input-regression-overlay|static-hud|animated-hud|present|swapchain|"
+                     "control|overlay-input|input-regression|input-regression-overlay|input-regression-regions|static-hud|animated-hud|present|swapchain|"
                      "close-in-flight|target-lost|command\n";
         return 2;
     } catch (const Skip& skip) {
