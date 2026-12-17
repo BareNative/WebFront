@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>off-screen</title>
+<style>html,body{margin:0;width:100%;height:100%;background:#ff0000}</style></head>
+<body><script src="WebFront.js"></script><script>
+window.offscreen = {
+    paint(colour) { document.body.style.background = colour; },
+    ask() { webFront.cppFunction("off.answer")(String(confirm("sure?"))); },
+    leave() { location.href = "http://example.invalid/"; },
+    metrics() { webFront.cppFunction("off.metrics")(`${innerWidth}x${innerHeight}@${Math.round(devicePixelRatio * 100) / 100}`); },
+    block() { setTimeout(() => { for (;;) {} }, 0); webFront.cppFunction("off.blocking")(); }
+};
+webFront.ready.then(() => webFront.cppFunction("off.ready")());
+</script></body></html>

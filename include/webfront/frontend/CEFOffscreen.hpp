@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-17
+//
+// WebFront — frontend
+// Role: A CEF view without a window, run by the host's own loop, whose images feed a UiTextureExchange (ADR-031, section 11).
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: requires WEBFRONT_EMBED_CEF; opt-in, unrelated to CEFFrontend; one CEF per process; no input yet
+
+// An application that composes the interface into its own scene includes this header; no other header of WebFront does.
+// It keeps its loop: `OffscreenRuntime` asks to be pumped, and `OffscreenContainer` is the `graphics::SurfaceContainer`
+// that a session mounts the view in. This adapter paints on the CPU only (`Composition::uiTextureUpload`, which the
+// application asks for by name): see docs/NATIVE_RENDERING.md.
+
+#pragma once
+
+#include "../components/graphics/Desktop.hpp"
+#include "../components/graphics/ImageSink.hpp"
+#include "../components/graphics/UiTexture.hpp"
+#include "CEF.hpp"
+
+#ifdef WEBFRONT_EMBED_CEF
+
+    #include <algorithm>
+    #include <atomic>
+    #include <chrono>
+    #include <cmath>
+    #include <cstdint>
+    #include <cstdlib>
+    #include <filesystem>
+    #include <functional>
+    #include <memory>
+    #include <mutex>
+    #include <stdexcept>
+    #include <string>
+    #include <thread>
+    #include <utility>
+    #include <vector>
+
+    #include "cef_render_handler.h"
+
+namespace webfront::cef {
+
+/// @brief What the host's loop gives CEF.
+struct OffscreenSettings {
+    /// Called from any thread when CEF has work: the loop must call pump() soon. Only post, never pump from here.
+    std::function<void()> wake;
+    /// Where the browser keeps its data; empty for a folder beside the executable, leased to one process at a time.
+    std::filesystem::path profile{};
+};
+
+namespace detail {
+
+/// What the runtime, its views and CEF's callbacks share. Everything but `due` and `wake` belongs to the interface thread.
+struct OffscreenShared {
+    std::mutex                            mutex;
+    std::function<void()>                 wake;
+    std::chrono::steady_clock::time_point due{std::chrono::steady_clock::now()};
+    std::size_t                           browsers{0};
+    std::vector<std::function<void()>>    closers;  // one per view made, which closes its browser
+    frontend::UIExecutorHost              host;
+    bool                                  running{false};
+
+    void requestPump(std::chrono::milliseconds delay) {
+        std::function<void()> call;
+        {
+            std::lock_guard lock(mutex);
+            due  = std::chrono::steady_clock::now() + std::max(delay, std::chrono::milliseconds{0});
+            call = wake;
+        }
+        if (call)
+            call();
+    }
+};
+
+class OffscreenApp : public CefApp, public CefBrowserProcessHandler {
+public:
+    explicit OffscreenApp(std::weak_ptr<OffscreenShared> runtime) : shared(std::move(runtime)) { }
+
+    CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override {
+        return this;
+    }
+    void OnScheduleMessagePumpWork(int64_t delayMs) override {
+        if (const auto runtime = shared.lock())
+            runtime->requestPump(std::chrono::milliseconds{delayMs});
+    }
+    void OnBeforeCommandLineProcessing(const CefString&, CefRefPtr<CefCommandLine> line) override {
+        line->AppendSwitch("use-mock-keychain");
+        line->AppendSwitch("disable-password-manager");
+        line->AppendSwitchWithValue("password-store", "basic");
+        // Images are painted in memory: no GPU process to start, and the same result with or without a graphics card.
+        line->AppendSwitch("disable-gpu");
+        line->AppendSwitch("disable-gpu-compositing");
+        line->AppendSwitch("disable-gpu-sandbox");
+        line->AppendSwitch("disable-extensions");
+    #ifdef __linux__
+        line->AppendSwitch("no-sandbox");
+        line->AppendSwitch("disable-dev-shm-usage");
+    #endif
+    }
+
+private:
+    std::weak_ptr<OffscreenShared> shared;
+    #ifdef __clang__
+        #pragma clang diagnostic push
+        #pragma clang diagnostic ignored "-Wextra-semi"
+    #endif
+    IMPLEMENT_REFCOUNTING(OffscreenApp);
+    #ifdef __clang__
+        #pragma clang diagnostic pop
+    #endif
+};
+
+}  // namespace detail
+
+/// @brief CEF for windowless views, initialized once per process on the interface thread, which the host's loop keeps.
+/// The host calls pump() when `OffscreenSettings::wake` was called, and at the latest after the delay pump() returned.
+/// Call `webfront::cef::initialize()` first in `main()`: CEF's subprocesses are this executable started again.
+class OffscreenRuntime {
+    std::shared_ptr<detail::OffscreenShared> shared{std::make_shared<detail::OffscreenShared>()};
+    std::thread::id                          owner{std::this_thread::get_id()};
+    bool                                     pumping{false};
+
+public:
+    /// Throws std::logic_error when the process already used CEF here, std::runtime_error when CEF cannot start.
+    explicit OffscreenRuntime(OffscreenSettings options) {
+        static std::atomic_flag started = ATOMIC_FLAG_INIT;
+        if (frontend::uiExecutorHostOf<frontend::CEFFrontend>().executor().available())
+            throw std::logic_error("OffscreenRuntime: CEFFrontend is running; a process has one CEF");
+        if (started.test_and_set())
+            throw std::logic_error("OffscreenRuntime: CEF can be initialized once in a process");
+        if (!options.wake)
+            throw std::logic_error("OffscreenRuntime: the host gave no way to wake its loop");
+        shared->wake = std::move(options.wake);
+        setKeychainEnvironment();
+        auto [argc, arguments] = getCommandLineArgs();
+        std::vector<char*> pointers;
+        for (auto& argument : arguments)
+            pointers.push_back(argument.data());
+        const CefMainArgs mainArgs = makeMainArgs(
+    #if !defined(_WIN32)
+            argc,
+            pointers.data()
+    #endif
+        );
+        CefSettings settings;
+        settings.no_sandbox                   = true;
+        settings.windowless_rendering_enabled = true;
+        settings.external_message_pump        = true;
+        settings.multi_threaded_message_loop  = false;
+        settings.disable_signal_handlers      = true;  // the host's loop owns the process
+        settings.log_severity                 = LOGSEVERITY_INFO;
+        configurePlatformPaths(settings);
+        if (!options.profile.empty()) {
+            const auto profile = std::filesystem::absolute(options.profile);
+            std::filesystem::create_directories(profile);
+            CefString(&settings.root_cache_path).FromString(profile.string());
+            CefString(&settings.cache_path).FromString(profile.string());
+            CefString(&settings.log_file).FromString((profile / "cef_debug.log").string());
+        }
+        CefRefPtr<CefApp> app(new detail::OffscreenApp(shared));
+        if (!CefInitialize(mainArgs, settings, std::move(app), nullptr))
+            throw std::runtime_error("CEF initialization failed");
+        shared->running = true;
+        shared->host.attach([weak = std::weak_ptr(shared)] {
+            if (const auto runtime = weak.lock())
+                runtime->requestPump(std::chrono::milliseconds{0});
+        });
+    }
+    OffscreenRuntime(const OffscreenRuntime&)            = delete;
+    OffscreenRuntime& operator=(const OffscreenRuntime&) = delete;
+    OffscreenRuntime(OffscreenRuntime&&)                 = delete;
+    OffscreenRuntime& operator=(OffscreenRuntime&&)      = delete;
+
+    /// Closes the views still open, waits for their browsers (ten seconds at most), then ends CEF. On the interface thread.
+    ~OffscreenRuntime() {
+        for (const auto& close : std::exchange(shared->closers, {}))
+            close();
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+        while (shared->browsers > 0 && std::chrono::steady_clock::now() < limit) {
+            static_cast<void>(pump());
+            std::this_thread::sleep_for(std::chrono::milliseconds{5});
+        }
+        if (shared->browsers > 0)
+            log::error("CEF: {} off-screen view(s) did not close in time", shared->browsers);
+        shared->host.close();
+        shared->running = false;
+        {
+            std::lock_guard lock(shared->mutex);
+            shared->wake = {};
+        }
+        CefShutdown();
+    }
+
+    /// Runs CEF's due work and the interface executor's queue. Returns how long the loop may sleep at most.
+    [[nodiscard]] std::chrono::milliseconds pump() {
+        constexpr std::chrono::milliseconds longest{15};
+        if (pumping)  // CEF does not allow its work to be run from inside itself
+            return longest;
+        pumping = true;
+        {
+            std::lock_guard lock(shared->mutex);
+            shared->due = std::chrono::steady_clock::now() + longest;
+        }
+        CefDoMessageLoopWork();
+        shared->host.drain();
+        pumping = false;
+        std::lock_guard lock(shared->mutex);
+        const auto      left = std::chrono::ceil<std::chrono::milliseconds>(shared->due - std::chrono::steady_clock::now());
+        return std::clamp(left, std::chrono::milliseconds{0}, longest);
+    }
+
+    /// The interface thread of the host's loop, for graphics::Session.
+    [[nodiscard]] frontend::UIExecutor executor() const {
+        return shared->host.executor();
+    }
+
+    /// For the adapter.
+    [[nodiscard]] const std::shared_ptr<detail::OffscreenShared>& state() const noexcept {
+        return shared;
+    }
+    [[nodiscard]] std::thread::id thread() const noexcept {
+        return owner;
+    }
+};
+
+/// @brief What the views of a container answer in place of a window's dialogs, and where their downloads go.
+struct OffscreenViewOptions {
+    /// Answers alert, confirm, prompt and beforeunload. Unset: dialogs are dismissed, a page may be left.
+    frontend::ScriptDialogHandler answerScriptDialog{};
+    /// Answers `<input type="file">`. Unset: nothing is chosen.
+    std::function<std::vector<std::string>()> chooseFiles{};
+    /// A folder for downloads; empty: they are refused.
+    std::filesystem::path                   downloadDirectory{};
+    std::function<void(const std::string&)> downloadFinished{};
+};
+
+namespace detail {
+
+/// One mounted view: its browser, its geometry and its place in the exchange. Interface thread only.
+struct OffscreenView {
+    graphics::UiTextureExchange exchange;
+    graphics::UiViewToken       token{0};
+    graphics::Geometry          geometry{};
+    CefRefPtr<CefBrowser>       browser{};
+    std::string                 failure{};
+    bool                        closed{false};
+
+    explicit OffscreenView(graphics::UiTextureExchange textures) : exchange(std::move(textures)) { }
+
+    [[nodiscard]] int logicalWidth() const {
+        return std::max(1, static_cast<int>(std::lround(geometry.bounds.width)));
+    }
+    [[nodiscard]] int logicalHeight() const {
+        return std::max(1, static_cast<int>(std::lround(geometry.bounds.height)));
+    }
+    [[nodiscard]] double scale() const {
+        return geometry.scale > 0 ? geometry.scale : 1;
+    }
+    /// The size in pixels the view paints: what CEF is told the view's size is.
+    [[nodiscard]] graphics::UiSize pixels() const {
+        return {static_cast<std::uint32_t>(std::max(1L, std::lround(logicalWidth() * scale()))),
+                static_cast<std::uint32_t>(std::max(1L, std::lround(logicalHeight() * scale())))};
+    }
+    /// CEF 156 paints a windowless view at one pixel per unit of its rectangle whatever device_scale_factor says
+    /// (observed on Linux): the view is therefore given its size in pixels, and the page the scale as a zoom, which
+    /// keeps its CSS size logical and its devicePixelRatio the scale. Chromium keeps a zoom by origin.
+    void zoom() const {
+        if (browser)
+            browser->GetHost()->SetZoomLevel(std::log(scale()) / std::log(1.2));
+    }
+
+    void apply(const graphics::Geometry& next) {
+        geometry = next;
+        exchange.resize(token, pixels(), scale());
+        if (!browser)
+            return;
+        const auto host = browser->GetHost();
+        host->WasHidden(!geometry.visible);
+        host->SetWindowlessFrameRate(std::clamp(static_cast<int>(std::lround(geometry.refreshHz.value_or(60))), 1, 240));
+        zoom();
+        host->NotifyScreenInfoChanged();
+        host->WasResized();
+        if (geometry.visible)
+            host->Invalidate(PET_VIEW);
+    }
+
+    void close() {
+        if (std::exchange(closed, true))
+            return;
+        exchange.endView(token);
+        if (browser)
+            browser->GetHost()->CloseBrowser(true);  // the host's request is not a navigation: the page is not asked
+    }
+};
+
+/// The client of a windowless view: the content policy, proof, downloads and dialogs of SimpleCEFClient, and the paints.
+class OffscreenClient : public SimpleCEFClient, public CefRenderHandler {
+public:
+    OffscreenClient(webfront::detail::BoundContentPolicy policy,
+                    std::shared_ptr<OffscreenView>       mounted,
+                    std::shared_ptr<OffscreenShared>     runtime,
+                    const OffscreenViewOptions&          options)
+        : SimpleCEFClient(std::move(policy)), view(std::move(mounted)), shared(std::move(runtime)) {
+        answerScriptDialog = options.answerScriptDialog ? options.answerScriptDialog : [](const frontend::ScriptDialog& dialog) {
+            return frontend::ScriptDialogAnswer{dialog.kind == frontend::ScriptDialog::Kind::beforeUnload, {}};
+        };
+        chooseFiles        = options.chooseFiles ? options.chooseFiles : [] {
+            return std::vector<std::string>{};
+        };
+        downloadDirectory  = options.downloadDirectory;
+        downloadFinished   = options.downloadFinished;
+    }
+
+    CefRefPtr<CefRenderHandler> GetRenderHandler() override {
+        return this;
+    }
+
+    void GetViewRect(CefRefPtr<CefBrowser>, CefRect& rect) override {
+        const auto size = view->pixels();
+        rect            = CefRect(0, 0, static_cast<int>(size.width), static_cast<int>(size.height));
+    }
+    bool GetScreenInfo(CefRefPtr<CefBrowser>, CefScreenInfo& info) override {
+        const auto size          = view->pixels();
+        info.device_scale_factor = 1;
+        info.depth               = 24;
+        info.depth_per_component = 8;
+        info.is_monochrome       = false;
+        info.rect                = CefRect(0, 0, static_cast<int>(size.width), static_cast<int>(size.height));
+        info.available_rect      = info.rect;
+        return true;
+    }
+    void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const void* buffer, int width, int height) override {
+        // Drop-down lists (PET_POPUP) are not composed yet.
+        if (type != PET_VIEW || view->closed || !view->geometry.visible || !buffer || width <= 0 || height <= 0)
+            return;
+        const graphics::UiSize   painted{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)};
+        const graphics::CpuImage image{painted.width, painted.height, std::size_t{painted.width} * 4, static_cast<const std::uint8_t*>(buffer)};
+        if (const auto published = view->exchange.publish(view->token, graphics::UiLayer::page, image); !published)
+            if (!published.error().diagnostic.empty())
+                view->failure = published.error().diagnostic;
+    }
+
+    void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int status) override {
+        if (frame->IsMain())
+            view->zoom();  // a new document may have come with another zoom
+        SimpleCEFClient::OnLoadEnd(browser, frame, status);
+    }
+
+    // The life of a windowless browser is not that of the application's window: nothing of the base is run here.
+    void OnAfterCreated(CefRefPtr<CefBrowser>) override {
+        ++shared->browsers;
+    }
+    void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+        view->browser = nullptr;
+        --shared->browsers;
+    }
+    bool OnBeforeDownload(CefRefPtr<CefBrowser>                browser,
+                          CefRefPtr<CefDownloadItem>           item,
+                          const CefString&                     suggested,
+                          CefRefPtr<CefBeforeDownloadCallback> callback) override {
+        if (downloadDirectory.empty())
+            return true;  // handled and never continued: cancelled, as there is no window to ask where to save
+        return SimpleCEFClient::OnBeforeDownload(browser, item, suggested, callback);
+    }
+    bool RunContextMenu(CefRefPtr<CefBrowser>,
+                        CefRefPtr<CefFrame>,
+                        CefRefPtr<CefContextMenuParams>,
+                        CefRefPtr<CefMenuModel>,
+                        CefRefPtr<CefRunContextMenuCallback> callback) override {
+        callback->Cancel();
+        return true;
+    }
+    void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString& error) override {
+        view->failure = "the render process ended: " + error.ToString();
+    }
+
+private:
+    std::shared_ptr<OffscreenView>   view;
+    std::shared_ptr<OffscreenShared> shared;
+};
+
+class OffscreenMountedView final : public graphics::MountedView {
+    std::shared_ptr<OffscreenView> view;
+
+public:
+    explicit OffscreenMountedView(std::shared_ptr<OffscreenView> mounted) : view(std::move(mounted)) { }
+    OffscreenMountedView(const OffscreenMountedView&)            = delete;
+    OffscreenMountedView& operator=(const OffscreenMountedView&) = delete;
+    OffscreenMountedView(OffscreenMountedView&&)                 = delete;
+    OffscreenMountedView& operator=(OffscreenMountedView&&)      = delete;
+    ~OffscreenMountedView() override {
+        view->close();
+    }
+};
+
+}  // namespace detail
+
+/// @brief The container of one windowless view. The surface the engine presents into stays the host's window: the host
+/// announces it with hostSurface() and hostGeometry(), and the view takes its size, scale, visibility and rate from them.
+/// Every function is called on the runtime's thread.
+class OffscreenContainer : public graphics::DesktopContainer {
+    std::shared_ptr<detail::OffscreenShared> shared;
+    std::thread::id                          thread;
+    graphics::UiTextureExchange              exchange;
+    webfront::detail::BoundContentPolicy     policy;
+    OffscreenViewOptions                     options;
+    std::shared_ptr<detail::OffscreenView>   view;
+    graphics::Geometry                       geometry{};
+
+public:
+    OffscreenContainer(const OffscreenRuntime&              runtime,
+                       graphics::UiTextureExchange          textures,
+                       webfront::detail::BoundContentPolicy contentPolicy,
+                       OffscreenViewOptions                 viewOptions = {})
+        : shared(runtime.state()),
+          thread(runtime.thread()),
+          exchange(std::move(textures)),
+          policy(std::move(contentPolicy)),
+          options(std::move(viewOptions)) { }
+
+    [[nodiscard]] graphics::Offer offer() override {
+        if (!shared->running)
+            return graphics::Offer::none("CEF has ended");
+        if (exchange.composition() != graphics::Composition::uiTextureUpload)
+            return graphics::Offer::none("this adapter paints on the CPU only: give it an exchange of composition uiTextureUpload");
+        return graphics::Offer{{{graphics::Composition::uiTextureUpload, graphics::Presentation::nativeTarget, graphics::InputRouting::page}}, {}};
+    }
+    [[nodiscard]] graphics::InputLimits inputLimits(graphics::InputRouting) override {
+        using enum graphics::InputSupport;
+        return {unsupported, unsupported, unsupported};  // nothing is forwarded to a windowless view yet (#1022)
+    }
+
+    [[nodiscard]] std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override {
+        if (std::this_thread::get_id() != thread || !shared->running)
+            throw std::logic_error("OffscreenContainer: mounted off the thread of its runtime, or after its end");
+        const auto load = graphics::planViewLoad(request, policy);
+        if (!load)
+            throw std::runtime_error(load.error());
+        auto mounted      = std::make_shared<detail::OffscreenView>(exchange);
+        mounted->geometry = geometry;
+        mounted->token    = mounted->exchange.beginView(request.view, mounted->pixels(), mounted->scale());
+
+        CefRefPtr<detail::OffscreenClient> client(new detail::OffscreenClient(policy, mounted, shared, options));
+        CefWindowInfo                      window;
+        window.SetAsWindowless(0);
+        CefBrowserSettings settings;
+        settings.windowless_frame_rate = 60;
+        CefRefPtr<CefDictionaryValue> extraInfo;
+        if (!request.launch.secret.empty()) {
+            extraInfo = CefDictionaryValue::Create();
+            extraInfo->SetString(ViewSecretRenderApp::secretKey, request.launch.secret);
+            extraInfo->SetString(ViewSecretRenderApp::originKey, request.launch.origin);
+        }
+        mounted->browser = CefBrowserHost::CreateBrowserSync(window, client, load->url, settings, extraInfo, nullptr);
+        if (!mounted->browser) {
+            mounted->close();
+            throw std::runtime_error("CEF refused to create the windowless browser");
+        }
+        // The exchange asks for a new image after a new factory or a failed copy: only post, from whatever thread.
+        mounted->exchange.onRepaintNeeded(mounted->token, [loop = shared->host.executor(), weak = std::weak_ptr(mounted)] {
+            graphics::detail::postToInterface(loop, loop.session(), [weak] {
+                if (const auto target = weak.lock(); target && target->browser && !target->closed)
+                    target->browser->GetHost()->Invalidate(PET_VIEW);
+            });
+        });
+        mounted->apply(geometry);
+        view = mounted;
+        shared->closers.emplace_back([weak = std::weak_ptr(mounted)] {
+            if (const auto target = weak.lock())
+                target->close();
+        });
+        return std::make_unique<detail::OffscreenMountedView>(std::move(mounted));
+    }
+
+    /// The host's window is ready to be presented into: announced to the session, with its geometry for the view.
+    std::optional<graphics::Generation> hostSurface(graphics::NativeSurface surface) {
+        resizeView(surface.geometry);
+        return windowSurface(std::move(surface));
+    }
+    /// The size, scale, visibility or rate of the host's window changed. A hidden view stops painting.
+    void hostGeometry(const graphics::Geometry& next) {
+        resizeView(next);
+        windowResized(next);
+    }
+    /// Why the current view shows nothing new: a failed load or copy, a render process that ended. Empty otherwise.
+    [[nodiscard]] std::string failure() const {
+        return view ? view->failure : std::string{};
+    }
+
+private:
+    void resizeView(const graphics::Geometry& next) {
+        geometry = next;
+        if (view && !view->closed)
+            view->apply(next);
+    }
+};
+
+}  // namespace webfront::cef
+
+#endif  // WEBFRONT_EMBED_CEF
