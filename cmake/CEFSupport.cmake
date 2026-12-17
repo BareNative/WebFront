@@ -25,42 +25,6 @@ endif()
 set(CEF_SUPPORT_INCLUDED TRUE)
 
 # ==============================================================================
-# CEF Configuration Constants
-# ==============================================================================
-
-# CEF resource files that need to be deployed
-set(CEF_RESOURCE_FILES
-    "chrome_100_percent.pak"
-    "chrome_200_percent.pak" 
-    "icudtl.dat"
-    "resources.pak"
-)
-
-# Platform-specific CEF runtime files
-set(CEF_WINDOWS_RUNTIME_FILES
-    "libcef.dll"
-    "chrome_elf.dll"
-    "d3dcompiler_47.dll"
-    "vk_swiftshader.dll"
-    "vulkan-1.dll"
-    "v8_context_snapshot.bin"
-)
-
-# Windows runtime files shipped by some CEF versions only (CEF 154 no longer ships the ANGLE DLLs)
-set(CEF_WINDOWS_OPTIONAL_RUNTIME_FILES
-    "libEGL.dll"
-    "libGLESv2.dll"
-    "dxcompiler.dll"
-    "dxil.dll"
-    "vk_swiftshader_icd.json"
-)
-
-set(CEF_LINUX_RUNTIME_FILES
-    "libcef.so"
-    "v8_context_snapshot.bin"
-)
-
-# ==============================================================================
 # Private Utility Functions
 # ==============================================================================
 
@@ -172,8 +136,35 @@ function(_cef_planned_output_directory target_name out_dir)
     set(${out_dir} "${directory}" PARENT_SCOPE)
 endfunction()
 
-# Internal function to setup CEF paths and variables
+# The CEF files to deploy and where they come from. Set in the caller's scope at each use: the setup functions are called
+# from other directories than the one that included this module (a parent project), where its variables do not exist.
 function(_cef_setup_paths)
+    set(CEF_RESOURCE_FILES
+        "chrome_100_percent.pak"
+        "chrome_200_percent.pak"
+        "icudtl.dat"
+        "resources.pak"
+        PARENT_SCOPE)
+    set(CEF_WINDOWS_RUNTIME_FILES
+        "libcef.dll"
+        "chrome_elf.dll"
+        "d3dcompiler_47.dll"
+        "vk_swiftshader.dll"
+        "vulkan-1.dll"
+        "v8_context_snapshot.bin"
+        PARENT_SCOPE)
+    # Windows runtime files shipped by some CEF versions only (CEF 154 no longer ships the ANGLE DLLs)
+    set(CEF_WINDOWS_OPTIONAL_RUNTIME_FILES
+        "libEGL.dll"
+        "libGLESv2.dll"
+        "dxcompiler.dll"
+        "dxil.dll"
+        "vk_swiftshader_icd.json"
+        PARENT_SCOPE)
+    set(CEF_LINUX_RUNTIME_FILES
+        "libcef.so"
+        "v8_context_snapshot.bin"
+        PARENT_SCOPE)
     set(CEF_ROOT "${CMAKE_BINARY_DIR}/_deps/cef_binaries-src" PARENT_SCOPE)
     
     # Determine build directory based on configuration
@@ -267,6 +258,7 @@ endfunction()
 #    - Linux: Shared libraries
 #
 function(copy_cef_runtime_files target_name cef_build_dir)
+    _cef_setup_paths()  # a direct call, from any directory
     set(target_dir "$<TARGET_FILE_DIR:${target_name}>")
     
     if(WIN32)
@@ -315,6 +307,7 @@ endfunction()
 #    - Resource PAK files (chrome_100_percent.pak, resources.pak, etc.)
 #
 function(copy_cef_resource_files target_name)
+    _cef_setup_paths()  # a direct call, from any directory
     set(target_dir "$<TARGET_FILE_DIR:${target_name}>")
     
     if(WIN32)

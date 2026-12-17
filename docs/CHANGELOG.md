@@ -15,6 +15,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- What the pinned CEF hands to a windowless view on Linux, and the probe that shows it: the accelerated paint is observed on an AMD GPU under ozone Wayland, not under Xvfb or with the frontend's GPU switches ([CEF_OFFSCREEN](CEF_OFFSCREEN.md), #1016)
 - `WebFrontNativeRendering --window --report` on macOS measures the Metal window with the display's own times: intervals, displayed rate, latency of a camera change, and what a blocked page script or a miniaturized window does ([NATIVE_RENDERING_MACOS](NATIVE_RENDERING_MACOS.md#measuring-the-window), #932)
 - `WebFrontNativeRendering --window --report` measures the Windows window: GPU time of each frame, and when the composed desktop first showed it, read by DXGI desktop duplication from a marker drawn in the frame; first campaign on a 60 Hz screen (#932)
 - The Windows engine of the native rendering example ray traces the scene in a Vulkan compute shader (`--cpu` keeps the CPU) (#932)
@@ -58,6 +59,10 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 - The test driver gives a window that does not close its own exit status 73 (it was 71, the status of a time limit), keeps the command's output and report, says where the close got to and, on Windows, writes a memory dump (#888)
 - The pull-request CI spends less time on Windows and macOS: `McpExposeRejects` checks on Linux only, six more heavy test units compile four to a file, `EmbedDirectoryArguments` configures once and a Windows build stops at its first error (#966).
+
+### Fixed
+
+- `setup_cef_for_target` and `webfront_setup_frontends_for_target` called from a parent project now copy CEF's resource and runtime files instead of copying none (#1016)
 
 ### Security
 
