@@ -10,6 +10,7 @@
 #include <webfront/components/graphics/TestInterface.hpp>
 #include <webfront/testing/Bdd.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <optional>
 #include <semaphore>
@@ -362,6 +363,61 @@ const Scenario popupResized{
             });
         });
       }
+};
+
+const Scenario teardownRaces{
+    "Ending a view waits for its repaint request, and idle waits for the textures",
+    {"graphics", "texture",  "threads"},
+    [] {
+        given("a repaint request running on another thread", [&] {
+            Scene                 scene;
+            auto                  view = scene.view();
+            std::binary_semaphore entered{0};
+            std::binary_semaphore finish{0};
+            std::atomic<bool>     ended{false};
+            scene.exchange->onRepaintNeeded(view.view(), [&] {
+                entered.release();
+                finish.acquire();
+            });
+            std::thread engine([&] {
+                scene.exchange->replaceFactory(scene.factory);
+            });
+            entered.acquire();
+            std::thread host([&] {
+                view.end();
+                ended = true;
+            });
+            then("the view does not end before the request returns", [&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds{20});
+                check(!ended.load());
+                finish.release();
+                engine.join();
+                host.join();
+                check(ended.load());
+            });
+        });
+        given("a moved popup held by the engine", [&] {
+            Scene scene;
+            auto  view = scene.view();
+            require(view.paint(1).has_value());
+            view.showPopup({
+                0,
+                0,
+                {            2,            2}});
+            require(view.paintPopup(5, {2, 2}).has_value());
+            auto held = scene.exchange->acquire();
+            view.showPopup({
+                1,
+                1,
+                {            2,            2}});
+            then("the frame draws it where it is now", [&] {
+                check(held->popupRect()
+                      == UiRect{
+                          1,
+                          1,
+                          {            2, 2}});
+ });
+ });                               }
 };
 
 const Scenario repaintPerView{

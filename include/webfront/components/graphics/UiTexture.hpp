@@ -228,6 +228,31 @@ class UiExchangeCore {
 public:
     using Textures = std::vector<std::unique_ptr<UiTexture>>;  // destroyed outside the lock
 
+    /// The textures a call retired: declared before its lock, so they are destroyed after it, and counted until then.
+    struct Graveyard {
+        UiExchangeCore& core;
+        Textures        textures{};
+
+        explicit Graveyard(UiExchangeCore& exchange) : core(exchange) { }
+        Graveyard(const Graveyard&)            = delete;
+        Graveyard& operator=(const Graveyard&) = delete;
+        Graveyard(Graveyard&&)                 = delete;
+        Graveyard& operator=(Graveyard&&)      = delete;
+        ~Graveyard() {
+            empty();
+        }
+        /// Destroys them now; never with the lock held.
+        void empty() noexcept {
+            const auto count = textures.size();
+            if (count == 0)
+                return;
+            textures.clear();
+            std::lock_guard lock(core.mutex);
+            core.destroying -= count;
+            core.changed.notify_all();
+        }
+    };
+
     UiExchangeCore(std::shared_ptr<UiTextureFactory> engine, UiExchangeOptions settings) : options(settings), factory(std::move(engine)) {
         options.framesInFlight = std::max<std::size_t>(options.framesInFlight, 1);
     }
@@ -259,6 +284,7 @@ public:
     void collectLocked(UiSlot& slot, Textures& gone) {
         if (slot.retired && !slot.writing && slot.leases == 0 && slot.texture) {
             gone.push_back(std::move(slot.texture));
+            ++destroying;
             ++statistics.destroyed;
         }
     }
@@ -274,13 +300,13 @@ public:
     }
 
     void giveBack(const std::shared_ptr<UiSlot>& first, const std::shared_ptr<UiSlot>& second) noexcept {
-        Textures gone;
+        Graveyard gone{*this};
         {
             std::lock_guard lock(mutex);
             for (const auto& slot : {first, second})
                 if (slot) {
                     --slot->leases;
-                    collectLocked(*slot, gone);
+                    collectLocked(*slot, gone.textures);
                 }
             --frames;
             changed.notify_all();
@@ -291,6 +317,7 @@ public:
     void askRepaint() noexcept {
         std::function<void()> ask;
         try {
+            const std::lock_guard calling(repaintMutex);  // the view cannot end while its callback runs
             {
                 std::lock_guard lock(mutex);
                 if (stopped || view == 0)
@@ -306,6 +333,7 @@ public:
 
     UiExchangeOptions options;
 
+    std::recursive_mutex              repaintMutex;  // held while the callback runs or changes; taken before mutex
     mutable std::mutex                mutex;
     std::condition_variable           changed;
     std::shared_ptr<UiTextureFactory> factory;
@@ -322,6 +350,7 @@ public:
     std::uint64_t                     number{0};
     std::uint64_t                     publishedGeneration{0};  // of the last page image published
     std::size_t                       frames{0};
+    std::size_t                       destroying{0};           // textures retired and not destroyed yet
     UiStatistics                      statistics{};
     bool                              publishing{false};
     bool                              repaintAsked{false};  // after a failure: once until a success, not in a loop
@@ -337,17 +366,16 @@ class UiFrame {
     std::shared_ptr<detail::UiSlot>         pageSlot;
     std::shared_ptr<detail::UiSlot>         popupSlot;
     UiImageId                               image{};
-    UiRect                                  popupArea{};
     UiSize                                  viewSize{};
     std::uint64_t                           lineage{0};
     std::uint64_t                           popupState{0};  // the popup epoch the frame's popup belongs to
 
-    /// Whether the popup the frame holds is still shown, at the size it was painted at.
-    [[nodiscard]] bool popupShown() const noexcept {
+    /// Where the popup the frame holds is shown now, empty once it closed or changed size.
+    [[nodiscard]] std::optional<UiRect> shownAt() const noexcept {
         if (!core || !popupSlot)
-            return false;
+            return std::nullopt;
         std::lock_guard lock(core->mutex);
-        return core->popupEpoch == popupState;
+        return core->popupEpoch == popupState ? core->popupRect : std::nullopt;
     }
 
 public:
@@ -356,7 +384,6 @@ public:
             std::shared_ptr<detail::UiSlot>         page,
             std::shared_ptr<detail::UiSlot>         popup,
             UiImageId                               id,
-            UiRect                                  area,
             UiSize                                  size,
             std::uint64_t                           state,
             std::uint64_t                           popupEpoch)
@@ -364,7 +391,6 @@ public:
           pageSlot(std::move(page)),
           popupSlot(std::move(popup)),
           image(id),
-          popupArea(area),
           viewSize(size),
           lineage(state),
           popupState(popupEpoch) { }
@@ -376,7 +402,6 @@ public:
             pageSlot   = std::move(other.pageSlot);
             popupSlot  = std::move(other.popupSlot);
             image      = other.image;
-            popupArea  = other.popupArea;
             viewSize   = other.viewSize;
             lineage    = other.lineage;
             popupState = other.popupState;
@@ -396,10 +421,10 @@ public:
     /// The popup to compose above the page at popupRect(), or null: also once the view closed or resized it, so ask again at
     /// every composition.
     [[nodiscard]] UiTexture* popup() const noexcept {
-        return popupShown() ? popupSlot->texture.get() : nullptr;
+        return shownAt() ? popupSlot->texture.get() : nullptr;
     }
     [[nodiscard]] UiRect popupRect() const noexcept {
-        return popupShown() ? popupArea : UiRect{};
+        return shownAt().value_or(UiRect{});
     }
     /// The identity of the page's image.
     [[nodiscard]] UiImageId id() const noexcept {
@@ -445,9 +470,10 @@ public:
 
     /// A new view, at `size` pixels: nothing of an earlier one is composed any more.
     [[nodiscard]] UiViewToken beginView(ViewId view, UiSize size) {
-        detail::UiExchangeCore::Textures gone;
-        std::lock_guard                  lock(core->mutex);
-        core->invalidateLocked(true, gone);
+        const std::lock_guard             calling(core->repaintMutex);
+        detail::UiExchangeCore::Graveyard gone{*core};
+        std::lock_guard                   lock(core->mutex);
+        core->invalidateLocked(true, gone.textures);
         core->popupRect.reset();
         core->repaint      = {};  // of the earlier view's adapter, which may be gone
         core->repaintAsked = false;
@@ -457,11 +483,12 @@ public:
     }
     /// The view is gone: nothing is offered until another begins. Without effect for an earlier token.
     void endView(UiViewToken view) {
-        detail::UiExchangeCore::Textures gone;
-        std::lock_guard                  lock(core->mutex);
+        const std::lock_guard             calling(core->repaintMutex);
+        detail::UiExchangeCore::Graveyard gone{*core};
+        std::lock_guard                   lock(core->mutex);
         if (view != core->token || core->view == 0)
             return;
-        core->invalidateLocked(true, gone);
+        core->invalidateLocked(true, gone.textures);
         core->popupRect.reset();
         core->view         = 0;
         core->repaint      = {};
@@ -469,30 +496,32 @@ public:
     }
     /// The view's size or scale changed: images of another size are no longer offered.
     void resize(UiViewToken view, UiSize size) {
-        detail::UiExchangeCore::Textures gone;
-        std::lock_guard                  lock(core->mutex);
+        detail::UiExchangeCore::Graveyard gone{*core};
+        std::lock_guard                   lock(core->mutex);
         if (view != core->token || core->view == 0 || size == core->size)
             return;
         core->size = size;
-        core->invalidateLocked(false, gone);
+        core->invalidateLocked(false, gone.textures);
     }
     /// Shows the popup at `area`, or hides it (and forgets its image).
     void placePopup(UiViewToken view, std::optional<UiRect> area) {
-        detail::UiExchangeCore::Textures gone;
-        std::lock_guard                  lock(core->mutex);
+        detail::UiExchangeCore::Graveyard gone{*core};
+        std::lock_guard                   lock(core->mutex);
         if (view != core->token || core->view == 0)
             return;
         // An image of another size is not moved to the new rectangle, and a copy of it in progress is discarded.
         if (core->popupRect && (!area || area->size != core->popupRect->size)) {
             ++core->popupEpoch;
-            core->retireLocked(core->popup, gone);
+            core->retireLocked(core->popup, gone.textures);
         }
         core->popupRect = area;
     }
     /// What the exchange calls, from any thread, when it needs an image the browser would not paint by itself (after a new
-    /// factory, or a failed copy). Forgotten when the view ends.
+    /// factory, or a failed copy). Forgotten when the view ends: ending it waits for a call in progress on another thread, so
+    /// `ask` must only post its request, never wait for the thread that ends the view.
     void onRepaintNeeded(UiViewToken view, std::function<void()> ask) {
-        std::lock_guard lock(core->mutex);
+        const std::lock_guard calling(core->repaintMutex);
+        std::lock_guard       lock(core->mutex);
         if (view == core->token && core->view != 0)
             core->repaint = std::move(ask);
     }
@@ -500,7 +529,7 @@ public:
     /// Copies `source` into a texture and publishes it, then returns: the browser may then reuse the source. Never waits
     /// for the engine: an image nobody composed yet is replaced.
     [[nodiscard]] std::expected<UiImageId, UiPublishFailure> publish(UiViewToken view, UiLayer layer, const UiSource& source) {
-        detail::UiExchangeCore::Textures  gone;
+        detail::UiExchangeCore::Graveyard gone{*core};
         std::shared_ptr<detail::UiSlot>   slot;
         std::shared_ptr<UiTextureFactory> factory;
         std::uint64_t                     generation{};
@@ -590,7 +619,7 @@ public:
                 ++core->statistics.copies;
                 result = UiImageId{core->view, core->generation, slot->number};
             }
-            core->collectLocked(*slot, gone);
+            core->collectLocked(*slot, gone.textures);
             core->changed.notify_all();
         }
         if (askAgain)
@@ -622,8 +651,6 @@ public:
             page,
             popup,
             {core->view, core->generation, page->number},
-            core->popupRect.value_or(UiRect{}
-            ),
             core->size,
             core->lineage,
             core->popupEpoch
@@ -632,7 +659,7 @@ public:
 
     /// The engine's device was lost or changed: its textures are no longer offered, `factory` makes the next ones.
     void replaceFactory(std::shared_ptr<UiTextureFactory> factory) {
-        detail::UiExchangeCore::Textures  gone;
+        detail::UiExchangeCore::Graveyard gone{*core};
         std::shared_ptr<UiTextureFactory> previous;
         {
             std::lock_guard lock(core->mutex);
@@ -640,20 +667,21 @@ public:
                 return;
             previous           = std::exchange(core->factory, std::move(factory));
             core->repaintAsked = false;
-            core->invalidateLocked(true, gone);
+            core->invalidateLocked(true, gone.textures);
         }
-        gone.clear();
+        gone.empty();
         core->askRepaint();
     }
 
     /// Final: publications and acquisitions are refused. The frames held stay valid memory until given back.
     void stop() {
-        detail::UiExchangeCore::Textures gone;
-        std::lock_guard                  lock(core->mutex);
+        const std::lock_guard             calling(core->repaintMutex);
+        detail::UiExchangeCore::Graveyard gone{*core};
+        std::lock_guard                   lock(core->mutex);
         if (core->stopped)
             return;
         core->stopped = true;
-        core->invalidateLocked(true, gone);
+        core->invalidateLocked(true, gone.textures);
         core->view    = 0;
         core->repaint = {};
     }
@@ -663,7 +691,7 @@ public:
     [[nodiscard]] bool awaitIdle(std::chrono::milliseconds timeout) {
         std::unique_lock lock(core->mutex);
         return core->changed.wait_for(lock, timeout, [&] {
-            return core->frames == 0 && !core->publishing;
+            return core->frames == 0 && !core->publishing && core->destroying == 0;
         });
     }
 
