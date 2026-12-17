@@ -668,6 +668,19 @@ int command() {
             return "a drag over the scene did not orbit the camera: azimuth " + std::to_string(controls.snapshot().first.camera.azimuth);
         if (controls.snapshot().first.camera.distance != 6)
             return "a drag changed the distance, which the page holds at its own value";
+        // A gesture interrupted before its frame is forgotten: the next command does not carry it.
+        static_cast<void>(window.evaluate("document.getElementById('native-gestures').dispatchEvent(new WheelEvent('wheel', {deltaY: 500, cancelable: true}));"
+                                          "dispatchEvent(new Event('blur'));"
+                                          "const slider = document.querySelector('#native-scene [name=azimuth]');"
+                                          "slider.value = '0.25'; slider.dispatchEvent(new Event('input')); 'ok'",
+                                          2s));
+        if (!pumpUntil(window, [&] {
+                return controls.snapshot().first.camera.azimuth == 0.25;
+            }))
+            return "the slider's command did not reach the engine";
+        window.pumpFor(300ms);
+        if (controls.snapshot().first.camera.distance != 6)
+            return "an interrupted zoom was sent later: distance " + std::to_string(controls.snapshot().first.camera.distance);
         return {};
     });
     return outcome;

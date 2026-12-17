@@ -125,8 +125,13 @@ inline const std::string scenePage = R"js(
     // The camera as the page asks for it. The sliders only show it: their steps would swallow the small moves of a gesture.
     const names = ["azimuth", "elevation", "distance"], view = {};
     for (const name of names) view[name] = Number(field(name).value);
-    let pending = 0;
-    const camera = () => { pending = 0; call("scene.camera", ...names.map((name) => view[name])); };
+    let pending = 0, sent = {...view};
+    const camera = () => {
+        cancelAnimationFrame(pending);  // a slider sends at once what a gesture had queued
+        pending = 0;
+        sent = {...view};
+        call("scene.camera", ...names.map((name) => view[name]));
+    };
     for (const name of names) field(name).oninput = () => { view[name] = Number(field(name).value); camera(); };
 
     // Gestures over the scene: the page receives them and relays the camera, at most once a frame.
@@ -177,8 +182,12 @@ inline const std::string scenePage = R"js(
     const interrupt = () => {
         for (const id of contacts.keys()) if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
         contacts.clear();
+        if (!pending) return;
+        // What is not sent is forgotten, or the next gesture would replay it.
         cancelAnimationFrame(pending);
         pending = 0;
+        Object.assign(view, sent);
+        for (const name of names) field(name).value = view[name];
     };
     addEventListener("blur", interrupt);
     document.addEventListener("visibilitychange", () => { if (document.hidden) interrupt(); });
