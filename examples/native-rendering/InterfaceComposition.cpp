@@ -374,6 +374,12 @@ int run(const Options& options) {
         }
     }
 
+    // An interface lost on the way (a copy refused, a render process gone) leaves the scene alone on screen.
+    if (!view->container->failure().empty()) {
+        std::cerr << "the interface was lost during the run: " << view->container->failure() << '\n';
+        status = 1;
+    }
+
     static_cast<void>(presenter.stop());
     const auto capture = engine.capture();
     if (!checkCapture(capture))
