@@ -231,6 +231,10 @@ const Scenario lateCallbacks{
                     require(frame.has_value());
                     check(frame->size() == large);
                     check(frame->validity() == UiValidity::current);
+                    check(held->validity() == UiValidity::stale);  // the old image has nothing left to stand in for
+                    frame->release();
+                    view.resize(small);
+                    check(held->validity() == UiValidity::stale);
                 });
             });
         });
@@ -304,6 +308,70 @@ const Scenario popups{
  });
  });
  });                     }
+};
+
+const Scenario popupResized{
+    "A popup that changes size forgets its image, one that only moves keeps it",
+    {"graphics", "texture", "threads"},
+    [] {
+        given("a shown popup", [&] {
+            Scene scene;
+            auto  view = scene.view();
+            require(view.paint(1).has_value());
+            view.showPopup({
+                0,
+                0,
+                {2, 2}});
+            require(view.paintPopup(5, {2, 2}).has_value());
+            then("moved, it keeps its image", [&] {
+                view.showPopup({
+                    1,
+                    1,
+                    {2, 2}});
+                checkEqual(shownPopup(*scene.exchange->acquire()), 5U);
+            });
+            then("resized, the old image is not composed at the new rectangle", [&] {
+                view.showPopup({
+                    1,
+                    1,
+                    {2, 3}});
+                check(scene.exchange->acquire()->popup() == nullptr);
+                require(view.paintPopup(6, {2, 3}).has_value());
+                checkEqual(shownPopup(*scene.exchange->acquire()), 6U);
+            });
+        });
+      }
+};
+
+const Scenario repaintPerView{
+    "A replaced view's repaint request is forgotten, and a failure of the new one asks again",
+    {"graphics", "texture"},
+    [] {
+        given("a copy that failed in the first view", [&] {
+            Scene scene;
+            auto  view                         = scene.view();
+            scene.factory->control->failCopies = true;
+            require(!view.paint(1).has_value());
+            checkEqual(scene.repaints, 1);
+            view.replace(2);
+            then("the old adapter is no longer called", [&] {
+                require(!view.paint(2).has_value());
+                checkEqual(scene.repaints, 1);
+            });
+            then("the new one is asked at its first failure", [&] {
+                int asked = 0;
+                scene.exchange->onRepaintNeeded(view.view(), [&asked] {
+                    ++asked;
+                });
+                scene.factory->control->failCopies = false;
+                require(view.paint(3).has_value());
+                scene.factory->control->failCopies = true;
+                require(!view.paint(4).has_value());
+                checkEqual(asked, 1);
+                scene.exchange->replaceFactory(scene.factory);
+                checkEqual(asked, 2);
+            });
+        });                   }
 };
 
 const Scenario cpuPath{

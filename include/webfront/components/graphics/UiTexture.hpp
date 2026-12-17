@@ -185,7 +185,7 @@ enum class UiAcquireError : std::uint8_t {
 /// @brief Whether a frame that was acquired may still be composed (ADR-031, section 11.2).
 enum class UiValidity : std::uint8_t {
     current,  ///< Its state is the view's.
-    resized,  ///< The view has another size now: it may be composed unscaled, from the top left, until the next image.
+    resized,  ///< The view has another size and nothing was painted at it: it may be composed unscaled, from the top left.
     stale,    ///< Its view or its device is gone: give it back without composing it again.
 };
 
@@ -318,8 +318,9 @@ public:
     UiViewToken                       token{0};
     std::uint64_t                     generation{0};
     std::uint64_t                     lineage{0};
-    std::uint64_t                     popupEpoch{0};  // of the popup shown: a copy overtaken by its closing is discarded
+    std::uint64_t                     popupEpoch{0};           // of the popup shown: a copy overtaken by its closing is discarded
     std::uint64_t                     number{0};
+    std::uint64_t                     publishedGeneration{0};  // of the last page image published
     std::size_t                       frames{0};
     UiStatistics                      statistics{};
     bool                              publishing{false};
@@ -393,7 +394,8 @@ public:
         if (!core)
             return UiValidity::stale;
         std::lock_guard lock(core->mutex);
-        if (core->lineage != lineage)
+        // Once an image of a later state was published, the old one has nothing left to stand in for.
+        if (core->lineage != lineage || core->publishedGeneration > image.generation)
             return UiValidity::stale;
         return core->generation == image.generation ? UiValidity::current : UiValidity::resized;
     }
@@ -428,8 +430,10 @@ public:
         std::lock_guard                  lock(core->mutex);
         core->invalidateLocked(true, gone);
         core->popupRect.reset();
-        core->view = view;
-        core->size = size;
+        core->repaint      = {};  // of the earlier view's adapter, which may be gone
+        core->repaintAsked = false;
+        core->view         = view;
+        core->size         = size;
         return ++core->token;
     }
     /// The view is gone: nothing is offered until another begins. Without effect for an earlier token.
@@ -440,8 +444,9 @@ public:
             return;
         core->invalidateLocked(true, gone);
         core->popupRect.reset();
-        core->view    = 0;
-        core->repaint = {};
+        core->view         = 0;
+        core->repaint      = {};
+        core->repaintAsked = false;
     }
     /// The view's size or scale changed: images of another size are no longer offered.
     void resize(UiViewToken view, UiSize size) {
@@ -458,7 +463,8 @@ public:
         std::lock_guard                  lock(core->mutex);
         if (view != core->token || core->view == 0)
             return;
-        if (!area && core->popupRect) {
+        // An image of another size is not moved to the new rectangle, and a copy of it in progress is discarded.
+        if (core->popupRect && (!area || area->size != core->popupRect->size)) {
             ++core->popupEpoch;
             core->retireLocked(core->popup, gone);
         }
@@ -556,9 +562,11 @@ public:
                 auto& state = layer == UiLayer::page ? core->page : core->popup;
                 if (state.latest && !state.latest->composed)
                     ++core->statistics.abandoned;
-                slot->number       = ++core->number;
-                slot->composed     = false;
-                state.latest       = slot;
+                slot->number   = ++core->number;
+                slot->composed = false;
+                state.latest   = slot;
+                if (layer == UiLayer::page)
+                    core->publishedGeneration = core->generation;
                 core->repaintAsked = false;
                 ++core->statistics.copies;
                 result = UiImageId{core->view, core->generation, slot->number};
