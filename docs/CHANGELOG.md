@@ -15,6 +15,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- ADR-031 1.3 proposes the interface texture of a windowless view: what the browser lends, the engine's copy, its identity and invalidation, synchronization, images in flight and a CPU path asked for by name ([ADR-031](adr/ADR-031-surface-de-rendu-natif.md), #1017)
 - What the pinned CEF hands to a windowless view on Linux, and the probe that shows it: the accelerated paint is observed on an AMD GPU under ozone Wayland, not under Xvfb or with the frontend's GPU switches ([CEF_OFFSCREEN](CEF_OFFSCREEN.md), #1016)
 - `WebFrontNativeRendering --window --report` on macOS measures the Metal window with the display's own times: intervals, displayed rate, latency of a camera change, and what a blocked page script or a miniaturized window does ([NATIVE_RENDERING_MACOS](NATIVE_RENDERING_MACOS.md#measuring-the-window), #932)
 - `WebFrontNativeRendering --window --report` measures the Windows window: GPU time of each frame, and when the composed desktop first showed it, read by DXGI desktop duplication from a marker drawn in the frame; first campaign on a 60 Hz screen (#932)
