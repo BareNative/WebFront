@@ -48,23 +48,26 @@ struct Scene {
 
 /// A producer thread stopped in the middle of its copy until the test lets it finish.
 class BlockedPaint {
-    std::binary_semaphore entered{0};
-    std::binary_semaphore finish{0};
-    std::thread           thread;
+    std::binary_semaphore             entered{0};
+    std::binary_semaphore             finish{0};
+    std::thread                       thread;
+    std::shared_ptr<UiTextureControl> control;
+    bool                              blocked{false};
 
 public:
     std::optional<std::expected<UiImageId, UiPublishFailure>> result;
 
-    BlockedPaint(Scene& scene, TestInterfaceProducer& producer, std::uint32_t mark) {
+    BlockedPaint(Scene& scene, TestInterfaceProducer& producer, std::uint32_t mark) : control(scene.factory->control) {
         scene.factory->control->duringCopy = [this] {
-            entered.release();
-            finish.acquire();
+            if (!std::exchange(blocked, true)) {  // only this paint: the callable stays while any thread may run it
+                entered.release();
+                finish.acquire();
+            }
         };
         thread = std::thread([this, &producer, mark] {
             result = producer.paint(mark);
         });
         entered.acquire();
-        scene.factory->control->duringCopy = {};
     }
     BlockedPaint(const BlockedPaint&)            = delete;
     BlockedPaint& operator=(const BlockedPaint&) = delete;
@@ -74,6 +77,7 @@ public:
         if (thread.joinable()) {
             finish.release();
             thread.join();
+            control->duringCopy = {};
         }
     }
     ~BlockedPaint() {
@@ -329,6 +333,23 @@ const Scenario popupResized{
                     1,
                     {2, 2}});
                 checkEqual(shownPopup(*scene.exchange->acquire()), 5U);
+            });
+            then("a held frame stops showing the popup once it closed", [&] {
+                auto held = scene.exchange->acquire();
+                require(held->popup() != nullptr);
+                view.hidePopup();
+                check(held->popup() == nullptr);
+                check(held->popupRect().size.empty());
+                check(held->page() != nullptr);
+            });
+            then("a late paint of the old size is refused", [&] {
+                view.showPopup({
+                    1,
+                    1,
+                    {2, 3}});
+                auto late = view.paintPopup(7, {2, 2});
+                require(!late.has_value());
+                check(late.error().error == UiPublishError::wrongSize);
             });
             then("resized, the old image is not composed at the new rectangle", [&] {
                 view.showPopup({

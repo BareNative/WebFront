@@ -156,10 +156,12 @@ private:
 
 /// The mark of what a frame shows: the page's, or the popup's.
 [[nodiscard]] inline std::uint32_t shown(const UiFrame& frame) {
-    return frame.page() ? static_cast<const TestUiTexture*>(frame.page())->mark : 0;
+    const auto* texture = static_cast<const TestUiTexture*>(frame.page());  // read once: a popup may close meanwhile
+    return texture ? texture->mark : 0;
 }
 [[nodiscard]] inline std::uint32_t shownPopup(const UiFrame& frame) {
-    return frame.popup() ? static_cast<const TestUiTexture*>(frame.popup())->mark : 0;
+    const auto* texture = static_cast<const TestUiTexture*>(frame.popup());  // read once: a popup may close meanwhile
+    return texture ? texture->mark : 0;
 }
 
 }  // namespace webfront::graphics::testing

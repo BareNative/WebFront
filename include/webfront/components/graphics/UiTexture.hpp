@@ -140,7 +140,7 @@ using UiViewToken = std::uint64_t;
 enum class UiPublishError : std::uint8_t {
     stopped,      ///< The exchange is stopped.
     staleView,    ///< The view was replaced or ended: a late callback.
-    wrongSize,    ///< The page at a size that is no longer the view's: a late callback.
+    wrongSize,    ///< A size that is no longer that of the view, or of its popup: a late callback.
     noPopup,      ///< A popup image while no popup is shown.
     wrongSource,  ///< Pixels in memory where a shared image was chosen, or the other way round (ADR-031, section 11.6).
     busy,         ///< Another image is being copied: publish from one thread.
@@ -340,6 +340,15 @@ class UiFrame {
     UiRect                                  popupArea{};
     UiSize                                  viewSize{};
     std::uint64_t                           lineage{0};
+    std::uint64_t                           popupState{0};  // the popup epoch the frame's popup belongs to
+
+    /// Whether the popup the frame holds is still shown, at the size it was painted at.
+    [[nodiscard]] bool popupShown() const noexcept {
+        if (!core || !popupSlot)
+            return false;
+        std::lock_guard lock(core->mutex);
+        return core->popupEpoch == popupState;
+    }
 
 public:
     UiFrame() = default;
@@ -349,19 +358,28 @@ public:
             UiImageId                               id,
             UiRect                                  area,
             UiSize                                  size,
-            std::uint64_t                           state)
-        : core(std::move(exchange)), pageSlot(std::move(page)), popupSlot(std::move(popup)), image(id), popupArea(area), viewSize(size), lineage(state) { }
+            std::uint64_t                           state,
+            std::uint64_t                           popupEpoch)
+        : core(std::move(exchange)),
+          pageSlot(std::move(page)),
+          popupSlot(std::move(popup)),
+          image(id),
+          popupArea(area),
+          viewSize(size),
+          lineage(state),
+          popupState(popupEpoch) { }
     UiFrame(UiFrame&& other) noexcept = default;
     UiFrame& operator=(UiFrame&& other) noexcept {
         if (this != &other) {
             release();
-            core      = std::move(other.core);
-            pageSlot  = std::move(other.pageSlot);
-            popupSlot = std::move(other.popupSlot);
-            image     = other.image;
-            popupArea = other.popupArea;
-            viewSize  = other.viewSize;
-            lineage   = other.lineage;
+            core       = std::move(other.core);
+            pageSlot   = std::move(other.pageSlot);
+            popupSlot  = std::move(other.popupSlot);
+            image      = other.image;
+            popupArea  = other.popupArea;
+            viewSize   = other.viewSize;
+            lineage    = other.lineage;
+            popupState = other.popupState;
         }
         return *this;
     }
@@ -375,12 +393,13 @@ public:
     [[nodiscard]] UiTexture* page() const noexcept {
         return pageSlot ? pageSlot->texture.get() : nullptr;
     }
-    /// The popup to compose above the page at popupRect(), or null.
+    /// The popup to compose above the page at popupRect(), or null: also once the view closed or resized it, so ask again at
+    /// every composition.
     [[nodiscard]] UiTexture* popup() const noexcept {
-        return popupSlot ? popupSlot->texture.get() : nullptr;
+        return popupShown() ? popupSlot->texture.get() : nullptr;
     }
     [[nodiscard]] UiRect popupRect() const noexcept {
-        return popupArea;
+        return popupShown() ? popupArea : UiRect{};
     }
     /// The identity of the page's image.
     [[nodiscard]] UiImageId id() const noexcept {
@@ -502,7 +521,7 @@ public:
                 return refuse(UiPublishError::wrongSource);
             if (layer == UiLayer::popup && !core->popupRect)
                 return refuse(UiPublishError::noPopup);
-            if (size.empty() || (layer == UiLayer::page && size != core->size))
+            if (size.empty() || size != (layer == UiLayer::page ? core->size : core->popupRect->size))
                 return refuse(UiPublishError::wrongSize);
             if (core->publishing)
                 return refuse(UiPublishError::busy);
@@ -606,7 +625,8 @@ public:
             core->popupRect.value_or(UiRect{}
             ),
             core->size,
-            core->lineage
+            core->lineage,
+            core->popupEpoch
         };
     }
 
