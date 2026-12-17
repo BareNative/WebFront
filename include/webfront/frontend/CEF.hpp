@@ -1047,6 +1047,12 @@ inline std::atomic<bool>& offscreenStarted() {
     return started;
 }
 
+/// Set once a CEFFrontend window started CEF: a windowless runtime cannot start it again afterwards.
+inline std::atomic<bool>& frontendStarted() {
+    static std::atomic<bool> started{false};
+    return started;
+}
+
 inline void openWindow(std::string                                            url,
                        webfront::detail::BoundContentPolicy                   contentPolicy,
                        CefRefPtr<SimpleCEFClient>                             client                 = nullptr,
@@ -1062,6 +1068,7 @@ inline void openWindow(std::string                                            ur
         throw std::logic_error("CEFFrontend: open() is already running; a process opens one window at a time");
     if (offscreenStarted())
         throw std::logic_error("CEFFrontend: an off-screen runtime started CEF in this process; a process has one CEF");
+    frontendStarted() = true;
     setKeychainEnvironment();
     // Build platform-appropriate CefMainArgs
     auto [argc, argv_vec] = getCommandLineArgs();

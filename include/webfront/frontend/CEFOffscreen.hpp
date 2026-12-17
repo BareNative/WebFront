@@ -124,8 +124,8 @@ class OffscreenRuntime {
 public:
     /// Throws std::logic_error when the process already used CEF here, std::runtime_error when CEF cannot start.
     explicit OffscreenRuntime(OffscreenSettings options) {
-        if (frontend::uiExecutorHostOf<frontend::CEFFrontend>().executor().available())
-            throw std::logic_error("OffscreenRuntime: CEFFrontend is running; a process has one CEF");
+        if (detail::frontendStarted())
+            throw std::logic_error("OffscreenRuntime: CEFFrontend started CEF in this process, which has one CEF");
         if (!options.wake)
             throw std::logic_error("OffscreenRuntime: the host gave no way to wake its loop");
         if (detail::offscreenStarted())
@@ -385,6 +385,7 @@ public:
     }
     void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString& error) override {
         view->failure = "the render process ended: " + error.ToString();
+        view->exchange.endView(view->token);  // nothing will update the last image
     }
 
 private:

@@ -16,11 +16,14 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -108,6 +111,47 @@ Seen look(graphics::UiTextureExchange& exchange) {
     const auto  offset = (std::size_t{texture->size.height / 2} * texture->size.width + texture->size.width / 2) * 4;
     const auto* pixel  = texture->bytes.data() + offset;  // B, G, R, A
     return {(std::uint32_t{pixel[2]} << 16) | (std::uint32_t{pixel[1]} << 8) | pixel[0], frame->size(), frame->id().number};
+}
+
+/// The parent of a process, 0 when it is gone (Linux).
+int parentOf(int process) {
+    std::ifstream     file("/proc/" + std::to_string(process) + "/stat");
+    const std::string line{std::istreambuf_iterator<char>(file), {}};
+    const auto        name = line.rfind(')');  // the command's name may hold anything
+    return name == std::string::npos || name + 4 >= line.size() ? 0 : std::atoi(line.c_str() + name + 4);
+}
+
+std::string commandLineOf(int process) {
+    std::ifstream file("/proc/" + std::to_string(process) + "/cmdline", std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+/// SIGKILLs the render processes this program started (Linux). They are what CEF's zygotes forked, and may still show
+/// the zygote's command line: CEF was given a copy of argv, so a forked process cannot rewrite what /proc shows.
+int killRenderers() {
+    const auto zygote = [](const std::string& line) {
+        return line.find("--type=zygote") != std::string::npos;
+    };
+    std::vector<int> found;
+    for (const auto& entry : std::filesystem::directory_iterator("/proc")) {
+        const auto name = entry.path().filename().string();
+        if (name.empty() || name.find_first_not_of("0123456789") != std::string::npos)
+            continue;
+        const int process = std::stoi(name);
+        const int parent  = parentOf(process);
+        if (parent <= 1 || !(commandLineOf(process).find("--type=renderer") != std::string::npos || zygote(commandLineOf(process)))
+            || !zygote(commandLineOf(parent)))
+            continue;
+        for (int ancestor = parent; ancestor > 1; ancestor = parentOf(ancestor))
+            if (ancestor == ::getpid()) {
+                found.push_back(process);
+                break;
+            }
+    }
+    int killed = 0;
+    for (const int process : found)
+        killed += ::kill(process, SIGKILL) == 0;
+    return killed;
 }
 
 constexpr const char* page = R"html(<!DOCTYPE html>
@@ -368,6 +412,22 @@ int run() {
         std::lock_guard lock(mutex);
         require(provenView != 0 && provenView != first, "the new view has no proof of its own");
     }
+
+    // A render process that dies takes its image with it.
+    require(killRenderers() > 0, "no render process was found");
+    require(loop.until([&] {
+        return !container->failure().empty();
+    }),
+            "the death of the render process was not reported");
+    require(!exchange.acquire().has_value(), "an image of a dead page is still offered");
+    require(session->remount(container).has_value(), "the view was not remounted");
+    require(container->hostSurface({.handle = &windowSurface, .geometry = geometry}).has_value(), "the surface was refused after the crash");
+    require(loop.until(
+                [&] {
+                    return count() == 3 && look(exchange).colour == red;
+                },
+                30s),
+            "no image of the remounted view");
 
     // Closing does not wait for a page whose script never returns.
     call("offscreen.block");
