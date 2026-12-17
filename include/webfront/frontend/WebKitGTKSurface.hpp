@@ -1205,7 +1205,7 @@ private:
     graphics::RoutedInput                              input{};
     graphics::MouseStream                              mouse{};
     graphics::Point                                    lastPointer{};
-    graphics::Recipient                                mouseOwner{graphics::Recipient::none};
+    std::optional<graphics::Recipient>                 mouseOwner;  ///< Of the press seen, until every button is up.
     graphics::Recipient                                pinchOwner{graphics::Recipient::none};
     double                                             pinchedTo{1.0};
     std::map<graphics::ContactId, graphics::Recipient> touches;
@@ -1387,7 +1387,7 @@ inline bool Window::routeEvent(Object event) {
                 return false;
             lastPointer      = *position;
             const auto route = input.router->pointer(mouse.move(lastPointer, now()));
-            return mouse.buttons() != 0 || mouseOwner == Recipient::scene ? mouseOwner != Recipient::page : route.to != Recipient::page;
+            return mouse.buttons() != 0 ? mouseOwner != Recipient::page : route.to != Recipient::page;
         }
         case 2:    // button press
         case 3: {  // button release
@@ -1396,6 +1396,8 @@ inline bool Window::routeEvent(Object event) {
             lastPointer       = *position;
             const auto number = g.eventButton(event);
             const auto button = number == 1 ? 1U : number == 3 ? 2U : number == 2 ? 4U : number == 8 ? 8U : number == 9 ? 16U : 0U;
+            if (button == 0)
+                return false;  // a button the router has no bit for is the page's
             if (type == 2) {
                 const bool first = mouse.buttons() == 0;
                 const auto route = input.router->pointer(mouse.down(button, lastPointer, now()));
@@ -1405,9 +1407,10 @@ inline bool Window::routeEvent(Object event) {
             }
             if (const auto up = mouse.up(button, lastPointer, now()))
                 static_cast<void>(input.router->pointer(*up));
-            const bool stops = mouseOwner != Recipient::page;
+            // A release whose press was not seen goes to the page, which may have had it before the routing.
+            const bool stops = mouseOwner && *mouseOwner != Recipient::page;
             if (mouse.buttons() == 0)
-                mouseOwner = Recipient::none;
+                mouseOwner.reset();
             return stops;
         }
         case 7:  // the pointer left the window
