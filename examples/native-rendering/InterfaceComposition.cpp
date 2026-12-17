@@ -396,6 +396,7 @@ int run(const Options& options) {
         double      gpu        = 0;
         std::size_t gpuSamples = 0;
         bool        blocked    = false;
+        auto        stalledAt  = std::chrono::steady_clock::time_point{};  // when the page said it was about to stall
         const auto  follow     = loop.turn;
         loop.turn              = [&] {
             follow();
@@ -414,6 +415,8 @@ int run(const Options& options) {
                 view->container->key({.down = true, .code = 'A'});
                 view->container->key({.down = false, .code = 'A'});
             }
+            if (blocking && stalledAt == std::chrono::steady_clock::time_point{})
+                stalledAt = now;
             if (options.block && !blocked && now - began >= length / 2) {
                 blocked = true;
                 target->jsFunction("ui.block")(1000);
@@ -421,7 +424,9 @@ int run(const Options& options) {
         };
         recorder.start();
         loop.run(std::chrono::duration_cast<std::chrono::milliseconds>(length));
-        namespace measure = graphics::measure;
+        // The page stalls for 1 s, 50 ms after it said so: a run that ended before measured something else.
+        const auto stalled = stalledAt != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() - stalledAt >= 1100ms;
+        namespace measure  = graphics::measure;
         measure::Trace trace{.name  = std::string(options.engineOnly                                      ? "engine-only"
                                                   : composition == graphics::Composition::uiTextureUpload ? "uploaded"
                                                                                                           : "shared")
@@ -454,7 +459,13 @@ int run(const Options& options) {
                 std::cerr << "cannot write " << (directory / (trace.name + extension)).string() << '\n';
             return static_cast<bool>(file);
         };
-        if (!write(".csv", measure::samplesCsv(trace)) || !write(".json", measure::toJson(measure::summarize(trace))))
+        if (options.block && !stalled) {
+            std::cerr << "the measure is not valid: the page did not stall for its second during the run\n";
+            return 1;
+        }
+        // The protocol's summary counts the copies of a frame; how many images of the interface the run copied is beside it.
+        const auto run = "{\"imagesCopied\":" + std::to_string(copies) + ",\"frames\":" + std::to_string(trace.frames.size()) + "}\n";
+        if (!write(".csv", measure::samplesCsv(trace)) || !write(".json", measure::toJson(measure::summarize(trace))) || !write(".run.json", run))
             return 1;
         std::printf("measure %s: %zu frames, %llu images copied, %.0f MiB (PSS, %zu processes)\n",
                     trace.name.c_str(),

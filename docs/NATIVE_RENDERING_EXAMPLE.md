@@ -107,7 +107,7 @@ and headers and Xlib) draws the same Boing Ball with Vulkan, composes over it a 
 | `--block` | Holds the page's JavaScript for one second and counts the frames presented meanwhile. |
 | `--resize` | Enlarges the window during the run and checks that scene and interface follow. |
 | `--popup` | Opens the page's drop-down list and checks that it is composed above the page, then leaves. |
-| `--measure dir` | Records the run ([format](PRESENTATION_MEASURE.md#format)) instead of checking it; with `--engine-only` or `--inputs` (the latter on a still page only). |
+| `--measure dir` | Records the run ([format](PRESENTATION_MEASURE.md#format)) instead of checking it; `<name>.run.json` counts the images of the interface the run copied. With `--engine-only` or `--inputs` (the latter on a still page only). A `--block` run needs `--seconds` above 3, or it fails: the page must stall within it. |
 | `--device name` | A Vulkan device by a part of its name; a discrete GPU by default. |
 | `--capture file.ppm` | Writes the last composed image. |
 
