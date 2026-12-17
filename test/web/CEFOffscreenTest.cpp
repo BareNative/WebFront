@@ -274,6 +274,9 @@ int run() {
         auto other = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, accelerated, webfront::detail::BoundContentPolicy{origin + "/", {}});
         const auto refused = graphics::Session::attach(loop.runtime->executor(), other, {.capabilities = wanted, .url = origin + "/index.html"});
         require(!refused && refused.error().message.find("uploaded") != std::string::npos, "the refusal gives no reason");
+        graphics::UiTextureExchange beside{std::make_shared<PixelFactory>(), {.composition = graphics::Composition::adjacentViewport}};
+        auto adjacent = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, beside, webfront::detail::BoundContentPolicy{origin + "/", {}});
+        require(adjacent->offer().configurations.empty(), "a composition a windowless view cannot give was offered");
         const auto foreign = graphics::Session::attach(loop.runtime->executor(), container, {.capabilities = wanted, .url = "http://example.invalid/"});
         require(!foreign && foreign.error().error == graphics::AttachError::hostFailure, "a URL outside the policy was mounted");
     }

@@ -459,9 +459,14 @@ public:
 private:
     void publish(const graphics::UiSource& image) {
         // The exchange refuses an image of another size than the view's: a late one.
-        if (const auto published = view->exchange.publish(view->token, graphics::UiLayer::page, image); !published)
-            if (!published.error().diagnostic.empty())
-                view->failure = published.error().diagnostic;
+        const auto published = view->exchange.publish(view->token, graphics::UiLayer::page, image);
+        if (published || published.error().diagnostic.empty())
+            return;
+        view->failure = published.error().diagnostic;
+        // A shared image the engine cannot take will not come out better: the image of before must not pass for the page.
+        // Uploaded pixels are asked for again by the exchange.
+        if (view->exchange.composition() == graphics::Composition::uiTexture)
+            view->exchange.endView(view->token);
     }
     /// This view will not give the interface: say why, and offer nothing of it. The application may ask for the CPU path.
     void refuseImages(const char* why) {
@@ -518,6 +523,8 @@ public:
         if (!shared->running)
             return graphics::Offer::none("CEF has ended");
         const auto composition = exchange.composition();
+        if (composition != graphics::Composition::uiTexture && composition != graphics::Composition::uiTextureUpload)
+            return graphics::Offer::none("a windowless view gives an interface texture only: shared (uiTexture) or uploaded (uiTextureUpload)");
     #ifdef __linux__
         if (composition == graphics::Composition::uiTexture && !shared->accelerated)
             return graphics::Offer::none("the runtime was started without acceleration: it offers uiTextureUpload only");
