@@ -31,6 +31,7 @@
     #include <fstream>
     #include <functional>
     #include <iostream>
+    #include <map>
     #include <memory>
     #include <mutex>
     #include <optional>
@@ -85,8 +86,9 @@ inline webfront::graphics::measure::DisplayKind declaredDisplay() {
 
 /// What the engine's and Metal's threads record.
 struct Recorder {
-    std::mutex mutex;
-    RunSamples samples;  ///< Under `mutex`.
+    std::mutex                      mutex;
+    RunSamples                      samples;  ///< Under `mutex`.
+    std::map<std::uint64_t, double> gpuMs;    ///< Under `mutex`: frame sequence, how long the GPU ran its command buffer.
 };
 
 /// What the middle of the measured window did to the run.
@@ -219,7 +221,8 @@ inline int runMacWindow(double                                                  
                         std::uint32_t                                                                    load,
                         double                                                                           rate,
                         std::function<std::string(webfront::frontend::cocoasurface::Window&, Controls&)> drive   = {},
-                        const MacMeasure&                                                                measure = {}) {
+                        const MacMeasure&                                                                measure = {},
+                        MetalEngine::Shading                                                             shading = MetalEngine::Shading::gpu) {
     using namespace std::chrono_literals;
     namespace gfx   = webfront::graphics;
     namespace cocoa = webfront::frontend::cocoasurface;
@@ -310,11 +313,16 @@ inline int runMacWindow(double                                                  
     const auto           recorder = std::make_shared<macstage::Recorder>();
     const auto           offset   = macstage::steadyMinusUptime();
     MetalEngine::Options drawing;
-    Presenter::Options   presenting;
+    drawing.shading = shading;
+    Presenter::Options presenting;
     if (measure.report) {
         drawing.displayed = [recorder, offset](std::uint64_t sequence, double seconds) {
             const std::scoped_lock lock{recorder->mutex};
             recorder->samples.displayed[sequence] = static_cast<std::int64_t>(seconds * 1e9) + offset;
+        };
+        drawing.timed = [recorder](std::uint64_t sequence, double seconds) {
+            const std::scoped_lock lock{recorder->mutex};
+            recorder->gpuMs[sequence] = seconds * 1e3;
         };
         presenting.observe = [recorder](const FrameEvent& event) {
             const std::scoped_lock lock{recorder->mutex};
@@ -373,15 +381,17 @@ inline int runMacWindow(double                                                  
     if (measure.report) {
         const std::scoped_lock lock{recorder->mutex};
         namespace m = webfront::graphics::measure;
-        m::Trace trace;
-        trace.name           = "macOS panel (Metal, WKWebView)";
-        trace.clock          = "std::chrono::steady_clock; display stamps converted from mach_absolute_time";
-        trace.sources        = {m::Source::cpuClock, m::Source::cpuClock, m::Source::cpuClock, m::Source::compositorFeedback};
-        trace.display        = macstage::declaredDisplay();
-        trace.targetHz       = rate;
-        trace.frames         = runFrames(recorder->samples, measuredFrom, measuredTo);
-        trace.cpuPercent     = cpuPercent;
-        trace.copiesPerFrame = 2;  // the CPU's pixels into a Metal buffer, the buffer into the drawable
+        m::Trace   trace;
+        const bool onCpu = shading == MetalEngine::Shading::cpu;
+        trace.name       = std::string("macOS panel (Metal, WKWebView, ") + (onCpu ? "CPU" : "GPU") + " ray tracing)";
+        trace.clock      = "std::chrono::steady_clock; display stamps converted from mach_absolute_time";
+        trace.sources    = {m::Source::cpuClock, m::Source::cpuClock, m::Source::cpuClock, m::Source::compositorFeedback};
+        trace.display    = macstage::declaredDisplay();
+        trace.targetHz   = rate;
+        trace.frames     = runFrames(recorder->samples, measuredFrom, measuredTo);
+        trace.cpuPercent = cpuPercent;
+        // The CPU's pixels into a Metal buffer and that buffer into the drawable, or the shader's buffer into the drawable.
+        trace.copiesPerFrame = onCpu ? 2 : 1;
         std::vector<std::string> notes{
             "scene " + std::to_string(scenePixels.width) + "x" + std::to_string(scenePixels.height) + " pixels, load " + std::to_string(load),
             "maximum refresh of the screen reported by AppKit: " + std::to_string(environment_.maxFramesPerSecond) + " Hz, on " + environment_.device,
@@ -390,6 +400,13 @@ inline int runMacWindow(double                                                  
             "the window was unseen at " + std::to_string(disturbance.hidden) + " of " + std::to_string(disturbance.samples) + " looks",
             "input: a camera change posted to the controls of the scene, not an event of the system",
             "clock offset drift over the run: " + std::to_string((macstage::steadyMinusUptime() - offset) / 1000) + " us"};
+        std::vector<double> gpu;
+        for (const auto& frame : trace.frames)
+            if (const auto timed = recorder->gpuMs.find(frame.sequence); timed != recorder->gpuMs.end())
+                gpu.push_back(timed->second);
+        char times[128];
+        std::snprintf(times, sizeof(times), "p50 %.2f ms, p99 %.2f ms, max %.2f ms", quantileOf(gpu, 0.5), quantileOf(gpu, 0.99), quantileOf(gpu, 1.0));
+        notes.push_back("GPU time of a command buffer (" + std::string(onCpu ? "copies only" : "shader and copy") + "): " + times);
         if (!disturbance.what.empty())
             notes.push_back(disturbance.what + " for " + std::to_string((disturbance.to - disturbance.from) / 1'000'000)
                             + " ms: " + std::to_string(displayedBetween(recorder->samples, disturbance.from, disturbance.to)) + " frames displayed meanwhile");

@@ -47,7 +47,7 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   events only, and [no touch, stylus, software keyboard or screen reader](INPUT_DEVICE_QUALIFICATION.md) was tried. Input
   latency was [measured once, on macOS, to GPU completion](INPUT_ROUTING_MEASURE.md). macOS has an AppKit
   window with a `CAMetalLayer` beside a WKWebView ([guide](NATIVE_RENDERING_MACOS.md)) that lends the layer as a `cocoaLayer`
-  surface to the example's Metal engine (the scene is ray traced on the CPU, Metal presents); verified on an Apple M2 with one
+  surface to the example's Metal engine (the scene is ray traced by a compute shader, or on the CPU on request); verified on an Apple M2 with one
   screen, the presentation measure not yet run on it; the page cannot be drawn over that scene with public API (the web
   view stays opaque, the overlay is refused with its measure, [guide](NATIVE_RENDERING_MACOS_OVERLAY.md)). Windows has a
   Win32 window with a scene HWND beside a windowed WebView2 ([guide](NATIVE_RENDERING_WINDOWS.md)) that lends the HWND as a

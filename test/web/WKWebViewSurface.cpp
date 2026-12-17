@@ -242,6 +242,36 @@ void submitLeased(nativerender::MetalEngine& engine, std::shared_ptr<gfx::Lease>
     });
 }
 
+/// The compute shader of the engine draws what boing::pixel(), its reference, computes: the opaque ball, and the glass one with
+/// its beams under load.
+int gpuFrame() {
+    auto                      run = start();
+    nativerender::MetalEngine engine;
+    int                       status = 0;
+    for (const bool glass : {false, true}) {
+        const auto frame  = nativerender::frameAt(1, 100, nativerender::Settings{.load = glass ? 8U : 1U}, 320, 240);
+        const auto pixels = engine.renderToMemory(frame, run.window->sceneLayer());
+        require(pixels.has_value(), pixels ? std::string() : pixels.error());
+        int wrong = 0;
+        for (int y = 0; y < 240; ++y)
+            for (int x = 0; x < 320; ++x) {
+                const auto rgba     = boing::pixel(frame.ball, x, y);
+                const auto expected = 0xFF000000U | ((rgba & 0xFFU) << 16) | (rgba & 0xFF00U) | ((rgba >> 16) & 0xFFU);
+                const auto found    = (*pixels)[static_cast<std::size_t>(y) * 320 + static_cast<std::size_t>(x)];
+                for (int shift = 0; shift < 24; shift += 8)
+                    if (std::abs(static_cast<int>((found >> shift) & 0xFF) - static_cast<int>((expected >> shift) & 0xFF)) > 12) {
+                        ++wrong;
+                        break;
+                    }
+            }
+        std::cout << (glass ? "glass" : "opaque") << " ball: " << wrong << " of " << 320 * 240 << " pixels differ\n";
+        // Edges and the noisy haze of the glass ball round differently; a wrong port differs over whole areas.
+        if (wrong > 320 * 240 / 50)
+            status = 1;
+    }
+    return status;
+}
+
 int conformance(bool overlay = false) {
     const auto failures = gfx::adapterConformance([overlay](gfx::AdapterKind kind) {
         return std::make_unique<CocoaDriver>(kind, overlay);
@@ -253,9 +283,9 @@ int conformance(bool overlay = false) {
 
 /// A real Metal engine presents the scene into the layer the window lent: frames complete, the display takes them, and the lease
 /// goes back only after the command buffer.
-int present() {
+int present(nativerender::MetalEngine::Shading shading = nativerender::MetalEngine::Shading::gpu) {
     auto                      run = start();
-    nativerender::MetalEngine engine;
+    nativerender::MetalEngine engine{nativerender::MetalEngine::Options{.shading = shading}};
     const auto                env = run.window->environment();
     std::cout << "Metal device " << env.device << ", scale " << env.scale << ", up to " << env.maxFramesPerSecond << " Hz\n";
     require(env.metal, "no Metal device: " + env.diagnostic);
@@ -1268,6 +1298,10 @@ int main(int argc, char** argv) {
             return overlayHud(true);
         if (mode == "present")
             return present();
+        if (mode == "present-cpu")
+            return present(nativerender::MetalEngine::Shading::cpu);
+        if (mode == "gpu-frame")
+            return gpuFrame();
         if (mode == "resize")
             return resize();
         if (mode == "zero-size")
