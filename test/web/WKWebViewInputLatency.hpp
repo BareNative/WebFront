@@ -45,7 +45,8 @@ enum class Load : std::uint8_t { idle, animated, blocked };
 /// The stamps of the sample in flight, written by the threads that see it pass.
 struct Stamps {
     std::atomic<std::int64_t> injected{0}, delivered{0}, submitted{0}, completed{0};
-    std::atomic<double>       wanted{0};  ///< The camera distance that marks the frame answering the sample.
+    std::atomic<double>       wanted{0};    ///< The camera distance that marks the frame answering the sample.
+    std::atomic<int>          expected{0};  ///< The number of the press in flight, as the page counts them.
 
     /// The engine's side of the input: it changes what the next frame shows.
     void deliver(nativerender::Controls& controls) {
@@ -134,14 +135,15 @@ inline std::vector<Cell> measurePath(Path path, int samples, int blockedSamples,
     Stamps                 stamps;
     nativerender::Controls controls{nativerender::Settings{.load = 2}};
     App                    app{webfront::WebFrontConfig{.port = "0"}};
-    app.cppFunction("latency.input", [&stamps, &controls] {
-        stamps.deliver(controls);
+    app.cppFunction("latency.input", [&stamps, &controls](int press) {
+        if (press == stamps.expected)  // the answer to a press already given up is nobody's
+            stamps.deliver(controls);
     });
     app.onUIStarted([](App::UI ui) {
-        ui.addScript(
-            "document.body.style.cssText='margin:0;background:transparent';document.documentElement.style.background='transparent';"
-            "document.body.innerHTML=\"<div id='moving' style='position:absolute;left:10px;top:10px;width:40px;height:40px;background:#c33'></div>\";"
-            "addEventListener('pointerdown',()=>{if(window.relay)webFront.cppFunction('latency.input')()});webFront.ready.then(()=>{window.ready=true});");
+        ui.addScript("document.body.style.cssText='margin:0;background:transparent';document.documentElement.style.background='transparent';"
+                     "document.body.innerHTML=\"<div id='moving' style='position:absolute;left:10px;top:10px;width:40px;height:40px;background:#c33'></div>\";"
+                     "addEventListener('pointerdown',()=>{if(window.relay)webFront.cppFunction('latency.input')(window.presses=(window.presses||0)+1)});"
+                     "webFront.ready.then(()=>{window.ready=true});");
     });
     app.start();
 
@@ -232,8 +234,11 @@ inline std::vector<Cell> measurePath(Path path, int samples, int blockedSamples,
     std::minstd_rand  random{1003};
     for (const auto load : {Load::idle, Load::animated, Load::blocked}) {
         if (load == Load::animated)
-            static_cast<void>(window->evaluate("(function move(t){document.getElementById('moving').style.transform='translateX('+(t%1000)/5+'px)';"
-                                               "requestAnimationFrame(move)})(0)"));
+            static_cast<void>(
+                window->evaluate("(function move(t){if(window.still)return;document.getElementById('moving').style.transform='translateX('+(t%1000)/5+'px)';"
+                                 "requestAnimationFrame(move)})(0)"));
+        if (load == Load::blocked)
+            static_cast<void>(window->evaluate("window.still=true"));
         gfx::measure::Trace trace;
         trace.name                                                                 = "input latency";
         trace.clock                                                                = "std::chrono::steady_clock";
@@ -255,7 +260,9 @@ inline std::vector<Cell> measurePath(Path path, int samples, int blockedSamples,
             stamps.delivered = 0;
             stamps.submitted = 0;
             stamps.completed = 0;
-            stamps.injected  = now();
+            if (path == Path::page)
+                ++stamps.expected;
+            stamps.injected = now();
             id target = path == Path::page ? cocoa::msg(content, "hitTest:", at) : path == Path::regions ? cocoa::msg(content, "hitTest:", at) : toolkitView;
             press(1UL, target);
             if (path == Path::regions) {
