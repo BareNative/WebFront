@@ -204,7 +204,7 @@ if (auto frame = interface.acquire()) {                              // the engi
 that the application asks for by name, with an exchange of that composition:
 
 - `Composition::uiTextureUpload`: the page is painted in memory and the engine uploads the pixels;
-- `Composition::uiTexture` (Linux): the runtime is started with `OffscreenSettings::accelerated`, the browser lends each
+- `Composition::uiTexture` (Linux, Wayland session): the runtime is started with `OffscreenSettings::accelerated`, the browser lends each
   image as a DMA-BUF during `OnAcceleratedPaint` and the engine copies it before the call returns; nothing of it, a
   descriptor included, is kept. Where the browser paints in memory after all (no accelerated painting), or the engine
   cannot import the image (another GPU, a layout it cannot read), the view offers nothing and `failure()` says why. The
@@ -235,7 +235,26 @@ int main() {
   a hidden view does not paint. CEF 156 paints one pixel per unit of the view rectangle it is given, so the adapter gives
   it the size in pixels and applies the scale as a zoom: the page keeps its logical CSS size and its `devicePixelRatio`.
   Chromium keeps a zoom by origin, so two views of one origin at different scales are not supported.
-- **Not yet**: shared images are read on Linux only (#1023).
+- **Where shared images are offered**: on Linux in a Wayland session only ([verdicts](#shared-images-by-system-and-api)).
+
+#### Shared images by system and API
+
+| Pair | Verdict | What a request for `uiTexture` gets |
+|---|---|---|
+| Linux, Wayland session, DMA-BUF to Vulkan, AMD RADV | **supported** | the offer; images imported by the example's engine |
+| Linux, X11 session or XWayland platform for CEF, DMA-BUF to Vulkan | **refused**: the images name no layout (`DRM_FORMAT_MOD_INVALID`, [observed](CEF_OFFSCREEN.md#why-ozone-x11-is-refused)) | no offer, with that reason (`CEFOffscreen-x11`) |
+| Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer: the adapter does not know the engine's device; the engine's import refuses what it cannot read, and the view then gives nothing |
+| Linux, two GPUs | **untested** (one physical GPU) | the same; an image of the GPU offered to a software device was refused at import |
+| Windows, D3D11 shared handle to Vulkan | **untested** (no hardware to qualify it) | no offer: the handle is not read |
+| macOS, IOSurface to Metal | **untested** (same) | no offer: the handle is not read |
+
+Where there is no offer, the application that lists `uiTextureUpload` asks for it (`NativeRenderingInterfaceFallback`).
+The adapter is built and run by this project on Linux only: neither the refusal nor the uploaded path was compiled or run
+with CEF on Windows or macOS, nor were the application bundle and CEF's subprocesses checked there.
+
+On the supported pair, the composition example ran on a physical GPU with shared images: still and blocked page, new window
+size, drop-down list, composed image against source-over of the page. The reference colours at several scales, the lost
+render and GPU processes and the closes were run with uploaded pixels only.
 
 #### What the engine composes
 

@@ -15,6 +15,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- Shared images of a windowless CEF view are offered on a Linux Wayland session only, with a verdict for each system and API; under X11 the offer now says why ([NATIVE_RENDERING](NATIVE_RENDERING.md#shared-images-by-system-and-api), #1023)
 - Drop-down lists of a windowless CEF view, composed above the page by the composition example, with the colour, size and loss behaviour documented and replayed without a GPU ([NATIVE_RENDERING](NATIVE_RENDERING.md#what-the-engine-composes), #1021)
 - The inputs of a windowless CEF view: mouse, touch, pen, wheel, keys, focus, composed text, cursor, selection and the page's own drag, with region routing to the scene and documented accessibility and input limits; the common input regression page passes on it ([NATIVE_RENDERING](NATIVE_RENDERING.md#inputs-of-a-windowless-view), #1022)
 - A windowless CEF view lends GPU images (`OffscreenSettings::accelerated`, Linux), and the example `WebFrontNativeInterface` composes them over the Boing Ball in one Vulkan frame, with no copy while the page is still ([NATIVE_RENDERING_EXAMPLE](NATIVE_RENDERING_EXAMPLE.md#scene-and-interface-in-one-gpu-frame), #1020)

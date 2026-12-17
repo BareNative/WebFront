@@ -84,7 +84,8 @@ did it, with validation errors (`VUID-VkImageCreateInfo-pNext-00990` and others)
 by the probe too. A plain background would have hidden a wrong layout: the probe checks a grid whose cells have different
 colours.
 
-On a pure X11 session CEF has no Wayland platform, so the accelerated path is not available there.
+On a pure X11 session CEF has no Wayland platform, so the accelerated path is not available there: the adapter does not
+offer shared images without a Wayland session ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
 
 ## Chosen first configuration
 
@@ -96,7 +97,7 @@ On a pure X11 session CEF has no Wayland platform, so the accelerated path is no
   (`Composition::uiTexture` requires it), which GTK 4 does not: the example needs a window of its own with a Vulkan
   swapchain.
 
-It is not a promise for other drivers, and Windows and macOS stay to be evaluated (#1023).
+It is not a promise for other drivers, and Windows and macOS are not qualified ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
 
 ## Reproduce
 

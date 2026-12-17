@@ -51,7 +51,7 @@ struct OffscreenSettings {
     /// Where the browser keeps its data; empty for a folder beside the executable, leased to one process at a time.
     std::filesystem::path profile{};
     /// The browser paints with the GPU and lends each image as a shared resource (Composition::uiTexture): on Linux, a
-    /// DMA-BUF, observed with a Wayland session only. Off, images are painted in memory and no GPU process is used.
+    /// DMA-BUF, offered on a Wayland session only. Off, images are painted in memory and no GPU process is used.
     bool accelerated{false};
 };
 
@@ -71,6 +71,7 @@ struct OffscreenShared {
     frontend::UIExecutorHost host;
     bool                     running{false};
     bool                     accelerated{false};
+    bool                     wayland{false};  ///< Accelerated on a Wayland session: the one platform whose images can be read.
 
     void requestPump(std::chrono::milliseconds delay) {
         std::function<void()> call;
@@ -162,6 +163,7 @@ public:
             throw std::logic_error("OffscreenRuntime: CEF can be initialized once in a process");
         shared->wake        = std::move(options.wake);
         shared->accelerated = options.accelerated;
+        shared->wayland     = options.accelerated && std::getenv("WAYLAND_DISPLAY") != nullptr;
         setKeychainEnvironment();
         auto [argc, arguments] = getCommandLineArgs();
         std::vector<char*> pointers;
@@ -593,6 +595,9 @@ public:
     #ifdef __linux__
         if (composition == graphics::Composition::uiTexture && !shared->accelerated)
             return graphics::Offer::none("the runtime was started without acceleration: it offers uiTextureUpload only");
+        // Under ozone X11, XWayland included, the images lent name no layout (DRM modifier): none can be imported.
+        if (composition == graphics::Composition::uiTexture && !shared->wayland)
+            return graphics::Offer::none("shared images are read on a Wayland session only, not under X11: it offers uiTextureUpload only");
     #else
         if (composition == graphics::Composition::uiTexture)
             return graphics::Offer::none("the shared images of this system are not read yet: it offers uiTextureUpload only");
