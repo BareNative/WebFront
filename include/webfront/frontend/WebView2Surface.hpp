@@ -1639,6 +1639,8 @@ inline bool Window::pointerMessage(UINT message, WPARAM wParam) {
             return input.router->recipientAt(event.position) != graphics::Recipient::page || forwardPointer(message, wParam);
     }
     const auto route = input.router->pointer(event);
+    if (route.leavePage)  // a pen that hovers from the page into the scene
+        static_cast<void>(forwardPointer(WM_POINTERLEAVE, wParam));
     if (route.to == graphics::Recipient::page)
         return forwardPointer(message, wParam);
     return true;  // the scene's, or nobody's: Windows must not make a mouse of it
