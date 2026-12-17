@@ -36,6 +36,11 @@
 #define VK_USE_PLATFORM_XLIB_KHR
 #include <vulkan/vulkan.h>
 
+// The members a Vulkan structure does not name here are meant to be zero.
+#if defined(__GNUC__)
+    #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#endif
+
 namespace nativerender {
 
 /// The device the scene, the copies of the interface and the composition share. Textures keep it alive.
