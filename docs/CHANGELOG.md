@@ -15,6 +15,7 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 
 ### Added
 
+- What the pinned CEF hands to a windowless view on Linux, and the probe that shows it: the accelerated paint is observed on an AMD GPU under ozone Wayland, not under Xvfb or with the frontend's GPU switches ([CEF_OFFSCREEN](CEF_OFFSCREEN.md), #1016)
 - A scenario to qualify input routing on real devices, its result format and matrix (nothing observed on a device yet), and `input-by-hand` modes of the surface tests to run it ([INPUT_DEVICE_QUALIFICATION](INPUT_DEVICE_QUALIFICATION.md), #1004)
 - A measure of the latency of the toolkit, page and region input paths, run by hand on macOS with injected events, up to the GPU completion of the frame ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md), #1003)
 - The GTK 4 overlay routes inputs by regions (`routeInputs`) with a capture-phase controller: the page receives its own events, the scene's stop before it; verified with XTest on a private X server, not on Wayland nor with a touch or pen device ([NATIVE_RENDERING_LINUX](NATIVE_RENDERING_LINUX.md#routing-by-regions), #1002)
@@ -56,6 +57,10 @@ Linux, an AppKit window with a Metal layer on macOS and a Win32 window with a sc
 ### Security
 
 - A script of an agent can no longer stop the application with a deeply nested result, nor report its own failure as a timeout or a lost view: the value nests at most 31 levels and a failure of the script is `webfront.code.script` ([APPLICATION_MCP](APPLICATION_MCP.md#the-tools-that-run-scripts), ADR-032, #942).
+
+### Fixed
+
+- `setup_cef_for_target` and `webfront_setup_frontends_for_target` called from a parent project now copy CEF's resource and runtime files instead of copying none (#1016)
 
 ## [1.5.1] - 2026-12-11
 
