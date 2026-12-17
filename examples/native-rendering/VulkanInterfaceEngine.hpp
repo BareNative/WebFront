@@ -4,9 +4,9 @@
 //
 // WebFront — examples
 // Role: Draws the Boing Ball, composes the interface texture over it on the GPU and presents both into an X11 window (Linux).
-// Thread: ui-loop (copies of the interface) and worker-thread (submit) | Alloc: unrestricted
-// LLM: docs/NATIVE_RENDERING_EXAMPLE.md; one frame on the GPU at a time: the interface texture of a frame is read only until
-// its fence signalled, and a lent DMA-BUF only until copy() returns
+// Thread: worker-safe | Alloc: unrestricted
+// LLM: docs/NATIVE_RENDERING_EXAMPLE.md; copies on the interface thread, submit() on the engine's; one frame at a time: a
+// texture is read only until its fence signalled, and a lent DMA-BUF only until copy() returns
 
 #pragma once
 

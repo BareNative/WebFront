@@ -4,7 +4,7 @@
 //
 // WebFront — examples
 // Role: The SPIR-V of InterfaceCompose.comp; regenerate: glslc -O -fshader-stage=compute -mfmt=num InterfaceCompose.comp -o -
-// Thread: thread-safe | Alloc: none
+// Thread: thread-safe | Alloc: zero-hot-path
 // LLM: generated, do not edit by hand
 
 #pragma once
