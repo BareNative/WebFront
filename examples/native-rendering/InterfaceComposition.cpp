@@ -292,10 +292,11 @@ int run(const Options& options) {
                 return !shown.container->failure().empty() || (browser && shown.exchange.statistics().copies > 0);
             },
             10s));
-        return shown.container->failure().empty() && shown.exchange.statistics().copies > 0;
+        const std::scoped_lock lock{mutex};
+        return browser.has_value() && shown.container->failure().empty() && shown.exchange.statistics().copies > 0;
     };
     if (!ready(*view)) {
-        const auto why = view->container->failure().empty() ? std::string("no image of the interface came") : view->container->failure();
+        const auto why = view->container->failure().empty() ? std::string("the page gave no image or did not connect") : view->container->failure();
         std::cerr << (composition == graphics::Composition::uiTexture ? "accelerated painting is unavailable: " : "the interface is unavailable: ") << why
                   << '\n';
         if (!options.fallback || composition != graphics::Composition::uiTexture)
