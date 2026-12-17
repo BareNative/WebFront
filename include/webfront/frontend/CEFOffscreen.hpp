@@ -9,8 +9,9 @@
 
 // An application that composes the interface into its own scene includes this header; no other header of WebFront does.
 // It keeps its loop: `OffscreenRuntime` asks to be pumped, and `OffscreenContainer` is the `graphics::SurfaceContainer`
-// that a session mounts the view in. This adapter paints on the CPU only (`Composition::uiTextureUpload`, which the
-// application asks for by name): see docs/NATIVE_RENDERING.md.
+// that a session mounts the view in. It paints on the CPU (`Composition::uiTextureUpload`) or, on Linux when the runtime
+// is accelerated, lends DMA-BUF images (`Composition::uiTexture`); the application asks for one by name. See
+// docs/NATIVE_RENDERING.md.
 
 #pragma once
 
@@ -47,6 +48,9 @@ struct OffscreenSettings {
     std::function<void()> wake;
     /// Where the browser keeps its data; empty for a folder beside the executable, leased to one process at a time.
     std::filesystem::path profile{};
+    /// The browser paints with the GPU and lends each image as a shared resource (Composition::uiTexture): on Linux, a
+    /// DMA-BUF, observed with a Wayland session only. Off, images are painted in memory and no GPU process is used.
+    bool accelerated{false};
 };
 
 namespace detail {
@@ -64,6 +68,7 @@ struct OffscreenShared {
     std::vector<Closer>      closers;  // of the views still there
     frontend::UIExecutorHost host;
     bool                     running{false};
+    bool                     accelerated{false};
 
     void requestPump(std::chrono::milliseconds delay) {
         std::function<void()> call;
@@ -92,9 +97,16 @@ public:
         line->AppendSwitch("use-mock-keychain");
         line->AppendSwitch("disable-password-manager");
         line->AppendSwitchWithValue("password-store", "basic");
-        // Images are painted in memory: no GPU process to start, and the same result with or without a graphics card.
-        line->AppendSwitch("disable-gpu");
-        line->AppendSwitch("disable-gpu-compositing");
+        const auto runtime = shared.lock();
+        if (!runtime || !runtime->accelerated) {
+            // Images are painted in memory: no GPU process to start, and the same result with or without a graphics card.
+            line->AppendSwitch("disable-gpu");
+            line->AppendSwitch("disable-gpu-compositing");
+        }
+    #ifdef __linux__
+        else if (std::getenv("WAYLAND_DISPLAY"))
+            line->AppendSwitchWithValue("ozone-platform", "wayland");  // the platform that was observed to lend a DMA-BUF
+    #endif
         line->AppendSwitch("disable-gpu-sandbox");
         line->AppendSwitch("disable-extensions");
     #ifdef __linux__
@@ -146,7 +158,8 @@ public:
             throw std::logic_error("OffscreenRuntime: the host gave no way to wake its loop");
         if (detail::offscreenStarted())
             throw std::logic_error("OffscreenRuntime: CEF can be initialized once in a process");
-        shared->wake = std::move(options.wake);
+        shared->wake        = std::move(options.wake);
+        shared->accelerated = options.accelerated;
         setKeychainEnvironment();
         auto [argc, arguments] = getCommandLineArgs();
         std::vector<char*> pointers;
@@ -355,15 +368,46 @@ public:
         info.available_rect      = info.rect;
         return true;
     }
+    #ifdef __linux__
+    /// The resource is lent for the duration of the call: the engine copies it before this returns, and nothing of it, a
+    /// descriptor included, is kept.
+    void OnAcceleratedPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const CefAcceleratedPaintInfo& info) override {
+        if (type != PET_VIEW || view->closed || !view->geometry.visible)
+            return;
+        std::uint32_t fourcc{0};
+        if (info.format == CEF_COLOR_TYPE_BGRA_8888)
+            fourcc = graphics::fourccArgb8888;
+        else if (info.format == CEF_COLOR_TYPE_RGBA_8888)
+            fourcc = 0x34324241;  // 'AB24': red, green, blue, alpha in memory
+        else {
+            refuseImages("CEF lends an image of an unknown format");
+            return;
+        }
+        if (info.plane_count <= 0 || info.plane_count > kAcceleratedPaintMaxPlanes || info.extra.coded_size.width <= 0 || info.extra.coded_size.height <= 0) {
+            refuseImages("CEF lends an image with no plane or no size");
+            return;
+        }
+        graphics::DmabufImage image{.width    = static_cast<std::uint32_t>(info.extra.coded_size.width),
+                                    .height   = static_cast<std::uint32_t>(info.extra.coded_size.height),
+                                    .fourcc   = fourcc,
+                                    .modifier = info.modifier};
+        for (int plane = 0; plane < info.plane_count; ++plane)
+            image.planes.push_back({info.planes[plane].fd, static_cast<std::uint32_t>(info.planes[plane].offset), info.planes[plane].stride});
+        publish(image);
+    }
+    #endif
     void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const void* buffer, int width, int height) override {
         // Drop-down lists (PET_POPUP) are not composed yet.
         if (type != PET_VIEW || view->closed || !view->geometry.visible || !buffer || width <= 0 || height <= 0)
             return;
-        const graphics::UiSize   painted{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)};
-        const graphics::CpuImage image{painted.width, painted.height, std::size_t{painted.width} * 4, static_cast<const std::uint8_t*>(buffer)};
-        if (const auto published = view->exchange.publish(view->token, graphics::UiLayer::page, image); !published)
-            if (!published.error().diagnostic.empty())
-                view->failure = published.error().diagnostic;
+        if (view->exchange.composition() == graphics::Composition::uiTexture) {
+            refuseImages("CEF painted in memory: this session has no accelerated painting");
+            return;
+        }
+        publish(graphics::CpuImage{static_cast<std::uint32_t>(width),
+                                   static_cast<std::uint32_t>(height),
+                                   static_cast<std::size_t>(width) * 4,
+                                   static_cast<const std::uint8_t*>(buffer)});
     }
 
     // Not the base's: it closes the browser from inside this callback, which ends the process for a windowless one.
@@ -413,6 +457,18 @@ public:
     }
 
 private:
+    void publish(const graphics::UiSource& image) {
+        // The exchange refuses an image of another size than the view's: a late one.
+        if (const auto published = view->exchange.publish(view->token, graphics::UiLayer::page, image); !published)
+            if (!published.error().diagnostic.empty())
+                view->failure = published.error().diagnostic;
+    }
+    /// This view will not give the interface: say why, and offer nothing of it. The application may ask for the CPU path.
+    void refuseImages(const char* why) {
+        view->failure = why;
+        view->exchange.endView(view->token);
+    }
+
     std::shared_ptr<OffscreenView>   view;
     std::shared_ptr<OffscreenShared> shared;
     bool                             loaded{false};  // the first document is there
@@ -461,9 +517,15 @@ public:
     [[nodiscard]] graphics::Offer offer() override {
         if (!shared->running)
             return graphics::Offer::none("CEF has ended");
-        if (exchange.composition() != graphics::Composition::uiTextureUpload)
-            return graphics::Offer::none("this adapter paints on the CPU only: give it an exchange of composition uiTextureUpload");
-        return graphics::Offer{{{graphics::Composition::uiTextureUpload, graphics::Presentation::nativeTarget, graphics::InputRouting::page}}, {}};
+        const auto composition = exchange.composition();
+    #ifdef __linux__
+        if (composition == graphics::Composition::uiTexture && !shared->accelerated)
+            return graphics::Offer::none("the runtime was started without acceleration: it offers uiTextureUpload only");
+    #else
+        if (composition == graphics::Composition::uiTexture)
+            return graphics::Offer::none("the shared images of this system are not read yet: it offers uiTextureUpload only");
+    #endif
+        return graphics::Offer{{{composition, graphics::Presentation::nativeTarget, graphics::InputRouting::page}}, {}};
     }
     [[nodiscard]] graphics::InputLimits inputLimits(graphics::InputRouting) override {
         using enum graphics::InputSupport;
@@ -483,6 +545,7 @@ public:
         CefRefPtr<detail::OffscreenClient> client(new detail::OffscreenClient(policy, mounted, shared, options));
         CefWindowInfo                      window;
         window.SetAsWindowless(0);
+        window.shared_texture_enabled = exchange.composition() == graphics::Composition::uiTexture;
         CefBrowserSettings settings;
         settings.windowless_frame_rate = 60;
         CefRefPtr<CefDictionaryValue> extraInfo;

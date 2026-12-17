@@ -54,7 +54,7 @@ for the first one, which creates the device): a figure of this probe, not a meas
 The pinned CEF paints a windowless view at one pixel per unit of the rectangle `GetViewRect` answers, whatever
 `device_scale_factor` `GetScreenInfo` reports (observed with the CPU path on Linux, with and without the GPU). The
 adapter therefore answers the size in pixels and zooms the page by the scale
-([NATIVE_RENDERING](NATIVE_RENDERING.md#a-windowless-cef-view-painted-on-the-cpu)).
+([NATIVE_RENDERING](NATIVE_RENDERING.md#a-windowless-cef-view)).
 
 ## Rate
 
