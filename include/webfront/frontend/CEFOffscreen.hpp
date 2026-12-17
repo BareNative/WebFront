@@ -471,8 +471,12 @@ public:
     void OnBeforeClose(CefRefPtr<CefBrowser>) override {
         view->browser = nullptr;
         view->input.forget();
-        if (!view->closed)
-            view->exchange.endView(view->token);  // it closed by itself: its last image is not the interface any more
+        if (!view->closed) {
+            // It closed by itself: its last image is not the interface any more, and the scene's gestures end.
+            view->exchange.endView(view->token);
+            if (*view->routed)
+                static_cast<void>(view->routed->router->release(graphics::ReleaseCause::detached));
+        }
         --shared->browsers;
     }
     bool OnBeforeDownload(CefRefPtr<CefBrowser>                browser,

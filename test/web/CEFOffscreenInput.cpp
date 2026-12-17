@@ -388,6 +388,27 @@ int run(bool regions) {
     host.pointer(host.mouse.leave({300, 80}, now()));
     host.release(40, 80);
     check("leaving the view with a button held keeps the press", is("n.clicks", "2"));
+    // Two contacts whose identifiers differ only above 32 bits, and a mouse whose press the system takes back meanwhile.
+    static_cast<void>(desktop.evaluate("n.fingers=0;z.addEventListener('pointerup',e=>{if(e.pointerType=='touch')n.fingers++});'ok'"));
+    const auto touch = [&](gfx::ContactId id, gfx::PointerPhase phase, double x, double y) {
+        host.pointer({
+            .contact  = id,
+            .type     = gfx::PointerType::touch,
+            .phase    = phase,
+            .position = {x, y},
+            .time     = now()
+        });
+    };
+    constexpr gfx::ContactId wide = (gfx::ContactId{1} << 32) + 9;
+    loop.run(600ms);
+    touch(9, gfx::PointerPhase::began, 30, 195);
+    touch(wide, gfx::PointerPhase::began, 100, 195);
+    host.press(40, 80);
+    if (const auto event = host.mouse.cancel({40, 80}, now()))
+        host.pointer(*event);
+    touch(9, gfx::PointerPhase::ended, 30, 195);
+    touch(wide, gfx::PointerPhase::ended, 100, 195);
+    check("contacts stay apart, and a mouse taken back leaves the fingers", is("n.fingers", "2"));
 
     if (regions) {
         // Closing during a gesture of the scene ends it there.

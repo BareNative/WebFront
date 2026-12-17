@@ -20,7 +20,7 @@
     #include <chrono>
     #include <cmath>
     #include <cstdint>
-    #include <set>
+    #include <map>
     #include <string>
 
 namespace webfront::cef {
@@ -125,16 +125,17 @@ public:
     void cancel(graphics::ContactId contactId) {
         if (!host)
             return;
-        if (const auto id = static_cast<int>(contactId); touches.erase(id) != 0)
-            touch(id, CEF_TET_CANCELLED, last, 0, CEF_POINTER_TYPE_TOUCH);
-        else if (contactId == mouseContact)
+        if (const auto found = touches.find(contactId); found != touches.end()) {
+            touch(found->second, CEF_TET_CANCELLED, last, 0, CEF_POINTER_TYPE_TOUCH);
+            touches.erase(found);
+        } else if (contactId == mouseContact)
             cancelMouse();
     }
     /// The system takes back what is held: the page sees no click.
     void cancel() {
         if (!host)
             return;
-        for (const auto id : std::exchange(touches, {}))
+        for (const auto& [contactId, id] : std::exchange(touches, {}))
             touch(id, CEF_TET_CANCELLED, last, 0, CEF_POINTER_TYPE_TOUCH);
         cancelMouse();
     }
@@ -215,7 +216,7 @@ private:
     void mouse(const graphics::PointerEvent& event, const KeyModifiers& keys) {
         using enum graphics::PointerPhase;
         if (event.phase == cancelled)
-            return cancel();
+            return cancelMouse();
         // Gone over the edge with a button down, the press goes on: its release or its cancellation ends it.
         if (event.phase == left) {
             last = at(event.position, flags(keys) | buttonFlags());
@@ -258,19 +259,30 @@ private:
     /// A finger or a pen is given as a touch only: the page makes its own click of a tap, and none is added.
     void contact(const graphics::PointerEvent& event, const KeyModifiers& keys) {
         using enum graphics::PointerPhase;
-        const auto id       = static_cast<int>(event.contact);
         const auto type     = event.type == graphics::PointerType::pen ? CEF_POINTER_TYPE_PEN : CEF_POINTER_TYPE_TOUCH;
         last                = at(event.position, flags(keys));
         const auto pressure = static_cast<float>(event.pressure.value_or(0));
         if (event.phase == began) {
-            touches.insert(id);
-            touch(id, CEF_TET_PRESSED, last, pressure, type);
-        } else if (touches.contains(id)) {
+            touch(identifier(event.contact), CEF_TET_PRESSED, last, pressure, type);
+        } else if (const auto found = touches.find(event.contact); found != touches.end()) {
+            const auto id    = found->second;
             const auto phase = event.phase == moved ? CEF_TET_MOVED : event.phase == ended ? CEF_TET_RELEASED : CEF_TET_CANCELLED;
             if (phase != CEF_TET_MOVED)
-                touches.erase(id);
+                touches.erase(found);
             touch(id, phase, last, pressure, type);
         }
+    }
+    /// The browser's number for a contact of the host, whose own is wider: the smallest one no active contact has.
+    [[nodiscard]] int identifier(graphics::ContactId contactId) {
+        if (const auto found = touches.find(contactId); found != touches.end())
+            return found->second;
+        int id = 0;
+        while (std::ranges::any_of(touches, [id](const auto& each) {
+            return each.second == id;
+        }))
+            ++id;
+        touches.emplace(contactId, id);
+        return id;
     }
     void touch(int id, cef_touch_event_type_t phase, const CefMouseEvent& where, float pressure, cef_pointer_type_t type) {
         CefTouchEvent event;
@@ -296,7 +308,7 @@ private:
     CefMouseEvent                      last{};
     graphics::ContactId                mouseContact{graphics::MouseStream::contact};
     std::uint32_t                      held{0};
-    std::set<int>                      touches;
+    std::map<graphics::ContactId, int> touches;
     CefRefPtr<CefDragData>             dragData;
     CefBrowserHost::DragOperationsMask allowed{};
     cef_drag_operations_mask_t         dragEffect{DRAG_OPERATION_NONE};
