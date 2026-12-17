@@ -42,21 +42,29 @@ struct Frame {
     std::vector<Plane> planes;
 };
 
-/// Whether the dma-buf carries an implicit fence of its writer, and whether that fence had signalled when the callback came.
-inline std::string implicitFence(int fd) {
+/// What the implicit fence of the dma-buf's writer was when the callback came, after waiting for it: nothing may read the
+/// image before. `ready` is false when the fence did not signal in time, or could not be asked for.
+struct WriteFence {
+    bool        ready = false;
+    std::string state;
+};
+inline WriteFence awaitWriteFence(int fd) {
 #if defined(DMA_BUF_IOCTL_EXPORT_SYNC_FILE)
     dma_buf_export_sync_file request{};
     request.flags = DMA_BUF_SYNC_READ;  // what a reader must wait for: the write fences
     request.fd    = -1;
     if (ioctl(fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &request) != 0 || request.fd < 0)
-        return std::string("no sync file exported (errno ") + std::to_string(errno) + ")";
+        return {false, std::string("no sync file exported (errno ") + std::to_string(errno) + ")"};
     pollfd     waited{request.fd, POLLIN, 0};
     const bool signalled = poll(&waited, 1, 0) == 1;
+    const bool ready     = signalled || (poll(&waited, 1, 1000) == 1 && (waited.revents & POLLIN));
     close(request.fd);
-    return signalled ? "implicit write fence already signalled" : "implicit write fence still pending";
+    if (signalled)
+        return {true, "implicit write fence already signalled"};
+    return {ready, ready ? "implicit write fence still pending, then signalled" : "implicit write fence not signalled within one second"};
 #else
     static_cast<void>(fd);
-    return "not observable: this kernel header has no DMA_BUF_IOCTL_EXPORT_SYNC_FILE";
+    return {false, "not observable: this kernel header has no DMA_BUF_IOCTL_EXPORT_SYNC_FILE"};
 #endif
 }
 
@@ -176,8 +184,12 @@ private:
         submit.commandBufferCount = 1;
         submit.pCommandBuffers    = &commands;
         vkResetFences(handle, 1, &fence);
-        if (vkQueueSubmit(queue, 1, &submit, fence) != VK_SUCCESS || vkWaitForFences(handle, 1, &fence, VK_TRUE, 1'000'000'000) != VK_SUCCESS)
-            return std::unexpected("the copy did not complete within one second");
+        if (vkQueueSubmit(queue, 1, &submit, fence) != VK_SUCCESS)
+            return std::unexpected("the copy cannot be submitted");
+        // No time limit: the image and its memory are destroyed on return, so the GPU must be done with them (a hung device
+        // ends the wait with VK_ERROR_DEVICE_LOST).
+        if (vkWaitForFences(handle, 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+            return std::unexpected("the device was lost during the copy");
         return std::span(static_cast<const std::uint8_t*>(mapped), static_cast<std::size_t>(frame.width) * frame.height * 4);
     }
 

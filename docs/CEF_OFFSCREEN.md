@@ -42,7 +42,7 @@ For an 800x600 view:
 
 `cef_accelerated_paint_info_t` carries no fence, semaphore or sync object, and CEF documents none. The probe exported the
 implicit fence of the DMA-BUF (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`) on entering the callback: it had signalled for all but one
-of several thousand paints, but **one was still pending** (ANGLE Vulkan). An importer must therefore not assume the content
+of several thousand paints, but **one was still pending** (ANGLE Vulkan, not reproduced on later runs). An importer must therefore not assume the content
 is finished when the callback starts: it waits for the implicit fence (as a semaphore of its API, or on the CPU), and it
 waits for its own copy to complete before returning, since nothing else tells CEF that the resource is still being read.
 
@@ -54,8 +54,8 @@ for the first one, which creates the device): a figure of this probe, not a meas
 | Setting | Animated page, 4 s | Static page, 4 s |
 | --- | --- | --- |
 | `windowless_frame_rate` 30 / 60 / 144 | 119 / 238 / 569 paints | 1 paint |
-| `external_begin_frame_enabled`, `SendExternalBeginFrame` at 60 Hz | 233 paints for 240 requests | 1 paint for 242 requests |
-| same at 144 Hz | 546 paints for 597 requests | - |
+| `external_begin_frame_enabled`, `SendExternalBeginFrame` at 60 Hz | 235 paints for 239 requests | 1 paint for 239 requests |
+| same at 144 Hz | 563 paints for 575 requests | - |
 
 Both ways follow the requested rate, and a page that does not change paints once whatever is requested. An engine that copies
 only when a paint arrives therefore copies nothing while the interface is still.

@@ -120,9 +120,14 @@ public:
         if (fstat(planes.front().fd, &status) == 0)
             ++resources[status.st_ino];
         fds.insert(planes.front().fd);
-        ++fences[implicitFence(planes.front().fd)];
+        const auto written = awaitWriteFence(planes.front().fd);
+        ++fences[written.state];
         if (!options.import)
             return;
+        if (!written.ready) {
+            ++refusals[written.state];
+            return;
+        }
         const Frame frame{info.extra.coded_size.width, info.extra.coded_size.height, info.format, info.modifier, planes};
         const auto  copied = importer.copy(frame);
         if (!copied) {
@@ -211,6 +216,8 @@ private:
                                : std::to_string(wrong) + " of " + std::to_string(sampled) + " cells have another colour")];
     }
 
+    Clock::time_point            firstBegin{};
+    std::uint64_t                ticks = 0;
     VulkanImport                 importer;
     int                          accelerated = 0, painted = 0, imported = 0, partial = 0, full = 0;
     double                       totalMs = 0, worstMs = 0;
@@ -233,6 +240,7 @@ private:
     IMPLEMENT_REFCOUNTING(Task);
 };
 
+// Each request is due at start + n / rate: a period rounded to whole milliseconds would drift (6 ms is 167 Hz, not 144).
 void Probe::beginFrame() {
     if (done)
         return;
@@ -240,11 +248,15 @@ void Probe::beginFrame() {
         browser->GetHost()->SendExternalBeginFrame();
         ++beginFrames;
     }
+    if (firstBegin == Clock::time_point{})
+        firstBegin = Clock::now();
+    const auto due = firstBegin + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(double(++ticks) / options.rate));
+    const auto in  = std::chrono::ceil<std::chrono::milliseconds>(due - Clock::now()).count();
     CefPostDelayedTask(TID_UI,
                        new Task([self = CefRefPtr<Probe>(this)] {
                            self->beginFrame();
                        }),
-                       1000 / options.rate);
+                       std::max<std::int64_t>(in, 0));
 }
 
 class App : public CefApp {
