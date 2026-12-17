@@ -8,6 +8,7 @@
 // LLM: modes conformance, window-controls, no-resolution, cpu-copy, import-refused, import-dmabuf, absent; exit 77 when the machine lacks what a mode proves
 
 #include "InputRegression.hpp"
+#include "ShellPointer.hpp"
 #include "XTestPointer.hpp"
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/WebKitGTKSurface.hpp>
@@ -884,7 +885,9 @@ int noResolution() {
     return 0;
 }
 
-/// The common regression page (#999) with the events of a private X server: in the panel, beside the scene, or over it.
+/// The common regression page (#999) with real events, of a private X server or of a private GNOME Shell (#1053): in the
+/// panel, beside the scene, or over it.
+template <typename Injector = xinject::Pointer>
 int inputRegression(bool over, bool regions = false, bool byHand = false) {
     gtk::Options options;
     options.layout = over ? gtk::Layout::overlay : gtk::Layout::panel;
@@ -935,12 +938,12 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
         return code;
     }
 
-    xinject::Pointer pointer{[&window](std::chrono::milliseconds time) {
-                                 pumpFor(*window, time);
-                             },
-                             [&window](const std::string& script) {
-                                 return window->evaluate(script);
-                             }};
+    Injector pointer{[&window](std::chrono::milliseconds time) {
+                         pumpFor(*window, time);
+                     },
+                     [&window](const std::string& script) {
+                         return window->evaluate(script);
+                     }};
     // A point inside the page: over the scene, or in the panel at its right.
     const auto insideX = over ? 300 : window->pictureSize().first + 100;
     if (auto why = pointer.calibrate(insideX, 250); !why.empty())
@@ -1046,14 +1049,16 @@ int main(int argc, char** argv) {
             return windowControls();
         if (mode == "no-resolution")
             return noResolution();
+        // Under a private GNOME Shell the events are the compositor's (WithGnomeShell.sh).
+        const bool shell = std::getenv("WEBFRONT_TEST_GNOME_SHELL") != nullptr;
         if (mode == "input-regression")
-            return inputRegression(false);
+            return shell ? inputRegression<shellinject::Pointer>(false) : inputRegression(false);
         if (mode == "input-by-hand" || mode == "input-by-hand-regions")  // docs/INPUT_DEVICE_QUALIFICATION.md
             return inputRegression(true, mode == "input-by-hand-regions", true);
         if (mode == "input-regression-regions")
-            return inputRegression(true, true);
+            return shell ? inputRegression<shellinject::Pointer>(true, true) : inputRegression(true, true);
         if (mode == "input-regression-overlay")
-            return inputRegression(true);
+            return shell ? inputRegression<shellinject::Pointer>(true) : inputRegression(true);
         if (mode == "overlay-live")
             return overlayLive();
         if (mode == "close")
