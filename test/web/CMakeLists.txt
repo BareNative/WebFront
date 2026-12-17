@@ -502,7 +502,7 @@ if(WEBFRONT_EMBED_CEF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
                                                                  --measure "${CMAKE_CURRENT_BINARY_DIR}/interface-record")
             add_test(NAME NativeRenderingInterfaceFallback
                 COMMAND ${CMAKE_COMMAND} -E env --unset=WAYLAND_DISPLAY "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --fallback --seconds 2)
-            foreach(mode Upload Fallback)
+            foreach(mode Upload Record Fallback)
                 webfront_set_browser_test_properties(NativeRenderingInterface${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 120)
                 set_tests_properties(NativeRenderingInterface${mode} PROPERTIES SKIP_RETURN_CODE 77)
             endforeach()
