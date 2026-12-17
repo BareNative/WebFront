@@ -105,6 +105,7 @@ and headers and Xlib) draws the same Boing Ball with Vulkan, composes over it a 
 | `--seconds s` | Length of the run (4). |
 | `--animated` | A turning square in the page: the interface is copied as it changes. |
 | `--block` | Holds the page's JavaScript for one second and counts the frames presented meanwhile. |
+| `--resize` | Enlarges the window during the run and checks that scene and interface follow. |
 | `--device name` | A Vulkan device by a part of its name; a discrete GPU by default. |
 | `--capture file.ppm` | Writes the last composed image. |
 

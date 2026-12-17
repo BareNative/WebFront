@@ -864,6 +864,13 @@ private:
                         VK_ACCESS_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_TRANSFER_BIT,  // the stage the acquisition is waited at
                         VK_PIPELINE_STAGE_TRANSFER_BIT);
+        // A window just enlarged has a swapchain larger than this frame for a moment: nothing undefined is shown around it.
+        if (extent.width > width || extent.height > height) {
+            const VkClearColorValue       black{};
+            const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(commands.buffer, images[at], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
+            memory(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        }
         VkBufferImageCopy region{
             .bufferRowLength  = width,
             .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},

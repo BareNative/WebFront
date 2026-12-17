@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -57,6 +58,7 @@ struct Options {
     bool        fallback{false};
     bool        block{false};
     bool        animated{false};
+    bool        resize{false};
     int         width{960};
     int         height{540};
     std::string device;
@@ -70,6 +72,7 @@ struct Loop {
     std::condition_variable                        woken;
     bool                                           due{true};
     std::optional<webfront::cef::OffscreenRuntime> runtime;
+    std::function<void()>                          turn{};  ///< What the host does each time round: its window's events.
 
     void wake() {
         {
@@ -84,6 +87,8 @@ struct Loop {
         const auto limit = std::chrono::steady_clock::now() + timeout;
         while (std::chrono::steady_clock::now() < limit) {
             const auto sleep = runtime->pump();
+            if (turn)
+                turn();
             if (done())
                 return true;
             std::unique_lock lock{mutex};
@@ -331,6 +336,17 @@ int run(const Options& options) {
     Presenter presenter{view->session->surface(), engine, controls, presenting};
     engine.keepCaptures(true);
     presenter.start();
+    // The window's size is the view's and the frames': the presenter takes it from the surface's geometry.
+    loop.turn = [&] {
+        XWindowAttributes now{};
+        if (XGetWindowAttributes(window.display, window.handle, &now) == 0 || now.width <= 0 || now.height <= 0)
+            return;
+        if (now.width == static_cast<int>(geometry.bounds.width) && now.height == static_cast<int>(geometry.bounds.height))
+            return;
+        geometry.bounds.width  = now.width;
+        geometry.bounds.height = now.height;
+        view->container->hostGeometry(geometry);
+    };
     loop.run(500ms);  // the first paints of a page follow one another
 
     const auto copiesBefore = view->exchange.statistics().copies;
@@ -353,6 +369,21 @@ int run(const Options& options) {
     if (options.animated && copies < 2) {
         std::cerr << "the animated interface was not copied again\n";
         status = 1;
+    }
+
+    if (options.resize) {
+        XResizeWindow(window.display, window.handle, static_cast<unsigned>(options.width + 160), static_cast<unsigned>(options.height + 90));
+        XSync(window.display, False);
+        const auto grown = [&] {
+            const auto last = engine.capture();
+            return last.width == static_cast<std::uint32_t>(options.width + 160) && last.height == static_cast<std::uint32_t>(options.height + 90)
+                   && last.interface == graphics::UiSize{last.width, last.height};
+        };
+        if (!loop.until(grown, 5s)) {
+            std::cerr << "the frames did not follow the window's new size\n";
+            status = 1;
+        } else
+            std::printf("the scene and the interface follow the window's new size\n");
     }
 
     if (options.block) {
@@ -385,6 +416,7 @@ int run(const Options& options) {
     }
 
     static_cast<void>(presenter.stop());
+    loop.turn          = {};
     const auto capture = engine.capture();
     if (!checkCapture(capture))
         status = 1;
@@ -416,6 +448,8 @@ int main(int argc, char** argv) {
                 options.fallback = true;
             else if (argument == "--block")
                 options.block = true;
+            else if (argument == "--resize")
+                options.resize = true;
             else if (argument == "--animated")
                 options.animated = true;
             else if (argument == "--seconds")
@@ -425,7 +459,8 @@ int main(int argc, char** argv) {
             else if (argument == "--capture")
                 options.capture = value();
             else {
-                std::cerr << "usage: " << argv[0] << " [--cpu] [--fallback] [--block] [--animated] [--seconds s] [--device name] [--capture file.ppm]\n";
+                std::cerr << "usage: " << argv[0]
+                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--seconds s] [--device name] [--capture file.ppm]\n";
                 return 2;
             }
         }
