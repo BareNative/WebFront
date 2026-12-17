@@ -136,8 +136,9 @@ offers nothing (`offer().unavailable` says why) until `qualifyOverlay()` ran on 
 with the window's renderer, reads the pixels back, and offers `Composition::overlay` only if
 
 1. the pixel where the page is transparent is the scene's colour,
-2. the pixel under the control is the control's colour (the page is over the scene), and
-3. `gtk_widget_pick` gives the page, not the picture, the point over both a transparent area and the control.
+2. the pixel under the control is the control's colour (the page is over the scene),
+3. `gtk_widget_pick` gives the page, not the picture, the point over both a transparent area and the control, and
+4. the probe page says it was given a viewport: `innerWidth`, `innerHeight` and `devicePixelRatio` finite and positive.
 
 The offered configurations are `overlay` with `imageImport` or `cpuImageCopy` and `InputRouting::page`; never `toolkit`.
 The page covers the whole scene, so GTK delivers every pointer and key event to it, transparent areas included, and the
@@ -160,6 +161,10 @@ fixture of the desktop adapters passes on an overlay window (`conformance-overla
 | Wayland, Vulkan renderer | qualified |
 | Xvfb, GL renderer | qualified; conformance passes |
 | Xvfb, software Cairo renderer | qualified; conformance passes |
+
+A session without a settings service (no settings portal, no XSETTINGS daemon) leaves GTK's `gtk-xft-dpi` at -1, and on
+some machines a WebKitGTK view then lays its page out on a 0 x 0 viewport (#1048). Both the window and `WebKitGTKFrontend`
+give GTK 96 DPI in that case, before the first view; a resolution the session provides is kept.
 
 A session that is locked, or a screen that is blanked, paints nothing: the proof then fails ("the control is not drawn over the
 scene") and the overlay is not offered.

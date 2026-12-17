@@ -727,7 +727,8 @@ public:
         std::uint32_t control{0};  ///< Under the page's opaque control: must be the control's colour.
         bool          sceneThrough{false};
         bool          controlOver{false};
-        bool          pageOwnsInput{false};  ///< The toolkit gives the page, not the scene, a point over a transparent area.
+        bool          pageOwnsInput{false};    ///< The toolkit gives the page, not the scene, a point over a transparent area.
+        bool          pageHasViewport{false};  ///< The page was laid out with a size: `innerWidth`, `innerHeight` and `devicePixelRatio`.
         std::string   diagnostic{};
     };
     /// Qualifies the overlay layout on this window and display: loads a probe page with a transparent background and an opaque
@@ -1639,7 +1640,7 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
                                                   "background:#e01010'></button></body></html>";
     webfront::detail::BoundContentPolicy rules{"http://127.0.0.1:9002/"};
     OverlayProof                         proof;
-    std::string                          why;
+    std::string                          why, viewportReport;
     {
         View probe{
             *this,
@@ -1654,6 +1655,14 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
         };
         while (g.isLoading(probe.widget()) && std::chrono::steady_clock::now() < limit)
             turn();
+        // A view laid out on a 0 x 0 viewport draws the probe's absolutely placed control all the same (#1048): the page
+        // itself says whether it was given a size.
+        const auto viewport   = evaluate("(()=>{const v=[innerWidth,innerHeight,devicePixelRatio];"
+                                         "return (v.every(n=>Number.isFinite(n)&&n>0)?'ok ':'no ')+v.join()})()",
+                                         std::chrono::seconds(5));
+        proof.pageHasViewport = viewport && viewport->starts_with("ok ");
+        viewportReport        = viewport ? "innerWidth, innerHeight, devicePixelRatio: " + viewport->substr(std::min<std::size_t>(3, viewport->size()))
+                                         : "it did not say";
         // WebKit paints a frame or two after the load: draw again until what the renderer shows is the expected composition, or the
         // time is out. A sample point that is on neither the control nor its margin: the scene shows there, at every accepted size.
         const double sceneX = size.first - 20.0, sceneY = size.second - 20.0;
@@ -1708,6 +1717,8 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
             why += "the control is not drawn over the scene (read " + std::to_string(proof.control) + "); ";
         if (!proof.pageOwnsInput)
             why += "the page does not receive the inputs over it; ";
+        if (!proof.pageHasViewport)
+            why += "the page was given no viewport (" + viewportReport + "); ";
     }
     proof.diagnostic = why;
     overlayResult    = proof;

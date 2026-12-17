@@ -10,6 +10,10 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+### Fixed
+
+- Under Linux, a session without a settings service no longer leaves a WebKitGTK page on a 0 x 0 viewport, and an overlay whose page has none is refused (#1048)
+
 ## [1.6.0] - 2026-12-17
 
 WebFront 1.6.0 keeps developer environment 1.5.0. An application can present its own GPU scene in a window of the
