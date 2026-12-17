@@ -420,6 +420,24 @@ const Scenario teardownRaces{
  });                               }
 };
 
+const Scenario scaleOnly{
+    "A change of scale alone invalidates the image",
+    {"graphics", "texture"},
+    [] {
+        given("a held frame", [&] {
+            Scene scene;
+            auto  view = scene.view();
+            require(view.paint(1).has_value());
+            auto held = scene.exchange->acquire();
+            view.resize(held->size(), 2);
+            then("it is resized until an image at the new scale", [&] {
+                check(held->validity() == UiValidity::resized);
+                require(view.paint(2).has_value());
+                check(held->validity() == UiValidity::stale);
+            });
+        });                   }
+};
+
 const Scenario repaintPerView{
     "A replaced view's repaint request is forgotten, and a failure of the new one asks again",
     {"graphics", "texture"},

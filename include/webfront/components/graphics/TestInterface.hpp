@@ -117,9 +117,9 @@ public:
     std::expected<UiImageId, UiPublishFailure> paintPopup(std::uint32_t mark, UiSize size) {
         return publish(UiLayer::popup, mark, size);
     }
-    void resize(UiSize size) {
+    void resize(UiSize size, double scale = 1) {
         pixels = size;
-        exchange.resize(token, size);
+        exchange.resize(token, size, scale);
     }
     void showPopup(UiRect area) {
         exchange.placePopup(token, area);

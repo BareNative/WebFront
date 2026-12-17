@@ -342,6 +342,7 @@ public:
     UiLayerState                      popup;
     std::optional<UiRect>             popupRect;
     UiSize                            size{};
+    double                            scale{1};
     ViewId                            view{0};
     UiViewToken                       token{0};
     std::uint64_t                     generation{0};
@@ -468,8 +469,8 @@ public:
 
     // ---- producer ----
 
-    /// A new view, at `size` pixels: nothing of an earlier one is composed any more.
-    [[nodiscard]] UiViewToken beginView(ViewId view, UiSize size) {
+    /// A new view, at `size` pixels and `scale` pixels per logical unit: nothing of an earlier one is composed any more.
+    [[nodiscard]] UiViewToken beginView(ViewId view, UiSize size, double scale = 1) {
         const std::lock_guard             calling(core->repaintMutex);
         detail::UiExchangeCore::Graveyard gone{*core};
         std::lock_guard                   lock(core->mutex);
@@ -479,6 +480,7 @@ public:
         core->repaintAsked = false;
         core->view         = view;
         core->size         = size;
+        core->scale        = scale;
         return ++core->token;
     }
     /// The view is gone: nothing is offered until another begins. Without effect for an earlier token.
@@ -494,13 +496,14 @@ public:
         core->repaint      = {};
         core->repaintAsked = false;
     }
-    /// The view's size or scale changed: images of another size are no longer offered.
-    void resize(UiViewToken view, UiSize size) {
+    /// The view's size or scale changed: images painted before are no longer offered, also when only the scale did.
+    void resize(UiViewToken view, UiSize size, double scale = 1) {
         detail::UiExchangeCore::Graveyard gone{*core};
         std::lock_guard                   lock(core->mutex);
-        if (view != core->token || core->view == 0 || size == core->size)
+        if (view != core->token || core->view == 0 || (size == core->size && scale == core->scale))
             return;
-        core->size = size;
+        core->size  = size;
+        core->scale = scale;
         core->invalidateLocked(false, gone.textures);
     }
     /// Shows the popup at `area`, or hides it (and forgets its image).
