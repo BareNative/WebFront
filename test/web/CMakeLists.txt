@@ -18,6 +18,13 @@ target_compile_definitions(webtest PRIVATE WEBFRONT_TEST_FRONTEND=${WEBFRONT_WEB
 
 webfront_setup_frontends_for_target(webtest)
 
+# A Windows pull request compiles its tests without optimization (docs/BUILD_TIME_STUDY.md, #978). webtest stays optimized:
+# at /Od its Jasmine suite exceeds the time limit of the driver.
+option(WEBFRONT_WEBTEST_OPTIMIZE "Compile webtest with /O2 whatever the flags of the configuration (MSVC)" OFF)
+if(WEBFRONT_WEBTEST_OPTIMIZE AND MSVC)
+    target_compile_options(webtest PRIVATE /O2 /Ob2)
+endif()
+
 # webfront_add_test_program(<target> <source> [EXCLUDE_FROM_ALL] [DRIVER] [WITH_WEBTEST] [DEFINITIONS <definitions>...]):
 # a hardened program on the browser test frontend, named WEBFRONT_TEST_FRONTEND (WEBFRONT_DRIVER_FRONTEND for DRIVER).
 # WITH_WEBTEST builds it with webtest: the CEF job and the documented commands build only webtest and the driver.

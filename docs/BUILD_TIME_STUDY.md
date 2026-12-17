@@ -260,6 +260,30 @@ share `webfront::WebFront`, the next candidates, but the first two generate view
 programs whose start-up, watchdog or native close is what the case proves, those of another distribution or frontend type,
 and the examples.
 
+## Windows pull requests without optimization (#978)
+
+Adopted: a Windows pull request into `develop` compiles with `/Od /Ob0 /DNDEBUG /wd4702`, and `webtest` with `/O2`
+(`WEBFRONT_WEBTEST_OPTIMIZE`). Pushes and the full tier keep `/O2`. Measured on 2026-12-16 by the workflow of #974, three
+runs of each on `windows-2025` (runs 49847983016, 49862699073 and 49871638500), medians, local cache empty at the start:
+
+| | `/O2` | `/Od` everywhere | `/Od`, `webtest` at `/O2` |
+|---|---:|---:|---:|
+| Cold build | 2631 s | 1062 s | 1121 s |
+| Warm cache | 13 s | 16 s | 16 s |
+| `WebFront.hpp` changed | 2072 s | 751 s | 859 s |
+| Standard tier | 350 s | 404 s | 366 s |
+| Object files | 2.3 GB | 3.0 GB | 2.9 GB |
+
+- `/Od` everywhere is not usable: in all three runs the Jasmine suite of `webtest` passed the time limit of the driver (80 s,
+  25 to 50 s at `/O2`), while reading a stream of a hundred thousand values from C++. No test limit was lengthened.
+- With `webtest` optimized, two runs passed all 217 tests; in the third `DeveloperBrowserIntegration-hot` failed, a case
+  that also fails now and then at `/O2`. One `/Od` run everywhere also ended `CodeModeReplay` on an incomplete HTTP answer,
+  not seen in the three runs of the adopted setting.
+- At `/Od`, MSVC reports C4702 (unreachable code) 736 times where `/O2` reports none; it is disabled for that build only.
+- The cache of an `/O2` build serves no `/Od` compile. The job `windows-pr-cache` builds the `/Od` set on each push to
+  `develop`; without it an ordinary pull request would compile everything, where it takes about 5 minutes today
+  (83 to 96 % of hits).
+
 ## Run time
 
 The suite took 256 s (Linux) and 271 s (Windows). Its chain of dependent cases is `SelfBuildSession` -> `DeveloperFixtures`

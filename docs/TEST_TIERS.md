@@ -102,6 +102,10 @@ WebView2 frontend, a file whose path contains `windows` or `win32`, the warning 
 The compiler cache is not a cause: sccache replays the diagnostics of a cached object, so a cached build reports what a clean
 one does.
 
+Such a pull request also compiles Windows without optimization, `webtest` apart (#978, docs/BUILD_TIME_STUDY.md): a warning
+that only the optimizer finds, or a test that fails only in optimized code, appears on the push to `develop` or in the
+full tier.
+
 The proofs that the self-built environment is reproducible and equal to the checked-in bundles (`SelfBuildRepeat`,
 `SelfBuildReproducible`, `SelfBuildRefresh`, `SelfBuildRefreshMatchesSources`) build it twice more, about 45 s on a hosted
 runner. A pull request into `develop` runs them only when it changes one of their inputs (`js/`, `examples/life/ui/`,

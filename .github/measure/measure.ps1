@@ -17,7 +17,7 @@ if ($variant -eq 'o2-nounity') {
 } else {
     $options += @('-DWEBFRONT_TEST_UNITY_BATCH=4', '-DCMAKE_CXX_COMPILER_LAUNCHER=sccache')
 }
-if ($variant -eq 'od') { $options += '-DCMAKE_CXX_FLAGS_RELEASE=/Od /Ob0 /DNDEBUG', '-DWARNINGS_AS_ERRORS=OFF' }
+if ($variant -eq 'od') { $options += '-DCMAKE_CXX_FLAGS_RELEASE=/Od /Ob0 /DNDEBUG /wd4702', '-DWEBFRONT_WEBTEST_OPTIMIZE=ON' }
 cmake @options 2>&1 | Tee-Object out/configure.log
 if ($LASTEXITCODE -ne 0) { throw 'configure failed' }
 
