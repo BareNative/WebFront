@@ -1489,7 +1489,7 @@ inline bool Window::routeEvent(Object event) {
             pinchedTo          = scale;
             const auto route   = input.router->gesture(
                 {.kind = graphics::GestureKind::magnify, .phase = read, .position = lastPointer, .delta = grown, .time = now()});
-            if (const double turned = g.pinchAngle(event); turned != 0.0)
+            if (const double turned = g.pinchAngle(event); turned != 0.0 || read != graphics::GesturePhase::changed)
                 static_cast<void>(
                     input.router->gesture({.kind = graphics::GestureKind::rotate, .phase = read, .position = lastPointer, .delta = turned, .time = now()}));
             if (phase == 0)
