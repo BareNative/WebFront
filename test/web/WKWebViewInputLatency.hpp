@@ -78,7 +78,7 @@ public:
 
 private:
     Stamps&                   stamps;
-    nativerender::MetalEngine metal;
+    nativerender::MetalEngine metal{nativerender::MetalEngine::Options{.shading = nativerender::MetalEngine::Shading::cpu}};
 };
 
 /// Where the mouse press of the toolkit path lands: a plain view over the scene, as an application without routing would write it.

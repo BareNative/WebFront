@@ -1,0 +1,1889 @@
+{
+ "date": "2026-12-17",
+ "command": "WebFrontNativeRendering --window --report --seconds 10 --output <dir> [--block-js | --minimize | --rate 30 | --rate 240 | --load 8 | --cpu]",
+ "environment": {
+  "machine": "desktop PC, NVIDIA GeForce RTX 4060 Ti, one 1920x1080 monitor at 59.9 Hz",
+  "system": "Windows 11 (build 22631), NVIDIA driver 617.42, WebView2 159.0.4402.55",
+  "display": "physical",
+  "composition": "scene HWND beside a windowed WebView2, composed by the Desktop Window Manager",
+  "screens": 1,
+  "engine": "Vulkan compute shader ray tracing a 1100x640 scene (CPU ray tracing in cpu-ray-tracing), presented through a FIFO swapchain; desktop machine in use, load not controlled"
+ },
+ "runs": [
+  {
+   "scenario": "steady",
+   "repetition": 1,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.9364883,
+    "inputToImageMs": {
+     "p50": 87.7699,
+     "p95": 94.4756,
+     "p99": 95.932,
+     "max": 96.715
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 2.32042339,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 605,
+      "missedSequences": 0,
+      "missedIntervals": 222,
+      "intervalMs": {
+       "p50": 12.8128,
+       "p95": 31.412,
+       "p99": 32.4855,
+       "max": 33.4344
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 605,
+      "missedSequences": 0,
+      "missedIntervals": 222,
+      "intervalMs": {
+       "p50": 12.8128,
+       "p95": 31.4131,
+       "p99": 32.488,
+       "max": 33.4349
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 604,
+      "missedSequences": 0,
+      "missedIntervals": 301,
+      "intervalMs": {
+       "p50": 0.8005,
+       "p95": 34.5696,
+       "p99": 36.3697,
+       "max": 37.8539
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 601,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.7033,
+       "p95": 18.2142,
+       "p99": 19.7695,
+       "max": 22.9833
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 101 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 161 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 55 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.48 ms, p99 2.21 ms, max 3.78 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "steady",
+   "repetition": 2,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.8240847,
+    "inputToImageMs": {
+     "p50": 90.7804,
+     "p95": 95.5412,
+     "p99": 96.2023,
+     "max": 96.3635
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 2.65452806,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 598,
+      "missedSequences": 0,
+      "missedIntervals": 298,
+      "intervalMs": {
+       "p50": 6.6495,
+       "p95": 32.2698,
+       "p99": 33.2613,
+       "max": 34.0239
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 598,
+      "missedSequences": 0,
+      "missedIntervals": 298,
+      "intervalMs": {
+       "p50": 6.6491,
+       "p95": 32.2707,
+       "p99": 33.2622,
+       "max": 34.0247
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 596,
+      "missedSequences": 0,
+      "missedIntervals": 297,
+      "intervalMs": {
+       "p50": 0.3468,
+       "p95": 34.4354,
+       "p99": 35.9271,
+       "max": 37.1784
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 594,
+      "missedSequences": 1,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.6905,
+       "p95": 18.1709,
+       "p99": 20.5138,
+       "max": 22.2329
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 136 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 58 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.47 ms, p99 2.49 ms, max 3.51 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "steady",
+   "repetition": 3,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.826232,
+    "inputToImageMs": {
+     "p50": 76.2411,
+     "p95": 80.5079,
+     "p99": 82.8412,
+     "max": 83.4698
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 2.0302331,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 600,
+      "missedSequences": 0,
+      "missedIntervals": 299,
+      "intervalMs": {
+       "p50": 6.9987,
+       "p95": 32.2799,
+       "p99": 33.4234,
+       "max": 34.2059
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 600,
+      "missedSequences": 0,
+      "missedIntervals": 299,
+      "intervalMs": {
+       "p50": 6.998,
+       "p95": 32.2794,
+       "p99": 33.4248,
+       "max": 34.2072
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 598,
+      "missedSequences": 0,
+      "missedIntervals": 298,
+      "intervalMs": {
+       "p50": 0.4527,
+       "p95": 34.6866,
+       "p99": 36.3542,
+       "max": 37.434
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 595,
+      "missedSequences": 1,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.6698,
+       "p95": 18.0823,
+       "p99": 19.6121,
+       "max": 22.8029
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 147 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 33 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.46 ms, p99 2.79 ms, max 3.77 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "rate-30",
+   "repetition": 1,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 30,
+    "periodMs": 33.3333333,
+    "display": "physical",
+    "displayedHz": 30.0755189,
+    "inputToImageMs": {
+     "p50": 24.3257,
+     "p95": 50.3625,
+     "p99": 55.4741,
+     "max": 57.0033
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 1.4042064,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 301,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 33.3034,
+       "p95": 34.3452,
+       "p99": 34.7622,
+       "max": 35.0553
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 301,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 33.3041,
+       "p95": 34.3451,
+       "p99": 34.7625,
+       "max": 35.0552
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 301,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 33.3127,
+       "p95": 34.6811,
+       "p99": 35.6291,
+       "max": 37.6579
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 300,
+      "missedSequences": 0,
+      "missedIntervals": 9,
+      "intervalMs": {
+       "p50": 33.4739,
+       "p95": 38.9138,
+       "p99": 52.1654,
+       "max": 53.9192
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 54 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 53 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.43 ms, p99 0.65 ms, max 1.12 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "rate-30",
+   "repetition": 2,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 30,
+    "periodMs": 33.3333333,
+    "display": "physical",
+    "displayedHz": 30.072339,
+    "inputToImageMs": {
+     "p50": 28.7337,
+     "p95": 53.549,
+     "p99": 55.3335,
+     "max": 56.3165
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 3.27522532,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 301,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 33.3069,
+       "p95": 34.2654,
+       "p99": 34.7188,
+       "max": 35.2063
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 301,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 33.3069,
+       "p95": 34.2653,
+       "p99": 34.7185,
+       "max": 35.206
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 301,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 33.3297,
+       "p95": 34.5994,
+       "p99": 35.1259,
+       "max": 35.4576
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 301,
+      "missedSequences": 0,
+      "missedIntervals": 8,
+      "intervalMs": {
+       "p50": 33.4037,
+       "p95": 37.2336,
+       "p99": 51.5474,
+       "max": 53.7629
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 55 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 53 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.42 ms, p99 0.51 ms, max 0.52 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "rate-30",
+   "repetition": 3,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 30,
+    "periodMs": 33.3333333,
+    "display": "physical",
+    "displayedHz": 30.0625128,
+    "inputToImageMs": {
+     "p50": 29.3452,
+     "p95": 33.6747,
+     "p99": 35.3235,
+     "max": 40.999
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 1.56163219,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 300,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 33.2819,
+       "p95": 34.4314,
+       "p99": 34.885,
+       "max": 35.0661
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 300,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 33.2832,
+       "p95": 34.4313,
+       "p99": 34.8859,
+       "max": 35.0664
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 300,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 33.3608,
+       "p95": 34.7035,
+       "p99": 35.3415,
+       "max": 36.1803
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 300,
+      "missedSequences": 0,
+      "missedIntervals": 5,
+      "intervalMs": {
+       "p50": 33.4467,
+       "p95": 37.2958,
+       "p99": 52.1264,
+       "max": 53.7829
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 53 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 53 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.43 ms, p99 1.03 ms, max 1.14 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "rate-240",
+   "repetition": 1,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 240,
+    "periodMs": 4.16666667,
+    "display": "physical",
+    "displayedHz": 59.4198027,
+    "inputToImageMs": {
+     "p50": 79.4357,
+     "p95": 81.3252,
+     "p99": 83.3616,
+     "max": 115.4497
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 1.71666602,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 596,
+      "missedSequences": 0,
+      "missedIntervals": 297,
+      "intervalMs": {
+       "p50": 1.48,
+       "p95": 34.3116,
+       "p99": 36.3693,
+       "max": 66.494
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 596,
+      "missedSequences": 0,
+      "missedIntervals": 297,
+      "intervalMs": {
+       "p50": 1.4779,
+       "p95": 34.3125,
+       "p99": 36.37,
+       "max": 66.4957
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 594,
+      "missedSequences": 0,
+      "missedIntervals": 296,
+      "intervalMs": {
+       "p50": 0.4182,
+       "p95": 34.4919,
+       "p99": 36.5136,
+       "max": 66.6428
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 591,
+      "missedSequences": 1,
+      "missedIntervals": 589,
+      "intervalMs": {
+       "p50": 16.7018,
+       "p95": 18.3181,
+       "p99": 21.1152,
+       "max": 50.7247
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 140 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 50 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.45 ms, p99 2.68 ms, max 3.40 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "rate-240",
+   "repetition": 2,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 240,
+    "periodMs": 4.16666667,
+    "display": "physical",
+    "displayedHz": 59.7444002,
+    "inputToImageMs": {
+     "p50": 76.4087,
+     "p95": 81.6063,
+     "p99": 82.6959,
+     "max": 83.3526
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 2.81196474,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 600,
+      "missedSequences": 0,
+      "missedIntervals": 299,
+      "intervalMs": {
+       "p50": 1.5284,
+       "p95": 34.2947,
+       "p99": 35.7616,
+       "max": 37.2212
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 600,
+      "missedSequences": 0,
+      "missedIntervals": 299,
+      "intervalMs": {
+       "p50": 1.5265,
+       "p95": 34.2951,
+       "p99": 35.7608,
+       "max": 37.2045
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 598,
+      "missedSequences": 0,
+      "missedIntervals": 298,
+      "intervalMs": {
+       "p50": 0.5154,
+       "p95": 34.5335,
+       "p99": 35.9432,
+       "max": 37.6939
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 595,
+      "missedSequences": 1,
+      "missedIntervals": 593,
+      "intervalMs": {
+       "p50": 16.6915,
+       "p95": 18.1979,
+       "p99": 21.2933,
+       "max": 30.0713
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 154 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 56 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.48 ms, p99 2.74 ms, max 3.90 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "rate-240",
+   "repetition": 3,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 240,
+    "periodMs": 4.16666667,
+    "display": "physical",
+    "displayedHz": 59.7497866,
+    "inputToImageMs": {
+     "p50": 79.8016,
+     "p95": 82.1917,
+     "p99": 82.8309,
+     "max": 82.9586
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 2.81003153,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 600,
+      "missedSequences": 0,
+      "missedIntervals": 299,
+      "intervalMs": {
+       "p50": 1.5493,
+       "p95": 34.172,
+       "p99": 35.7115,
+       "max": 38.3908
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 600,
+      "missedSequences": 0,
+      "missedIntervals": 299,
+      "intervalMs": {
+       "p50": 1.5469,
+       "p95": 34.173,
+       "p99": 35.713,
+       "max": 38.392
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 598,
+      "missedSequences": 0,
+      "missedIntervals": 298,
+      "intervalMs": {
+       "p50": 0.5363,
+       "p95": 34.4779,
+       "p99": 36.0926,
+       "max": 38.6635
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 595,
+      "missedSequences": 1,
+      "missedIntervals": 593,
+      "intervalMs": {
+       "p50": 16.7072,
+       "p95": 18.1284,
+       "p99": 19.7689,
+       "max": 31.259
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 151 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 64 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.47 ms, p99 2.42 ms, max 3.40 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "load-8",
+   "repetition": 1,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.9326224,
+    "inputToImageMs": {
+     "p50": 64.1533,
+     "p95": 91.5238,
+     "p99": 92.4371,
+     "max": 92.7808
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 2.96769828,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 598,
+      "missedSequences": 0,
+      "missedIntervals": 130,
+      "intervalMs": {
+       "p50": 16.5986,
+       "p95": 32.3709,
+       "p99": 33.3073,
+       "max": 40.5308
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 598,
+      "missedSequences": 0,
+      "missedIntervals": 130,
+      "intervalMs": {
+       "p50": 16.5995,
+       "p95": 32.3741,
+       "p99": 33.3086,
+       "max": 40.5312
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 597,
+      "missedSequences": 0,
+      "missedIntervals": 254,
+      "intervalMs": {
+       "p50": 10.2468,
+       "p95": 40.2319,
+       "p99": 41.0155,
+       "max": 60.7997
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 595,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.7244,
+       "p95": 18.0615,
+       "p99": 19.6506,
+       "max": 22.3663
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 8, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 146 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 40 ms",
+     "GPU time of a command buffer (shader and copy): p50 6.17 ms, p99 8.44 ms, max 9.17 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "load-8",
+   "repetition": 2,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.6261979,
+    "inputToImageMs": {
+     "p50": 80.1398,
+     "p95": 92.9049,
+     "p99": 94.5709,
+     "max": 124.8399
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 1.87448289,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 597,
+      "missedSequences": 0,
+      "missedIntervals": 126,
+      "intervalMs": {
+       "p50": 16.7251,
+       "p95": 32.2197,
+       "p99": 34.1752,
+       "max": 66.7181
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 597,
+      "missedSequences": 0,
+      "missedIntervals": 126,
+      "intervalMs": {
+       "p50": 16.7251,
+       "p95": 32.2201,
+       "p99": 34.1786,
+       "max": 66.7207
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 596,
+      "missedSequences": 0,
+      "missedIntervals": 296,
+      "intervalMs": {
+       "p50": 0.1874,
+       "p95": 34.5488,
+       "p99": 36.1248,
+       "max": 66.9977
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 593,
+      "missedSequences": 0,
+      "missedIntervals": 3,
+      "intervalMs": {
+       "p50": 16.7037,
+       "p95": 18.1994,
+       "p99": 21.2721,
+       "max": 34.8398
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 8, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 137 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 41 ms",
+     "GPU time of a command buffer (shader and copy): p50 6.28 ms, p99 8.28 ms, max 9.25 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "load-8",
+   "repetition": 3,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.930567,
+    "inputToImageMs": {
+     "p50": 79.8416,
+     "p95": 86.6643,
+     "p99": 87.8032,
+     "max": 88.4695
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 1.09218179,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 600,
+      "missedSequences": 0,
+      "missedIntervals": 46,
+      "intervalMs": {
+       "p50": 16.6704,
+       "p95": 26.5003,
+       "p99": 33.1244,
+       "max": 43.8388
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 600,
+      "missedSequences": 0,
+      "missedIntervals": 46,
+      "intervalMs": {
+       "p50": 16.67,
+       "p95": 26.5022,
+       "p99": 33.1266,
+       "max": 43.838
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 599,
+      "missedSequences": 0,
+      "missedIntervals": 152,
+      "intervalMs": {
+       "p50": 16.6076,
+       "p95": 33.9117,
+       "p99": 41.3819,
+       "max": 48.8863
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 596,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.712,
+       "p95": 18.1162,
+       "p99": 18.9494,
+       "max": 21.7098
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 8, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 109 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 36 ms",
+     "GPU time of a command buffer (shader and copy): p50 5.61 ms, p99 7.63 ms, max 9.15 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "blocked-javascript",
+   "repetition": 1,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.9435209,
+    "inputToImageMs": {
+     "p50": 79.1158,
+     "p95": 92.9829,
+     "p99": 94.9983,
+     "max": 96.8813
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 2.49202249,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 601,
+      "missedSequences": 0,
+      "missedIntervals": 202,
+      "intervalMs": {
+       "p50": 16.6893,
+       "p95": 31.8393,
+       "p99": 33.2703,
+       "max": 34.5873
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 601,
+      "missedSequences": 0,
+      "missedIntervals": 202,
+      "intervalMs": {
+       "p50": 16.6897,
+       "p95": 31.8391,
+       "p99": 33.2728,
+       "max": 34.588
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 599,
+      "missedSequences": 0,
+      "missedIntervals": 299,
+      "intervalMs": {
+       "p50": 0.3423,
+       "p95": 34.5107,
+       "p99": 35.851,
+       "max": 50.5489
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 596,
+      "missedSequences": 0,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.7027,
+       "p95": 18.0885,
+       "p99": 19.0166,
+       "max": 20.5245
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 134 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 43 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.46 ms, p99 2.52 ms, max 3.69 ms",
+     "the page's script was blocked for 1000 ms: 60 frames reached the desktop meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "blocked-javascript",
+   "repetition": 2,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.8358988,
+    "inputToImageMs": {
+     "p50": 85.6428,
+     "p95": 98.1476,
+     "p99": 103.5319,
+     "max": 129.1252
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 2.49154512,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 598,
+      "missedSequences": 0,
+      "missedIntervals": 298,
+      "intervalMs": {
+       "p50": 6.7786,
+       "p95": 32.3424,
+       "p99": 33.6451,
+       "max": 63.743
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 598,
+      "missedSequences": 0,
+      "missedIntervals": 298,
+      "intervalMs": {
+       "p50": 6.7777,
+       "p95": 32.3434,
+       "p99": 33.6464,
+       "max": 63.7421
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 596,
+      "missedSequences": 0,
+      "missedIntervals": 297,
+      "intervalMs": {
+       "p50": 0.5304,
+       "p95": 34.4872,
+       "p99": 36.1071,
+       "max": 50.3649
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 593,
+      "missedSequences": 1,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.6903,
+       "p95": 18.1954,
+       "p99": 20.3827,
+       "max": 23.1324
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 133 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 65 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.46 ms, p99 2.63 ms, max 3.39 ms",
+     "the page's script was blocked for 1000 ms: 60 frames reached the desktop meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "blocked-javascript",
+   "repetition": 3,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 59.8322419,
+    "inputToImageMs": {
+     "p50": 93.0552,
+     "p95": 99.1136,
+     "p99": 101.3526,
+     "max": 103.9187
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 2.33876548,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 600,
+      "missedSequences": 0,
+      "missedIntervals": 299,
+      "intervalMs": {
+       "p50": 5.3207,
+       "p95": 32.4021,
+       "p99": 33.1021,
+       "max": 34.3332
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 600,
+      "missedSequences": 0,
+      "missedIntervals": 299,
+      "intervalMs": {
+       "p50": 5.3158,
+       "p95": 32.4023,
+       "p99": 33.1029,
+       "max": 34.334
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 598,
+      "missedSequences": 0,
+      "missedIntervals": 298,
+      "intervalMs": {
+       "p50": 0.4476,
+       "p95": 34.4394,
+       "p99": 35.5774,
+       "max": 36.5983
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 594,
+      "missedSequences": 1,
+      "missedIntervals": 0,
+      "intervalMs": {
+       "p50": 16.6586,
+       "p95": 18.1512,
+       "p99": 18.9857,
+       "max": 19.9393
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 150 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 65 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.46 ms, p99 2.54 ms, max 3.47 ms",
+     "the page's script was blocked for 1000 ms: 60 frames reached the desktop meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "minimized",
+   "repetition": 1,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 52.2906098,
+    "inputToImageMs": {
+     "p50": 94.6275,
+     "p95": 100.8177,
+     "p99": 1198.6,
+     "max": 1198.6
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 1.71370945,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 537,
+      "missedSequences": 0,
+      "missedIntervals": 258,
+      "intervalMs": {
+       "p50": 16.6277,
+       "p95": 32.1338,
+       "p99": 32.9137,
+       "max": 1026.0387
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 537,
+      "missedSequences": 0,
+      "missedIntervals": 258,
+      "intervalMs": {
+       "p50": 16.6278,
+       "p95": 32.1359,
+       "p99": 32.9145,
+       "max": 1026.0401
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 535,
+      "missedSequences": 0,
+      "missedIntervals": 258,
+      "intervalMs": {
+       "p50": 16.6857,
+       "p95": 34.5416,
+       "p99": 35.5707,
+       "max": 994.4058
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 520,
+      "missedSequences": 14,
+      "missedIntervals": 7,
+      "intervalMs": {
+       "p50": 16.7028,
+       "p95": 18.3753,
+       "p99": 32.122,
+       "max": 36.4342
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 81 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 114 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 1175 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.26 ms, p99 2.42 ms, max 3.96 ms",
+     "the window was minimized for 1009 ms: 1 frames reached the desktop meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "minimized",
+   "repetition": 2,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 52.2939595,
+    "inputToImageMs": {
+     "p50": 81.1263,
+     "p95": 98.58,
+     "p99": 1198.5447,
+     "max": 1198.5447
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 2.02286128,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 537,
+      "missedSequences": 0,
+      "missedIntervals": 196,
+      "intervalMs": {
+       "p50": 16.6333,
+       "p95": 31.8904,
+       "p99": 33.9644,
+       "max": 1046.7843
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 537,
+      "missedSequences": 0,
+      "missedIntervals": 196,
+      "intervalMs": {
+       "p50": 16.6326,
+       "p95": 31.8929,
+       "p99": 33.9651,
+       "max": 1046.784
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 535,
+      "missedSequences": 0,
+      "missedIntervals": 260,
+      "intervalMs": {
+       "p50": 16.6743,
+       "p95": 34.7644,
+       "p99": 36.1565,
+       "max": 1019.3159
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 521,
+      "missedSequences": 12,
+      "missedIntervals": 7,
+      "intervalMs": {
+       "p50": 16.7057,
+       "p95": 18.266,
+       "p99": 32.1328,
+       "max": 35.0861
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 81 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 146 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 1175 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.45 ms, p99 2.24 ms, max 3.30 ms",
+     "the window was minimized for 1011 ms: 1 frames reached the desktop meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "minimized",
+   "repetition": 3,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, GPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 52.7045448,
+    "inputToImageMs": {
+     "p50": 81.1513,
+     "p95": 93.1791,
+     "p99": 1116.1822,
+     "max": 1116.1822
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 2.33461893,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 544,
+      "missedSequences": 0,
+      "missedIntervals": 262,
+      "intervalMs": {
+       "p50": 16.6722,
+       "p95": 32.3178,
+       "p99": 34.7869,
+       "max": 951.4274
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 544,
+      "missedSequences": 0,
+      "missedIntervals": 262,
+      "intervalMs": {
+       "p50": 16.672,
+       "p95": 32.3181,
+       "p99": 34.787,
+       "max": 951.4268
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 543,
+      "missedSequences": 0,
+      "missedIntervals": 262,
+      "intervalMs": {
+       "p50": 16.6323,
+       "p95": 34.5877,
+       "p99": 36.8215,
+       "max": 912.1258
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 526,
+      "missedSequences": 14,
+      "missedIntervals": 6,
+      "intervalMs": {
+       "p50": 16.6957,
+       "p95": 18.0991,
+       "p99": 32.0224,
+       "max": 35.1915
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 82 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 145 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 1113 ms",
+     "GPU time of a command buffer (shader and copy): p50 0.46 ms, p99 2.66 ms, max 3.63 ms",
+     "the window was minimized for 918 ms: 1 frames reached the desktop meanwhile"
+    ]
+   }
+  },
+  {
+   "scenario": "cpu-ray-tracing",
+   "repetition": 1,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, CPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 52.7208767,
+    "inputToImageMs": {
+     "p50": 38.3163,
+     "p95": 56.0706,
+     "p99": 84.7261,
+     "max": 134.8955
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 200.069152,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 534,
+      "missedSequences": 0,
+      "missedIntervals": 58,
+      "intervalMs": {
+       "p50": 17.0831,
+       "p95": 31.8875,
+       "p99": 37.079,
+       "max": 61.0104
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 534,
+      "missedSequences": 0,
+      "missedIntervals": 58,
+      "intervalMs": {
+       "p50": 17.0864,
+       "p95": 31.8856,
+       "p99": 37.0755,
+       "max": 61.0107
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 533,
+      "missedSequences": 0,
+      "missedIntervals": 92,
+      "intervalMs": {
+       "p50": 15.76,
+       "p95": 40.7875,
+       "p99": 46.456,
+       "max": 85.0351
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 526,
+      "missedSequences": 4,
+      "missedIntervals": 67,
+      "intervalMs": {
+       "p50": 16.7102,
+       "p95": 30.6146,
+       "p99": 43.1416,
+       "max": 49.9744
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 150 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 53 ms",
+     "GPU time of a command buffer (copy only): p50 1.73 ms, p99 3.87 ms, max 4.52 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "cpu-ray-tracing",
+   "repetition": 2,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, CPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 52.9379245,
+    "inputToImageMs": {
+     "p50": 43.5577,
+     "p95": 64.8235,
+     "p99": 103.221,
+     "max": 120.7872
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 217.627419,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 532,
+      "missedSequences": 0,
+      "missedIntervals": 59,
+      "intervalMs": {
+       "p50": 17.1962,
+       "p95": 30.7139,
+       "p99": 34.9418,
+       "max": 57.1948
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 532,
+      "missedSequences": 0,
+      "missedIntervals": 59,
+      "intervalMs": {
+       "p50": 17.1978,
+       "p95": 30.7128,
+       "p99": 34.9391,
+       "max": 57.1978
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 531,
+      "missedSequences": 0,
+      "missedIntervals": 100,
+      "intervalMs": {
+       "p50": 15.3818,
+       "p95": 40.2838,
+       "p99": 44.8737,
+       "max": 84.3004
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 529,
+      "missedSequences": 1,
+      "missedIntervals": 70,
+      "intervalMs": {
+       "p50": 16.6797,
+       "p95": 30.5264,
+       "p99": 35.4164,
+       "max": 47.613
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 155 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 47 ms",
+     "GPU time of a command buffer (copy only): p50 1.73 ms, p99 3.18 ms, max 4.36 ms"
+    ]
+   }
+  },
+  {
+   "scenario": "cpu-ray-tracing",
+   "repetition": 3,
+   "exit": 0,
+   "summary": {
+    "format": "webfront.presentation-summary.v1",
+    "name": "Windows panel (Vulkan, WebView2, CPU ray tracing)",
+    "clock": "std::chrono::steady_clock (the performance counter)",
+    "targetHz": 60,
+    "periodMs": 16.6666667,
+    "display": "physical",
+    "displayedHz": 52.0778145,
+    "inputToImageMs": {
+     "p50": 39.8933,
+     "p95": 69.1696,
+     "p99": 89.8174,
+     "max": 123.4335
+    },
+    "latencyEnd": "display",
+    "cpuPercent": 278.139426,
+    "gpuPercent": null,
+    "copiesPerFrame": 1,
+    "stages": [
+     {
+      "stage": "production",
+      "source": "cpu-clock",
+      "recorded": 523,
+      "missedSequences": 0,
+      "missedIntervals": 59,
+      "intervalMs": {
+       "p50": 17.1308,
+       "p95": 32.4336,
+       "p99": 37.1988,
+       "max": 43.9985
+      }
+     },
+     {
+      "stage": "submission",
+      "source": "cpu-clock",
+      "recorded": 523,
+      "missedSequences": 0,
+      "missedIntervals": 59,
+      "intervalMs": {
+       "p50": 17.1326,
+       "p95": 32.4318,
+       "p99": 37.1967,
+       "max": 43.9991
+      }
+     },
+     {
+      "stage": "presentation",
+      "source": "cpu-clock",
+      "recorded": 522,
+      "missedSequences": 0,
+      "missedIntervals": 111,
+      "intervalMs": {
+       "p50": 15.738,
+       "p95": 41.2402,
+       "p99": 47.71,
+       "max": 54.2116
+      }
+     },
+     {
+      "stage": "display",
+      "source": "compositor-feedback",
+      "recorded": 517,
+      "missedSequences": 2,
+      "missedIntervals": 76,
+      "intervalMs": {
+       "p50": 16.7414,
+       "p95": 30.8031,
+       "p99": 35.6763,
+       "max": 49.183
+      }
+     }
+    ],
+    "unavailable": [
+     "gpu: not measured"
+    ],
+    "notes": [
+     "scene 1100x640 pixels, load 1, 96 dpi, on NVIDIA GeForce RTX 4060 Ti",
+     "the window was unseen at 0 of 100 looks",
+     "input: a camera change posted to the controls of the scene, not an event of the system",
+     "display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a marker drawn in it; 159 desktop updates came between two looks of the capture",
+     "longest time without a new frame on the desktop: 89 ms",
+     "GPU time of a command buffer (copy only): p50 1.73 ms, p99 3.50 ms, max 4.45 ms"
+    ]
+   }
+  }
+ ]
+}
