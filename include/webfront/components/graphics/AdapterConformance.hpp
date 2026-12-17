@@ -301,8 +301,10 @@ inline void makeSurface(AdapterDriver& driver, Session& session, Findings& findi
                 const auto begun  = queue->drain();
                 const auto pixels = first.geometry->pixels();
                 const auto at     = begun.empty() ? nullptr : std::get_if<ScenePointer>(&begun.front());
-                findings.expect(at != nullptr && at->at.pixelX > 0 && at->at.pixelY > 0 && at->at.pixelX < pixels.width + pixels.height
-                                    && at->at.pixelY < pixels.width + pixels.height,
+                // A scene turned a quarter has its width along the surface's height.
+                const bool turned = first.geometry->rotation == Rotation::quarter || first.geometry->rotation == Rotation::threeQuarters;
+                const auto across = turned ? pixels.height : pixels.width, down = turned ? pixels.width : pixels.height;
+                findings.expect(at != nullptr && at->at.pixelX > 0 && at->at.pixelY > 0 && at->at.pixelX < across && at->at.pixelY < down,
                                 "the middle of the surface was not mapped inside its pixels");
 
                 driver->resize(640, 360);
