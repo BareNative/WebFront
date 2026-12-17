@@ -22,6 +22,7 @@
 #include <linux/dma-buf.h>
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vulkan/vulkan.h>
 
@@ -109,6 +110,15 @@ public:
         constexpr std::uint64_t modifierInvalid = 0x00ff'ffff'ffff'ffffULL;
         if (frame.modifier == modifierInvalid)
             return std::unexpected("DRM_FORMAT_MOD_INVALID: the description does not state the layout");
+        // One import and one fence serve one dma-buf: planes backed by several would each need their own.
+        struct stat first{};
+        for (const auto& plane : frame.planes) {
+            struct stat status{};
+            if (fstat(plane.fd, &status) != 0 || (&plane != &frame.planes.front() && status.st_ino != first.st_ino))
+                return std::unexpected("the planes are not backed by one dma-buf");
+            if (&plane == &frame.planes.front())
+                first = status;
+        }
         if (const auto text = staged(static_cast<VkDeviceSize>(frame.width) * frame.height * 4); !text.empty())
             return std::unexpected(text);
 
@@ -285,12 +295,19 @@ private:
         return {};
     }
 
+    void dropStaging() {
+        vkDestroyBuffer(handle, staging, nullptr);
+        vkFreeMemory(handle, stagingMemory, nullptr);  // unmaps it too
+        staging       = VK_NULL_HANDLE;
+        stagingMemory = VK_NULL_HANDLE;
+        mapped        = nullptr;
+        stagingSize   = 0;
+    }
+
     [[nodiscard]] std::string staged(VkDeviceSize size) {
         if (size <= stagingSize)
             return {};
-        vkDestroyBuffer(handle, staging, nullptr);
-        vkFreeMemory(handle, stagingMemory, nullptr);
-        stagingSize = 0;
+        dropStaging();
         VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         info.size  = size;
         info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -303,8 +320,10 @@ private:
         allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
         if (allocation.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(handle, &allocation, nullptr, &stagingMemory) != VK_SUCCESS
             || vkBindBufferMemory(handle, staging, stagingMemory, 0) != VK_SUCCESS
-            || vkMapMemory(handle, stagingMemory, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS)
+            || vkMapMemory(handle, stagingMemory, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS) {
+            dropStaging();
             return "no host memory for the copy";
+        }
         stagingSize = size;
         return {};
     }
