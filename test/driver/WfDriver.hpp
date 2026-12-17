@@ -13,7 +13,8 @@
 //
 // Exit status: the command's own status; 64 usage; 70 bootstrap failure (archive missing, wrong integrity, incompatible
 // protocol or API); 71 time limit of the driver, with the stage `wf test` reached when it ran; 72 the browser closed without
-// a result.
+// a result; 73 the window did not close when the driver asked (the command's output and report are written first, with where
+// the close got to and, on Windows, a memory dump).
 
 #pragma once
 
@@ -22,6 +23,7 @@
 #include "RequestLog.hpp"
 #include "TerminationReport.hpp"
 #include "TestFrontend.hpp"
+#include <webfront/frontend/CloseTrace.hpp>
 #include <webfront/system/SafePath.hpp>
 #include <webfront/utils/Json.hpp>
 #include <webfront/WebFront.hpp>
@@ -43,6 +45,15 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+    #include <webfront/system/WindowsCompat.hpp>
+
+    #include <windows.h>
+
+    #include <dbghelp.h>
+    #pragma comment(lib, "dbghelp.lib")
+#endif
 
 namespace webfront::testdriver {
 
@@ -124,6 +135,7 @@ inline constexpr int usageStatus     = 64;
 inline constexpr int bootstrapStatus = 70;
 inline constexpr int timeoutStatus   = 71;
 inline constexpr int noResultStatus  = 72;
+inline constexpr int windowStatus    = 73;
 
 struct Options {
     std::filesystem::path                project;
@@ -410,6 +422,55 @@ bool closeUntilShown(std::stop_token shown, RequestClose requestClose, std::chro
     return false;
 }
 
+/// The close requests of a driver: how many were made, and how many the frontend handed to its interface loop.
+struct CloseAttempts {
+    unsigned requests{0};
+    unsigned accepted{0};
+    bool     lastAccepted{false};
+
+    bool note(bool handed) noexcept {
+        ++requests;
+        accepted += handed ? 1U : 0U;
+        return lastAccepted = handed;
+    }
+};
+
+/// What the driver says when its window outlives its patience (#888): whether the command had ended, what the close
+/// requests answered and the stages the frontend reached (`frontend::detail::CloseTrace`, which only WebView2 notes).
+inline std::string closeFailureReport(
+    bool hasResult, int status, std::string_view failure, const CloseAttempts& attempts, std::chrono::seconds patience, std::string_view stages) {
+    std::string text = "The browser window did not close within " + std::to_string(patience.count()) + " s of the driver's request (exit status "
+                       + std::to_string(windowStatus) + ")\n";
+    if (hasResult)
+        text += "The command had ended with status " + std::to_string(status) + "\n";
+    else
+        text += "The command had no result" + (failure.empty() ? std::string{} : ": " + std::string(failure)) + "\n";
+    text += "Close requests: " + std::to_string(attempts.requests) + ", handed to the interface loop: " + std::to_string(attempts.accepted)
+            + ", the last one " + (attempts.lastAccepted ? "handed" : "refused (no interface loop)") + "\n";
+    return text + "Close stages of the window, from the first request:\n" + std::string(stages);
+}
+
+/// A dump of the threads of this process, for a failure that cannot be reproduced on demand. It goes to the directory the
+/// build gave the driver (`WEBFRONT_DRIVER_DUMP_DIRECTORY`, which CI retains); returns what was done, empty where the
+/// system or the build gives no way to.
+inline std::string dumpProcess() {
+#if defined(_WIN32) && defined(WEBFRONT_DRIVER_DUMP_DIRECTORY)
+    std::error_code             error;
+    const std::filesystem::path directory{WEBFRONT_DRIVER_DUMP_DIRECTORY};
+    std::filesystem::create_directories(directory, error);
+    const auto path = directory / ("wf-window-" + std::to_string(GetCurrentProcessId()) + ".dmp");
+    const auto file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return "No dump: cannot create " + path.string();
+    const auto kind    = static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithHandleData);
+    const auto written = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, kind, nullptr, nullptr, nullptr);
+    CloseHandle(file);
+    return written ? "Dump written to " + path.string() : "No dump: MiniDumpWriteDump failed for " + path.string();
+#else
+    return {};
+#endif
+}
+
 inline std::string jsonArray(const std::vector<std::string>& items) {
     std::string json = "[";
     for (const auto& item : items)
@@ -535,16 +596,39 @@ int run(const Options& options, Setup&& setup = {}) {
             outcome.timedOut();
         else if (shown.stop_requested())
             return;  // the window closed by itself
-        if (!closeUntilShown(
+        CloseAttempts attempts;
+        const auto    asked = std::chrono::steady_clock::now();
+        if (closeUntilShown(
                 shown,
                 [&] {
-                    return app.requestClose();
+                    return attempts.note(app.requestClose());
                 },
-                10s)) {
-            std::cerr << "The browser did not close when the driver asked\n";
-            std::cerr.flush();
-            std::_Exit(timeoutStatus);
+                10s))
+            return;
+        // show() has not returned and may never: what is known is said, and kept, from here before ending the process.
+        int         status    = noResultStatus;
+        bool        hasResult = false;
+        std::string json, failure;
+        outcome.inspect([&](bool, int code, bool result, const std::string& resultJson, const std::string& reason) {
+            status    = code;
+            hasResult = result;
+            json      = resultJson;
+            failure   = reason;
+        });
+        std::cerr << closeFailureReport(hasResult, status, failure, attempts, 10s, webfront::frontend::detail::closeTrace().describe(asked));
+        if (hasResult) {
+            try {
+                printOutput(json);
+                writeReport(options, json);
+            } catch (const std::exception& error) {
+                std::cerr << error.what() << '\n';
+            }
         }
+        if (const auto dump = dumpProcess(); !dump.empty())
+            std::cerr << dump << '\n';
+        std::cout.flush();
+        std::cerr.flush();
+        std::_Exit(windowStatus);
     });
     phase("begin browser");
     app.show();
