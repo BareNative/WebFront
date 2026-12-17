@@ -126,6 +126,26 @@ was about 1 s, and presentation resumed. The samples' summaries are in
 [`benchmarks/macos-native-rendering-screen-2026-12-17.json`](benchmarks/macos-native-rendering-screen-2026-12-17.json). The figures
 say nothing above 60 Hz: see [the matrix](NATIVE_RENDERING_MATRIX.md#the-gap-to-417-ms).
 
+### The compute shader
+
+The same machine, screen and scene (1480 x 1280) with the compute shader, idle this time (1 min load average 2.5 to 3.1): three
+runs of 10 s of each scenario, interleaved; no run had the window unseen. Ranges over the runs:
+
+| Scenario | Displayed rate | Display interval p50 / p99 | Camera change to display, p50 / p99 | GPU time of a frame, p50 / p99 |
+| --- | --- | --- | --- | --- |
+| steady | 59.9 Hz | 16.67 / 16.67 ms | 56 to 67 / 66 to 80 ms | 1.40 to 1.42 / 1.75 to 1.88 ms |
+| page script blocked 1 s | 59.9 to 60.0 Hz | 16.67 / 16.67 ms | 53 to 61 / 64 to 76 ms | 1.35 to 1.41 / 1.71 to 1.90 ms |
+| window miniaturized 1 s | 53.4 to 54.1 Hz | 16.67 / 16.67 ms | 68 to 70 / 899 to 1052 ms | 1.42 / 1.84 to 1.95 ms |
+| `--rate 240` | 59.8 to 60.0 Hz | 16.67 / 16.67 ms | 73 to 88 / 81 to 97 ms | 1.41 to 1.42 / 1.69 to 1.81 ms |
+| `--load 8` (glass ball, eight passes) | 18.2 to 18.7 Hz | 50 to 67 / 100 ms | 162 to 178 / 226 to 231 ms | 91 to 92 / 133 to 146 ms |
+
+The GPU time is `GPUStartTime` to `GPUEndTime` of the command buffer (shader and copy to the drawable); the longest one seen at
+load 1 was 6.5 ms. With the script blocked, 60 frames were displayed during that second. Miniaturized, 35 or 36 frames were still
+displayed and the longest time without a new one was about 0.5 s. The process used 16 to 18 % of one core at load 1; the CPU campaign above ran on a
+loaded machine, so the two do not compare run for run. The latency from a camera change is not lower than with the CPU ray tracing;
+this campaign does not say why. Summaries:
+[`benchmarks/macos-native-rendering-gpu-2026-12-17.json`](benchmarks/macos-native-rendering-gpu-2026-12-17.json).
+
 ## The overlay
 
 The page over the scene is **not offered** on the system measured: the public API leaves a WKWebView opaque. The window refuses it
