@@ -112,6 +112,8 @@ The program exits with 0 when the frames were presented, a still interface was n
 source-over of the premultiplied interface on the scene (an opaque block, a half-transparent one, an empty area);
 with 1 when a check fails; with 77, and the reason, when the machine cannot do what was asked.
 
+- **A window that is not shown**: with the first-in first-out present mode, a compositor that does not show the window
+  (hidden, covered, screen off) gives no image back, and next to nothing is presented; `--block` then fails.
 - **One frame at a time**: the engine takes the last complete image of the exchange, keeps it until the fence of its frame
   signalled, then gives it back. The exchange never writes a texture that is held.
 - **The lent image**: `copy()` waits for the writer's implicit fence, imports the DMA-BUF, blits it into the engine's

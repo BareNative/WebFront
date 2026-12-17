@@ -265,10 +265,8 @@ int run(const Options& options) {
         return View{std::move(exchange), std::move(container), std::move(*session)};
     };
 
-    auto composition = options.cpu ? graphics::Composition::uiTextureUpload : graphics::Composition::uiTexture;
-    auto view        = show(composition);
-    if (!view)
-        return unavailable;
+    auto               composition = options.cpu ? graphics::Composition::uiTextureUpload : graphics::Composition::uiTexture;
+    auto               view        = show(composition);
     graphics::Geometry geometry;
     geometry.bounds  = {0, 0, static_cast<double>(options.width), static_cast<double>(options.height)};
     geometry.scale   = 1;
@@ -279,7 +277,7 @@ int run(const Options& options) {
             ->hostSurface({.kind = graphics::SurfaceKind::x11Window, .handle = reinterpret_cast<void*>(window.handle), .release = [] { }, .geometry = geometry})
             .has_value();
     };
-    if (!lend(*view)) {
+    if (view && !lend(*view)) {
         std::cerr << "the host refused its surface\n";
         return 1;
     }
@@ -295,11 +293,17 @@ int run(const Options& options) {
         const std::scoped_lock lock{mutex};
         return browser.has_value() && shown.container->failure().empty() && shown.exchange.statistics().copies > 0;
     };
-    if (!ready(*view)) {
-        const auto why = view->container->failure().empty() ? std::string("the page gave no image or did not connect") : view->container->failure();
-        std::cerr << (composition == graphics::Composition::uiTexture ? "accelerated painting is unavailable: " : "the interface is unavailable: ") << why
-                  << '\n';
-        if (!options.fallback || composition != graphics::Composition::uiTexture)
+    // 77 says that this machine cannot do what was asked: shared images only. A CPU path that fails is a failure.
+    if (!view || !ready(*view)) {
+        const auto why = !view                                ? std::string("the view cannot be attached")
+                         : view->container->failure().empty() ? std::string("the page gave no image or did not connect")
+                                                              : view->container->failure();
+        if (composition != graphics::Composition::uiTexture) {
+            std::cerr << "the interface failed: " << why << '\n';
+            return 1;
+        }
+        std::cerr << "accelerated painting is unavailable: " << why << '\n';
+        if (!options.fallback)
             return unavailable;
         // The application lists the CPU path: it asks for it by name, nothing changes path by itself (ADR-031).
         std::cerr << "falling back to uploaded pixels, as asked\n";

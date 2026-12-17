@@ -423,6 +423,8 @@ private:
                                                "one cannot read",
                                                device->name,
                                                lent.modifier));
+        if (format != VK_FORMAT_B8G8R8A8_UNORM && !blits(format, lent.modifier))
+            return std::unexpected(std::format("{} cannot convert an image of the DRM modifier {:#x}", device->name, lent.modifier));
         if (auto why = awaitWriter(lent.planes.front().fd); !why.empty())
             return std::unexpected(why);
 
@@ -495,20 +497,28 @@ private:
                 VK_PIPELINE_STAGE_TRANSFER_BIT,
                 VK_QUEUE_FAMILY_FOREIGN_EXT,
                 device->family);
-        // A blit converts red, green, blue, alpha images to the texture's order.
-        VkImageBlit region{
-            .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-            .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}
-        };
-        region.srcOffsets[1] = region.dstOffsets[1] = {static_cast<std::int32_t>(size.width), static_cast<std::int32_t>(size.height), 1};
-        vkCmdBlitImage(commands.buffer,
-                       borrowed.image,
-                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                       image,
-                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                       1,
-                       &region,
-                       VK_FILTER_NEAREST);
+        const VkImageSubresourceLayers whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        if (format == VK_FORMAT_B8G8R8A8_UNORM) {  // the texture's own format: a copy, which every modifier gives
+            const VkImageCopy region{
+                .srcSubresource = whole,
+                .srcOffset      = {},
+                .dstSubresource = whole,
+                .dstOffset      = {},
+                .extent         = {size.width, size.height, 1}
+            };
+            vkCmdCopyImage(commands.buffer, borrowed.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        } else {  // a blit converts red, green, blue, alpha images to the texture's order
+            VkImageBlit region{.srcSubresource = whole, .srcOffsets = {}, .dstSubresource = whole, .dstOffsets = {}};
+            region.srcOffsets[1] = region.dstOffsets[1] = {static_cast<std::int32_t>(size.width), static_cast<std::int32_t>(size.height), 1};
+            vkCmdBlitImage(commands.buffer,
+                           borrowed.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           1,
+                           &region,
+                           VK_FILTER_NEAREST);
+        }
         barrier(commands.buffer,
                 borrowed.image,
                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -525,6 +535,20 @@ private:
         return {};
     }
 
+    /// Whether an image of `format` with this modifier may be the source of a blit into the texture.
+    [[nodiscard]] bool blits(VkFormat format, std::uint64_t wanted) const {
+        VkDrmFormatModifierPropertiesListEXT list{.sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT};
+        VkFormatProperties2                  properties{.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = &list};
+        vkGetPhysicalDeviceFormatProperties2(device->physical, format, &properties);
+        std::vector<VkDrmFormatModifierPropertiesEXT> modifiers(list.drmFormatModifierCount);
+        list.pDrmFormatModifierProperties = modifiers.data();
+        vkGetPhysicalDeviceFormatProperties2(device->physical, format, &properties);
+        VkFormatProperties destination{};
+        vkGetPhysicalDeviceFormatProperties(device->physical, VK_FORMAT_B8G8R8A8_UNORM, &destination);
+        return (destination.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0 && std::ranges::any_of(modifiers, [&](const auto& each) {
+                   return each.drmFormatModifier == wanted && (each.drmFormatModifierTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) != 0;
+               });
+    }
     [[nodiscard]] bool supports(VkFormat format, std::uint64_t wanted) const {
         VkPhysicalDeviceImageDrmFormatModifierInfoEXT modifier{.sType             = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT,
                                                                .drmFormatModifier = wanted};
