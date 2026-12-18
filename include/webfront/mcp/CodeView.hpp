@@ -139,7 +139,7 @@ inline constexpr std::string_view runner = R"JS(
             frame.setAttribute("aria-hidden", "true");
             frame.tabIndex = -1;
             frame.hidden = true;
-            runs.set(run, {frame, key: key(), script, started: false, calls: 0, ids: new Set(), lines: 0, bytes: 0, logFull: false});
+            runs.set(run, {frame, key: key(), script, at: performance.now(), started: false, calls: 0, ids: new Set(), lines: 0, bytes: 0, logFull: false});
             frame.src = sandboxUrl;
             (document.body || document.documentElement).appendChild(frame);
         },
@@ -162,6 +162,11 @@ inline constexpr std::string_view runner = R"JS(
         // The frames of the runs in progress, for the tests.
         running() {
             return runs.size;
+        },
+        // Where each run is, for the tests: whether its frame said it was ready, how long ago it was made, how much it relayed.
+        describe() {
+            return Array.from(runs.values(), (state) => (state.started ? "script sent" : "frame not ready") + " "
+                + Math.round(performance.now() - state.at) + " ms ago, " + state.lines + " lines, " + state.calls + " calls").join("; ");
         },
     });
 })();

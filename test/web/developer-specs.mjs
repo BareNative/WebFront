@@ -461,8 +461,13 @@ try {
             };
             const devResult = execute(['dev', 'watch/main.ts'], {...context, signal: devStop.signal,
                 write: text => { devOutput += text; }}).then(() => null, error => error);
+            // Whether the dev command already ended, and how, when its preview is not there: a build that failed or one that is slow.
+            const devSettled = async result => await Promise.race([result.then(error => error ? `the command failed: ${error.message}` : 'the command ended'),
+                delay(0).then(() => 'the command is still running')]);
             try {
-                await waitDev(() => frame.contentDocument?.getElementById('root')?.textContent === 'watch-one', 'Initial dev preview did not mount');
+                await waitDev(() => frame.contentDocument?.getElementById('root')?.textContent === 'watch-one',
+                    async () => `Initial dev preview did not mount: output ${JSON.stringify(devOutput)}, root ${JSON.stringify(frame.contentDocument?.getElementById('root')?.textContent)}, ` +
+                        `frame ${frame.contentDocument?.readyState ?? 'without a document'}, ${await devSettled(devResult)}`);
                 await writeFile('watch/value.ts', "export const value: string = 'watch-two';\n");
                 await poll();
                 await waitDev(() => frame.contentDocument?.getElementById('root')?.textContent === 'watch-two', 'Changed dependency was not rebuilt');
