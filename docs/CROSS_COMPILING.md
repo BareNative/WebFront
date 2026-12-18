@@ -12,7 +12,7 @@ in [ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md); the platforms that a
 | --- | --- |
 | Linux aarch64, built on the target | Qualified, tested in CI ([tiers](TEST_TIERS.md)) |
 | Linux aarch64, cross-compiled | Configuration rules below; no CI job runs it |
-| Android | The library compiles and links; no frontend, no supported level, no CI job |
+| Android | The library and its mobile unit tests compile for `x86_64` and `arm64-v8a` with NDK r30 and the tests pass on an emulator; no frontend, no supported level, no CI job ([profile](adr/ADR-022-profils-et-niveaux-de-support.md)) |
 | iOS, iPadOS | Platform guards only; never compiled with an iOS SDK in this repository |
 
 Nothing in this table but its first line is a supported platform. A mobile application cannot show an interface yet:
@@ -83,10 +83,24 @@ cmake -S . -B build-android \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28
 ```
 
-Observed once, on 2026-12-18, with NDK r30 (Clang 21): a program that includes `<webfront/WebFront.hpp>` compiles and
-links for `arm64-v8a` and `x86_64` at API level 28 and above. Below 28 the C library lacks `getentropy`, which the
-loopback credentials use. This is an observation, not a supported level: no minimum NDK or API level is decided, and
-nothing was run on a device or an emulator.
+The unit scenarios that exercise the library alone are a project of their own, `test/mobile/`, built from the sources of
+`test/unit` (the main project's tests need a process to start, a browser and the build machine's files). The NDK's own CMake
+and Ninja come with the SDK package `cmake;3.31.6`:
+
+```bash
+cmake -S test/mobile -B build-android -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
+  -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-28 -DCMAKE_BUILD_TYPE=Release \
+  -DWEBFRONT_MOBILE_SOURCE_DIR=/data/local/tmp/webfront-src
+cmake --build build-android --parallel 6
+test/mobile/run-android.sh build-android/webfront_mobile_tests   # an emulator or a device on adb
+```
+
+Observed on 2026-12-18 with NDK r30 (Clang 21) at API level 28, for `arm64-v8a` and `x86_64`: the library and the 333
+scenarios compile with the project's `-Werror`; on an API 35 `x86_64` emulator they pass, except that a scenario that depends
+on timing fails now and then in a complete run. Below API 28 the C library lacks `getentropy`, which the loopback credentials
+use, and below 29 `std::timespec_get`. The segments of the executables are aligned on 16 KiB pages without an option. This
+is an observation, not a supported level: ADR-022 lists it at S3, nothing ran on a device, and no CI job runs it.
 
 ## iOS and iPadOS
 
