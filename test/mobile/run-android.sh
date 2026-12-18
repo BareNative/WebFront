@@ -15,5 +15,5 @@ $adb shell "rm -rf $device && mkdir -p $device/test/web/fixtures"
 $adb push "$root/js" "$device/js" >/dev/null
 $adb push "$root/test/web/fixtures/tls" "$device/test/web/fixtures/tls" >/dev/null
 $adb push "$binary" /data/local/tmp/webfront_mobile_tests >/dev/null
-arguments=$(printf ' %q' "$@")  # each argument keeps its boundaries through the device's shell
+arguments=$([ $# -eq 0 ] || printf ' %q' "$@")  # each argument keeps its boundaries through the device's shell
 $adb shell "chmod +x /data/local/tmp/webfront_mobile_tests && cd /data/local/tmp && ./webfront_mobile_tests$arguments; echo exit-status=\$?" | tee /dev/stderr | tail -1 | grep -q "exit-status=0"
