@@ -1117,7 +1117,9 @@ describe('Bridge over a channel', () => {
             await bridge.ready;
             expect(bridge.connectionState).toBe('connected');
             expect(bridge.socket).toBe(seen.carriers[0]);
-            expect(seen.connected).toEqual([WebFrontBridge.defaultUrl()]);
+            // The address the bridge would give a WebSocket, with the mark of a framed page when the suite runs in one.
+            expect(seen.connected.length).toBe(1);
+            expect(seen.connected[0].startsWith(WebFrontBridge.defaultUrl())).toBeTrue();
             await expectAsync(bridge.cppFunction('returnFromCpp')('channel')).toBeResolvedTo('cpp-result:channel');
             await expectAsync(bridge.cppFunction('integerInCpp')(7)).toBeResolvedTo(7);
             expect(seen.sent).toBeGreaterThanOrEqual(3);      // the handshake and two calls
