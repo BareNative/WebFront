@@ -3,7 +3,7 @@ if(NOT ROOT OR NOT WORK_DIR)
     message(FATAL_ERROR "ROOT and WORK_DIR are required")
 endif()
 file(REMOVE_RECURSE "${WORK_DIR}")
-# Each configuration runs without the variables that point pkg-config at a sysroot, unless it sets them itself.
+# Each configuration runs without the variables that point pkg-config at a target, unless it sets them itself.
 function(configure name directory expected)
     set(environment --unset=PKG_CONFIG_LIBDIR --unset=PKG_CONFIG_SYSROOT_DIR)
     if(ARGV3 MATCHES "^ENV:(.+)$")
@@ -37,10 +37,15 @@ configure("examples on an unsupported platform" unsupported "no native engine is
 configure("cross build without a sysroot for pkg-config" cross "RESULT=OFF" -DPLATFORM=Linux -DPROBE=ON -DCROSS=ON)
 configure("cross build names the reason" cross-reason "pkg-config would describe the build machine"
     -DPLATFORM=Linux -DPROBE=ON -DCROSS=ON)
-configure("cross build with pkg-config pointed at the sysroot" cross-sysroot "RESULT=ON"
+configure("cross build with pkg-config pointed at the packages of the target" cross-sysroot "RESULT=ON"
     "ENV:PKG_CONFIG_LIBDIR=/sysroot/usr/lib/pkgconfig" -DPLATFORM=Linux -DPROBE=ON -DCROSS=ON)
-configure("cross build with a pkg-config sysroot directory" cross-sysroot-dir "RESULT=ON"
+# The sysroot variable alone only prefixes the paths of a package found on the host: it does not redirect the search.
+configure("cross build with a pkg-config sysroot directory alone" cross-sysroot-dir "RESULT=OFF"
     "ENV:PKG_CONFIG_SYSROOT_DIR=/sysroot" -DPLATFORM=Linux -DPROBE=ON -DCROSS=ON)
+configure("cross build with a pkg-config of the target" cross-wrapper "RESULT=ON"
+    -DPLATFORM=Linux -DPROBE=ON -DCROSS=ON -DPKG_CONFIG_EXECUTABLE=/usr/bin/aarch64-linux-gnu-pkg-config)
+configure("cross build with the pkg-config of the host named explicitly" cross-host-pkg-config "RESULT=OFF"
+    -DPLATFORM=Linux -DPROBE=ON -DCROSS=ON -DPKG_CONFIG_EXECUTABLE=/usr/bin/pkg-config)
 configure("explicit ON wins when cross-compiling" cross-explicit "RESULT=ON"
     -DPLATFORM=Linux -DPROBE=OFF -DCROSS=ON -DWEBFRONT_EMBED_WEBKITGTK:BOOL=ON)
 # Android is a Linux and iOS a Darwin for the compiler, never for the registry: no desktop engine is probed there.

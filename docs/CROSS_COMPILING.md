@@ -45,9 +45,11 @@ the compiler's macros.
   `WEBFRONT_EMBED_CEF` are checked against `CMAKE_SYSTEM_NAME`: with `Android` or `iOS` none of them can be enabled,
   and none is probed.
 - **Automatic detection.** `WEBFRONT_AUTODETECT_NATIVE` probes WebKitGTK with pkg-config. When cross-compiling, a
-  WebKitGTK found on the build machine says nothing about the target: the engine stays off unless pkg-config is
-  pointed at the target's sysroot with `PKG_CONFIG_LIBDIR` or `PKG_CONFIG_SYSROOT_DIR`, as cross toolchains and Yocto
-  do. An explicit `-DWEBFRONT_EMBED_WEBKITGTK=ON` always wins.
+  WebKitGTK found on the build machine says nothing about the target: the engine stays off unless pkg-config searches
+  the target's packages, either through `PKG_CONFIG_LIBDIR`, as cross toolchains and Yocto set it, or because
+  `PKG_CONFIG_EXECUTABLE` is a pkg-config of the target (`aarch64-linux-gnu-pkg-config`). `PKG_CONFIG_SYSROOT_DIR`
+  alone is not enough: it prefixes the paths of a package found on the host without redirecting the search. An
+  explicit `-DWEBFRONT_EMBED_WEBKITGTK=ON` always wins.
 - **Examples.** They are desktop applications and are not built for `Android` or `iOS`, whatever
   `WEBFRONT_BUILD_EXAMPLES` says.
 - **Dependencies.** A sealed build gives the sources of stdexec and stdnet with `WEBFRONT_STDEXEC_SOURCE_DIR` and

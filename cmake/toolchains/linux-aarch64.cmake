@@ -18,8 +18,9 @@ list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES WEBFRONT_SYSROOT)
 if(WEBFRONT_SYSROOT)
     set(CMAKE_SYSROOT "${WEBFRONT_SYSROOT}")
     set(CMAKE_FIND_ROOT_PATH "${WEBFRONT_SYSROOT}")
-    # pkg-config must answer for the target: without these, WebFront leaves the native window off rather than
-    # trust a WebKitGTK found on the build machine.
+    # pkg-config must answer for the target: PKG_CONFIG_LIBDIR replaces the directories of the build machine, and the
+    # sysroot prefixes the paths it returns. Without PKG_CONFIG_LIBDIR, WebFront leaves the native window off rather
+    # than trust a WebKitGTK found on the build machine.
     set(ENV{PKG_CONFIG_SYSROOT_DIR} "${WEBFRONT_SYSROOT}")
     set(ENV{PKG_CONFIG_LIBDIR}
         "${WEBFRONT_SYSROOT}/usr/lib/aarch64-linux-gnu/pkgconfig:${WEBFRONT_SYSROOT}/usr/lib/pkgconfig:${WEBFRONT_SYSROOT}/usr/share/pkgconfig")
