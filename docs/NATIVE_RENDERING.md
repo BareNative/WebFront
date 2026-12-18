@@ -315,7 +315,14 @@ Limits, by type of input (`inputLimits()`):
 | Touch | page only | routed | events given to the adapter; no real screen |
 | Pen | unverified | unverified | nothing: given as a pen, no test |
 
-- **Not tested**: a real device of any kind, the system's input method (the composition is given by the test), gestures of
+- **Input method**: the composition of the page is driven by events given to the view (`CEFOffscreenInput`, `--ime-inject`
+  of the example): the whole committed text reaches the field, a composition is dropped when the focus is lost or the field
+  changes (`OffscreenViewOptions::textInputChanged`) and when the view closes, and the candidates go under the caret
+  (`graphics::candidateSpot`, at scale 2 in the test). The example's `--ime` forwards its X11 window's keys through XIM
+  (`X11InputMethod.hpp`, over-the-spot, so the input method draws the text being composed). Seen with: Linux injected
+  events only; **no system input method (ibus, fcitx) was run**, and nothing at all on Windows or macOS, whose hosts must
+  map TSF or NSTextInputClient onto `compose`, `commit` and `caret` themselves.
+- **Not tested**: a real device of any kind, a system input method (see above), gestures of
   a touchpad, a drag from or to another application (not supported), the `Tab` key leaving the last control of the page.
 - **No context menu**, and no clipboard of the system beyond what Chromium does by itself.
 - The host that owns no toolkit translates its own events; the example does not forward its window's inputs.

@@ -280,6 +280,9 @@ struct OffscreenViewOptions {
     std::function<void(const std::string&)> downloadFinished{};
     /// The page asks for another shape of the pointer: the host's window shows it.
     std::function<void(CursorShape)> cursorChanged{};
+    /// The page's focus entered or left a field that takes text: the host's input method abandons what it was composing, and
+    /// may show or hide its candidates. Called on the interface thread; `editable` is false when no field has the focus.
+    std::function<void(bool editable)> textInputChanged{};
 };
 
 namespace detail {
@@ -350,8 +353,10 @@ struct OffscreenView {
             static_cast<void>(routed->router->release(graphics::ReleaseCause::detached));
         input.cancel();  // nothing stays held in a page on its way out
         input.forget();
-        if (browser)
-            browser->GetHost()->CloseBrowser(true);  // the host's request is not a navigation: the page is not asked
+        if (browser) {
+            browser->GetHost()->ImeCancelComposition();  // the text being composed is not committed by a close
+            browser->GetHost()->CloseBrowser(true);
+        }  // the host's request is not a navigation: the page is not asked
     }
 };
 
@@ -372,6 +377,7 @@ public:
         downloadDirectory  = options.downloadDirectory;
         downloadFinished   = options.downloadFinished;
         cursorChanged      = options.cursorChanged;
+        textInputChanged   = options.textInputChanged;
     }
 
     // A drop-down list is painted apart, at a place given in the view's pixels: composed above the page, never into it.
@@ -387,6 +393,10 @@ public:
                                           rect.y,
                                           {static_cast<std::uint32_t>(rect.width), static_cast<std::uint32_t>(rect.height)}
             });
+    }
+    void OnVirtualKeyboardRequested(CefRefPtr<CefBrowser>, TextInputMode mode) override {
+        if (textInputChanged)
+            textInputChanged(mode != CEF_TEXT_INPUT_MODE_NONE);
     }
     bool OnCursorChange(CefRefPtr<CefBrowser>, CefCursorHandle, cef_cursor_type_t type, const CefCursorInfo&) override {
         if (cursorChanged)
@@ -543,6 +553,7 @@ private:
     }
 
     std::function<void(CursorShape)> cursorChanged;
+    std::function<void(bool)>        textInputChanged;
     std::shared_ptr<OffscreenView>   view;
     std::shared_ptr<OffscreenShared> shared;
     bool                             loaded{false};  // the first document is there
@@ -880,8 +891,10 @@ public:
     }
     /// The host's window gained or lost the keyboard. Losing it takes back what was held, from the page and the scene.
     void focus(bool gained) {
-        if (!gained)
+        if (!gained) {
             releaseInputs(graphics::ReleaseCause::focusLost);
+            cancelComposition();  // a composition does not outlive the focus it was typed in
+        }
         if (live())
             view->browser->GetHost()->SetFocus(gained);
     }

@@ -9,9 +9,11 @@
 
 #pragma once
 
+#include "Geometry.hpp"
 #include "Routing.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -33,6 +35,22 @@ struct RoutedInput {
         return synchronize ? synchronize() : std::vector<ContactId>{};
     }
 };
+
+/// @brief Where a host shows the candidates of its input method: device pixels of its window, below the text being composed.
+struct CandidateSpot {
+    std::int32_t x{0};
+    std::int32_t y{0};
+
+    bool operator==(const CandidateSpot&) const = default;
+};
+
+/// @brief The spot for candidates from the caret `OffscreenContainer::caret()` gives (logical units of the window) at `scale`
+/// device pixels per unit: the left edge of the caret and its bottom, rounded to the nearest pixel. A scale that is not positive
+/// is 1.
+[[nodiscard]] inline CandidateSpot candidateSpot(const LogicalRect& caret, double scale) noexcept {
+    const double factor = scale > 0 ? scale : 1;
+    return {static_cast<std::int32_t>(std::lround(caret.x * factor)), static_cast<std::int32_t>(std::lround((caret.y + caret.height) * factor))};
+}
 
 /// @brief The mouse as the router reads it: one contact, begun by the first button down and ended by the last one up.
 class MouseStream {

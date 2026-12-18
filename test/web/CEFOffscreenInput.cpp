@@ -19,6 +19,7 @@
 #include <future>
 #include <iostream>
 #include <mutex>
+#include <vector>
 
 #include <unistd.h>
 
@@ -185,6 +186,7 @@ int run(bool regions) {
                                                           .profile = folder.path / "profile"});
     const std::string                         origin = "http://127.0.0.1:" + std::string(app.port());
     std::optional<webfront::cef::CursorShape> cursor;
+    std::vector<bool>                         textInput;  // what the page's focus told: a field that takes text, or none
     auto                                      queue = std::make_shared<gfx::SceneInputQueue>();
     gfx::InputRouter                          router{queue};  // before the session: closing the view still uses it
     gfx::UiTextureExchange                    exchange{std::make_shared<Sinks>(), {.composition = gfx::Composition::uiTextureUpload}};
@@ -193,6 +195,9 @@ int run(bool regions) {
                                                                                webfront::detail::BoundContentPolicy{origin + "/", {}},
                                                                                webfront::cef::OffscreenViewOptions{.cursorChanged = [&](auto shape) {
                                                                              cursor = shape;
+                                                                               },
+                                                                               .textInputChanged = [&](bool editable) {
+                                                                             textInput.push_back(editable);
                                                                                }});
     const auto routing   = regions ? gfx::InputRouting::regions : gfx::InputRouting::page;
     auto       session   = gfx::Session::attach(loop.runtime->executor(),
@@ -357,6 +362,34 @@ int run(bool regions) {
               3s));
     container->commit("漢");
     check("committed text replaces the composition", is("i.value", "漢"));
+    // Events given to the view, not a system input method (docs/NATIVE_RENDERING.md): what the page does with them.
+    check("the candidates go under the caret, in device pixels of the window at this scale", [&] {
+        container->compose("ｱ");
+        const auto caret = container->caret();
+        if (!caret)
+            return false;
+        const auto spot = gfx::candidateSpot(*caret, scale);
+        std::cout << "  caret (" << caret->x << ", " << caret->y << ") x" << caret->height << ", spot (" << spot.x << ", " << spot.y << ")\n";
+        container->cancelComposition();
+        return spot.x >= 8 * scale && spot.y > 8 * scale && spot.y < 60 * scale;
+    }());
+    static_cast<void>(desktop.evaluate("i.value='';'ok'"));
+    container->compose("ｱｲ");
+    check("a composition is shown before the focus is lost", is("i.value", "ｱｲ"));
+    container->focus(false);
+    check("a composition is abandoned, not committed, when the focus is lost", is("i.value", ""));
+    container->focus(true);
+    static_cast<void>(desktop.evaluate("document.body.insertAdjacentHTML('beforeend',\"<input id=j style='position:absolute;left:8px;top:30px;width:200px'>\");i.focus();'ok'"));
+    loop.run(200ms);
+    container->compose("ｱｲ");
+    check("a composition is shown before the field changes", is("i.value", "ｱｲ"));
+    container->cancelComposition();  // what a host does when textInputChanged tells it the field changed
+    static_cast<void>(desktop.evaluate("j.focus();'ok'"));
+    check("the page's change of field is reported to the host", loop.until([&] { return !textInput.empty(); }, 3s));
+    container->commit("x");
+    check("nothing of the abandoned composition reaches the field it was not typed in", is("i.value", ""));
+    static_cast<void>(desktop.evaluate("i.focus();i.value='漢';'ok'"));
+    loop.run(200ms);
     host.tap(0, U'😀');
     check("a character above U+FFFF is typed", is("i.value", "漢😀"));
     host.tap(0, U'@', {.control = true, .alt = true, .altGraph = true});  // AltGr, as some systems report it
