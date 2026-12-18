@@ -9,6 +9,7 @@
 | 2.0 | 2026-10-18 | Acceptée | Ambroise Leclerc | Portée structurée commune, tâches applicatives possédées, TaskHandle et annulation locale des appels sender. | [0657923](https://github.com/ambroise-leclerc/WebFront/commit/0657923697ef697019f2a898754740971e79a79f) |
 | 2.1 | 2026-10-25 | Acceptée | Ambroise Leclerc | Worker gzip possédé, admission bornée et jointure avant drainage des continuations réseau (#283). | — |
 | 2.2 | 2026-12-04 | Proposée | Ambroise Leclerc | Le producteur d’un flux est le travail différé de son appel : même possession, même arrêt et même jointure (#758). | Branche `758-typed-streams` |
+| 2.3 | 2026-12-18 | Proposée | Ambroise Leclerc | Serveur sans écoute (ADR-017, #1104) : une attente possédée par la portée tient le contexte en marche à la place de l'acceptation ; les connexions internes sont des tâches de la portée, arrêtées et jointes comme les autres. | Branche `1104-direct-resources` |
 
 ## État et chronologie
 
@@ -43,6 +44,11 @@ Un sender de fonction JS possède ses arguments encodés et envoie au démarrage
 termine localement en `set_stopped()` ; le JavaScript déjà envoyé continue. Une réponse tardive
 est écartée et son identifiant reste réservé jusqu’à réponse ou déconnexion. Une seule issue
 prévaut entre résultat, arrêt et déconnexion.
+
+Un serveur qui n'écoute pas ([ADR-017](ADR-017-acces-direct-aux-frontends.md)) n'a pas d'acceptation en attente : une
+attente possédée par la portée tient son contexte en marche jusqu'à l'arrêt. Ses connexions internes au processus sont
+servies par des tâches de la même portée ; `shutdown()` et `drain()` les annulent et les joignent sans règle nouvelle, et une
+connexion demandée après l'arrêt est refusée.
 
 ## Options écartées et motifs
 

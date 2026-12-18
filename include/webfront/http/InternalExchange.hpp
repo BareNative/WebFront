@@ -37,8 +37,8 @@ struct InternalRequest {
     std::string host = "app";
     /// The other fields, as the engine gave them (`Range`, `Content-Type`...). `Host`, `Connection` and `Content-Length`
     /// are written by the exchange and ignored here.
-    std::vector<std::pair<std::string, std::string>> headers;
-    std::string                                      body;
+    std::vector<std::pair<std::string, std::string>> headers{};
+    std::string                                      body{};
 };
 
 /// The answer of the server: the status, the fields and the whole body.

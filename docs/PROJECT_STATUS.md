@@ -277,6 +277,10 @@ WebFront enforces, on the side of C++.
 
 ## Contracts and limitations
 
+- A WebKitGTK window can load its pages through its own resource scheme, without HTTP and without a listening socket
+  (`WebFrontConfig::directView`, `listen`). The requests reach the application's server by a connection made inside the
+  process, so routes, ranges and headers are those of HTTP. Such a view has no bridge yet, an answer is read whole before
+  it is shown, and neither Windows nor the other engines have a direct view ([direct view](FRONTENDS.md#direct-view)).
 - The bridge can be carried by something other than a WebSocket (`weblink::Transport`, `app.attachTransport()`), which
   unit tests and a relay in the browser suite exercise. No frontend uses it: every window still loads its page over HTTP
   and opens a WebSocket, and a page attached over a channel belongs to no space ([ADR-017](adr/ADR-017-acces-direct-aux-frontends.md)).

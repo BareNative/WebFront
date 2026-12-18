@@ -8,6 +8,7 @@
 | 1.1 | 2026-10-25 | Proposée | Ambroise Leclerc | Distingue disponibilité du chemin HTML et défaut par plateforme, précise les règles réseau mobiles par version et renouvelle les mesures Linux avec la passe CI Release dédiée. | À renseigner après intégration. |
 | 1.2 | 2026-12-08 | Proposée | Ambroise Leclerc | Capacité facultative d'images partagées sous WebKitGTK (#827) : mémoire anonyme scellée écrite par l'hôte, lue par une extension du processus web ; le bridge reste le porteur des messages et le repli. | À renseigner après intégration. |
 | 1.3 | 2026-12-18 | Proposée | Ambroise Leclerc | Critère 1 réalisé (#1103) : `WebLink` ne connaît plus qu'une interface de transport (`weblink::Transport`), dont le WebSocket est une implémentation et le canal de messages d'une vue (`weblink::ChannelTransport`) une autre ; `BasicWF::attachTransport` relie une page par un tel canal ; `WebFront.js` prend le canal que l'adaptateur a défini avant tout script, sinon ouvre un WebSocket. Aucun frontend n'emploie encore ce chemin. | Branche `1103-transport-interface` |
+| 1.4 | 2026-12-18 | Proposée | Ambroise Leclerc | Ressources directes (#1104) : `WebFrontConfig::directView` fait charger les pages par le schéma de l'origine directe `webfront://app`, que l'adaptateur sert depuis le serveur de l'application par une connexion interne au processus ; `WebFrontConfig::listen` à faux n'ouvre plus aucune socket d'écoute. Premier adaptateur : WebKitGTK. Une vue directe n'a pas encore de pont. | Branche `1104-direct-resources` |
 
 ## État et chronologie
 
@@ -329,6 +330,28 @@ Les contrats ne changent pas avec le transport : Promise systématique côté Ja
 tâches possédées, annulées et jointes ([ADR-006](ADR-006-taches-structurees-et-arret.md)) ; cycle de vie et action
 de fin de session de l'ADR-007.
 
+### Ressources directes
+
+Une vue directe (`WebFrontConfig::directView`) charge ses pages depuis une origine fixe, `webfront://app`, par le schéma de
+ressources de son moteur. L'adaptateur ne sert rien lui-même : il remet chaque requête au serveur de l'application par une
+**connexion interne au processus**, une paire de sockets sans adresse (`http::Server::openInternalConnection`), et rend la
+réponse au moteur. Le pipeline est celui d'une connexion acceptée : routes, espaces, fournisseurs de fichiers dans l'ordre de
+l'ADR-002, plages, contenu décodé d'une ressource compressée puisque le moteur ne négocie pas (ADR-009), en-têtes de la
+politique de contenu. Les mêmes ressources donnent donc les mêmes octets, types et statuts que par HTTP, par construction
+et non par une seconde implémentation.
+
+`WebFrontConfig::listen` à faux ne lie alors aucune socket : l'application n'a ni port ni adresse, et son origine est
+l'origine directe. Une application peut aussi garder son écoute à côté d'une vue directe.
+
+La politique de contenu ne lit une URL de l'origine directe comme celle de l'application que si sa propre URL en est une
+([ADR-008](ADR-008-contenu-de-confiance-et-origines.md)) ; ce qui transmet une URL hors de l'application (fenêtres
+surgissantes, navigateur système) reste limité à HTTP(S). Le schéma est enregistré comme contexte sécurisé, au même titre
+que la boucle locale, et soumis à CORS comme une origine HTTP.
+
+Limites : la connexion interne demande une paire de sockets (elle n'existe pas sous Windows) ; l'échange est bloquant et
+tient donc sur quelques threads de l'adaptateur, jamais sur le thread d'interface ; une réponse est lue entière avant d'être
+rendue au moteur, sans flux.
+
 ### Fils d'exécution
 
 Les messages directs arrivent sur le thread du toolkit, en général le thread principal. Le transport les remet au
@@ -403,6 +426,9 @@ Chacun fera l'objet d'une issue dédiée :
   et perd les tableaux typés et les bitsets compacts ; les mesures ne montrent aucun besoin qui le justifie.
 - **Exposer à l'application les API natives des moteurs.** Rompt la portabilité du code applicatif et le contrat
   `FrontendType` ; l'accès direct reste interne à l'adaptateur.
+- **Une seconde implémentation du service des ressources, sans connexion.** Le pipeline HTTP entrelace ses étapes avec
+  les lectures et écritures de la socket ; en extraire les règles (routes, plages, décodage, en-têtes) aurait dupliqué un
+  chemin chaud très testé et laissé diverger les deux. La connexion interne réutilise ce chemin tel quel.
 - **Un canal synchrone (interfaces JavaScript bloquantes).** Contredit l'asynchronisme de l'ADR-004 et bloquerait le
   thread de rendu.
 

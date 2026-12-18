@@ -494,6 +494,35 @@ Handshake, `webFront.ready`, calls, cancellation and disconnection are those of 
 the "Bridge over a channel" specs). A page attached this way is outside every [space](SPACES.md), and the HTTP server
 still serves the resources.
 
+### Direct view
+
+`WebFrontConfig::directView` makes the view of a frontend load its pages from the origin `webfront://app`, through the
+engine's own resource scheme, instead of HTTP. Only a frontend that declares `static constexpr bool directViews = true`
+can (`frontend::supportsDirectViews`): `WebKitGTKFrontend` so far; `show()` throws `std::logic_error` with another one. Not
+available on Windows.
+
+```cpp
+webfront::WebFrontWithFrontend<webfront::frontend::WebKitGTKFrontend> app{
+    webfront::WebFrontConfig{.directView = true, .listen = false}};
+app.show();  // webfront://app/index.html; no socket listens, app.port() is empty
+```
+
+- The adapter serves nothing itself. It gives each request of the scheme to the application's server over a connection
+  made inside the process, a socket pair that has no address (`http::Server::openInternalConnection`,
+  `http/InternalExchange.hpp`, `frontend/DirectResources.hpp`). The pipeline is the one a browser reaches: routes, file
+  providers in their order, ranges, the decoded content of a compressed asset, the headers of the content policy.
+- `listen = false` binds no socket: the application has no port and no address. Leave it `true` to keep serving browsers
+  beside the direct view. The system browser and the developer environment need a listener.
+- The scheme is registered as a secure context and follows CORS. The [content policy](CONTENT_POLICY.md) reads its URLs as
+  the application's own for that view only.
+- **A direct view has no bridge yet**: `WebFront.js` finds no channel there and its WebSocket has no address to reach.
+  The direct transport of WebKitGTK is the next step of ADR-017.
+- An answer is read whole before the engine gets it: a large or endless body is not streamed.
+
+A new adapter registers the scheme of `detail::directScheme` when `ViewLaunch::direct` is set, reads each request on its
+interface thread, asks `DirectResources`, and finishes the request with the answer it is given back on that thread.
+`WebKitGTKDirectView` loads a page, a module, a range, a missing file and a route this way in a real window.
+
 Transport benchmarks are **manual measurement tools**, excluded from the default build,
 CTest and every CI workflow. The targets are `webkitgtk_transport_benchmark`,
 `webview2_transport_benchmark` and `wkwebview_transport_benchmark` for their respective engines.
