@@ -38,6 +38,13 @@ public:
         return *::stdnet::ip::resolve<::stdnet::ip::tcp>(std::string(address), std::string(port)).begin();
     }
 
+    /// A socket of `context` over a connected stream descriptor that the caller hands over: one end of a socket pair made
+    /// in this process, for a connection that crosses no network (http::Server::openInternalConnection). The descriptor
+    /// is switched to non-blocking mode and closed with the socket.
+    static Socket Adopt(IoContext& context, Socket::native_handle_type descriptor) {
+        return Socket(context, ::stdnet::ip::tcp::v4(), descriptor);
+    }
+
     /// The scheduler running the operations of a socket or an acceptor.
     static auto Scheduler(auto& ioObject) {
         return ioObject.context().get_scheduler();

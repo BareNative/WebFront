@@ -87,6 +87,11 @@ concept FrontendType = requires(std::string_view port, std::string_view file) {
     { Frontend::open(port, file) } -> std::same_as<void>;
 } && std::same_as<std::remove_cvref_t<decltype(Frontend::action)>, Action>;
 
+/// Whether a frontend can show a direct view: one that loads its pages through its engine's own resource scheme, from
+/// ViewLaunch::direct, instead of HTTP (ADR-017). It says so with `static constexpr bool directViews = true`.
+template <typename Frontend>
+inline constexpr bool supportsDirectViews = requires { requires Frontend::directViews; };
+
 namespace detail {
 /// A frontend whose open() receives the ViewLaunch proof, which it may give to its view.
 template <typename Frontend>

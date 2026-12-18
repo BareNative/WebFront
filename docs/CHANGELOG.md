@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- A WebKitGTK window can load its pages without HTTP, from the origin `webfront://app`: `WebFrontConfig::directView`, and `listen = false` to bind no socket at all; such a view has no bridge yet, and Windows has no direct view ([direct view](FRONTENDS.md#direct-view), ADR-017, #1104)
 - The bridge no longer depends on a WebSocket: `app.attachTransport()` connects a page through the message channel of a view (`weblink::ChannelTransport`), and `WebFront.js` uses the channel an adapter defined before the page's scripts; browsers keep the WebSocket and no frontend uses the channel yet ([direct engine access](FRONTENDS.md#direct-engine-access), ADR-017, #1103)
 - Compiled for Android or iOS, the library no longer selects the desktop web views or runs `xdg-open` or `open`: `NativeWebViewFrontend` and `DefaultBrowserFrontend` throw a diagnostic that names the platform, and a cross build no longer trusts the build machine's pkg-config to detect WebKitGTK; neither mobile platform has a frontend yet ([cross-compiling](CROSS_COMPILING.md), #1101)
 - An application is told why the web process of its WKWebView, WebKitGTK, WebView2 or CEF window was lost and may load the page again, with `ViewOptions::webProcessLost`; `WebKitGTKFrontendWithOptions` and `CEFFrontendWithOptions` give those windows their options ([lost web process](FRONTENDS.md#lost-web-process), #994)
@@ -20,6 +21,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
+- With MSVC, a project that adds WebFront as a subdirectory gets `/bigobj` from the `WebFront::WebFront` target, as one that uses the installed package already did (#1104)
 - The qualification scenario of input on devices has steps for rotation, a field hidden by the software keyboard and the keyboard alone, and its matrix covers the routing modes, fallbacks and the windowless CEF view, none of them run on a device yet ([INPUT_DEVICE_QUALIFICATION](INPUT_DEVICE_QUALIFICATION.md), #1004)
 - The input latency measure of macOS tells a press that the page held while hidden from one that was lost, and its report names the stamps the system does not give ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md), #1003)
 - Qualifying the GTK overlay no longer shows its test colours: the window is all but transparent meanwhile (#1050)

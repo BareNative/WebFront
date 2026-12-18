@@ -9,6 +9,7 @@
 | 1.2 | 2026-11-04 | Proposée | Ambroise Leclerc | Le cookie de liaison des lectures HTTP (#469, ADR-020) ne remplace pas le contrôle d'origine du pont : il prouve la possession d'un cookie par un client, ne désigne aucune connexion, et une autre page de même origine du même profil lit les URL de lecture, car elle partage déjà l'autorité du pont. | [ecf17ba](https://github.com/ambroise-leclerc/WebFront/commit/ecf17ba124969037fcdaf4ce4175b9b5f53fe661) |
 | 1.3 | 2026-12-05 | Proposée | Ambroise Leclerc | Une reconnexion repasse le contrôle d'origine et représente la preuve de vue ; l'identité de page qu'elle annonce n'accorde rien (#760). | Branche `760-reconnect` |
 | 1.4 | 2026-12-05 | Proposée | Ambroise Leclerc | Exigences d'accès déclarées à l'enregistrement d'une fonction, refus par défaut des ponts ouverts depuis un cadre et `Content-Security-Policy` par défaut du HTML embarqué ; le modèle reste celui d'un contenu de confiance (#761). | Branche `761-callback-permissions` |
+| 1.5 | 2026-12-18 | Proposée | Ambroise Leclerc | Origine directe `webfront://app` des pages d'une vue qui ne passe pas par HTTP (ADR-017, #1104) : elle n'est l'origine de l'application que pour une politique dont l'URL en est une ; `contentOrigin` reste HTTP(S) seul. | Branche `1104-direct-resources` |
 
 ## État et chronologie
 
@@ -62,6 +63,13 @@ de même origine et du même profil peut lire les URL de lecture, car elle parta
 - Le HTML compilé dans le programme reçoit une politique qui limite chargements et connexions à l'origine de
   l'application. Les scripts en ligne restent admis, `UI::addScript()` en dépendant.
 - L'environnement développeur admet les cadres et n'émet pas la politique par défaut.
+
+Une vue directe ([ADR-017](ADR-017-acces-direct-aux-frontends.md)) charge ses pages depuis l'origine fixe `webfront://app`.
+Une politique ne lit les URL de cette origine comme celles de l'application que si elle a été liée à une URL de cette
+origine : la politique d'une application servie par HTTP ne les admet ni pour la navigation ni pour le pont, même avec
+`allowAnyNavigation`. `contentOrigin` ne reconnaît toujours que HTTP(S) : rien de ce qui transmet une URL au système ne
+prend ce schéma pour une adresse web. Aucun navigateur ne peut recevoir une page de ce schéma ; comme le reste de cette
+décision, ce n'est pas un bac à sable.
 
 ## Options écartées et motifs
 

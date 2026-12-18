@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include "ApplicationOrigin.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -239,6 +241,19 @@ inline std::string serializedContentOrigin(std::string_view scheme, std::string_
     return result;
 }
 
+/// The direct origin (ADR-017) when `url` is a URL of it, nothing otherwise. Exact: the scheme and the authority are fixed,
+/// and whatever follows the authority starts a path, a query or a fragment. It is kept apart from contentOrigin(), which
+/// stays HTTP(S) only: nothing that forwards a URL out of the application may take this scheme for a web address.
+inline std::optional<std::string> directContentOrigin(std::string_view url, bool originOnly = false) {
+    if (url.size() < directOrigin.size() || lowerOriginText(url.substr(0, directOrigin.size())) != directOrigin)
+        return {};
+    const auto rest = url.substr(directOrigin.size());
+    if (url.find_first_of("\\\r\n\t ") != std::string_view::npos
+        || (!rest.empty() && (originOnly || std::string_view{"/?#"}.find(rest.front()) == std::string_view::npos)))
+        return {};
+    return std::string(directOrigin);
+}
+
 // HTTP(S) origins only. Do not compare URL prefixes or trust the request's Host header.
 // Fail closed on opaque origins, credentials, escapes and ambiguous URL syntax.
 inline std::optional<std::string> contentOrigin(std::string_view url, bool originOnly = false) {
@@ -279,8 +294,10 @@ inline std::string_view blobOriginUrl(std::string_view url) {
 /** @brief Validated snapshot shared by the HTTP and embedded-frontend policy hooks. */
 class BoundContentPolicy {
 public:
+    /// `applicationUrl` is an HTTP(S) URL, or one of the direct origin for the pages a view loads through its engine's own
+    /// scheme (ADR-017): only then are URLs of that scheme read as the application's.
     explicit BoundContentPolicy(std::string_view applicationUrl = "http://127.0.0.1:9002/", ContentPolicy options = {})
-        : policy(std::move(options)), applicationOrigin(requireOrigin(applicationUrl, false)) {
+        : policy(std::move(options)), applicationOrigin(requireApplicationOrigin(applicationUrl)), direct(applicationOrigin == directOrigin) {
         normalize(policy.bridgeAllowedOrigins);
         normalize(policy.navigationAllowedOrigins);
         requireReferrerPolicy(policy.referrerPolicy);
@@ -326,21 +343,26 @@ public:
     bool allowsBridge(std::optional<std::string_view> origin) const {
         if (!origin)
             return policy.allowMissingOrigin;
-        const auto parsed = contentOrigin(*origin, true);
-        return parsed && (policy.allowAnyBridgeOrigin || *parsed == applicationOrigin || contains(policy.bridgeAllowedOrigins, *parsed));
+        const auto parsed = originOf(*origin, true);
+        return parsed && (policy.allowAnyBridgeOrigin || isOwn(*parsed) || contains(policy.bridgeAllowedOrigins, *parsed));
     }
 
     bool allowsNavigation(std::string_view url) const {
         if (const auto inner = blobOriginUrl(url); !inner.empty())
             url = inner;  // A Blob of an admitted origin (a generated download) is that origin's own content.
-        const auto origin = contentOrigin(url);
-        return origin && (policy.allowAnyNavigation || *origin == applicationOrigin || contains(policy.navigationAllowedOrigins, *origin));
+        const auto origin = originOf(url);
+        return origin && (policy.allowAnyNavigation || isOwn(*origin) || contains(policy.navigationAllowedOrigins, *origin));
     }
 
     /// Whether `url` belongs to the application's own origin, whatever the navigation allow-list admits.
     bool isApplicationOrigin(std::string_view url) const {
-        const auto origin = contentOrigin(url);
-        return origin && *origin == applicationOrigin;
+        const auto origin = originOf(url);
+        return origin && isOwn(*origin);
+    }
+
+    /// Whether the pages of this application come from the direct origin (ADR-017).
+    [[nodiscard]] bool servesDirectViews() const noexcept {
+        return direct;
     }
 
     /// The application's own origin, serialized as an engine writes it: lower case, without the default port.
@@ -373,6 +395,7 @@ public:
 private:
     ContentPolicy policy;
     std::string   applicationOrigin;
+    bool          direct = false;  // the application's origin is the direct one (ADR-017)
 
     static void requireContentOptions(const ContentPolicy& options) {
         if (options.contentSecurityPolicy)
@@ -382,6 +405,21 @@ private:
                 throw std::invalid_argument("WebFront: a framed bridge path starts and ends with '/': " + prefix);
     }
 
+    /// The origin of `url` as this policy reads it: HTTP(S), and the direct origin when the application has direct views.
+    [[nodiscard]] std::optional<std::string> originOf(std::string_view url, bool originOnly = false) const {
+        if (direct)
+            if (auto own = directContentOrigin(url, originOnly))
+                return own;
+        return contentOrigin(url, originOnly);
+    }
+    [[nodiscard]] bool isOwn(std::string_view origin) const {
+        return origin == applicationOrigin;
+    }
+    static std::string requireApplicationOrigin(std::string_view applicationUrl) {
+        if (auto own = directContentOrigin(applicationUrl))
+            return *own;
+        return requireOrigin(applicationUrl, false);
+    }
     static std::string requireOrigin(std::string_view value, bool originOnly = true) {
         if (auto origin = contentOrigin(value, originOnly))
             return *origin;

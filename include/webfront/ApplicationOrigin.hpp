@@ -33,6 +33,11 @@ inline std::string applicationHost(std::string_view address) {
     return std::string(address);
 }
 
+/// The scheme and the origin of a page that an embedded view loads without HTTP, through its engine's own resource
+/// scheme (ADR-017). One fixed origin: a view shows one application, and no browser can be given a page of this scheme.
+inline constexpr std::string_view directScheme = "webfront";
+inline constexpr std::string_view directOrigin = "webfront://app";
+
 /** @brief Canonical application authority shared by the HTTP server and frontend URL builders. */
 inline std::string applicationOrigin(std::string_view address, std::string_view port, bool secure = false) {
     if (port.empty())
