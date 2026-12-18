@@ -569,6 +569,11 @@ documents Foundation values rather than a shared binary buffer. `WKWebViewTransp
 Promises, incorrect echoes, base64 bytes and subframe rejection separately from timings. These test-only native channels
 do not change the production HTTP/WebSocket transport.
 
+### iOS and iPadOS
+
+`UIKitWKWebViewFrontend` is the direct view of WKWebView under UIKit: it needs `WebFrontConfig::directView`, returns from `show()` once its
+view is attached (the system owns the main loop) and holds no secondary window. [docs/IOS.md](IOS.md) describes it.
+
 ## Build options
 
 Enabling an engine makes its adapter available; select it explicitly in your application.
