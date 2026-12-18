@@ -15,11 +15,8 @@ let package = Package(
             path: "Sources/WebFront",
             publicHeadersPath: "include",
             cxxSettings: [
+                // The headers only: what a target defines is not given to its dependents, which set their own (docs/DISTRIBUTION.md).
                 .define("STDNET_USE_STDEXEC", to: "1"),
-                .define("WEBFRONT_EMBED_UIKIT"),
-                .headerSearchPath("include/webfront-deps/stdnet"),
-                .headerSearchPath("include/webfront-deps/stdexec"),
-                .unsafeFlags(["-fblocks"]),
             ],
             linkerSettings: [
                 .linkedFramework("UIKit"),

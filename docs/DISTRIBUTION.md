@@ -79,11 +79,11 @@ webfront_uikit_bundle(MyApp IDENTIFIER com.example.MyApp PRIVACY_MANIFEST)
 **Swift Package (Xcode).** `cmake -DWEBFRONT_PREFIX=<prefix> -DWEBFRONT_SWIFT_PACKAGE_DIR=<directory> -P cmake/packaging/swift/WebFrontSwiftPackage.cmake`
 writes a local package from the installation: the headers (with the pinned stdnet and stdexec and their licenses) and a `Package.swift`
 whose single target holds no compiled code. Add the directory to an Xcode project with *Add Package Dependencies > Add Local*, and
-include `<webfront/...>` from the C++ or Objective-C++ files of your target, which Xcode compiles with C++23 and Blocks. WebFront does
+include `<webfront/...>` from the C++ or Objective-C++ files of your target, which Xcode compiles with C++23 and Blocks. A package cannot give its definitions to its dependents: your target sets `STDNET_USE_STDEXEC=1`, `WEBFRONT_EMBED_UIKIT` and `-fblocks` (`test/mobile/swift-consumer/Package.swift` is a working manifest). The generator refuses a directory that overlaps the installation it reads. WebFront does
 not publish this package in a registry (ADR-033): you build it from your checkout.
 
 `test/mobile/RunIosConsumer.sh` does both from an installation, outside the repository: it builds a Hello World from the installed
-package for the simulator, builds the Swift Package's target with SwiftPM for `arm64-apple-ios16.4-simulator`, runs the application on a
+package for the simulator, builds the Swift Package's target and a target that depends on it (`test/mobile/swift-consumer/`) with SwiftPM for `arm64-apple-ios16.4-simulator`, runs the application on a
 booted simulator and checks its answer. The installation downloads nothing; the first configure of the checkout fetches the pinned
 dependencies.
 
