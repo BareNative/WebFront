@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -277,6 +278,53 @@ const Scenario directBridgeConnections{
             });
         });
     }};
+
+const Scenario directBridgeScenes{"Two scenes of one application are two independent bridges, one connection and one UI each", {"direct"}, [] {
+                                      ApplicationDouble application;
+                                      InterfaceThread   interface;
+                                      const auto        access = application.access();
+                                      const auto        first  = DirectBridge::create(access, interface.post());
+                                      const auto        second = DirectBridge::create(access, interface.post());
+                                      given("a connection opened by each scene", [&] {
+                                          static_cast<void>(post(*first, "o1"));
+                                          static_cast<void>(post(*second, "o1"));
+                                          requireEqual(application.connections.size(), std::size_t{2});
+                                          then("their messages arrive in order, each on its own connection", [&] {
+                                              static_cast<void>(post(*first, "m1:a1"));
+                                              static_cast<void>(post(*second, "m1:b1"));
+                                              static_cast<void>(post(*first, "m1:a2"));
+                                              requireEqual(application.connections[0]->received.size(), std::size_t{2});
+                                              requireEqual(application.connections[0]->received[0], std::string("a1"));
+                                              requireEqual(application.connections[0]->received[1], std::string("a2"));
+                                              requireEqual(application.connections[1]->received.size(), std::size_t{1});
+                                          });
+                                          when("one scene disconnects", [&] {
+                                              first->close();
+                                              then("only its connection is closed, and the other one still sends and receives", [&] {
+                                                  requireEqual(application.connections[0]->closed, 1);
+                                                  requireEqual(application.connections[1]->closed, 0);
+                                                  static_cast<void>(post(*second, "m1:still"));
+                                                  requireEqual(application.connections[1]->received.at(0), std::string("still"));
+                                              });
+                                          });
+                                          when("the application stops sending to a scene while it closes", [&] {
+                                              auto sendFirst = application.connections[0]->send;
+                                              first->close();
+                                              then("a late send fails without reaching the other scene", [&] {
+                                                  std::error_code outcome;
+                                                  std::thread     late([&] {
+                                                      sendFirst(bytes("late"), [&](std::error_code code) {
+                                                          outcome = code;
+                                                      });
+                                                  });
+                                                  late.join();
+                                                  interface.run();
+                                                  check(static_cast<bool>(outcome));  // the closed scene refuses it
+                                                  requireEqual(application.connections[1]->closed, 0);
+                                              });
+                                          });
+                                      });
+                                  }};
 
 const Scenario directBridgeScript{"The channel script names its handler and its origin, and nothing else from outside", {"direct"}, [] {
                                       const auto script = DirectBridge::channelScript("wf0123abcd", "webfront://app");

@@ -9,6 +9,7 @@
 
 #pragma once
 #include <cerrno>
+#include <cstddef>
 #ifdef _WIN32
     // WinSock must precede Windows, and BCrypt requires Windows' type declarations.
     #ifndef NOMINMAX
@@ -41,13 +42,27 @@
     #include <sys/socket.h>
     #include <sys/stat.h>
     #include <unistd.h>
-    #if defined(__APPLE__) || defined(__linux__)
+    #if defined(__APPLE__)
+        #include <stdlib.h>  // arc4random_buf
+    #endif
+    #if defined(__linux__)
         #include <sys/random.h>
     #endif
 #endif
 
 #ifndef _WIN32
 namespace webfront::mcp::transport::platform {
+/// Fills `bytes` from the operating system's entropy; false when it cannot. Apple's SDKs for iOS declare no `getentropy`
+/// (and ship no sys/random.h), so Darwin uses arc4random_buf, which cannot fail and is seeded by the kernel.
+inline bool entropy(void* bytes, std::size_t size) noexcept {
+    #if defined(__APPLE__)
+    arc4random_buf(bytes, size);
+    return true;
+    #else
+    return getentropy(bytes, size) == 0;
+    #endif
+}
+
 inline constexpr bool retryablePosixError(int code) {
     if (code == EINTR || code == EAGAIN)
         return true;

@@ -1,0 +1,29 @@
+// swift-tools-version:5.9
+// The WebFront headers as a Swift Package (ADR-033, docs/IOS.md): nothing in it is compiled in advance. The application's own
+// target compiles the C++ it uses, with its own options; the single source file only lets SwiftPM build the target.
+import PackageDescription
+
+let package = Package(
+    name: "WebFront",
+    platforms: [.iOS("@WEBFRONT_IOS_DEPLOYMENT@")],
+    products: [
+        .library(name: "WebFront", targets: ["WebFront"]),
+    ],
+    targets: [
+        .target(
+            name: "WebFront",
+            path: "Sources/WebFront",
+            publicHeadersPath: "include",
+            cxxSettings: [
+                // The headers only: what a target defines is not given to its dependents, which set their own (docs/DISTRIBUTION.md).
+                .define("STDNET_USE_STDEXEC", to: "1"),
+            ],
+            linkerSettings: [
+                .linkedFramework("UIKit"),
+                .linkedFramework("WebKit"),
+                .linkedFramework("Foundation"),
+            ]
+        ),
+    ],
+    cxxLanguageStandard: .cxx2b
+)

@@ -1,0 +1,98 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebFront iOS spike</title>
+<script src="WebFront.js" onerror="window.noWebFront = true"></script>
+<script>
+// Measures the bridge of a page over two paths, which the host selects by the URL it loads:
+//   webfront://app/spike.html   direct: a scheme handler serves the page and script messages with reply carry the calls;
+//   http://127.0.0.1:<port>/... loopback: WebFront's own server, the WebSocket and webFront.cppFunction("echo").
+// Nothing here is a test of performance: it reports numbers and the contracts it observed (#1091, ADR-017).
+const direct = location.protocol === "webfront:";
+const post = (name, value) => window.webkit.messageHandlers[name].postMessage(value);
+const now = () => performance.now();
+const sizes = [16, 1024, 32768, 262144, 1048576];
+const iterationsFor = size => size <= 1024 ? 200 : size <= 32768 ? 100 : size <= 262144 ? 30 : 10;
+const median = values => values.slice().sort((a, b) => a - b)[Math.floor(values.length / 2)];
+const toBase64 = bytes => { let text = ""; for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)); return btoa(text); };
+const fromBase64 = text => { const raw = atob(text); const bytes = new Uint8Array(raw.length); for (let i = 0; i < raw.length; ++i) bytes[i] = raw.charCodeAt(i); return bytes; };
+const sameBytes = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; ++i) if (a[i] !== b[i]) return false; return true; };
+const payloadOf = size => { const bytes = new Uint8Array(size); for (let i = 0; i < size; ++i) bytes[i] = (i * 31 + 7) & 255; return bytes; };
+
+// performance.now() of a page that is not cross-origin isolated is rounded to 1 ms: the whole series is timed, then divided.
+async function timed(size, call) {
+    const count = iterationsFor(size);
+    await call();  // warm-up
+    const start = now();
+    for (let i = 0; i < count; ++i)
+        await call();
+    return {mean_ms: (now() - start) / count, n: count};
+}
+
+async function contracts() {
+    const found = {origin: location.origin, isSecureContext: window.isSecureContext, subtle: !!(window.crypto && window.crypto.subtle),
+                   storage: (() => { try { localStorage.setItem("k", "v"); return localStorage.getItem("k") === "v"; } catch (e) { return String(e); } })()};
+    if (!direct) return found;
+    const attempt = async (name, body) => { try { return await Promise.race([body(), new Promise((_, no) => setTimeout(() => no(new Error("timeout 4 s")), 4000))]); } catch (error) { return "ERROR " + error; } };
+    found.moduleMime = await attempt("module", async () => (await import("./module.js")).answer);
+    found.range = await attempt("range", async () => {
+        const answer = await fetch("blob.bin", {headers: {Range: "bytes=10-19"}});
+        return {status: answer.status, contentRange: answer.headers.get("Content-Range"), length: (await answer.arrayBuffer()).byteLength};
+    });
+    found.gzip = await attempt("gzip", async () => (await (await fetch("gzip.txt")).text()).slice(0, 36));
+    found.postBody = await attempt("post", async () => {
+        const body = payloadOf(1000);
+        const answer = await fetch("echo", {method: "POST", body});
+        return {status: answer.status, echoed: sameBytes(new Uint8Array(await answer.arrayBuffer()), body), bodyLengthHeader: answer.headers.get("X-Body-Length")};
+    });
+    found.webSocketInDirectPage = typeof WebSocket;
+    found.externalFetch = await attempt("external", async () => (await fetch("http://127.0.0.1:1/")).status);
+    return found;
+}
+
+async function run() {
+    const report = {mode: direct ? "direct" : "loopback", userAgent: navigator.userAgent, loadMs: now(), results: {}};
+    if (!direct) await webFront.ready;
+    report.readyMs = now();
+    report.contracts = await contracts();
+    const echoBytes = direct ? null : webFront.cppFunction("echoBytes");
+    const echoString = direct ? null : webFront.cppFunction("echoString");
+    for (const size of sizes) {
+        const bytes = payloadOf(size);
+        const text = "x".repeat(size);
+        const row = {};
+        if (direct) {
+            row.string = await timed(size, async () => { if (await post("echo", text) !== text) throw new Error("string echo"); });
+            row.base64 = await timed(size, async () => { if (!sameBytes(fromBase64(await post("echo", toBase64(bytes))), bytes)) throw new Error("base64 echo"); });
+            // DirectBridge's carrier: each byte is a character below 256 (UTF-8 inside the engine, no base64).
+            row.latin1 = await timed(size, async () => {
+                let sent = ""; for (let i = 0; i < bytes.length; i += 8192) sent += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+                const back = await post("echo", sent);
+                const out = new Uint8Array(back.length); for (let i = 0; i < back.length; ++i) out[i] = back.charCodeAt(i);
+                if (!sameBytes(out, bytes)) throw new Error("latin1 echo");
+            });
+            row.fetchPost = await timed(size, async () => {
+                const answer = await fetch("echo", {method: "POST", body: bytes});
+                if (!sameBytes(new Uint8Array(await answer.arrayBuffer()), bytes)) throw new Error("fetch echo");
+            });
+            row.fetchGet = await timed(size, async () => { if ((await (await fetch("down?size=" + size)).arrayBuffer()).byteLength !== size) throw new Error("fetch get"); });
+        } else {
+            row.bridgeBytes = await timed(size, async () => { if (!sameBytes(new Uint8Array(await echoBytes(bytes)), bytes)) throw new Error("bridge echo"); });
+            row.bridgeString = await timed(size, async () => { if (await echoString(text) !== text) throw new Error("bridge string"); });
+        }
+        report.results[size] = row;
+    }
+    return report;
+}
+
+// The native side calls this for the C++ -> JS measure (evaluateJavaScript).
+window.spikeEcho = value => value;
+
+window.addEventListener("load", async () => {
+    try {
+        const report = await run();
+        post("report", JSON.stringify(report));
+    } catch (error) {
+        post("report", JSON.stringify({failure: String(error && error.stack || error)}));
+    }
+});
+</script>

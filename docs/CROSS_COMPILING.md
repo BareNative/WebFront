@@ -13,7 +13,7 @@ in [ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md); the platforms that a
 | Linux aarch64, built on the target | Qualified, tested in CI ([tiers](TEST_TIERS.md)) |
 | Linux aarch64, cross-compiled | Configuration rules below; no CI job runs it |
 | Android | The library compiles and links; no frontend, no supported level, no CI job |
-| iOS, iPadOS | Platform guards only; never compiled with an iOS SDK in this repository |
+| iOS, iPadOS | The library and a part of the unit tests compile for the simulator and for a device (`arm64`) with Xcode, and run on the simulator; no frontend, no supported level, no CI job |
 
 Nothing in this table but its first line is a supported platform. A mobile application cannot show an interface yet:
 the Android and iOS frontends are planned work.
@@ -90,8 +90,33 @@ nothing was run on a device or an emulator.
 
 ## iOS and iPadOS
 
-CMake targets iOS with `-DCMAKE_SYSTEM_NAME=iOS` and an Xcode installation. The platform guards are checked by
-simulation only (below); the library has not been compiled with an iOS SDK in this repository.
+[`cmake/toolchains/ios.cmake`](../cmake/toolchains/ios.cmake) selects the SDK of Xcode, the architecture and the minimum
+iOS version (`WEBFRONT_IOS_PLATFORM` `simulator` or `device`, `WEBFRONT_IOS_DEPLOYMENT`, `WEBFRONT_IOS_ARCHITECTURES`).
+Xcode must be installed and selected: the Command Line Tools have no iOS SDK. [`test/mobile/`](../test/mobile/CMakeLists.txt)
+is a project of its own that builds the scenarios of `test/unit/` which exercise the library alone:
+
+```bash
+export CPM_SOURCE_CACHE=$HOME/.cache/CPM
+cmake -S test/mobile -B build-ios-sim -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/ios.cmake
+cmake --build build-ios-sim
+xcrun simctl create wf-iphone iPhone-17 iOS-27-3 && xcrun simctl boot wf-iphone   # any installed iOS runtime
+xcrun simctl spawn booted build-ios-sim/webfront_mobile_tests
+# a device: -DWEBFRONT_IOS_PLATFORM=device (compiles and links; running it needs a signed application)
+```
+
+Observed on 2026-12-18 (Xcode 27.3, iOS 16.4 deployment target): 332 scenarios, 15,094 assertions, all passed on the iOS 27.3 simulator. This is a profile at level S3 ([ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md)), not a supported platform.
+
+What the iOS SDK refuses, and what was done (the library compiles at iOS 16.4 without any other iOS-specific code):
+
+| Finding | Where | Resolution |
+| --- | --- | --- |
+| `getentropy` and `<sys/random.h>` do not exist | MCP credentials, TLS | `webfront::mcp::transport::platform::entropy()` uses `arc4random_buf` on Apple |
+| `std::from_chars` for floating-point types is available from iOS 26 only | `testing/Host.hpp`, the native rendering example | Not in the library. Those two are not built for a phone |
+| `system()`, `posix_spawn_file_actions_addchdir_np` and `libproc.h` are unavailable | `testing/Process.hpp`, the PTY component, tests that start a process | A phone application starts no process: these scenarios are not in `test/mobile/` |
+
+The scenarios that need the repository, a browser or another process (the developer environment, the browser frontends,
+the PTY, the native rendering example) are not in `test/mobile/`; the others are, and the project compiles them with the
+warnings of the main project as errors.
 
 ## How the guards are tested
 

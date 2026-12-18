@@ -20,6 +20,7 @@
 #include "NativeWebView.hpp"
 #include "NativeWindow.hpp"
 #include "UIExecutor.hpp"
+#include "UIKitWKWebView.hpp"
 #include "UILoop.hpp"
 #include "WebKitGTK.hpp"
 #include "WebView2.hpp"
