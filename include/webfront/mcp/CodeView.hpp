@@ -40,6 +40,8 @@ namespace scripts {
 /// The path under which the relay serves the document of the sandbox.
 inline constexpr std::string_view routePrefix = "/webfront/code/";
 inline constexpr std::string_view sandboxPath = "/webfront/code/sandbox.html";
+/// How many messages the frame accepts from the Worker of one run before it stops it.
+inline constexpr std::uint32_t defaultMaxMessages = 40000;
 
 /// What the page of the view runs. It creates one frame per run, hands the script to it once the frame says it is ready,
 /// and relays what comes back to C++ by three bridge functions. A message counts only from the frame of its run and with
@@ -285,7 +287,12 @@ inline constexpr std::string_view sandbox = R"JS(
     "use strict";
     const host = window.parent;
     const harden = %%HARDEN%%;
-    let worker = null, address = null, key = null;
+    let worker = null, address = null, key = null, received = 0, over = false;
+    // A script that posts without end leaves a queue of messages that this frame, and the page when it shares its thread,
+    // must still dispatch after the run was stopped, delaying the next run by seconds (#1067). What a script may post is
+    // bounded where it is received, as its results are: far above the 2000 lines of log the page relays and the calls it
+    // allows, beyond which the Worker is stopped and the run ends.
+    const maxMessages = %%MESSAGES%%;
     const send = (message) => host.postMessage(Object.assign({key}, message), "*");
     const fail = (message) => send({type: "done", ok: false, value: "null", code: "webfront.code.script", message});
     const text = (value, limit) => typeof value === "string" ? value.slice(0, limit) : "";
@@ -317,7 +324,18 @@ inline constexpr std::string_view sandbox = R"JS(
             fail("The Worker could not start: " + error.message);
             return;
         }
-        worker.onmessage = (event) => forward(event.data);
+        worker.onmessage = (event) => {
+            if (over)
+                return;
+            if (++received > maxMessages) {
+                over = true;
+                worker.onmessage = null;
+                worker.terminate();
+                send({type: "done", ok: false, value: "null", code: "webfront.code.limit", message: "The script posted more than " + maxMessages + " messages"});
+                return;
+            }
+            forward(event.data);
+        };
         worker.onerror = (event) => {
             event.preventDefault();
             fail(text(event.message, 4096) || "The script could not be loaded");
@@ -346,9 +364,10 @@ inline constexpr std::string_view sandbox = R"JS(
 )JS";
 
 /// The document of the sandbox, for the Worker of one run. The nonce lets its one script run and nothing else.
-inline std::string sandboxDocument(std::string_view nonce, bool harden) {
+inline std::string sandboxDocument(std::string_view nonce, bool harden, std::uint32_t maxMessages = defaultMaxMessages) {
     std::string script(sandbox);
     script.replace(script.find("%%HARDEN%%"), 10, harden ? "true" : "false");
+    script.replace(script.find("%%MESSAGES%%"), 12, std::to_string(maxMessages));
     return "<!doctype html>\n<meta charset=\"utf-8\">\n<title>webfront code sandbox</title>\n<script nonce=\"" + std::string(nonce) + "\">\n"
            + std::string(workerMain) + "\n" + script + "</script>\n";
 }
@@ -376,6 +395,8 @@ public:
         /// Also remove from the Worker the globals the policy forbids. Always on in production; the tests turn it off to
         /// show that the policy alone refuses them.
         bool hardenGlobals = true;
+        /// What the frame accepts from the Worker of a run before it stops it; the tests lower it to show the refusal at once.
+        std::uint32_t maxMessages = scripts::defaultMaxMessages;
     };
 
     /// @throws std::logic_error when the application already has a relay
@@ -388,11 +409,11 @@ public:
         auto relay = std::shared_ptr<ViewRelay>(new ViewRelay(options));
         auto state = relay->state;
         // The route first: it is the one a conflict can leave behind without harm, and its registration ends with `relay`.
-        relay->route              = app.addRoute(std::string(scripts::routePrefix), [harden = relay->harden](const http::RouteRequest& request) {
+        relay->route              = app.addRoute(std::string(scripts::routePrefix), [harden = relay->harden, messages = relay->messages](const http::RouteRequest& request) {
             if (request.path != scripts::sandboxPath)
                 return http::textReply(http::Response::notFound, "Not found");
             const auto nonce = transport::nonce();
-            auto       reply = http::textReply(http::Response::ok, scripts::sandboxDocument(nonce, harden->load()), "text/html; charset=utf-8");
+            auto       reply = http::textReply(http::Response::ok, scripts::sandboxDocument(nonce, harden->load(), messages->load()), "text/html; charset=utf-8");
             reply.headers.emplace_back("Content-Security-Policy", scripts::sandboxPolicy(nonce));
             reply.headers.emplace_back("Cache-Control", "no-store");
             reply.headers.emplace_back("X-Content-Type-Options", "nosniff");
@@ -432,6 +453,10 @@ public:
     /// that the policy alone refuses them.
     void hardenGlobals(bool on) noexcept {
         harden->store(on);
+    }
+    /// Changes what the frames of the runs that start from now on accept from their Worker, for the tests.
+    void maxMessages(std::uint32_t count) noexcept {
+        messages->store(count);
     }
     /// The scripts that wait for their end, for the tests.
     [[nodiscard]] std::size_t running() const {
@@ -532,10 +557,12 @@ private:
         std::string            run;
     };
 
-    explicit ViewRelay(Options options) : state(std::make_shared<State>()), harden(std::make_shared<std::atomic<bool>>(options.hardenGlobals)) { }
+    explicit ViewRelay(Options options) : state(std::make_shared<State>()), harden(std::make_shared<std::atomic<bool>>(options.hardenGlobals)),
+          messages(std::make_shared<std::atomic<std::uint32_t>>(options.maxMessages)) { }
 
     std::shared_ptr<State>             state;
     std::shared_ptr<std::atomic<bool>> harden;
+    std::shared_ptr<std::atomic<std::uint32_t>> messages;
     http::RouteTable::Registration     route;
     UISubscription                     closedSubscription;
 };

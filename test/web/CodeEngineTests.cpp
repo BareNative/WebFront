@@ -7,6 +7,7 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: compiled as one unit with the case files, which instantiate the same application (CMakeLists.txt); keep one process per case
 
+#include "../driver/TerminationReport.hpp"  // an exception that ends the program is named on standard error, not left as 0xC0000409 (#1067)
 #include <webfront/WebFront.hpp>
 
 #include <iostream>

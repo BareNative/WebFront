@@ -267,6 +267,13 @@ scope. **Only CEF, under a memory cap, left the application usable** (it was not
 these tools accepts that a script can cost it its window. Surviving the loss of the web process is followed in
 [#994](https://github.com/BareNative/WebFront/issues/994).
 
+A script that posts without end left a queue that the frame, and the page where it shares the thread, had to dispatch after the
+run was stopped: measured on WebView2 (Windows 11, visible window, Release), the page took 1.4 to 3 s to answer after a flood and
+the next script waited behind it ([#1067](https://github.com/BareNative/WebFront/issues/1067)). The frame now stops a Worker that
+posts more than 40 000 messages (the test's 20 000 lines of log stay under it) and ends the run with `webfront.code.limit`; the
+same measure then reads 0.2 to 0.45 s and the whole case runs in 10 s instead of 17 to 20 s. The cells of the table above predate
+that bound and are measured again by the next run of each engine.
+
 The latencies are one CI run each, on shared runners: they give an order of magnitude, not a comparison of the engines. In
 the hidden WebView2 window the flood of calls ended at its delay (`webfront.timeout`) before it reached the bound on calls.
 
