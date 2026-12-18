@@ -75,6 +75,7 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-030](ADR-030-mcp-de-l-application-et-mcp-apps.md) | An opt-in application MCP for distribution and interactive MCP Apps views. The first milestone exercises one measurement in the application window, a desktop host and a text client. Page and MCP admission are independent; typed adapters preserve each public contract. | Accepted | 2026-12-08 | 1.8 — 2026-12-16 |
 | [ADR-031](ADR-031-surface-de-rendu-natif.md) | Hosting a native rendering surface without owning the host's loop or GPU: an optional graphics component, sessions separate from connections and surface generations, per-view launch proofs, capabilities negotiated before allocation with explicit fallbacks, borrows with asynchronous revocation and a bounded wait for hosts that must release synchronously; input routing with contact ownership, published interactive regions and a safe fallback to the page; the interface texture of a windowless view, its lifetime apart from the target's | Accepted through 1.1, and 1.4 for the interface texture; 1.2 proposed | 2026-12-14 | 1.4 — 2026-12-17 |
 | [ADR-032](ADR-032-execution-de-code-par-l-agent.md) | Letting an agent run a script that calls the application's MCP tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine; its memory is not bounded | Accepted | 2026-12-15 | 1.6 — 2026-12-16 |
+| [ADR-033](ADR-033-distribution-par-plateforme.md) | Distributing WebFront per platform without making compiled code mandatory: the host code of a platform as its optional adapter, kept in this repository outside `include/`; an AAR for Android, a Swift Package for iOS, a Yocto layer and an ESP-IDF component, none of them a prebuilt native library | Proposed | 2026-12-18 | 1.0 — 2026-12-18 |
 
 Numbering follows the reading topics; milestones and individual file histories provide
 the chronology, which does not follow the numerical order.
@@ -97,7 +98,8 @@ the chronology, which does not follow the numerical order.
 | Files, resources and modules | 009, 010 |
 | A new engine or changes to window lifecycle | 006, 007, 008 |
 | Components, the terminal or installed tools | 004, 006, 008, 010 |
-| A direct transport, a mobile frontend or a microcontroller target | 003, 004, 006, 007, 008, 017 |
+| A direct transport, a mobile frontend or a microcontroller target | 003, 004, 006, 007, 008, 017, 022, 033 |
+| Packages for a platform: an AAR, a Swift Package, a Yocto layer or an ESP-IDF component | 010, 022, 028, 033 |
 | DOM access from C++, generated interfaces, React or other UI library integration | 003, 004, 006, 008, 010, 016, 018 |
 | Diagnostics and log transport | 006, 011 |
 | Downloaded development environment, npm libraries and generated application assets | 008, 009, 010, 013, 014, 015, 016 |
@@ -124,7 +126,7 @@ Do not replace historical dates with the date of an editorial change to the docu
 Keep previous rows and update the current version in the index.
 
 - Use one `ADR-NNN-description.md` file per decision and one row in this index. The next number
-  is **ADR-033**. Retain historical numbers and files.
+  is **ADR-034**. Retain historical numbers and files.
 - For a new decision that has not been integrated, use **Proposée** (Proposed), its actual
   proposal date and validation criteria; do not assign an artificial historical commit date.
 - After integration, record the date and supporting commits, the accepted negative
