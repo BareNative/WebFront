@@ -38,6 +38,7 @@ struct Report {
     std::mutex  guard;
     std::string text;
     bool        received   = false;
+    bool        byRoute    = false;
     int         httpStatus = 0;  // what the HTTP listener answered meanwhile, in the mode that has one
 };
 
@@ -63,9 +64,9 @@ int httpStatusOf(std::string_view port, std::string_view target) {
 }
 
 /// What the page reported, or nothing when it did not report within the delay.
-std::string run(bool listen, const char* page = "direct-view.html") {
+std::string run(bool listen, const char* page = "direct-view.html", bool direct = true, int seconds = 30) {
     Report report;
-    App    app(webfront::WebFrontConfig{.port = "0", .documentRoot = std::filesystem::current_path(), .directView = true, .listen = listen});
+    App    app(webfront::WebFrontConfig{.port = "0", .documentRoot = std::filesystem::current_path(), .directView = direct, .listen = listen});
     // What the page of the bridge mode calls through the channel of its view.
     app.cppFunction("twice", [](int value) {
         return 2 * value;
@@ -114,6 +115,7 @@ std::string run(bool listen, const char* page = "direct-view.html") {
             std::scoped_lock lock{report.guard};
             report.text       = webfront::uri::decode(request.query, false);
             report.received   = true;
+            report.byRoute    = true;
             report.httpStatus = status;
         }
         app.requestClose();
@@ -122,7 +124,7 @@ std::string run(bool listen, const char* page = "direct-view.html") {
     // A page that never reports must not hold the test for ever.
     std::atomic<bool> finished{false};
     std::thread       deadline([&] {
-        for (int tick = 0; tick < 300 && !finished; ++tick)
+        for (int tick = 0; tick < seconds * 10 && !finished; ++tick)
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         if (!finished)
             app.requestClose();
@@ -145,7 +147,8 @@ std::string run(bool listen, const char* page = "direct-view.html") {
     finished = true;
     deadline.join();
     std::scoped_lock lock{report.guard};
-    if (report.received && listen && report.httpStatus != 200)
+    // The listener is asked beside a direct view only when the page reported by its route (mode listening).
+    if (report.received && listen && report.byRoute && report.httpStatus != 200)
         throw std::runtime_error("the HTTP listener answered " + std::to_string(report.httpStatus) + " beside the direct view");
     return report.received ? report.text : std::string{};
 }
@@ -161,8 +164,19 @@ bool expect(const std::string& report, std::string_view piece) {
 
 int main(int argumentCount, char** arguments) {
     const std::string mode = argumentCount > 1 ? arguments[1] : "";
+    // Manual measures, in no CTest case: the same echoes over the channel of a direct view and over the WebSocket.
+    if (mode == "measure-direct" || mode == "measure-html") {
+        try {
+            const auto report = run(true, "direct-measure.html", mode == "measure-direct", 600);
+            std::cout << report << '\n';
+            return report.empty() || report.find("error=") != std::string::npos ? 1 : 0;
+        } catch (const std::exception& error) {
+            std::cerr << "measure failed: " << error.what() << '\n';
+            return 1;
+        }
+    }
     if (mode != "direct" && mode != "listening" && mode != "bridge") {
-        std::cerr << "usage: webkitgtk_direct_view direct|listening|bridge\n";
+        std::cerr << "usage: webkitgtk_direct_view direct|listening|bridge|measure-direct|measure-html\n";
         return 2;
     }
     try {
