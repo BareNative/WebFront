@@ -1362,7 +1362,11 @@ public:
 #if defined(_WIN32)
         false;
 #else
-        requires(typename Net::IoContext& context) { Net::Adopt(context, 0); };
+        // The provider adopts a descriptor as one of its own sockets: a provider that wraps them (TLS) does not, and an
+        // internal connection, which never leaves the process, has nothing to encrypt.
+        !networking::secureTransport<Net> && requires(typename Net::IoContext& context) {
+            { Net::Adopt(context, 0) } -> std::same_as<typename Net::Socket>;
+        };
 #endif
 
 #if !defined(_WIN32)
