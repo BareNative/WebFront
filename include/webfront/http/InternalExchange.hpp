@@ -69,7 +69,7 @@ struct InternalResponse {
     }
 };
 
-namespace detail {
+namespace internal {
 
 /// Closes the descriptor of an internal connection when the exchange ends, whatever ends it.
 class InternalConnection {
@@ -149,7 +149,7 @@ inline std::optional<InternalResponse> parseResponseHead(std::string_view head) 
     return response;
 }
 
-}  // namespace detail
+}  // namespace internal
 
 /**
  * @brief Sends `request` over the internal connection `descriptor` (http::Server::openInternalConnection), reads the whole
@@ -161,7 +161,7 @@ inline std::optional<InternalResponse> parseResponseHead(std::string_view head) 
  * std::runtime_error; an I/O failure throws std::system_error.
  */
 inline InternalResponse exchange(int descriptor, const InternalRequest& request, std::size_t maxBody = 256 * 1024 * 1024) {
-    const detail::InternalConnection connection(descriptor);
+    const internal::InternalConnection connection(descriptor);
     const auto                       refused = [](std::string_view text) {
         return text.find_first_of("\r\n") != std::string_view::npos;
     };
@@ -199,7 +199,7 @@ inline InternalResponse exchange(int descriptor, const InternalRequest& request,
             open = connection.receive(received);
             continue;
         }
-        response = detail::parseResponseHead(std::string_view(received).substr(0, end));
+        response = internal::parseResponseHead(std::string_view(received).substr(0, end));
         if (!response)
             throw std::runtime_error("internal connection: malformed response");
         received.erase(0, end + 4);
