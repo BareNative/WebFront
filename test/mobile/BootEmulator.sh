@@ -8,8 +8,12 @@ set -euo pipefail
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?set ANDROID_HOME}}
 name=${1:-wf35}
 adb=$sdk/platform-tools/adb
+# avdmanager and the emulator must look at the same directory, whatever the machine sets.
+export ANDROID_AVD_HOME=${ANDROID_AVD_HOME:-$HOME/.android/avd}
+mkdir -p "$ANDROID_AVD_HOME"
 if ! "$sdk/emulator/emulator" -list-avds | grep -qx "$name"; then
     echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n "$name" -k "system-images;android-35;google_apis;x86_64" -d pixel_6 >&2
+    "$sdk/emulator/emulator" -list-avds | grep -qx "$name" || { echo "the virtual device $name was not created in $ANDROID_AVD_HOME" >&2; exit 1; }
 fi
 serial=$("$adb" devices | awk '/^emulator-[0-9]+\tdevice$/ {print $1; exit}')
 if [ -z "$serial" ]; then

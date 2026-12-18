@@ -527,7 +527,9 @@ jobs:
           && cmake --build build-android-arm64 --parallel
       - name: Boot an emulator
         id: emulator
-        run: echo "serial=$(test/mobile/BootEmulator.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          serial=$(test/mobile/BootEmulator.sh)
+          echo "serial=$serial" >> "$GITHUB_OUTPUT"
       - name: Unit scenarios on the emulator
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
