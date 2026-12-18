@@ -22,9 +22,17 @@
 #include "automation/Credentials.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace webfront {
 
@@ -94,4 +102,86 @@ inline std::string newViewSecret() {
 }
 
 }  // namespace detail
+
+/// The script a host's adapter runs at the start of the documents of a view it mounts, so that WebFront.js presents the
+/// view's proof: empty when there is no secret or the launch is not well formed.
+[[nodiscard]] inline std::string viewLaunchScript(const ViewLaunch& launch) {
+    return detail::viewSecretScript(launch.secret, launch.origin);
+}
+
+/// Which proof a presented secret is: `view` 0 when it is none.
+struct ViewMatch {
+    std::uint64_t view{0};
+    std::uint64_t proof{0};  ///< Never reused: a view given a new proof does not restore the holders of the old one.
+};
+
+/// What one connection holds: the view it proved to be, with which proof, and whether it is still open. A value, to keep
+/// with work done later on behalf of that connection.
+struct ViewGrant {
+    std::uint64_t view{0};
+    std::uint64_t proof{0};
+    /// Turns false when the connection closes; empty when there is no connection.
+    std::shared_ptr<const std::atomic<bool>> open{};
+
+    [[nodiscard]] bool connected() const noexcept {
+        return open && *open;
+    }
+};
+
+/// The proofs of the views a host mounts itself (ADR-031): one secret per view, matched in the WebSocket handshake like
+/// the launch secret and revoked with the view. Thread-safe.
+class ViewProofs {
+    struct Proof {
+        std::uint64_t serial{0};
+        std::string   secret;
+    };
+    mutable std::mutex             mutex;
+    std::string                    origin;
+    std::map<std::uint64_t, Proof> proofs;
+    std::uint64_t                  serials{0};
+
+public:
+    /// The origin the views' documents are served from, given with every proof issued afterwards.
+    void serveFrom(std::string applicationOrigin) {
+        std::lock_guard lock(mutex);
+        origin = std::move(applicationOrigin);
+    }
+
+    /// A new proof for the view `view`, which replaces any proof it already had. 0 names no view.
+    [[nodiscard]] ViewLaunch issue(std::uint64_t view) {
+        if (view == 0)
+            throw std::invalid_argument("webfront::ViewProofs: 0 names no view");
+        auto            secret = detail::newViewSecret();
+        std::lock_guard lock(mutex);
+        proofs[view] = {++serials, secret};
+        return {std::move(secret), origin};
+    }
+
+    void revoke(std::uint64_t view) noexcept {
+        std::lock_guard lock(mutex);
+        proofs.erase(view);
+    }
+
+    [[nodiscard]] bool active(std::uint64_t view) const noexcept {
+        std::lock_guard lock(mutex);
+        return proofs.contains(view);
+    }
+    /// Whether the proof numbered `proof` is still the view's.
+    [[nodiscard]] bool active(std::uint64_t view, std::uint64_t proof) const noexcept {
+        std::lock_guard lock(mutex);
+        const auto      found = proofs.find(view);
+        return found != proofs.end() && found->second.serial == proof;
+    }
+
+    /// The proof `presented` is. Every proof is compared, each in constant time.
+    [[nodiscard]] ViewMatch match(std::string_view presented) const noexcept {
+        std::lock_guard lock(mutex);
+        ViewMatch       found;
+        for (const auto& [view, proof] : proofs)
+            if (detail::viewSecretMatches(proof.secret, presented))
+                found = {view, proof.serial};
+        return found;
+    }
+};
+
 }  // namespace webfront

@@ -19,6 +19,7 @@
 #pragma once
 
 #include "../WebFront.hpp"
+#include "Declarations.hpp"
 #include "DeferredTools.hpp"
 #include "Tools.hpp"
 #include "transport/Credentials.hpp"
@@ -39,6 +40,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -54,6 +56,10 @@ struct CallReport {
     bool                                succeeded = false;
     std::string                         code;       ///< The error code, empty on success.
     std::string                         arguments;  ///< The argument object, empty unless Options::reportArguments.
+    /// The execution of a script this call belongs to, 0 for none (ADR-032): the number of a call the script made (`nested`)
+    /// or of the call that ran the script.
+    std::size_t execution = 0;
+    bool        nested    = false;  ///< Made by a script, not by a client.
 };
 
 /// What the observer of a service learns of a session that opened. Every value but the number is what the client declares:
@@ -97,6 +103,10 @@ struct Options {
     /// The token the clients present, when the application chooses it: 32 to 1024 visible ASCII characters without spaces,
     /// as hard to guess as the 256 random bits drawn without it. It stays valid across restarts.
     std::optional<std::string> token = {};
+    /// Whether the catalogue of a client shows a tool and lets it call it, by the client's name as `initialize` gave it. Empty:
+    /// every client sees every tool. It runs for each listing and call, on the application's server context, and must not throw
+    /// (the tools that run an agent's script use it, mcp/CodeTools.hpp).
+    std::function<bool(std::string_view tool, std::string_view client)> offerTool = {};
 };
 
 namespace detail {
@@ -134,13 +144,38 @@ class PendingCall {
 public:
     /// Publishes the result of the call; only the first end counts.
     void complete(std::string result) {
+        std::function<void(const std::string&)> told;
+        std::string                             copy;
         {
             const std::scoped_lock lock{mutex};
             if (answer)
                 return;
             answer = std::move(result);
+            if (observer) {
+                told     = std::exchange(observer, {});
+                copy     = *answer;
+                notified = true;
+            }
         }
         changed.notify_all();
+        if (told)
+            told(copy);
+    }
+    /// Tells `listener` the answer, once, on the thread that publishes it (or this one when it already was): the way to
+    /// follow a call without a thread that waits for it (the calls of a script, ADR-032). It must be short and must not
+    /// throw. A call has one observer, which does not read the answer through `wait`.
+    void observe(std::function<void(const std::string&)> listener) {
+        std::string copy;
+        {
+            const std::scoped_lock lock{mutex};
+            if (!answer || notified) {
+                observer = std::move(listener);
+                return;
+            }
+            copy     = *answer;
+            notified = true;
+        }
+        listener(copy);
     }
     /// Ends the call without its result: it does not start if it has not, its task is asked to stop, a late result is
     /// dropped. From any thread, the one of the call included.
@@ -184,24 +219,35 @@ private:
     /// which runs the stop callbacks of the task on this thread: they are short, like those of any `std::stop_token`.
     /// Leaves `lock` released.
     void end(std::unique_lock<std::mutex>& lock, std::string_view code, std::string_view message) {
-        std::optional<TaskHandle> stop;
+        std::optional<TaskHandle>               stop;
+        std::function<void(const std::string&)> told;
+        std::string                             copy;
         if (!answer) {
             ended  = code;
             answer = errorResult(code, message);
             stop   = task;
+            if (observer) {
+                told     = std::exchange(observer, {});
+                copy     = *answer;
+                notified = true;
+            }
         }
         lock.unlock();
         changed.notify_all();
         if (stop)
             stop->requestStop();  // outside the lock: the stop may complete the task at once
+        if (told)
+            told(copy);
     }
 
-    std::mutex                 mutex;
-    std::condition_variable    changed;
-    std::optional<std::string> answer;
-    std::string                ended;
-    std::optional<TaskHandle>  task;
-    std::atomic<bool>          answered{false};
+    std::mutex                              mutex;
+    std::condition_variable                 changed;
+    std::optional<std::string>              answer;
+    std::string                             ended;
+    std::optional<TaskHandle>               task;
+    std::atomic<bool>                       answered{false};
+    std::function<void(const std::string&)> observer;
+    bool                                    notified = false;
 };
 
 /// The calls waiting for the application's context at once. A call that timed out stays queued until the application
@@ -277,17 +323,44 @@ struct Host {
     bool                                     closed = false;
     std::atomic<std::size_t>                 sessions{0};
     std::atomic<std::size_t>                 queued{0};  ///< The tasks of calls that were posted and not yet destroyed.
+    /// The scripts that run (ADR-032), by number, each with what stops it. Under `mutex`; an execution leaves it before it
+    /// reports its end.
+    std::map<std::size_t, std::function<void(std::string_view code, std::string_view message)>> executions;
+    std::size_t                                                                                 lastExecution = 0;
+    std::condition_variable                                                                     executionsEnded;
 
-    /// Refuses further calls and ends those that wait.
+    /// How long closing waits for the scripts it stopped to report their end.
+    static constexpr std::chrono::seconds executionJoin{5};
+
+    /// Refuses further calls, stops the scripts and ends the calls that wait.
     void close() {
+        using Stop = std::function<void(std::string_view, std::string_view)>;
         std::set<std::shared_ptr<PendingCall>> ending;
+        std::vector<std::unique_ptr<Stop>>     scripts;
         {
             const std::scoped_lock lock{mutex};
             closed = true;
             ending = pending;
+            for (const auto& [number, stop] : executions)
+                scripts.push_back(std::make_unique<Stop>(stop));
         }
+        // The scripts are stopped from a thread of their own: the owner of one may block in its end, and the wait below, which
+        // has a bound, must still be reached. The thread holds only what stops them (each holds its execution weakly).
+        // One thread for each, so that the owner of one that blocks cannot keep the others from being told to stop. A thread is
+        // the only holder of its function (it is moved there, not copied), and the thread is not joined: nothing here may
+        // touch what it releases.
+        for (auto& stop : scripts)
+            std::thread([stop = std::move(stop)] {
+                (*stop)(bridge_code::cancelled, "The MCP service closed; the effect of the script is unknown");
+            }).detach();
+        scripts.clear();
         for (const auto& call : ending)
             call->abandon(bridge_code::cancelled, "The MCP service closed; the effect of the call is unknown");
+        std::unique_lock lock{mutex};
+        if (!executionsEnded.wait_for(lock, executionJoin, [this] {
+                return executions.empty();
+            }))
+            log::warn("The MCP service closed while {} script(s) had not ended: their engine did not stop", executions.size());
     }
 
     /// Whether the write switch lets this tool start now. A tool that writes on a condition checks it itself.
@@ -305,6 +378,8 @@ public:
         report.session    = context.session;
         report.client     = context.client;
         report.visibility = context.visibility;
+        report.execution  = context.execution;
+        report.nested     = context.execution != 0;
         if (host->options.reportArguments)
             report.arguments = arguments;
     }
@@ -686,6 +761,8 @@ private:
 
     /// A session without MCP Apps has a textual catalogue: the tools of the model, without `_meta.ui`.
     [[nodiscard]] bool offered(const Tool& tool) const {
+        if (host->options.offerTool && !host->options.offerTool(tool.name, client))
+            return false;
         return views || tool.exposed.model;
     }
 
@@ -822,6 +899,16 @@ public:
     [[nodiscard]] const std::string& url() const {
         return state->server.url();
     }
+    /// The TypeScript declarations of the tools a script may call (`tools.<name>(input)`), from the catalogue this service
+    /// serves: the declarations of an agent's own code mode, or of the executor (ADR-032). It changes nothing in the catalogue.
+    [[nodiscard]] std::string declarations(const DeclarationOptions& options = {}) const {
+        return detail::declarationsOf(*state->host->tools, state->host->options.name, options);
+    }
+    /// What the service shares with the components that run beside its tools, such as the execution of scripts
+    /// (webfront/mcp/Code.hpp). It is not part of the contract an application uses.
+    [[nodiscard]] std::shared_ptr<detail::Host> shared() const {
+        return state->host;
+    }
     /// The private client configuration (`mcp.json`), which holds the token.
     [[nodiscard]] const std::filesystem::path& configuration() const {
         return state->server.configuration();
@@ -910,6 +997,13 @@ template <typename App>
         return app.spawn(std::move(task));
     };
     host->writes->store(host->options.writesAllowed);
+#if !(defined(WEBFRONT_DISTRIBUTION) && WEBFRONT_DISTRIBUTION)
+    // Development only: a tool of the model whose result has no announced shape leaves a program to guess it (ADR-032).
+    for (const auto& name : detail::toolsWithoutOutputSchema(*host->tools))
+        log::warn("The MCP tool '{}' announces no outputSchema: a script that calls it has to guess the shape of its result "
+                  "(give mcp::JsonSchema::output)",
+                  name);
+#endif
     auto views = detail::registeredViews();
     views.insert(views.end(), host->options.views.begin(), host->options.views.end());
     for (const auto& view : views) {

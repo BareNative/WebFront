@@ -132,11 +132,13 @@ nothing or one value.
 | a described structure, nested ones included | object with the names of the fields; an unknown property is refused |
 | `std::optional<T>` | as `T`, or `null`; a field of an argument may be left out |
 | `std::vector<T>` of these | array |
+| `std::map<std::string, T>`, `std::unordered_map<std::string, T>` of these (version 2) | object, one member per key; the keys come out sorted; a key given twice is refused |
+| `std::variant<A, B, ...>` of these, two or more different types (version 2) | `{"index": N, "value": ...}`, the window's `[index, value]`; the schema is a `oneOf` of the alternatives |
 | a `void` result | a textual acknowledgement, no value |
 
 A result may also be a `std::string_view` or a `const char*`. Anything else does not compile, inside a field or a
-container too: integers wider than 32 bits (`std::size_t` and, where it is 64 bits, `long` among them), typed views, bitsets, maps, sets,
-tuples, variants, streams, a structure that holds itself, an optional of an optional. A function that takes several
+container too: integers wider than 32 bits (`std::size_t` and, where it is 64 bits, `long` among them), typed views, bitsets, maps with a key that is not text, sets,
+tuples, a variant with one alternative or the same one twice or `std::monostate`, a dictionary of optionals, streams, a structure that holds itself, an optional of an optional. A function that takes several
 parameters keeps its signature on the bridge and gets an MCP adapter of its own.
 
 A tool whose values are outside this table gives

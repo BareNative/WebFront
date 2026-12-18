@@ -33,6 +33,31 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
 - **Images from the host.** [The image stream example](IMAGE_STREAMS.md) sends JPEG frames (libjpeg, searched on Linux by
   default) or typed-array pixels over the bridge; it is checked in the browser tests' engine. On the Jetson Orin Nano
   runner neither portable track holds 30 images a second at 960 x 720; its figures are in that guide.
+- **Native rendering surfaces.** No configuration is qualified at 240 displayed frames a second; the
+  [matrix](NATIVE_RENDERING_MATRIX.md) says what each system demonstrates, refuses and has not tested. The optional `components/graphics/` component fixes how a host lends a
+  surface to an application's engine and how a hosted view proves itself ([guide](NATIVE_RENDERING.md), ADR-031). It is
+  verified on a test host that simulates a window, an Android Activity and UIKit scenes. Linux has a GTK 4 and
+  WebKitGTK 6 window ([guide](NATIVE_RENDERING_LINUX.md)) that lends an image sink: `cpuImageCopy`, and `imageImport` only
+  once a GPU DMA-BUF was imported and read back on that display (validated on Wayland and Xvfb, GL and Vulkan renderers). The
+  example's Vulkan engine ray traces the scene on the GPU and hands it DMA-BUF images beside the page (one AMD GPU and
+  lavapipe; no NVIDIA or Intel driver, no real X11 session). The page is drawn over that scene where the window proves it can:
+  real click, key, wheel and focus events tested under Xvfb only. On one 60 Hz screen under GNOME, the panel and both HUDs
+  held 60 Hz at p95 both as Wayland clients and as X11 clients through Xwayland. No mobile port exists. The desktop
+  adapters can route inputs by regions over a proven overlay (not on macOS with its public API); this is checked with injected
+  events only, and [no touch, stylus, software keyboard or screen reader](INPUT_DEVICE_QUALIFICATION.md) was tried. Input
+  latency was [measured once, on macOS, to GPU completion](INPUT_ROUTING_MEASURE.md). macOS has an AppKit
+  window with a `CAMetalLayer` beside a WKWebView ([guide](NATIVE_RENDERING_MACOS.md)) that lends the layer as a `cocoaLayer`
+  surface to the example's Metal engine (the scene is ray traced by a compute shader, or on the CPU on request); verified on an Apple M2 with one
+  screen, the presentation measure not yet run on it; the page cannot be drawn over that scene with public API (the web
+  view stays opaque, the overlay is refused with its measure, [guide](NATIVE_RENDERING_MACOS_OVERLAY.md)). Windows has a
+  Win32 window with a scene HWND beside a windowed WebView2 ([guide](NATIVE_RENDERING_WINDOWS.md)) that lends the HWND as a
+  `win32Window` surface to the example's Vulkan engine (the scene is ray traced by a compute shader, or on the CPU on request); verified on
+  one RTX 4060 Ti and one monitor, the presentation measure not yet run on it, a move between monitors of different DPI not
+  exercised. The page can be drawn over that scene by a WebView2 composition tree, offered only after a measured proof
+  ([guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md)); touch is relayed but was not exercised.
+- **The interface as a texture (opt-in, CEF).** A windowless view composed by the application's engine: shared images on
+  Linux in a Wayland session (one AMD GPU), pixels painted in memory on Linux otherwise; not built nor run with CEF on
+  Windows or macOS, and no screen reader reaches the page. See [the guide](INTERFACE_TEXTURE.md) for the matrix and measures.
 - **Application spaces.** One process serves several independent users, each under `prefix/<segment>/` with its own
   functions, page handlers, broadcasts and routes (`app.spaces()`, `WebFront::Space`, #671); the application owns the
   spaces and ends them. A space isolates dispatch, not users of one process from each other. See [spaces](SPACES.md).
@@ -91,12 +116,17 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   | --- | --- | --- | --- | --- | --- |
   | Reference host of the MCP Apps SDK (`basic-host`, `ext-apps` 2.1.0, `@modelcontextprotocol/client` 2.0.0), through the relay of the test, which adds the token | 2.1.0 | Linux, x86-64, CEF; CI runs it on its browser frontends | 2026-12-10 | The test's, which adds the token: a web page cannot connect | Works, automated: `measure` called, textual result, `ui://measure/measure` read and shown, the view's button measures again on the window's simulation. Its client does not declare `io.modelcontextprotocol/ui`: the test adds the declaration. |
   | Goose desktop (extension `streamable_http` through a local relay that added the token; model `qwen2.5-coder:14b` on Ollama) | 1.62.0 | Linux (Ubuntu), x86-64 | 2026-12-09 | Yes; not tried without | Works: `measure` called from the conversation (textual result), `ui://measure/measure` read and shown, the view's button measures again and its pin can be changed (`measure` and `history` called by the view). |
+  | Goose desktop (extension `streamable_http` with `${WEBFRONT_MCP_URL}` and `${WEBFRONT_MCP_TOKEN}`, the entry of the [guide](APPLICATION_MCP.md#connecting-a-host-without-a-relay); `mcp-measure` built for distribution; model `gemma4` on Ollama) | 1.63.0 | Linux (Ubuntu), x86-64 | 2026-12-16 | None | Works: `measure` called from the conversation, the view shown, its button measures again and its pin can be changed. No file of Goose held the token. With `qwen2.5-coder:14b` the model wrote the call as text and nothing was called. |
   | ChatGPT Desktop (Codex runtime, `[mcp_servers]` of `~/.codex/config.toml`, HTTP with `Authorization`) | 26.1201.41126 | Linux (Ubuntu), x86-64 | 2026-12-09 | Yes, to observe the exchanges; its runtime connects without | Tool call from the conversation works, the textual result is right (`sample` 3, same simulation as the window); **no view shown**, text only, although the host declares `io.modelcontextprotocol/ui` and reads `ui://measure/measure` (seen through a logging relay that added the token). Not accepted: the host's rendering is behind a staged rollout, see below. |
   | Vibe Desktop (`streamable-http` server through a local relay that added the token) | 1.8.0 | macOS, arm64 | 2026-12-09 | Yes; not tried without | Text only: `measure` is called from the conversation (0.802 V on pin 4), but the host declares no `io.modelcontextprotocol/ui` (`capabilities={}`) and never reads `ui://measure/measure`: no view. Not accepted. |
   | Runtime bundled in ChatGPT Desktop (`codex app-server`), `bearer_token_env_var` | 0.174.0-alpha.17 | Linux (Ubuntu), x86-64 | 2026-12-10 | None | Connection check, no conversation: `measure` called, `ui://measure/measure` read; nothing renders a view. |
   | MCP client of Vibe CLI, `api_key_env` | 3.2.2 | Linux (Ubuntu), x86-64 | 2026-12-10 | None | Connection check, no conversation: `measure` listed. |
   | VS Code with GitHub Copilot (`mcp-measure` built for distribution) | 1.150.0 | Linux (Ubuntu), x86-64 | 2026-12-10 | **Required**: the relay removed `Sec-Fetch-Mode` and added the token | Through the relay: `measure` called from the conversation, `ui://measure/measure` read and shown, the view's button measures again. WebFront then refused `Sec-Fetch-Mode: cors` (403), which it accepts since (ADR-025 1.7, next row). |
   | VS Code with GitHub Copilot (`mcp-measure` built for distribution, token given by `${input:…}`), with `Sec-Fetch-Mode: cors` accepted | 1.150.0 | Linux (Ubuntu), x86-64 | 2026-12-10 | None | Works: VS Code connects and discovers the 2 tools, the measure from the conversation and its view work. |
+
+  **Vibe Desktop without a relay** (#873) is not established. No trial was run after the one through a relay: on 2026-12-16,
+  Mistral's documentation asks for a sign-in with a Mistral account, does not say where the desktop application takes a local
+  MCP server, and says that it does not embed the CLI, so the check of Vibe CLI says nothing about it.
 
   **Why ChatGPT Desktop shows no view** (#874, examined on 2026-12-10). In 26.1201.41126 the application's own code renders
   MCP Apps views only when the parameter `enable_mcp_apps` of its staged rollout is on, and takes it as off when the rollout
@@ -110,6 +140,7 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   The reference host of the MCP Apps SDK is a web page: it reaches the loopback listener only through a relay that adds
   the token, which the `McpReferenceHost` test provides for itself. A desktop host has to be tried by hand before a row is
   written.
+- **Scripts of an agent (opt-in, experimental).** `mcp::code::CodeTools` adds `code_read`, `code_run` and `code_api`: the script runs in a Worker of a sandboxed frame of a window of the application, through the path of a direct call ([guide](APPLICATION_MCP.md#where-an-agents-script-runs), [ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md)). Qualified on WebKitGTK, CEF, WKWebView and WebView2 ([matrix](#scripts-of-an-agent-isolation-by-engine)); nothing bounds the memory of a script. Measured with two clients and their models ([results](CODE_MODE_BASELINE.md#results)): a script pays for large results and long sequences with a client that has no code mode, and not with one that has its own.
 - **Maintaining WebFront.** The repository is itself a `wf` project, selected with
   `--manifest-dir js/developer`. Build and publish its environment using
   [PUBLISHING](../js/developer/tools/PUBLISHING.md). Regenerate the core's versioned headers
@@ -199,6 +230,50 @@ recreates the entire fixture graph rather than repeating individual stateful cas
 The original WKWebView content-process termination was not reproduced locally, so its cause
 remains unproven. Phase/spec progress, native watchdog failures and macOS crash/system logs
 are retained for investigation; diagnostics alone do not establish a correction.
+
+## Scripts of an agent: isolation by engine
+
+The Worker in a sandboxed frame that runs an agent's script ([ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md),
+[APPLICATION_MCP](APPLICATION_MCP.md#where-an-agents-script-runs)) is qualified on each engine by `CodeSandbox`
+(`test/web/CodeSandboxTest.cpp`): every refusal comes with a witness that the page reaches the same server by the same
+request, and the checks that rest on the policy of the document alone run with the removal of the globals turned off.
+Measured on 2026-12-16 by the CI jobs of [#979](https://github.com/BareNative/WebFront/pull/979) (Release): WebKitGTK and
+CEF (Chrome 156) on Linux under Xvfb, WKWebView on the macOS runner, WebView2 (runtime 158.0.4370.61) on the Windows
+runner. Each run made 79 checks with no failure. For the requests the test server answers only in plain text (`WebSocket`,
+`EventSource`, font, nested Worker), the witness that the page can reach it is the count of what the server received.
+
+| Property | WebKitGTK | CEF | WKWebView | WebView2 |
+| --- | --- | --- | --- | --- |
+| Tools in parallel, log, result, errors with their code | pass | pass | pass | pass |
+| `fetch`, `XMLHttpRequest`, `WebSocket` (also to another port and `WebSocketStream`), `EventSource`, dynamic `import`, `importScripts`, font, nested Worker refused by the policy alone | pass | pass | pass | pass |
+| `indexedDB` and the origin's private file system refused by the policy alone | pass | pass | pass | pass |
+| `CacheStorage` refused by the policy alone | **no**: `caches.open` succeeds | pass | **no**: `caches.open` succeeds | pass |
+| `WebAssembly` | runs: the policy allows the evaluation a script needs; it gives no access the globals do not | runs | runs | runs |
+| Same globals absent once removed (`fetch`, `Worker`, `caches`, ...) | pass | pass | pass | pass |
+| No `window`, `document`, `webFront`, `parent`, `top`, storage in the Worker | pass | pass | pass | pass |
+| Forged, oversized and flooding messages bounded, the page still answering | pass, under 0.1 s | pass, under 0.1 s | pass, up to 0.5 s | pass, under 0.1 s visible, **up to 3 s hidden** |
+| Endless loop stopped by its owner, frame gone, page and next script unaffected | pass | pass | pass | pass |
+| Result, log and number of calls bounded; the next script runs afterwards | pass | pass | pass | pass |
+| The page that reloads ends its scripts with `webfront.code.viewlost` | pass | pass | pass | pass |
+| A hidden window | refused: no hidden mode | refused: no hidden mode | pass (`WKWebViewFrontendWithOptions`, macOS 14 or later) | pass (`WebView2FrontendWithOptions`) |
+| Memory allocated by a script without the engine stopping it | 1 GiB | 256 MiB (all that was asked) | 1 GiB | 1 GiB |
+| A script that allocates **without end** | window lost under a 3 GiB cap (`viewlost` after 2 s); without a cap, WebKit killed the process at 11 GB, the call ended at its delay and the next run was not reached | ends at its delay, the next run works (3 GiB cap) | window lost: process killed or crashed after 24 to 30 s (`viewlost`) | ends at its delay; the next run was not reached within the 180 s of the test, and the next WebView2 test could not create a view |
+| An empty run, median of five / 100 calls in one script | 35 ms / 192 ms | 66 to 82 ms / 186 to 232 ms | 30 ms / 196 ms (hidden: 34 / 426 ms) | 32 ms / 130 ms (hidden: 95 / 65 ms) |
+
+The endless allocation was observed apart from the ordinary runs, which bound it: WKWebView, WebView2 and WebKitGTK by
+[a dispatched CI run](https://github.com/BareNative/WebFront/actions/runs/49875394473) with
+`WEBFRONT_CODE_MEMORY_MIB=Infinity` and a delay of 60 s; CEF and WebKitGTK also on a Linux machine, in a memory-capped
+scope. **Only CEF, under a memory cap, left the application usable** (it was not observed without one): an application that offers
+these tools accepts that a script can cost it its window. Surviving the loss of the web process is followed in
+[#994](https://github.com/BareNative/WebFront/issues/994).
+
+The latencies are one CI run each, on shared runners: they give an order of magnitude, not a comparison of the engines. In
+the hidden WebView2 window the flood of calls ended at its delay (`webfront.timeout`) before it reached the bound on calls.
+
+What this does not show: that no sandbox escape exists in an engine (the policy and the frame are the engine's, so its
+updates matter), that **nothing bounds the memory** of a script (WebFront does not, and no engine stopped the allocations
+above), or its CPU within its delay. The delay, the size of the result and of the log, and the number of calls are the bounds
+WebFront enforces, on the side of C++.
 
 ## Contracts and limitations
 

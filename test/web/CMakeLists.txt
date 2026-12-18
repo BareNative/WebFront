@@ -1,4 +1,5 @@
-add_executable(webtest JasmineTest.cpp RestartableServer.cpp ../unit/BridgeLightPage.cpp)
+# The class of the callbacks is defined by six units, so that the compiler never needs the memory of the whole at a time.
+add_executable(webtest JasmineTest.cpp JasmineCore.cpp JasmineCallbacks.cpp JasmineLists.cpp JasmineBitsets.cpp JasmineRoutes.cpp RestartableServer.cpp ../unit/BridgeLightPage.cpp)
 target_compile_definitions(webtest PRIVATE WEBFRONT_TEST_MEDIA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/media/seek.webm")
 target_link_libraries(webtest PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
 # The host of the host-loop example, on the CPU renderer and, where a toolkit was found, on the CUDA one.
@@ -17,6 +18,13 @@ target_compile_definitions(webtest PRIVATE WEBFRONT_TEST_FRONTEND=${WEBFRONT_WEB
 
 webfront_setup_frontends_for_target(webtest)
 
+# A Windows pull request compiles its tests without optimization (docs/BUILD_TIME_STUDY.md, #978). webtest stays optimized:
+# at /Od its Jasmine suite exceeds the time limit of the driver.
+option(WEBFRONT_WEBTEST_OPTIMIZE "Compile webtest with /O2 whatever the flags of the configuration (MSVC)" OFF)
+if(WEBFRONT_WEBTEST_OPTIMIZE AND MSVC)
+    target_compile_options(webtest PRIVATE /O2 /Ob2)
+endif()
+
 # webfront_add_test_program(<target> <source> [EXCLUDE_FROM_ALL] [DRIVER] [WITH_WEBTEST] [DEFINITIONS <definitions>...]):
 # a hardened program on the browser test frontend, named WEBFRONT_TEST_FRONTEND (WEBFRONT_DRIVER_FRONTEND for DRIVER).
 # WITH_WEBTEST builds it with webtest: the CEF job and the documented commands build only webtest and the driver.
@@ -31,6 +39,8 @@ function(webfront_add_test_program target source)
     set(frontend WEBFRONT_TEST_FRONTEND)
     if(ARG_DRIVER)
         set(frontend WEBFRONT_DRIVER_FRONTEND)
+        # Where the driver dumps itself when its window does not close (#888); CI retains build/diagnostics/.
+        target_compile_definitions(${target} PRIVATE WEBFRONT_DRIVER_DUMP_DIRECTORY="${CMAKE_BINARY_DIR}/diagnostics")
     endif()
     target_compile_definitions(${target} PRIVATE ${frontend}=${WEBFRONT_WEBTEST_FRONTEND_TYPE} ${ARG_DEFINITIONS})
     webfront_setup_frontends_for_target(${target})
@@ -248,6 +258,33 @@ if(_browser_tests_available)
     endif()
 endif()
 
+# The scripts of an agent in the Worker of a sandboxed frame of a real view (ADR-032, #948): what they reach through the page
+# and the bridge-free relay, what the policy of the document refuses with its witnesses, an endless loop and the next script.
+# Then the tasks of docs/CODE_MODE_BASELINE.md, replayed with the executor and with direct calls on the example's fixture
+# (#952). The two cases instantiate the same application: one program compiled as one unit, one process per case (#976).
+if(_browser_tests_available)
+    webfront_add_test_program(code_engine_tests CodeEngineTests.cpp WITH_WEBTEST)
+    target_sources(code_engine_tests PRIVATE CodeSandboxTest.cpp CodeModeReplay.cpp)
+    set_target_properties(code_engine_tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 0)
+    webfront_optional_window_test_runner(_code_engine_runner _code_engine_windows)
+    if(_code_engine_windows)
+        add_test(NAME CodeSandbox COMMAND ${_code_engine_runner} $<TARGET_FILE:code_engine_tests> sandbox)
+        webfront_set_browser_test_properties(CodeSandbox "${CMAKE_CURRENT_SOURCE_DIR}" 180)
+        webfront_use_own_profile(CodeSandbox code-sandbox)
+        # The same cases in a window that is never shown, on the frontends that have such a mode.
+        if(WEBFRONT_WEBTEST_FRONTEND MATCHES "^(WebView2|WKWebView)$")
+            target_compile_definitions(code_engine_tests PRIVATE WEBFRONT_TEST_HIDDEN_VIEW)
+            add_test(NAME CodeSandbox-hidden COMMAND ${_code_engine_runner} $<TARGET_FILE:code_engine_tests> sandbox --hidden)
+            webfront_set_browser_test_properties(CodeSandbox-hidden "${CMAKE_CURRENT_SOURCE_DIR}" 180)
+            webfront_use_own_profile(CodeSandbox-hidden code-sandbox)
+            set_tests_properties(CodeSandbox-hidden PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
+        add_test(NAME CodeModeReplay COMMAND ${_code_engine_runner} $<TARGET_FILE:code_engine_tests> replay)
+        webfront_set_browser_test_properties(CodeModeReplay "${CMAKE_CURRENT_SOURCE_DIR}" 120)
+        webfront_use_own_profile(CodeModeReplay code-mode-replay)
+    endif()
+endif()
+
 # A copy of the sources that the scripts of the repository run on (#315); the registry and the environment are built in it.
 set(_self_project "${CMAKE_CURRENT_BINARY_DIR}/self-build-project")
 set(_registry "${_self_project}/build-registry")
@@ -404,15 +441,13 @@ if(_browser_tests_available)
             endforeach()
         endif()
     endif()
+    # The specs that depend on the transport (suite/specs/tls-specs.mjs), over HTTPS in a program of its own with few
+    # callbacks: compiling the sources of webtest a second time would instantiate every one of them again (#977).
     if(WEBFRONT_WEBTEST_FRONTEND STREQUAL "CEF" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         webfront_find_xvfb(_tls_xvfb)
         set(_tls_fixture "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tls")
         file(STRINGS "${_tls_fixture}/spki.txt" _tls_spki LIMIT_COUNT 1)
-        webfront_add_test_program(webtest_tls JasmineTest.cpp WITH_WEBTEST
-            DEFINITIONS WEBFRONT_TEST_TLS_FIXTURE="${_tls_fixture}" WEBFRONT_TEST_MEDIA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/media/seek.webm")
-        target_sources(webtest_tls PRIVATE RestartableServer.cpp ../unit/BridgeLightPage.cpp)
-        target_link_libraries(webtest_tls PRIVATE WebFront_boing)
-        webfront_mcp_view(webtest_tls NAME probe ENTRY fixtures/mcp-view/view.html)
+        webfront_add_test_program(webtest_tls TlsBrowserTest.cpp WITH_WEBTEST DEFINITIONS WEBFRONT_TEST_TLS_FIXTURE="${_tls_fixture}")
     endif()
 else()
     webfront_add_browser_tests(webtest "${WEBFRONT_WEBTEST_FRONTEND}" "${CMAKE_CURRENT_SOURCE_DIR}" frontend_lifecycle SKIP_JASMINE)
@@ -442,6 +477,48 @@ if(WEBFRONT_EMBED_CEF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         webfront_set_browser_test_properties(CEFContentPolicy "${CMAKE_CURRENT_SOURCE_DIR}" 45)
     endif()
     # File chooser and downloads (issue #451).
+    webfront_add_test_program(cef_offscreen CEFOffscreenTest.cpp WITH_WEBTEST)
+    if(_policy_xvfb)
+        add_test(NAME CEFOffscreen COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:cef_offscreen>)
+        webfront_set_browser_test_properties(CEFOffscreen "${CMAKE_CURRENT_SOURCE_DIR}" 120)
+        add_test(NAME CEFOffscreen-x11 COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:cef_offscreen> x11)
+        webfront_set_browser_test_properties(CEFOffscreen-x11 "${CMAKE_CURRENT_SOURCE_DIR}" 60)
+    endif()
+    webfront_add_test_program(cef_offscreen_rendering CEFOffscreenRendering.cpp WITH_WEBTEST)
+    if(_policy_xvfb)
+        add_test(NAME CEFOffscreenRendering COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:cef_offscreen_rendering>)
+        webfront_set_browser_test_properties(CEFOffscreenRendering "${CMAKE_CURRENT_SOURCE_DIR}" 180)
+    endif()
+    # The example that composes a windowless view with a Vulkan scene, run on a virtual display: the uploaded path, and the
+    # refusal of shared images where there is no accelerated painting (docs/NATIVE_RENDERING_EXAMPLE.md).
+    if(WEBFRONT_ENABLE_NATIVE_RENDERING AND UNIX AND NOT APPLE AND _policy_xvfb)
+        find_package(Vulkan QUIET)
+        find_package(X11 QUIET)
+        if(Vulkan_FOUND AND X11_FOUND)
+            webfront_add_test_program(native_interface "${PROJECT_SOURCE_DIR}/examples/native-rendering/InterfaceComposition.cpp" WITH_WEBTEST)
+            target_link_libraries(native_interface PRIVATE Vulkan::Vulkan X11::X11)
+            webfront_link_graphics(native_interface)
+            target_compile_options(native_interface PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-missing-field-initializers>)
+            add_test(NAME NativeRenderingInterfaceUpload COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --cpu --block --popup --resize --seconds 2)
+            add_test(NAME NativeRenderingInterfaceRecord COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --cpu --inputs --seconds 1
+                                                                 --measure "${CMAKE_CURRENT_BINARY_DIR}/interface-record")
+            add_test(NAME NativeRenderingInterfaceFallback
+                COMMAND ${CMAKE_COMMAND} -E env --unset=WAYLAND_DISPLAY "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --fallback --seconds 2)
+            foreach(mode Upload Record Fallback)
+                webfront_set_browser_test_properties(NativeRenderingInterface${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 120)
+                set_tests_properties(NativeRenderingInterface${mode} PROPERTIES SKIP_RETURN_CODE 77)
+            endforeach()
+        else()
+            message(STATUS "Native rendering: no Vulkan loader or Xlib found, the composition of a windowless view is not tested")
+        endif()
+    endif()
+    webfront_add_test_program(cef_offscreen_input CEFOffscreenInput.cpp WITH_WEBTEST)
+    if(_policy_xvfb)
+        foreach(mode page regions)
+            add_test(NAME CEFOffscreenInput-${mode} COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:cef_offscreen_input> ${mode})
+            webfront_set_browser_test_properties(CEFOffscreenInput-${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 180)
+        endforeach()
+    endif()
     webfront_add_test_program(cef_file_services CEFFileServices.cpp WITH_WEBTEST)
     if(_policy_xvfb)
         foreach(mode download choose cancel dialogs hold)
@@ -614,11 +691,14 @@ if(_browser_tests_available)
         # The TypeScript declaration that C++ generates from a type description (#383), which ui/settings.ts imports:
         # wf check verifies the starter's module, that one and the declaration.
         # Built with webtest: the CEF job and the documented commands build only webtest and the driver.
-        add_dependencies(webtest forms_declaration)
+        add_dependencies(webtest forms_declaration mcp_declarations)
         webfront_add_web_step(JourneyDeclaration REQUIRES JourneyConfigured PROVIDES JourneyDeclared
             COMMAND $<TARGET_FILE:forms_declaration> "${_journey}/ui/generated/settings.d.ts")
-        webfront_add_journey_step(JourneyCheck 0 "check" OUTPUT "No type errors in 3 project files \\(TypeScript 5\\.9\\.3\\)"
-            REQUIRES JourneyDeclared PROVIDES JourneyChecked)
+        # The declarations of the tools of an application's MCP for a script (ADR-032, #945), with the script that uses them.
+        webfront_add_web_step(JourneyMcpDeclarations REQUIRES JourneyDeclared PROVIDES JourneyMcpDeclared
+            COMMAND $<TARGET_FILE:mcp_declarations> "${_journey}/ui/generated/mcp-tools.d.ts")
+        webfront_add_journey_step(JourneyCheck 0 "check" OUTPUT "No type errors in 5 project files \\(TypeScript 5\\.9\\.3\\)"
+            REQUIRES JourneyMcpDeclared PROVIDES JourneyChecked)
         webfront_add_journey_step(JourneyTest 0 "test" OUTPUT "PASSED: 2 specs" REQUIRES JourneyChecked PROVIDES JourneyTested)
         webfront_add_journey_step(JourneyBuild 0 "build" OUTPUT "Build ready" REQUIRES JourneyTested PROVIDES JourneyBuilt)
         webfront_add_journey_step(JourneyEmbed 0 "embed|LifeUI" OUTPUT "Generated generated/LifeUI.hpp" REQUIRES JourneyBuilt PROVIDES JourneyEmbedded)
@@ -689,17 +769,20 @@ if(_browser_tests_available)
                 -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareReactExample.cmake)
             set_property(TEST ${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_TEST_NAME} APPEND PROPERTY FIXTURES_REQUIRED WebSuiteInstalled ReactAdapterPages)
             if(TARGET webtest_tls)
+                # A manifest of its own in the same project (suite/tls), whose only spec file is tls-specs.mjs.
+                webfront_add_driver_test(WebSuiteTlsInstall 0 "install" OUTPUT "Installed [0-9]+ packages" PROJECT_DIR "${_suite_project}"
+                    MANIFEST_DIR tls PINNED OWN_FIXTURES REQUIRES WebSuiteProject TestRegistry PROVIDES WebSuiteTlsInstalled)
                 # Use synthetic begin frames so the canvas specs advance under Xvfb.
                 add_test(NAME WebFrontCEFHTTPSIntegration COMMAND "${_tls_xvfb}" -a $<TARGET_FILE:webtest_tls>
                     --disable-frame-rate-limit
                     "--user-data-dir=${CMAKE_CURRENT_BINARY_DIR}/webkitgtk-profiles/jasmine-tls/cef"
                     "--ignore-certificate-errors-spki-list=${_tls_spki}"
                     --environment "${WEBFRONT_BOOTSTRAP_ARCHIVE}" --integrity "${WEBFRONT_BOOTSTRAP_INTEGRITY}"
-                    --project "${_suite_project}" --registry-dir "${_registry}" --timeout ${_suite_timeout}
+                    --project "${_suite_project}" --manifest-dir tls --registry-dir "${_registry}" --timeout ${_suite_timeout}
                     -- test --timeout ${_suite_timeout})
                 webfront_set_browser_test_properties(WebFrontCEFHTTPSIntegration "${CMAKE_CURRENT_SOURCE_DIR}" "${WEBFRONT_FRONTEND_CEF_TEST_TIMEOUT}")
                 webfront_use_own_profile(WebFrontCEFHTTPSIntegration jasmine-tls)
-                set_property(TEST WebFrontCEFHTTPSIntegration APPEND PROPERTY FIXTURES_REQUIRED WebSuiteInstalled ReactAdapterPages)
+                set_property(TEST WebFrontCEFHTTPSIntegration APPEND PROPERTY FIXTURES_REQUIRED WebSuiteTlsInstalled)
             endif()
         endif()
 

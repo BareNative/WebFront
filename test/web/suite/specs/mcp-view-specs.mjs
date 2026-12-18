@@ -71,6 +71,16 @@ function sameAssertions(bridgeOf) {
         expect(Array.from(samples)).toEqual([1, -2]);
         expect(Array.from(names)).toEqual(['a', 'b']);
     });
+    it('carries a dictionary with text keys and a variant as the window does', async () => {
+        const bridge = bridgeOf();
+        const [counts, choice] = await bridge.cppFunction('view.bag')([bridge.list([['b', 2], ['a', 1]]), [1, 'x']]);
+        expect(Array.from(counts).sort()).toEqual([['a', 1], ['b', 2]]);
+        expect(Array.from(choice)).toEqual([1, 'x']);
+        const [, number] = await bridge.cppFunction('view.bag')([bridge.list([]), [0, 41]]);
+        expect(Array.from(number)).toEqual([0, 41]);
+        await expectAsync(bridge.cppFunction('view.bag')([bridge.list([['a', 1], ['a', 2]]), [0, 1]])).toBeRejected();
+        await expectAsync(bridge.cppFunction('view.bag')([bridge.list([]), [2, 1]])).toBeRejected();
+    });
     it('keeps false, "false", nothing and an optional value apart', async () => {
         const bridge = bridgeOf();
         expect(await bridge.cppFunction('view.no')()).toBe(false);

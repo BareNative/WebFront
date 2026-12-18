@@ -7,13 +7,17 @@
 // Thread: worker-safe | Alloc: unrestricted
 // LLM: compile-time refusals are in McpValuesRejects.cpp
 
+#include <webfront/mcp/Declarations.hpp>
 #include <webfront/mcp/Values.hpp>
 #include <webfront/testing/Bdd.hpp>
 
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string>
+#include <unordered_map>
+#include <variant>
 #include <vector>
 
 using namespace webfront::bdd;
@@ -43,6 +47,12 @@ struct Node {
 };
 struct Narrow {
     float ratio{};
+};
+struct Bag {
+    std::map<std::string, int>             counts;
+    std::unordered_map<std::string, Range> ranges;
+    std::variant<int, std::string, Range>  choice;
+    std::vector<std::string>               many;
 };
 struct Impossible {
     float ratio{};
@@ -74,6 +84,12 @@ template <>
 struct webfront::bridge::Struct<mcpvaluestests::Range> {
     static constexpr std::string_view name   = "Range";
     static constexpr auto             fields = std::tuple{field("low", &mcpvaluestests::Range::low), field("high", &mcpvaluestests::Range::high)};
+};
+template <>
+struct webfront::bridge::Struct<mcpvaluestests::Bag> {
+    using T                                = mcpvaluestests::Bag;
+    static constexpr std::string_view name = "Bag";
+    static constexpr auto fields = std::tuple{field("counts", &T::counts), field("ranges", &T::ranges), field("choice", &T::choice), field("many", &T::many)};
 };
 template <>
 struct webfront::bridge::Struct<mcpvaluestests::Narrow> {
@@ -375,3 +391,83 @@ const Scenario mcpValuesExactness{
             }
         });
     }};
+
+const Scenario mcpValueDictionariesAndVariants{
+    "MCP values carry dictionaries with text keys and variants, with the same refusals as the rest",
+    [] {
+        using namespace mcpvaluestests;
+        static_assert(values::Input<Bag> && values::Output<Bag> && values::Output<std::map<std::string, int>>);
+        static_assert(!values::Output<std::map<int, int>> && !values::Output<std::variant<int>> && !values::Output<std::variant<int, int>>);
+        // The elements of a list have shapes that agree in the window's bridge, and a variant takes the shape of its alternative.
+        static_assert(!values::Output<std::vector<std::variant<int, std::string>>> && !values::Input<std::map<std::string, std::variant<int, std::string>>>);
+        static_assert(values::Output<std::variant<int, std::vector<int>>>);
+        constexpr std::string_view validBag =
+            R"({"counts":{"a":1,"b":2},"ranges":{"r":{"low":0,"high":1}},"choice":{"index":2,"value":{"low":1,"high":2}},"many":["x","y"]})";
+        const auto refusal = [](std::string_view text) {
+            try {
+                static_cast<void>(values::decode<Bag>(text));
+            } catch (const values::ValueError& error) {
+                return std::string(error.what());
+            }
+            return std::string{};
+        };
+        then("their schemas say what they hold", [] {
+            const auto schema = values::inputSchema<Bag>();
+            check(schema.find(R"("counts":{"type":"object","additionalProperties":{"type":"integer")") != std::string::npos);
+            check(schema.find(R"("oneOf":[{"type":"object","properties":{"index":{"const":0},"value":{"type":"integer")") != std::string::npos);
+            check(schema.find(R"("index":{"const":2},"value":{"type":"object")") != std::string::npos);
+        });
+        then("a valid object builds them, the alternative by its index", [&] {
+            const auto bag = values::decode<Bag>(validBag);
+            requireEqual(bag.counts.size(), std::size_t{2});
+            check(bag.counts.at("b") == 2 && bag.ranges.at("r").high == 1);
+            requireEqual(bag.choice.index(), std::size_t{2});
+            check(std::get<Range>(bag.choice).low == 1);
+            requireEqual(bag.many.size(), std::size_t{2});
+            check(bag.many[0] == "x" && bag.many[1] == "y");
+        });
+        then("each break is refused with its place", [&] {
+            const auto with = [&](std::string_view from, std::string_view to) {
+                std::string text{validBag};
+                text.replace(text.find(from), from.size(), to);
+                return refusal(text);
+            };
+            checkEqual(with(R"("a":1)", R"("a":"x")"), "counts.a: expected an integer from -2147483648 to 2147483647");
+            checkEqual(with(R"("a":1,"b":2)", R"("a":1,"a":2)"), "counts.a: given twice");
+            checkEqual(with(R"({"a":1,"b":2})", "[]"), "counts: expected an object");
+            checkEqual(with(R"("index":2)", R"("index":3)"), "choice.index: expected an integer from 0 to 2");
+            checkEqual(with(R"("index":2)", R"("index":"2")"), "choice.index: expected an integer from 0 to 2");
+            checkEqual(with(R"("index":2,"value":{"low":1,"high":2})", R"("index":2)"), "choice: expected an index and a value");
+            checkEqual(with(R"("index":2)", R"("index":2,"also":1)"), "choice.also: unknown property");
+            checkEqual(with(R"(["x","y"])", R"(["x",1])"), "many[1]: expected a string");
+            checkEqual(with(R"("choice":{"index":2,"value":{"low":1,"high":2}})", R"("choice":[2,1])"), "choice: expected an object with an index and a value");
+        });
+        then("results write them in a stable order, and keep the index", [] {
+            Bag bag;
+            bag.counts["b"]   = 2;
+            bag.counts["a"]   = 1;
+            bag.ranges["z"]   = Range{.low = 0, .high = 1};
+            bag.choice        = std::string("é");
+            bag.many          = {"x", "y"};
+            const auto result = values::encode<Bag>(bag);
+            checkEqual(result.structured, R"({"counts":{"a":1,"b":2},"ranges":{"z":{"low":0,"high":1}},"choice":{"index":1,"value":"é"},"many":["x","y"]})");
+            const auto bare = values::encode<std::map<std::string, int>>({
+                {"k", 1}
+            });
+            checkEqual(bare.structured, R"({"value":{"k":1}})");
+        });
+        then("the shape a view gives them follows the window's bridge", [] {
+            checkEqual(values::detail::shapeOf<std::map<std::string, int>>(), R"({"m":"n"})");
+            checkEqual(values::detail::shapeOf<std::variant<int, std::string>>(), R"({"v":["n","s"]})");
+        });
+    }};
+
+const Scenario mcpValueDeclarations{"The TypeScript declarations of a dictionary and of a variant are what a script can use", [] {
+                                        using namespace mcpvaluestests;
+                                        const auto text = webfront::mcp::declarations::typeScript(values::inputSchema<Bag>());
+                                        then("a dictionary is an index signature and a variant a union of its cases", [&] {
+                                            check(text.find("counts: {") != std::string::npos && text.find("[key: string]: number") != std::string::npos);
+                                            check(text.find("index: 0") != std::string::npos && text.find("index: 2") != std::string::npos);
+                                            check(text.find("unknown") == std::string::npos);
+                                        });
+                                    }};

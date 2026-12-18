@@ -1,0 +1,52 @@
+# The cost of the Windows build of a pull request, unit by unit (#974) and with /Od (#978); docs/BUILD_TIME_STUDY.md.
+# Run by hand. It reads no compiler cache of the pull requests and writes none.
+name: Measure build cost
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CPM_SOURCE_CACHE: ${{ github.workspace }}/.cache/CPM
+  # Local disk only: nothing is written to the shared GitHub Actions compiler cache.
+  SCCACHE_DIR: ${{ github.workspace }}/.sccache
+  SCCACHE_CACHE_SIZE: 8G
+jobs:
+  measure:
+    name: ${{ matrix.variant }} (${{ matrix.run }})
+    runs-on: windows-2025
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [o2, od, o2-nounity]
+        run: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+      - uses: actions/cache/restore@v4
+        with:
+          path: .cache/CPM
+          key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake', 'test/unit/CMakeLists.txt') }}
+          restore-keys: cpm-${{ runner.os }}-
+      - name: Ensure WebView2 Evergreen runtime
+        shell: pwsh
+        run: |
+          $roots = @("${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application", "$env:LOCALAPPDATA/Microsoft/EdgeWebView/Application")
+          $runtime = $roots | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Filter msedgewebview2.exe -Recurse }
+          if (-not $runtime) { throw 'No WebView2 runtime on this image' }
+      - name: Measure
+        shell: pwsh
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: ./.github/measure/measure.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: measure-${{ matrix.variant }}-${{ matrix.run }}
+          path: out/
+          if-no-files-found: error

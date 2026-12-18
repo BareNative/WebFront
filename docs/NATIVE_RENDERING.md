@@ -1,0 +1,495 @@
+# Native rendering surfaces
+
+`include/webfront/components/graphics/` is an optional component: the contract by which an application presents its
+own scene, with its own GPU device and at its own rate, into a surface of a host, beside or under a web interface
+([ADR-031](adr/ADR-031-surface-de-rendu-natif.md)). Nothing else of WebFront includes it, and it needs no graphics
+SDK, JNI, UIKit nor CEF.
+
+**What this delivers is the contract and its first desktop adapters** (Linux, macOS and Windows, #901), not a port to every host: the desktop
+adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), the [interface texture](INTERFACE_TEXTURE.md) of a windowless CEF view is supported on one Linux configuration, with uploaded pixels elsewhere on Linux (#903), there is no Android or iOS adapter (#904), and the displayed
+rate was measured on 60 Hz screens only ([matrix](NATIVE_RENDERING_MATRIX.md#displayed-cadence-and-latency)). See [what is verified](#what-is-verified).
+
+The application side, with an engine thread, commands and telemetry, is the [native rendering example](NATIVE_RENDERING_EXAMPLE.md).
+
+## Who does what
+
+| Object | Owner | Released by |
+| --- | --- | --- |
+| GPU device, queues, swapchain, presentation policy | the engine (the application) | the engine |
+| Interface loop and container (widget, Activity layout, UIKit scene) | the host | the host, never WebFront |
+| Session, mounted view, subscription, view proof | the application, through `Session` | `detach()` or its destructor |
+| Surface of one **generation** | made by the host, lent by the session | the host's `release`, once, after the last borrow, on the interface thread |
+| Borrow (`Lease`) | the engine | `release()` or its destructor, on any thread |
+
+A session is not a connection nor a generation: a view may lose its connection and get it back while the surface stays,
+and a surface may disappear and return while the view stays.
+
+A host implements `SurfaceContainer` (`Host.hpp`): `offer()` says what it can do, `mountView()` mounts a web view that
+loads the URL it is given, `watch()` reports the container's notifications. Every one is called on the interface thread.
+Its loop is one a `frontend::UIExecutorHost` serves: `attach(wake)` on the interface thread, `drain()` when woken.
+
+## Threads
+
+| Thread | What runs there |
+| --- | --- |
+| Interface | `attach`, `remount`, `detach`, `awaitIdle`, the container's events, the session's listener, native releases |
+| Engine | `borrow`, submission, returning the lease, `wait`; WebFront creates none |
+| Server | the `cppFunction` callbacks of the views |
+
+A host operation called elsewhere is refused (`wrongThread`). `requestDetach()` and `defer()` are accepted from any
+thread and run on the interface thread. `attach` returns before the next turn of the loop and starts none. A thread that
+holds a lease must never wait for the interface thread (`invokeOnUIThread`): it would wait for itself.
+
+## Sequence 1: a desktop window
+
+```cpp
+#include <webfront/components/graphics/Session.hpp>
+
+using namespace webfront::graphics;
+
+AttachOptions options;
+options.capabilities.preferred = {Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit};
+options.url                    = pageUrl;
+options.proofs                 = app.viewProofs();          // only for a view that must reach guarded functions
+options.listener               = [](const SurfaceSnapshot& state) { log(state.diagnostic); };
+
+auto session = Session::attach(loop.executor(), myContainer, std::move(options));  // interface thread
+if (!session)
+    return report(session.error().message);                 // why, including each refused configuration
+```
+
+1. The host's adapter announces the surface: `events->surfaceAvailable({.kind, .handle, .release, .geometry})`. It first
+   takes its own reference on the native object and gives it back in `release`.
+2. The engine, on its thread, borrows, draws and returns the lease once the GPU no longer uses the surface:
+
+```cpp
+auto surface = session->surface();                          // copyable, any thread
+for (std::uint64_t seen = 0; running;) {
+    if (auto lease = surface.borrow(); lease && lease->current()) {
+        void* target = lease->native();                     // read before the lease moves
+        engine.present(target, std::move(*lease));          // paced by the swapchain; released when the fence signals
+        continue;
+    }
+    // Nothing to draw into (no surface, suspended, hidden): sleep until the state changes instead of looping.
+    const auto state = surface.wait(seen, std::chrono::milliseconds(100));
+    seen             = state.revision;
+    if (state.state == SurfaceState::detached)
+        break;
+}
+```
+
+3. A resize is `geometryChanged(generation, geometry, sequence)`; a lost swapchain target is `surfaceLost(generation, why)`
+   then a new `surfaceAvailable`. Lost or replaced generations refuse new borrows at once; `current()` turns false.
+4. The user closes the window: `containerClosed()`. The view and the subscription are destroyed, every surface is
+   released when its last lease returns, the handle answers `attached() == false`.
+
+A host that creates its surface asynchronously asks `surfaceRequested()` first and passes the ticket to the result: a
+creation that completes after a later one is refused (`superseded`) and released.
+
+## Desktop adapters
+
+`Desktop.hpp` is the path the desktop adapters (GTK 4, Win32, Cocoa) share, so that each one writes only its toolkit
+(#923). It adds no dependency, starts no loop and keeps no window: `show()` keeps its contract and a host with its own loop
+keeps it too.
+
+| Piece | What it does |
+| --- | --- |
+| `DesktopContainer` | The `SurfaceContainer` an adapter derives from. It keeps the session's events and numbers the creations of the surface (tickets), the geometry notifications (sequences) and the generation. The adapter implements `offer()` and `mountView()` and reports its window's life: `windowSurfaceRequested()`, `windowSurface()`, `windowSurfaceFailed()`, `windowSurfaceLost()`, `windowResized()`, `windowSuspended()`/`windowResumed()`, `windowClosed()`, `windowLost()`. A report with no session watching is ignored, and the surface that goes with it is released at once. |
+| `planViewLoad()` | Judges the URL of `ViewRequest` with the application's `BoundContentPolicy`, as an embedded frontend judges a navigation, and gives the script of the view's proof (`viewLaunchScript(request.launch)`) to run at the start of its documents. The adapter applies `allowsNavigation()` to every later navigation. |
+| `attachDesktop()` | Attaches a session on the interface thread of a loop, from any thread, and returns a `std::future`. It never runs the attachment itself nor a loop: the future is ready after the loop turned. A loop that cannot run it answers `AttachError::noInterfaceLoop`. |
+| `adapterConformance()` | The fixture every adapter passes (`AdapterConformance.hpp`): deferred creation, refusal and recovery, an offer of nothing, loss of the target, resize, closing during a borrow and the end of the loop after the release, and two windows that do not disturb each other. It needs no test framework: it returns what it found wrong. |
+
+An adapter provides an `AdapterDriver` over its toolkit and runs the fixture. The test host does so without a GPU
+(`test/unit/GraphicsDesktopTests.cpp`); the real adapters run the same scenarios in a real window.
+
+Configuring: `webfront_link_graphics(<target>)` (`cmake/WebFrontGraphics.cmake`) marks a program as hosting surfaces and links
+the adapter of its platform when one was built; `-DWEBFRONT_ENABLE_NATIVE_RENDERING=ON` asks for the adapters and the
+native rendering example, and is off by default: the ordinary configuration needs no graphics SDK, and `GraphicsConsumer`
+checks that the headers need none either.
+
+## Sequence 2: a mobile view that is recreated
+
+The application holds the `Session` outside the Activity (or the scene's view controller).
+
+1. `onCreate`: `Session::attach` with the adapter's container. `surfaceCreated`: take `ANativeWindow_acquire`, then
+   `surfaceAvailable`. A UIKit scene announces its `CAMetalLayer` the same way.
+2. `onPause` / `sceneDidEnterBackground`: `suspend()`; new borrows are refused. Suspending waits for nothing. An
+   Activity still gets `surfaceDestroyed` when its surface goes; a scene may stay in the background without ever losing
+   its layer, and UIKit requires the GPU to be unused by the time the callback returns. So `sceneDidEnterBackground`
+   suspends, then **waits until idle** (the loop of step 3), then runs the engine's quiescence before returning.
+   `awaitIdle` counts surface borrows only: quiescence is the application's own operation, which returns once the engine
+   acknowledged the suspension, will submit nothing before the resume, and its queues are empty.
+3. `surfaceDestroyed`: suspend, then `surfaceLost`, then **wait until idle before returning**. `events` is what the
+   callback's container received, `current` what the adapter's current container received; they differ for a late callback
+   of a container that a remount left. Such a container's notifications are ignored, its surface already revoked, but the
+   engine may still hold a borrow of it: without suspending the current one, `awaitIdle` would answer `presenting` at
+   once. It is already suspended after `onPause`; if the application was not paused, call `current->resume()` afterwards.
+
+```cpp
+static_cast<void>(current->suspend());                      // the adapter's current container: nothing is lent meanwhile
+static_cast<void>(events->surfaceLost(generation, "surfaceDestroyed"));  // ignored if that container was left
+for (;;) {
+    const auto status = session.awaitIdle(std::chrono::milliseconds(100));
+    if (status == IdleStatus::idle)
+        break;                                               // the only answer that allows returning
+    if (status != IdleStatus::timedOut)
+        std::abort();                                        // nothing was waited for: returning would be unsafe
+    log("the engine still holds a borrow of the surface");
+}
+```
+
+4. The Activity is recreated. Either the adapter keeps the view outside the Activity and keeps its container, and only
+   announces the new surface: view and proof are unchanged. Or the view dies with the Activity: `containerLost()`, then
+   `session.remount(newContainer)`, which mounts a new view with a new proof, on the same configuration.
+5. `onResume`: `resume()`. A new mount starts active: a suspension belongs to the container it was asked for.
+6. The system removes the scene: `containerClosed()`. Late notifications of a former container change nothing.
+
+Two scenes are two sessions with no shared state.
+
+## Release deadlines
+
+- Revocation is asynchronous: losing, replacing or detaching never waits for the engine.
+- `awaitIdle(timeout)` is the only wait, for a host whose system demands it. `idle`: nothing is borrowed and revoked
+  surfaces are released. `timedOut`: nothing was released under a borrow, and returning from a callback that removes the
+  surface is not safe: wait again. `presenting`: the surface is still available; suspend or lose it first.
+- A release runs exactly once, on the interface thread. Close the loop only after `detach()` and `idle`: releases left
+  when a loop ends run at the next interface operation of the session, and are otherwise not run at all, rather than
+  called from another thread. If every wake of the loop fails and both the session and the container's events are gone,
+  a queued release is not run either.
+
+## Capabilities and fallbacks
+
+A configuration is a composition (`adjacentViewport`, `overlay`, `uiTexture`, `uiTextureUpload`), a presentation (`nativeTarget`,
+`imageImport`, `cpuImageCopy`) and an input routing (`toolkit`, `page`, `regions`). The container offers, the
+application asks for one and lists the fallbacks it accepts, in order. Only those can be selected: WebFront never moves
+to a CPU copy, a video or an external browser by itself. The selection is `session.selection()`; a refusal names each
+configuration and what it lacks. A remount requires the same configuration (`capabilitiesChanged` otherwise).
+
+A host without graphics support answers `Offer::none(why)`: the application keeps its other way to show images
+([image streams](IMAGE_STREAMS.md), [video](VIDEO.md)) if it chooses to.
+
+## The interface texture
+
+With `uiTexture`, a view without a window paints the interface and the engine composites it into its own image
+([ADR-031](adr/ADR-031-surface-de-rendu-natif.md), section 11). `UiTexture.hpp` is the exchange between the view's
+adapter and the engine. The engine gives it a factory of textures; a texture knows how to fill itself from the image the
+browser lends, during the paint only:
+
+```cpp
+UiTextureExchange interface{std::make_shared<MyTextures>(device)};   // create(size) and copy(source)
+auto view = interface.beginView(viewId, {1280, 720});                // the adapter, on the interface thread
+interface.publish(view, UiLayer::page, source);                      // in the browser's paint: copies, then returns
+
+if (auto frame = interface.acquire()) {                              // the engine, each frame: never waits
+    engine.composite(static_cast<MyTexture&>(*frame->page()));
+    engine.releaseWhenDone(std::move(*frame));                       // when the GPU finished reading it
+}
+```
+
+- `acquire()` gives the last complete image, again and again while the page does not change: a still interface costs no
+  copy. The engine holds at most `UiExchangeOptions::framesInFlight` frames, so at most that many plus two textures
+  exist per layer (the page, and the popup of a drop-down list).
+- A faster view replaces the image nobody composed; the statistics count it.
+- `beginView`, `resize`, `replaceFactory` (a lost device), `endView` and `stop` end the current state: a held frame says
+  `stale` (give it back) or `resized` (it may be composed unscaled until the next image), and late paints are refused.
+- `copy()` returns only when the source is no longer read and the texture is complete: the browser reuses the resource as
+  soon as the paint returns.
+- `uiTextureUpload` is the same with pixels in CPU memory, chosen by name: an exchange takes one way or the other.
+
+`TestInterface.hpp` simulates the view and the textures.
+
+### A windowless CEF view
+
+`frontend/CEFOffscreen.hpp` (with `WEBFRONT_EMBED_CEF`) mounts such a view in the host's own loop, by one of two paths
+that the application asks for by name, with an exchange of that composition:
+
+- `Composition::uiTextureUpload`: the page is painted in memory and the engine uploads the pixels;
+- `Composition::uiTexture` (Linux, Wayland session): the runtime is started with `OffscreenSettings::accelerated`, the browser lends each
+  image as a DMA-BUF during `OnAcceleratedPaint` and the engine copies it before the call returns; nothing of it, a
+  descriptor included, is kept. Where the browser paints in memory after all (no accelerated painting), or the engine
+  cannot import the image (another GPU, a layout it cannot read), the view offers nothing and `failure()` says why. The
+  adapter never changes path by itself: the application that lists the CPU path detaches and asks for it.
+
+Any other request is refused with its reason. `CEFFrontend` and its applications are unchanged.
+
+```cpp
+int main() {
+    webfront::cef::initialize();                        // first: CEF's subprocesses are this executable started again
+    webfront::cef::OffscreenRuntime cef{{.wake = [&] { loop.wake(); }}};   // thread-safe: only post
+    UiTextureExchange interface{textures, {.composition = Composition::uiTextureUpload}};
+    auto view = std::make_shared<webfront::cef::OffscreenContainer>(cef, interface, policy);
+    auto session = Session::attach(cef.executor(), view, {.capabilities = wanted, .url = url, .proofs = app.viewProofs()});
+    view->hostSurface(windowSurface);                   // the host's window, with its geometry
+    loop.run([&] { return cef.pump(); });               // pump() when woken, and at the latest after what it returned
+}
+```
+
+- **Loop**: the host keeps its loop (CEF's external message pump). `pump()` also runs the interface executor, on the
+  thread the runtime was made on, which is the thread of every call of the runtime and its containers.
+- **Life**: CEF starts once in a process, and not beside `CEFFrontend`. Destroying the runtime closes the views still
+  open, waits for their browsers (ten seconds at most) and ends CEF, unless a browser did not close. Closing a view does not ask the page.
+- **Kept from `CEFFrontend`**: the content policy (mounting and navigation), the view proof, the refusal of popups.
+  There is no window to put a dialog on: dialogs are dismissed, file choosers cancelled and downloads refused unless
+  `OffscreenViewOptions` answers them; there is no context menu.
+- **Geometry**: the view takes its size, scale, visibility and refresh rate from `hostSurface()` and `hostGeometry()`;
+  a hidden view does not paint. CEF 156 paints one pixel per unit of the view rectangle it is given, so the adapter gives
+  it the size in pixels and applies the scale as a zoom: the page keeps its logical CSS size and its `devicePixelRatio`.
+  Chromium keeps a zoom by origin, so two views of one origin at different scales are not supported.
+- **Where shared images are offered**: on Linux in a Wayland session only ([verdicts](#shared-images-by-system-and-api)).
+
+What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTURE](INTERFACE_TEXTURE.md).
+
+#### Shared images by system and API
+
+| Pair | Verdict | What a request for `uiTexture` gets |
+|---|---|---|
+| Linux, Wayland session, DMA-BUF to Vulkan, AMD RADV | **supported** | the offer; images imported by the example's engine |
+| Linux, X11 session or XWayland platform for CEF, DMA-BUF to Vulkan | **refused**: the images name no layout (`DRM_FORMAT_MOD_INVALID`, [observed](CEF_OFFSCREEN.md#why-ozone-x11-is-refused)) | no offer, with that reason (`CEFOffscreen-x11`) |
+| Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer: the adapter does not know the engine's device; the engine's import refuses what it cannot read, and the view then gives nothing |
+| Linux, two GPUs | **untested** (one physical GPU) | the same; an image of the GPU offered to a software device was refused at import |
+| Windows, D3D11 shared handle to Vulkan | **untested** (no hardware to qualify it) | no offer: the handle is not read |
+| macOS, IOSurface to Metal | **untested** (same) | no offer: the handle is not read |
+
+Where there is no offer, the application that lists `uiTextureUpload` asks for it (`NativeRenderingInterfaceFallback`).
+The adapter is built and run by this project on Linux only: neither the refusal nor the uploaded path was compiled or run
+with CEF on Windows or macOS, nor were the application bundle and CEF's subprocesses checked there.
+
+On the supported pair, the composition example ran on a physical GPU with shared images: still and blocked page, new window
+size, drop-down list, composed image against source-over of the page. The reference colours at several scales, the lost
+render and GPU processes and the closes were run with uploaded pixels only.
+
+#### What the engine composes
+
+- **Colours**: each pixel is sRGB, 8 bits, **premultiplied** by its alpha, as the browser paints it: no colour channel is
+  above the alpha, soft edges of text and shadows included, and `#808080` arrives as 128. The page's background is
+  transparent unless the page paints one. The engine composes `ui + scene * (1 - alpha)` without converting again; a
+  target in another space (linear, HDR) is the engine's conversion.
+- **Drop-down lists** are an image of their own (`UiFrame::popup()`, placed at `popupRect()` in the view's pixels), to
+  compose above the page. They leave the frames when the list closes.
+- **Sizes**: an image is offered only at the size of the view it was painted for; after a change of size or scale the
+  engine composes the previous image unscaled, never stretched, until the new one comes. Old textures are given back.
+
+| Loss | What happens | Seen with |
+|---|---|---|
+| The engine's device | The application gives a new factory (`UiTextureExchange::replaceFactory`): old images are dropped and the view paints again. | `CEFOffscreenRendering`, textures in memory |
+| The page's render process | No image, `failure()` says why; `remount()` gives a new view. | `CEFOffscreen` |
+| CEF's GPU process | CEF starts another; painting went on. | `CEFOffscreenRendering`, images painted in memory only |
+| Close: before a surface, before the first image, with a list open, a new size pending, the runtime with a view open | The browser closes, no image stays offered. | `CEFOffscreenRendering` |
+
+A GPU process that dies while images are shared, and a real device loss of the Vulkan engine (the example stops with an
+error), were not tried.
+
+#### Inputs of a windowless view
+
+A view without a window receives nothing by itself: the host gives the container what its own window reports, on the
+interface thread.
+
+| Call | What the page gets |
+|---|---|
+| `pointer(PointerEvent)` | A mouse as mouse events (double and triple clicks counted), a finger or a pen as touch events only, so a tap makes one click. Positions are those of `Geometry::bounds`; scale and zoom are applied. A cancelled contact makes no click. |
+| `wheel(WheelEvent)` | A wheel event, with the neutral direction. |
+| `key(KeyInput)` | Key down, the character it types, key up, with modifiers: the Windows virtual key code, the system's code and the character. With `meta` or `control` held nothing is typed; a host says AltGr with `KeyModifiers::altGraph`. |
+| `focus(bool)` | The page's focus; losing it takes back every button and contact, from the page and the scene. |
+| `compose()`, `commit()`, `cancelComposition()` | The text of the host's input method; `caret()` says where to show its candidates. |
+| `selectedText()` | The selection, for the host's clipboard or menu. |
+| `OffscreenViewOptions::cursorChanged` | The shape the page asks of the pointer, which the host's window shows. |
+
+`routeInputs()` gives the router of [input routing](#input-routing) and offers `InputRouting::regions`: what starts outside
+the page's regions goes to the scene's queue. The causes of release apply: focus lost, surface hidden, view replaced or
+closed. A drag the page starts is followed inside the view and dropped there.
+
+Limits, by type of input (`inputLimits()`):
+
+| Input | `page` | `regions` | Seen with |
+|---|---|---|---|
+| Mouse, wheel, keyboard | page only | routed (keyboard: page) | events given to the adapter, `CEFOffscreenInput` |
+| Touch | page only | routed | events given to the adapter; no real screen |
+| Pen | unverified | unverified | nothing: given as a pen, no test |
+
+- **Not tested**: a real device of any kind, the system's input method (the composition is given by the test), gestures of
+  a touchpad, a drag from or to another application (not supported), the `Tab` key leaving the last control of the page.
+- **No context menu**, and no clipboard of the system beyond what Chromium does by itself.
+- The host that owns no toolkit translates its own events; the example does not forward its window's inputs.
+
+#### Accessibility of a windowless view
+
+Off screen, Chromium can compute the page's accessibility tree but creates **no object of the platform's accessibility
+API** (no AT-SPI, UI Automation or NSAccessibility node): there is no window for them to belong to. A screen reader sees
+the host's window and nothing of the page in it; keyboard focus moves inside the page without being announced.
+
+A relay would have to enable Chromium's accessibility (`SetAccessibilityState`), receive its tree and updates
+(`CefAccessibilityHandler`), build and keep the platform's objects in the host's window, carry positions through scale
+and scrolling, and route the reader's actions back. WebFront does not do it, and nothing here was tried with a reader.
+**When accessibility is required, use another composition**: a windowed view beside the scene (`adjacentViewport`, the
+system's web view or `CEFFrontend`'s window), or an `overlay` whose accessibility was checked.
+
+The `CEFOffscreen` test runs the CPU path with the real engine under Xvfb, on Linux; other systems are untested. The
+accelerated path is run on a physical GPU with [the example](NATIVE_RENDERING_EXAMPLE.md#scene-and-interface-in-one-gpu-frame).
+
+## Diagnostics
+
+| Value | Meaning | What to do |
+| --- | --- | --- |
+| `AttachError::noInterfaceLoop`, `wrongThread`, `invalidContainer` | misuse of `attach` or `remount` | fix the caller |
+| `AttachError::capabilities`, `capabilitiesChanged` | the offer does not cover the request | read `message`, add a fallback or drop graphics |
+| `AttachError::hostFailure` | the container threw, mounted nothing or closed meanwhile | read `message` |
+| `AttachError::reentrant`, `detached` | remount from inside a remount, or after the detach | call later, or attach again |
+| `SessionError` from a container event | wrong thread, detached session, surface without handle, stale or invalid input | the adapter logs it; a refused surface is released |
+| `BorrowError::noSurface`, `suspended`, `notPresentable`, `detached` | nothing to draw into | wait on `Surface::wait` |
+| `SurfaceSnapshot::diagnostic` | why there is no surface, or why its recreation failed | show or log it |
+| `ViewAccessError::notAView`, `foreignView`, `replacedView`, `detached` | the caller has no right on this session | refuse the request |
+
+## Views and access
+
+A native view reaches guarded functions only by proving which view it is. `app.viewProofs()` issues one proof per mounted
+view; the adapter runs `viewLaunchScript(request.launch)` at the start of the view's documents, as an embedded frontend
+does. Never give it to a system browser. A page identifier or a loopback address grants nothing.
+
+```cpp
+app.cppFunction("scene.orbit", [&](App::UI ui, double angle) {
+    if (auto allowed = session.defer(ui.viewGrant(), [&, angle] { scene.orbit(angle); }); !allowed)
+        throw std::runtime_error(std::string(toString(allowed.error())));
+});
+```
+
+`accessFor(ui)` answers whether the caller is the current view of this session. `defer` runs work on the interface
+thread on the caller's behalf, and drops it if the view was replaced, its proof revoked, its connection closed or the
+session detached first. Revoking a proof also ends the connection's standing as an embedded, local client. A view a host
+mounted has no `NativeWindow`. A `cppFunction` that does not check is as open as any other.
+
+## Input routing
+
+Under `InputRouting::regions`, an adapter translates its toolkit's events into the neutral ones of `Input.hpp` and gives
+them to one `InputRouter` (`Routing.hpp`), which applies [ADR-031](adr/ADR-031-surface-de-rendu-natif.md), section 10: the
+recipient is chosen when a contact starts and kept until it ends, the scene's inputs go to a bounded `SceneInputQueue`
+that the engine drains on its own thread, and without valid regions the page receives everything.
+
+```cpp
+auto scene = std::make_shared<SceneInputQueue>(256, [&engine] { engine.wake(); });
+InputRouter router{scene};
+router.view(viewId);                              // the mounted view
+router.surface(generation, geometry);             // each surface, and each change of geometry
+if (router.pointer(event).to == Recipient::page)  // from the toolkit's callback, on the interface thread
+    forwardToWebView(nativeEvent);
+for (auto contact : router.release(ReleaseCause::focusLost))
+    cancelInWebView(contact);
+```
+
+| What the adapter gets back | What it does |
+| --- | --- |
+| `Recipient::page` | gives the event to the web view |
+| `Recipient::scene` | nothing: the router queued it, with its position in logical units and in pixels of the surface |
+| `Recipient::none` | swallows it |
+| `Route::leavePage`, `cancelledInPage`, the contacts of `release()` and `view()` | tells the web view its pointer left, or cancels the contact there |
+
+The engine reads `queue->drain()`. A queue that is full merges the moves and refuses new contacts; a contact it accepted
+always gets its end. `SurfaceContainer::inputLimits()` says what an adapter does with a mouse, a finger and a pen; it
+claims nothing by default.
+
+## Regions published by the page
+
+The page says what is its own with the optional package `@webfront/regions` (`js/regions/`, built by `wf run
+regions-package`, outside the core's embedded resources), and `RegionChannel` (`RegionChannel.hpp`) brings the
+publications to the router:
+
+```js
+import {publishRegions} from '@webfront/regions';
+publishRegions(webFront);      // elements marked data-webfront-region; "scene" makes a hole
+```
+
+```cpp
+RegionChannel<App> channel{router, [&session] { return std::shared_ptr<Session>{std::shared_ptr<void>{}, &session}; }};
+channel.install(app);          // graphics.regions.attach and graphics.regions.publish
+// interface thread, before routing an event and from the session's listener:
+for (auto contact : channel.synchronize())
+    cancelInWebView(contact);
+```
+
+`synchronize()` gives the router the view, surface and suspension of the session, drops the regions of a page that closed
+and tells the page the generation and epoch to measure for. A publication of another view is refused (`Session::defer`,
+`ui.viewGrant()`), one out of bounds is rejected and leaves the page with everything, and `router.diagnostic()` says why.
+The page publishes again after a scroll, a resize, a zoom or a change of the document, at most once per frame; an open menu
+or modal takes the whole view. A change that no event announces needs `refresh()`. A page that does not use the package
+behaves as before.
+
+What the toolkit, page and region paths cost, on one machine: [latency of the input routing paths](INPUT_ROUTING_MEASURE.md).
+
+## The input regression page
+
+`test/web/InputRegression.hpp` is one page (controls, field, selection, list, scroller, modal, scene element) and one list
+of scenarios that the three surface adapters run with real events, and the windowless CEF view with events given to it
+(`CEFOffscreenInput`, both routings) (`input-regression` beside the scene,
+`input-regression-overlay` with page routing over it). Each line says `PASS`, `FAIL` or `NOT RUN` with its reason. Touch,
+pen, input method composition, drag and drop, the cursor's shape and the accessibility tree the system exposes are not
+injected: they are not run, on every platform. On macOS the overlay is only reached with the test's non-public setting
+(the product refuses it), and drop-down menus are operated by the keyboard.
+
+## Testing without a toolkit
+
+`TestHost.hpp` gives `testing::TestLoop` (turned by the test) and `testing::TestContainer` (injectable failures and
+resource counters). A project outside the tree can also write its own host, as
+`test/cmake/graphics-consumer/host.cpp` does.
+
+```cpp
+webfront::graphics::testing::TestLoop loop;
+auto container = webfront::graphics::testing::TestContainer::make();
+auto session   = webfront::graphics::Session::attach(loop.executor(), container, {});
+container->close();
+loop.runUntilIdle();
+assert(container->resources().views == 0);
+```
+
+## What is verified
+
+On real devices (touch, stylus, software keyboard, screen reader) input routing is **not tested**: the
+[scenario and the matrix](INPUT_DEVICE_QUALIFICATION.md) say what remains.
+
+| | Status |
+| --- | --- |
+| Contract on the test host: window, loss during a frame, rotation, remount, failures, concurrency | simulated, unit tests on Linux, macOS and Windows |
+| Android Activity and two UIKit scenes | simulated on the test host; **no device, emulator, JNI or UIKit** |
+| Proof of a hosted view through WebFront.js, reconnection included | real engine: the `hosted-view` lifecycle case of the embedded frontends |
+| Use from another CMake project, with its own host | `GraphicsConsumer` |
+| Input routing: coordinates, contact ownership, release causes, regions, bounded queue | simulated events, unit tests; compiled by `GraphicsConsumer` without any SDK |
+| Publication of regions: invalid, stale, too large or foreign publications, loss of surface, reload, view change | unit tests with a double of the application |
+| `@webfront/regions`: scroll, zoom, menu, modal, stacking, publications | real engine: the browser suite, with a double of the host |
+| The desktop path (`Desktop.hpp`) and its conformance fixture, on the test host | unit tests, and out of the tree by `GraphicsConsumer` |
+| GTK 4 and WebKitGTK 6 window: conformance fixture, pixel copy, DMA-BUF import with a GPU buffer ([Linux guide](NATIVE_RENDERING_LINUX.md)) | real window on Wayland and under Xvfb |
+| Linux example stage: Vulkan compute engine handing DMA-BUF images (or pixels) to the GTK window beside the page: shown pixels against the reference, resize, commands, lost target, close, absent backend ([Linux guide](NATIVE_RENDERING_LINUX.md#the-examples-engine-and-window)) | real window, real engine (AMD GPU and lavapipe); one GPU vendor |
+| Linux overlay: the page over the real engine's scene, offered only after the proof: scene and translucency read back, real X events (click, keys, wheel, focus), static and animated HUD, blocked script, strict refusal and requested fallback ([Linux guide](NATIVE_RENDERING_LINUX.md#the-overlay-with-the-real-engine)) | Xvfb in CI (Cairo, copy); headless Wayland by hand; cadence on one 60 Hz screen (Wayland and Xwayland); no real X11 session |
+| macOS AppKit window with a `CAMetalLayer` beside a WKWebView: conformance fixture, resize, zero size, closing with a command in flight, lost target, page and commands, absence of Metal ([macOS guide](NATIVE_RENDERING_MACOS.md)) | real window, real Metal engine (compute shader, or CPU ray tracing on request, presented through Metal); Apple M2, one screen |
+| Windows Win32 window with a scene HWND beside a WebView2 controller: conformance fixture, scene and panel layout, resize, DPI scale, hide, closing with a command in flight, lost target, page and commands, absent runtime ([Windows guide](NATIVE_RENDERING_WINDOWS.md)) | real window, real Vulkan engine (compute shader, or CPU ray tracing on request, presented through a swapchain); one RTX 4060 Ti, one monitor; [composition times of the panel at 60 Hz](NATIVE_RENDERING_WINDOWS.md#campaign-on-a-real-screen) |
+| Windows overlay: a WebView2 composition controller in a DirectComposition tree over the scene window, offered only after a measured proof; refusal and panel fallback, input relay, static and animated HUD against the panel ([Windows overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md)) | real window, real Vulkan engine; one RTX 4060 Ti, one monitor; touch not exercised |
+| A displayed rate on Linux: compositor or window manager times on one 60 Hz screen, one AMD GPU ([Linux guide](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen)) | native Wayland and Xwayland; no real X11 session, no latency |
+| A displayed rate on macOS: the panel on one 60 Hz screen, one Apple M2 ([macOS guide](NATIVE_RENDERING_MACOS.md#measuring-the-window)) | camera changes posted to the controls; no system input |
+| Scan out on Windows, any rate above 60 Hz, or an Android or iOS surface | **not verified** |
+
+[The matrix](NATIVE_RENDERING_MATRIX.md) says, for each configuration of the panel and of the HUD on the three systems, what is
+demonstrated, refused and not tested.
+
+## Public surface
+
+| Header | Public names |
+| --- | --- |
+| `Capabilities.hpp` | `InputSupport`, `InputLimits`, `Composition`, `Presentation`, `InputRouting`, `Configuration`, `incompatibility`, `Offer`, `Request`, `Rejection`, `CapabilityError`, `Selection`, `Refusal`, `negotiate`, `toString` |
+| `Host.hpp` | `ViewId`, `Generation`, `CreationTicket`, `SurfaceKind`, `NativeSurface`, `SessionError`, `SessionResult`, `ViewRequest`, `MountedView`, `Subscription`, `ContainerEvents`, `SurfaceContainer` |
+| `Geometry.hpp` | `LogicalRect`, `PixelRect`, `Insets`, `Rotation`, `Geometry` |
+| `Input.hpp` | `Point`, `PointerType`, `PointerPhase`, `ContactId`, `PointerEvent`, `GesturePhase`, `WheelEvent`, `GestureKind`, `GestureEvent`, `ScenePoint`, `scenePoint`, `ScenePointer`, `SceneWheel`, `SceneGesture`, `SceneInput`, `SceneInputQueue` |
+| `Regions.hpp` | `regionsVersion`, `maxRegions`, `maxRegionPosition`, `RegionKind`, `Region`, `RegionSet`, `RegionsVerdict`, `withinBounds` |
+| `NativeInput.hpp` | `RoutedInput`, `MouseStream`: what the desktop adapters share |
+| `Routing.hpp` | `Recipient`, `Route`, `ReleaseCause`, `RegionsState`, `InputRouter` |
+| `RegionChannel.hpp` | `RegionChannel`, `regionSetOfPage` |
+| `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
+| `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
+| `ImageSink.hpp` | `ImageSink`, `DmabufFormat`, `DmabufImage`, `DmabufPlane`, `CpuImage`, `fourccArgb8888`, `fourccXrgb8888` (the surface of kind `imageSink`) |
+| `UiTexture.hpp` | `UiSize`, `UiRect`, `UiPixelFormat`, `UiSharedImage`, `UiSource`, `sizeOf`, `UiTexture`, `UiTextureFactory`, `UiLayer`, `UiImageId`, `UiViewToken`, `UiPublishError`, `UiPublishFailure`, `UiAcquireError`, `UiValidity`, `UiExchangeOptions`, `UiStatistics`, `UiFrame`, `UiTextureExchange` |
+| `TestInterface.hpp` | `testing::UiTextureLog`, `testing::UiTextureControl`, `testing::TestUiTexture`, `testing::TestUiFactory`, `testing::TestInterfaceProducer`, `testing::markOf`, `testing::shown`, `testing::shownPopup` |
+| `AdapterConformance.hpp` | `AdapterKind`, `AdapterResources`, `AdapterDriver`, `AdapterFactory`, `adapterConformance` |
+| `Measure.hpp` | `measure::Stage`, `Source`, `DisplayKind`, `FrameRecord`, `Trace`, `Summary`, `summarize`, `toJson`, `samplesCsv`, `frameBudgetMs` ([PRESENTATION_MEASURE](PRESENTATION_MEASURE.md)) |
+| `Session.hpp` | `AttachError`, `ViewAccessError`, `AttachFailure`, `AttachOptions`, `Session` |
+| `TestHost.hpp` | `testing::TestLoop`, `testing::TestContainer`, `testing::Resources` |
+| `webfront/ViewAssociation.hpp` | `ViewLaunch`, `viewLaunchScript`, `ViewProofs`, `ViewMatch`, `ViewGrant` |
+
+With `BasicWF::viewProofs()`, `UI::viewId()` and `UI::viewGrant()`. Names in a `detail` namespace are not part of it.
+WebFront is before 1.0 of this component: the adapters of #901 to #904 may still require changes, which the
+[changelog](CHANGELOG.md) will record.

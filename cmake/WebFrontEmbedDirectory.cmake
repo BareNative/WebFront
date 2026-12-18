@@ -2,6 +2,17 @@
 # CMake: no developer environment, no JavaScript runtime and no package manager (#675).
 include_guard(GLOBAL)
 
+# Refuses the call that set `refusal`, and leaves the calling function. The configuration stops there, unless the argument
+# test asked to collect the refusals, so that one configuration holds all its cases (#966).
+macro(_webfront_embed_directory_refuse)
+    get_property(collect GLOBAL PROPERTY WEBFRONT_EMBED_DIRECTORY_COLLECT_REFUSALS)
+    if(NOT collect)
+        message(FATAL_ERROR "webfront_embed_directory: ${refusal}")
+    endif()
+    set_property(GLOBAL PROPERTY WEBFRONT_EMBED_DIRECTORY_REFUSAL "webfront_embed_directory: ${refusal}")
+    return()
+endmacro()
+
 # webfront_embed_directory(<target> <directory> [CLASS <name>] [NAMESPACE <ns>] [EXCLUDE <regex>...])
 #
 # Generates at build time a header-only provider (ADR-002) for every file of <directory> and its subdirectories, and
@@ -31,10 +42,12 @@ include_guard(GLOBAL)
 function(webfront_embed_directory target directory)
     cmake_parse_arguments(PARSE_ARGV 2 ARG "" "CLASS;NAMESPACE" "EXCLUDE")
     if(ARG_UNPARSED_ARGUMENTS OR ARG_KEYWORDS_MISSING_VALUES)
-        message(FATAL_ERROR "webfront_embed_directory: invalid arguments (unknown: ${ARG_UNPARSED_ARGUMENTS}; keywords without a value: ${ARG_KEYWORDS_MISSING_VALUES})")
+        string(CONCAT refusal "invalid arguments (unknown: ${ARG_UNPARSED_ARGUMENTS}; keywords without a value: ${ARG_KEYWORDS_MISSING_VALUES})")
+        _webfront_embed_directory_refuse()
     endif()
     if(NOT TARGET "${target}")
-        message(FATAL_ERROR "webfront_embed_directory: ${target} is not a target")
+        string(CONCAT refusal "${target} is not a target")
+        _webfront_embed_directory_refuse()
     endif()
     get_target_property(aliased "${target}" ALIASED_TARGET)
     if(aliased)
@@ -47,10 +60,12 @@ function(webfront_embed_directory target directory)
         set(ARG_NAMESPACE webfront::fs)
     endif()
     if(NOT ARG_CLASS MATCHES "^[A-Za-z][A-Za-z0-9_]*$")
-        message(FATAL_ERROR "webfront_embed_directory: CLASS must be a C++ identifier (got '${ARG_CLASS}')")
+        string(CONCAT refusal "CLASS must be a C++ identifier (got '${ARG_CLASS}')")
+        _webfront_embed_directory_refuse()
     endif()
     if(NOT ARG_NAMESPACE MATCHES "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$")
-        message(FATAL_ERROR "webfront_embed_directory: NAMESPACE must be a C++ namespace such as app or app::ui (got '${ARG_NAMESPACE}')")
+        string(CONCAT refusal "NAMESPACE must be a C++ namespace such as app or app::ui (got '${ARG_NAMESPACE}')")
+        _webfront_embed_directory_refuse()
     endif()
     # The C++ keywords (C++26 included) and the identifiers with a special meaning (final, override, import, module),
     # between semicolons so that a name matches only as a whole. Defined here: the function runs in its caller's scope.
@@ -63,14 +78,16 @@ struct;switch;template;this;thread_local;throw;true;try;typedef;typeid;typename;
 wchar_t;while;xor;xor_eq;")
     # The header must compile: a keyword, a reserved identifier or the name of a generated member would not.
     if(reserved MATCHES ";${ARG_CLASS};" OR ARG_CLASS MATCHES "__|^Asset[0-9]+$|^open$")
-        message(FATAL_ERROR "webfront_embed_directory: CLASS cannot be '${ARG_CLASS}': a C++ keyword, a reserved identifier "
+        string(CONCAT refusal "CLASS cannot be '${ARG_CLASS}': a C++ keyword, a reserved identifier "
             "(with '__') or a name of the generated members (open, Asset<n>) would not compile")
+        _webfront_embed_directory_refuse()
     endif()
     string(REPLACE "::" ";" components "${ARG_NAMESPACE}")
     foreach(component IN LISTS components)
         if(reserved MATCHES ";${component};" OR component MATCHES "__|^_[A-Z]")
-            message(FATAL_ERROR "webfront_embed_directory: NAMESPACE cannot hold '${component}': a C++ keyword or a reserved "
+            string(CONCAT refusal "NAMESPACE cannot hold '${component}': a C++ keyword or a reserved "
                 "identifier (with '__', or '_' and a capital letter) would not compile or could meet a macro")
+            _webfront_embed_directory_refuse()
         endif()
     endforeach()
     # Under webfront, a name WebFront declares itself (fs::File, fs::Multi...) would be defined twice. Any type, alias,
@@ -97,16 +114,18 @@ wchar_t;while;xor;xor_eq;")
             if(hits)
                 string(STRIP "${hits}" hits)
                 cmake_path(GET header FILENAME header_name)
-                message(FATAL_ERROR "webfront_embed_directory: ${ARG_NAMESPACE}::${ARG_CLASS} meets a name WebFront declares "
+                string(CONCAT refusal "${ARG_NAMESPACE}::${ARG_CLASS} meets a name WebFront declares "
                     "(${header_name}: '${hits}'). Choose another CLASS, or the application's own NAMESPACE.")
+                _webfront_embed_directory_refuse()
             endif()
         endforeach()
     endif()
     cmake_path(ABSOLUTE_PATH directory BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
     string(REGEX REPLACE "(.)/$" "\\1" directory "${directory}")
     if(directory MATCHES ";")
-        message(FATAL_ERROR "webfront_embed_directory: cannot embed a directory whose path holds ';' (${directory}): CMake "
+        string(CONCAT refusal "cannot embed a directory whose path holds ';' (${directory}): CMake "
             "would split its file names. Rename it.")
+        _webfront_embed_directory_refuse()
     endif()
     # A [ or ] without its pair stops CMake from splitting a list at ';', so the paths of the glob would run together.
     set(unpaired "${directory}")
@@ -114,11 +133,13 @@ wchar_t;while;xor;xor_eq;")
         string(REGEX REPLACE "\\[[^][]*\\]" "" unpaired "${unpaired}")
     endwhile()
     if(unpaired MATCHES "[][]")
-        message(FATAL_ERROR "webfront_embed_directory: cannot embed a directory whose path holds an unpaired '[' or ']' "
+        string(CONCAT refusal "cannot embed a directory whose path holds an unpaired '[' or ']' "
             "(${directory}): CMake would join its file names. Rename it.")
+        _webfront_embed_directory_refuse()
     endif()
     if(NOT IS_DIRECTORY "${directory}")
-        message(FATAL_ERROR "webfront_embed_directory: ${directory} is not a directory")
+        string(CONCAT refusal "${directory} is not a directory")
+        _webfront_embed_directory_refuse()
     endif()
 
     # The glob is a CMake list, which a ';' in a name splits into fragments: the first keeps the directory, the next ones
@@ -134,8 +155,9 @@ wchar_t;while;xor;xor_eq;")
     foreach(file IN LISTS found)
         string(FIND "${file}" "${directory}/" at)
         if(NOT at EQUAL 0 OR file MATCHES "/$" OR file STREQUAL "${directory}/")
-            message(FATAL_ERROR "webfront_embed_directory: cannot serve a file whose path holds ';' (near '${previous};${file}'): "
+            string(CONCAT refusal "cannot serve a file whose path holds ';' (near '${previous};${file}'): "
                 "CMake splits such a name, so neither the build nor EXCLUDE can name it. Rename it.")
+            _webfront_embed_directory_refuse()
         endif()
         string(SUBSTRING "${file}" ${prefix_length} -1 path)
         list(APPEND paths "${path}")
@@ -156,15 +178,17 @@ wchar_t;while;xor;xor_eq;")
         endif()
         # The characters a C++ string literal, a CMake list and file(WRITE) take as they are, and a URL path can name.
         if(NOT path MATCHES "^[A-Za-z0-9_.@+~ /-]+$" OR path MATCHES "(^|/)[.]?[.]?(/|$)")
-            message(FATAL_ERROR "webfront_embed_directory: cannot serve '${directory}/${path}': a path may only hold letters, "
+            string(CONCAT refusal "cannot serve '${directory}/${path}': a path may only hold letters, "
                 "digits and _ . - + @ ~ space, with no empty, '.' or '..' part. Rename the file or skip it with EXCLUDE.")
+            _webfront_embed_directory_refuse()
         endif()
         list(APPEND kept "${path}")
         list(APPEND sources "${directory}/${path}")
     endforeach()
     if(NOT kept)
-        message(FATAL_ERROR "webfront_embed_directory: no file to embed in ${directory}: the directory is empty, or EXCLUDE "
+        string(CONCAT refusal "no file to embed in ${directory}: the directory is empty, or EXCLUDE "
             "drops every file, so the provider would serve nothing")
+        _webfront_embed_directory_refuse()
     endif()
     list(SORT kept)
     list(JOIN kept "\n" manifest)
@@ -190,6 +214,12 @@ wchar_t;while;xor;xor_eq;")
         file(WRITE "${manifest_file}" "${manifest}\n")
     endif()
 
+    set(generator "webfront_embed_${name}_${ARG_CLASS}")
+    if(TARGET "${generator}")
+        string(CONCAT refusal "${target} already embeds a class named ${ARG_CLASS}")
+        _webfront_embed_directory_refuse()
+    endif()
+
     set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WebFrontEmbedDirectoryRender.cmake")
     add_custom_command(OUTPUT "${header}"
         COMMAND "${CMAKE_COMMAND}" "-DDIRECTORY=${directory}" "-DMANIFEST=${manifest_file}" "-DCLASS=${ARG_CLASS}"
@@ -197,10 +227,6 @@ wchar_t;while;xor;xor_eq;")
         DEPENDS ${sources} "${manifest_file}" "${script}"
         COMMENT "Embedding ${directory} as ${ARG_NAMESPACE}::${ARG_CLASS}"
         VERBATIM)
-    set(generator "webfront_embed_${name}_${ARG_CLASS}")
-    if(TARGET "${generator}")
-        message(FATAL_ERROR "webfront_embed_directory: ${target} already embeds a class named ${ARG_CLASS}")
-    endif()
     add_custom_target("${generator}" DEPENDS "${header}")
     add_dependencies("${target}" "${generator}")
     get_target_property(type "${target}" TYPE)

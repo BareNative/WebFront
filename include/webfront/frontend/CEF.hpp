@@ -90,6 +90,8 @@ public:
     #include "../networking/SenderHeaders.hpp"
     #include "CEFWindow.hpp"
 
+    #include <atomic>
+
     #include "cef_app.h"
     #include "cef_browser.h"
     #include "cef_browser_process_handler.h"
@@ -152,7 +154,8 @@ inline std::filesystem::path currentExecutablePath() {
     #endif
 
 // Helper function to configure platform-specific paths
-inline void configurePlatformPaths(CefSettings& settings [[maybe_unused]]) {
+/// `ownProfile`: the profile beside the executable is made and leased; false when the caller sets the paths of its own.
+inline void configurePlatformPaths(CefSettings& settings [[maybe_unused]], bool ownProfile [[maybe_unused]] = true) {
     #ifdef __APPLE__
     // Set framework and resource paths for macOS
     std::filesystem::path exe_path       = currentExecutablePath();
@@ -160,7 +163,7 @@ inline void configurePlatformPaths(CefSettings& settings [[maybe_unused]]) {
     std::filesystem::path framework_path = detail::macOSFrameworkPath(exe_path);
     std::filesystem::path resources_path = framework_path / kResourcesDir;
     // One live process per profile: Chromium would hand a second instance over to the first (ProfileLease.hpp).
-    std::filesystem::path cache_path = frontend::leaseProfileDirectory(exe_dir / kCEFCacheDir / exe_path.filename());
+    std::filesystem::path cache_path = ownProfile ? frontend::leaseProfileDirectory(exe_dir / kCEFCacheDir / exe_path.filename()) : exe_dir;
 
     // Convert to absolute paths
     framework_path = std::filesystem::absolute(framework_path);
@@ -187,7 +190,7 @@ inline void configurePlatformPaths(CefSettings& settings [[maybe_unused]]) {
     std::filesystem::path locales_path   = resources_path / kLocalesDir;
     std::filesystem::path exe_path       = current_exe;
     // One live process per profile: Chromium would hand a second instance over to the first (ProfileLease.hpp).
-    std::filesystem::path cache_path = frontend::leaseProfileDirectory(exe_dir / kCEFCacheDir / exe_path.filename());
+    std::filesystem::path cache_path = ownProfile ? frontend::leaseProfileDirectory(exe_dir / kCEFCacheDir / exe_path.filename()) : exe_dir;
 
     // Convert to absolute paths
     resources_path = std::filesystem::absolute(resources_path);
@@ -1039,6 +1042,18 @@ private:
     #endif
 };
 
+/// Set for good once a windowless runtime (CEFOffscreen.hpp) started CEF: a process has one, and it is that one's.
+inline std::atomic<bool>& offscreenStarted() {
+    static std::atomic<bool> started{false};
+    return started;
+}
+
+/// Set once a CEFFrontend window started CEF: a windowless runtime cannot start it again afterwards.
+inline std::atomic<bool>& frontendStarted() {
+    static std::atomic<bool> started{false};
+    return started;
+}
+
 inline void openWindow(std::string                                            url,
                        webfront::detail::BoundContentPolicy                   contentPolicy,
                        CefRefPtr<SimpleCEFClient>                             client                 = nullptr,
@@ -1052,6 +1067,8 @@ inline void openWindow(std::string                                            ur
     // one, before host.attach() could refuse it, and the first connection's dialogs would be parented to the new window.
     if (frontend::uiExecutorHostOf<frontend::CEFFrontend>().executor().available())
         throw std::logic_error("CEFFrontend: open() is already running; a process opens one window at a time");
+    if (offscreenStarted())
+        throw std::logic_error("CEFFrontend: an off-screen runtime started CEF in this process; a process has one CEF");
     setKeychainEnvironment();
     // Build platform-appropriate CefMainArgs
     auto [argc, argv_vec] = getCommandLineArgs();
@@ -1089,6 +1106,7 @@ inline void openWindow(std::string                                            ur
     if (preserveSignalHandlers && (::sigaction(SIGINT, nullptr, &previousInt) || ::sigaction(SIGTERM, nullptr, &previousTerm)))
         throw std::runtime_error("Cannot preserve native signal handlers");
     #endif
+    frontendStarted()      = true;  // only now: a failure before this point leaves CEF free for an off-screen runtime
     const bool initialized = CefInitialize(main_args, settings, std::move(app), nullptr);
     #ifndef _WIN32
     // Chrome's browser startup can install handlers independently of ContentMain's setting.

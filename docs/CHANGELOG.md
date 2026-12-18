@@ -10,6 +10,43 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+## [1.6.0] - 2026-12-17
+
+WebFront 1.6.0 keeps developer environment 1.5.0. An application can present its own GPU scene in a window of the
+system, with its page beside or over it, or compose a CEF page as a texture into its engine's image, and its MCP can run
+an agent's script. No breaking change.
+
+### Added
+
+- An optional contract of native rendering surfaces: negotiated capabilities with explicit fallbacks, sessions on the host's loop, borrowed surfaces, the path desktop adapters share and a test host ([NATIVE_RENDERING](NATIVE_RENDERING.md), ADR-031, #900, #923).
+- Windows that lend a surface beside the page: GTK 4 with WebKitGTK 6, AppKit with WKWebView (`cocoaLayer`) and Win32 with WebView2 (`win32Window`) ([Linux](NATIVE_RENDERING_LINUX.md), [macOS](NATIVE_RENDERING_MACOS.md), [Windows](NATIVE_RENDERING_WINDOWS.md), #926, #928, #930)
+- The page drawn over the scene on GTK 4 and Windows, only after a measured proof; refused with its reason otherwise, and on macOS, where the public API does not allow it ([Windows overlay](NATIVE_RENDERING_WINDOWS_OVERLAY.md), [macOS](NATIVE_RENDERING_MACOS_OVERLAY.md), #927, #929, #931)
+- Input routing between a page and the scene by regions the page publishes (`@webfront/regions`, `routeInputs`); touch and pen devices are not qualified ([NATIVE_RENDERING](NATIVE_RENDERING.md#input-routing), #995, #996, #997, #999, #1000, #1001, #1002, #1004)
+- A windowless CEF view in the host's loop whose page is an interface texture of the engine's image, copied on the CPU (`uiTextureUpload`) or lent as GPU images ([NATIVE_RENDERING](NATIVE_RENDERING.md#a-windowless-cef-view), #1017, #1018, #1019, #1020)
+- Its drop-down lists, and the inputs the host gives it: mouse, touch, pen, keys, composed text, cursor, selection and drag; no screen reader reaches it ([NATIVE_RENDERING](NATIVE_RENDERING.md#inputs-of-a-windowless-view), #1021, #1022)
+- Its shared GPU images are offered on a Linux Wayland session only, with a verdict for each system and API; Windows and macOS are not qualified ([NATIVE_RENDERING](NATIVE_RENDERING.md#shared-images-by-system-and-api), [CEF_OFFSCREEN](CEF_OFFSCREEN.md), #1016, #1023)
+- The optional example of native rendering: a Boing Ball ray traced on the GPU (Vulkan, Metal, or `--cpu`), camera gestures, and `WebFrontNativeInterface` composing the page over it ([NATIVE_RENDERING_EXAMPLE](NATIVE_RENDERING_EXAMPLE.md), #924, #930, #932, #998)
+- Measures of presentation, latency and the interface texture, their protocol and the matrix of what is demonstrated, refused and not tested; nothing is qualified at 240 Hz ([MATRIX](NATIVE_RENDERING_MATRIX.md), [INTERFACE_TEXTURE](INTERFACE_TEXTURE.md), #925, #932, #1003, #1024)
+- A view a host mounts itself can prove which view it is, and its rights end with its proof ([NATIVE_RENDERING](NATIVE_RENDERING.md#views-and-access), #910).
+- The tools `code_read`, `code_run` and `code_api` of an application's MCP, activated explicitly and offered by client, which run an agent's script calling the exposed tools ([APPLICATION_MCP](APPLICATION_MCP.md#the-tools-that-run-scripts), ADR-032, #950)
+- The script runs in a Worker in a sandboxed frame of a web view, qualified engine by engine; nothing bounds its memory, which can cost the application its window ([PROJECT_STATUS](PROJECT_STATUS.md#scripts-of-an-agent-isolation-by-engine), ADR-032, #948, #949, #951)
+- The `mcp-code` example, the code mode protocol, the runs with two clients and a guide to when to enable these tools ([CODE_MODE_BASELINE](CODE_MODE_BASELINE.md#results), #942, #952)
+- TypeScript declarations of an application's MCP catalogue, and dictionaries with text keys and `std::variant` in its tools' values ([BRIDGE_TYPES](BRIDGE_TYPES.md#what-crosses-the-applications-mcp), #945, #946)
+- `frontend::WKWebViewFrontendWithOptions` gives a `BasicWF` application the options of its WKWebView window, a hidden window among them ([WKWEBVIEW](WKWEBVIEW.md#window-visibility), #942)
+
+### Changed
+
+- The test driver gives a window that does not close its own exit status 73 (it was 71, the status of a time limit), keeps the command's output and report, says where the close got to and, on Windows, writes a memory dump (#888)
+- The pull-request CI spends less time on Windows and macOS: `McpExposeRejects` checks on Linux only, six more heavy test units compile four to a file, `EmbedDirectoryArguments` configures once and a Windows build stops at its first error (#966).
+
+### Fixed
+
+- `setup_cef_for_target` and `webfront_setup_frontends_for_target` called from a parent project now copy CEF's resource and runtime files instead of copying none (#1016)
+
+### Security
+
+- A script of an agent can no longer stop the application with a deeply nested result, nor report its own failure as a timeout or a lost view: the value nests at most 31 levels and a failure of the script is `webfront.code.script` ([APPLICATION_MCP](APPLICATION_MCP.md#the-tools-that-run-scripts), ADR-032, #942).
+
 ## [1.5.1] - 2026-12-11
 
 WebFront 1.5.1 keeps developer environment 1.5.0. The application's MCP gets tools with their own schemas, a notice of
@@ -427,7 +464,8 @@ Coroutines and the opt-in developer environment. One **breaking** change to the 
 
 - Fail decoding when a bridge integer is out of the requested C++ range, instead of invoking undefined behavior.
 
-[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/BareNative/WebFront/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/BareNative/WebFront/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/BareNative/WebFront/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/BareNative/WebFront/compare/v1.3.0...v1.4.0

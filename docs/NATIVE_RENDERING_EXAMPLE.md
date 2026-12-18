@@ -1,0 +1,140 @@
+# The native rendering example: a Boing Ball presented into a host's surface
+
+[Back to native rendering](NATIVE_RENDERING.md)
+
+`examples/native-rendering/` (`WebFrontNativeRendering`) is the application side of [ADR-031](adr/ADR-031-surface-de-rendu-natif.md):
+an engine that owns its thread, its device and its pace, draws a scene into a surface that a host lends it, while a web
+interface drives the scene and reads its telemetry. [`examples/host-loop/`](HOST_LOOP_EXAMPLE.md) stays the example of
+**streaming** images to a page; here no pixel crosses the bridge.
+
+It is built on request, so that the ordinary configuration never needs a graphics SDK:
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON
+cmake --build build --target WebFrontNativeRendering --parallel
+./build/examples/WebFrontNativeRendering --mode all --seconds 1
+```
+
+This build runs on the host of the test component and on `SimulatedEngine`, which draws nothing: it exercises the
+attachment, the pacing and the lifecycle of the surface, and prints how many frames each mode submitted. The real engines
+(Vulkan, Metal, Direct3D) come with the adapters of #901, which supply their own container; the scene, the commands and the
+presenter below are shared by all of them.
+
+## The scene
+
+`SceneControls.hpp`: the Boing Ball of the host-loop example (`BoingScene.hpp`), and what makes a run **reproducible**:
+`frameAt(sequence, tick, settings, width, height)` is a pure function, so the same tick gives the same scene on every engine
+and platform and two presentation paths can be compared at equal load. The adjustable parts:
+
+| Setting | Range | Meaning |
+| --- | --- | --- |
+| camera | azimuth ±π, elevation 0.05 to 1.4, distance 2 to 20 | where the camera looks from |
+| load | 1 to 64 | shading passes the engine does for each frame; 8 or more switches the glass ball on |
+| mode | `engine-only`, `panel`, `static-hud`, `animated-hud` | how the web interface sits with the scene (the host moves its web view) |
+| paused | on or off | freezes the animation, not the presentation |
+
+## The engine thread
+
+`Presenter.hpp` is ADR-031 section 6 in code:
+
+- with no presentable surface (none yet, lost, suspended, hidden) the thread sleeps on `Surface::wait`: no loop spins;
+- each `Lease` is kept until the engine's completion callback says the GPU no longer uses the frame, not until `submit` returns,
+  with at most `maxInFlight` frames;
+- nothing is submitted once `lease.current()` is false: a lost surface is released by the host after the last frame ends;
+- the commands apply at a frame boundary, and nothing waits for the page.
+
+An engine implements one function, `Engine::submit(frame, target, done)`; `done` runs exactly once, on any thread, when the
+GPU and the presentation are finished with `target`.
+
+## The commands and the telemetry
+
+`SceneUI.hpp`: `scene.camera`, `scene.load`, `scene.mode`, `scene.pause` and `scene.attach` are `cppFunction`s that take the
+calling `UI`. Each command is **checked at once** (an out-of-range value rejects the page's Promise), then carried out on the
+interface thread by `Session::defer(ui.viewGrant(), ...)`: a command of a view that was replaced, whose proof was revoked or
+whose connection closed is dropped. The page's `call()` settles every Promise with a failure handler, so no rejection is left
+unhandled.
+
+The engine tells the page about itself in one coalesced message, `nativeScene.onTelemetry(...)`, at most ten times a second,
+the last value winning. It is a fire-and-forget call from C++ to JavaScript: an engine whose page never answers keeps
+presenting.
+
+On Linux, `--window` is the GTK 4 window of [the Linux adapter](NATIVE_RENDERING_LINUX.md#the-examples-engine-and-window), the
+page in its WebKitGTK view, and `VulkanDmabufEngine`, which ray traces the scene in a compute shader and hands the window
+DMA-BUF images (or pixels, with `--cpu-copy`). `--mode static-hud` or `animated-hud` puts the page over the scene, where the
+window proves it can.
+On macOS, `--window` is the real stage: the AppKit window of [the macOS adapter](NATIVE_RENDERING_MACOS.md), the page of the commands
+served to its web view, and `MetalEngine`, which presents the scene into the window's `CAMetalLayer`.
+On Windows, `--window` is the Win32 window of [the Windows adapter](NATIVE_RENDERING_WINDOWS.md), the same page in its WebView2, and `VulkanEngine`,
+which presents the scene through a swapchain made on the HWND that the window lends.
+
+The executable of this example is, without `--window`, the headless loop: it runs the engine on the simulated host in each layout and prints what the
+presenter did. It does not serve `scenePage` itself, because it has no window to put a web view in. The path that a web view
+takes (`install()`, the page's commands, the telemetry to the attached view, the refusal of a view that was replaced) is
+exercised by `NativeRenderingTests.cpp` against a real `WebFront` application and the session of the simulated host; an
+application with a real container (an adapter of #901) calls `install()` and serves `scenePage` as that test does. The
+telemetry stops going to a page that no longer is the view of the session, even if its connection stays open.
+
+## Gestures over the scene
+
+The page receives the gestures and relays the camera with `scene.camera`, the command its sliders already use: a drag
+orbits (mouse, pen or one finger), the wheel or a pinch zooms, and the arrow keys and `+`/`-` do both once the scene area
+has the focus. It takes Pointer Events with capture, so a gesture that ends over a button clicks nothing, ignores a third
+contact, sends at most one command per frame, and stops on `pointercancel`, on the loss of the window's focus, when the
+page is hidden and when the connection is lost.
+
+This is enough where the page covers the scene and receives its inputs (page routing, the only mode the overlays offer),
+and needs no native code. Its cost: an input of the scene waits for the page's script. A page that is busy delays the
+camera, not the presentation, which the engine keeps drawing. In the panel layout the scene's own window receives nothing
+from this: the free space of the panel, below the controls, takes the gestures.
+
+## Scene and interface in one GPU frame
+
+`WebFrontNativeInterface` (Linux, `-DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_EMBED_CEF=ON`, with the Vulkan loader
+and headers and Xlib) draws the same Boing Ball with Vulkan, composes over it a web page painted by a windowless CEF view
+([the adapter](NATIVE_RENDERING.md#a-windowless-cef-view)), and presents one image into an X11 window it owns
+(`Presentation::nativeTarget`). The page is transparent except where it draws.
+
+```bash
+./examples/WebFrontNativeInterface --block --capture frame.ppm   # shared GPU images: a Wayland session only
+./examples/WebFrontNativeInterface --cpu                         # pixels painted in memory, then uploaded
+./examples/WebFrontNativeInterface --fallback                    # shared images if possible, else the CPU path
+```
+
+| Option | Effect |
+|---|---|
+| `--seconds s` | Length of the run (4). |
+| `--animated` | A turning square in the page: the interface is copied as it changes. |
+| `--block` | Holds the page's JavaScript for one second and counts the frames presented meanwhile. |
+| `--resize` | Enlarges the window during the run and checks that scene and interface follow. |
+| `--popup` | Opens the page's drop-down list and checks that it is composed above the page, then leaves. |
+| `--measure dir` | Records the run ([format](PRESENTATION_MEASURE.md#format)) instead of checking it; `<name>.run.json` counts the images of the interface the run copied. With `--engine-only` or `--inputs` (the latter on a still page only). A `--block` run needs `--seconds` above 3, or it fails: the page must stall within it. |
+| `--device name` | A Vulkan device by a part of its name; a discrete GPU by default. |
+| `--capture file.ppm` | Writes the last composed image. |
+
+The program exits with 0 when the frames were presented, a still interface was not copied again, and the composed image is
+source-over of the premultiplied interface on the scene (an opaque block, a half-transparent one, an empty area);
+with 1 when a check fails; with 77, and the reason, when the machine cannot do what was asked.
+
+- **A window that is not shown**: with the first-in first-out present mode, a compositor that does not show the window
+  (hidden, covered, screen off) gives no image back, and next to nothing is presented; `--block` then fails.
+- **One frame at a time**: the engine takes the last complete image of the exchange, keeps it until the fence of its frame
+  signalled, then gives it back. The exchange never writes a texture that is held.
+- **The lent image**: `copy()` waits for the writer's implicit fence, imports the DMA-BUF, blits it into the engine's
+  texture, waits for that and destroys the import before returning, so CEF reuses its resource only after the read.
+- **Device**: CEF does not say which GPU it paints with. An image the engine's device cannot import is refused with the
+  modifier or the reason; `--device` picks another.
+
+Observed on an AMD Radeon AI PRO R9700 (Mesa RADV), Wayland session, the window through XWayland: both paths, no copy
+while the page is still, presentation going on while JavaScript is held, and no error from the Khronos validation layer.
+Under Xvfb, CI runs the uploaded path and the refusal of shared images on a software device
+(`NativeRenderingInterfaceUpload`, `NativeRenderingInterfaceFallback`). Other drivers and compositors are untested; no
+latency or cost is judged by the run; see [the measures](INTERFACE_TEXTURE.md#measures).
+
+## What is verified
+
+`test/unit/NativeRenderingTests.cpp`, without a GPU: the reproducible frames, the validation of the commands, the coalescing of
+the telemetry, a lease held until the GPU is done, no submission after a loss, the resume on a new generation, suspension,
+the close of the window, a replaced view whose queued command is dropped, and an engine that advances while the page never
+answers. These tests measure no real presentation, display rate or latency: the campaigns run by hand on 60 Hz screens do, and
+[the matrix](NATIVE_RENDERING_MATRIX.md#displayed-cadence-and-latency) gathers their figures. The latency from a system input to the
+display is **not measured**.

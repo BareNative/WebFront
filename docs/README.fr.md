@@ -26,6 +26,7 @@ L'animation présente le programme C++ et l'interface ; les temps d'attente sont
 - **Voyez votre état C++ en direct.** Dans l’environnement de développement, des inspecteurs montrent les fonctions C++ enregistrées et leurs appels, les navigateurs connectés, les paquets verrouillés, la passerelle et les objets que vous déclarez avec `app.watch`, rafraîchis pendant que l’interface tourne. [Essayer avec le jeu de la vie →](#5-essayer-le-résultat) · [Watches →](WATCHES.md)
 - **Retrouvez les mêmes dépendances sur chaque poste.** La version de l’environnement de développement est épinglée. Son intégrité est vérifiée par SHA-512 et il est mis en cache au premier lancement. Le manifeste et le fichier de verrouillage fixent les dépendances pour toute l’équipe et ses agents. [Environnement de développement →](DEVELOPER_ENVIRONMENT.md)
 - **Ajoutez une interface à un logiciel C++ existant.** Gardez la maîtrise de votre boucle d’événements, de vos threads de travail, de vos appareils et de vos calculs SIMD ou CUDA. Ouvrez une fenêtre native ou utilisez le navigateur du système, et faites tourner plusieurs applications ou fenêtres côte à côte. [Intégration à l’application hôte →](HOST_INTEGRATION.md)
+- **Affichez à la vitesse native du GPU.** Présentez votre propre scène Vulkan ou Metal dans la fenêtre de l’application, avec l’interface web à côté ou, là où la plateforme le permet, par-dessus. Aucun pixel ne transite par le pont, et votre moteur garde son thread et sa cadence même quand la page est occupée. [Résultats mesurés →](#rendu-gpu-natif) · [Rendu natif →](NATIVE_RENDERING.md)
 - **Transférez directement des données typées.** Tableaux numériques, bitsets compactés, conteneurs standard et structures que vous décrivez transitent par une passerelle WebSocket binaire, sans conversion en JSON ou en base64. C++ peut diffuser des flux de valeurs vers la page, les appels peuvent être annulés ou limités dans le temps, et `wf check` vérifie la page contre vos fonctions C++. [Types du pont →](BRIDGE_TYPES.md) · [Modèle d’exécution →](ASYNC_EXECUTION.md)
 - **Testez et distribuez.** Le lanceur de tests dans le navigateur, les contrôles d’accessibilité et le framework public `webfront::bdd` complètent votre projet CMake. Embarquez l’interface finale, produisez un installateur avec sa nomenclature logicielle et remplacez les exécutables par des mises à jour signées. [Tests →](#tester-votre-application) · [Accessibilité →](ACCESSIBILITY.md) · [Distribution →](DISTRIBUTION.md)
 - **Choisissez vos technologies d’interface.** Utilisez TypeScript, React et des paquets compatibles avec les navigateurs, ou créez des îlots DOM directement en C++. Des composants optionnels permettent de générer des formulaires et des inspecteurs à partir de descripteurs de types C++. [DOM →](DOM.md) · [React →](REACT.md) · [Formulaires →](FORMS.md)
@@ -68,6 +69,44 @@ Ces commandes partent de la racine du dépôt, après configuration. CUDA est d�
 
 Sous Linux, WebKitGTK utilise par défaut le mode développement, avec son sandbox désactivé. Pour distribuer, sélectionnez `-DWEBFRONT_DISTRIBUTION=ON` et incluez le profil de sandbox de l'application lorsque nécessaire. [Développement et distribution →](WEBKITGTK.md#development-and-distribution)
 
+## Rendu GPU natif
+
+**Votre moteur dessine directement dans une surface native, et la page web le pilote.** Nouveau dans la version 1.6 : WebFront prête à votre moteur une surface de la fenêtre de l’application. Le moteur garde son GPU, son thread et sa cadence ; l’interface envoie des commandes et reçoit la télémétrie par le pont. Aucune image n’est encodée ni envoyée à la page.
+
+L’[exemple fourni](NATIVE_RENDERING_EXAMPLE.md) calcule la Boing Ball par lancer de rayons dans un compute shader. Mesures sur des écrans physiques à 60 Hz, avec l’interface dans un panneau à côté de la scène :
+
+| Système | Scène | Intervalle affiché, p50 / p99 | Temps GPU par image, p50 |
+| --- | --- | ---: | ---: |
+| Windows 11, RTX 4060 Ti, Vulkan | 1100 × 640 | 16,7 / 19,6–20,5 ms | **0,5 ms** |
+| macOS 27, Apple M2, Metal | 1480 × 1280 | 16,67 / 16,67 ms | **1,4 ms** |
+| Linux (Wayland), Radeon AI PRO R9700, Vulkan | 2560 × 1440 | 16,67 / 16,67–50,00 ms | non mesuré |
+
+- **C’est l’écran qui fixe la cadence.** Les essais sous Windows et macOS ont affiché 59,8 à 59,9 images par seconde ; sous Linux, le moteur en a produit 60 par seconde, sur une machine chargée par d’autres travaux. Une image dure 16,67 ms à 60 Hz : les temps GPU ci-dessus en laissent l’essentiel à votre scène.
+- **Une page occupée n’arrête pas la scène.** Avec le JavaScript de la page bloqué pendant une seconde, 60 images ont tout de même atteint l’écran sous macOS et le bureau composé sous Windows.
+- **Peu de CPU.** Sous Windows, le processus a utilisé 1 à 3 % d’un cœur avec le moteur GPU.
+
+Ces observations portent sur une machine par système, à la charge légère de l’exemple (une passe sous Windows et macOS, deux sous Linux) ; une scène plus lourde coûte davantage. Entre un changement de caméra posté en C++ et son affichage, la médiane était de 56 à 67 ms sous macOS et de 76 à 91 ms sous Windows. Aucun essai n’a utilisé d’écran au-delà de 60 Hz : aucune cadence d’affichage supérieure n’est donc annoncée. La [matrice](NATIVE_RENDERING_MATRIX.md) donne les conditions et ce qui est refusé ou non testé.
+
+**Choisissez comment la page rencontre la scène :**
+
+| Disposition | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Page à côté de la scène | [Win32 + WebView2](NATIVE_RENDERING_WINDOWS.md) | [AppKit + WKWebView](NATIVE_RENDERING_MACOS.md) | [GTK 4 + WebKitGTK](NATIVE_RENDERING_LINUX.md) |
+| Page par-dessus la scène | Après une [vérification mesurée](NATIVE_RENDERING_WINDOWS_OVERLAY.md) à l’exécution | [Refusée](NATIVE_RENDERING_MACOS_OVERLAY.md) : l’API publique garde la vue opaque | Après une [vérification mesurée](NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene) à l’exécution |
+| Page en [texture dans l’image de votre moteur](INTERFACE_TEXTURE.md) (CEF) | Non qualifiée | Non qualifiée | Images GPU partagées sous Wayland (AMD), ou pixels envoyés par le CPU |
+
+Dans la disposition en texture, une interface immobile ne coûte **aucune nouvelle copie** : aucune sur 600 images avec les images GPU partagées. Par-dessus une scène, la page peut publier les [régions](NATIVE_RENDERING.md#input-routing) qui reçoivent les entrées, la scène reçoit le reste ; les écrans tactiles et les stylets ne sont pas encore qualifiés.
+
+Pour lancer l’exemple, depuis la racine du dépôt :
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON
+cmake --build build --config Release --target WebFrontNativeRendering --parallel 2
+build/examples/WebFrontNativeRendering --window --seconds 0
+```
+
+Il demande le [moteur de fenêtre native](#2-ajouter-la-fenêtre-et-les-outils) de la plateforme et, sous Windows et Linux, les prérequis Vulkan des guides ci-dessus. Avec Visual Studio, l’exécutable est dans `build/examples/Release/`.
+
 ## Des mécanismes conçus pour les performances
 
 Conservez les calculs lourds dans le code natif et transmettez les données utiles à l'interface : les buffers numériques restent typés, les bitsets empaquetés et les appels asynchrones. Le serveur possède son thread ; votre boucle de calcul et vos workers restent indépendants. L'adaptateur React optionnel regroupe les mises à jour des instantanés C++ par navigateur, et l'API DOM regroupe les écritures.
@@ -90,6 +129,7 @@ Scène de 960 × 720, quatre rayons par pixel ; fenêtre de 800 × 600 pixels CS
 - **Travailler avec un agent :** [parcours de développement](#développer-avec-un-agent) et [automation de l'application](#laisser-un-agent-piloter-votre-application).
 - **Évaluer la bibliothèque :** [Hello World](#hello-world), puis le [parcours du jeu de la vie](#jeu-de-la-vie--du-calcul-c-à-lapplication-native).
 - **Ajouter une interface à un logiciel existant :** [intégration CMake](#intégrer-webfront-dans-votre-projet) et [exemple de boucle hôte](../examples/host-loop/HostLoop.cpp).
+- **Afficher une scène GPU :** [rendu natif](#rendu-gpu-natif) et son [exemple](NATIVE_RENDERING_EXAMPLE.md).
 - **Préparer la production :** [tests](#tester-votre-application), [contrats et limites](#contrats-et-limites) et [état du support](PROJECT_STATUS.md).
 
 ## Développer avec un agent
@@ -408,6 +448,16 @@ auto mcp = webfront::mcp::serve(app, {.name = "bench"});
 ```
 
 Le service n’écoute que sur la boucle locale et chaque lancement tire son propre jeton. Il est distinct de l’automatisation de développement ci-dessus et fonctionne en distribution. Tous les hôtes n’affichent pas les vues : les [hôtes essayés](PROJECT_STATUS.md) disent lesquels. [Guide du MCP de l’application →](APPLICATION_MCP.md) · [Exemple de mesure →](../examples/mcp-measure/)
+
+**Laissez l’agent écrire la boucle.** Nouveau dans la version 1.6 : au lieu d’un tour du modèle par appel, un agent peut envoyer un script qui appelle vos fonctions exposées et ne renvoie que la réponse finale. Vous l’activez explicitement et choisissez les clients qui le voient :
+
+```cpp
+auto code    = webfront::mcp::code::CodeTools<App>::enable(app, {.clients = [](std::string_view client) { return client == "my-agent"; }});
+auto service = webfront::mcp::serve(app, {.name = "bench", .offerTool = code->offer()});
+code->attach(*service);
+```
+
+Dans l’[exemple `mcp-code`](../examples/mcp-code/), onze mesures prennent un tour au lieu de douze. Le script s’exécute dans un Worker, au sein d’un cadre isolé, avec des limites de durée et d’appels ; rien ne borne sa mémoire, ce qui peut coûter sa fenêtre à l’application. [Quand l’activer →](APPLICATION_MCP.md#when-to-enable-the-tools-that-run-scripts)
 
 ## Intégrer WebFront dans votre projet
 

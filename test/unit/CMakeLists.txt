@@ -81,8 +81,10 @@ list(APPEND TESTS_LIST FormsTests.cpp ReactStoreTests.cpp DomDocumentTests.cpp D
 list(APPEND TESTS_LIST FileSystemTests.cpp NativeFSTests.cpp DownloadsTests.cpp StorageTests.cpp NativeStorageTests.cpp PtyTests.cpp)
 list(APPEND TESTS_LIST ImageStreamReportTests.cpp ImageStreamPacingTests.cpp DefaultFSTests.cpp StdnetShutdownTests.cpp ProfileLeaseTests.cpp SafePathTests.cpp UISubscribersTests.cpp)
 list(APPEND TESTS_LIST ReadBindingTests.cpp ViewAssociationTests.cpp WatchTests.cpp WatchTreeTests.cpp WatchContainersTests.cpp WatchPassTests.cpp WatchWriteTests.cpp IntrospectionTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp WebFrontTests.cpp WebLinkTests.cpp CEFPathsTests.cpp CEFMacrosTests.cpp)
-list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp McpTransportTests.cpp McpApplicationTests.cpp McpCallTests.cpp McpValuesTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp SharedImagesTests.cpp StartupTraceTests.cpp)
+list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp McpTransportTests.cpp McpApplicationTests.cpp McpCallTests.cpp McpValuesTests.cpp McpDeclarationsTests.cpp McpCodeTests.cpp McpCodeViewTests.cpp McpCodeRunnerTests.cpp McpCodeToolsTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp SharedImagesTests.cpp StartupTraceTests.cpp)
 list(APPEND TESTS_LIST Main.cpp ScenarioIsolation.cpp FrontendUrlTests.cpp ApplicationUrlTests.cpp FrontendContractTests.cpp UIExecutorTests.cpp NativeWindowTests.cpp WindowRegistryTests.cpp WindowControlTests.cpp CommandsTests.cpp EmbeddedCoreAssetsTests.cpp)
+# The optional native rendering surface (ADR-031).
+list(APPEND TESTS_LIST GraphicsCapabilitiesTests.cpp GraphicsSessionTests.cpp GraphicsSurfaceTests.cpp GraphicsGeometryTests.cpp GraphicsViewTests.cpp GraphicsMobileTests.cpp GraphicsDesktopTests.cpp GraphicsMeasureTests.cpp GraphicsRoutingTests.cpp GraphicsRegionsTests.cpp UiTextureTests.cpp NativeRenderingTests.cpp)
 if(WEBFRONT_USE_MDDLOG)
   list(APPEND TESTS_LIST MddlogLoggerTests.cpp MddlogTransportTests.cpp)
 endif()
@@ -119,8 +121,14 @@ target_compile_definitions(tests PRIVATE WEBFRONT_PTY_PROBE="$<TARGET_FILE:pty_p
 # helpers share names.
 if(WEBFRONT_TEST_UNITY_BATCH GREATER 0)
   set(_heavy WebFrontTests ReadBindingTests ViewAssociationTests BroadcastTests CommandsTests ApplicationTaskTests DeferredCallTests StdnetShutdownTests FrontendContractTests JsFunctionSenderTests
-      AutomationTests AutomationStateTests ReactStoreTests DeveloperTests CEFMacrosTests JasmineConsumerTests WfDriverTests BridgeLightTests)
+      AutomationTests AutomationStateTests ReactStoreTests DeveloperTests CEFMacrosTests JasmineConsumerTests WfDriverTests BridgeLightTests
+      SpaceTests McpApplicationTests McpCallTests IntrospectionTests WatchTests GraphicsViewTests)
   set_target_properties(tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE ${WEBFRONT_TEST_UNITY_BATCH})
+  # In a group a test file is an included file, where GCC reports the coroutine frames that hold a scenario's lambdas
+  # (-Wsubobject-linkage, which it never does for the main file). The types are of this program only.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(tests PRIVATE -Wno-subobject-linkage)
+  endif()
   foreach(_source IN LISTS TESTS_LIST)
     cmake_path(GET _source STEM _stem)
     if(NOT _stem IN_LIST _heavy)
@@ -161,6 +169,10 @@ endif()
 # The developer journey type-checks the declaration this tool writes from the hand-described settings (#383).
 add_executable(forms_declaration FormsDeclaration.cpp)
 target_link_libraries(forms_declaration PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
+
+# The journey also type-checks the declarations of an MCP catalogue with a tool of each form (ADR-032, #945).
+add_executable(mcp_declarations McpDeclarationsWriter.cpp)
+target_link_libraries(mcp_declarations PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
 
 # The optional verified updater (docs/DISTRIBUTION.md), in its own executable: it links the cryptography of the system,
 # OpenSSL's libcrypto on Linux, which the other tests must not need. CI requires it so that it cannot be skipped there.
@@ -428,6 +440,21 @@ endif()
 if(DEFINED CMAKE_CXX_SCAN_FOR_MODULES)
     list(APPEND _consumer_dependency_args -DCMAKE_CXX_SCAN_FOR_MODULES:BOOL=${CMAKE_CXX_SCAN_FOR_MODULES})
 endif()
+# The same for the pool the caller compiles in: a memory-bounded runner (docs/JETSON_RUNNER.md) admits one compiler at a time.
+# Only that pool's definition is forwarded, from the global property or else CMAKE_JOB_POOLS, which a list of pools would split.
+if(DEFINED CMAKE_JOB_POOL_COMPILE AND NOT CMAKE_JOB_POOL_COMPILE STREQUAL "")
+    get_property(_job_pools GLOBAL PROPERTY JOB_POOLS)
+    if(NOT _job_pools)
+        set(_job_pools "${CMAKE_JOB_POOLS}")
+    endif()
+    foreach(_job_pool IN LISTS _job_pools)
+        string(FIND "${_job_pool}" "${CMAKE_JOB_POOL_COMPILE}=" _job_pool_at)
+        if(_job_pool_at EQUAL 0)
+            list(APPEND _consumer_dependency_args "-DCMAKE_JOB_POOLS:STRING=${_job_pool}"
+                "-DCMAKE_JOB_POOL_COMPILE:STRING=${CMAKE_JOB_POOL_COMPILE}")
+        endif()
+    endforeach()
+endif()
 # Exercise public frontend helpers across directory scopes and the default detection in a real parent project.
 add_test(NAME FrontendConsumerConfiguration
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
@@ -453,14 +480,27 @@ add_test(NAME AddSubdirectoryConsumer
             -DWEBFRONT_AUTODETECT_NATIVE=OFF
             -DENABLE_CACHE=OFF "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
             -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
-set_tests_properties(AddSubdirectoryConsumer PROPERTIES TIMEOUT 600 LABELS portability)
+set_tests_properties(AddSubdirectoryConsumer PROPERTIES TIMEOUT 600 LABELS portability RESOURCE_LOCK consumer_build)
+# The graphics contract (ADR-031) used out of the tree with a host of the application's own, without any graphics SDK,
+# beside a unit with Bridge.hpp alone and an application without graphics (#912).
+add_test(NAME GraphicsConsumer
+    COMMAND ${CMAKE_CTEST_COMMAND}
+        --build-and-test ${PROJECT_SOURCE_DIR}/test/cmake/graphics-consumer ${CMAKE_CURRENT_BINARY_DIR}/graphics-consumer-build
+        --build-generator ${CMAKE_GENERATOR}
+        --build-config $<CONFIG>
+        --build-options -DWEBFRONT_SOURCE_DIR=${PROJECT_SOURCE_DIR} -DCPM_MODULE=${CPM_DOWNLOAD_LOCATION} ${_consumer_dependency_args}
+            -DWEBFRONT_AUTODETECT_NATIVE=OFF
+            -DENABLE_CACHE=OFF "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
+            -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+        --test-command graphics_consumer)
+set_tests_properties(GraphicsConsumer PROPERTIES TIMEOUT 600 LABELS portability RESOURCE_LOCK consumer_build)
 # find_package(WebFront) from an installed copy of this build: a consumer builds Hello World with no network (#762).
 add_test(NAME InstalledPackageConsumer
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DBUILD=${CMAKE_BINARY_DIR} -DCONFIG=$<CONFIG>
         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/installed-package
         "-DTEST_GENERATOR=${CMAKE_GENERATOR}" "-DTEST_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckInstalledPackage.cmake)
-set_tests_properties(InstalledPackageConsumer PROPERTIES TIMEOUT 900 LABELS portability)
+set_tests_properties(InstalledPackageConsumer PROPERTIES TIMEOUT 900 LABELS portability RESOURCE_LOCK consumer_build)
 # A non-default include directory, and a frontend requested by a second find_package. Configure and install only.
 add_test(NAME InstalledPackageLayout
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/installed-layout
@@ -622,7 +662,7 @@ endif()
 
 # A type outside the value contract of the application's MCP does not compile, inside a structure either (ADR-030, section 3).
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
-  foreach(_case IN ITEMS NESTED_INT64 BORROWED_INPUT CONST_INPUT UNBUILDABLE_ELEMENT VOLATILE_FIELD DUPLICATE_NAME DUPLICATE_MEMBER)
+  foreach(_case IN ITEMS NESTED_INT64 BORROWED_INPUT CONST_INPUT UNBUILDABLE_ELEMENT VOLATILE_FIELD DUPLICATE_NAME DUPLICATE_MEMBER MAP_INT_KEY MAP_OPTIONAL_VALUE VARIANT_TWICE VARIANT_MONOSTATE VARIANT_ALONE VARIANT_OF_INT64 LIST_OF_VARIANTS MAP_OF_VARIANTS LIST_OF_OPTIONAL_VARIANTS)
     add_test(NAME McpValuesRejects.${_case} COMMAND ${CMAKE_CXX_COMPILER} -std=c++23 -fsyntax-only -I${PROJECT_SOURCE_DIR}/include
         -DREJECT_${_case} ${CMAKE_CURRENT_SOURCE_DIR}/McpValuesRejects.cpp)
     set_tests_properties(McpValuesRejects.${_case} PROPERTIES PASS_REGULAR_EXPRESSION "constraint|requires" TIMEOUT 60 LABELS fast)
@@ -652,18 +692,28 @@ webfront_embed_directory(mcp_measure_example ../../examples/mcp-measure/ui CLASS
 webfront_mcp_view(mcp_measure_example NAME measure ENTRY ../../examples/mcp-measure/ui/index.html)
 set_tests_properties(McpMeasureRecipe PROPERTIES TIMEOUT 120)
 
-# A declaration shared with MCP takes only business arguments (ADR-030, section 2).
-foreach(_case IN ITEMS NONE UI CALL POSITIONAL UI_TOOL)
-  string(TOLOWER mcp_expose_${_case} _target)
-  add_library(${_target} OBJECT EXCLUDE_FROM_ALL McpExposeRejects.cpp)
-  target_link_libraries(${_target} PRIVATE WebFront WebFront_options)
-  add_test(NAME McpExposeRejects.${_case} COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --target ${_target} --config $<CONFIG>)
-  set_tests_properties(McpExposeRejects.${_case} PROPERTIES TIMEOUT 600 RESOURCE_LOCK mcp_expose_rejects)
-  if(NOT _case STREQUAL "NONE")
-    target_compile_definitions(${_target} PRIVATE REJECT_${_case})
-    set_tests_properties(McpExposeRejects.${_case} PROPERTIES PASS_REGULAR_EXPRESSION "takes only business arguments|An MCP tool takes nothing")
-  endif()
-endforeach()
+# The example of an agent's script is built with the tests, so that it does not drift; CodeModeReplay runs its fixture.
+add_executable(mcp_code_example ../../examples/mcp-code/McpCode.cpp)
+target_link_libraries(mcp_code_example PRIVATE WebFront_test_hardening WebFront_options WebFront)
+webfront_setup_frontends_for_target(mcp_code_example)
+
+# A declaration shared with MCP takes only business arguments (ADR-030, section 2). The check is one static_assert message,
+# so it runs on Linux only and stops after the front end (-fsyntax-only): five full compilations of WebFront.hpp cost
+# 250 s of worker time under MSVC and macOS (#966).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  foreach(_case IN ITEMS NONE UI CALL POSITIONAL UI_TOOL)
+    string(TOLOWER mcp_expose_${_case} _target)
+    add_library(${_target} OBJECT EXCLUDE_FROM_ALL McpExposeRejects.cpp)
+    target_link_libraries(${_target} PRIVATE WebFront WebFront_options)
+    target_compile_options(${_target} PRIVATE -fsyntax-only)
+    add_test(NAME McpExposeRejects.${_case} COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --target ${_target} --config $<CONFIG>)
+    set_tests_properties(McpExposeRejects.${_case} PROPERTIES TIMEOUT 600 RESOURCE_LOCK mcp_expose_rejects)
+    if(NOT _case STREQUAL "NONE")
+      target_compile_definitions(${_target} PRIVATE REJECT_${_case})
+      set_tests_properties(McpExposeRejects.${_case} PROPERTIES PASS_REGULAR_EXPRESSION "takes only business arguments|An MCP tool takes nothing")
+    endif()
+  endforeach()
+endif()
 
 # The hardware video encoders (docs/VIDEO.md): the test runs those of the build, and is skipped where the machine has none.
 # Run video_encoder_test --require [name] on a machine with a GPU to make that skip a failure.

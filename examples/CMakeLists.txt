@@ -69,3 +69,84 @@ if(WEBFRONT_LIFE_ASSETS)
     target_compile_definitions(WebFrontLifeEmbedded PRIVATE WEBFRONT_LIFE_ASSETS_HEADER="${WEBFRONT_LIFE_ASSETS}")
     webfront_setup_frontends_for_target(WebFrontLifeEmbedded)
 endif()
+
+# Native rendering (docs/NATIVE_RENDERING_EXAMPLE.md), on request: the Boing Ball presented into a surface of a host, with an
+# engine that needs no GPU here. The configuration of an ordinary build never asks for a graphics SDK.
+if(WEBFRONT_ENABLE_NATIVE_RENDERING)
+    add_executable(WebFrontNativeRendering native-rendering/NativeRendering.cpp)
+    target_link_libraries(WebFrontNativeRendering PRIVATE WebFront WebFront_warnings WebFront_options)
+    webfront_link_graphics(WebFrontNativeRendering)
+    # The Windows stage: a Vulkan engine that loads vulkan-1.dll at run time (headers only), beside WebView2 (docs/NATIVE_RENDERING_WINDOWS.md).
+    if(WIN32 AND WEBFRONT_EMBED_WEBVIEW2)
+        include(WebFrontVulkanHeaders)
+        webfront_vulkan_headers(WEBFRONT_VULKAN_INCLUDE_DIR)
+        if(WEBFRONT_VULKAN_INCLUDE_DIR)
+            target_include_directories(WebFrontNativeRendering SYSTEM PRIVATE "${WEBFRONT_VULKAN_INCLUDE_DIR}")
+            target_compile_definitions(WebFrontNativeRendering PRIVATE WEBFRONT_VULKAN_ENGINE)
+        else()
+            message(STATUS "Native rendering: no Vulkan headers found, the Windows window stage is not built")
+        endif()
+    endif()
+    # The Linux stage: a Vulkan engine that loads libvulkan.so.1 at run time (headers only) and hands DMA-BUF images to the GTK
+    # window (docs/NATIVE_RENDERING_LINUX.md). The window's own libraries are loaded at run time too.
+    if(UNIX AND NOT APPLE AND WEBFRONT_EMBED_WEBKITGTK)
+        include(WebFrontVulkanHeaders)
+        webfront_vulkan_headers(WEBFRONT_VULKAN_INCLUDE_DIR)
+        if(WEBFRONT_VULKAN_INCLUDE_DIR)
+            target_include_directories(WebFrontNativeRendering SYSTEM PRIVATE "${WEBFRONT_VULKAN_INCLUDE_DIR}")
+            target_compile_definitions(WebFrontNativeRendering PRIVATE WEBFRONT_VULKAN_ENGINE)
+            target_link_libraries(WebFrontNativeRendering PRIVATE ${CMAKE_DL_LIBS})
+            webfront_setup_frontends_for_target(WebFrontNativeRendering)
+        else()
+            message(STATUS "Native rendering: no Vulkan headers found, the Linux window stage is not built")
+        endif()
+    endif()
+    # Scene and interface in one GPU frame: a windowless CEF view lends its images to a Vulkan engine that presents into an X11
+    # window (docs/NATIVE_RENDERING_EXAMPLE.md). Linux with CEF, the Vulkan loader and headers, and Xlib.
+    if(UNIX AND NOT APPLE AND WEBFRONT_EMBED_CEF)
+        find_package(Vulkan QUIET)
+        find_package(X11 QUIET)
+        if(Vulkan_FOUND AND X11_FOUND)
+            add_executable(WebFrontNativeInterface native-rendering/InterfaceComposition.cpp)
+            target_link_libraries(WebFrontNativeInterface PRIVATE WebFront WebFront_warnings WebFront_options Vulkan::Vulkan X11::X11)
+            # Vulkan's structures are filled by naming the members that are not zero.
+            target_compile_options(WebFrontNativeInterface PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-missing-field-initializers>)
+            webfront_link_graphics(WebFrontNativeInterface)
+            webfront_setup_frontends_for_target(WebFrontNativeInterface)
+        else()
+            message(STATUS "Native rendering: no Vulkan loader or Xlib found, scene and interface composition is not built")
+        endif()
+    endif()
+    # The bench of docs/PRESENTATION_MEASURE.md: a measurement tool, built on request and never run as a measure by CTest.
+    add_executable(WebFrontNativeBench native-rendering/PresentationBench.cpp)
+    target_link_libraries(WebFrontNativeBench PRIVATE WebFront WebFront_warnings WebFront_options)
+    webfront_link_graphics(WebFrontNativeBench)
+    if(WEBFRONT_ENABLE_TESTING)
+        add_test(NAME NativeRenderingExample COMMAND WebFrontNativeRendering --mode all --seconds 0.2)
+        set_tests_properties(NativeRenderingExample PROPERTIES TIMEOUT 60 LABELS fast)
+        # The real stage on macOS: an AppKit window, the Metal engine and the page (docs/NATIVE_RENDERING_MACOS.md).
+        if(APPLE AND WEBFRONT_EMBED_WKWEBVIEW)
+            add_test(NAME NativeRenderingWindow COMMAND WebFrontNativeRendering --window --seconds 3)
+            set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+        endif()
+        # The real stage on Windows: a Win32 window, the Vulkan engine and WebView2 (docs/NATIVE_RENDERING_WINDOWS.md).
+        if(WIN32 AND WEBFRONT_EMBED_WEBVIEW2 AND WEBFRONT_VULKAN_INCLUDE_DIR)
+            add_test(NAME NativeRenderingWindow COMMAND WebFrontNativeRendering --window --seconds 3)
+            set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+        endif()
+        # The real stage on Linux: a GTK 4 window, the Vulkan engine and WebKitGTK (docs/NATIVE_RENDERING_LINUX.md), on a virtual
+        # display where there is one.
+        if(UNIX AND NOT APPLE AND WEBFRONT_EMBED_WEBKITGTK AND WEBFRONT_VULKAN_INCLUDE_DIR)
+            webfront_find_xvfb(native_display_runner)
+            if(native_display_runner)
+                add_test(NAME NativeRenderingWindow COMMAND "${native_display_runner}" -a $<TARGET_FILE:WebFrontNativeRendering> --window --seconds 3)
+                set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77
+                    ENVIRONMENT "GDK_BACKEND=x11;GSK_RENDERER=gl;NO_AT_BRIDGE=1")
+            endif()
+        endif()
+        # One short campaign proves the command and its result files; it measures nothing.
+        add_test(NAME NativeBenchCommand COMMAND ${CMAKE_COMMAND} -DBENCH=$<TARGET_FILE:WebFrontNativeBench> -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/native-bench
+            -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckNativeBench.cmake)
+        set_tests_properties(NativeBenchCommand PROPERTIES TIMEOUT 120 LABELS fast)
+    endif()
+endif()

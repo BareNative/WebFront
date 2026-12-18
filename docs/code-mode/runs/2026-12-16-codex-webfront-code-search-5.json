@@ -1,0 +1,36 @@
+{
+ "schema": 1,
+ "date": "2026-12-16",
+ "client": {
+  "name": "Codex CLI",
+  "version": "0.177.4",
+  "codeMode": "off",
+  "setting": "catalogue override: the model's entry with tool_mode direct"
+ },
+ "model": "gpt-6.1-terra",
+ "platform": "Linux x86_64 (Xvfb, WebKitGTK)",
+ "mode": "webfront-code",
+ "task": "search",
+ "repetition": 5,
+ "succeeded": true,
+ "inputTokens": 46807,
+ "cachedInputTokens": 42761,
+ "outputTokens": 218,
+ "modelTurns": 4,
+ "toolCalls": 29,
+ "resultCharacters": 2297,
+ "durationMs": 10733,
+ "answer": {
+  "line": 14227,
+  "before": [
+   "line 14224 ch0 rail 4 ok 661",
+   "line 14225 ch1 rail 0 ok 885",
+   "line 14226 ch2 rail 1 ok 163"
+  ]
+ },
+ "modelCalls": {
+  "code_api": 1,
+  "code_read": 1
+ },
+ "notes": "tokens reported by the client for the whole conversation; inputTokens includes the cached part"
+}

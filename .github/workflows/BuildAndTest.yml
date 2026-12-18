@@ -139,10 +139,11 @@ jobs:
             os: ubuntu-26.04
             use_image: true
             build_type: Debug
-            test_env: {WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'}
+            # The runners are dedicated: the memory probe of CodeSandbox allocates 1 GiB there (256 MiB by default).
+            test_env: {WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1', WEBFRONT_TEST_VULKAN: require, WEBFRONT_CODE_MEMORY_MIB: '1024'}
             # GCC 16 compiles the optional C++26 reflection layer of the forms (#383): its tests must not be skipped here.
             # The runners have no NVIDIA GPU: the NVENC code is compiled and its unavailability tested; the encoding is skipped.
-            options: -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_ENABLE_COVERAGE=ON -DWEBFRONT_REQUIRE_REFLECTION_TESTS=ON -DWEBFRONT_REQUIRE_UPDATER_TESTS=ON -DWEBFRONT_VIDEO_NVENC=ON -DWEBFRONT_VIDEO_VAAPI=ON
+            options: -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_ENABLE_COVERAGE=ON -DWEBFRONT_REQUIRE_REFLECTION_TESTS=ON -DWEBFRONT_REQUIRE_UPDATER_TESTS=ON -DWEBFRONT_VIDEO_NVENC=ON -DWEBFRONT_VIDEO_VAAPI=ON
     runs-on: ${{ matrix.os }}
     # Only the Linux job runs in the prebuilt toolchain image; an empty value means no container.
     container: ${{ matrix.use_image && fromJSON(format('{{"image":"{0}","credentials":{{"username":"{1}","password":"{2}"}},"options":"--shm-size=1g"}}', needs.linux-image.outputs.image, github.actor, github.token)) || '' }}
@@ -231,6 +232,8 @@ jobs:
           sccache --version
       # ENABLE_CACHE controls automatic ccache discovery; the explicit sccache launcher stays enabled.
       # The heavy unit tests are compiled four to a file (docs/BUILD_TIME_STUDY.md); the portability and sanitizer jobs keep one object per test file.
+      # A Windows pull request into develop compiles without optimization, webtest apart (#978): pushes and the full tier keep
+      # /O2, and the job windows-pr-cache fills the compiler cache with these flags on each push to develop.
       # No job relies on a default of the test options: the defaults are those of a quick local build (docs/TEST_TIERS.md).
       # The unit tests run as four shards instead of one process per scenario (docs/TEST_TIERS.md).
       - name: Configure
@@ -244,9 +247,12 @@ jobs:
           -DWEBFRONT_TEST_REPRODUCIBILITY=${{ env.WEBFRONT_REPRODUCIBILITY }}
           ${{ env.FULL_TIER == 'true' && '-DWEBFRONT_BUILD_EXAMPLES=ON' || '-DWEBFRONT_BUILD_EXAMPLES=OFF' }}
           -DWEBFRONT_MSVC_ANALYZE=${{ env.WEBFRONT_MSVC_ANALYSIS == 'true' && 'ON' || 'OFF' }}
+          ${{ runner.os == 'Windows' && github.event_name == 'pull_request' && env.FULL_TIER != 'true' && '"-DCMAKE_CXX_FLAGS_RELEASE=/Od /Ob0 /DNDEBUG /wd4702" -DWEBFRONT_WEBTEST_OPTIMIZE=ON' || '' }}
           ${{ matrix.options }}
       - name: Build
-        run: cmake --build build --config ${{ matrix.build_type }} --parallel 4 ${{ runner.os == 'Windows' && '-- -k 0' || '' }}
+        # A pull request stops at the first failed unit (Ninja's default): 21 Windows builds went on to the end after a few
+        # MSVC-only errors (#966). Pushes and the full tier keep going, to list every error.
+        run: cmake --build build --config ${{ matrix.build_type }} --parallel 4 ${{ runner.os == 'Windows' && (github.event_name != 'pull_request' || env.FULL_TIER == 'true') && '-- -k 0' || '' }}
       - name: Ensure WebView2 Evergreen runtime
         if: runner.os == 'Windows'
         shell: pwsh
@@ -377,10 +383,10 @@ jobs:
         include:
           - platform: windows-msvc-webview2
             os: windows-2025
-            options: -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2
+            options: -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2
           - platform: macos-clang-wkwebview
             os: macos-26
-            options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
+            options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -424,15 +430,62 @@ jobs:
           - platform: windows-msvc-webview2
             os: windows-2025
             build_type: Release
-            test_env: {}
-            options: -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2 -DWEBFRONT_VIDEO_NVENC=ON
+            test_env: {WEBFRONT_CODE_MEMORY_MIB: '1024'}
+            options: -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2 -DWEBFRONT_VIDEO_NVENC=ON
           - platform: macos-clang-wkwebview
             os: macos-26
             build_type: Release
-            test_env: {}
-            options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
+            test_env: {WEBFRONT_CODE_MEMORY_MIB: '1024'}
+            options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
     runs-on: ${{ matrix.os }}
     steps: *desktop-steps
+
+  # The Windows pull requests compile without optimization (desktop-native, Configure), so the push to develop, which keeps
+  # /O2, leaves nothing they can reuse in the compiler cache. This build does: same options as theirs, no tests, and no pull
+  # request waits for it (#978).
+  windows-pr-cache:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    permissions:
+      contents: read
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake', 'test/unit/CMakeLists.txt') }}
+          restore-keys: cpm-${{ runner.os }}-
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/bootstrap
+            build/registry-archives
+          key: inputs-desktop-${{ runner.os }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json', 'test/web/reference-host-sources.json') }}
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_ENABLE_TESTING=ON
+          -DENABLE_CACHE=OFF -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          -DWEBFRONT_TEST_UNITY_BATCH=4
+          -DWEBFRONT_TEST_UNIT_SHARDS=4
+          -DWEBFRONT_TEST_REPRODUCIBILITY=OFF
+          -DWEBFRONT_BUILD_EXAMPLES=OFF
+          -DWEBFRONT_MSVC_ANALYZE=OFF
+          "-DCMAKE_CXX_FLAGS_RELEASE=/Od /Ob0 /DNDEBUG /wd4702" -DWEBFRONT_WEBTEST_OPTIMIZE=ON
+          -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2 -DWEBFRONT_VIDEO_NVENC=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+      - name: Compiler cache statistics
+        if: always()
+        run: sccache --show-stats
 
   # Portability tier: the library consumed from another project, across generators and compilers, with a cold compiler cache.
   # It runs weekly and on pull requests into master, where it is a required check (docs/TEST_TIERS.md).
@@ -775,7 +828,7 @@ jobs:
   sanitizers:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'master')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -902,9 +955,15 @@ jobs:
           echo "CC=clang-23" >> "$GITHUB_ENV"
           echo "CXX=clang++-23" >> "$GITHUB_ENV"
 
+      # What the composition of a windowless view with a Vulkan scene needs, with a software device that presents under Xvfb.
+      - name: Install Vulkan and Xlib
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan-dev libx11-dev mesa-vulkan-drivers
+
       # The registry packages and the pinned bootstrap environment are downloaded and verified here; wf then builds the rest.
       - name: Configure CEF integration build
-        run: cmake . -B ${{github.workspace}}/build-cef -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_EMBED_CEF=ON -DWEBFRONT_BUILD_EXAMPLES=OFF -DWEBFRONT_ENABLE_TESTING=ON -DWEBFRONT_TEST_REPRODUCIBILITY=ON -DENABLE_CACHE=OFF -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+        run: cmake . -B ${{github.workspace}}/build-cef -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_EMBED_CEF=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_BUILD_EXAMPLES=OFF -DWEBFRONT_ENABLE_TESTING=ON -DWEBFRONT_TEST_REPRODUCIBILITY=ON -DENABLE_CACHE=OFF -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
 
       - name: Build browser test
         run: cmake --build ${{github.workspace}}/build-cef --target webtest developer_integration webfront-wf --parallel 2

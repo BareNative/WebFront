@@ -29,8 +29,11 @@ inline View bytes(std::string_view string) {
     return {reinterpret_cast<const Byte*>(string.data()), string.size()};
 }
 
+// Byte by byte: GCC 13 reports the range insertion of a span into a small vector as an out-of-bounds copy
+// (-Warray-bounds, -Wstringop-overflow), a false positive that failed the web-integration job (#966). Sizes are tiny.
 inline void append(Bytes& out, View data) {
-    out.insert(out.end(), data.begin(), data.end());
+    for (const Byte byte : data)
+        out.push_back(byte);
 }
 inline void put(Bytes& out, std::size_t value, unsigned count) {
     while (count)

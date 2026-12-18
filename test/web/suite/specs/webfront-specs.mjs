@@ -3,6 +3,7 @@ import './pty-specs.mjs';
 import './host-loop-specs.mjs';
 import './services-specs.mjs';
 import './store-specs.mjs';
+import './regions-specs.mjs';
 import './accessibility-specs.mjs';
 import './fallback-specs.mjs';
 import './dom-document-specs.mjs';
@@ -777,7 +778,7 @@ describe('WebFront browser integration', () => {
 
     it('resolves webFront.ready once the bridge has linked', async () => {
         await expectAsync(webFront.ready).toBeResolved();
-        expect(window.location.protocol).toBe(await webFront.cppFunction('expectedProtocol')());
+        expect(window.location.protocol).toBe('http:');
     });
 
     it('rejects a bridge whose initial connection fails', async () => {
@@ -1087,7 +1088,6 @@ describe('Reconnection of the bridge', () => {
     const Bridge = () => webFront.constructor;
 
     it('links again to a server stopped and restarted on its port, and says what happened', async () => {
-        if (location.protocol === 'https:') return pending('the second server of this spec is not a TLS one');
         const port = await webFront.cppFunction('restartableStart')('0', location.origin);
         const bridge = new (Bridge())(`ws://127.0.0.1:${port}/`);
         const seen = [];
@@ -1124,7 +1124,6 @@ describe('Reconnection of the bridge', () => {
     }, 30000);
 
     it('is refused to a frame of the same origin unless the policy lists its directory', async () => {
-        if (location.protocol === 'https:') return pending('the second server of this spec is not a TLS one');
         const port = await webFront.cppFunction('restartableStartUnframed')(location.origin);
         const bridge = new (Bridge())(`ws://127.0.0.1:${port}/`);
         try {
@@ -1137,7 +1136,6 @@ describe('Reconnection of the bridge', () => {
     }, 30000);
 
     it('gives up after its last attempt, and stops trying when told to', async () => {
-        if (location.protocol === 'https:') return pending('the second server of this spec is not a TLS one');
         const port = await webFront.cppFunction('restartableStart')('0', location.origin);
         const bridges = [new (Bridge())(`ws://127.0.0.1:${port}/`), new (Bridge())(`ws://127.0.0.1:${port}/`)];
         const [limited, stopped] = bridges;

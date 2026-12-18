@@ -385,8 +385,8 @@ const Scenario shuttingApplication{"Shutting the application down joins its pend
                                    }};
 
 const Scenario identifiersFlight{"The identifiers of in-flight calls are claimed once and released on finish", {"deferred"}, [] {
-                                     detail::DeferredCalls calls;
-                                     const auto            key = calls.reserve(5);
+                                     webfront::detail::DeferredCalls calls;
+                                     const auto                      key = calls.reserve(5);
                                      require(key != 0);
                                      require(calls.reserve(5) == 0);
                                      require(calls.reserve(0) != 0);  // zero asks for no answer: never in flight

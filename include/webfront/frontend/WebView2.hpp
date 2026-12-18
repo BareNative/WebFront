@@ -15,6 +15,7 @@
 #include "Action.hpp"
 #include "Capture.hpp"
 #include "CloseRequest.hpp"
+#include "CloseTrace.hpp"
 #include "DefaultBrowser.hpp"
 #include "EmbeddedFrontend.hpp"
 #include "NativeWindow.hpp"
@@ -381,6 +382,7 @@ public:
             return;
         keepPlacement();
         closed = true;
+        noteClose(CloseStage::controllerClosing);
         if (control) {
             if (secondary)
                 secondaryWindowControlsOf<WebView2Frontend>().retract(page, *control);
@@ -399,6 +401,7 @@ public:
         view.Reset();
         controller.Reset();
         environment.Reset();
+        noteClose(CloseStage::controllerClosed);
         if (closedHook) {
             auto hook = std::exchange(closedHook, {});
             try {
@@ -435,8 +438,15 @@ public:
             if (!dispatchNextMessage())
                 break;
         }
+        noteClose(CloseStage::loopEnded);
         if (failure)
             std::rethrow_exception(failure);
+    }
+
+    /// Where the closing of the application's window got to (CloseTrace.hpp).
+    void noteClose(CloseStage stage) const noexcept {
+        if (!secondary)
+            closeTrace().note(stage);
     }
 
     bool loadingInitialPage() const noexcept {
@@ -470,6 +480,8 @@ public:
         visibleWindow    = visible;
         const auto saved = loadPlacement(windowOptions);
         windowOptions    = restoredOptions(std::move(windowOptions), saved);
+        if (!secondary)
+            closeTrace().reset();
         trace("session creation");
         className = L"WebFront.WebView2." + std::to_wstring(reinterpret_cast<std::uintptr_t>(this));
         WNDCLASSW windowClass{};
@@ -674,7 +686,7 @@ private:
         initialNavigationPending = false;
         stopStartupTimer();
         if (window)
-            PostMessageW(window, WM_CLOSE, 0, 0);
+            noteClose(PostMessageW(window, WM_CLOSE, 0, 0) ? CloseStage::posted : CloseStage::refused);
     }
 
     bool hasLiveController() const noexcept {
@@ -907,6 +919,7 @@ private:
                 reapUnlessModal(handle);
                 return true;
             case WM_CLOSE:
+                noteClose(CloseStage::received);
                 // A secondary window first ends its page (#708); the WM_CLOSE of finishUnload() then closes it. Any
                 // other WM_CLOSE meanwhile (the user, requestClose(), a failure) waits for that one.
                 if (unloading ? wParam != unloadedClose : beginUnload())
@@ -915,6 +928,7 @@ private:
                 DestroyWindow(handle);
                 return true;
             case WM_NCDESTROY:
+                noteClose(CloseStage::windowDestroyed);
                 close();
                 window = nullptr;
                 SetWindowLongPtrW(handle, GWLP_USERDATA, 0);
@@ -1286,6 +1300,12 @@ inline void open(std::string_view                     address,
                                                               options.contentPolicy};
     // One window per process: a second open() on the interface thread is refused before it creates anything.
     frontend::detail::InterfaceSession<Windows>::refuseSecond(uiExecutorHostOf<WebView2Frontend>(), WindowHooks::name);
+    // Declared before the apartment, so that it is noted once everything this function holds is released.
+    struct Released {
+        ~Released() {
+            closeTrace().note(CloseStage::released);
+        }
+    } released;
     Apartment                                                apartment;
     LPWSTR                                                   rawVersion = nullptr;
     const auto                                               available  = GetAvailableCoreWebView2BrowserVersionString(nullptr, &rawVersion);
@@ -1347,7 +1367,9 @@ struct WebView2Native {
         detail::webview2::open(address, port, file, options);
     }
     static void closeNative(const NativeWindowHandle& window) {
-        PostMessageW(static_cast<HWND>(window.pointer), WM_CLOSE, 0, 0);
+        using detail::CloseStage;
+        const auto posted = PostMessageW(static_cast<HWND>(window.pointer), WM_CLOSE, 0, 0);
+        detail::closeTrace().note(posted ? CloseStage::posted : CloseStage::refused);
     }
     static void openSecondaryNative(std::string_view address, std::string_view port, std::string_view page, const Options& options) {
         detail::webview2::openSecondary(address, port, page, options);

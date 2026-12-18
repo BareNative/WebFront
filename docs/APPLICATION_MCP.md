@@ -68,6 +68,47 @@ app.mcpTool(
 - A schema is a JSON object of `"type":"object"`. Such a tool is of the model alone: `.app` is refused, since a view
   converts values from the C++ descriptions.
 
+## Results for a program as well as for a model
+
+A client that writes code against your tools (the code mode of Claude Code or Codex, or the executor of
+[ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md)) can use a result only if it knows its shape, and reads
+`structuredContent` or the text, depending on the client. Describe a result for both readers:
+
+- **Announce the output schema.** A tool declared with described structures always does. A tool with its own schemas
+  announces one only if you give `JsonSchema::output`: in a development build, `serve` logs one warning for each tool of the
+  model that gives none. Nothing changes in the catalogue until you add the schema, and the warning is absent from a
+  distribution build.
+- **Return compact JSON text.** Leave `JsonResult::text` empty, so that the text is `structured`, or write it compact: the
+  indented text of a measured result takes 2,731 characters, against 1,843 for its structured value. Every character of the
+  text enters the model's context; a program ignores it.
+- **Give every field a stable name and type.** A program branches on a field and loops on an array: a result whose members
+  appear and disappear, or that mixes a number and a message in one field, leaves it to guess. Say in the schema, with
+  `description`, what a field means and its unit.
+- **Keep a failure in the error, not in the result.** A refusal is an error with a code and a message (`isError`), which a
+  program catches; a result that carries `"ok": false` is read as a success.
+
+### TypeScript declarations of the catalogue
+
+`mcp::typeScriptDeclarations(app, "name")`, or `service->declarations()` once the service runs, writes the TypeScript
+declarations of the tools of the model, from the same schemas the tools announce:
+
+```ts
+declare const tools: {
+  /** Measure a signal on a pin. Read-only. */
+  measure(input: { pin: number; label: string }): Promise<{ value: number; unit: string }>;
+};
+```
+
+- A tool is a method of `tools` that takes its arguments as one object and resolves to its structured result. A result
+  that is not a structure is the object `{ value }` the output schema announces; a tool without result resolves to `void`;
+  a tool with its own schemas and no output schema resolves to `unknown`.
+- A schema this translator does not read (`$ref`, an unknown `type`) becomes `unknown`, never an error: the declaration is
+  wider than the schema, not wrong. It reads `type`, `properties`, `required`, `items`, `prefixItems`, `enum`, `const`,
+  `anyOf`, `oneOf`, `allOf`, `additionalProperties` and `description`.
+- `DeclarationOptions{.readOnlyOnly = true}` keeps the tools that never write. A tool for a view alone is never declared.
+- Put the text in a project that runs `wf check`: it is accepted there like any `.d.ts`, and `wf check` then verifies a
+  script against it. The developer journey of the repository does so (`JourneyMcpDeclarations`).
+
 ## Who is admitted
 
 The page keeps the whole access requirement of its function (`callers::Requirement`, composed predicates included). MCP
@@ -151,10 +192,14 @@ export WEBFRONT_MCP_URL="$(jq -r '.mcpServers[].url' "$config")"
 export WEBFRONT_MCP_TOKEN="$(jq -r '.mcpServers[].headers.Authorization | ltrimstr("Bearer ")' "$config")"
 ```
 
-Start the host from that shell: it, and what it runs, inherit the token. The port also changes at each launch unless the
-application gives one (`Options::port`); give one for a host whose configuration holds a literal URL.
+Start the host from that shell: it, and what it runs, inherit the token. Quit it first: a desktop application that keeps a
+single instance does not take the variables of a second launch, the one already running keeps its own. The port also
+changes at each launch unless the application gives one (`Options::port`); give one for a host whose configuration holds a
+literal URL.
 
-Goose (`~/.config/goose/config.yaml`; both variables are substituted, so this entry stays valid):
+Goose (`~/.config/goose/config.yaml`; both variables are substituted, so this entry stays valid, and Goose desktop 1.63.0
+kept the references, not their values, when it rewrote the file). Without the variables, it reports that the extension
+failed to load:
 
 ```yaml
 extensions:
@@ -168,7 +213,8 @@ extensions:
       Authorization: Bearer ${WEBFRONT_MCP_TOKEN}
 ```
 
-Vibe (`~/.vibe/config.toml`), and Codex and ChatGPT Desktop (`~/.codex/config.toml`):
+Vibe CLI (`~/.vibe/config.toml`; Vibe Desktop has not been tried with this entry), and Codex and ChatGPT Desktop
+(`~/.codex/config.toml`):
 
 ```toml
 # Vibe
@@ -204,8 +250,8 @@ In the one try of VS Code 1.150.0, the Copilot session of the chat was not given
 agent looked for the token on the machine with shell commands: check that the tool is listed in the chat, and refuse those
 commands. A `401` or `403` makes VS Code offer an OAuth login, which WebFront does not have: cancel it.
 
-The Codex and Vibe entries match the connection checks of [PROJECT_STATUS](PROJECT_STATUS.md). The Goose entry comes from
-the source of Goose 1.62.0 and has not been tried; the VS Code one was tried without a relay on Linux.
+The Codex and Vibe entries match the connection checks of [PROJECT_STATUS](PROJECT_STATUS.md). The Goose entry was tried
+with Goose desktop 1.63.0 and the VS Code one with VS Code 1.150.0, both on Linux and without a relay.
 
 ## Views (MCP Apps)
 
@@ -303,3 +349,105 @@ A tool's result is read by a model that also reads the instructions of its user.
 or another user may contain text written to be followed as instructions. Return data, name its origin, bound its size, and
 do not put in `instructions` or descriptions anything your application did not write. A decision that needs a person is
 asked by the application on a channel it controls, not inferred from a call.
+
+## Where an agent's script runs
+
+An agent's script (ADR-032) runs in a Worker of a sandboxed frame of a web view of the application, and nowhere else: there
+is no other JavaScript engine, not even as a fallback. `mcp::code::ScriptRunner` (`webfront/mcp/CodeRunner.hpp`) picks that
+view and starts the script in it, or refuses it at once.
+
+- The view is the application's own: it must carry the proof of the launch (`UI::isEmbeddedView()`). A page opened in the
+  system browser claims whatever it likes, so it never runs a script.
+- A visible window is chosen first. A view the application opened hidden (`Options::hidden` tells which) comes second.
+- With no view, the runner asks the application to open a hidden one (`Options::openHidden`, called at most once at a time
+  and never blocking) and waits for its proof for `openDelay` (10 s by default). Without that function, or if the view does
+  not appear, the script is refused with `webfront.code.noview` and a message that says nothing was executed and that the
+  tools can be called directly. The model reads it; it is not an error of the script.
+- A view that goes away (the page reloads, the window closes) ends the scripts it ran with `webfront.code.viewlost`.
+
+Which frontends can open a hidden view: WKWebView and WebView2 keep their window hidden (`ViewOptions::visible = false`, given
+to a `BasicWF` by [`WKWebViewFrontendWithOptions`](WKWEBVIEW.md#window-visibility) or
+[`WebView2FrontendWithOptions`](WEBVIEW2.md)), and
+the application's own loop opens it. WebKitGTK and CEF have no hidden mode: with them, a script runs only while a window of
+the application is visible, and a headless application refuses. A window that WebFront cannot hide is never faked.
+
+**Nothing bounds the memory of a script.** `Limits::duration` ends the call, not what the engine does with what the script
+allocated: with WKWebView, WebKitGTK and WebView2, a script that allocates without end got the web process killed, and the
+application's window with it, or left its page unresponsive ([observed by engine](PROJECT_STATUS.md#scripts-of-an-agent-isolation-by-engine)). Since a
+script is written by a model, hence by whatever the model read, offer the tools only where losing the window is acceptable.
+Surviving that loss is followed in [#994](https://github.com/BareNative/WebFront/issues/994).
+
+## The tools that run scripts
+
+An application activates them explicitly with `mcp::code::CodeTools` (`webfront/mcp/CodeTools.hpp`); one that does not has no
+tool that runs code, and a client never sees one.
+
+```cpp
+auto code    = webfront::mcp::code::CodeTools<App>::enable(app, {.clients = [](std::string_view client) { return client == "my-agent"; }});
+auto service = webfront::mcp::serve(app, {.name = "bench", .offerTool = code->offer()});   // before serve: enable; after: attach
+code->attach(*service);
+```
+
+- `code_read` runs a script that may call the tools that only read; `code_run` one that may call every tool of the model, the
+  write switch deciding for each call as for a direct call (`enable` with `allowRun = false` leaves `code_run` out).
+- `code_api` gives the TypeScript declarations of the `tools` object of each (`mcp::typeScriptDeclarations`), without the three
+  tools, which a script cannot call: a script that tries gets `webfront.notFound`.
+- A script is the body of an async function. It returns a JSON value, and the answer is `{value, log, logCut, calls}`. A script
+  that throws, runs too long, makes too many calls or loses its view is a tool error with the code `webfront.code.script`,
+  `webfront.timeout`, `webfront.code.limit` or `webfront.code.viewlost`, and the message carries the log. The value nests at
+  most 31 levels, since the answer wraps it and an MCP message nests at most 32; a deeper one is `webfront.malformed`.
+- `Options::clients` says which clients are offered the three tools and may call them, by the name they gave `initialize`
+  (`mcp::Options::offerTool` is the general hook). A client that is not admitted has no such tool in its catalogue.
+- A script makes at most 256 calls, and at most 8 of them at once (`Limits::calls`, `Limits::concurrent`): a ninth call in progress ends it with `webfront.code.limit`, so a loop over many calls runs them in groups of eight with `Promise.all`.
+- The call that ends first ends the script: a client that cancels, a session that closes, the delay of `Limits::duration`
+  (20 s) or the application that stops. Each call a script makes is reported with its execution number
+  (`CallReport::execution`, `nested`), and with the `onCall` observer.
+- Keep the `code` handle alive as long as the service: the tools hold it weakly, and fail ("The tools that run scripts are
+  gone") once it is destroyed. A helper that returns only the service has to hand the handle back with it.
+
+## When to enable the tools that run scripts
+
+Measured on the fixture of [CODE_MODE_BASELINE](CODE_MODE_BASELINE.md#results) (2026-12-16, no model: the calls and the
+characters a model would exchange). Enable them when an agent's work is a loop of independent calls, a search through a
+result too large to read, or a long sequence of dependent calls, and the interesting part is the final answer:
+
+| Task | Turns, direct | Turns, script | Characters read, direct | Characters read, script |
+| --- | ---: | ---: | ---: | ---: |
+| 11 measures | 12 | 1 | 2,592 | 293 |
+| a log of 20,000 lines | 29 | 1 | 907,389 | 457 |
+| 8 dependent stages | 12 | 1 | 2,016 | 235 |
+| 2 calls | 2 | 1 | 372 | 365 |
+
+With a model, the gain is large where the results are large. Median input tokens over five runs on the same fixture
+([records](CODE_MODE_BASELINE.md#results), 2026-12-16): Claude Code 2.1.348 with `claude-sonnet-5-5`, which has no code mode
+of its own, and Codex CLI 0.177.4 with `gpt-6.1-terra`, which has one:
+
+| Task | Claude Code, direct | Claude Code, script | Codex, direct | Codex, its own code mode | Codex, script |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 11 measures | 16,187 | 17,695 | 177,757 | 50,246 | 46,624 |
+| a log of 20,000 lines | 1,025,230 | 12,078 | 3,182,622 | 37,325 | 46,810 |
+| 8 dependent stages | 44,105 | 11,876 | 171,249 | 37,472 | 46,932 |
+| 2 calls | 14,932 | 11,336 | 56,988 | 37,157 | 46,585 |
+
+So offer the tools (`Options::clients`) to a client without a code mode of its own, and leave the direct catalogue, with
+output schemas, to one that has it.
+
+Prefer the direct call:
+
+- for a few calls with small results: a script saves no characters and the model first reads the declarations of the tools
+  (`code_api`, about 4.8 thousand characters for five tools); with Claude Code the eleven measures, which it calls in
+  parallel, cost a little more in a script;
+- when each result must be read and judged by the model, or by a person, before the next step: a script runs on without
+  looking;
+- when the application has no window, or runs only in a browser tab: a script runs only in a window of the application, and
+  is otherwise refused with `webfront.code.noview`;
+- when the client already has its own code mode: its sandbox is the one it was built with, and the measures above show no
+  gain from a second one. The two can coexist: the application's tools stay available directly.
+
+What a script cannot do is the point, not a limit to work around: no network, no files, no page, only the tools the
+application exposes to the model, each one through the audience, the write switch and the report of a direct call. A tool
+that must never run inside a script is not exposed to the model, or is guarded on its `Call` (`call.execution != 0` tells a
+call made by a script).
+
+The `examples/mcp-code/` example (standalone, `cmake -S examples/mcp-code -B build-code`) serves the five tools of the
+fixture with the three code tools, and shows in its window each call a script makes as it happens.

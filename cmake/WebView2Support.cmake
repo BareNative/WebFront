@@ -79,6 +79,33 @@ function(webfront_add_webview2_tests)
         add_test(NAME WebView2Lifecycle-${mode} COMMAND webview2_lifecycle ${mode})
         webfront_set_browser_test_properties("WebView2Lifecycle-${mode}" "${webtest_source_dir}" 45)
     endforeach()
+    # The surface of the native rendering contract (ADR-031): a real Win32 window with a scene HWND and a WebView2 lends a window
+    # surface to an engine. The modes that present need Vulkan headers (and a device at run time: exit 77 without one).
+    if(WEBFRONT_ENABLE_NATIVE_RENDERING)
+        include(WebFrontVulkanHeaders)
+        webfront_vulkan_headers(_webview2_vulkan_include)
+        add_executable(webview2_surface "${webtest_source_dir}/WebView2Surface.cpp")
+        target_link_libraries(webview2_surface PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
+        set(_webview2_surface_modes conformance scene resize zero-size hide scale page controller-failure replaced-session absent
+                                    overlay-qualify overlay-refused overlay-control overlay-input
+                                    input-regression input-regression-overlay
+                                    input-regression-regions)
+        if(_webview2_vulkan_include)
+            target_include_directories(webview2_surface SYSTEM PRIVATE "${_webview2_vulkan_include}")
+            target_compile_definitions(webview2_surface PRIVATE WEBFRONT_VULKAN_ENGINE)
+            list(APPEND _webview2_surface_modes present present-cpu gpu-frame display-times swapchain close-in-flight target-lost command static-hud animated-hud)
+        endif()
+        add_dependencies(webtest webview2_surface)
+        foreach(mode IN LISTS _webview2_surface_modes)
+            add_test(NAME WebView2Surface-${mode} COMMAND webview2_surface ${mode})
+            webfront_set_browser_test_properties("WebView2Surface-${mode}" "${webtest_source_dir}" 90)
+            set_property(TEST "WebView2Surface-${mode}" APPEND PROPERTY SKIP_RETURN_CODE 77)  # no WebView2 runtime or no Vulkan device
+        endforeach()
+        # These modes inject the input of the system, which goes to the foreground window: a window another test opens beside them
+        # takes it, whatever resource lock that test holds.
+        set_tests_properties(WebView2Surface-overlay-input WebView2Surface-input-regression WebView2Surface-input-regression-overlay
+            WebView2Surface-input-regression-regions PROPERTIES RUN_SERIAL TRUE)
+    endif()
     # Short direct-channel correctness checks; no measurement batches or reports.
     add_executable(webview2_transport_contracts "${webtest_source_dir}/WebView2TransportBenchmark.cpp")
     target_compile_definitions(webview2_transport_contracts PRIVATE WEBFRONT_TRANSPORT_CONTRACTS_ONLY)

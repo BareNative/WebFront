@@ -8,38 +8,39 @@ if(NOT ROOT OR NOT WORK_DIR)
 endif()
 file(REMOVE_RECURSE "${WORK_DIR}")
 
-# Configures a project with no language, whose target `app` is an INTERFACE library (also reachable as other::app), with
-# `body` after it.
-function(configure_case name body out_result out_output)
-    set(project "${WORK_DIR}/${name}")
-    file(MAKE_DIRECTORY "${project}")
-    file(WRITE "${project}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.31)
-project(EmbedDirectoryArguments LANGUAGES NONE)
-# Loaded in a scope of its own, as add_subdirectory(WebFront) does: the function must not need a variable of that scope.
-function(load_webfront)
-    include(\"${ROOT}/cmake/WebFrontEmbedDirectory.cmake\")
-endfunction()
-load_webfront()
-add_library(app INTERFACE)
-add_library(other::app ALIAS app)
-${body}
-")
-    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${project}" -B "${project}/build"
-        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
-    set(${out_result} "${result}" PARENT_SCOPE)
-    set(${out_output} "${output}${error}" PARENT_SCOPE)
+# Every case is a block of one project with no language, configured once (26 configurations took 48 s under Windows, #966):
+# a refusal does not stop that configuration (WEBFRONT_EMBED_DIRECTORY_COLLECT_REFUSALS), so each block checks its own.
+# The blocks report their failures with SEND_ERROR, which fails the configuration after all of them ran.
+set(body "")
+function(add_case code)
+    string(APPEND body "${code}\n")
+    set(body "${body}" PARENT_SCOPE)
 endfunction()
 
-function(expect_failure name body pattern)
-    configure_case("${name}" "${body}" result output)
-    if(result EQUAL 0)
-        message(FATAL_ERROR "${name}: the configuration must fail")
-    endif()
-    string(REGEX REPLACE "[ \n]+" " " flat "${output}")
-    if(NOT flat MATCHES "${pattern}")
-        message(FATAL_ERROR "${name}: expected '${pattern}' in:\n${output}")
-    endif()
-    message(STATUS "${name}: refused as expected")
+# `call` must be refused with a message that matches `pattern`.
+function(expect_refusal name call pattern)
+    string(APPEND body "set_property(GLOBAL PROPERTY WEBFRONT_EMBED_DIRECTORY_REFUSAL \"\")
+${call}
+get_property(refusal GLOBAL PROPERTY WEBFRONT_EMBED_DIRECTORY_REFUSAL)
+if(refusal MATCHES [==[${pattern}]==])
+    message(STATUS [==[${name}: refused as expected]==])
+else()
+    message(SEND_ERROR [==[${name}: expected ']==] [==[${pattern}]==] \"', got '\${refusal}'\")
+endif()
+")
+    set(body "${body}" PARENT_SCOPE)
+endfunction()
+
+# `call` must be accepted; `name` labels the failure.
+function(expect_success name call)
+    string(APPEND body "set_property(GLOBAL PROPERTY WEBFRONT_EMBED_DIRECTORY_REFUSAL \"\")
+${call}
+get_property(refusal GLOBAL PROPERTY WEBFRONT_EMBED_DIRECTORY_REFUSAL)
+if(refusal)
+    message(SEND_ERROR \"${name}: refused: \${refusal}\")
+endif()
+")
+    set(body "${body}" PARENT_SCOPE)
 endfunction()
 
 set(ui "${WORK_DIR}/ui")
@@ -53,16 +54,163 @@ file(WRITE "${ui}/.git/HEAD" "x")
 file(WRITE "${ui}/notes.md" "skipped by its extension")
 file(WRITE "${ui}/@a@ b+~.svg" "<svg/>")
 
+set(project "${WORK_DIR}/project")
+set(build "${project}/build")
+
 # The accepted case: an alias target, EXCLUDE, the default class and namespace.
-configure_case(accepted "webfront_embed_directory(other::app \"${ui}/\" EXCLUDE \"(^|/)[.]\" \"[.]md$\")
-get_target_property(includes app INTERFACE_INCLUDE_DIRECTORIES)
+expect_success(accepted "webfront_embed_directory(other::app \"${ui}/\" EXCLUDE \"(^|/)[.]\" \"[.]md$\")")
+add_case("get_target_property(includes app INTERFACE_INCLUDE_DIRECTORIES)
 message(STATUS \"includes=\${includes}\")
 get_target_property(dependencies app MANUALLY_ADDED_DEPENDENCIES)
-message(STATUS \"dependencies=\${dependencies}\")" result output)
-if(NOT result EQUAL 0)
-    message(FATAL_ERROR "accepted: the configuration failed:\n${output}")
+message(STATUS \"dependencies=\${dependencies}\")")
+
+set(bad "${WORK_DIR}/bad")
+file(MAKE_DIRECTORY "${bad}")
+file(WRITE "${bad}/bad#name.txt" "x")
+file(WRITE "${bad}/index.html" "x")
+expect_refusal(name "webfront_embed_directory(app \"${bad}\")" "cannot serve '.*/bad#name[.]txt'.*EXCLUDE")
+add_case("add_library(excluded INTERFACE)")
+expect_success(excluded_name "webfront_embed_directory(excluded \"${bad}\" EXCLUDE \"#\")")
+expect_refusal(class "webfront_embed_directory(app \"${ui}\" CLASS 1UI)" "CLASS must be a C[+][+] identifier")
+expect_refusal(namespace "webfront_embed_directory(app \"${ui}\" NAMESPACE app::)" "NAMESPACE must be a C[+][+] namespace")
+expect_refusal(directory "webfront_embed_directory(app \"${WORK_DIR}/missing\")" "missing is not a directory")
+expect_refusal(target "webfront_embed_directory(nothing \"${ui}\")" "nothing is not a target")
+expect_refusal(keyword "webfront_embed_directory(app \"${ui}\" CLASS)" "keywords without a value: CLASS")
+# `app` already embeds EmbeddedDirectory, through its alias.
+expect_refusal(twice "webfront_embed_directory(other::app \"${ui}\" EXCLUDE \"(^|/)[.]\" \"[.]md$\")"
+    "app already embeds a class named EmbeddedDirectory")
+
+# A ';' in a name would split the list of the glob into paths that do not exist, which the build would then miss: each
+# position of the semicolon (inside, at either end, in a folder name) and the directory itself are refused at configure.
+foreach(case "inside|a;b.txt" "end|sub/end;" "start|sub/;start.txt" "folder|x;y/z.txt")
+    string(REPLACE "|" ";" case "${case}")
+    list(GET case 0 label)
+    list(SUBLIST case 1 -1 parts)
+    list(JOIN parts ";" relative)
+    set(semicolon "${WORK_DIR}/semicolon-${label}")
+    get_filename_component(parent "${semicolon}/${relative}" DIRECTORY)
+    file(MAKE_DIRECTORY "${parent}")
+    file(WRITE "${semicolon}/index.html" "x")
+    file(WRITE "${semicolon}/${relative}" "x")
+    expect_refusal(semicolon_${label} "webfront_embed_directory(app \"${semicolon}\")" "cannot serve a file whose path holds ';'.*EXCLUDE")
+endforeach()
+set(semicolon_directory "${WORK_DIR}/semi;colon")
+file(MAKE_DIRECTORY "${semicolon_directory}")
+file(WRITE "${semicolon_directory}/index.html" "x")
+expect_refusal(semicolon_directory "webfront_embed_directory(app \"${semicolon_directory}\")" "cannot embed a directory whose path holds ';'")
+
+# A C++ keyword or a reserved identifier would configure, then the generated header would not compile.
+foreach(class class final Asset0 Asset12 A__b open)
+    expect_refusal(class_${class} "webfront_embed_directory(app \"${ui}\" CLASS ${class})" "CLASS cannot be '${class}'")
+endforeach()
+foreach(namespace and app::int std::module app::__detail _App::ui)
+    string(MAKE_C_IDENTIFIER "${namespace}" label)
+    expect_refusal(namespace_${label} "webfront_embed_directory(app \"${ui}\" NAMESPACE ${namespace})" "NAMESPACE cannot hold '")
+endforeach()
+
+# A name WebFront declares under webfront (fs::File, fs::Multi, the fs::detail namespace) would be defined twice; in the
+# application's own namespace it is free.
+expect_refusal(webfront_file "webfront_embed_directory(app \"${ui}\" CLASS File)" "webfront::fs::File meets a name WebFront declares")
+expect_refusal(webfront_multi "webfront_embed_directory(app \"${ui}\" CLASS Multi NAMESPACE webfront::fs)" "meets a name WebFront declares")
+expect_refusal(webfront_detail "webfront_embed_directory(app \"${ui}\" CLASS detail)" "meets a name WebFront declares")
+expect_refusal(webfront_namespace "webfront_embed_directory(app \"${ui}\" CLASS UI NAMESPACE webfront::fs::File)" "meets a name WebFront declares")
+add_case("add_library(own_namespace INTERFACE)")
+expect_success(own_namespace "webfront_embed_directory(own_namespace \"${ui}\" CLASS File NAMESPACE app)")
+
+# Two targets whose names MAKE_C_IDENTIFIER makes equal (my-app, my_app) embed the same class side by side, each in a
+# directory and with a generator of its own.
+add_case("add_library(my-app INTERFACE)
+add_library(my_app INTERFACE)")
+expect_success(similar_dashed "webfront_embed_directory(my-app \"${ui}\" CLASS UI NAMESPACE app)")
+expect_success(similar_underscored "webfront_embed_directory(my_app \"${ui}\" CLASS UI NAMESPACE app)")
+add_case("foreach(target my-app my_app)
+    get_target_property(includes \${target} INTERFACE_INCLUDE_DIRECTORIES)
+    get_target_property(dependencies \${target} MANUALLY_ADDED_DEPENDENCIES)
+    message(STATUS \"\${target}: \${includes} \${dependencies}\")
+endforeach()")
+
+# The directory's path is not a glob pattern: ui[1] must not embed nothing, nor the sibling ui1 that [1] matches, and a
+# parent with * and ? must not widen the search. Every case lists the files of the directory it names.
+# Windows forbids * and ? in a name: there the parent keeps its brackets only.
+set(parent_case "parent|pa[r]e*n?t/ui")
+if(CMAKE_HOST_WIN32)
+    set(parent_case "parent|pa[r]ent/ui")
 endif()
-set(build "${WORK_DIR}/accepted/build")
+set(patterned_cases "")
+foreach(case "brackets|ui[1]" "${parent_case}" "nested|ui[[a]b]")
+    string(REPLACE "|" ";" case "${case}")
+    list(GET case 0 label)
+    list(GET case 1 relative)
+    set(patterned "${WORK_DIR}/glob-${label}/${relative}")
+    file(MAKE_DIRECTORY "${patterned}/sub")
+    file(WRITE "${patterned}/index.html" "x")
+    file(WRITE "${patterned}/sub/app.js" "x")
+    # Decoys that the path, read as a pattern, would match.
+    file(MAKE_DIRECTORY "${WORK_DIR}/glob-${label}/ui1" "${WORK_DIR}/glob-${label}/parent/ui")
+    file(WRITE "${WORK_DIR}/glob-${label}/ui1/decoy.txt" "x")
+    file(WRITE "${WORK_DIR}/glob-${label}/parent/ui/decoy.txt" "x")
+    add_case("add_library(glob_${label} INTERFACE)")
+    expect_success(glob_${label} "webfront_embed_directory(glob_${label} \"${patterned}\")")
+    list(APPEND patterned_cases ${label})
+endforeach()
+
+# An unpaired bracket in the directory's path would make CMake join the paths of its files into one.
+foreach(case "closing|ui]x" "opening|ui[x" "parent|p[a/ui")
+    string(REPLACE "|" ";" case "${case}")
+    list(GET case 0 label)
+    list(GET case 1 relative)
+    set(unpaired "${WORK_DIR}/unpaired-${label}/${relative}")
+    file(MAKE_DIRECTORY "${unpaired}/sub")
+    file(WRITE "${unpaired}/index.html" "x")
+    file(WRITE "${unpaired}/sub/app.js" "x")
+    expect_refusal(unpaired_${label} "webfront_embed_directory(app \"${unpaired}\")" "unpaired '\\[' or '\\]'")
+endforeach()
+
+# A directory with nothing to embed (empty, or every file excluded) is a mistake: the provider would serve nothing.
+file(MAKE_DIRECTORY "${WORK_DIR}/nothing")
+expect_refusal(empty_directory "webfront_embed_directory(app \"${WORK_DIR}/nothing\")" "no file to embed in .*/nothing")
+expect_refusal(all_excluded "webfront_embed_directory(app \"${ui}\" EXCLUDE \".\")" "no file to embed in .*/ui")
+
+# The project has one target of each case that embeds; `app` is an INTERFACE library, also reachable as other::app.
+file(WRITE "${project}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.31)
+project(EmbedDirectoryArguments LANGUAGES NONE)
+# Loaded in a scope of its own, as add_subdirectory(WebFront) does: the function must not need a variable of that scope.
+function(load_webfront)
+    include(\"${ROOT}/cmake/WebFrontEmbedDirectory.cmake\")
+endfunction()
+load_webfront()
+set_property(GLOBAL PROPERTY WEBFRONT_EMBED_DIRECTORY_COLLECT_REFUSALS ON)
+add_library(app INTERFACE)
+add_library(other::app ALIAS app)
+${body}")
+# The collection is the test's: one refused call, outside it, must stop a configuration.
+file(WRITE "${WORK_DIR}/fatal/CMakeLists.txt" "cmake_minimum_required(VERSION 3.31)
+project(EmbedDirectoryRefusal LANGUAGES NONE)
+include(\"${ROOT}/cmake/WebFrontEmbedDirectory.cmake\")
+webfront_embed_directory(nothing \"${ui}\")
+message(STATUS \"still configuring\")
+")
+
+# The projects have no language: a generator that does not look for a compiler or a Visual Studio instance configures them
+# faster. Ninja is a requirement of the tests; without it the default generator stays.
+find_program(ninja NAMES ninja)
+set(generator)
+if(ninja)
+    set(generator -G Ninja)
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" ${generator} -S "${WORK_DIR}/fatal" -B "${WORK_DIR}/fatal/build"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR output MATCHES "still configuring" OR NOT error MATCHES "nothing is not a target")
+    message(FATAL_ERROR "A refused call must stop the configuration:\n${output}${error}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" ${generator} -S "${project}" -B "${build}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "The configuration of the cases failed:\n${output}${error}")
+endif()
+set(configured "${output}")
+message("${configured}")
+
 if(NOT output MATCHES "includes=${build}/webfront_embed/app\n" OR NOT output MATCHES "dependencies=webfront_embed_app_EmbeddedDirectory\n")
     message(FATAL_ERROR "accepted: the target must include the generated directory and depend on its generation:\n${output}")
 endif()
@@ -72,7 +220,6 @@ set(expected "@a@ b+~.svg\nempty.css\nindex.html\nsub/deeper/forty-one.txt\nsub/
 if(NOT listed STREQUAL expected)
     message(FATAL_ERROR "accepted: the manifest must list the kept files, sorted:\n${listed}\nexpected:\n${expected}")
 endif()
-
 # The renderer, as the build runs it.
 set(header "${build}/webfront_embed/app/EmbeddedDirectory.hpp")
 execute_process(COMMAND "${CMAKE_COMMAND}" "-DDIRECTORY=${ui}" "-DMANIFEST=${manifest}" -DCLASS=EmbeddedDirectory
@@ -101,129 +248,24 @@ if(rendered MATCHES "DS_Store|HEAD|notes[.]md|Asset5")
 endif()
 message(STATUS "accepted: manifest and header as expected")
 
-set(bad "${WORK_DIR}/bad")
-file(MAKE_DIRECTORY "${bad}")
-file(WRITE "${bad}/bad#name.txt" "x")
-file(WRITE "${bad}/index.html" "x")
-expect_failure(name "webfront_embed_directory(app \"${bad}\")" "cannot serve '.*/bad#name[.]txt'.*EXCLUDE")
-expect_failure(excluded_name "webfront_embed_directory(app \"${bad}\" EXCLUDE \"#\")
-message(FATAL_ERROR \"excluded-ok\")" "excluded-ok")
-expect_failure(class "webfront_embed_directory(app \"${ui}\" CLASS 1UI)" "CLASS must be a C[+][+] identifier")
-expect_failure(namespace "webfront_embed_directory(app \"${ui}\" NAMESPACE app::)" "NAMESPACE must be a C[+][+] namespace")
-expect_failure(directory "webfront_embed_directory(app \"${WORK_DIR}/missing\")" "missing is not a directory")
-expect_failure(target "webfront_embed_directory(nothing \"${ui}\")" "nothing is not a target")
-expect_failure(keyword "webfront_embed_directory(app \"${ui}\" CLASS)" "keywords without a value: CLASS")
-expect_failure(twice "webfront_embed_directory(app \"${ui}\" EXCLUDE \"(^|/)[.]\" \"[.]md$\")
-webfront_embed_directory(other::app \"${ui}\" EXCLUDE \"(^|/)[.]\" \"[.]md$\")" "app already embeds a class named EmbeddedDirectory")
 
-# A ';' in a name would split the list of the glob into paths that do not exist, which the build would then miss: each
-# position of the semicolon (inside, at either end, in a folder name) and the directory itself are refused at configure.
-foreach(case "inside|a;b.txt" "end|sub/end;" "start|sub/;start.txt" "folder|x;y/z.txt")
-    string(REPLACE "|" ";" case "${case}")
-    list(GET case 0 label)
-    list(SUBLIST case 1 -1 parts)
-    list(JOIN parts ";" relative)
-    set(semicolon "${WORK_DIR}/semicolon-${label}")
-    get_filename_component(parent "${semicolon}/${relative}" DIRECTORY)
-    file(MAKE_DIRECTORY "${parent}")
-    file(WRITE "${semicolon}/index.html" "x")
-    file(WRITE "${semicolon}/${relative}" "x")
-    expect_failure(semicolon_${label} "webfront_embed_directory(app \"${semicolon}\")" "cannot serve a file whose path holds ';'.*EXCLUDE")
-endforeach()
-set(semicolon_directory "${WORK_DIR}/semi;colon")
-file(MAKE_DIRECTORY "${semicolon_directory}")
-file(WRITE "${semicolon_directory}/index.html" "x")
-expect_failure(semicolon_directory "webfront_embed_directory(app \"${semicolon_directory}\")" "cannot embed a directory whose path holds ';'")
-
-# A C++ keyword or a reserved identifier would configure, then the generated header would not compile.
-foreach(class class final Asset0 Asset12 A__b open)
-    expect_failure(class_${class} "webfront_embed_directory(app \"${ui}\" CLASS ${class})" "CLASS cannot be '${class}'")
-endforeach()
-foreach(namespace and app::int std::module app::__detail _App::ui)
-    string(MAKE_C_IDENTIFIER "${namespace}" label)
-    expect_failure(namespace_${label} "webfront_embed_directory(app \"${ui}\" NAMESPACE ${namespace})" "NAMESPACE cannot hold '")
-endforeach()
-
-# A name WebFront declares under webfront (fs::File, fs::Multi, the fs::detail namespace) would be defined twice; in the
-# application's own namespace it is free.
-expect_failure(webfront_file "webfront_embed_directory(app \"${ui}\" CLASS File)" "webfront::fs::File meets a name WebFront declares")
-expect_failure(webfront_multi "webfront_embed_directory(app \"${ui}\" CLASS Multi NAMESPACE webfront::fs)" "meets a name WebFront declares")
-expect_failure(webfront_detail "webfront_embed_directory(app \"${ui}\" CLASS detail)" "meets a name WebFront declares")
-expect_failure(webfront_namespace "webfront_embed_directory(app \"${ui}\" CLASS UI NAMESPACE webfront::fs::File)" "meets a name WebFront declares")
-configure_case(own_namespace "webfront_embed_directory(app \"${ui}\" CLASS File NAMESPACE app)" result output)
-if(NOT result EQUAL 0)
-    message(FATAL_ERROR "own_namespace: app::File must be accepted:\n${output}")
-endif()
-
-# Two targets whose names MAKE_C_IDENTIFIER makes equal (my-app, my_app) embed the same class side by side, each in a
-# directory and with a generator of its own.
-configure_case(similar_targets "add_library(my-app INTERFACE)
-add_library(my_app INTERFACE)
-webfront_embed_directory(my-app \"${ui}\" CLASS UI NAMESPACE app)
-webfront_embed_directory(my_app \"${ui}\" CLASS UI NAMESPACE app)
-foreach(target my-app my_app)
-    get_target_property(includes \${target} INTERFACE_INCLUDE_DIRECTORIES)
-    get_target_property(dependencies \${target} MANUALLY_ADDED_DEPENDENCIES)
-    message(STATUS \"\${target}: \${includes} \${dependencies}\")
-endforeach()" result output)
-if(NOT result EQUAL 0)
-    message(FATAL_ERROR "similar_targets: both targets must be accepted:\n${output}")
-endif()
-string(REGEX MATCH "my-app: ([^ ]+) ([^\n]+)\n" dashed "${output}")
+string(REGEX MATCH "my-app: ([^ ]+) ([^\n]+)\n" dashed "${configured}")
 set(dashed_dirs "${CMAKE_MATCH_1}")
 set(dashed_generator "${CMAKE_MATCH_2}")
-string(REGEX MATCH "my_app: ([^ ]+) ([^\n]+)\n" underscored "${output}")
+string(REGEX MATCH "my_app: ([^ ]+) ([^\n]+)\n" underscored "${configured}")
 set(underscored_dirs "${CMAKE_MATCH_1}")
 set(underscored_generator "${CMAKE_MATCH_2}")
 if(NOT dashed OR NOT underscored OR dashed_dirs STREQUAL underscored_dirs OR dashed_generator STREQUAL underscored_generator
         OR NOT underscored_dirs MATCHES "/webfront_embed/my_app$" OR NOT dashed_dirs MATCHES "/webfront_embed/my_app_[0-9a-f]+$")
-    message(FATAL_ERROR "similar_targets: each target needs its own directory and generator:\n${output}")
+    message(FATAL_ERROR "similar_targets: each target needs its own directory and generator:\n${configured}")
 endif()
 message(STATUS "similar_targets: ${dashed_generator} and ${underscored_generator}")
 
-# The directory's path is not a glob pattern: ui[1] must not embed nothing, nor the sibling ui1 that [1] matches, and a
-# parent with * and ? must not widen the search. Every case lists the files of the directory it names.
-# Windows forbids * and ? in a name: there the parent keeps its brackets only.
-set(parent_case "parent|pa[r]e*n?t/ui")
-if(CMAKE_HOST_WIN32)
-    set(parent_case "parent|pa[r]ent/ui")
-endif()
-foreach(case "brackets|ui[1]" "${parent_case}" "nested|ui[[a]b]")
-    string(REPLACE "|" ";" case "${case}")
-    list(GET case 0 label)
-    list(GET case 1 relative)
-    set(patterned "${WORK_DIR}/glob-${label}/${relative}")
-    file(MAKE_DIRECTORY "${patterned}/sub")
-    file(WRITE "${patterned}/index.html" "x")
-    file(WRITE "${patterned}/sub/app.js" "x")
-    # Decoys that the path, read as a pattern, would match.
-    file(MAKE_DIRECTORY "${WORK_DIR}/glob-${label}/ui1" "${WORK_DIR}/glob-${label}/parent/ui")
-    file(WRITE "${WORK_DIR}/glob-${label}/ui1/decoy.txt" "x")
-    file(WRITE "${WORK_DIR}/glob-${label}/parent/ui/decoy.txt" "x")
-    configure_case(glob_${label} "webfront_embed_directory(app \"${patterned}\")" result output)
-    if(NOT result EQUAL 0)
-        message(FATAL_ERROR "glob_${label}: the configuration failed:\n${output}")
-    endif()
-    file(READ "${WORK_DIR}/glob_${label}/build/webfront_embed/app.EmbeddedDirectory.files" listed)
+foreach(label IN LISTS patterned_cases)
+    # The directory of a target that is a C identifier keeps its name.
+    file(READ "${build}/webfront_embed/glob_${label}.EmbeddedDirectory.files" listed)
     if(NOT listed STREQUAL "index.html\nsub/app.js\n")
-        message(FATAL_ERROR "glob_${label}: ${patterned} must embed its own two files, not:\n${listed}")
+        message(FATAL_ERROR "glob_${label}: must embed its own two files, not:\n${listed}")
     endif()
-    message(STATUS "glob_${label}: the files of ${relative}")
+    message(STATUS "glob_${label}: its own files")
 endforeach()
-
-# An unpaired bracket in the directory's path would make CMake join the paths of its files into one.
-foreach(case "closing|ui]x" "opening|ui[x" "parent|p[a/ui")
-    string(REPLACE "|" ";" case "${case}")
-    list(GET case 0 label)
-    list(GET case 1 relative)
-    set(unpaired "${WORK_DIR}/unpaired-${label}/${relative}")
-    file(MAKE_DIRECTORY "${unpaired}/sub")
-    file(WRITE "${unpaired}/index.html" "x")
-    file(WRITE "${unpaired}/sub/app.js" "x")
-    expect_failure(unpaired_${label} "webfront_embed_directory(app \"${unpaired}\")" "unpaired '\\[' or '\\]'")
-endforeach()
-
-# A directory with nothing to embed (empty, or every file excluded) is a mistake: the provider would serve nothing.
-file(MAKE_DIRECTORY "${WORK_DIR}/nothing")
-expect_failure(empty_directory "webfront_embed_directory(app \"${WORK_DIR}/nothing\")" "no file to embed in .*/nothing")
-expect_failure(all_excluded "webfront_embed_directory(app \"${ui}\" EXCLUDE \".\")" "no file to embed in .*/ui")

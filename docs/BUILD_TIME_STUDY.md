@@ -15,7 +15,7 @@ runs; Linux runs are steadier.
 | Change | Effect |
 |---|---|
 | `--parallel 4` on the desktop builds | Linux `tests` 280 -> 170 s cold, `all` 520 -> 255-375 s; Windows `tests` 820 -> 640 s, `all` 1240 -> 1080 s. Peak memory stays under 1 GB. |
-| The 13 heavy unit tests compile four to a file (`WEBFRONT_TEST_UNITY_BATCH=4`, the default) | Windows cold 640 -> 355 s, `WebFront.hpp` changed 298 -> 111 s; Linux 202 -> 143 s and 88 -> 45 s. Less memory. |
+| The heavy unit tests (the `_heavy` list of `test/unit/CMakeLists.txt`, 24 since #966) compile four to a file (`WEBFRONT_TEST_UNITY_BATCH=4`, the default) | Windows cold 640 -> 355 s, `WebFront.hpp` changed 298 -> 111 s; Linux 202 -> 143 s and 88 -> 45 s. Less memory. |
 | MSVC `/analyze` and the examples only in the master and weekly tier | `/analyze` is about 22 % of a Windows build (640 -> 497 s cold); the examples about 190 s of compiler time. |
 | The reproducibility builds only when a pull request changes their inputs | About 45 s of worker time per job (`SelfBuildRepeat`, `SelfBuildRefresh`). |
 | `JourneyEmbeddedBuild` and `LifeEmbeddedBuild` do not hold `webfront_port_9002` | They only compile; the lock had serialised 175 s (Linux) and 203 s (Windows) of tests. |
@@ -156,6 +156,133 @@ inspectors and the developer machinery (an opt-out macro) would save about 1.5 s
 replacing the stdexec senders of the server and of the bridge by plain coroutines (a rewrite of ADR-006's execution model),
 or compiling the application once in a library (excluded by ADR-001). What #766 delivered is the light header of ADR-029: a
 secondary unit at 2.3 s with GCC and 4.2 s with MSVC, under the 5 s of the issue.
+
+## What the HTTPS browser test compiles (#977)
+
+`webtest_tls` compiled the sources of `webtest` a second time, with `tls::Server` as the network: the application type
+changes, so no object file was shared. It is now `test/web/TlsBrowserTest.cpp`, one unit with the few callbacks of the
+specs that depend on the transport. Linux, g++ 15, Release with CEF, two compiles at a time, one run: the units of
+`webtest` that the program repeated take 337 s of compiler time in all, `TlsBrowserTest.cpp` takes 85 s.
+
+`WebFrontCEFHTTPSIntegration` runs `specs/tls-specs.mjs` (10 specs): `https:` and `wss:`, the origin checks of the bridge,
+messages over a TLS record and over 64 KiB in both directions, a WebSocket closed by the page, calls from C++ including from another thread, a streamed
+reply, and a read bound by a `Secure` cookie.
+
+No longer run over HTTPS: the rest of `webfront-specs.mjs` (bridge types and their refusals, DOM islands, forms,
+inspectors and watches, MCP view, media ranges, spaces, reconnection, a failing route). `WebFrontBrowserIntegration` runs
+all of it over HTTP, so their contracts stay tested; what no test runs any more is their combination with TLS, in
+particular a hosted MCP view opened from an `https:` origin.
+
+## Windows: what each unit of a pull request costs (#974)
+
+Measured on 2026-12-16 by `.github/workflows/MeasureBuildCost.yml` (run by hand: `gh workflow run MeasureBuildCost.yml`),
+which runs `.github/measure/measure.ps1`: `windows-2025` with 4 vCPU, image 20261207.335.1 (one run on 20261213.340.1),
+MSVC 14.52.37025, the options of the Windows job of a pull request (Release, no examples, no `/analyze`, WebView2, native
+rendering), `cmake --build build --parallel 4` from an empty tree. It reads and writes no shared compiler cache. These are
+times of the whole build of one configuration; they do not compare with the single units of #766 or the local runs of #435.
+
+Three builds without grouping (`WEBFRONT_TEST_UNITY_BATCH=0`, no compiler cache) took 2435, 2460 and 3133 s: **2460 s**
+(41 min) in the median, 9671 s of compiler time over 159 units. Three builds as a pull request does them (groups of 4, a
+local sccache that starts empty) took 1804, 2631 and 2703 s, median **2631 s**; a warm cache brings it to 13 s, and a line
+added to `WebFront.hpp` costs 2072 s. The two variants ran on machines of different speed and only one pays for a cache, so
+their wall times do not compare. Within one build they do: the 24 heavy files of `tests` cost 0.46 times the rest of the
+build when compiled apart (3051 s for 6444 s) and 0.28 times when grouped (1573 s for 5441 s).
+
+The program `tests` takes 61 % of the compiler time without grouping and `webtest` 10 %; every other program is a single
+unit of 2.7 % or less. The first 25 units make 45 %. Medians of the three builds without grouping, four compiles at a time:
+
+| Unit | Program | Seconds | Share |
+|---|---|---:|---:|
+| `WebFrontTests.cpp` | `tests` | 277 | 2.9 % |
+| `FrontendLifecycle.cpp` | `frontend_lifecycle` | 257 | 2.7 % |
+| `ViewAssociationTests.cpp` | `tests` | 236 | 2.4 % |
+| `DeveloperTests.cpp` | `tests` | 235 | 2.4 % |
+| `AutomationHost.cpp` | `automation_host` | 221 | 2.3 % |
+| `FrontendContractTests.cpp` | `tests` | 206 | 2.1 % |
+| `McpApplicationTests.cpp` | `tests` | 202 | 2.1 % |
+| `AutomationStateTests.cpp` | `tests` | 196 | 2.0 % |
+| `JasmineTest.cpp` | `webtest` | 192 | 2.0 % |
+| `JasmineLists.cpp` | `webtest` | 184 | 1.9 % |
+| `McpCallTests.cpp` | `tests` | 170 | 1.8 % |
+| `SpaceTests.cpp` | `tests` | 169 | 1.8 % |
+| `DeferredCallTests.cpp` | `tests` | 164 | 1.7 % |
+
+With groups of 4, the largest units of the build are the six groups: 511, 490, 349, 326, 310 and 168 s (medians).
+
+Where the time goes, for the heaviest units recompiled alone (`/Bt+`, `/d1reportTime`, first build): the code generator
+(`c2`) takes the larger part, 27 to 65 s against 22 to 36 s for the front end (`c1xx`); `FrontendLifecycle.cpp` is the
+exception (53 s of front end for 50 s). In the front end, reading the headers is about 10 s whatever the unit, and the
+rest is class and function definitions, template instantiations included.
+
+To treat first: the grouped heavy files of `tests`, which bound the build, then `frontend_lifecycle`, `automation_host` and
+the units of `webtest`. Parsing is a minority of the time (about 10 s of a unit that takes a minute or more alone): what costs is what the
+units instantiate and generate.
+
+## Which test units could use the light header (#975)
+
+None of the unit tests. Of the files of `test/unit` that include `WebFront.hpp`, all instantiate the application, use
+`BasicUI`, which that header defines (`JsFunctionSenderTests`), or have the header as their subject (`CEFMacrosTests`,
+`VideoEncoderTest`). `BridgeLightPage` already uses `Bridge.hpp`.
+
+In `webtest`, the callbacks that only exchange values (the echoes of lists, containers and bitsets) were moved to a unit of
+their own on `Bridge.hpp`, and not adopted. MSVC 14.52.37025 on an i7-8700, four compiles at a time, one clean build of each: the
+seven units of `webtest` took 428 s of compiler time before, the eight after took 433 s. The new unit costs 18 s, and every
+unit that keeps `WebFront.hpp` and the application costs 45 s or more whatever it defines: moving callbacks out of such a
+unit saves nothing unless the unit itself disappears.
+
+## Merging test programs that instantiate the same application (#976)
+
+Adopted for one pair: `code_sandbox` and `code_mode_replay` are now `code_engine_tests`, compiled as one unit
+(`UNITY_BUILD`), with one command and one process per CTest case (`CodeSandbox`, `CodeModeReplay`). MSVC 14.52.37025 on
+an i7-8700, one compile at a time, two runs: apart they took 40 to 42 s each, together they take 42 s. A change to either
+file costs what it cost before. Two translation units in one program would have saved a link only.
+
+The other programs, with what they instantiate and their compiler time on the hosted runner (medians of #974):
+
+| Program | Application | Seconds |
+|---|---|---:|
+| `frontend_lifecycle` | test frontends of its own, three application types | 257 |
+| `automation_host` | developer application, driver frontend | 221 |
+| `webview2_surface` | native rendering host | 148 |
+| `developer_integration` | developer application, test frontend, fixture filesystem | 143 |
+| `mcp_code_example` | the example, built so that it does not drift | 141 |
+| `jasmine_consumer` | `BasicWF`, driver frontend, `DefaultFS` | 140 |
+| `webfront-wf` | the driver's application | 140 |
+| `mcp_measure_recipe` | `webfront::WebFront` | 134 |
+| `webview2_transport_contracts` | WebView2 transport | 134 |
+| `mcp_measure_example` | the example | 132 |
+| `host_loop_video`, `reference_host`, `image_stream_example`, `tls_interop`, `webview2_lifecycle` | one each | 101 to 122 |
+| `mcp_view_test`, `mcp_declarations`, `multi_instance` | `webfront::WebFront` | 82 to 116 |
+| `inspector_distribution`, `mcp_distribution` | compiled with `WEBFRONT_DISTRIBUTION=1` | 103, 24 |
+
+Not merged, because nothing was measured: `mcp_view_test`, `mcp_measure_recipe`, `mcp_declarations` and `multi_instance`
+share `webfront::WebFront`, the next candidates, but the first two generate views of the same name. Not candidates: the
+programs whose start-up, watchdog or native close is what the case proves, those of another distribution or frontend type,
+and the examples.
+
+## Windows pull requests without optimization (#978)
+
+Adopted: a Windows pull request into `develop` compiles with `/Od /Ob0 /DNDEBUG /wd4702`, and `webtest` with `/O2`
+(`WEBFRONT_WEBTEST_OPTIMIZE`). Pushes and the full tier keep `/O2`. Measured on 2026-12-16 by the workflow of #974, three
+runs of each on `windows-2025` (runs 49847983016, 49862699073 and 49871638500), medians, local cache empty at the start:
+
+| | `/O2` | `/Od` everywhere | `/Od`, `webtest` at `/O2` |
+|---|---:|---:|---:|
+| Cold build | 2631 s | 1062 s | 1121 s |
+| Warm cache | 13 s | 16 s | 16 s |
+| `WebFront.hpp` changed | 2072 s | 751 s | 859 s |
+| Standard tier | 350 s | 404 s | 366 s |
+| Object files | 2.3 GB | 3.0 GB | 2.9 GB |
+
+- `/Od` everywhere is not usable: in all three runs the Jasmine suite of `webtest` passed the time limit of the driver (80 s,
+  25 to 50 s at `/O2`), while reading a stream of a hundred thousand values from C++. No test limit was lengthened.
+- With `webtest` optimized, two runs passed all 217 tests; in the third `DeveloperBrowserIntegration-hot` failed, a case
+  that also fails now and then at `/O2`. One `/Od` run everywhere also ended `CodeModeReplay` on an incomplete HTTP answer,
+  not seen in the three runs of the adopted setting.
+- At `/Od`, MSVC reports C4702 (unreachable code) 736 times where `/O2` reports none; it is disabled for that build only.
+- The cache of an `/O2` build serves no `/Od` compile. The job `windows-pr-cache` builds the `/Od` set on each push to
+  `develop`; without it an ordinary pull request would compile everything, where it takes about 5 minutes today
+  (83 to 96 % of hits).
 
 ## Run time
 
