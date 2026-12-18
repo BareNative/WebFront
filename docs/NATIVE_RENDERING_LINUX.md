@@ -162,6 +162,17 @@ let events through to the picture, and this layout does not try to make it. An a
 the pointer directly lists the adjacent layout as its fallback; a window that failed qualification offers nothing, and the
 adjacent window of the same display still offers its own configuration.
 
+**What the user sees.** The proof paints flat test colours and lasts more than a second (#1050). The window is at an opacity
+of 0.004 meanwhile and gets the opacity it had back before `qualifyOverlay()` returns, so an application that shows its
+window and then qualifies it appears once the display is judged; under a compositor nothing of the proof is seen (a bare
+X server without a compositing manager ignores the opacity and shows a dark window). The renderer is read below the
+window's opacity, so a display that does not qualify is refused as before.
+
+**The proof is not retained between launches.** What it measures depends on the compositor, the GSK renderer, the GPU and
+its driver, the WebKit and GTK builds, and on the state of the session (a locked or blanked screen paints nothing). No key
+read at start-up covers all of them, and a stale acceptance would offer an overlay that hides the scene. Since the proof is
+no longer visible, its cost is a little over a second of start-up.
+
 The proof runs before a session attaches: it shows its own scene in the picture and refuses to run once a session has, or is
 making, the surface of the window (it would otherwise disturb the engine's sink), and it needs a window of at least 128
 logical units. It waits a second after loading the probe page before the first draw: a draw made too early was seen to keep

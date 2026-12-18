@@ -168,6 +168,7 @@ public:
     void (*overlayAdd)(Object, Object)                        = symbol<decltype(overlayAdd)>("gtk_overlay_add_overlay");
     void (*overlayRemove)(Object, Object)                     = symbol<decltype(overlayRemove)>("gtk_overlay_remove_overlay");
     Object (*widgetPick)(Object, double, double, int)         = symbol<decltype(widgetPick)>("gtk_widget_pick");
+    double (*widgetGetOpacity)(Object)                        = symbol<decltype(widgetGetOpacity)>("gtk_widget_get_opacity");
     void (*unfullscreen)(Object)                              = symbol<decltype(unfullscreen)>("gtk_window_unfullscreen");
     int (*isFullscreen)(Object)                               = symbol<decltype(isFullscreen)>("gtk_window_is_fullscreen");
     int (*isAncestor)(Object, Object)                         = symbol<decltype(isAncestor)>("gtk_widget_is_ancestor");
@@ -737,10 +738,15 @@ public:
         bool          pageHasViewport{false};  ///< The page was laid out with a size: `innerWidth`, `innerHeight` and `devicePixelRatio`.
         std::string   diagnostic{};
     };
+    /// The opacity of the window while it is being qualified: one step of the 255 GTK keeps.
+    static constexpr double probeOpacity = 0.004;
     /// Qualifies the overlay layout on this window and display: loads a probe page with a transparent background and an opaque
     /// control over a scene of a known colour, renders the widget tree and reads the pixels back. `overlay` is offered only if the
     /// scene shows through the page, the control is drawn over the scene, and the page receives the inputs. On the interface
     /// thread, with the window shown. The outcome stays in `overlayProof()`; a refusal has its reason there and in `offer()`.
+    ///
+    /// The proof takes more than a second and paints test colours: the window is all but transparent meanwhile, and gets its
+    /// opacity back before this returns. A window shown before the call therefore appears once the display is judged.
     ///
     /// `probePage` replaces the page of the proof: for a test that must see a page which hides the scene refused.
     std::expected<OverlayProof, std::string>         qualifyOverlay(std::string probePage = {});
@@ -1651,6 +1657,24 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
             flag = false;
         }
     } qualifyingNow{qualifying};
+    // The probe paints flat test colours in the window (#1050): it does so at an opacity nobody sees, and the window gets
+    // back the opacity it had, on every way out. Not 0: GTK then draws nothing, and WebKit would wait for a frame for ever.
+    // What the renderer composites is read from the content, which the window's opacity does not reach.
+    struct Unseen {
+        std::shared_ptr<bool> alive;
+        const Object&         toplevel;
+        const double          before;
+        Unseen(std::shared_ptr<bool> windowAlive, const Object& target)
+            : alive(std::move(windowAlive)), toplevel(target), before(detail::gtk().widgetGetOpacity(target)) {
+            api().widgetOpacity(target, std::min(before > 0 ? before : 1.0, probeOpacity));
+        }
+        ~Unseen() {
+            if (*alive && toplevel)  // the user may have closed the window during the probe
+                api().widgetOpacity(toplevel, before);
+        }
+        Unseen(const Unseen&)            = delete;
+        Unseen& operator=(const Unseen&) = delete;
+    } unseen{aliveFlag, window};
     // The upload is B, G, R, A in memory whatever the byte order of the machine.
     const auto putBgra = [](std::uint8_t* where, std::uint32_t argb) {
         where[0] = static_cast<std::uint8_t>(argb);
