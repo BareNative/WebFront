@@ -37,8 +37,8 @@ set_target_properties(webfront_mobile_tests PROPERTIES MACOSX_BUNDLE OFF)
 # A real application on the simulator: the page, resources and bridge of UIKitWKWebViewFrontend with no socket (RunUIKitDirectView.sh).
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   add_executable(webfront_uikit_direct_view app/UIKitDirectView.cpp
-      app/uikit-direct.html app/uikit-direct.mjs app/uikit-frame.html)
-  set_source_files_properties(app/uikit-direct.html app/uikit-direct.mjs app/uikit-frame.html PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+      app/uikit-direct.html app/uikit-direct.mjs app/uikit-frame.html app/uikit-second.html app/uikit-second.mjs)
+  set_source_files_properties(app/uikit-direct.html app/uikit-direct.mjs app/uikit-frame.html app/uikit-second.html app/uikit-second.mjs PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   target_link_libraries(webfront_uikit_direct_view PRIVATE WebFront WebFront_warnings WebFront_options)
   webfront_link_uikit(webfront_uikit_direct_view)
   webfront_uikit_bundle(webfront_uikit_direct_view IDENTIFIER org.webfront.tests.uikit-direct-view)

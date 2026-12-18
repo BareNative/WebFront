@@ -43,6 +43,17 @@ int main(int argc, char** argv) {
 - **Scenes.** With the SDK of iOS 26 and later UIKit stops an application that does not adopt the scene lifecycle. `UIKitHost.hpp` does it
   for you (the scene delegate class `WebFrontSceneDelegate`, named by the Info.plist `webfront_uikit_bundle()` writes); an application
   that has its own scenes calls `attachTo()` with the view controller of its scene instead.
+- **Several scenes (iPad windows).** Each scene is one view and one `UI`: call `UIKitWKWebViewFrontend::openScene(viewController, page)` from
+  `scene:willConnectToSession:` of the further scene, and `closeScene(viewController)` when it disconnects (its connection closes like a
+  lost one, ADR-004). Scenes share the application's functions and handlers and nothing else: two scenes are two `UI`, with their own
+  connections, messages and pageId. Only the first scene is published as the native window (`NativeWindowKind::uikit`).
+- **Threads.** The engine delivers messages on the main thread. The bridge hands each one to the server's execution context before any
+  application decoding, so a callback never runs on the main thread unless you decide it (`ui.uiExecutor()`); C++ sends from any thread
+  and returns to the main thread for the engine. The completion rules are those of the HTML path ([ASYNC_EXECUTION](ASYNC_EXECUTION.md));
+  no difference was found. The public API shows `void*` for view controllers and no Objective-C type: a Swift host passes
+  `Unmanaged.passUnretained(controller).toOpaque()`.
+- **SwiftUI.** No `UIViewRepresentable` is provided: a SwiftUI application wraps a `UIViewController` of its own and passes it to
+  `attachTo()`. The application decides how its views are made; WebFront never owns a controller.
 - **`directView` is required.** The HTTP path would need a listening socket; use it only to debug the page from a browser.
 - **Distribution.** Use an embedded provider (`NativeAppWithAssets<Provider>`): the application starts no development server and
   downloads nothing at run time.
@@ -61,14 +72,14 @@ int main(int argc, char** argv) {
 
 ## Limits
 
-- One page at a time; no secondary windows, window control or menus (`WindowOptions` is ignored).
+- One page per scene; no secondary windows, window control or menus (`WindowOptions` is ignored).
 - No suspension, memory-warning or scene-disconnection handling yet (#1095): do not rely on the session surviving a trip to the background.
 - Not qualified on a physical iPhone or iPad, nor on an iOS older than 27.3.
-- The application's MCP and the code mode of the agent are not offered on iOS (#1094).
+- The application's MCP and the code mode of the agent are not offered on iOS.
 
 ## Tests
 
 `test/mobile/` builds the unit scenarios that need nothing of a desktop and `webfront_uikit_direct_view`, a real application that
 `test/mobile/RunUIKitDirectView.sh` installs on a booted simulator: it checks the handshake over the channel, calls in both directions,
 a 70,000-byte typed array, an error and a missing function, the view attestation, a second connection, the refusal of a frame, a POST
-body, a `Range` request, and that the process listens on no TCP port.
+body, a `HEAD` and a `Range` request, a second scene with its own `UI`, and that the process listens on no TCP port.

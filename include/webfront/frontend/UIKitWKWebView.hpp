@@ -31,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #if defined(WEBFRONT_EMBED_UIKIT) && WEBFRONT_TARGET_IOS && !defined(_WIN32)
     #include "ObjCRuntime.hpp"
@@ -126,7 +127,7 @@ struct Session {
     Session(const Session&)            = delete;
     Session& operator=(const Session&) = delete;
 
-    void create() {
+    void create(id host) {
         if (!options.launch.direct)
             throw std::logic_error("UIKitWKWebViewFrontend: iOS pages come from the application's own scheme; set WebFrontConfig::directView "
                                    "(the HTTP path needs a listening socket, which this frontend does not give a page by default)");
@@ -159,14 +160,14 @@ struct Session {
         }
         addScript(manager, webfront::detail::viewSecretScript(options.launch.secret, options.launch.origin));
 
-        const CGRect bounds = send<CGRect>(send(container, "view"), "bounds");
+        const CGRect bounds = send<CGRect>(send(host, "view"), "bounds");
         webView             = send(send(type("WKWebView"), "alloc"), "initWithFrame:configuration:", bounds, configuration);
         send<void>(configuration, "release");
         send<void>(webView, "setNavigationDelegate:", navigationDelegate);
         if (send<BOOL>(webView, "respondsToSelector:", sel_registerName("setInspectable:")))
             send<void>(webView, "setInspectable:", static_cast<BOOL>(options.contentPolicy.devToolsEnabled));
         send<void>(webView, "setAutoresizingMask:", static_cast<unsigned long>(2 | 16));  // flexible width and height
-        controller = container;
+        controller = host;
         send<void>(send(controller, "view"), "addSubview:", webView);
     }
 
@@ -470,8 +471,18 @@ inline void initialize() {
         throw std::runtime_error("UIKitWKWebViewFrontend: iOS or iPadOS 16.4 or newer is required");
 }
 
-/// The session lives until the application closes it (or the process ends): open() returns once the view is attached.
-inline std::unique_ptr<Session> live;
+/// The scenes' sessions live until the application closes them (or the process ends): open() returns once the first view is attached.
+/// A scene is one view and, for the bridge, one `UI`; what the first one was opened with serves the others.
+inline std::vector<std::unique_ptr<Session>> live;
+inline std::string                           openedAddress, openedPort;
+inline ViewOptions                           openedOptions;
+
+inline Session* sceneOf(id controller) {
+    for (auto& session : live)
+        if (session->controller == controller)
+            return session.get();
+    return nullptr;
+}
 
 }  // namespace webfront::frontend::detail::uikit
 #endif
@@ -515,11 +526,11 @@ struct UIKitWKWebViewFrontend : EmbeddedFrontend<UIKitWKWebViewFrontend> {
         initialize();
         if (!container)
             throw std::logic_error("UIKitWKWebViewFrontend: call attachTo(viewController) before show()");
-        if (live)
-            throw std::logic_error("UIKitWKWebViewFrontend: a session is already open; a process shows one page at a time");
+        if (!live.empty())
+            throw std::logic_error("UIKitWKWebViewFrontend: a session is already open; further scenes use openScene()");
         Object pool(send(type("NSAutoreleasePool"), "new"));
         auto   session = std::make_unique<Session>(detail::applicationUrl(address, port, file, options.launch.origin), options);
-        session->create();
+        session->create(container);
         auto& host = uiExecutorHostOf<UIKitWKWebViewFrontend>();
         host.attach([&host] {
             onMainQueue([&host] {
@@ -535,16 +546,56 @@ struct UIKitWKWebViewFrontend : EmbeddedFrontend<UIKitWKWebViewFrontend> {
             session->close();
             throw;
         }
-        live = std::move(session);
+        openedAddress = std::string(address);
+        openedPort    = std::string(port);
+        openedOptions = options;
+        live.push_back(std::move(session));
     }
     static void closeNative(const NativeWindowHandle&) {
         using namespace detail::uikit;
-        if (!live)
+        if (live.empty())
             return;
         nativeWindowHostOf<UIKitWKWebViewFrontend>().retract();
         uiExecutorHostOf<UIKitWKWebViewFrontend>().close();
-        live->close();
-        live.reset();
+        for (auto& session : live)
+            session->close();
+        live.clear();
+    }
+
+    /// Shows `page` in the view controller of another scene (an `UIViewController*`, from the main thread, while the first page is
+    /// open): one more view, and one more `UI` for the application, independent of the others (iPad windows). The controller must
+    /// outlive the scene; call closeScene() when its scene disconnects.
+    static void openScene(void* viewController, std::string_view page) {
+        using namespace detail::uikit;
+        requireMainThread();
+        const auto host = static_cast<id>(viewController);
+        if (live.empty())
+            throw std::logic_error("UIKitWKWebViewFrontend: show() the first page before opening another scene");
+        if (!host || sceneOf(host))
+            throw std::logic_error("UIKitWKWebViewFrontend: this view controller already shows a page, or is null");
+        Object pool(send(type("NSAutoreleasePool"), "new"));
+        auto   session = std::make_unique<Session>(detail::applicationUrl(openedAddress, openedPort, page, openedOptions.launch.origin), openedOptions);
+        session->create(host);
+        try {
+            session->load();
+        } catch (...) {
+            session->close();
+            throw;
+        }
+        live.push_back(std::move(session));
+    }
+
+    /// Removes the page of a scene that disconnected: its connection closes as a lost one (ADR-004). Does nothing for an unknown controller.
+    static void closeScene(void* viewController) {
+        using namespace detail::uikit;
+        requireMainThread();
+        const auto host = static_cast<id>(viewController);
+        for (auto it = live.begin(); it != live.end(); ++it)
+            if ((*it)->controller == host) {
+                (*it)->close();
+                live.erase(it);
+                return;
+            }
     }
 #else
     static constexpr bool compiled = false;

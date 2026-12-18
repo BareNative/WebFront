@@ -34,6 +34,8 @@ using App = webfront::BasicWFWithFrontend<webfront::NetProvider,
 
 std::unique_ptr<App> application;
 std::string          resultFile;
+std::mutex           sceneMutex;
+std::string          sceneSaid;
 
 /// The directory of the resources of the bundle, which the application serves as its document root.
 std::string bundleResources() {
@@ -77,6 +79,17 @@ void start(void* viewController) {
     app.cppFunction("poke", [](App::UI ui) {
         ui.jsFunction("cppSaid")(std::string{"from C++"});
     });
+    app.cppFunction("pokeMe", [](App::UI ui) {
+        ui.jsFunction("cppSaid")(std::string{"to the second scene"});
+    });
+    app.cppFunction("sceneTwo", [](std::string said) {
+        const std::scoped_lock lock{sceneMutex};
+        sceneSaid = said;
+    });
+    app.cppFunction("sceneState", []() {
+        const std::scoped_lock lock{sceneMutex};
+        return sceneSaid.empty() ? std::string{"waiting"} : sceneSaid;
+    });
     app.cppFunction("report", [](std::string text) {
         finish(text);
     });
@@ -102,6 +115,16 @@ void start(void* viewController) {
     });
     webfront::frontend::UIKitWKWebViewFrontend::attachTo(viewController);
     app.show("uikit-direct.html");
+    // A second scene: a view controller of its own with its own page, and a second `UI` for the application.
+    namespace objc = webfront::frontend::detail::objc;
+    dispatch_async_f(
+        dispatch_get_main_queue(),
+        nullptr,
+        +[](void*) {
+            const auto second = objc::send(objc::send(objc::type("UIViewController"), "alloc"), "init");
+            static_cast<void>(objc::send(second, "view"));
+            webfront::frontend::UIKitWKWebViewFrontend::openScene(second, "uikit-second.html");
+        });
 }
 
 }  // namespace
