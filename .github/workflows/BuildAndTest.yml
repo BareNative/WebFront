@@ -472,7 +472,7 @@ jobs:
       - name: Build
         run: cmake --build build-ios --parallel
       - name: Unit scenarios on the simulator
-        run: xcrun simctl spawn "${{ steps.simulator.outputs.udid }}" "$PWD/build-ios/webfront_mobile_tests"
+        run: test/mobile/RunUnitScenarios.sh "$PWD/build-ios/webfront_mobile_tests" "${{ steps.simulator.outputs.udid }}"
       - name: Page, resources and bridge without a socket
         run: test/mobile/RunUIKitDirectView.sh "$PWD/build-ios/webfront_uikit_direct_view.app" "${{ steps.simulator.outputs.udid }}"
       - name: Lost web process, background and foreground
