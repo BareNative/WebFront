@@ -53,7 +53,7 @@
   "js/developer/environment/pins.mjs": "df07f6f01edaf86a1052d0e76f6c6745cb6e7a3309bbd256ac720ee8adc85297",
   "js/developer/environment/peers.mjs": "e1d999892138682fc0134ef1f4d4b19b9a9ad8d7fb16e37fc9c6c684bd853896",
   "js/developer/environment/resolve.mjs": "3dd89a89217db7ddf1f9aac2b03c36d92e51472ef65260d122dfdb333fa66d49",
-  "js/developer/environment/builtins.mjs": "e0cbf7651d7d4f39b06b31539e4eb23edcfccf48039e00a78f06b96a8e33719b",
+  "js/developer/environment/builtins.mjs": "7065d8159578e16e8d20c915daf29289493d586a94be7bf8b0e7d41c9049e45a",
   "js/regions/package.json": "8c6f1d7616b7aa6cdf88cad0dfa49f107bf9a7a2f4eae938bbce6da4d6f247f9",
   "js/regions/index.mjs": "3f2e4a241925149b3f6cdf176e1ac9f97012e30e11d98da7c867639a392ba106",
   "js/regions/index.d.ts": "6565b54e76b02ff41cdf76d240893416fc7ee636831521bff9114f981ad7f97d",
