@@ -13,6 +13,7 @@
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -137,11 +138,11 @@ void start(void* viewController) {
         reply.headers.emplace_back("Content-Type", "application/octet-stream");
         reply.headers.emplace_back("Content-Disposition", "attachment; filename=\"saved.bin\"");
         reply.contentLength = 5000;
-        reply.body          = [sent = false](std::span<char> out) mutable -> std::size_t {
-            if (std::exchange(sent, true))
-                return 0;
-            std::memset(out.data(), 'x', 5000);
-            return 5000;
+        reply.body          = [remaining = std::size_t{5000}](std::span<char> out) mutable -> std::size_t {
+            const auto count = std::min(remaining, out.size());
+            std::memset(out.data(), 'x', count);
+            remaining -= count;
+            return count;
         };
         return reply;
     });

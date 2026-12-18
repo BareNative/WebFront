@@ -196,6 +196,7 @@ struct Session {
         if (std::exchange(closed, true))
             return;
         tasks->live.clear();
+        dismissDialogs();
         if (bridge)
             bridge->close();
         if (resources)
@@ -378,19 +379,39 @@ struct Session {
 
     /// `answer` runs exactly once: with a dismissed answer when the frame is not the application's, when the window cannot show a box, or
     /// when the session closes. A box is a UIAlertController presented by the view controller of the scene.
+    using DialogAnswer = std::shared_ptr<std::function<void(ScriptDialogAnswer)>>;
+    struct PendingDialog {
+        id           alert;
+        DialogAnswer answer;
+    };
+    std::vector<PendingDialog> dialogs;  // the boxes on screen, answered dismissed if the session closes first
+
+    /// Answers once: the box's action, the closing session and a refused presentation all reach here, and the first one wins.
+    static void settle(const DialogAnswer& answer, ScriptDialogAnswer reply) noexcept {
+        if (answer && *answer)
+            try {
+                std::exchange(*answer, nullptr)(std::move(reply));
+            } catch (...) { }
+    }
+
+    void forgetDialog(id alert) noexcept {
+        std::erase_if(dialogs, [alert](const PendingDialog& pending) {
+            return pending.alert == alert;
+        });
+    }
+
     void runScriptDialog(ScriptDialog dialog, id frame, std::function<void(ScriptDialogAnswer)> answer) noexcept {
-        ScriptDialogAnswer result;  // Dismissed.
-        bool               deferred = false;
+        const auto shared = std::make_shared<std::function<void(ScriptDialogAnswer)>>(std::move(answer));
         try {
             if (closed || !policy.isApplicationOrigin(utf8(send(send(send(frame, "request"), "URL"), "absoluteString"))))
-                return answer(std::move(result));
+                return settle(shared, {});
             if (options.answerScriptDialog)
-                return answer(options.answerScriptDialog(dialog));
-            if (!controller || !send(send(controller, "view"), "window"))
-                return answer(std::move(result));  // no window on screen: a box could not be shown, and the page would wait for ever
+                return settle(shared, options.answerScriptDialog(dialog));
+            // No window on screen, or a controller already presented: a box could not be shown, and the page would wait for ever.
+            if (!controller || !send(send(controller, "view"), "window") || send(controller, "presentedViewController"))
+                return settle(shared, {});
             Object message(text(dialog.message));
             id     alert     = send(type("UIAlertController"), "alertControllerWithTitle:message:preferredStyle:", static_cast<id>(nullptr), message.get(), 1L);
-            auto   shared    = std::make_shared<std::function<void(ScriptDialogAnswer)>>(std::move(answer));
             auto   fieldText = std::make_shared<std::function<std::string()>>([] {
                 return std::string{};
             });
@@ -411,19 +432,35 @@ struct Session {
                     reply.accepted = accepts;
                     if (accepts && dialog.kind == ScriptDialog::Kind::prompt)
                         reply.text = (*fieldText)();
-                    if (*shared)
-                        std::exchange(*shared, nullptr)(std::move(reply));
+                    forgetDialog(alert);  // the session outlives its boxes: close() dismisses and answers them first
+                    settle(shared, std::move(reply));
                 });
                 send<void>(alert, "addAction:", action);
             };
             add("OK", 0L, true);
             if (dialog.kind != ScriptDialog::Kind::alert)
                 add("Cancel", 1L, false);
+            dialogs.push_back({alert, shared});
             send<void>(controller, "presentViewController:animated:completion:", alert, static_cast<BOOL>(true), static_cast<id>(nullptr));
-            deferred = true;
-        } catch (...) { }
-        if (!deferred && answer)
-            answer(std::move(result));
+            if (send(controller, "presentedViewController") != alert) {  // UIKit refused it: no action will ever run
+                forgetDialog(alert);
+                settle(shared, {});
+            }
+        } catch (...) {
+            settle(shared, {});
+        }
+    }
+
+    /// Closing the session answers the boxes still on screen as dismissed and removes them.
+    void dismissDialogs() noexcept {
+        auto pending = std::move(dialogs);
+        dialogs.clear();
+        for (auto& dialog : pending) {
+            try {
+                send<void>(dialog.alert, "dismissViewControllerAnimated:completion:", static_cast<BOOL>(false), static_cast<id>(nullptr));
+            } catch (...) { }
+            settle(dialog.answer, {});
+        }
     }
 
     // ---- what the page cannot show ------------------------------------------------------------------------------------------
