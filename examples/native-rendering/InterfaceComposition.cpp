@@ -497,7 +497,7 @@ int run(const Options& options) {
                         view->container->focus(gained);
                     } else if (event.type == KeyPress || event.type == KeyRelease) {
                         const bool down = event.type == KeyPress;
-                        const auto key  = method.lookup(event.xkey);
+                        const auto key  = down ? method.lookup(event.xkey) : nativerendering::X11InputMethod::release(event.xkey);
                         if (key.kind == nativerendering::XimKey::Kind::text) {
                             view->container->commit(key.text);
                         } else {

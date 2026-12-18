@@ -280,8 +280,9 @@ struct OffscreenViewOptions {
     std::function<void(const std::string&)> downloadFinished{};
     /// The page asks for another shape of the pointer: the host's window shows it.
     std::function<void(CursorShape)> cursorChanged{};
-    /// The page's focus entered or left a field that takes text: the host's input method abandons what it was composing, and
-    /// may show or hide its candidates. Called on the interface thread; `editable` is false when no field has the focus.
+    /// The page's focus entered or left a field that takes text, so that the host may show or hide its candidates. A move
+    /// from one field to another may not be reported: a host that must abandon a composition then (the example does) has the
+    /// page tell it. Called on the interface thread; `editable` is false when no field has the focus.
     std::function<void(bool editable)> textInputChanged{};
 };
 

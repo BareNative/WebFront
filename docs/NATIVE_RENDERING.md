@@ -317,7 +317,7 @@ Limits, by type of input (`inputLimits()`):
 
 - **Input method**: the composition of the page is driven by events given to the view (`CEFOffscreenInput`, `--ime-inject`
   of the example): the whole committed text reaches the field, a composition is dropped when the focus is lost or the field
-  changes (`OffscreenViewOptions::textInputChanged`) and when the view closes, and the candidates go under the caret
+  changes (`OffscreenViewOptions::textInputChanged` reports the focus entering or leaving a text field; a move from one field to the next may go unreported, so the example has its page tell it) and when the view closes, and the candidates go under the caret
   (`graphics::candidateSpot`, at scale 2 in the test). The example's `--ime` forwards its X11 window's keys through XIM
   (`X11InputMethod.hpp`, over-the-spot, so the input method draws the text being composed). Seen with: Linux injected
   events only; **no system input method (ibus, fcitx) was run**, and nothing at all on Windows or macOS, whose hosts must

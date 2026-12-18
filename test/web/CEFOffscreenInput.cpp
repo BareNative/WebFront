@@ -384,8 +384,12 @@ int run(bool regions) {
     container->compose("ｱｲ");
     check("a composition is shown before the field changes", is("i.value", "ｱｲ"));
     container->cancelComposition();  // what a host does when textInputChanged tells it the field changed
+    static_cast<void>(desktop.evaluate("document.activeElement.blur();'ok'"));
+    loop.run(200ms);
+    textInput.clear();
     static_cast<void>(desktop.evaluate("j.focus();'ok'"));
-    check("the page's change of field is reported to the host", loop.until([&] { return !textInput.empty(); }, 3s));
+    check("the page's focus entering a field is reported to the host as editable",
+          loop.until([&] { return !textInput.empty() && textInput.back(); }, 3s));
     container->commit("x");
     check("nothing of the abandoned composition reaches the field it was not typed in", is("i.value", ""));
     static_cast<void>(desktop.evaluate("i.focus();i.value='漢';'ok'"));

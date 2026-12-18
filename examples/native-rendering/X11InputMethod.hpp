@@ -123,18 +123,32 @@ public:
         if (char* pending = XmbResetIC(context))
             XFree(pending);
     }
+    /// The key of a release, which the input method is not asked about (Xlib: only a press is looked up): no text.
+    [[nodiscard]] static XimKey release(XKeyEvent& event) {
+        char   buffer[8];
+        KeySym symbol = NoSymbol;
+        XLookupString(&event, buffer, static_cast<int>(sizeof buffer), &symbol, nullptr);
+        return XimKey{.kind = XimKey::Kind::key, .text = {}, .symbol = symbol};
+    }
     /// The text of a key press, or the key. A commit of the input method comes as text with no key (`XLookupChars`).
     [[nodiscard]] XimKey lookup(XKeyEvent& event) const {
-        char   buffer[128];
-        KeySym symbol = NoSymbol;
-        Status status = 0;
-        int    length = context ? Xutf8LookupString(context, &event, buffer, static_cast<int>(sizeof buffer) - 1, &symbol, &status)
-                                : XLookupString(&event, buffer, static_cast<int>(sizeof buffer) - 1, &symbol, nullptr);
+        std::string buffer(128, '\0');
+        KeySym      symbol = NoSymbol;
+        Status      status = 0;
+        const auto  look   = [&] {
+            return context ? Xutf8LookupString(context, &event, buffer.data(), static_cast<int>(buffer.size()), &symbol, &status)
+                           : XLookupString(&event, buffer.data(), static_cast<int>(buffer.size()), &symbol, nullptr);
+        };
+        int length = look();
+        if (context && status == XBufferOverflow && length > 0) {  // a long commit: the length asked for is returned
+            buffer.assign(static_cast<std::size_t>(length), '\0');
+            length = look();
+        }
         if (!context)
             status = length > 0 ? (symbol != NoSymbol ? XLookupBoth : XLookupChars) : XLookupKeySym;
-        if (length < 0)
-            length = 0;  // XBufferOverflow: a commit longer than the buffer is not given
-        XimKey key{.kind = XimKey::Kind::key, .text = std::string(buffer, static_cast<std::size_t>(length)), .symbol = symbol};
+        if (length < 0 || status == XBufferOverflow)
+            length = 0;
+        XimKey key{.kind = XimKey::Kind::key, .text = buffer.substr(0, static_cast<std::size_t>(length)), .symbol = symbol};
         if (status == XLookupChars && length > 0)
             key.kind = XimKey::Kind::text;
         return key;
