@@ -18,6 +18,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
+- The input latency measure of macOS tells a press that the page held while hidden from one that was lost, and its report names the stamps the system does not give ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md), #1003)
 - Qualifying the GTK overlay no longer shows its test colours: the window is all but transparent meanwhile (#1050)
 
 ### Fixed

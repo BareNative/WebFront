@@ -111,8 +111,13 @@ inline id makeToolkitView(CGRect frame) {
 struct Cell {
     gfx::measure::Summary                    frames;
     std::optional<gfx::measure::Percentiles> delivery, submission;
-    int                                      lost{0};
+    int                                      late{0};     ///< Answered only after the host then asked the page something, counted in no percentile.
+    int                                      lost{0};     ///< Not answered even so.
+    std::string                              visibility;  ///< What the page says of itself at the end of the cell.
 };
+
+constexpr auto answerLimit = 3s;
+constexpr auto lateLimit   = 20s;
 
 /// Everything of one path: the window, the session, the engine and, for the page path, the application that serves the page.
 /// `configure` applies the tests' transparency control to the views of the overlay.
@@ -270,11 +275,14 @@ inline std::vector<Cell> measurePath(Path path, int samples, int blockedSamples,
                 if (!queue->drain().empty())
                     stamps.deliver(controls);
             }
-            const bool answered = wait(
-                [&] {
-                    return stamps.completed != 0 && stamps.submitted > 0;
-                },
-                3s);
+            const auto completed = [&] {
+                return stamps.completed != 0 && stamps.submitted > 0;
+            };
+            const bool answered = wait(completed, answerLimit);
+            // Before the button goes up, the page is asked something: a press it was holding arrives with that, a lost one does not.
+            if (!answered)
+                static_cast<void>(window->evaluate("'awake'", 10s));
+            const bool late = !answered && wait(completed, lateLimit - answerLimit);
             press(2UL, target);
             static_cast<void>(queue->drain());
             // A press the page never heard of would leave its count behind: take it again.
@@ -285,7 +293,7 @@ inline std::vector<Cell> measurePath(Path path, int samples, int blockedSamples,
                 continue;
             }
             if (!answered) {
-                ++cell.lost;
+                ++(late ? cell.late : cell.lost);
                 stamps.injected = 0;
                 continue;
             }
@@ -298,6 +306,7 @@ inline std::vector<Cell> measurePath(Path path, int samples, int blockedSamples,
             trace.frames.push_back(record);
             stamps.injected = 0;
         }
+        cell.visibility = window->evaluate("document.visibilityState", 10s).value_or("unknown");
         cell.frames     = gfx::measure::summarize(trace);
         cell.delivery   = gfx::measure::percentiles(std::move(delivery));
         cell.submission = gfx::measure::percentiles(std::move(submission));
@@ -358,7 +367,9 @@ inline int run(int samples, void (*configure)(void*)) {
         return out.str();
     };
     std::cout << "input latency, ms from the injected event (p50 / p95 / p99); " << samples << " samples, a fifth of that with the page blocked\n"
-              << "| path | page | delivered to the engine | frame submitted | frame finished by the GPU | lost |\n| --- | --- | --- | --- | --- | --- |\n";
+              << "stamps the system does not give: reception of an injected event (the injection stands for it) and the display of a frame\n"
+              << "| path | page | delivered to the engine | frame submitted | frame finished by the GPU | late | lost | page says |\n"
+              << "| --- | --- | --- | --- | --- | --- | --- | --- |\n";
     for (const auto path : {Path::toolkit, Path::page, Path::regions}) {
         const auto cells = measurePath(path, samples, std::max(samples / 5, 5), configure);
         for (std::size_t load = 0; load < cells.size(); ++load)
@@ -371,7 +382,7 @@ inline int run(int samples, void (*configure)(void*)) {
                           : load == 1 ? "animated"
                                       : "blocked 1 s")
                       << " | " << text(cells[load].delivery) << " | " << text(cells[load].submission) << " | " << text(cells[load].frames.inputToImageMs)
-                      << " | " << cells[load].lost << " |\n";
+                      << " | " << cells[load].late << " | " << cells[load].lost << " | " << cells[load].visibility << " |\n";
     }
     measureRouter();
     return 0;
