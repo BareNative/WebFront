@@ -213,7 +213,7 @@ int run() {
                 std::this_thread::sleep_for(500ms);
                 loseWebProcess();
                 const bool ended = running.wait_for(20s) == std::future_status::ready;
-                expect(ended, "the running script ends when the web process is lost");
+                expect(ended, "the running script ends when the web process is lost (scripts still awaited: " + std::to_string(relay.running()) + ")");
                 if (ended) {
                     const auto outcome = running.get();
                     expect(outcome.code == code::codes::viewLost, "it fails as a lost view: " + outcome.code + " " + outcome.message);

@@ -198,8 +198,13 @@ struct Suite {
                 std::cerr << "A script did not end within " << milliseconds(expireAfter) << " ms: the page "
                           << (replied ? "answered after " + std::to_string(milliseconds(std::chrono::steady_clock::now() - asked)) + " ms with "
                                             + std::to_string(answer.get()) + " frame(s)"
-                                      : std::string("did not answer within 3000 ms"))
-                          << '\n';
+                                      : std::string("did not answer within 3000 ms"));
+                if (replied) {
+                    auto       state = view.jsFunction<std::string>("probeRuns")();
+                    const auto where = state.wait_for(3s) == std::future_status::ready ? state.get() : std::string("no answer");
+                    std::cerr << " [" << where << ']';
+                }
+                std::cerr << '\n';
             }
             execution->expire();
         }
@@ -665,6 +670,7 @@ int runCodeSandbox(int argc, char** argv) {
             app.onUIStarted([&](UI ui) {
                 counter.start();
                 ui.addScript("window.probeFrames = () => window.webfrontCode ? window.webfrontCode.running() : 0;"
+                             "window.probeRuns = () => window.webfrontCode ? window.webfrontCode.describe() : '';"
                              "window.probeControlResult = () => window.probeControl ? JSON.stringify(window.probeControl) : '';"
                              "window.probeEngine = () => navigator.userAgent + ' | ' + document.visibilityState;"
                              "fetch('/witness/page').catch(() => { });");
