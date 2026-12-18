@@ -70,6 +70,7 @@ struct OffscreenShared {
         std::function<void()> close;   // closes its browser
     };
     std::vector<Closer>      closers;  // of the views still there
+    std::weak_ptr<void>      proofRun;  // the run of the proof of shared images that is open, if any
     frontend::UIExecutorHost host;
     bool                     running{false};
     bool                     accelerated{false};
@@ -563,16 +564,20 @@ struct OffscreenProofRun {
     void finish() {
         if (std::exchange(settled, true))
             return;
-        if (exchange.proofState() == graphics::UiProofState::refused)
-            if (const auto target = view.lock(); target && !target->closed && target->failure.empty()) {
-                target->failure = "shared images were refused: " + exchange.proofCause();
-                target->exchange.endView(target->token);  // the interface is not the page; the application takes its fallback
-            }
+        refuseView();
         // Never from inside a callback of the browser: a windowless one that closes there ends the process.
         graphics::detail::postToInterface(shared->host.executor(), shared->host.executor().session(), [self = this->self.lock()] {
             if (self)
                 self->closeNow();
         });
+    }
+    /// A refused proof ends the view's interface with its cause, as a refused image does: the application takes its fallback.
+    void refuseView() {
+        if (exchange.proofState() == graphics::UiProofState::refused)
+            if (const auto target = view.lock(); target && !target->closed && target->failure.empty()) {
+                target->failure = "shared images were refused: " + exchange.proofCause();
+                target->exchange.endView(target->token);
+            }
     }
     void closeNow() {
         if (!std::exchange(closed, true) && browser)
@@ -646,7 +651,7 @@ public:
     void OnAcceleratedPaint(CefRefPtr<CefBrowser> browser, PaintElementType type, const RectList&, const CefAcceleratedPaintInfo& info) override {
         if (type != PET_VIEW || run->settled || !loaded)
             return;
-        if (run->exchange.proofState() != graphics::UiProofState::pending) {
+        if (run->exchange.proofState() != graphics::UiProofState::pending || run->exchange.proofEpoch() != run->epoch) {
             run->finish();  // the device was replaced: another run proves the new one
             return;
         }
@@ -667,7 +672,7 @@ public:
         for (int plane = 0; plane < info.plane_count; ++plane)
             image.planes.push_back({info.planes[plane].fd, static_cast<std::uint32_t>(info.planes[plane].offset), info.planes[plane].stride});
         // The resource is lent for this call only: the engine imports it, reads it back and checks it before it returns.
-        static_cast<void>(graphics::proveSharedImage(run->exchange, image, ++paints >= paintsAllowed));
+        static_cast<void>(graphics::proveSharedImage(run->exchange, image, ++paints >= paintsAllowed, run->epoch));
         if (run->exchange.proofState() == graphics::UiProofState::pending)
             browser->GetHost()->Invalidate(PET_VIEW);  // wrong colours, and a paint to come: look again
         else
@@ -704,11 +709,27 @@ private:
 /// Opens the test view of the proof of shared images for the device the exchange has now, when none was proved or begun, and
 /// arms its deadline. Interface thread. The view it belongs to is the one a refusal ends.
 inline void startOffscreenProof(graphics::UiTextureExchange exchange, const std::shared_ptr<OffscreenShared>& shared, const std::weak_ptr<OffscreenView>& view) {
-    if (exchange.composition() != graphics::Composition::uiTexture || exchange.proofState() != graphics::UiProofState::unproven || !shared->running)
+    if (exchange.composition() != graphics::Composition::uiTexture || !shared->running)
+        return;
+    // A proof the machine already settled, or one under way for a view that was replaced, now belongs to this view.
+    if (exchange.proofState() == graphics::UiProofState::refused) {
+        if (const auto target = view.lock(); target && !target->closed && target->failure.empty()) {
+            target->failure = "shared images were refused: " + exchange.proofCause();
+            target->exchange.endView(target->token);
+        }
+        return;
+    }
+    if (exchange.proofState() == graphics::UiProofState::pending) {
+        if (const auto open = std::static_pointer_cast<OffscreenProofRun>(shared->proofRun.lock()))
+            open->view = view;
+        return;
+    }
+    if (exchange.proofState() != graphics::UiProofState::unproven)
         return;
     exchange.setProof(graphics::UiProofState::pending);
     auto run   = std::make_shared<OffscreenProofRun>(OffscreenProofRun{exchange, view, shared, exchange.proofEpoch()});
     run->self  = run;
+    shared->proofRun = run;
     CefRefPtr<OffscreenProofClient> client(new OffscreenProofClient(run));
     CefWindowInfo                   window;
     window.SetAsWindowless(0);

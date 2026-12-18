@@ -253,6 +253,17 @@ const Scenario replacedDevice{
                 });
             });
         });
+        given("an image that belongs to the run of a device that was replaced", [&] {
+            Machine machine;
+            machine.factory->control->readback = expectedPixels();
+            const auto old                     = machine.exchange.proofEpoch();
+            machine.exchange.replaceFactory(std::make_shared<TestUiFactory>());
+            then("it neither confirms nor refuses the new device", [&] {
+                check(!proveSharedImage(machine.exchange, lent(), true, old).has_value());
+                check(machine.exchange.proofState() == UiProofState::unproven);
+                check(machine.exchange.proofCause().empty());
+            });
+        });
         given("a view that ended", [&] {
             Machine                 machine;
             TestInterfaceProducer   view{machine.exchange, 1, {4, 3}};
