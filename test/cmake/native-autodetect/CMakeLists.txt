@@ -3,6 +3,10 @@ project(NativeAutodetect LANGUAGES CXX)
 
 include("${ROOT}/cmake/Frontends.cmake")
 set(CMAKE_SYSTEM_NAME "${PLATFORM}")
+# A cross build is simulated: the detection only reads the variable.
+if(DEFINED CROSS)
+    set(CMAKE_CROSSCOMPILING "${CROSS}")
+endif()
 function(webfront_probe_native_frontend name out reason)
     set(${out} "${PROBE}" PARENT_SCOPE)
     set(${reason} "controlled probe" PARENT_SCOPE)

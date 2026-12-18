@@ -499,12 +499,11 @@ private:
 template <frontend::FrontendType Frontend = frontend::DefaultFrontend, fs::Provider... Extra>
 using BasicDeveloperApp = DeveloperAppWithNetwork<NetProvider, Frontend, Extra...>;
 
-#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
+// NativeWebViewFrontend is declared on every platform; where no adapter exists it throws its diagnostic (ADR-007).
 using NativeApp = BasicDeveloperApp<frontend::NativeWebViewFrontend>;
 
 /// Distribution form: generated resources, protected bridge and fallback; no developer file API.
 template <fs::Provider... Assets>
 using NativeAppWithAssets = BasicWF<NetProvider, fs::DefaultFSWith<Assets...>, http::DefaultBuffersPolicy, frontend::NativeWebViewFrontend>;
-#endif
 
 }  // namespace webfront

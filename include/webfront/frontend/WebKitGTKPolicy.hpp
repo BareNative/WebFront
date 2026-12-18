@@ -10,6 +10,7 @@
 #pragma once
 
 #include "../ContentPolicy.hpp"
+#include "../Platform.hpp"
 
 #include <array>
 #include <atomic>
@@ -25,7 +26,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(__linux__)
+#if WEBFRONT_TARGET_LINUX
     #include <cerrno>
     #include <cstdlib>
 
@@ -110,7 +111,7 @@ struct FailureState {
 
 enum class SandboxMode { development, distribution };
 
-#if defined(__linux__)
+#if WEBFRONT_TARGET_LINUX
 
 // These variables can point the host toolkit or its children at libraries and modules
 // from a different runtime. Inspect names only in diagnostics; values may be private.

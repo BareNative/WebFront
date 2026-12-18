@@ -323,6 +323,21 @@ if(NOT WEBFRONT_ENABLE_SANITIZER_THREAD)
   set_tests_properties(FrameBufferNotFormattedWhenDebugDisabled PROPERTIES TIMEOUT 30)
 endif()
 
+# What the library selects when compiled for Android or iOS, checked on this host by naming the target beforehand
+# (include/webfront/Platform.hpp): no desktop adapter, no system command, a diagnostic that names the platform. The
+# Windows headers of a simulated mobile target are not a configuration worth keeping.
+if(NOT WIN32)
+  foreach(_mobile IN ITEMS Android iOS)
+    string(TOUPPER "${_mobile}" _mobile_macro)
+    string(TOLOWER "${_mobile}" _mobile_target)
+    add_executable(mobile_platform_guards_${_mobile_target} MobilePlatformGuards.cpp)
+    target_compile_definitions(mobile_platform_guards_${_mobile_target} PRIVATE WEBFRONT_TARGET_${_mobile_macro}=1)
+    target_link_libraries(mobile_platform_guards_${_mobile_target} PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
+    add_test(NAME MobilePlatformGuards.${_mobile} COMMAND mobile_platform_guards_${_mobile_target})
+    set_tests_properties(MobilePlatformGuards.${_mobile} PROPERTIES TIMEOUT 30 LABELS fast)
+  endforeach()
+endif()
+
 if(WEBFRONT_USE_MDDLOG)
   # This consumer includes only the public header and links only the facade target.
   add_executable(mddlog_header_consumer MddlogHeaderConsumer.cpp)

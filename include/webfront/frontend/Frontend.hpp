@@ -10,6 +10,7 @@
 #pragma once
 
 #include "../ContentPolicy.hpp"
+#include "../Platform.hpp"
 #include "../ViewAssociation.hpp"
 #include "Action.hpp"
 #include "CEF.hpp"
@@ -176,7 +177,7 @@ struct BrowserWithUILoopFrontend {
         return false;
     }
     // AppKit's run loop belongs to the main thread; the Windows message pump and the GLib loop run where open() is called.
-#if defined(__APPLE__)
+#if WEBFRONT_TARGET_MACOS
     static constexpr bool requiresMainThread = true;
 #else
     static constexpr bool requiresMainThread = false;
@@ -281,21 +282,8 @@ struct CEFFrontendWithOptions : CEFNative, EmbeddedFrontend<CEFFrontendWithOptio
 
 namespace detail {
 
-#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
+// Declared on every platform: where no desktop adapter exists it throws its diagnostic, and the fallback takes the browser.
 using PlatformNativeFrontend = NativeWebViewFrontend;
-#else
-// No native engine exists on this platform: the fallback always takes the browser.
-struct PlatformNativeFrontend {
-    static constexpr Action action{Action::closeServerAfterOpen};
-
-    static void initialize() {
-        throw std::runtime_error("no native web view exists for this platform");
-    }
-    static void open(std::string_view, std::string_view) {
-        initialize();
-    }
-};
-#endif
 
 // Calls the richest open() the frontend offers, as BasicWF does.
 template <typename Frontend>
