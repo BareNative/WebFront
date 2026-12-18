@@ -70,7 +70,7 @@ function(webfront_add_webkitgtk_tests)
         add_executable(webkitgtk_surface "${source}/WebKitGTKSurface.cpp")
         target_link_libraries(webkitgtk_surface PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
         add_dependencies(webtest webkitgtk_surface)
-        foreach(mode conformance conformance-overlay overlay no-resolution overlay-live close cpu-copy import-refused import-dmabuf absent)
+        foreach(mode conformance conformance-overlay overlay window-controls no-resolution overlay-live close cpu-copy import-refused import-dmabuf absent)
             if(mode STREQUAL "absent")
                 add_test(NAME WebKitGTKSurface-${mode} COMMAND webkitgtk_surface ${mode})
             elseif(display_runner)
@@ -81,6 +81,15 @@ function(webfront_add_webkitgtk_tests)
             webfront_set_browser_test_properties(WebKitGTKSurface-${mode} "${source}" 60)
             webfront_configure_webkitgtk_test(WebKitGTKSurface-${mode})
         endforeach()
+        # A window covers its monitor only under a compositor (#1051): the same case as a Wayland client of a headless weston,
+        # where weston is installed (the Linux CI image).
+        find_program(WEBFRONT_WESTON_EXECUTABLE weston)
+        if(WEBFRONT_WESTON_EXECUTABLE)
+            add_test(NAME WebKitGTKSurfaceWayland-window-controls COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithWeston.sh"
+                "${WEBFRONT_WESTON_EXECUTABLE}" "$<TARGET_FILE:webkitgtk_surface>" window-controls)
+            webfront_set_browser_test_properties(WebKitGTKSurfaceWayland-window-controls "${source}" 60)
+            webfront_configure_webkitgtk_test(WebKitGTKSurfaceWayland-window-controls)
+        endif()
         if(TEST WebKitGTKSurface-import-dmabuf)  # the tests below are registered only where a display runner exists
             set_tests_properties(WebKitGTKSurface-import-dmabuf PROPERTIES SKIP_RETURN_CODE 77)
             # The import needs a renderer that composites on the GPU: the software Cairo renderer of the other tests would copy.
@@ -129,6 +138,13 @@ function(webfront_add_webkitgtk_tests)
                 webfront_configure_webkitgtk_test(${name})
                 set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77)
             endforeach()
+            if(WEBFRONT_WESTON_EXECUTABLE)
+                add_test(NAME WebKitGTKNativeRenderingWayland-fullscreen COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithWeston.sh"
+                    "${WEBFRONT_WESTON_EXECUTABLE}" "$<TARGET_FILE:webkitgtk_native_rendering>" fullscreen)
+                webfront_set_browser_test_properties(WebKitGTKNativeRenderingWayland-fullscreen "${source}" 90)
+                webfront_configure_webkitgtk_test(WebKitGTKNativeRenderingWayland-fullscreen)
+                set_tests_properties(WebKitGTKNativeRenderingWayland-fullscreen PROPERTIES SKIP_RETURN_CODE 77)
+            endif()
             if(TEST WebKitGTKNativeRendering-scene)
                 # The import needs a renderer that composites on the GPU: the software Cairo renderer of the other cases would copy.
                 set_property(TEST WebKitGTKNativeRendering-scene APPEND PROPERTY ENVIRONMENT "GSK_RENDERER=gl")

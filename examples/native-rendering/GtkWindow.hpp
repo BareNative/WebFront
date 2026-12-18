@@ -88,6 +88,31 @@ inline const std::string animatedHudPage = R"js(
 })();
 )js";
 
+/// Added to the page of this stage: a button and F11 that put the window in full screen and back (#1051).
+inline const std::string fullscreenPage = R"js(
+(() => {
+    const box = document.querySelector("#native-scene .box");
+    const button = Object.assign(document.createElement("button"), {type: "button", name: "fullscreen", textContent: "Full screen (F11)"});
+    const toggle = () => webFront.cppFunction("window.fullscreen")().catch((error) => {
+        document.querySelector("#native-scene [name=error]").textContent = String(error && error.message || error);
+    });
+    button.onclick = toggle;
+    addEventListener("keydown", (event) => {
+        if (event.key !== "F11") return;
+        event.preventDefault();
+        if (!event.repeat) toggle();
+    });
+    box.append(button);
+})();
+)js";
+
+/// The command of that button. The window is the interface thread's: the call completes there.
+inline webfront::ResultTask<void> toggleFullscreen(webfront::frontend::UIExecutor loop, std::weak_ptr<webfront::frontend::gtksurface::Window> target) {
+    co_await loop.schedule();
+    if (const auto window = target.lock())
+        window->setFullscreen(!window->isFullscreen());
+}
+
 /// What a run measured, kept until the window is gone.
 struct Measures {
     std::mutex                               mutex;
@@ -346,12 +371,20 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
     TelemetryHub<App>             hub;
     App                           app{webfront::WebFrontConfig{.port = "0"}};
     install(app, commands, hub);
+    app.cppFunction("window.fullscreen",
+                    [loop = window->interfaceLoop().executor(), target = std::weak_ptr<gtk::Window>{window}](App::UI ui) -> webfront::ResultTask<void> {
+                        // Only the view this application mounted moves its window: not a browser that reaches the server.
+                        if (!ui.isEmbeddedView())
+                            throw std::runtime_error("only the view of the window can change it");
+                        return gtkstage::toggleFullscreen(loop, target);
+                    });
     const auto page = [mode = run.mode] {
         auto script = scenePage + "document.querySelector('#native-scene [name=mode]').selectedIndex = " + std::to_string(static_cast<int>(mode)) + ";";
         if (mode != Mode::panel)
             script += gtkstage::hudPage;
         if (mode == Mode::animatedHud)
             script += gtkstage::animatedHudPage;
+        script += gtkstage::fullscreenPage;
         return script;
     }();
     app.onUIStarted([page](App::UI ui) {  // a copy: the server outlives this scope's later objects
