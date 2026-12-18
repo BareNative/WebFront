@@ -510,6 +510,8 @@ int run(const Options& options) {
                             int            code      = 0;
                             if (key.symbol >= XK_a && key.symbol <= XK_z)
                                 code = static_cast<int>(key.symbol - XK_a + 'A');
+                            else if (key.symbol >= XK_A && key.symbol <= XK_Z)
+                                code = static_cast<int>(key.symbol);
                             else if (key.symbol >= XK_0 && key.symbol <= XK_9)
                                 code = static_cast<int>(key.symbol);
                             else if (key.symbol == XK_BackSpace)

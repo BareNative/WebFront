@@ -16,6 +16,7 @@
 #include <webfront/components/graphics/NativeInput.hpp>
 
 #include <clocale>
+#include <cwchar>
 #include <cstddef>
 #include <string>
 
@@ -31,6 +32,41 @@ struct XimKey {
     std::string text{};  ///< UTF-8: what the input method committed, or what the key types.
     KeySym      symbol{NoSymbol};
 };
+
+/// Text in the encoding of the current locale as UTF-8; what the locale cannot decode is dropped.
+inline std::string utf8FromLocale(const std::string& text) {
+    std::string  utf8;
+    std::mbstate_t state{};
+    const char*   at  = text.data();
+    const char*   end = at + text.size();
+    while (at < end) {
+        wchar_t     wide   = 0;
+        const auto taken = std::mbrtowc(&wide, at, static_cast<std::size_t>(end - at), &state);
+        if (taken == static_cast<std::size_t>(-1) || taken == static_cast<std::size_t>(-2)) {
+            state = {};
+            ++at;  // not in this locale
+            continue;
+        }
+        at += taken == 0 ? 1 : taken;
+        const auto point = static_cast<char32_t>(wide);
+        if (point < 0x80)
+            utf8 += static_cast<char>(point);
+        else if (point < 0x800) {
+            utf8 += static_cast<char>(0xc0 | (point >> 6));
+            utf8 += static_cast<char>(0x80 | (point & 0x3f));
+        } else if (point < 0x10000) {
+            utf8 += static_cast<char>(0xe0 | (point >> 12));
+            utf8 += static_cast<char>(0x80 | ((point >> 6) & 0x3f));
+            utf8 += static_cast<char>(0x80 | (point & 0x3f));
+        } else if (point < 0x110000) {
+            utf8 += static_cast<char>(0xf0 | (point >> 18));
+            utf8 += static_cast<char>(0x80 | ((point >> 12) & 0x3f));
+            utf8 += static_cast<char>(0x80 | ((point >> 6) & 0x3f));
+            utf8 += static_cast<char>(0x80 | (point & 0x3f));
+        }
+    }
+    return utf8;
+}
 
 class X11InputMethod {
     ::Display* display{nullptr};
@@ -148,13 +184,11 @@ public:
             status = length > 0 ? (symbol != NoSymbol ? XLookupBoth : XLookupChars) : XLookupKeySym;
         if (length < 0 || status == XBufferOverflow)
             length = 0;
-        // Without an input method the bytes are in the locale's encoding, which only ASCII shares with UTF-8: the rest is dropped.
-        if (!context)
-            for (int at = 0; at < length; ++at)
-                if (static_cast<unsigned char>(buffer[static_cast<std::size_t>(at)]) >= 0x80) {
-                    length = 0;
-                    break;
-                }
+        // Without an input method the bytes are in the locale's encoding: they are converted to UTF-8.
+        if (!context && length > 0) {
+            buffer.assign(utf8FromLocale(buffer.substr(0, static_cast<std::size_t>(length))));
+            length = static_cast<int>(buffer.size());
+        }
         XimKey key{.kind = XimKey::Kind::key, .text = buffer.substr(0, static_cast<std::size_t>(length)), .symbol = symbol};
         // Text with no key, or a commit of several characters whatever key came with it: all of it is typed.
         if (length > 0 && (status == XLookupChars || length > 1))
