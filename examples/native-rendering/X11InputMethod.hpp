@@ -156,7 +156,8 @@ public:
                     break;
                 }
         XimKey key{.kind = XimKey::Kind::key, .text = buffer.substr(0, static_cast<std::size_t>(length)), .symbol = symbol};
-        if (status == XLookupChars && length > 0)
+        // Text with no key, or a commit of several characters whatever key came with it: all of it is typed.
+        if (length > 0 && (status == XLookupChars || length > 1))
             key.kind = XimKey::Kind::text;
         return key;
     }
