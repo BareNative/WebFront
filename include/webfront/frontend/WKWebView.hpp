@@ -50,6 +50,7 @@ using WKWebViewOptions = ViewOptions;
 }  // namespace webfront::frontend
 
 #if defined(WEBFRONT_EMBED_WKWEBVIEW) && WEBFRONT_TARGET_MACOS
+    #include "ObjCRuntime.hpp"
     #include "WKWebViewWindow.hpp"
 
     #include <bit>
@@ -75,44 +76,13 @@ using WKWebViewOptions = ViewOptions;
 
 namespace webfront::frontend::detail::wkwebview {
 
-// Use the public Objective-C runtime from C++: no .mm translation unit, ARC, or Cocoa Objective-C headers.
-// Clang's Blocks extension supplies the typed WebKit decision-handler ABI.
-template <typename Result = id, typename... Args>
-Result send(id object, const char* selector, Args... args) {
-    return reinterpret_cast<Result (*)(id, SEL, Args...)>(objc_msgSend)(object, sel_registerName(selector), args...);
-}
-
-inline id type(const char* name) {
-    auto result = reinterpret_cast<id>(objc_getClass(name));
-    if (!result)
-        throw std::runtime_error(std::string("WKWebView: unavailable Cocoa class ") + name);
-    return result;
-}
-
-class Object {
-public:
-    explicit Object(id value = nullptr) : value(value) { }
-    Object(const Object&)            = delete;
-    Object& operator=(const Object&) = delete;
-    ~Object() {
-        send<void>(value, "release");
-    }
-    id get() const {
-        return value;
-    }
-
-private:
-    id value;
-};
-
-inline id text(std::string_view value) {
-    return send(send(type("NSString"), "alloc"), "initWithBytes:length:encoding:", value.data(), value.size(), 4UL);
-}
-
-inline std::string utf8(id value) {
-    const auto bytes = send<const char*>(value, "UTF8String");
-    return bytes ? bytes : "";
-}
+// Use the public Objective-C runtime from C++ (ObjCRuntime.hpp, shared with the iOS frontend): no .mm translation unit,
+// ARC, or Cocoa Objective-C headers. Clang's Blocks extension supplies the typed WebKit decision-handler ABI.
+using objc::Object;
+using objc::send;
+using objc::text;
+using objc::type;
+using objc::utf8;
 
 inline void requireMainThread() {
     if (!pthread_main_np())
@@ -158,11 +128,7 @@ inline void addSessionIvar(Class cls) {
         throw std::runtime_error("WKWebView: cannot register session storage");
 }
 
-template <typename Function>
-void addMethod(Class cls, const char* selector, Function function, const char* signature) {
-    if (!class_addMethod(cls, sel_registerName(selector), reinterpret_cast<IMP>(function), signature))
-        throw std::runtime_error(std::string("WKWebView: cannot register ") + selector);
-}
+using objc::addMethod;
 
 inline Class delegateClass();
 inline Class viewClass();

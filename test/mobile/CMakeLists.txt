@@ -25,7 +25,7 @@ set(MOBILE_TESTS
     UISubscribersTests.cpp ReadBindingTests.cpp ViewAssociationTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp
     WebLinkTests.cpp ChannelTransportTests.cpp DirectResourcesTests.cpp DirectBridgeTests.cpp JsFunctionSenderTests.cpp
     ApplicationTaskTests.cpp DeferredCallTests.cpp StructuredShutdownTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp
-    EmbeddedCoreAssetsTests.cpp GraphicsMobileTests.cpp)
+    EmbeddedCoreAssetsTests.cpp GraphicsMobileTests.cpp UIKitFrontendTests.cpp)
 list(TRANSFORM MOBILE_TESTS PREPEND "${_unit}/")
 
 add_executable(webfront_mobile_tests ${MOBILE_TESTS})
@@ -36,3 +36,22 @@ target_include_directories(webfront_mobile_tests PRIVATE "${_unit}")
 set(WEBFRONT_MOBILE_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../.." CACHE PATH "Directory holding the repository's files, as seen by the tests")
 target_compile_definitions(webfront_mobile_tests PRIVATE WEBFRONT_SOURCE_DIR="${WEBFRONT_MOBILE_SOURCE_DIR}")
 set_target_properties(webfront_mobile_tests PROPERTIES MACOSX_BUNDLE OFF)
+
+# A real application on the simulator: the page, resources and bridge of UIKitWKWebViewFrontend with no socket (RunUIKitDirectView.sh).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  add_executable(webfront_uikit_direct_view app/UIKitDirectView.cpp
+      app/uikit-direct.html app/uikit-direct.mjs app/uikit-frame.html app/uikit-second.html app/uikit-second.mjs)
+  set_source_files_properties(app/uikit-direct.html app/uikit-direct.mjs app/uikit-frame.html app/uikit-second.html app/uikit-second.mjs PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  target_link_libraries(webfront_uikit_direct_view PRIVATE WebFront WebFront_warnings WebFront_options)
+  webfront_link_uikit(webfront_uikit_direct_view)
+  webfront_uikit_bundle(webfront_uikit_direct_view IDENTIFIER org.webfront.tests.uikit-direct-view)
+endif()
+
+# Lifecycle on the simulator: a lost web content process, a pending call, the background and the memory warning (RunUIKitLifecycle.sh).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  add_executable(webfront_uikit_lifecycle app/UIKitLifecycle.cpp app/uikit-lifecycle.html app/uikit-lifecycle.mjs)
+  set_source_files_properties(app/uikit-lifecycle.html app/uikit-lifecycle.mjs PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  target_link_libraries(webfront_uikit_lifecycle PRIVATE WebFront WebFront_warnings WebFront_options)
+  webfront_link_uikit(webfront_uikit_lifecycle)
+  webfront_uikit_bundle(webfront_uikit_lifecycle IDENTIFIER org.webfront.tests.uikit-lifecycle)
+endif()

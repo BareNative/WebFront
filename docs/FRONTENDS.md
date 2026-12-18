@@ -569,6 +569,11 @@ documents Foundation values rather than a shared binary buffer. `WKWebViewTransp
 Promises, incorrect echoes, base64 bytes and subframe rejection separately from timings. These test-only native channels
 do not change the production HTTP/WebSocket transport.
 
+### iOS and iPadOS
+
+`UIKitWKWebViewFrontend` is the direct view of WKWebView under UIKit: it needs `WebFrontConfig::directView`, returns from `show()` once its
+view is attached (the system owns the main loop) and holds no secondary window. Its lifecycle cases (lost web process, pending call, background and foreground) run on the simulator with `test/mobile/RunUIKitLifecycle.sh`; the shared `FrontendLifecycle` cases need a desktop window and a socket, and `RunUIKitDirectView.sh` is their socket-free counterpart. [docs/IOS.md](IOS.md) describes it and lists what is supported (script dialogs, external links, back gestures, the window service refused with `window.notOpen`) and what is not (downloads, secondary windows, menus).
+
 ## Build options
 
 Enabling an engine makes its adapter available; select it explicitly in your application.

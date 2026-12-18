@@ -22,7 +22,7 @@ inline std::string nonce() {
     if (BCryptGenRandom(nullptr, bytes.data(), static_cast<ULONG>(bytes.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
         throw std::runtime_error("Cannot generate an MCP token");
 #else
-    if (getentropy(bytes.data(), bytes.size()))
+    if (!platform::entropy(bytes.data(), bytes.size()))
         throw std::runtime_error("Cannot generate an MCP token");
 #endif
     constexpr std::string_view digits = "0123456789abcdef";
