@@ -999,6 +999,9 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
         desktop.press = [&](double px, double py) {
             pointer.hold(px, py);
         };
+        desktop.hover = [&](double px, double py) {
+            pointer.moveTo(px, py);
+        };
         // Another window of the display takes the keyboard while the button is down.
         desktop.interrupt = [&] {
             pointer.takeFocus();

@@ -296,8 +296,11 @@ A gesture stays with whoever got its start. The scene loses its gesture when the
 closes; the page's popups have surfaces of their own and are left alone. The keyboard stays the page's. A busy page does not
 delay the scene.
 
-Limits: the page is not told that the pointer went from it into a scene area (its hover style may remain), and the cursor
-there stays the last one the page asked for. A gesture the router takes back from the page (a new view or surface) is not
+When the pointer passes from the page to a scene area, the web view is told it left, as when it leaves the widget: the
+page's `pointerleave` handlers run and `:hover` ends (#1049). The adapter does it by emitting `leave` on the motion
+controllers of the web view, since GTK makes no event of its own there.
+
+Limits: in a scene area the cursor stays the last one the page asked for. A gesture the router takes back from the page (a new view or surface) is not
 cancelled in the page, which receives its end from GTK.
 
 | Input | X11 (private Xvfb, XTest, `cpuImageCopy`) | Wayland, Xwayland |

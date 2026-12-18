@@ -40,6 +40,7 @@ struct Desktop {
     std::function<void()>                                           arrowRight{};
     std::function<void()>                                           shortcut{};   ///< Control or Command with K.
     std::function<void(double x, double y)>                         press{};      ///< A button that stays down (regions only).
+    std::function<void(double x, double y)>                         hover{};      ///< The pointer moved there, no button (regions only).
     std::function<void()>                                           interrupt{};  ///< What takes the focus or the capture away.
     /// The keys go to whichever window has the keyboard: when the page saw none, the case did not run.
     bool keysNeedTheForeground{false};
@@ -68,7 +69,8 @@ inline std::string page(bool transparent) {
              "<dialog id='dialog'><button id='close'>close</button></dialog>"
              "<script>window.seen={go:0,down:0,up:0,wheel:0,camera:0,keys:0,shortcut:0};"
              "const at=id=>document.getElementById(id);"
-             "at('go').onclick=()=>{seen.go++};at('open').onclick=()=>at('dialog').showModal();at('close').onclick=()=>at('dialog').close();"
+             "at('go').onclick=()=>{seen.go++};at('go').onpointerenter=()=>{seen.over=true};at('go').onpointerleave=()=>{seen.over=false};at('open').onclick=()"
+             "=>at('dialog').showModal();at('close').onclick=()=>at('dialog').close();"
              "at('scene').addEventListener('pointerdown',()=>{seen.down++});at('scene').addEventListener('pointerup',()=>{seen.up++});"
              "at('scene').addEventListener('wheel',e=>{seen.wheel++;e.preventDefault()},{passive:false});"
              "at('scene').addEventListener('keydown',e=>{if(e.key==='ArrowRight'){seen.camera++;e.preventDefault()}});"
@@ -255,6 +257,26 @@ inline int runRegions(const Desktop& desktop, const std::function<std::vector<we
           count(gfx::PointerPhase::began) == 1 && count(gfx::PointerPhase::ended) == 1 && placed && pageSees() == "1,0,0",
           pageSees() + ", " + inScene() + (placed ? "" : ", not at the point of the press"));
 
+    if (desktop.hover) {
+        // What the page shows of the pointer goes when the scene takes it (#1049): the handlers and :hover.
+        const auto hovered = [&] {
+            return read("[seen.over,document.getElementById('go').matches(':hover')].join()");
+        };
+        const auto becomes = [&](const std::string& expected) {
+            for (int turn = 0; turn < 20 && hovered() != expected; ++turn)
+                desktop.pump(100ms);
+            return hovered() == expected;
+        };
+        for (const auto* pass : {"the first time", "again"}) {
+            desktop.hover(40, 18);
+            desktop.hover(48, 22);
+            check(std::string("the page sees the pointer over its control, ") + pass, becomes("true,true"), "over and :hover are " + hovered());
+            desktop.hover(100, 270);
+            check(std::string("the page is left when the pointer passes to the scene, ") + pass, becomes("false,false"), "over and :hover are " + hovered());
+        }
+        desktop.pump(500ms);
+        collect();
+    }
     if (desktop.drag) {
         settle();
         desktop.drag(100, 270, 48, 22);

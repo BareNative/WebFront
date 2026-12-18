@@ -20,6 +20,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- With input routing by regions under GTK, a page is told that the pointer passed to the scene: its hover ends (#1049)
 - Under Linux, a session without a settings service no longer leaves a WebKitGTK page on a 0 x 0 viewport, and an overlay whose page has none is refused (#1048)
 
 ## [1.6.0] - 2026-12-17
