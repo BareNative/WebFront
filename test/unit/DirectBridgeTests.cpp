@@ -113,140 +113,157 @@ const Scenario directBridgeBytes{"The bytes of a bridge message cross a string c
                                      });
                                  }};
 
-const Scenario directBridgeConnections{"A direct bridge turns the messages of a page into the connections of the application", {"direct"}, [] {
-                                           ApplicationDouble application;
-                                           InterfaceThread   interface;
-                                           const auto        bridge = DirectBridge::create(application.access(), interface.post());
+const Scenario directBridgeConnections{
+    "A direct bridge turns the messages of a page into the connections of the application",
+    {"direct"},
+    [] {
+        ApplicationDouble application;
+        InterfaceThread   interface;
+        const auto        bridge = DirectBridge::create(application.access(), interface.post());
 
-                                           given("a page that opened a connection", [&] {
-                                               requireEqual(post(*bridge, "o1").value_or("?"), std::string{});
-                                               requireEqual(application.connections.size(), std::size_t{1});
-                                               auto& first = *application.connections[0];
+        given("a page that opened a connection", [&] {
+            requireEqual(post(*bridge, "o1").value_or("?"), std::string{});
+            requireEqual(application.connections.size(), std::size_t{1});
+            auto& first = *application.connections[0];
 
-                                               then("its messages reach the application as bytes", [&] {
-                                                   requireEqual(post(*bridge, std::string("m1:a\0b\xC3\xBF", 8)).value_or("?"), std::string{});
-                                                   requireEqual(first.received.size(), std::size_t{1});
-                                                   require(first.received[0] == std::string("a\0b\xFF", 4));
-                                               });
-                                               then("a malformed message is answered and dropped", [&] {
-                                                   for (const char* message : {"m", "m:x", "mx:1", "m1", "m2:x", "z1:x", "m1:\xE2\x98\x83", "o", "c"})
-                                                       requireEqual(post(*bridge, message).value_or("?"), std::string{});
-                                                   require(first.received.empty());
-                                                   requireEqual(bridge->connectionCount(), std::size_t{1});
-                                               });
-                                               when("the page waits and the application sends from its own thread", [&] {
-                                                   auto answer = std::make_shared<std::optional<std::string>>();
-                                                   bridge->posted("p", [answer](std::string text) {
-                                                       *answer = std::move(text);
-                                                   });
-                                                   std::vector<std::error_code> done;
-                                                   first.send(bytes(std::string("hi\xFF", 3)), [&](std::error_code error) {
-                                                       done.push_back(error);
-                                                   });
-                                                   then("nothing happens before the interface thread runs", [&] {
-                                                       require(!answer->has_value());
-                                                       require(done.empty());
-                                                   });
-                                                   then("the request is answered with the record, and the message is taken", [&] {
-                                                       interface.run();
-                                                       requireEqual(answer->value_or("?"), std::string("m1:3:hi\xC3\xBF"));
-                                                       requireEqual(done.size(), std::size_t{1});
-                                                       require(!done[0]);
-                                                   });
-                                               });
-                                               when("the application sends while the page does not wait", [&] {
-                                                   first.send(bytes("one"), [](std::error_code) { });
-                                                   first.send(bytes("two"), [](std::error_code) { });
-                                                   interface.run();
-                                                   then("the next request gets every record at once, in order", [&] {
-                                                       requireEqual(post(*bridge, "p").value_or("?"), std::string("m1:3:onem1:3:two"));
-                                                   });
-                                               });
-                                               when("the page closes the connection", [&] {
-                                                   requireEqual(post(*bridge, "c1").value_or("?"), std::string{});
-                                                   then("the application is told once, and a late message of it is refused", [&] {
-                                                       requireEqual(first.closed, 1);
-                                                       requireEqual(bridge->connectionCount(), std::size_t{0});
-                                                       std::error_code outcome;
-                                                       first.send(bytes("late"), [&](std::error_code error) {
-                                                           outcome = error;
-                                                       });
-                                                       first.stopped();
-                                                       interface.run();
-                                                       require(outcome == std::errc::not_connected);
-                                                       require(!post(*bridge, "p").has_value());  // nothing to tell the page: it closed it itself
-                                                   });
-                                               });
-                                               when("the application closes the connection", [&] {
-                                                   first.stopped();
-                                                   interface.run();
-                                                   then("the page learns it by its next request, and the application is not told back", [&] {
-                                                       requireEqual(post(*bridge, "p").value_or("?"), std::string("x1:"));
-                                                       requireEqual(first.closed, 0);
-                                                       requireEqual(bridge->connectionCount(), std::size_t{0});
-                                                   });
-                                               });
-                                               when("a second bridge of the page opens", [&] {
-                                                   static_cast<void>(post(*bridge, "o2"));
-                                                   static_cast<void>(post(*bridge, "o2"));  // opened once
-                                                   then("it is another connection, with its own messages", [&] {
-                                                       requireEqual(application.connections.size(), std::size_t{2});
-                                                       static_cast<void>(post(*bridge, "m2:second"));
-                                                       require(first.received.empty());
-                                                       requireEqual(application.connections[1]->received.at(0), std::string("second"));
-                                                   });
-                                               });
-                                               when("another document takes the view while a request waits", [&] {
-                                                   auto answer = std::make_shared<std::optional<std::string>>();
-                                                   bridge->posted("p", [answer](std::string text) {
-                                                       *answer = std::move(text);
-                                                   });
-                                                   bridge->documentGone();
-                                                   then("the connection is closed for the application and the request released", [&] {
-                                                       requireEqual(first.closed, 1);
-                                                       requireEqual(answer->value_or("?"), std::string{});
-                                                       requireEqual(bridge->connectionCount(), std::size_t{0});
-                                                   });
-                                                   then("the next document opens its own", [&] {
-                                                       static_cast<void>(post(*bridge, "o1"));
-                                                       requireEqual(application.connections.size(), std::size_t{2});
-                                                   });
-                                               });
-                                               when("the view goes away", [&] {
-                                                   bridge->close();
-                                                   bridge->close();
-                                                   then("the application is told once and nothing is accepted any more", [&] {
-                                                       requireEqual(first.closed, 1);
-                                                       requireEqual(post(*bridge, "o3").value_or("?"), std::string{});
-                                                       requireEqual(application.connections.size(), std::size_t{1});
-                                                       requireEqual(post(*bridge, "p").value_or("?"), std::string{});
-                                                   });
-                                               });
-                                           });
-                                           when("the application is gone when a page opens a connection", [&] {
-                                               application.gone = true;
-                                               auto answer      = std::make_shared<std::optional<std::string>>();
-                                               bridge->posted("p", [answer](std::string text) {
-                                                   *answer = std::move(text);
-                                               });
-                                               static_cast<void>(post(*bridge, "o7"));
-                                               then("the page is told that the connection closed", [&] {
-                                                   requireEqual(answer->value_or("?"), std::string("x7:"));
-                                                   requireEqual(bridge->connectionCount(), std::size_t{0});
-                                               });
-                                           });
-                                           then("a bridge needs the access of the application and the interface thread", [&] {
-                                               requireThrows<std::invalid_argument>([&] {
-                                                   static_cast<void>(DirectBridge::create(nullptr, interface.post()));
-                                               });
-                                               requireThrows<std::invalid_argument>([&] {
-                                                   static_cast<void>(DirectBridge::create(application.access(), {}));
-                                               });
-                                               requireThrows<std::invalid_argument>([&] {
-                                                   static_cast<void>(DirectBridge::create(std::make_shared<const DirectAccess>(), interface.post()));
-                                               });
-                                           });
-                                       }};
+            then("its messages reach the application as bytes", [&] {
+                requireEqual(post(*bridge, std::string("m1:a\0b\xC3\xBF", 8)).value_or("?"), std::string{});
+                requireEqual(first.received.size(), std::size_t{1});
+                require(first.received[0] == std::string("a\0b\xFF", 4));
+            });
+            then("a malformed message is answered and dropped", [&] {
+                for (const char* message : {"m", "m:x", "mx:1", "m1", "m2:x", "z1:x", "m1:\xE2\x98\x83", "o", "c"})
+                    requireEqual(post(*bridge, message).value_or("?"), std::string{});
+                require(first.received.empty());
+                requireEqual(bridge->connectionCount(), std::size_t{1});
+            });
+            when("the page waits and the application sends from its own thread", [&] {
+                auto answer = std::make_shared<std::optional<std::string>>();
+                bridge->posted("p", [answer](std::string text) {
+                    *answer = std::move(text);
+                });
+                std::vector<std::error_code> done;
+                first.send(bytes(std::string("hi\xFF", 3)), [&](std::error_code error) {
+                    done.push_back(error);
+                });
+                then("nothing happens before the interface thread runs", [&] {
+                    require(!answer->has_value());
+                    require(done.empty());
+                });
+                then("the request is answered with the record, and the message is taken", [&] {
+                    interface.run();
+                    requireEqual(answer->value_or("?"), std::string("m1:3:hi\xC3\xBF"));
+                    requireEqual(done.size(), std::size_t{1});
+                    require(!done[0]);
+                });
+            });
+            when("the application sends while the page does not wait", [&] {
+                first.send(bytes("one"), [](std::error_code) { });
+                first.send(bytes("two"), [](std::error_code) { });
+                interface.run();
+                then("the next request gets every record at once, in order", [&] {
+                    requireEqual(post(*bridge, "p").value_or("?"), std::string("m1:3:onem1:3:two"));
+                });
+            });
+            when("the page closes the connection", [&] {
+                requireEqual(post(*bridge, "c1").value_or("?"), std::string{});
+                then("the application is told once, and a late message of it is refused", [&] {
+                    requireEqual(first.closed, 1);
+                    requireEqual(bridge->connectionCount(), std::size_t{0});
+                    std::error_code outcome;
+                    first.send(bytes("late"), [&](std::error_code error) {
+                        outcome = error;
+                    });
+                    first.stopped();
+                    interface.run();
+                    require(outcome == std::errc::not_connected);
+                    require(!post(*bridge, "p").has_value());  // nothing to tell the page: it closed it itself
+                });
+            });
+            when("the application closes the connection", [&] {
+                first.stopped();
+                interface.run();
+                then("the page learns it by its next request, and the application is not told back", [&] {
+                    requireEqual(post(*bridge, "p").value_or("?"), std::string("x1:"));
+                    requireEqual(first.closed, 0);
+                    requireEqual(bridge->connectionCount(), std::size_t{0});
+                });
+            });
+            when("a second bridge of the page opens", [&] {
+                static_cast<void>(post(*bridge, "o2"));
+                static_cast<void>(post(*bridge, "o2"));  // opened once
+                then("it is another connection, with its own messages", [&] {
+                    requireEqual(application.connections.size(), std::size_t{2});
+                    static_cast<void>(post(*bridge, "m2:second"));
+                    require(first.received.empty());
+                    requireEqual(application.connections[1]->received.at(0), std::string("second"));
+                });
+            });
+            when("another document takes the view while a request waits", [&] {
+                auto answer = std::make_shared<std::optional<std::string>>();
+                bridge->posted("p", [answer](std::string text) {
+                    *answer = std::move(text);
+                });
+                bridge->documentGone();
+                then("the connection is closed for the application and the request released", [&] {
+                    requireEqual(first.closed, 1);
+                    requireEqual(answer->value_or("?"), std::string{});
+                    requireEqual(bridge->connectionCount(), std::size_t{0});
+                });
+                then("what the former document left on the way does not reach the connection that took its number", [&] {
+                    // Sent and stopped before the replacement was known to the application: both are still queued for the interface thread.
+                    std::error_code outcome;
+                    first.send(bytes("stale"), [&](std::error_code error) {
+                        outcome = error;
+                    });
+                    first.stopped();
+                    static_cast<void>(post(*bridge, "o1"));
+                    interface.run();
+                    require(outcome == std::errc::not_connected);
+                    requireEqual(bridge->connectionCount(), std::size_t{1});
+                    requireEqual(application.connections.at(1)->closed, 0);
+                    require(!post(*bridge, "p").has_value());  // neither the stale message nor a closure was recorded for the page
+                });
+                then("the next document opens its own", [&] {
+                    static_cast<void>(post(*bridge, "o1"));
+                    requireEqual(application.connections.size(), std::size_t{2});
+                });
+            });
+            when("the view goes away", [&] {
+                bridge->close();
+                bridge->close();
+                then("the application is told once and nothing is accepted any more", [&] {
+                    requireEqual(first.closed, 1);
+                    requireEqual(post(*bridge, "o3").value_or("?"), std::string{});
+                    requireEqual(application.connections.size(), std::size_t{1});
+                    requireEqual(post(*bridge, "p").value_or("?"), std::string{});
+                });
+            });
+        });
+        when("the application is gone when a page opens a connection", [&] {
+            application.gone = true;
+            auto answer      = std::make_shared<std::optional<std::string>>();
+            bridge->posted("p", [answer](std::string text) {
+                *answer = std::move(text);
+            });
+            static_cast<void>(post(*bridge, "o7"));
+            then("the page is told that the connection closed", [&] {
+                requireEqual(answer->value_or("?"), std::string("x7:"));
+                requireEqual(bridge->connectionCount(), std::size_t{0});
+            });
+        });
+        then("a bridge needs the access of the application and the interface thread", [&] {
+            requireThrows<std::invalid_argument>([&] {
+                static_cast<void>(DirectBridge::create(nullptr, interface.post()));
+            });
+            requireThrows<std::invalid_argument>([&] {
+                static_cast<void>(DirectBridge::create(application.access(), {}));
+            });
+            requireThrows<std::invalid_argument>([&] {
+                static_cast<void>(DirectBridge::create(std::make_shared<const DirectAccess>(), interface.post()));
+            });
+        });
+    }};
 
 const Scenario directBridgeScript{"The channel script names its handler and its origin, and nothing else from outside", {"direct"}, [] {
                                       const auto script = DirectBridge::channelScript("wf0123abcd", "webfront://app");

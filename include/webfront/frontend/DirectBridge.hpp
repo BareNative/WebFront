@@ -287,6 +287,9 @@ private:
     struct Connection {
         std::function<void(std::vector<std::byte>)> receive;
         std::function<void()>                       closed;
+        /// Never given twice: the page numbers its connections from 1 in each document, so a number alone does not tell
+        /// the connection of a former document from the one that took its number.
+        std::uint64_t identity = 0;
     };
 
     std::shared_ptr<const DirectAccess> access;
@@ -295,6 +298,7 @@ private:
     std::string                         outbox;   // the records the page has not asked for yet, as UTF-8
     Reply                               waiting;  // the request of the page that waits for them
     bool                                closedForGood = false;
+    std::uint64_t                       lastIdentity  = 0;
 
     DirectBridge(std::shared_ptr<const DirectAccess> way, ToInterfaceThread toInterfaceThread)
         : access(std::move(way)), deliver(std::move(toInterfaceThread)) { }
@@ -302,13 +306,14 @@ private:
     void open(std::uint32_t number) {
         if (connections.contains(number))
             return;
+        const auto identity = ++lastIdentity;
         try {
             // What the application sends leaves its own thread here and joins the interface thread, where the page is.
             auto bridge = access->openBridge(
-                [weak = weak_from_this(), post = deliver, number](std::vector<std::byte> message, std::function<void(std::error_code)> done) {
-                    post([weak, number, message = std::move(message), done = std::move(done)]() mutable {
+                [weak = weak_from_this(), post = deliver, number, identity](std::vector<std::byte> message, std::function<void(std::error_code)> done) {
+                    post([weak, number, identity, message = std::move(message), done = std::move(done)]() mutable {
                         const auto self = weak.lock();
-                        if (!self || !self->connections.contains(number))
+                        if (!self || !self->holds(number, identity))
                             return done(std::make_error_code(std::errc::not_connected));
                         self->outbox.push_back('m');
                         self->outbox += std::to_string(number);
@@ -320,25 +325,32 @@ private:
                         self->flush();
                     });
                 },
-                [weak = weak_from_this(), post = deliver, number] {
-                    post([weak, number] {
+                [weak = weak_from_this(), post = deliver, number, identity] {
+                    post([weak, number, identity] {
                         const auto self = weak.lock();
                         // Closed by the page, nothing to tell it; closed by the application, the page learns it.
-                        if (!self || self->connections.erase(number) == 0)
+                        if (!self || !self->holds(number, identity))
                             return;
+                        self->connections.erase(number);
                         self->outbox.push_back('x');
                         self->outbox += std::to_string(number);
                         self->outbox.push_back(':');
                         self->flush();
                     });
                 });
-            connections.emplace(number, Connection{std::move(bridge.receive), std::move(bridge.closed)});
+            connections.emplace(number, Connection{std::move(bridge.receive), std::move(bridge.closed), identity});
         } catch (const std::exception&) {
             // The application is gone: the page is told that the connection closed.
             outbox.push_back('x');
             outbox += std::to_string(number);
             outbox.push_back(':');
         }
+    }
+
+    /// Whether the connection `number` is still the one that was opened as `identity`.
+    [[nodiscard]] bool holds(std::uint32_t number, std::uint64_t identity) const {
+        const auto found = connections.find(number);
+        return found != connections.end() && found->second.identity == identity;
     }
 
     void flush() {
