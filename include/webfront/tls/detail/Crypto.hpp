@@ -160,7 +160,7 @@ inline void entropy(std::span<Byte> out) {
 #ifdef _WIN32
     if (BCryptGenRandom(nullptr, out.data(), static_cast<ULONG>(out.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
 #else
-    if (getentropy(out.data(), out.size()) != 0)
+    if (!mcp::transport::platform::entropy(out.data(), out.size()))
 #endif
         throw std::runtime_error("TLS: operating system entropy unavailable");
 }

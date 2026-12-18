@@ -289,7 +289,7 @@ WebFront enforces, on the side of C++.
 - Android and iOS have no frontend: compiled for them, the library selects no desktop web view and starts no system
   command, and `NativeWebViewFrontend` and `DefaultBrowserFrontend` throw a diagnostic naming the platform. The guards
   are checked by simulation on a desktop host; the library was compiled and linked once with the Android NDK r30 at
-  API level 28, never with an iOS SDK, and nothing ran on a device ([cross-compiling](CROSS_COMPILING.md)).
+  API level 28. With Xcode 27.3 the library compiles for iOS 16.4 (simulator and `arm64` device) and 332 unit scenarios pass on the iOS 27.3 simulator (`test/mobile/`, level S3 in ADR-022); nothing ran on a physical device and no CI job covers it ([cross-compiling](CROSS_COMPILING.md)).
 - Bridge calls from JavaScript always return Promises and reject on failure, including `void`
   callbacks. Untyped C++ calls are fire-and-forget; typed calls return futures. Result types
   are scalar, string, tuple, numeric typed-array and packed bitset values, and the containers of the standard library
