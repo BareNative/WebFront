@@ -68,9 +68,9 @@ A step passes only if it was done with the device named. A failure is kept, with
 
 | Input, with `regions` | Linux X11 | Linux Wayland | macOS | Windows |
 | --- | --- | --- | --- | --- |
-| The overlay itself | simulated (Xvfb) | not tested | refused (public API) | simulated |
-| Mouse: press, drag, wheel | simulated | not tested | simulated¹ | simulated |
-| Loss of focus, closing during a gesture | simulated | not tested | simulated¹ | simulated |
+| The overlay itself | simulated (Xvfb) | simulated (headless GNOME Shell) | refused (public API) | simulated |
+| Mouse: press, drag, wheel | simulated | simulated | simulated¹ | simulated |
+| Loss of focus, closing during a gesture | simulated | simulated | simulated¹ | simulated |
 | Touchpad scroll momentum, pinch, rotation | not tested | not tested | not tested | not tested |
 | Touch | not tested | not tested | refused (no touch screen) | not tested |
 | Stylus and pressure | not tested | not tested | not tested | not tested |

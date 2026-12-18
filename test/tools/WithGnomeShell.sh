@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Runs a command as a Wayland client of a headless GNOME Shell of its own, which makes real input events on request
+# (test/web/ShellPointer.hpp): WithGnomeShell.sh <command> [arguments...]. Status 77 where GNOME Shell is missing.
+set -euo pipefail
+for tool in gnome-shell gdbus dbus-run-session; do
+    if ! command -v "$tool" > /dev/null; then
+        echo "skipped: $tool is not installed"
+        exit 77
+    fi
+done
+if [[ ${1-} != --inside ]]; then
+    # A home of its own: the session reads and writes no setting of the user's.
+    home=$(mktemp -d)
+    trap 'rm -rf "$home"' EXIT
+    mkdir -m 700 "$home/runtime"
+    mkdir -p "$home/config/glib-2.0/settings"
+    printf '%s\n' '[org/gnome/desktop/interface]' 'enable-hot-corners=false' 'enable-animations=false' \
+        '[org/gnome/shell]' "welcome-dialog-last-shown-version='999'" > "$home/config/glib-2.0/settings/keyfile"
+    env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" XDG_RUNTIME_DIR="$home/runtime" XDG_CONFIG_HOME="$home/config" \
+        XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache" GSETTINGS_BACKEND=keyfile \
+        dbus-run-session -- "$0" --inside "$@"
+    exit
+fi
+shift
+# The shell talks to the system bus at start-up. A container without one gets a private bus in its place: nothing answers
+# on it, which the shell accepts.
+if [[ ! -S /run/dbus/system_bus_socket ]]; then
+    export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/system-bus"
+    dbus-daemon --session --fork --address="$DBUS_SYSTEM_BUS_ADDRESS" --print-pid > "$XDG_RUNTIME_DIR/system-bus.pid"
+    trap 'kill "$(cat "$XDG_RUNTIME_DIR/system-bus.pid")" 2>/dev/null || true' EXIT
+fi
+"$(command -v gnome-shell)" --headless --unsafe-mode --no-x11 --wayland-display=webfront-shell \
+    --virtual-monitor 1920x1200@60 > "$XDG_RUNTIME_DIR/shell.log" 2>&1 &
+shell=$!
+stop() {
+    kill "$shell" 2>/dev/null || true
+    wait "$shell" 2>/dev/null || true
+    if [[ -f $XDG_RUNTIME_DIR/system-bus.pid ]]; then
+        kill "$(cat "$XDG_RUNTIME_DIR/system-bus.pid")" 2>/dev/null || true
+    fi
+}
+trap stop EXIT
+# The shell is ready once it answers, with its overview closed: it is open at start-up and takes the clicks.
+ready=
+for ((attempt = 0; attempt < 200; ++attempt)); do
+    kill -0 "$shell" 2>/dev/null || break
+    if [[ -S $XDG_RUNTIME_DIR/webfront-shell ]]; then
+        state=$(gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell --method org.gnome.Shell.Eval \
+            'Main.layoutManager._startingUp ? "starting" : (Main.overview.visible ? (Main.overview.hide(), "hiding") : "ready")' \
+            2> /dev/null || true)
+        case $state in
+            *ready*)
+                ready=yes
+                break
+                ;;
+            "(false"*) break ;;
+        esac
+    fi
+    sleep 0.1
+done
+if [[ -z $ready ]]; then
+    echo "GNOME Shell did not come up: ${state-}" >&2
+    tail -40 "$XDG_RUNTIME_DIR/shell.log" >&2
+    exit 1
+fi
+env -u DISPLAY WAYLAND_DISPLAY=webfront-shell GDK_BACKEND=wayland WEBFRONT_TEST_GNOME_SHELL=1 "$@"
