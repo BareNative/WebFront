@@ -20,7 +20,7 @@ set_tests_properties(TestSuiteRepetition PROPERTIES TIMEOUT 180)
 find_program(WEBFRONT_TEST_DOXYGEN doxygen)
 if(WEBFRONT_TEST_DOXYGEN)
   add_test(NAME DoxygenDocumentation COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
-      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/doxygen-test -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckDoxygen.cmake)
+      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/doxygen-test -DGENERATOR=${CMAKE_GENERATOR} -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckDoxygen.cmake)
   set_tests_properties(DoxygenDocumentation PROPERTIES TIMEOUT 60)
 endif()
 
