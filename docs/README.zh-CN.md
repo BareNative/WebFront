@@ -1,15 +1,73 @@
+<div align="center">
+
 # <img src="images/webfront-icon.svg" width="24" height="24" alt=""> WebFront
 
-[![CI](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml/badge.svg?branch=develop)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Windows · MSVC](https://img.shields.io/badge/CI-Windows%20%C2%B7%20MSVC-0078D4)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![macOS · Apple Clang](https://img.shields.io/badge/CI-macOS%20%C2%B7%20Apple%20Clang-555555)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Linux · GCC](https://img.shields.io/badge/CI-Linux%20%C2%B7%20GCC-E95420)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Linux · aarch64](https://img.shields.io/badge/CI-Linux%20%C2%B7%20aarch64%20%C2%B7%20GCC%2013-E95420)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
+**原生 GPU 速度，现代 TypeScript 界面，一个纯头文件的 C++23 库。**
+
+你的引擎按自己的节奏在原生窗口中绘制。上层是透明、带动画的 TypeScript 界面，<br>可使用 React 或你选择的浏览器软件包。无需 Node.js 或 npm。
+
+[English](../README.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
+
+[效果展示](#效果展示) · [工作原理](#工作原理) · [用智能体构建](#描述界面让智能体来构建) · [Hello World](#hello-world) · [平台](#平台与部署) · [网站与书籍](https://webfront.fr/zh/)
+
+<a href="https://github.com/ambroise-leclerc/ScanForge"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/hero.webp" width="100%" alt="WebFront 应用 ScanForge：卡片画廊悬浮在点云星系之上，圣米歇尔山由点云逐渐组成，随后颜色从中心向外波浪式变化"></a>
+
+<sub>WebFront 应用 <a href="https://github.com/ambroise-leclerc/ScanForge">ScanForge</a>，由程序自身实时录制。Vulkan 绘制 2.26 亿个点的测量数据，卡片、程序坞和面板是一个 React 页面。数据来源：IGN LiDAR HD 与正射影像。</sub>
+
+[![CI](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml/badge.svg?branch=develop)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Windows · MSVC](https://img.shields.io/badge/CI-Windows%20%C2%B7%20MSVC-0078D4)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![macOS · Apple Clang](https://img.shields.io/badge/CI-macOS%20%C2%B7%20Apple%20Clang-555555)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Linux · GCC](https://img.shields.io/badge/CI-Linux%20%C2%B7%20GCC-E95420)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Linux · aarch64](https://img.shields.io/badge/CI-Linux%20%C2%B7%20aarch64%20%C2%B7%20GCC%2013-E95420)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
 [![Jetson Orin](https://img.shields.io/badge/CI-Jetson%20Orin-76B900)](JETSON.md)
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C)](../CMakeLists.txt)
 [![Header-only](https://img.shields.io/badge/library-header--only-2EA043)](../include/)
 
-[English](../README.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
+</div>
+
+## 效果展示
+
+<table>
+<tr>
+<td width="50%"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/glass.webp" width="100%" alt="程序坞在指针下放大，面板在埃菲尔铁塔上方改变形状"><br><b>透明面板，原生玻璃效果。</b>程序坞和面板是用 React 与 Motion 制作动画的 HTML。页面把面板轮廓发送给引擎，由 Vulkan 对其后方的场景进行折射和模糊。</td>
+<td width="50%"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/reveal.webp" width="100%" alt="旧金山的点云从中心开始逐渐组成"><br><b>130 亿个点，按需读取。</b>视图决定读取旧金山的哪些部分。页面不会收到任何点，只发送命令并显示遥测数据。数据来源：USGS 3DEP。</td>
+</tr>
+</table>
+
+在 1600 × 1000 的窗口中旋转旧金山视图时，ScanForge **每帧绘制 2500 万个点，GPU 用时 9.5 毫秒，帧率为每秒 60 帧**。这是 [ScanForge 自己的测量结果](https://github.com/ambroise-leclerc/ScanForge/blob/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/README.md#how-it-works)，环境为 Linux、Radeon AI PRO R9700 和 60 Hz 虚拟屏幕，因此 60 帧就是上限。WebFront 自身的[实测结果](#原生-gpu-渲染)涵盖 Windows、macOS 和 Linux。
+
+## 工作原理
+
+```mermaid
+flowchart LR
+    subgraph window ["一个原生窗口"]
+        P["页面：TypeScript、React、透明"]
+        S["WebFront 借出的表面"]
+    end
+    E["你的引擎：Vulkan 或 Metal，独立线程"]
+    E -- "图像，不经过桥接" --> S
+    P -- "带类型的命令" --> E
+    E -- "带类型的遥测数据" --> P
+```
+
+- **原生性能。** 引擎保留自己的 GPU 设备、线程和节奏。图像不会被编码，也不会发送到页面。在 [Windows 和 macOS 的测试](NATIVE_RENDERING_MATRIX.md)中，页面阻塞一秒时，旁边的场景没有停止。
+- **现代界面。** CSS 透明与动画、React、Motion、Web 字体：`wf` 安装可在浏览器中运行的软件包，并锁定版本。
+- **纯头文件。** 包含 `<webfront/WebFront.hpp>`，链接 `WebFront::WebFront`，再把完成的界面嵌入可执行文件。
+
+**页面可以覆盖场景的平台：** 在 Windows 和 Linux 上，需先由应用在当前显示器上通过[检查](NATIVE_RENDERING_MATRIX.md)。在 macOS 上，公开 API 使 Web 视图保持不透明，因此 WebFront 把页面放在场景旁边。不使用 GPU 引擎时，同一界面可在所有[受支持的平台](#平台与部署)上以原生窗口或浏览器运行。
+
+## 描述界面，让智能体来构建
+
+编程智能体已经熟悉 TypeScript、CSS 和 React。WebFront 通过 MCP 提供其余环节：创建、在应用窗口中预览、按你的 C++ 函数检查类型、测试和嵌入。一个请求可以这样简短：
+
+```text
+在窗口底部添加一个悬浮程序坞，指针经过时放大；再添加一个滑入的半透明面板，用来选择调色板和点的大小。
+使用 React 和 Motion，调用 C++ 函数 "viewer.set"，页面其余部分保持透明，然后检查、测试并预览。
+```
+
+修改一句话，就能在预览中看到结果。C++ 函数和引擎始终由你掌控。ScanForge 的整个页面（画廊、程序坞、面板、英语和法语）只有 **1077 行** TypeScript 和 CSS。[配置你的智能体 →](#与编程智能体协作)
+
+## 从第一个窗口到可执行文件
 
 WebFront 是一个 C++ UI 框架，用来构建现代、响应式的界面。它是纯头文件的 C++23 库：应用逻辑留在 C++ 中，界面使用 TypeScript、React 和兼容浏览器的第三方包构建，完成后的应用可以打包成一个可执行文件。
 
@@ -20,6 +78,8 @@ WebFront 是一个 C++ UI 框架，用来构建现代、响应式的界面。它
 [![生命游戏演示：在应用窗口里创建项目、安装依赖并预览 React 界面](images/life-bootstrap.gif)](#从-c-模拟到可分发的生命游戏)
 
 动画展示 C++ 应用和生命游戏示例。为了便于阅读，终端输出和等待时间有所压缩，预览画面有所放大。[查看下方教程](#从-c-模拟到可分发的生命游戏)。
+
+## 主要功能
 
 - **让编程智能体参与开发。** 智能体可通过 MCP 创建界面、安装依赖、预览、测试并嵌入资源。在你授予的权限范围内，它还可以检查正在运行的应用、操作界面并调用指定的 C++ 函数。
 - **实时查看 C++ 状态。** 在开发环境中，检查器显示已注册的 C++ 函数及其调用、已连接的浏览器、锁定的依赖包、桥接状态，以及用 `app.watch` 声明的对象，并在界面运行时持续刷新。见[用生命游戏体验](#5-体验界面)和 [Watches](WATCHES.md)。
@@ -246,7 +306,7 @@ int main() {
 生命游戏示例先用 C++ 计算，再添加 React 界面，最后将界面嵌入可执行文件。以下命令从上一步的 `build` 目录运行。
 
 ```bash
-git clone https://github.com/ambroise-leclerc/WebFront.git
+git clone https://github.com/BareNative/WebFront.git
 cd WebFront
 mkdir build
 cd build

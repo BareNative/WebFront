@@ -1,16 +1,75 @@
+<div align="center">
+
 # <img src="images/webfront-icon.svg" width="24" height="24" alt=""> WebFront
 
+**La vitesse native du GPU. Une interface TypeScript moderne. Une bibliothèque C++23 header-only.**
 
-[![CI](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml/badge.svg?branch=develop)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Windows · MSVC](https://img.shields.io/badge/CI-Windows%20%C2%B7%20MSVC-0078D4)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![macOS · Apple Clang](https://img.shields.io/badge/CI-macOS%20%C2%B7%20Apple%20Clang-555555)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Linux · GCC](https://img.shields.io/badge/CI-Linux%20%C2%B7%20GCC-E95420)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Linux · aarch64](https://img.shields.io/badge/CI-Linux%20%C2%B7%20aarch64%20%C2%B7%20GCC%2013-E95420)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
+Votre moteur dessine dans une fenêtre native, à sa propre cadence. Par-dessus, une interface transparente et animée en TypeScript,<br>avec React ou les paquets navigateur de votre choix. Sans Node.js ni npm.
+
+[English](../README.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
+
+[En images](#en-images) · [Fonctionnement](#comment-ça-marche) · [Construire avec un agent](#décrivez-linterface-votre-agent-la-construit) · [Hello World](#hello-world) · [Plateformes](#plateformes-et-déploiement) · [Site et livre](https://webfront.fr/fr/)
+
+<a href="https://github.com/ambroise-leclerc/ScanForge"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/hero.webp" width="100%" alt="ScanForge, une application WebFront : une galerie de cartes flotte sur une galaxie de points, le Mont-Saint-Michel s'assemble à partir de son nuage de points, puis ses couleurs changent en une onde partie du centre"></a>
+
+<sub><a href="https://github.com/ambroise-leclerc/ScanForge">ScanForge</a>, une application WebFront, enregistrée par le programme lui-même en temps réel. Vulkan dessine le relevé de 226 millions de points ; les cartes, le dock et les panneaux sont une page React. Données : LiDAR HD et orthophotos de l’IGN.</sub>
+
+[![CI](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml/badge.svg?branch=develop)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Windows · MSVC](https://img.shields.io/badge/CI-Windows%20%C2%B7%20MSVC-0078D4)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![macOS · Apple Clang](https://img.shields.io/badge/CI-macOS%20%C2%B7%20Apple%20Clang-555555)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Linux · GCC](https://img.shields.io/badge/CI-Linux%20%C2%B7%20GCC-E95420)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Linux · aarch64](https://img.shields.io/badge/CI-Linux%20%C2%B7%20aarch64%20%C2%B7%20GCC%2013-E95420)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
 [![Jetson Orin](https://img.shields.io/badge/CI-Jetson%20Orin-76B900)](JETSON.md)
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C)](../CMakeLists.txt)
 [![Header-only](https://img.shields.io/badge/library-header--only-2EA043)](../include/)
 
-[English](../README.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
+</div>
+
+## En images
+
+<table>
+<tr>
+<td width="50%"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/glass.webp" width="100%" alt="Le dock grossit sous le pointeur et les panneaux changent de forme au-dessus de la tour Eiffel"><br><b>Des panneaux transparents, un verre natif.</b> Le dock et les panneaux sont du HTML animé avec React et Motion. La page envoie leur contour au moteur, et une passe Vulkan courbe et floute la scène derrière eux.</td>
+<td width="50%"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/reveal.webp" width="100%" alt="Le nuage de points de San Francisco s'assemble depuis son centre"><br><b>13 milliards de points, lus à la demande.</b> La vue décide quelles parties de San Francisco lire. La page ne reçoit jamais un point : elle envoie des commandes et affiche la télémétrie. Données : USGS 3DEP.</td>
+</tr>
+</table>
+
+Pendant que la vue de San Francisco tourne, ScanForge dessine **25 millions de points en 9,5 ms de temps GPU par image, à 60 images par seconde**, dans une fenêtre de 1600 × 1000. C'est [sa propre mesure](https://github.com/ambroise-leclerc/ScanForge/blob/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/README.fr.md#comment-ça-marche), sous Linux avec une Radeon AI PRO R9700 et un écran virtuel à 60 Hz : 60 est donc le plafond. Les [mesures de WebFront](#rendu-gpu-natif) couvrent Windows, macOS et Linux.
+
+## Comment ça marche
+
+```mermaid
+flowchart LR
+    subgraph window ["Une fenêtre native"]
+        P["Page : TypeScript, React, transparente"]
+        S["Surface prêtée par WebFront"]
+    end
+    E["Votre moteur : Vulkan ou Metal, son propre thread"]
+    E -- "images, jamais par le pont" --> S
+    P -- "commandes typées" --> E
+    E -- "télémétrie typée" --> P
+```
+
+- **Natif là où cela compte.** Le moteur garde son GPU, son thread et sa cadence. Aucune image n'est encodée ni envoyée à la page, et une page bloquée pendant une seconde n'a pas arrêté la scène placée à côté dans nos [essais sous Windows et macOS](NATIVE_RENDERING_MATRIX.md).
+- **Moderne là où cela se voit.** Transparence et animations CSS, React, Motion, polices web : `wf` installe les paquets qui fonctionnent dans un navigateur et verrouille leurs versions.
+- **Header-only.** Incluez `<webfront/WebFront.hpp>`, liez `WebFront::WebFront` et embarquez l'interface terminée dans votre exécutable.
+
+**Où la page peut recouvrir la scène :** sous Windows et Linux, après un [contrôle](NATIVE_RENDERING_MATRIX.md) que l'application effectue sur l'écran utilisé. Sous macOS, WebFront place la page à côté de la scène, car l'API publique garde la vue web opaque. Sans moteur GPU, la même interface fonctionne sur toutes les [plateformes prises en charge](#plateformes-et-déploiement), dans une fenêtre native ou un navigateur.
+
+## Décrivez l'interface, votre agent la construit
+
+Les agents de programmation connaissent déjà TypeScript, CSS et React. WebFront leur donne le reste du cycle via MCP : créer, prévisualiser dans la fenêtre de votre application, vérifier les types par rapport à vos fonctions C++, tester et embarquer. Une demande peut être aussi courte que celle-ci :
+
+```text
+Ajoute en bas de la fenêtre un dock flottant qui grossit sous le pointeur, et un panneau
+translucide qui glisse pour choisir la palette et la taille des points. Utilise React et Motion,
+appelle la fonction C++ « viewer.set », garde le reste de la page transparent, puis vérifie,
+teste et affiche l'aperçu.
+```
+
+Vous changez une phrase et voyez le résultat dans l'aperçu ; les fonctions C++ et le moteur restent les vôtres. Toute la page de ScanForge (galerie, dock, panneaux, anglais et français) tient en **1 077 lignes** de TypeScript et de CSS. [Configurer votre agent →](#développer-avec-un-agent)
+
+## De la première fenêtre à l'exécutable
 
 WebFront est un framework d’interface utilisateur C++ qui produit des interfaces modernes et réactives. C’est une bibliothèque C++23 distribuée sous forme d’en-têtes : la logique de votre application reste en C++, l’interface se construit avec TypeScript, React et les paquets compatibles avec les navigateurs, et l’application terminée se distribue dans un seul exécutable.
 
@@ -21,6 +80,8 @@ Une fois l’interface prête, embarquez ses ressources dans l’exécutable. Vo
 <a href="#jeu-de-la-vie--du-calcul-c-à-lapplication-native"><img src="images/life-bootstrap.gif" width="100%" alt="Parcours du jeu de la vie : application C++, terminal wf, installation des dépendances et aperçu React"></a>
 
 L'animation présente le programme C++ et l'interface ; les temps d'attente sont condensés et l'aperçu agrandi pour la lisibilité. Le [parcours ci-dessous](#jeu-de-la-vie--du-calcul-c-à-lapplication-native) utilise les sources compilées du dépôt.
+
+## Ce que vous obtenez
 
 - **Développez avec un agent.** Via MCP, il peut créer l’interface, installer les paquets, afficher un aperçu, lancer les tests et embarquer les ressources. Selon les droits que vous lui accordez, il peut aussi inspecter l’application en cours d’exécution, interagir avec son interface et appeler les fonctions C++ de votre choix. [Développer avec un agent →](#développer-avec-un-agent) · [Automatisation →](#laisser-un-agent-piloter-votre-application)
 - **Voyez votre état C++ en direct.** Dans l’environnement de développement, des inspecteurs montrent les fonctions C++ enregistrées et leurs appels, les navigateurs connectés, les paquets verrouillés, la passerelle et les objets que vous déclarez avec `app.watch`, rafraîchis pendant que l’interface tourne. [Essayer avec le jeu de la vie →](#5-essayer-le-résultat) · [Watches →](WATCHES.md)
@@ -206,7 +267,7 @@ L'exemple part d'une simulation C++, ajoute une interface React puis l'embarque 
 La première configuration CMake, le premier bootstrap et les premières installations de paquets nécessitent Internet. Les ressources téléchargées sont ensuite mises en cache et vérifiables hors ligne.
 
 ```bash
-git clone https://github.com/ambroise-leclerc/WebFront.git
+git clone https://github.com/BareNative/WebFront.git
 cd WebFront
 mkdir build
 cd build
