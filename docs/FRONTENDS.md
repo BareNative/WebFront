@@ -520,8 +520,8 @@ app.show();  // webfront://app/index.html; no socket listens, app.port() is empt
   `WebFrontBridge` of the page is a connection of its own; a document that replaces another closes the former one's.
   `ui.isEmbeddedView()` holds as for any embedded view.
 - **It is not faster.** Measured on WebKitGTK 2.52.6, the bridge over the channel equals the WebSocket for a small
-  isolated call and is slower everywhere else (1.7 times at 32 KiB, 2.6 times at 1 MiB): the engine's messages carry
-  strings, not bytes. Choose a direct view for an application that must not listen, not for speed
+  isolated call and is slower everywhere else (1.9 times at 32 KiB, 2.7 times at 1 MiB, 4 to 6 times with many calls in
+  flight): the engine's messages carry strings, not bytes, and the page takes one message per connection at a time. Choose a direct view for an application that must not listen, not for speed
   ([ADR-017](adr/ADR-017-acces-direct-aux-frontends.md) has the figures).
 - The channel is given to the main document of the direct origin only: a framed page has no bridge in a direct view, and
   a page connected this way belongs to no [space](SPACES.md). The developer environment, whose pages are framed, needs

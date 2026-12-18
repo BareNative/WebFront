@@ -158,11 +158,24 @@ const Scenario directBridgeConnections{
                 });
             });
             when("the application sends while the page does not wait", [&] {
-                first.send(bytes("one"), [](std::error_code) { });
-                first.send(bytes("two"), [](std::error_code) { });
+                int taken = 0;
+                first.send(bytes("one"), [&](std::error_code error) {
+                    taken += error ? 100 : 1;
+                });
+                first.send(bytes("two"), [&](std::error_code error) {
+                    taken += error ? 100 : 1;
+                });
                 interface.run();
-                then("the next request gets every record at once, in order", [&] {
+                then("the writes are not taken until the page asks: it holds the application back", [&] {
+                    requireEqual(taken, 0);
+                });
+                then("the next request gets every record at once, in order, and takes them", [&] {
                     requireEqual(post(*bridge, "p").value_or("?"), std::string("m1:3:onem1:3:two"));
+                    requireEqual(taken, 2);
+                });
+                then("a document that goes away fails them instead", [&] {
+                    bridge->documentGone();
+                    requireEqual(taken, 200);
                 });
             });
             when("the page closes the connection", [&] {

@@ -40,8 +40,8 @@ namespace webfront::frontend::detail {
  * - `m<n>:<bytes>`: a message of the bridge, each byte a character of the string;
  * - `c<n>`: the page closed the connection;
  * - `p`: the page waits for what the application sends. It is answered when there is something, with every record
- *   pending: `m<n>:<length>:<bytes>` for a message, `x<n>:` when the application closed the connection. The page asks
- *   again at once, so one request is pending while a connection is open.
+ *   pending (a message is taken by the page then, and the application may send the next one of that connection): `m<n>:<length>:<bytes>` for a message, `x<n>:`
+ * when the application closed the connection. The page asks again at once, so one request is pending while a connection is open.
  *
  * The other messages are answered with an empty string at once. Strings cross as UTF-8 on this side: a byte above 127 is
  * two bytes of it, which bytesOf() and textOf() convert. The adapter must give the handler to the main frame of the
@@ -112,6 +112,9 @@ public:
         for (const auto& [number, connection] : open)
             connection.closed();
         outbox.clear();
+        // What the former document never asked for is lost with it.
+        for (auto& dropped : std::exchange(unacknowledged, {}))
+            dropped(std::make_error_code(std::errc::not_connected));
         if (auto pending = std::exchange(waiting, nullptr))
             pending({});
     }
@@ -245,7 +248,8 @@ public:
                     handler.postMessage("m" + carrier.number + ":" + textOf(bytes)).catch(lost);
                 },
                 close() {
-                    if (carrier.readyState === 3) return;
+                    if (carrier.readyState >= 2) return;
+                    carrier.readyState = 2;  // closing: an opening still on its way must not open it
                     carriers.delete(carrier.number);
                     handler.postMessage("c" + carrier.number).catch(() => {});
                     // As a WebSocket does: the closure is reported after close() returned.
@@ -299,6 +303,8 @@ private:
     Reply                               waiting;  // the request of the page that waits for them
     bool                                closedForGood = false;
     std::uint64_t                       lastIdentity  = 0;
+    /// The outcome of each message in the outbox, told when the page takes them.
+    std::vector<std::function<void(std::error_code)>> unacknowledged;
 
     DirectBridge(std::shared_ptr<const DirectAccess> way, ToInterfaceThread toInterfaceThread)
         : access(std::move(way)), deliver(std::move(toInterfaceThread)) { }
@@ -321,7 +327,9 @@ private:
                         self->outbox += std::to_string(message.size());
                         self->outbox.push_back(':');
                         appendText(self->outbox, message);
-                        done({});  // the engine has it: the next message of this connection may come
+                        // Taken when the page is handed the record, not before: a page that stops asking holds the
+                        // writes of the application back, one message per connection, instead of filling this buffer.
+                        self->unacknowledged.push_back(std::move(done));
                         self->flush();
                     });
                 },
@@ -358,6 +366,8 @@ private:
             return;
         auto reply = std::exchange(waiting, nullptr);
         reply(std::exchange(outbox, {}));
+        for (auto& taken : std::exchange(unacknowledged, {}))
+            taken({});
     }
 };
 

@@ -381,17 +381,20 @@ seul lancement de chaque, même machine et mêmes réglages que le tableau ci-de
 
 | Charge | Octets | Mode | WebSocket (µs/appel) | Canal direct (µs/appel) | Direct/WebSocket |
 | --- | ---: | --- | ---: | ---: | ---: |
-| chaîne | 16 | séquentiel | 133 | 125 | 0,9 |
-| chaîne | 16 | 64 en vol | 23 | 35 | 1,5 |
-| tableau typé | 1024 | séquentiel | 126 | 154 | 1,2 |
-| tableau typé | 1024 | 64 en vol | 23 | 55 | 2,4 |
-| tableau typé | 32768 | séquentiel | 595 | 1040 | 1,7 |
-| tableau typé | 32768 | 64 en vol | 118 | 560 | 4,7 |
-| tableau typé | 1048576 | séquentiel | 9700 | 25350 | 2,6 |
+| chaîne | 16 | séquentiel | 128 | 130 | 1,0 |
+| chaîne | 16 | 64 en vol | 20 | 114 | 5,7 |
+| tableau typé | 1024 | séquentiel | 138 | 148 | 1,1 |
+| tableau typé | 1024 | 64 en vol | 27 | 112 | 4,1 |
+| tableau typé | 32768 | séquentiel | 583 | 1088 | 1,9 |
+| tableau typé | 32768 | 64 en vol | 130 | 775 | 6,0 |
+| tableau typé | 1048576 | séquentiel | 9550 | 25900 | 2,7 |
 
 Lecture : le gain que le benchmark initial laissait espérer (un écho sans codec ni changement de thread) ne survit pas
 au transport complet. Le canal direct est à égalité pour un petit appel isolé et **plus lent partout ailleurs** : la
-conversion des octets en chaîne et la requête en attente coûtent plus que le WebSocket sur la boucle locale. Sur ce
+conversion des octets en chaîne coûte dès 1 Kio, et la page ne prend qu'un message par connexion à chaque requête en
+attente, ce qui divise le débit de 4 à 6 quand plusieurs appels sont en vol. C'est le prix d'une contre-pression exacte :
+une écriture n'est acquittée que lorsque la page l'a reçue, de sorte qu'une page qui cesse de demander retient
+l'application au lieu de remplir un tampon. Sur ce
 moteur, le transport direct ne se justifie que par les contraintes de plateforme et d'exposition, jamais par la
 performance. Une voie binaire existe et a été mesurée à part, hors du pont : une requête `POST` au schéma de ressources
 porte les octets tels quels (écho brut de 32 Kio en 440 µs contre 950 µs par chaîne, de 1 Mio en 6,5 ms contre 22 ms),
