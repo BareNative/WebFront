@@ -219,9 +219,10 @@ inline InternalResponse exchange(int descriptor, const InternalRequest& request,
     if (length && *length > maxBody)
         throw std::length_error("internal connection: response body too large");
     while (open && (!length || received.size() < *length)) {
-        if (received.size() > maxBody)
-            throw std::length_error("internal connection: response body too large");
         open = connection.receive(received);
+        // Checked after each read, the last one included: a body framed by the end of the connection has no announced size.
+        if (!length && received.size() > maxBody)
+            throw std::length_error("internal connection: response body too large");
     }
     if (length) {
         if (received.size() < *length)

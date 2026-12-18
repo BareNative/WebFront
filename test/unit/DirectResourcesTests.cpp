@@ -397,6 +397,26 @@ const Scenario internalExchange{
             });
             ::close(ends[0]);  // the answering end stays open while the request is written
         });
+        then("a body framed by the end of the connection is bounded too", [] {
+            for (const std::size_t size : {std::size_t{17}, std::size_t{4096}}) {
+                int ends[2];
+                require(::socketpair(AF_UNIX, SOCK_STREAM, 0, ends) == 0);
+                const std::string answer = "HTTP/1.1 200 OK\r\n\r\n" + std::string(size, 'x');
+                static_cast<void>(::send(ends[0], answer.data(), answer.size(), MSG_NOSIGNAL));
+                ::shutdown(ends[0], SHUT_WR);  // the end of the body; the request can still be written to this end
+                requireThrows<std::length_error>([&] {
+                    static_cast<void>(http::exchange(ends[1], {}, 16));
+                });
+                ::close(ends[0]);
+            }
+            int ends[2];
+            require(::socketpair(AF_UNIX, SOCK_STREAM, 0, ends) == 0);
+            const std::string answer = "HTTP/1.1 200 OK\r\n\r\n" + std::string(16, 'x');
+            static_cast<void>(::send(ends[0], answer.data(), answer.size(), MSG_NOSIGNAL));
+            ::shutdown(ends[0], SHUT_WR);
+            requireEqual(http::exchange(ends[1], {}, 16).body.size(), std::size_t{16});
+            ::close(ends[0]);
+        });
         then("a request that could carry another one is never written", [] {
             for (const auto& request : {
                      http::InternalRequest{.target = "/a\r\nX: 1"},
