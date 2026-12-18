@@ -468,15 +468,15 @@ jobs:
         id: simulator
         run: echo "udid=$(test/mobile/BootSimulator.sh)" >> "$GITHUB_OUTPUT"
       - name: Configure
-        run: cmake -S test/mobile -B build-ios -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/ios.cmake -DENABLE_CACHE=OFF
+        run: cmake -S test/mobile -B build-ios -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/ios.cmake" -DENABLE_CACHE=OFF
       - name: Build
         run: cmake --build build-ios --parallel
       - name: Unit scenarios on the simulator
-        run: xcrun simctl spawn "${{ steps.simulator.outputs.udid }}" build-ios/webfront_mobile_tests
+        run: xcrun simctl spawn "${{ steps.simulator.outputs.udid }}" "$PWD/build-ios/webfront_mobile_tests"
       - name: Page, resources and bridge without a socket
-        run: test/mobile/RunUIKitDirectView.sh build-ios/webfront_uikit_direct_view.app "${{ steps.simulator.outputs.udid }}"
+        run: test/mobile/RunUIKitDirectView.sh "$PWD/build-ios/webfront_uikit_direct_view.app" "${{ steps.simulator.outputs.udid }}"
       - name: Lost web process, background and foreground
-        run: test/mobile/RunUIKitLifecycle.sh build-ios/webfront_uikit_lifecycle.app "${{ steps.simulator.outputs.udid }}"
+        run: test/mobile/RunUIKitLifecycle.sh "$PWD/build-ios/webfront_uikit_lifecycle.app" "${{ steps.simulator.outputs.udid }}"
 
   # The Windows pull requests compile without optimization (desktop-native, Configure), so the push to develop, which keeps
   # /O2, leaves nothing they can reuse in the compiler cache. This build does: same options as theirs, no tests, and no pull
