@@ -435,8 +435,12 @@ void cases(Suite& suite, Witness& witness, const Counter& counter, const std::st
     // What a script posts is bounded where the frame receives it: past the bound the Worker is stopped and the run ends at once,
     // not at its delay, and what it left in the queue is short (#1067).
     {
+        // A low bound, so that the check does not depend on how fast the engine delivers messages: on the Windows runner the frame had
+        // not counted 40 000 of them after 10 s, while the page answered at once.
+        suite.relay.maxMessages(500);
         const auto start   = std::chrono::steady_clock::now();
-        const auto outcome = suite.run("for (let i = 0; i < 100000; ++i) self.postMessage({type: 'junk'});\nawait new Promise(() => { });", code::Reach::run, 10s);
+        const auto outcome = suite.run("for (let i = 0; i < 3000; ++i) self.postMessage({type: 'junk'});\nawait new Promise(() => { });", code::Reach::run, 10s);
+        suite.relay.maxMessages(code::scripts::defaultMaxMessages);
         suite.expect(!outcome.succeeded && outcome.code == code::codes::limit && outcome.message.find("messages") != std::string::npos,
                      "a script that posts without end is stopped by the frame: " + valueOf(outcome));
         suite.expect(std::chrono::steady_clock::now() - start < 8s, "it is stopped before its delay");

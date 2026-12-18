@@ -44,6 +44,8 @@ const Scenario codeSandboxDocument{"The sandbox document has a policy of its own
                                        then("hardening is a switch of the document, on by default", [&] {
                                            check(contains(document, "const harden = true;"));
                                            check(contains(code::scripts::sandboxDocument("n", false), "const harden = false;"));
+                                           check(contains(code::scripts::sandboxDocument("n", false), "const maxMessages = 40000;"));
+                                           check(contains(code::scripts::sandboxDocument("n", false, 500), "const maxMessages = 500;"));
                                        });
                                        then("the sandbox never touches the bridge, the storage or the document of the page", [&] {
                                            for (const std::string_view forbidden :
