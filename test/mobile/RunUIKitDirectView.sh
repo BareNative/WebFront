@@ -23,7 +23,7 @@ echo "$report"
 status=0
 for piece in "taken=true" "origin=webfront://app" "secure=true" "state=connected" "websocket=false" "twice=42" "bytes=70000:true" \
              "text=héllo ☃" "missing=webfront.notFound" "embedded=true" "poked=from C++" "second=8" "secondState=closed" \
-             "firstAfter=10" "frame=undefined/0" "fetchPost=posted" "head=200:true" "range=206:bytes 0-9/"; do
+             "firstAfter=10" "scenes=14:to the second scene" "afterScene=12" "frame=undefined/0" "fetchPost=posted" "head=200:true" "range=206:bytes 0-9/"; do
     case ";$report" in *";$piece"*) ;; *) echo "missing: $piece"; status=1 ;; esac
 done
 case ";$report;" in *";thrown=webfront."*) ;; *) echo "missing: thrown=webfront.*"; status=1 ;; esac
