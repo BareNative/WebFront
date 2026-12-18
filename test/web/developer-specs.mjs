@@ -387,7 +387,32 @@ try {
     }
     const historyLength = history.length;
     const frame = context.preview;
-    const pageFetch = globalThis.fetch;
+    // The browser reports a failed request as "Load failed" (WebKit) or "Failed to fetch", without saying which request,
+    // when it started or what else was in flight (#1067): every failure of a page request names them, so that the next
+    // intermittent loss of a connection shows whether it is the request, the load or the end of the server that fails.
+    const pageFetch = (() => {
+        const browserFetch = globalThis.fetch;
+        const started = performance.now();
+        let inFlight = 0, made = 0, failed = 0;
+        const diagnosed = async (input, init) => {
+            const url = new URL(input instanceof Request ? input.url : input, location.href).href;
+            const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+            const begin = performance.now();
+            const number = ++made;
+            const others = inFlight++;
+            try { return await browserFetch(input, init); }
+            catch (error) {
+                if (error?.name === 'AbortError') throw error;
+                ++failed;
+                throw new TypeError(`${method} ${url} failed (request ${number}, ${(performance.now() - begin).toFixed(0)} ms after its start, `
+                    + `${(begin - started).toFixed(0)} ms into the part, ${others} other requests in flight at its start, ${failed} failed so far): `
+                    + `${error?.message ?? error}`, {cause: error});
+            }
+            finally { --inFlight; }
+        };
+        globalThis.fetch = diagnosed;
+        return diagnosed;
+    })();
     const scriptOutput = [];
     const runContext = (signal = new AbortController().signal) => ({...context, signal, write: text => { scriptOutput.push(text); console.log(text); }});
     const printed = async text => {
@@ -943,11 +968,11 @@ try {
                 assert(clock.pending() === 1, 'Only the frame deadline must remain after preparation');
                 clock.fire(60000);
                 const hung = await hanging;
-                assert(hung.error?.exitCode === 124 && hung.report?.status === 'timeout' && /time limit/.test(hung.error.message), `A hanging run must stop at its time limit: ${hung.error}`);
+                assert(hung.error?.exitCode === 124 && hung.report?.status === 'timeout' && /time limit/.test(hung.error.message), `A hanging run must stop at its time limit: ${hung.error}\nexit code ${hung.error?.exitCode}, report ${JSON.stringify(hung.report)}`);
                 // It names how far the runner got (#690): every runner file loaded, and the spec that hangs.
                 const stage = hung.report.stage;
                 assert(stage?.reached === 'specs running' && stage.current === 'hanging never ends' && stage.specs === 0 && stage.missing.length === 0 &&
-                    /stage: specs running, in hanging never ends/.test(hung.error.message), `A hanging run must name its stage: ${JSON.stringify(stage)}`);
+                    /stage: specs running, in hanging never ends/.test(hung.error.message), `A hanging run must name its stage: ${JSON.stringify(stage)}\nmessage: ${hung.error.message}\nreport: ${JSON.stringify(hung.report)}`);
                 assert(!document.querySelector('iframe[title="WebFront tests"]'), 'A timed out run must remove its frame');
             } finally { started.dispose(); }
         });
