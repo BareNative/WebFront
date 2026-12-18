@@ -17,6 +17,7 @@
 #include "Capture.hpp"
 #include "CloseRequest.hpp"
 #include "DefaultBrowser.hpp"
+#include "DirectBridge.hpp"
 #include "DirectResources.hpp"
 #include "Downloads.hpp"
 #include "EmbeddedFrontend.hpp"
@@ -217,11 +218,23 @@ public:
     Error* (*errorNew)(std::uint32_t, int, const char*)             = optionalSymbol<decltype(errorNew)>("g_error_new_literal");
     std::uint32_t (*quark)(const char*)                             = optionalSymbol<decltype(quark)>("g_quark_from_static_string");
 
+    // The message handler that carries the bridge of a direct view: strings in, a string back.
+    int (*registerWithReply)(Object, const char*, const char*) =
+        optionalSymbol<decltype(registerWithReply)>("webkit_user_content_manager_register_script_message_handler_with_reply");
+    void (*replyValue)(Object, Object)          = optionalSymbol<decltype(replyValue)>("webkit_script_message_reply_return_value");
+    Object (*replyRef)(Object)                  = optionalSymbol<decltype(replyRef)>("webkit_script_message_reply_ref");
+    void (*replyUnref)(Object)                  = optionalSymbol<decltype(replyUnref)>("webkit_script_message_reply_unref");
+    Object (*jsContext)(Object)                 = optionalSymbol<decltype(jsContext)>("jsc_value_get_context");
+    int (*jsIsString)(Object)                   = optionalSymbol<decltype(jsIsString)>("jsc_value_is_string");
+    Object (*jsStringBytes)(Object)             = optionalSymbol<decltype(jsStringBytes)>("jsc_value_to_string_as_bytes");
+    Object (*jsStringFromBytes)(Object, Object) = optionalSymbol<decltype(jsStringFromBytes)>("jsc_value_new_string_from_bytes");
+
     /// Whether this WebKitGTK and its libraries offer what a direct view needs.
     [[nodiscard]] bool servesDirectViews() const {
         return registerScheme && securityManager && schemeSecure && schemeCors && schemeUri && schemeMethod && schemeHeaders && schemeBody && schemeResponseNew
                && schemeStatus && schemeContentType && schemeResponseHeaders && schemeFinish && schemeFail && headersNew && headersAppend && headersForEach
-               && bytesNew && streamFromBytes && streamRead && objectRef && errorNew && quark;
+               && bytesNew && streamFromBytes && streamRead && objectRef && errorNew && quark && registerWithReply && replyValue && replyRef && replyUnref
+               && jsContext && jsIsString && jsStringBytes && jsStringFromBytes;
     }
 
     // Portal identifier of the window (ADR-020): the backend's own symbols exist only when GTK was built with it, so each is
@@ -471,6 +484,7 @@ struct Session : FailureState {
     /// Per-launch proof of this view (ADR-020), given at the start of the top-level documents of the application's origin.
     ViewLaunch                       launch;
     std::shared_ptr<DirectResources> resources;              // the answers of a direct view's scheme (ADR-017)
+    std::shared_ptr<DirectBridge>    bridge;                 // the bridge of a direct view, over a message handler
     std::chrono::milliseconds        startupTimeout{30000};  // the initial document must load within this interval
     /// A window opened beside the application's own (#616): it shares the network session (cookies, storage and downloads)
     /// of the first one, runs no loop of its own and reports its closing to `closedHook` instead of ending the loop.
@@ -537,6 +551,8 @@ struct Session : FailureState {
         if (secondary && control)
             secondaryWindowControlsOf<WebKitGTKHost>().retract(page, *control);
         control.reset();         // before the widgets it uses
+        if (bridge)
+            bridge->close();     // its pages are disconnected from the application
         if (resources)
             resources->close();  // no answer reaches a view that is going away
         if (portalTimer)
@@ -722,6 +738,7 @@ struct Session : FailureState {
         configureSettings();
         applyBackground();
         installViewAssociation();
+        installDirectChannel();
         installFirstFrameProbe();
         installStartupProbe();
         registerHandlers();
@@ -890,7 +907,8 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
     void serveDirectly(Api::Object context) {
         if (!a.servesDirectViews())
             throw std::runtime_error("WebKitGTK: this library cannot show a direct view (its resource scheme is missing)");
-        resources = std::make_shared<DirectResources>(launch.direct, [this_api = &a](std::function<void()> work) {
+        // What an answer or a message of the application takes to come back to this thread, from any other.
+        const auto toInterfaceThread = [this_api = &a](std::function<void()> work) {
             constexpr int defaultPriority = 0;  // G_PRIORITY_DEFAULT
             this_api->idleAddFull(
                 defaultPriority,
@@ -902,7 +920,10 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
                 +[](void* data) {
                     delete static_cast<std::function<void()>*>(data);
                 });
-        });
+        };
+        resources = std::make_shared<DirectResources>(launch.direct, toInterfaceThread);
+        if (launch.direct->openBridge)
+            bridge = DirectBridge::create(launch.direct, toInterfaceThread);
         const std::string scheme(webfront::detail::directScheme);
         // The context keeps this copy of the pointer as long as the scheme is registered, which may be longer than the session.
         a.registerScheme(
@@ -916,6 +937,65 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
         const auto security = a.securityManager(context);
         a.schemeSecure(security, scheme.c_str());
         a.schemeCors(security, scheme.c_str());
+    }
+
+    /// The bridge of a direct view (ADR-017): the page reaches the application through a message handler whose name only
+    /// the main document of the direct origin is given, by a script that runs before any of its own.
+    void installDirectChannel() {
+        if (!bridge)
+            return;
+        // WebKit keeps no list of its handlers for a page to read: the name is the proof that the script gave it.
+        const auto name    = "wf" + webfront::detail::newViewSecret().substr(0, 32);
+        const auto manager = a.contentManager(view);
+        const auto signal  = "script-message-with-reply-received::" + name;
+        a.connect(
+            manager,
+            signal.c_str(),
+            reinterpret_cast<Api::Callback>(&Session::onBridgeMessage),
+            new std::shared_ptr<DirectBridge>(bridge),
+            +[](void* data, void*) {
+                delete static_cast<std::shared_ptr<DirectBridge>*>(data);
+            },
+            0);
+        a.registerWithReply(manager, name.c_str(), nullptr);
+        const auto source = DirectBridge::channelScript(name, webfront::detail::directOrigin);
+        const auto script = a.scriptNew(source.c_str(), 1 /*top frame*/, 0 /*document start*/, nullptr, nullptr);
+        a.scriptAdd(manager, script);
+        a.scriptUnref(script);
+    }
+
+    /// On the interface thread: a message the page posted to the bridge's handler; it is answered now or when the
+    /// application has something for the page.
+    static int onBridgeMessage(Api::Object, Api::Object value, Api::Object reply, void* data) noexcept {
+        auto&       gtk    = api();
+        const auto& bridge = *static_cast<std::shared_ptr<DirectBridge>*>(data);
+        gtk.replyRef(reply);
+        gtk.objectRef(value);  // its context makes the answer
+        auto answer = [value, reply](std::string text) {
+            auto&      library = api();
+            const auto bytes   = library.bytesNew(text.data(), text.size());
+            const auto result  = library.jsStringFromBytes(library.jsContext(value), bytes);
+            library.replyValue(reply, result);
+            library.unref(result);
+            library.bytesUnref(bytes);
+            library.replyUnref(reply);
+            library.unref(value);
+        };
+        try {
+            if (!gtk.jsIsString(value)) {
+                answer({});
+                return 1;
+            }
+            const auto        bytes = gtk.jsStringBytes(value);
+            std::size_t       size  = 0;
+            const auto*       text  = static_cast<const char*>(gtk.bytesData(bytes, &size));
+            const std::string message(text ? text : "", size);
+            gtk.bytesUnref(bytes);
+            bridge->posted(message, std::move(answer));
+        } catch (...) {
+            // A message that cannot be read is dropped: the page sees no answer for it and its connection closes.
+        }
+        return 1;
     }
 
     /// On the interface thread: a request of the direct scheme. It is read here, answered by the application's server on
@@ -1086,6 +1166,11 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
         initialNavigation = false;
         stopNavigationTimer();
     }
+    /// Another document took the view: the connections of the former one are over.
+    void documentReplaced() {
+        if (bridge)
+            bridge->documentGone();
+    }
     void loadFailed(Api::Error* error) {
         if (initialNavigation && !closed)
             failAndClose(initialNavigationError(error ? error->message : nullptr));
@@ -1153,6 +1238,7 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
         self->traceLoad(event);
         if (event == 2)             // WEBKIT_LOAD_COMMITTED: slow subresources are not a startup failure.
             self->guard([self] {
+                self->documentReplaced();
                 self->navigationCommitted();
             });
     }

@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-18
+//
+// WebFront — frontend
+// Role: The bridge of a direct view over the string messages of its engine: several connections of one page, one channel.
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: toolkit-independent; everything but the hand-off of DirectAccess::Send runs on the adapter's interface thread
+
+#pragma once
+
+#include "../ViewAssociation.hpp"
+
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace webfront::frontend::detail {
+
+/**
+ * @brief Carries the bridge of a direct view over a message handler that exchanges strings (ADR-017).
+ *
+ * An engine such as WebKitGTK gives its page one way to reach the host, a message that is answered: a string in, a
+ * string back. This class turns it into the channel `WebFront.js` expects (channelScript) and into the connections the
+ * application sees, one per `WebFrontBridge` of the page.
+ *
+ * What the page posts, one character of operation, the number of the connection, then:
+ * - `o<n>`: a connection opens;
+ * - `m<n>:<bytes>`: a message of the bridge, each byte a character of the string;
+ * - `c<n>`: the page closed the connection;
+ * - `p`: the page waits for what the application sends. It is answered when there is something, with every record
+ *   pending: `m<n>:<length>:<bytes>` for a message, `x<n>:` when the application closed the connection. The page asks
+ *   again at once, so one request is pending while a connection is open.
+ *
+ * The other messages are answered with an empty string at once. Strings cross as UTF-8 on this side: a byte above 127 is
+ * two bytes of it, which bytesOf() and textOf() convert. The adapter must give the handler to the main frame of the
+ * direct origin only; this class cannot tell who posts.
+ */
+class DirectBridge : public std::enable_shared_from_this<DirectBridge> {
+public:
+    /// Answers one message of the page with a string, on the interface thread.
+    using Reply = std::function<void(std::string)>;
+    /// Runs its argument on the interface thread of the adapter, from any thread.
+    using ToInterfaceThread = std::function<void(std::function<void()>)>;
+
+    [[nodiscard]] static std::shared_ptr<DirectBridge> create(std::shared_ptr<const DirectAccess> way, ToInterfaceThread toInterfaceThread) {
+        if (!way || !way->openBridge || !toInterfaceThread)
+            throw std::invalid_argument("A direct bridge needs the access of the application and the interface thread of the adapter");
+        return std::shared_ptr<DirectBridge>(new DirectBridge(std::move(way), std::move(toInterfaceThread)));
+    }
+
+    /// On the interface thread: a message the page posted, as UTF-8, and how to answer it. `reply` is called exactly once,
+    /// now or, for a request that waits, when the application sends something or the bridge closes.
+    void posted(std::string_view message, Reply reply) {
+        if (closedForGood || message.empty())
+            return reply({});
+        const char operation = message.front();
+        if (operation == 'p') {
+            // A page has one request pending: an earlier one that is still there is released empty.
+            if (auto earlier = std::exchange(waiting, std::move(reply)))
+                earlier({});
+            flush();
+            return;
+        }
+        const auto    rest   = message.substr(1);
+        const auto    colon  = rest.find(':');
+        const auto    digits = rest.substr(0, colon);
+        std::uint32_t number = 0;
+        const auto    parsed = std::from_chars(digits.data(), digits.data() + digits.size(), number);
+        if (digits.empty() || parsed.ec != std::errc{} || parsed.ptr != digits.data() + digits.size())
+            return reply({});
+        switch (operation) {
+            case 'o':
+                open(number);
+                break;
+            case 'm':
+                if (const auto found = connections.find(number); found != connections.end() && colon != std::string_view::npos)
+                    if (auto bytes = bytesOf(rest.substr(colon + 1)))
+                        found->second.receive(std::move(*bytes));
+                break;
+            case 'c':
+                if (const auto found = connections.find(number); found != connections.end()) {
+                    const auto gone = std::move(found->second);
+                    connections.erase(found);
+                    gone.closed();
+                }
+                break;
+            default:
+                break;
+        }
+        reply({});
+        flush();  // a connection the application refused is told so through the request that waits
+    }
+
+    /// On the interface thread: the document that held the connections is gone (another one was committed, the web
+    /// process ended). Every connection is reported closed to the application and the request that waited is released;
+    /// the next document opens its own.
+    void documentGone() {
+        const auto open = std::move(connections);
+        connections.clear();
+        for (const auto& [number, connection] : open)
+            connection.closed();
+        outbox.clear();
+        if (auto pending = std::exchange(waiting, nullptr))
+            pending({});
+    }
+
+    /// On the interface thread: the view is going away. As documentGone(), and nothing is accepted any more. Safe to repeat.
+    void close() {
+        if (std::exchange(closedForGood, true))
+            return;
+        documentGone();
+    }
+
+    /// The connections the page has open, for the tests and the diagnostics.
+    [[nodiscard]] std::size_t connectionCount() const noexcept {
+        return connections.size();
+    }
+
+    /// The bytes a string of the page stands for: each character below 256 is one byte. Nothing for a string that holds
+    /// another character or is not UTF-8: the bridge never posts one.
+    [[nodiscard]] static std::optional<std::vector<std::byte>> bytesOf(std::string_view utf8) {
+        std::vector<std::byte> bytes;
+        bytes.reserve(utf8.size());
+        for (std::size_t index = 0; index < utf8.size(); ++index) {
+            const auto lead = static_cast<unsigned char>(utf8[index]);
+            if (lead < 0x80) {
+                bytes.push_back(static_cast<std::byte>(lead));
+                continue;
+            }
+            // U+0080 to U+00FF: 110000xx 10xxxxxx.
+            if ((lead != 0xC2 && lead != 0xC3) || index + 1 == utf8.size())
+                return {};
+            const auto next = static_cast<unsigned char>(utf8[++index]);
+            if ((next & 0xC0) != 0x80)
+                return {};
+            bytes.push_back(static_cast<std::byte>(((lead & 0x03) << 6) | (next & 0x3F)));
+        }
+        return bytes;
+    }
+
+    /// Appends to `text` the UTF-8 of the string whose characters are these bytes.
+    static void appendText(std::string& text, std::span<const std::byte> bytes) {
+        for (const auto byte : bytes) {
+            const auto value = static_cast<unsigned char>(byte);
+            if (value < 0x80) {
+                text.push_back(static_cast<char>(value));
+            } else {
+                text.push_back(static_cast<char>(0xC0 | (value >> 6)));
+                text.push_back(static_cast<char>(0x80 | (value & 0x3F)));
+            }
+        }
+    }
+
+    /**
+     * @brief The script an adapter runs at the start of the main document, before any script of the page: it defines the
+     * channel `WebFront.js` takes (`__webfrontChannel`) over the message handler `handlerName`.
+     *
+     * The handler's name is a secret of the launch: a page cannot list the handlers of its window, so a frame that was
+     * not given the name cannot post to it. The script defines nothing outside the main frame of the direct origin, and
+     * keeps the handler in its closure, out of the page's reach once `WebFront.js` has taken the channel.
+     */
+    [[nodiscard]] static std::string channelScript(std::string_view handlerName, std::string_view origin) {
+        std::string script = R"JS((() => {
+    if (location.origin !== "@ORIGIN@" || window.top !== window) return;
+    const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers["@HANDLER@"];
+    if (!handler) return;
+    const carriers = new Map();
+    let lastNumber = 0;
+    let waiting = false;
+    const textOf = bytes => {
+        let text = "";
+        for (let start = 0; start < bytes.length; start += 8192)
+            text += String.fromCharCode.apply(null, bytes.subarray(start, start + 8192));
+        return text;
+    };
+    const bytesOf = text => {
+        const bytes = new Uint8Array(text.length);
+        for (let index = 0; index < text.length; ++index) bytes[index] = text.charCodeAt(index);
+        return bytes;
+    };
+    const ended = (carrier, wasClean, reason) => {
+        if (carrier.readyState === 3) return;
+        carrier.readyState = 3;
+        if (carrier.onclose) carrier.onclose({wasClean, code: wasClean ? 1000 : 1006, reason});
+    };
+    const lost = () => {
+        const open = Array.from(carriers.values());
+        carriers.clear();
+        for (const carrier of open) ended(carrier, false, "view channel lost");
+    };
+    const deliver = records => {
+        let cursor = 0;
+        while (cursor < records.length) {
+            const kind = records[cursor];
+            const colon = records.indexOf(":", cursor);
+            const carrier = carriers.get(Number(records.slice(cursor + 1, colon)));
+            if (kind === "x") {
+                cursor = colon + 1;
+                if (carrier) {
+                    carriers.delete(carrier.number);
+                    ended(carrier, true, "closed by the application");
+                }
+                continue;
+            }
+            const lengthEnd = records.indexOf(":", colon + 1);
+            const length = Number(records.slice(colon + 1, lengthEnd));
+            const body = records.slice(lengthEnd + 1, lengthEnd + 1 + length);
+            cursor = lengthEnd + 1 + length;
+            if (carrier && carrier.readyState === 1 && carrier.onmessage) carrier.onmessage({data: bytesOf(body).buffer});
+        }
+    };
+    const wait = () => {
+        if (waiting || carriers.size === 0) return;
+        waiting = true;
+        handler.postMessage("p").then(records => {
+            waiting = false;
+            if (typeof records === "string" && records.length) deliver(records);
+            wait();
+        }, () => {
+            waiting = false;
+            lost();
+        });
+    };
+    const channel = {
+        connect() {
+            const carrier = {
+                number: ++lastNumber,
+                readyState: 0,
+                onopen: null, onmessage: null, onclose: null, onerror: null,
+                send(data) {
+                    if (carrier.readyState !== 1) throw new DOMException("The view channel is not open", "InvalidStateError");
+                    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+                    handler.postMessage("m" + carrier.number + ":" + textOf(bytes)).catch(lost);
+                },
+                close() {
+                    if (carrier.readyState === 3) return;
+                    carriers.delete(carrier.number);
+                    handler.postMessage("c" + carrier.number).catch(() => {});
+                    // As a WebSocket does: the closure is reported after close() returned.
+                    setTimeout(() => ended(carrier, true, ""));
+                },
+            };
+            carriers.set(carrier.number, carrier);
+            handler.postMessage("o" + carrier.number).then(() => {
+                if (carrier.readyState !== 0) return;
+                carrier.readyState = 1;
+                if (carrier.onopen) carrier.onopen();
+                wait();
+            }, () => {
+                carriers.delete(carrier.number);
+                if (carrier.onerror) carrier.onerror();
+                ended(carrier, false, "view channel refused");
+            });
+            return carrier;
+        },
+    };
+    Object.defineProperty(window, "__webfrontChannel", {value: channel, configurable: true, enumerable: false, writable: false});
+})();)JS";
+        const auto  put    = [&script](std::string_view mark, std::string_view value) {
+            for (auto at = script.find(mark); at != std::string::npos; at = script.find(mark, at + value.size()))
+                script.replace(at, mark.size(), value);
+        };
+        // Both values are made by WebFront (hexadecimal characters, a fixed origin): refuse anything that could end a string.
+        const auto plain = [](std::string_view text) {
+            return text.find_first_of("\"\\\r\n<") == std::string_view::npos;
+        };
+        if (handlerName.empty() || !plain(handlerName) || !plain(origin))
+            throw std::invalid_argument("A direct channel needs a plain handler name and origin");
+        put("@HANDLER@", handlerName);
+        put("@ORIGIN@", origin);
+        return script;
+    }
+
+private:
+    struct Connection {
+        std::function<void(std::vector<std::byte>)> receive;
+        std::function<void()>                       closed;
+    };
+
+    std::shared_ptr<const DirectAccess> access;
+    ToInterfaceThread                   deliver;
+    std::map<std::uint32_t, Connection> connections;
+    std::string                         outbox;   // the records the page has not asked for yet, as UTF-8
+    Reply                               waiting;  // the request of the page that waits for them
+    bool                                closedForGood = false;
+
+    DirectBridge(std::shared_ptr<const DirectAccess> way, ToInterfaceThread toInterfaceThread)
+        : access(std::move(way)), deliver(std::move(toInterfaceThread)) { }
+
+    void open(std::uint32_t number) {
+        if (connections.contains(number))
+            return;
+        try {
+            // What the application sends leaves its own thread here and joins the interface thread, where the page is.
+            auto bridge = access->openBridge(
+                [weak = weak_from_this(), post = deliver, number](std::vector<std::byte> message, std::function<void(std::error_code)> done) {
+                    post([weak, number, message = std::move(message), done = std::move(done)]() mutable {
+                        const auto self = weak.lock();
+                        if (!self || !self->connections.contains(number))
+                            return done(std::make_error_code(std::errc::not_connected));
+                        self->outbox.push_back('m');
+                        self->outbox += std::to_string(number);
+                        self->outbox.push_back(':');
+                        self->outbox += std::to_string(message.size());
+                        self->outbox.push_back(':');
+                        appendText(self->outbox, message);
+                        done({});  // the engine has it: the next message of this connection may come
+                        self->flush();
+                    });
+                },
+                [weak = weak_from_this(), post = deliver, number] {
+                    post([weak, number] {
+                        const auto self = weak.lock();
+                        // Closed by the page, nothing to tell it; closed by the application, the page learns it.
+                        if (!self || self->connections.erase(number) == 0)
+                            return;
+                        self->outbox.push_back('x');
+                        self->outbox += std::to_string(number);
+                        self->outbox.push_back(':');
+                        self->flush();
+                    });
+                });
+            connections.emplace(number, Connection{std::move(bridge.receive), std::move(bridge.closed)});
+        } catch (const std::exception&) {
+            // The application is gone: the page is told that the connection closed.
+            outbox.push_back('x');
+            outbox += std::to_string(number);
+            outbox.push_back(':');
+        }
+    }
+
+    void flush() {
+        if (!waiting || outbox.empty())
+            return;
+        auto reply = std::exchange(waiting, nullptr);
+        reply(std::exchange(outbox, {}));
+    }
+};
+
+}  // namespace webfront::frontend::detail

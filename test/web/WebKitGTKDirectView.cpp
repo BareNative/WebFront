@@ -5,7 +5,7 @@
 // WebFront — tests/web
 // Role: A real WebKitGTK window loads its page and resources through the scheme of the direct origin, without HTTP (ADR-017).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes direct (no listener at all) and listening (direct view beside the HTTP listener); the page reports by a route
+// LLM: modes direct (no listener), listening (beside the HTTP listener) and bridge (the bridge over the view's channel)
 
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/WebFront.hpp>
@@ -63,9 +63,33 @@ int httpStatusOf(std::string_view port, std::string_view target) {
 }
 
 /// What the page reported, or nothing when it did not report within the delay.
-std::string run(bool listen) {
+std::string run(bool listen, const char* page = "direct-view.html") {
     Report report;
     App    app(webfront::WebFrontConfig{.port = "0", .documentRoot = std::filesystem::current_path(), .directView = true, .listen = listen});
+    // What the page of the bridge mode calls through the channel of its view.
+    app.cppFunction("twice", [](int value) {
+        return 2 * value;
+    });
+    app.cppFunction("echoBytes", [](std::vector<std::uint8_t> bytes) {
+        return bytes;
+    });
+    app.cppFunction("echoText", [](std::string text) {
+        return text;
+    });
+    app.cppFunction("isEmbedded", [](App::UI ui) {
+        return ui.isEmbeddedView();
+    });
+    app.cppFunction("poke", [](App::UI ui) {
+        ui.jsFunction("cppSaid")(std::string{"from C++"});
+    });
+    app.cppFunction("report", [&](std::string text) {
+        {
+            std::scoped_lock lock{report.guard};
+            report.text     = std::move(text);
+            report.received = true;
+        }
+        app.requestClose();
+    });
     // A route answers a POST with its body: what a page sends in a request reaches the application by the scheme too.
     const auto echo = app.addRoute(
         "/echo/",
@@ -117,7 +141,7 @@ std::string run(bool listen) {
         if (reachable)
             std::cerr << "note: another program listens on 127.0.0.1:9002; it is not this application\n";
     }
-    app.show("direct-view.html");
+    app.show(page);
     finished = true;
     deadline.join();
     std::scoped_lock lock{report.guard};
@@ -137,15 +161,37 @@ bool expect(const std::string& report, std::string_view piece) {
 
 int main(int argumentCount, char** arguments) {
     const std::string mode = argumentCount > 1 ? arguments[1] : "";
-    if (mode != "direct" && mode != "listening") {
-        std::cerr << "usage: webkitgtk_direct_view direct|listening\n";
+    if (mode != "direct" && mode != "listening" && mode != "bridge") {
+        std::cerr << "usage: webkitgtk_direct_view direct|listening|bridge\n";
         return 2;
     }
     try {
-        const auto report = run(mode == "listening");
+        const auto report = mode == "bridge" ? run(false, "direct-bridge.html") : run(mode == "listening");
         if (report.empty()) {
             std::cerr << "the page did not report\n";
             return 1;
+        }
+        if (mode == "bridge") {
+            bool passed = true;
+            for (const auto* piece : {"taken=true",
+                                      "state=connected",
+                                      "websocket=false",
+                                      "twice=42",
+                                      "bytes=70000:true",
+                                      "text=h\u00e9llo \u2603",
+                                      "missing=webfront.notFound",
+                                      "embedded=true",
+                                      "poked=from C++",
+                                      "second=8",
+                                      "secondState=closed",
+                                      "firstAfter=10"})
+                passed = expect(report, piece) && passed;
+            if (report.find("error=") != std::string::npos) {
+                std::cerr << "the page reported an error: " << report << '\n';
+                passed = false;
+            }
+            std::cout << (passed ? "passed: " : "failed: ") << report << '\n';
+            return passed ? 0 : 1;
         }
         bool passed = true;
         passed      = expect(report, "origin=webfront://app") && passed;
