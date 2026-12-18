@@ -1,8 +1,9 @@
 // Specs of the environment's packages, bundler, bootstrap and C++ commands, run by `wf test` in the browser.
-import {rejects, throws, integrity} from '../support.mjs';
+import {rejects, throws, integrity, esbuild} from '../support.mjs';
 import {resolvePackages, downloadPackage, validateLock} from '../../../js/developer/environment/packages.bundle.mjs';
-import {packageEntry, normalize, virtualPlugin} from '../../../js/developer/environment/bundler.mjs';
+import {packageEntry, normalize, virtualPlugin, bundleTests} from '../../../js/developer/environment/bundler.mjs';
 import {packageImport} from '../../../js/developer/environment/entry.mjs';
+import {builtinFile, withBuiltins} from '../../../js/developer/environment/builtins.mjs';
 import {generateProvider, compress} from '../../../js/developer/environment/embed.mjs';
 import {environmentFiles, bootstrap} from '../../../js/developer/environment/bootstrap.mjs';
 import {publish, responseBytes} from '../../../js/developer/environment/io.mjs';
@@ -454,4 +455,34 @@ describe('The environment', () => {
         socket.fire('close', {wasClean: true, code: 1000, reason: ''});
     });
 
+});
+
+// The packages the environment provides itself (@webfront/regions, #1052); build.mjs gives their files as a define.
+describe('Built-in packages', () => {
+    const provided = {'@webfront/side': {'package.json': JSON.stringify({name: '@webfront/side', version: '0.1.0', type: 'module',
+        exports: {'.': {types: './index.d.ts', default: './index.mjs'}}}), 'index.mjs': 'export const side = "built-in";',
+        'index.d.ts': 'export declare const side: string;'}};
+    const readProject = async path => {
+        if (path !== 'a.spec.js') throw new Error(`Cannot read project file: ${path}`);
+        return new TextEncoder().encode("import {side} from '@webfront/side'; globalThis.side = side;");
+    };
+
+    it('resolve in a project that has not locked them', async () => {
+        for (const locked of [null, undefined, {format: 1, roots: {}, packages: {}}]) {
+            const lock = withBuiltins(locked, provided);
+            const output = await bundleTests(await esbuild(), {specs: ['a.spec.js'], lock, readProject});
+            expect(new TextDecoder().decode(output.get('specs.js'))).toContain('built-in');
+        }
+    }, 60000);
+
+    it('give way to a locked package of the same name, and add nothing without one', () => {
+        const locked = {format: 1, roots: {'@webfront/side': {id: '@webfront/side@9.0.0'}}, packages: {}};
+        expect(withBuiltins(locked, provided)).toBe(locked);
+        expect(withBuiltins(null, {})).toBe(null);
+        const lock = withBuiltins(null, provided);
+        const {id} = lock.roots['@webfront/side'];
+        expect(new TextDecoder().decode(builtinFile(lock, id, 'index.mjs'))).toBe('export const side = "built-in";');
+        expect(builtinFile(lock, id, 'absent.mjs')).toBeUndefined();
+        expect(builtinFile(lock, 'other@1.0.0', 'index.mjs')).toBeUndefined();
+    });
 });
