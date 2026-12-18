@@ -1,4 +1,11 @@
-// A target of an application that includes the WebFront headers through the Swift Package.
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-18
+//
+// WebFront — tests
+// Role: A target of an application that includes the WebFront headers through the generated Swift Package.
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: built by RunIosConsumer.sh with SwiftPM; it proves the package exposes the headers and their dependencies
 #include "SwiftConsumer.h"
 
 #include <webfront/WebFront.hpp>

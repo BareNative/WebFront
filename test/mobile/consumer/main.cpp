@@ -1,3 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-18
+//
+// WebFront — tests
+// Role: Hello World iOS application built from an installed WebFront, outside the repository.
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: its page calls the application, which writes the answer to a file (RunIosConsumer.sh)
+
 // A WebFront application for iOS that includes only the installed headers: Hello World, which reports the answer of a call to a file.
 #include <webfront/frontend/UIKitHost.hpp>
 #include <webfront/frontend/UIKitWKWebView.hpp>

@@ -1,3 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// Author: Ambroise Leclerc
+// Created: 2026-12-18
+//
+// WebFront — tests
+// Role: C interface of the Swift Package consumer target.
+// Thread: ui-loop | Alloc: unrestricted
+// LLM: declaration only; see Consumer.cpp
 #pragma once
 #ifdef __cplusplus
 extern "C" {
