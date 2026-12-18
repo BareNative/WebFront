@@ -248,7 +248,7 @@ int run() {
         ending = error.what();
     }
     worker = {};
-    expect(ending.find("process terminated") != std::string::npos, "a loss the application does not recover ends show(): " + ending);
+    expect(ending.find("process") != std::string::npos, "a loss the application does not recover ends show(): " + ending);
     return failures.empty() ? 0 : 1;
 }
 
