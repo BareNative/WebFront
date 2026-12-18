@@ -26,6 +26,7 @@
 
 #include <dispatch/dispatch.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 namespace {
 
@@ -56,7 +57,7 @@ void note(const std::string& name, const std::string& value) {
 
 void finish() {
     std::ofstream(resultFile) << report.str();
-    std::exit(0);
+    _exit(0);
 }
 
 void postNotification(const char* name) {

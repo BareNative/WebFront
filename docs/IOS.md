@@ -70,6 +70,21 @@ int main(int argc, char** argv) {
 | Lost web process | The connections of the page close, then `ViewOptions::webProcessLost` decides: `reload` loads the page again as a new `UI`. |
 | Attestation | `ui.isEmbeddedView()` is true for the page of this window ([view association](FRONTENDS.md#view-association)). |
 
+## Standard web behaviours
+
+What a page expects of a browser, in a `WKWebView` under UIKit (the equivalent of the AppKit work of #446):
+
+| Behaviour | Status |
+| --- | --- |
+| `alert`, `confirm`, `prompt` | A `UIAlertController` presented by the scene's view controller (`WKUIDelegate`); only for the application's own frames, dismissed otherwise or when no window is on screen. `ViewOptions::answerScriptDialog` answers them for tests (run on the simulator). **Qualified by hand** on the iOS 27.3 simulator (`WEBFRONT_TEST_REAL_DIALOGS=1`, screenshot of the box): the box appears; answering it by a tap is not automated. |
+| External links, `mailto:`, `tel:` | `http`, `https`, `mailto` and `tel` leave the window and open in the system; any other scheme is cancelled. |
+| File chooser | Offered by the system's own picker for `<input type="file">`: no WebFront code, none to configure. Not run on a device. |
+| Downloads | **Not supported.** WebKit starts no `WKDownload` for a response of an application scheme: a main-frame navigation to `Content-Disposition: attachment` (or to a type the engine cannot show) is cancelled and logged, the page stays. Fetch the resource and save a Blob from the page (`fetch` of the scheme works, tested). |
+| Virtual keyboard, safe areas, orientation, iPad window sizes | The view fills its view controller's `view` and follows it (`autoresizingMask`); WebKit moves the content for the keyboard and exposes the safe areas as `env(safe-area-inset-*)` with `viewport-fit=cover`. Not measured beyond the simulator's portrait phone. |
+| Back and forward gestures | `allowsBackForwardNavigationGestures` is on (set, not exercised: the simulator test has no history). |
+| Popups (`window.open`) | Refused, as on the desktop frontends. |
+| Window service (ADR-020) | Absent: a call of `webfront.services.window.*` rejects with the readable code `window.notOpen` (this frontend publishes no window control: nothing to move, resize or give a menu or tray). No silent failure; tested. |
+
 ## Lifecycle
 
 The system owns the loop and may suspend the application or end its web content process. WebFront maps these events to the contracts
