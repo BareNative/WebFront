@@ -35,6 +35,7 @@ using App = webfront::BasicWFWithFrontend<webfront::NetProvider,
 std::unique_ptr<App> application;
 std::string          resultFile;
 std::mutex           sceneMutex;
+void*                secondScene = nullptr;
 std::string          sceneSaid;
 
 /// The directory of the resources of the bundle, which the application serves as its document root.
@@ -86,6 +87,14 @@ void start(void* viewController) {
         const std::scoped_lock lock{sceneMutex};
         sceneSaid = said;
     });
+    app.cppFunction("closeSecond", []() {
+        dispatch_async_f(
+            dispatch_get_main_queue(),
+            nullptr,
+            +[](void*) {
+                webfront::frontend::UIKitWKWebViewFrontend::closeScene(secondScene);
+            });
+    });
     app.cppFunction("sceneState", []() {
         const std::scoped_lock lock{sceneMutex};
         return sceneSaid.empty() ? std::string{"waiting"} : sceneSaid;
@@ -122,6 +131,7 @@ void start(void* viewController) {
         nullptr,
         +[](void*) {
             const auto second = objc::send(objc::send(objc::type("UIViewController"), "alloc"), "init");
+            secondScene       = second;
             static_cast<void>(objc::send(second, "view"));
             webfront::frontend::UIKitWKWebViewFrontend::openScene(second, "uikit-second.html");
         });

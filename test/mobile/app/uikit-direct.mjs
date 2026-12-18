@@ -48,6 +48,9 @@ async function observe() {
     note('secondState', second.connectionState);
     note('firstAfter', await webFront.cppFunction('twice')(5));
     note('scenes', await waitFor(async () => (await webFront.cppFunction('sceneState')()) !== 'waiting'));
+    await webFront.cppFunction('closeSecond')();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    note('afterScene', await webFront.cppFunction('twice')(6));
     note('frame', await frameSees());
     note('fetchPost', await fetch('/echo/', {method: 'POST', body: 'posted'}).then(answer => answer.text()));
     note('head', await fetch('/uikit-direct.mjs', {method: 'HEAD'}).then(answer => `${answer.status}:${answer.headers.get('Content-Length') > 0}`));

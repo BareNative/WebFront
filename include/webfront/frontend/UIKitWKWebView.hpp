@@ -590,12 +590,22 @@ struct UIKitWKWebViewFrontend : EmbeddedFrontend<UIKitWKWebViewFrontend> {
         using namespace detail::uikit;
         requireMainThread();
         const auto host = static_cast<id>(viewController);
-        for (auto it = live.begin(); it != live.end(); ++it)
-            if ((*it)->controller == host) {
-                (*it)->close();
-                live.erase(it);
+        for (auto it = live.begin(); it != live.end(); ++it) {
+            if ((*it)->controller != host)
+                continue;
+            if (live.size() == 1) {  // the last scene: the frontend is closed as by closeNative()
+                closeNative({});
                 return;
             }
+            const bool published = it == live.begin();                   // the native window is the first scene's: the next one takes it over
+            if (published)
+                nativeWindowHostOf<UIKitWKWebViewFrontend>().retract();  // before its view goes away
+            (*it)->close();
+            live.erase(it);
+            if (published)
+                nativeWindowHostOf<UIKitWKWebViewFrontend>().publish({.kind = NativeWindowKind::uikit, .pointer = live.front()->webView, .portalParent = { }});
+            return;
+        }
     }
 #else
     static constexpr bool compiled = false;
