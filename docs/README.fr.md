@@ -4,7 +4,7 @@
 
 **La vitesse native du GPU. Une interface TypeScript moderne. Une bibliothèque C++23 header-only.**
 
-Votre moteur dessine dans une fenêtre native, à sa propre cadence. Par-dessus, une interface transparente et animée en TypeScript,<br>avec React ou les paquets navigateur de votre choix. Sans Node.js ni npm.
+Votre moteur dessine dans une fenêtre native, à sa propre cadence. Par-dessus, une interface transparente et animée en TypeScript,<br>avec React ou les paquets navigateur de votre choix. Sans dépendance ni environnement de développement à installer : WebFront n’utilise ni Node.js ni npm.
 
 [English](../README.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
 
@@ -73,7 +73,7 @@ Vous changez une phrase et voyez le résultat dans l'aperçu ; les fonctions C++
 
 WebFront est un framework d’interface utilisateur C++ qui produit des interfaces modernes et réactives. C’est une bibliothèque C++23 distribuée sous forme d’en-têtes : la logique de votre application reste en C++, l’interface se construit avec TypeScript, React et les paquets compatibles avec les navigateurs, et l’application terminée se distribue dans un seul exécutable.
 
-Avec `app.bootstrap("developer")`, l’application ouvre son propre environnement de développement. Dans cette fenêtre, `wf` compile l’interface, affiche un aperçu, vérifie les types et lance les tests Jasmine. Vous pouvez utiliser le terminal ou confier les mêmes opérations à un agent de programmation via MCP. Tout cela fonctionne sans Node.js ni npm.
+Avec `app.bootstrap("developer")`, l’application ouvre son propre environnement de développement. Dans cette fenêtre, `wf` compile l’interface, affiche un aperçu, vérifie les types et lance les tests Jasmine. Vous pouvez utiliser le terminal ou confier les mêmes opérations à un agent de programmation via MCP. Il n’y a ni dépendance ni environnement de développement à installer. WebFront n’utilise ni Node.js ni npm et, avec la vue web du système, votre application n’embarque ni Node.js ni Chromium, contrairement à une application Electron.
 
 Une fois l’interface prête, embarquez ses ressources dans l’exécutable. Vous obtenez une application compacte et autonome qui fonctionne hors ligne, dans une fenêtre native ou, sur les systèmes embarqués et sans écran, via un navigateur web.
 

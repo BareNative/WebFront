@@ -4,7 +4,7 @@
 
 **原生 GPU 速度，现代 TypeScript 界面，一个纯头文件的 C++23 库。**
 
-你的引擎按自己的节奏在原生窗口中绘制。上层是透明、带动画的 TypeScript 界面，<br>可使用 React 或你选择的浏览器软件包。无需 Node.js 或 npm。
+你的引擎按自己的节奏在原生窗口中绘制。上层是透明、带动画的 TypeScript 界面，<br>可使用 React 或你选择的浏览器软件包。无需安装任何依赖或开发环境：WebFront 不使用 Node.js，也不使用 npm。
 
 [English](../README.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
 
@@ -71,7 +71,7 @@ flowchart LR
 
 WebFront 是一个 C++ UI 框架，用来构建现代、响应式的界面。它是纯头文件的 C++23 库：应用逻辑留在 C++ 中，界面使用 TypeScript、React 和兼容浏览器的第三方包构建，完成后的应用可以打包成一个可执行文件。
 
-调用 `app.bootstrap("developer")`，应用就能打开自己的开发环境。在应用窗口中，`wf` 可以编译和预览界面、检查类型，并运行 Jasmine 测试。你可以在终端里操作，也可以让编程智能体通过 MCP 执行同样的流程。无需安装 Node.js 或 npm。
+调用 `app.bootstrap("developer")`，应用就能打开自己的开发环境。在应用窗口中，`wf` 可以编译和预览界面、检查类型，并运行 Jasmine 测试。你可以在终端里操作，也可以让编程智能体通过 MCP 执行同样的流程。无需安装任何依赖或开发环境。WebFront 不使用 Node.js，也不使用 npm；使用系统 Web 视图时，你的应用既不捆绑 Node.js，也不捆绑 Chromium，这与 Electron 应用不同。
 
 界面准备就绪后，将资源嵌入可执行文件。这样就能得到一个紧凑、自包含的应用，可在原生窗口中离线运行，也可在嵌入式系统和无图形会话的系统上通过 Web 浏览器离线使用。
 
