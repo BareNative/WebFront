@@ -72,7 +72,7 @@ You change a sentence and see the result in the preview; the C++ functions and t
 
 WebFront is a C++ UI framework that produces modern, reactive interfaces. It is a header-only C++23 library: your application logic stays in C++, the UI is built with TypeScript, React and browser-compatible packages, and the finished application ships as a single executable.
 
-Your application can open its own development environment with `app.bootstrap("developer")`. In that window, `wf` builds and previews the UI, checks types and runs Jasmine tests. You can work in the terminal or let a coding agent drive the same workflow over MCP. There is no dependency and no development environment to install. WebFront uses neither Node.js nor npm, and with the system web view your application ships neither Node.js nor Chromium, unlike an Electron application.
+Your application can open its own development environment with `app.bootstrap("developer")`. In that window, `wf` builds and previews the UI, checks types and runs Jasmine tests. You can work in the terminal or let a coding agent drive the same workflow over MCP. There is no dependency and no development environment to install. WebFront compiles TypeScript UI frameworks such as React, Preact, Solid or Lit, locks their versions and embeds them in the application executable, without Node.js or npm.
 
 When the UI is ready, embed its assets in the executable. This produces a compact, self-contained app that runs offline in a native window or via a web browser on embedded and headless systems.
 
