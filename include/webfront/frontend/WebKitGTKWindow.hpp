@@ -9,11 +9,12 @@
 
 #pragma once
 
+#include "../Platform.hpp"
 #include "StatusNotifier.hpp"
 #include "WindowControl.hpp"
 #include "X11Shortcuts.hpp"
 
-#if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
+#if defined(WEBFRONT_EMBED_WEBKITGTK) && WEBFRONT_TARGET_LINUX
 
     #include <cstdint>
     #include <cstring>

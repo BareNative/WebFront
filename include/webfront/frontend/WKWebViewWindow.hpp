@@ -9,9 +9,10 @@
 
 #pragma once
 
+#include "../Platform.hpp"
 #include "WindowControl.hpp"
 
-#if defined(__APPLE__)
+#if WEBFRONT_TARGET_MACOS
 
     #include <algorithm>
     #include <cctype>

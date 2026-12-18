@@ -25,6 +25,7 @@
 #include "../components/graphics/ImageSink.hpp"
 #include "../components/graphics/NativeInput.hpp"
 #include "../ContentPolicy.hpp"
+#include "../Platform.hpp"
 #include "../ViewAssociation.hpp"
 #include "UIExecutor.hpp"
 #include "WebKitGTK.hpp"
@@ -44,7 +45,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
+#if defined(WEBFRONT_EMBED_WEBKITGTK) && WEBFRONT_TARGET_LINUX
 
     #include <cstdlib>
     #include <cstring>
