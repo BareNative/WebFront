@@ -2145,8 +2145,15 @@ private:
                     log::debug("Closing an idle connection failed: {}", error.what());
                 }
             }
-        } else if (!exchange.upgraded || tasks.stopRequested())
-            co_await closeResponse(socket);  // a stopped server hands nothing over: its drain would never end
+        } else if (!exchange.upgraded || tasks.stopRequested()) {
+            // A stopped server hands nothing over: its drain would never end. Closing is a courtesy here too: a client that
+            // read its answer and left first makes shutdown fail (ENOTCONN on macOS), which is no failure of the connection.
+            try {
+                co_await closeResponse(socket);
+            } catch (const std::exception& error) {
+                log::debug("Closing a connection failed: {}", error.what());
+            }
+        }
         else if (upgradeHandler)
             upgradeHandler(std::move(socket), exchange.space);
     }
