@@ -4,7 +4,9 @@
 
 The automated tests inject events. They say nothing about a finger, a stylus, a software keyboard or a screen reader. This is
 the scenario a person runs on a device (#1004), how to write the result down, and what is known today. **No step of it has
-been run on a real device yet.**
+been run on a real device yet**: the author had no touch screen, stylus, software keyboard or screen reader to run it on, so
+the matrix below announces no support for any of them. The first result file in `docs/validation/` changes the cells it
+covers, and only those.
 
 ## The program
 
@@ -44,6 +46,9 @@ The scene element is the area labelled "scene" at the bottom of the page. For ea
 | 13 | With the screen reader on, move through the controls and activate "go" | every control is reachable and named; `go` +1 |
 | 14 | With the screen reader on, explore the scene element | record what is announced: the scene itself has no accessible content |
 | 15 | Use the gestures of the system (back, overview, notification) from over the scene | the system acts; the scene gets `cancelled` if it had the contact |
+| 16 | Rotate the screen (or resize the window to the other orientation) with a contact on the scene, then touch it again | the contact is `cancelled`; after the rotation the scene element's regions are those of the new size, the next contact lands on the scene, and nothing reaches the page |
+| 17 | Scroll the page until the first field is at the bottom of the screen, tap it so that the software keyboard rises | record whether the field stays visible or is hidden by the keyboard; the page's scroll is the page's, and a touch on the part of the scene still visible is for the scene |
+| 18 | Without touch, mouse or touchpad: reach "go", the field and the scene element with Tab and Shift+Tab, activate "go" with Space or Enter, type in the field | focus order follows the page; the focus ring is visible; `go` +1; `keys` counts what was typed in the field; `shortcut` shows what the scene receives. Record whether the scene can be reached or operated by keys at all (it is not required to be) |
 
 ## Writing a result down
 
@@ -80,5 +85,16 @@ A step passes only if it was done with the device named. A failure is kept, with
 | Screen reader | not tested | not tested | not tested | not tested |
 
 ¹ With the tests' transparency setting, which a product does not have.
+
+The other modes and views, for what is demonstrated by tests and what no device has exercised (the same four words; every
+cell not tested is a cell for the scenario above):
+
+| Mode or view | Mouse | Touch, stylus | Software keyboard, input method | Screen reader |
+| --- | --- | --- | --- | --- |
+| `toolkit` routing (scene beside the page: `input-regression`) | simulated, real events on each of the three desktop adapters | not tested | not tested | not tested |
+| `page` routing (the page over the scene: `input-regression-overlay`) | simulated, real events on each of the three desktop adapters¹ | not tested | not tested | not tested |
+| `regions` routing | see above | see above | see above | see above |
+| A fallback the application listed (no adapter chooses one by itself) | the negotiation is simulated; the input of a fallback is not run on its own | not tested | not tested | not tested |
+| Windowless CEF view (`CEFOffscreenInput`, both routings) | simulated, events given to the view; each line says `PASS`, `FAIL` or `NOT RUN` | not tested | not tested | not tested |
 
 No Android or iOS adapter exists (#904).
