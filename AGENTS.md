@@ -31,7 +31,7 @@ The README introduces WebFront through the Game of Life walkthrough, demonstrati
 - `js/services/`: optional `@webfront/services` package, the browser side of the system services (ADR-020; the window service so far, its C++ side in `include/webfront/services/window/`), built like `@webfront/react` by `wf run services-package`; outside the core's embedded resource list.
 - `js/mcp/`: the bridge of an MCP Apps view (ADR-030), a readable script that `webfront_mcp_view()` puts in the view; outside the core's embedded resources.
 - `js/pty/`: optional `@webfront/pty` adapter for native pseudoterminals. `wf run pty-package` assembles the archive used by the browser tests. See `docs/PTY.md`.
-- `js/regions/`: optional `@webfront/regions` package, the page side of `graphics::RegionChannel`, built by `wf run regions-package`.
+- `js/regions/`: optional `@webfront/regions` package, the page side of `graphics::RegionChannel`, built by `wf run regions-package`; from environment 1.5.1, `wf` also provides it to a project that has not locked it (`js/developer/environment/builtins.mjs`, filled by `scripts/build.mjs`).
 - `js/store/`: optional `@webfront/store` package, the browser side of `webfront::store::Store` for any UI library (`docs/STORE.md`), built by `wf run store-package`.
 - `js/react/`: optional `@webfront/react` package (`createStore`, `useStore`, `Island`), declarations and package-local license. `wf run react-package` assembles it; tests verify the exact archive installed by the registry. It is outside the core's embedded resource list.
 - `test/fixtures/`, `test/web/fixtures/`: retained regression fixtures, not public example applications.

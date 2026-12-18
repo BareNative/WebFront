@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- From developer environment 1.5.1, `wf` provides `@webfront/regions` to a project that has not locked it, so a consuming project needs nothing but its sources and manifest ([regions](NATIVE_RENDERING.md#getting-the-package), #1052)
 - The GTK window of native rendering goes full screen and back, changes its title, can ask for the dark theme and gives its `GtkWindow` as an escape hatch; the example has a full screen button ([Linux](NATIVE_RENDERING_LINUX.md#window-controls), #1051)
 
 ### Changed

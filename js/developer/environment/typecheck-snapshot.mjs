@@ -3,6 +3,7 @@
 // the project files that tsconfig.json or the manifest entries cover, within bounds. Phase 2 creates the program with
 // a CompilerHost over that snapshot: a file absent from it does not exist.
 import {packageRoot} from './paths.mjs';
+import {builtinFile, withBuiltins} from './builtins.mjs';
 
 export const snapshotBounds = Object.freeze({files: 10000, bytes: 64 * 1024 * 1024, entries: 50000});
 export const projectRoot = '/project';
@@ -232,7 +233,8 @@ async function loadMisses(snapshot, {read, lock}, attempted) {
         let bytes = null;
         if (location.kind === 'project' && location.path) bytes = await readOptional(read, location.path);
         else if (location.kind === 'package' && lock.packages[location.id].files.includes(location.path))
-            bytes = await read(`${packageRoot}/${lock.packages[location.id].key}/${location.path}`);
+            bytes = builtinFile(lock, location.id, location.path)
+                ?? await read(`${packageRoot}/${lock.packages[location.id].key}/${location.path}`);
         if (bytes !== null && snapshot.add(real, bytes)) added = true;
         if (snapshot.truncated) break;
     }
@@ -257,7 +259,8 @@ const projectSource = options => path =>
  * of the locked typescript package. Returns the snapshot and what phase 2 compiles: the root files, the options and
  * the configuration diagnostics.
  */
-export async function loadSnapshot(ts, {read, list, lock, typescript, entries = [], declarations: required = [], bounds = snapshotBounds, signal}) {
+export async function loadSnapshot(ts, {read, list, lock: locked, typescript, entries = [], declarations: required = [], bounds = snapshotBounds, signal}) {
+    const lock = withBuiltins(locked);
     const snapshot = createSnapshot(lock, bounds);
     const loadPackageFile = async (id, path) => {
         signal?.throwIfAborted();
@@ -265,7 +268,7 @@ export async function loadSnapshot(ts, {read, list, lock, typescript, entries = 
         const real = snapshot.layout.packagePath(id, path);
         // Past the bounds, the remaining files are only counted.
         if (snapshot.truncated) return snapshot.skip();
-        return snapshot.add(real, await read(`${packageRoot}/${node.key}/${path}`));
+        return snapshot.add(real, builtinFile(lock, id, path) ?? await read(`${packageRoot}/${node.key}/${path}`));
     };
     // The lib files of the compiler first, then the declarations of the whole locked graph.
     const ordered = [typescript, ...Object.keys(lock.packages).filter(id => id !== typescript).sort()];

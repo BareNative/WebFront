@@ -25,6 +25,9 @@ export function lockedFile(lock, name, file) {
     return `${packageRoot}/${node.key}/${file}`;
 }
 
+// @webfront/regions is the page side of graphics::RegionChannel: it must match the library, and no registry serves it.
+const builtinPackages = {'@webfront/regions': 'js/regions'};
+
 // Written next to the sources of every starter by `wf create`, as AGENTS.md: the model (C++ with a TypeScript interface in
 // ui/, developed with wf dev) and how an agent runs wf itself. CMake writes the same file for a project that embeds
 // WebFront (webfront_write_agent_guide, cmake/WebFrontAgentGuide.cmake).
@@ -57,7 +60,15 @@ export default async function (context) {
     const noNodeCrypto = {name: 'webfront-no-node-crypto', setup(build) {
         build.onResolve({filter: /^crypto$/}, () => ({path: 'crypto', namespace: 'empty'}));
     }};
+    // The packages the environment provides to a project that has not locked them (environment/builtins.mjs).
+    const builtins = {};
+    for (const [name, directory] of Object.entries(builtinPackages)) {
+        builtins[name] = {};
+        for (const file of ['package.json', 'index.mjs', 'index.d.ts', 'LICENSE'])
+            builtins[name][file] = await project.readText(`${directory}/${file}`);
+    }
     const bundle = async (entry, options = {}) => {
+        options = {...options, define: {...options.define, __WEBFRONT_BUILTINS__: JSON.stringify(builtins)}};
         const result = await esbuild.build({entryPoints: [entry], bundle: true, format: 'esm', platform: 'browser', target: 'es2020',
             minify: true, legalComments: 'inline', write: false, outfile: '/output/bundle.mjs', ...options,
             plugins: [noNodeCrypto, virtualPlugin(lock, undefined, readProject)]});

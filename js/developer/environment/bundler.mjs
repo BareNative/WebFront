@@ -1,6 +1,7 @@
 // Virtual project/npm filesystem for esbuild's browser API. No Node.js shims or network imports.
 import {normalize, packageEntry} from './entry.mjs';
 import {resolveImport} from './resolve.mjs';
+import {builtinFile, withBuiltins} from './builtins.mjs';
 import {packageRoot} from './paths.mjs';
 export {normalize, packageEntry};
 
@@ -31,6 +32,8 @@ export function createFinder(packages, readProject, loaded, lock) {
         if (namespace === 'project') return readProject(path);
         const slash = path.indexOf('/');
         const [id, file] = [path.slice(0, slash), path.slice(slash + 1)];
+        const builtin = builtinFile(lock, id, file);
+        if (builtin) return builtin;
         return packages ? packages[id]?.get(file) : cached(id, file);
     };
     const find = async (namespace, path) => {
@@ -49,7 +52,8 @@ export function virtualPlugin(lock, packages, readProject) {
     return virtualPluginWith(lock, packages, readProject, new Map());
 }
 
-export function virtualPluginWith(lock, packages, readProject, loaded) {
+export function virtualPluginWith(locked, packages, readProject, loaded) {
+    const lock = withBuiltins(locked);
     const {read, find} = createFinder(packages, readProject, loaded, lock);
     const load = namespace => async args => {
         const bytes = loaded.get(`${namespace}:${args.path}`) ?? await read(namespace, args.path);
@@ -154,7 +158,8 @@ function scriptPlugin(entry, lock, find) {
 }
 
 /** One ES module for a script Worker: TS/JS of the project or of a locked package, with the locked dependencies. */
-export async function bundleScript(esbuild, {entry, lock, packages, readProject}) {
+export async function bundleScript(esbuild, {entry, lock: locked, packages, readProject}) {
+    const lock = withBuiltins(locked);
     const loaded = new Map();
     const {find} = createFinder(packages, readProject, loaded, lock);
     const result = await esbuild.build({entryPoints: ['webfront-script-entry'], bundle: true, write: false,
@@ -168,7 +173,8 @@ export async function bundleScript(esbuild, {entry, lock, packages, readProject}
  * The specs of `wf test` as one ES module: the project's spec files imported in the manifest's order, with the locked
  * dependencies. The Jasmine functions are globals of the runner page, so no spec imports jasmine-core.
  */
-export async function bundleTests(esbuild, {specs, lock, packages, readProject}) {
+export async function bundleTests(esbuild, {specs, lock: locked, packages, readProject}) {
+    const lock = withBuiltins(locked);
     const loaded = new Map();
     const {find} = createFinder(packages, readProject, loaded, lock);
     const contents = specs.map(path => `import ${JSON.stringify(`webfront-spec:${path}`)};`).join('\n');

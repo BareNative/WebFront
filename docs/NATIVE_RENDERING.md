@@ -388,9 +388,8 @@ claims nothing by default.
 
 ## Regions published by the page
 
-The page says what is its own with the optional package `@webfront/regions` (`js/regions/`, built by `wf run
-regions-package`, outside the core's embedded resources), and `RegionChannel` (`RegionChannel.hpp`) brings the
-publications to the router:
+The page says what is its own with the optional package `@webfront/regions` (`js/regions/`, outside the core's embedded
+resources), and `RegionChannel` (`RegionChannel.hpp`) brings the publications to the router:
 
 ```js
 import {publishRegions} from '@webfront/regions';
@@ -404,6 +403,25 @@ channel.install(app);          // graphics.regions.attach and graphics.regions.p
 for (auto contact : channel.synchronize())
     cancelInWebView(contact);
 ```
+
+### Getting the package
+
+With developer environment 1.5.1 or later there is nothing to install: `wf` provides `@webfront/regions`, in the version
+that goes with it, to any project whose lock has no package of that name. `wf dev`, `wf build`, `wf test`, `wf check` and
+`wf embed` resolve the import and its declarations. A locked package of that name wins. The package is not on npm.
+
+With an earlier environment (1.5.0 is the last published one), or in a page built without `wf`, copy the package into the
+page's sources from the WebFront sources the C++ side is built from (with `add_subdirectory` or `FetchContent`, the source
+directory CMake uses):
+
+```bash
+webfront=path/to/WebFront            # the sources of the version your application links
+mkdir -p ui/regions
+cp "$webfront/js/regions/index.mjs" "$webfront/js/regions/LICENSE" ui/regions/
+cp "$webfront/js/regions/index.d.ts" ui/regions/index.d.mts
+```
+
+Then `import {publishRegions} from './regions/index.mjs';` from `ui/`, and copy them again when the library is updated.
 
 `synchronize()` gives the router the view, surface and suspension of the session, drops the regions of a page that closed
 and tells the page the generation and epoch to measure for. A publication of another view is refused (`Session::defer`,

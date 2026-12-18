@@ -77,3 +77,6 @@ js/developer/starters/**                    text eol=lf
 
 # The store package's sources are hashed inputs too: the environment build copies them into the store starter.
 js/store/*                                  text eol=lf
+
+# The built-in packages of the developer environment are hashed inputs and embedded in it (scripts/build.mjs).
+js/regions/*                                text eol=lf
