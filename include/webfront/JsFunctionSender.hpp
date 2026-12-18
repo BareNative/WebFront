@@ -8,10 +8,11 @@
 // LLM: internal; cancellation is local, a late reply is discarded; see docs/ASYNC_EXECUTION.md
 
 #pragma once
-#include "http/WebSocket.hpp"
+#include "http/BuffersPolicy.hpp"
 #include "Introspection.hpp"
 #include "weblink/CallFrame.hpp"
 #include "weblink/PendingCalls.hpp"
+#include "weblink/Transport.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -46,7 +47,7 @@ struct CallCompletions<void> {
 template <typename Net, http::BuffersPolicyType Policy, typename R>
 class BrowserCallSender {
     using Registry = PendingCalls<Policy>;
-    using Socket   = websocket::WebSocket<Net, Policy>;
+    using Socket   = weblink::Transport<Net>;
     std::weak_ptr<Registry>                pending;
     std::weak_ptr<Socket>                  socket;
     std::vector<std::byte>                 payload;
@@ -297,10 +298,10 @@ template <typename WebFront, typename R = void>
 class JsFunctionSender {
     using Net    = typename WebFront::Net;
     using Policy = typename WebFront::BufferPolicy;
-    std::string                                      name;
-    std::weak_ptr<detail::PendingCalls<Policy>>      pending;
-    std::weak_ptr<websocket::WebSocket<Net, Policy>> socket;
-    std::shared_ptr<inspect::JsCallSource>           counters;
+    std::string                                 name;
+    std::weak_ptr<detail::PendingCalls<Policy>> pending;
+    std::weak_ptr<weblink::Transport<Net>>      socket;
+    std::shared_ptr<inspect::JsCallSource>      counters;
 
     WebFront*                 app;
     std::chrono::milliseconds delay{0};
@@ -314,7 +315,7 @@ public:
             counters = wf.jsCallSource();
         if (const auto link = wf.findLink(id, generation)) {
             pending = link->pendingResults();
-            socket  = link->socket();
+            socket  = link->messageTransport();
         }
     }
 

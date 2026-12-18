@@ -68,6 +68,24 @@
 
     const viewSecret = takeViewSecret();
 
+    /// The direct channel of an embedded view (ADR-017): an object the adapter defines before any script of the page, taken
+    /// here when WebFront.js loads and removed from the window. Its `connect(address)` returns what carries the messages in
+    /// place of a WebSocket, with the part of that interface the bridge uses: `send(buffer)`, `close()`, `readyState` (1
+    /// once open) and the `onopen`, `onmessage` (`event.data` an ArrayBuffer), `onclose` (`wasClean`, `code`, `reason`) and
+    /// `onerror` handlers, which the bridge sets when connect() returns and the channel calls afterwards, never before. A
+    /// browser has none and opens a WebSocket; anything that is not such an object is ignored.
+    function takeViewChannel() {
+        const descriptor = Object.getOwnPropertyDescriptor(global, "__webfrontChannel");
+        if (!descriptor) return null;
+        delete global.__webfrontChannel;
+        const value = descriptor.value;
+        return value && typeof value.connect === "function" ? value : null;
+    }
+
+    const viewChannel = takeViewChannel();
+    /// WebSocket.OPEN, which a channel reports as well.
+    const transportOpen = 1;
+
     function nativeIsLittleEndian() {
         const word = new Uint32Array([0x110000ff]);
         return new Uint8Array(word.buffer)[0] === 0xff;
@@ -251,7 +269,7 @@
     }
 
     class WebFrontBridge {
-        /// The WebSocket address of the page that serves this script: wss:// on an https:// page, where a browser blocks ws://
+        /// The address of the bridge for the page that serves this script, a WebSocket's unless a channel carries it: wss:// on an https:// page, where a browser blocks ws://
         /// as mixed content. Its path is the page's directory, which tells the server the space of a page loaded under one
         /// (BasicWF::spaces: a page of /s/abc/ connects to ws://host/s/abc/); the server ignores it otherwise.
         static defaultUrl(location = global.location) {
@@ -270,7 +288,10 @@
             return 64 * 1024 * 1024;
         }
 
-        constructor(url = WebFrontBridge.defaultUrl()) {
+        /// `channel` carries the messages in place of a WebSocket: by default the one the adapter of an embedded view gave
+        /// this page, none in a browser (see takeViewChannel for its contract). Handshake, `ready` and calls do not depend on it.
+        constructor(url = WebFrontBridge.defaultUrl(), channel = viewChannel) {
+            this.channel = channel;
             this.maxMessageBytes = WebFrontBridge.defaultMaxMessageBytes;
             this.state = "uninitialized";
             this.littleEndian = false;
@@ -321,7 +342,7 @@
 
         open() {
             const address = WebFrontBridge.isFramed() ? `${this.url}${this.url.includes("?") ? "&" : "?"}wf-frame=1` : this.url;
-            const socket = new WebSocket(address, "WebFront_0.1");
+            const socket = this.channel ? this.channel.connect(address) : new WebSocket(address, "WebFront_0.1");
             this.socket = socket;
             socket.binaryType = "arraybuffer";
             socket.onopen = () => this.handshake();
@@ -1018,7 +1039,7 @@
 
         /// Best effort: a connection that is closing stops the C++ work by itself.
         sendCancel(callId) {
-            if (this.socket.readyState !== WebSocket.OPEN)
+            if (this.socket.readyState !== transportOpen)
                 return;
             const buffer = new ArrayBuffer(headerBytes);
             const view = new DataView(buffer);

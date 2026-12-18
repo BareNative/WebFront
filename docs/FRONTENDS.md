@@ -472,8 +472,29 @@ optional `closeServerAfterOpen()` hook, which `show()` consults after `open()` r
 ## Direct engine access
 
 Every frontend currently loads its page over HTTP and exchanges bridge messages over a WebSocket. [ADR-017](adr/ADR-017-acces-direct-aux-frontends.md)
-(proposed) describes how an adapter may later add its engine's native resource scheme and message channel without replacing that
-path. Transport benchmarks are **manual measurement tools**, excluded from the default build,
+(proposed) describes how an adapter may add its engine's native resource scheme and message channel without replacing that
+path.
+
+The bridge side of it exists, and no frontend uses it yet. A `WebLink` only knows `weblink::Transport`; the WebSocket of
+the embedded server is one implementation, `weblink::ChannelTransport` another. An adapter that carries the bridge over
+its engine's message channel:
+
+1. calls `app.makeChannelTransport(send, stopped)`: `send(message, done)` receives each message for the page on the server
+   context, one at a time, and calls `done` once the view took it, from any thread;
+2. gives every message of the page to the transport's `receive()` and tells it `closed()` when the page or the view goes
+   away, from its toolkit's thread: both are handed to the server context before anything is decoded, so no callback of
+   the application runs on the interface thread;
+3. calls `app.attachTransport(transport)`, after checking what a WebSocket upgrade checks on the HTML path: that the
+   channel belongs to the main frame of a document of the application's origin;
+4. defines `__webfrontChannel` at the start of the document, before any script of the page. `WebFront.js` takes it,
+   removes it from the window and calls its `connect(address)`, which returns the part of a WebSocket the bridge uses:
+   `send(buffer)`, `close()`, `readyState` and the `onopen`, `onmessage`, `onclose` and `onerror` handlers.
+
+Handshake, `webFront.ready`, calls, cancellation and disconnection are those of a WebSocket (`ChannelTransportTests.cpp`,
+the "Bridge over a channel" specs). A page attached this way is outside every [space](SPACES.md), and the HTTP server
+still serves the resources.
+
+Transport benchmarks are **manual measurement tools**, excluded from the default build,
 CTest and every CI workflow. The targets are `webkitgtk_transport_benchmark`,
 `webview2_transport_benchmark` and `wkwebview_transport_benchmark` for their respective engines.
 Build one explicitly, then launch its executable (the macOS executable is inside its `.app` bundle).

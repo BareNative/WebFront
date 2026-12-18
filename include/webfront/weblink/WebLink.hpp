@@ -8,11 +8,13 @@
 // LLM: core of the bridge; read the connection lifecycle before touching send paths
 
 #pragma once
-#include "../http/WebSocket.hpp"
+#include "../http/BuffersPolicy.hpp"
 #include "../Introspection.hpp"
+#include "../networking/Tasks.hpp"
 #include "../tooling/Logger.hpp"
 #include "Messages.hpp"
 #include "PendingCalls.hpp"
+#include "Transport.hpp"
 
 #include <algorithm>
 #include <array>
@@ -69,8 +71,8 @@ private:
     std::size_t          size;
 };
 
-/// Shared by a WebLink's WebSocket handlers, which can run after the link is destroyed: the
-/// WebSocket outlives it while asynchronous operations complete. A handler starting after
+/// Shared by the handlers a WebLink gives its transport, which can run after the link is destroyed: the
+/// transport outlives it while asynchronous operations complete. A handler starting after
 /// retire() returns without touching the link; retire() waits for handlers already running.
 class HandlerGuard {
 public:
@@ -131,40 +133,35 @@ inline constexpr std::size_t pageIdentifierSize = 32;
 
 template <typename Net, http::BuffersPolicyType Policy = http::DefaultBuffersPolicy>
 class WebLink {
-    std::shared_ptr<HandlerGuard>                      handlers{std::make_shared<HandlerGuard>()};
-    std::shared_ptr<websocket::WebSocket<Net, Policy>> ws;
-    WebLinkId                                          id;
-    DecimalId                                          idText{id};
-    bool                                               sameEndian;
-    bool                                               handshaken{};        /// The handshake is accepted once
-    std::mutex                                         transportMutex;
-    std::optional<log::TransportHandle>                transport;           /// Browser log transport, attached at handshake
-    bool                                               transportRetired{};  /// No transport may attach after disconnection
-    std::atomic<std::uint64_t>                         droppedLogs{0};      /// Diagnostic frames refused by the bounded write queue
-    std::function<void(WebLinkEvent)>                  eventsHandler;
-    std::span<const std::byte>                         undecodedData;       /// Data received but not yet consumed
-    std::shared_ptr<detail::PendingCalls<Policy>>      pending{std::make_shared<detail::PendingCalls<Policy>>()};
+    std::shared_ptr<HandlerGuard>                 handlers{std::make_shared<HandlerGuard>()};
+    std::shared_ptr<weblink::Transport<Net>>      ws;  /// What carries the messages (ADR-017)
+    WebLinkId                                     id;
+    DecimalId                                     idText{id};
+    bool                                          sameEndian;
+    bool                                          handshaken{};        /// The handshake is accepted once
+    std::mutex                                    transportMutex;
+    std::optional<log::TransportHandle>           transport;           /// Browser log transport, attached at handshake
+    bool                                          transportRetired{};  /// No transport may attach after disconnection
+    std::atomic<std::uint64_t>                    droppedLogs{0};      /// Diagnostic frames refused by the bounded write queue
+    std::function<void(WebLinkEvent)>             eventsHandler;
+    std::span<const std::byte>                    undecodedData;       /// Data received but not yet consumed
+    std::shared_ptr<detail::PendingCalls<Policy>> pending{std::make_shared<detail::PendingCalls<Policy>>()};
 
 public:
-    /// Starts reading at once, unless `startNow` is false: start() then begins, once the owner can dispatch its events.
-    WebLink(typename Net::Socket&&            socket,
-            WebLinkId                         webLinkId,
-            std::function<void(WebLinkEvent)> eventHandler,
-            networking::TaskScope&            scope,
-            bool                              startNow = true)
-        : ws(websocket::WebSocket<Net, Policy>::create(std::move(socket), scope)), id(webLinkId), eventsHandler(eventHandler) {
+    /// A link over `carrier`, whatever it is: the WebSocket of the embedded server or the direct channel of a frontend
+    /// (ADR-017). Starts reading at once, unless `startNow` is false: start() then begins, once the owner can dispatch
+    /// its events.
+    WebLink(std::shared_ptr<weblink::Transport<Net>> carrier, WebLinkId webLinkId, std::function<void(WebLinkEvent)> eventHandler, bool startNow = true)
+        : ws(std::move(carrier)), id(webLinkId), eventsHandler(eventHandler) {
         log::debug("New WebLink created with id:{}", id);
 
-        ws->onMessage([](std::string_view text) {
-            log::debug("onMessage(text) :{}", text);
-        });
         // Handlers capture the shared guard, never rely on `this` alone: completions may run after destruction.
         ws->onMessage([this, guard = handlers](std::span<const std::byte> data) {
             guard->run([&] {
                 onBinaryMessage(data);
             });
         });
-        // Retire the transport before the WebSocket logs the write error, so it is never fed its own failure.
+        // Retire the log transport before the write error is logged, so it is never fed its own failure.
         ws->onWriteError([this, guard = handlers](std::error_code) {
             guard->run([&] {
                 detachTransport(true);
@@ -175,13 +172,13 @@ public:
                 wakeWriters();
             });
         });
-        ws->onClose([this, guard = handlers](websocket::CloseEvent event) {
+        ws->onClose([this, guard = handlers](weblink::CloseEvent event) {
             guard->run([&] {
                 const log::ContextScope context(linkContext());
                 detachTransport(false);
                 auto message = event.reason.empty() ? std::string("Browser connection closed") : std::string("Browser connection closed: ") + event.reason;
                 rejectPending(std::make_exception_ptr(detail::disconnectedError(message)));
-                // The WebSocket reports its closure once, and never when it is stopped by the server or the link.
+                // The transport reports its closure once, and never when it is stopped by the server or the link.
                 const auto queue = writerQueue;  // the event may release this link
                 eventsHandler({WebLinkEvent::Code::closed, id});
                 wakeAll(*queue);                 // after the closure is known: nothing will be written any more
@@ -191,6 +188,15 @@ public:
         if (startNow)
             ws->start();
     }
+
+    /// A link over the WebSocket of `socket`, whose tasks run in `scope`: the path of the embedded server. The unit that
+    /// calls it includes weblink/WebSocketTransport.hpp, which this header does not need.
+    WebLink(typename Net::Socket&&            socket,
+            WebLinkId                         webLinkId,
+            std::function<void(WebLinkEvent)> eventHandler,
+            networking::TaskScope&            scope,
+            bool                              startNow = true)
+        : WebLink(weblink::webSocketTransport<Net, Policy>(std::move(socket), scope), webLinkId, std::move(eventHandler), startNow) { }
 
     /// Starts reading, for a link constructed with `startNow` false.
     void start() {
@@ -208,7 +214,7 @@ public:
     WebLink& operator=(WebLink&&)      = delete;
 
     ~WebLink() {
-        // First let no WebSocket handler reach this object again, then remove the transport (waiting
+        // First let no handler of the transport reach this object again, then remove the log transport (waiting
         // for its in-flight write) before logging or releasing what it captures. No closed event
         // precedes destruction.
         handlers->retire();
@@ -254,7 +260,7 @@ public:
     }
 
     void sendCommand(const auto& message) {
-        ws->write(message.header(), message.payload());
+        ws->write(websocket::Frame<Net>(message.header(), message.payload()));
     }
     void sendFrame(websocket::Frame<Net> frame) {
         ws->write(std::move(frame));
@@ -315,8 +321,9 @@ public:
     auto pendingResults() const noexcept {
         return std::weak_ptr(pending);
     }
-    auto socket() const noexcept {
-        return std::weak_ptr(ws);
+    /// What carries this link's messages, for a sender that outlives the link.
+    [[nodiscard]] std::weak_ptr<weblink::Transport<Net>> messageTransport() const noexcept {
+        return ws;
     }
 
 private:
@@ -503,7 +510,7 @@ private:
                 // A browser that stops reading must not grow the write queue without bound: diagnostics
                 // are dropped and counted, never logged (that would feed this transport again).
                 const msg::TextCommand command(msg::TxtOpcode::debugLog, record.text);
-                if (!ws->tryWrite(command.header(), command.payload(), maxPendingLogFrames)) {
+                if (!ws->tryWrite(websocket::Frame<Net>(command.header(), command.payload()).share(), maxPendingLogFrames)) {
                     droppedLogs.fetch_add(1, std::memory_order_relaxed);
                     log::reportTransportOverflow();
                 }

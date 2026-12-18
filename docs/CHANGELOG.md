@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- The bridge no longer depends on a WebSocket: `app.attachTransport()` connects a page through the message channel of a view (`weblink::ChannelTransport`), and `WebFront.js` uses the channel an adapter defined before the page's scripts; browsers keep the WebSocket and no frontend uses the channel yet ([direct engine access](FRONTENDS.md#direct-engine-access), ADR-017, #1103)
 - Compiled for Android or iOS, the library no longer selects the desktop web views or runs `xdg-open` or `open`: `NativeWebViewFrontend` and `DefaultBrowserFrontend` throw a diagnostic that names the platform, and a cross build no longer trusts the build machine's pkg-config to detect WebKitGTK; neither mobile platform has a frontend yet ([cross-compiling](CROSS_COMPILING.md), #1101)
 - An application is told why the web process of its WKWebView, WebKitGTK, WebView2 or CEF window was lost and may load the page again, with `ViewOptions::webProcessLost`; `WebKitGTKFrontendWithOptions` and `CEFFrontendWithOptions` give those windows their options ([lost web process](FRONTENDS.md#lost-web-process), #994)
 - From developer environment 1.5.1, `wf` provides `@webfront/regions` to a project that has not locked it, so a consuming project needs nothing but its sources and manifest ([regions](NATIVE_RENDERING.md#getting-the-package), #1052)

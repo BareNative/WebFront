@@ -10,11 +10,12 @@
 | 1.3 | 2026-07-22 | Acceptée | Ambroise Leclerc | Façade par défaut : WebFrontConfig, adresse de bouclage et show(). | [24fce3a](https://github.com/ambroise-leclerc/WebFront/commit/24fce3a993a07d73925660da7a74c195184293cc) |
 | 1.4 | 2026-10-13 | Acceptée | Ambroise Leclerc | Parcours débutant, exemples sans options et consommation comme sous-projet. | [674d554](https://github.com/ambroise-leclerc/WebFront/commit/674d554ef060ae824a59762c4da3f425aebf9742) |
 | 1.5 | 2026-10-13 | Acceptée | Ambroise Leclerc | Couverture, assainisseurs et édition des liens confinés aux cibles internes. | [9b69ee5](https://github.com/ambroise-leclerc/WebFront/commit/9b69ee523e60f4ec476a1dae3a022e3ccaa85c24) |
+| 1.6 | 2026-12-18 | Proposée | Ambroise Leclerc | Quatrième frontière de portabilité : le transport des messages du pont, sous `WebLink` (ADR-017, #1103). | Branche `1103-transport-interface` |
 
 ## État et chronologie
 
 **Acceptée.** Décision initiale : **2020-04-19** (version 1.0).
-Dernière révision : **2026-10-13** (version 1.5).
+Dernière révision acceptée : **2026-10-13** (version 1.5) ; révision 1.6 **proposée** le **2026-12-18**.
 Le présent texte expose la décision en vigueur ; le tableau retrace ses états antérieurs.
 
 ## Contexte
@@ -31,10 +32,12 @@ la cible CMake `WebFront::WebFront`. `src/` contient les exemples, `test/` les t
 `BasicWF<NetProvider, Filesystem, Policy, Frontend>` compose les dépendances et possède le
 serveur, les connexions, les callbacks et le thread serveur ; `BasicUI` représente un navigateur.
 
-La portabilité repose sur trois frontières : le système de fichiers fournit les ressources
-(ADR-002), le fournisseur réseau assure les entrées et sorties (ADR-005), et l’interface
-d’affichage ouvre la page (ADR-007). Toute déclinaison embarquée ou mobile doit adapter ces
-frontières sans réécrire le pont ni assujettir HTTP à son stockage.
+La portabilité repose sur quatre frontières : le système de fichiers fournit les ressources
+(ADR-002), le fournisseur réseau assure les entrées et sorties (ADR-005), l’interface
+d’affichage ouvre la page (ADR-007), et le transport porte les messages du pont entre la page
+et l’application, par le WebSocket du serveur embarqué ou par le canal d’une vue (ADR-017).
+Toute déclinaison embarquée ou mobile doit adapter ces frontières sans réécrire le pont ni
+assujettir HTTP à son stockage.
 
 L’API d’entrée reste `webfront::WebFront app; app.show();`. Par défaut, elle écoute sur
 loopback, port 9002, sans racine de fichiers locaux. Des paramètres explicites permettent

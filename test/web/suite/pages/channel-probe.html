@@ -1,0 +1,43 @@
+<!doctype html>
+<script>
+// What the adapter of an embedded view does before any script of the page (ADR-017): it defines the channel that carries
+// the bridge in place of a WebSocket. This one has no application behind it and acknowledges the handshake itself, so
+// that the page shows what WebFront.js does with a channel and nothing else.
+const seen = {connected: [], sent: [], sockets: 0};
+const NativeWebSocket = WebSocket;
+window.WebSocket = function (...parameters) {
+    ++seen.sockets;
+    return new NativeWebSocket(...parameters);
+};
+window.__webfrontChannel = {
+    connect(address) {
+        seen.connected.push(address);
+        const carrier = {
+            readyState: 0,
+            send(data) {
+                const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+                seen.sent.push(Array.from(bytes));
+                if (bytes[0] === 0)  // the handshake: answered by an acknowledgement in little-endian
+                    queueMicrotask(() => carrier.onmessage({data: new Uint8Array([1, 0]).buffer}));
+            },
+            close() { carrier.readyState = 3; },
+        };
+        setTimeout(() => {
+            carrier.readyState = 1;
+            carrier.onopen();
+        });
+        return carrier;
+    },
+};
+</script>
+<script src="/WebFront.js"></script>
+<script>
+const token = new URLSearchParams(location.search).get('token');
+const removed = !('__webfrontChannel' in window);
+webFront.ready.then(
+    () => parent.postMessage({token, outcome: {
+        removed, ready: true, sockets: seen.sockets, connected: seen.connected, handshake: seen.sent[0],
+        state: webFront.connectionState, pageId: webFront.pageId,
+    }}, '*'),
+    error => parent.postMessage({token, outcome: {removed, ready: false, error: String(error)}}, '*'));
+</script>

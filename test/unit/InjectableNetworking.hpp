@@ -12,6 +12,7 @@
 #include <webfront/http/WebSocket.hpp>
 #include <webfront/networking/NetworkingMock.hpp>
 #include <webfront/testing/Bdd.hpp>
+#include <webfront/weblink/WebSocketTransport.hpp>
 
 #include <algorithm>
 #include <array>

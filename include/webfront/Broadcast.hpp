@@ -8,7 +8,7 @@
 // LLM: public API; read BroadcastOptions before the sender implementation
 
 #pragma once
-#include "http/WebSocket.hpp"
+#include "http/WebSocketFrame.hpp"
 #include "weblink/CallFrame.hpp"
 #include "weblink/Messages.hpp"
 #include "weblink/WebLink.hpp"
