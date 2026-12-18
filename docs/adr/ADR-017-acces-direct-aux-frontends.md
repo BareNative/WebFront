@@ -242,6 +242,76 @@ Ces API sont disponibles dès macOS 11/iOS 14 pour les messages avec réponse et
 pas le minimum macOS 13.3 du frontend. Elles ne prouvent pas le fonctionnement sur iOS, qui reste à prototyper. Le défaut
 macOS reste HTTP tant que le transport complet et les ressources directes ne passent pas les critères d'acceptation.
 
+### Mesures Android : prototype sans serveur local (#1081)
+
+Prototype : `test/tools/android-spike/` (un projet Gradle : une `Activity` Java, `libspike.so` pour JNI et pour le serveur de la
+bibliothèque, `run.sh`). Le mode `direct` charge `https://appassets.androidplatform.net/app/spike.html` par
+`WebViewClient.shouldInterceptRequest` et échange ses messages par `WebViewCompat.addWebMessageListener` (androidx.webkit 1.18.0) et
+`JavaScriptReplyProxy.postMessage` ; chaque message passe par JNI (`GetByteArrayElements`, `NewString`). Le mode `loopback` charge la
+même page de `http://127.0.0.1:9002` servie par le serveur de la bibliothèque (`android.permission.INTERNET`,
+`usesCleartextTraffic`), les appels passant par `webFront.cppFunction`.
+
+Configuration : le 2026-12-18, émulateur Android 15 (API 35) `x86_64` accéléré par KVM sur un poste Linux, WebView système
+`com.google.android.webview` 124.0.6367.219, application Release (optimisée, `debuggable` pour `run-as`), NDK r30, trois exécutions de
+chaque mode ; chaque cellule est la moyenne d'une série séquentielle après un appel d'échauffement (`performance.now()` est arrondi hors
+isolation inter-origines). Aller-retour JavaScript → C++ → JavaScript, en ms par appel :
+
+| Charge | chaîne | base64 | octets en caractères | `ArrayBuffer` | `fetch` GET | boucle locale, octets | boucle locale, chaîne |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 16 o | 0,31–0,59 | 0,31–0,38 | 0,34–0,70 | 0,38–0,44 | 1,30–1,36 | 0,30–0,59 | 0,28–0,44 |
+| 1 Kio | 0,23–0,27 | 0,23–0,27 | 0,20–0,22 | 0,21–0,23 | 0,90–0,97 | 0,42–0,45 | 0,28–0,38 |
+| 32 Kio | 0,68–0,78 | 1,32–3,90 | 0,87–3,53 | 0,94–0,98 | 1,00–1,04 | 0,57–0,76 | 0,53–0,67 |
+| 256 Kio | 4,99–5,48 | 10,6–12,0 | 6,3–7,1 | 1,24–1,39 | 1,66–1,68 | 3,1–3,7 | 3,5–4,0 |
+| 1 Mio | 24,8–25,1 | 48,8–49,9 | 31–34 | 3,7–3,8 | 3,7–4,1 | 9,3–10,5 | 11,2–12,5 |
+
+C++ → JavaScript par `evaluateJavascript` (chaîne reçue et renvoyée) : 0,12 à 0,15 ms à 16 o et 1 Kio, 0,8 ms à 32 Kio, 5,1 à 5,4 ms à
+256 Kio, 21 à 23 ms à 1 Mio. Page prête (`webFront.ready` ou événement `load`) : 324 à 362 ms après le début de la navigation en direct,
+364 à 382 ms en boucle locale. Après la série : PSS de l'application 84 à 88 Mo, RSS 222 à 226 Mo en direct, 80 Mo et 217 Mo en boucle locale ;
+le moteur de la vue tourne dans un processus à part et n'est pas compté. Taille de l'APK (`x86_64` seul) : 6,8 Mo, dont
+`libspike.so` 1,77 Mo compressés (19,9 Mo avec les symboles) et `libc++_shared.so` 1,39 Mo. Processus : 52 à 87 ms entre le démarrage du processus et
+`onCreate`.
+
+Contrats observés :
+
+- **Aucune écoute.** `/proc/net/tcp` et `tcp6`, lus par le shell, ne contiennent aucun socket à l'état LISTEN du uid de l'application en
+  mode direct (un seul en boucle locale). L'application elle-même ne peut pas lire ces fichiers depuis l'API 29 : la preuve se fait
+  depuis l'extérieur (`run.sh`).
+- **Messages `ArrayBuffer`.** `WEB_MESSAGE_ARRAY_BUFFER` est pris en charge par ce WebView 124 : un `ArrayBuffer` posté par la page
+  arrive en `byte[]`, la réponse revient en `ArrayBuffer`. Les autres versions du WebView système n'ont pas été mesurées : la
+  disponibilité se teste à l'exécution (`WebViewFeature.isFeatureSupported`) et le repli est l'octet-en-caractère, sans base64.
+- **Contexte sécurisé.** `isSecureContext` est vrai pour `https://appassets.androidplatform.net`, `crypto.subtle` et `localStorage`
+  existent, les modules ES se chargent avec `text/javascript` ; en boucle locale, `http://127.0.0.1` est aussi un contexte sécurisé.
+- **gzip.** Le moteur **ne décode pas** `Content-Encoding: gzip` d'une réponse de `shouldInterceptRequest` : la page reçoit les octets
+  compressés. Les ressources sont donc servies décompressées.
+- **`Range`.** Une réponse `206` construite dans `shouldInterceptRequest` est refusée par le moteur (`fetch` et `XMLHttpRequest` échouent) ;
+  une réponse `200` de la ressource complète est acceptée. Les médias qui demandent des intervalles n'ont pas été essayés.
+- **Corps de requête.** `shouldInterceptRequest` ne reçoit pas le corps d'un POST : une ressource du schéma n'est pas une voie binaire
+  montante (contrairement à WKWebView, où `HTTPBody` est disponible). La voie montante est le message.
+- **Origines.** Le schéma `https://appassets.androidplatform.net` ne parle pas au réseau (`fetch('http://127.0.0.1:1/')` échoue) ; la liste d'origines
+  de `addWebMessageListener` limite le canal à cette origine.
+
+Lecture et limites :
+
+- Le canal direct en `ArrayBuffer` est plus rapide que la boucle locale à partir de 256 Kio (1,3 contre 3,1 à 3,7 ms ; 3,8 contre 9,3 à 10,5 ms
+  à 1 Mio), équivalent à 16 o et 1 Kio, et plus lent à 32 Kio (0,94 à 0,98 contre 0,57 à 0,76 ms). **Sans `ArrayBuffer`** les messages sont des chaînes : les charges de 256 Kio et plus sont alors
+  plus lentes que la boucle locale (1 Mio : 25 ms en chaîne, 31 à 34 ms en octets-caractères, 49 ms en base64, contre 9 à 10 ms) ; le
+  base64 et octets-caractères ne sont pas moins chers que la chaîne native, contrairement à iOS ; la cause n'a pas été cherchée.
+- Ces mesures sont celles d'un **émulateur** sur un poste, avec un seul WebView (124) : aucun appareil physique n'était disponible, et
+  la mise en arrière-plan du serveur loopback n'a pas été observée. Le critère « au moins un appareil physique » de l'épique reste ouvert.
+- Le transport complet (codec, changement de fil, remise au contexte du serveur) n'est pas mesuré ici : #1083 le mesurera.
+
+**Décision (révisable par #1083, #1084 et #1088)** :
+
+1. Le chemin par défaut d'Android est **direct** : `shouldInterceptRequest` et `addWebMessageListener`, aucune écoute, ni
+   `android.permission.INTERNET` ni exception de HTTP en clair. Le serveur de la bibliothèque reste sur option explicite pour le
+   débogage ; **#1090 (repli loopback) n'est pas justifié par ces mesures** et reste conditionné à une observation sur appareil
+   (WebView plus ancien sans `WEB_MESSAGE_LISTENER`, mise en arrière-plan).
+2. Le porteur est le message `ArrayBuffer` quand `WEB_MESSAGE_ARRAY_BUFFER` est pris en charge, sans nouveau code de fil ; sinon
+   les octets en caractères (comme `DirectBridge`).
+3. Le niveau d'API minimal proposé est **28**, celui où la bibliothèque compile (`getentropy`, voir `docs/CROSS_COMPILING.md`), sous
+   réserve de la qualification des WebView des appareils de #1088 : `WEB_MESSAGE_LISTENER` dépend du WebView, pas du niveau d'API.
+4. Les ressources du schéma sont servies sans compression ni `Range`.
+
 ## Autres possibilités des API natives
 
 Hors des canaux de messages mesurés ci-dessus, les API des moteurs offrent des possibilités que le HTML sur boucle
@@ -470,6 +540,7 @@ Chacun fera l'objet d'une issue dédiée :
 3. Les mesures CEF sont ajoutées à cette ADR avec leur configuration (WebKitGTK, WebView2 et WKWebView sont mesurés).
    Sous WKWebView, le coût base64 et les règles du schéma applicatif sont vérifiés sur macOS et iOS ; le défaut de chaque adaptateur est arrêté d'après le transport complet.
 4. Un prototype Android ou iOS charge ses ressources et échange ses messages sans serveur local.
+   **Android rempli sur émulateur le 2026-12-18 (#1081)** : `test/tools/android-spike/` ; pas encore sur appareil.
 
 ## Options écartées et motifs
 
