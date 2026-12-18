@@ -538,6 +538,21 @@ int run(const Options& options) {
                                 code = 0x23;
                             else if (key.symbol == XK_Delete)
                                 code = 0x2e;
+                            else if (key.symbol < 0x80)  // punctuation: the virtual key of the US layout's key that types it
+                                switch (key.symbol) {
+                                    case ';': code = 0xba; break;
+                                    case '=': code = 0xbb; break;
+                                    case ',': code = 0xbc; break;
+                                    case '-': code = 0xbd; break;
+                                    case '.': code = 0xbe; break;
+                                    case '/': code = 0xbf; break;
+                                    case '`': code = 0xc0; break;
+                                    case '[': code = 0xdb; break;
+                                    case '\\': code = 0xdc; break;
+                                    case ']': code = 0xdd; break;
+                                    case '\'': code = 0xde; break;
+                                    default: break;
+                                }
                             const unsigned held = event.xkey.state;
                             const webfront::cef::KeyModifiers modifiers{
                                 .shift = (held & ShiftMask) != 0, .control = (held & ControlMask) != 0, .alt = (held & Mod1Mask) != 0, .meta = (held & Mod4Mask) != 0};
@@ -564,6 +579,7 @@ int run(const Options& options) {
                 },
                 std::chrono::milliseconds(static_cast<int>(options.seconds * 1000))));
             view->container->cancelComposition();  // closing does not commit what was being composed
+            loop.turn = {};                        // before the input method it captures goes out of scope
         }
         static_cast<void>(presenter.stop());
         loop.turn = {};
