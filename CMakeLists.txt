@@ -79,6 +79,11 @@ target_link_libraries(WebFront INTERFACE Threads::Threads)
 target_link_libraries(WebFront INTERFACE ${CMAKE_DL_LIBS})
 if(WIN32)
     target_link_libraries(WebFront INTERFACE shell32 bcrypt)
+    # A unit that includes the library instantiates more templates than an object file holds by default with MSVC (error
+    # C1128): the option belongs to whoever consumes the headers, as the installed package already says.
+    if(MSVC)
+        target_compile_options(WebFront INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:/bigobj>")
+    endif()
 endif()
 
 # Static linkage for CEF compatibility (a global setting: only the top-level project may choose it)
