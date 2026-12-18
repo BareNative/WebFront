@@ -25,7 +25,9 @@
 
     #include <objc/message.h>
 #elif defined(_WIN32)
-    #include <tlhelp32.h>
+    #include <cstdlib>
+    #include <filesystem>
+    #include <fstream>
 #endif
 
 namespace web_process_loss {
@@ -81,28 +83,26 @@ void provokeLoss(const webfront::frontend::NativeWindowHandle& window) {
 #elif defined(_WIN32)
 using Frontend = webfront::frontend::WebView2FrontendWithOptions<Recovering>;
 
-/// Kills the processes the browser process started, the renderer among them: WebView2 restarts the auxiliary ones itself.
+/// Kills the renderers of this process's WebView2 (the processes `--type=renderer` of its browser process): the network and GPU
+/// processes stay, since WebView2 restarts those only after a while and a page loaded meanwhile would fail. The command lines
+/// come from the system's CIM, which can read the sandboxed processes that this process cannot open.
 void provokeLoss(const webfront::frontend::NativeWindowHandle&) {
-    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE)
-        throw std::runtime_error("no process list");
-    std::vector<PROCESSENTRY32W> processes;
-    PROCESSENTRY32W              entry{.dwSize = sizeof(PROCESSENTRY32W)};
-    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
-        processes.push_back(entry);
-    CloseHandle(snapshot);
-    for (const auto& browser : processes) {
-        if (browser.th32ParentProcessID != GetCurrentProcessId() || std::wstring_view(browser.szExeFile) != L"msedgewebview2.exe")
-            continue;
-        for (const auto& child : processes) {
-            if (child.th32ParentProcessID != browser.th32ProcessID)
-                continue;
-            if (const HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, child.th32ProcessID)) {
-                TerminateProcess(process, 1);
-                CloseHandle(process);
-            }
-        }
+    const auto script = std::filesystem::temp_directory_path() / ("webfront-kill-renderers-" + std::to_string(GetCurrentProcessId()) + ".ps1");
+    {
+        std::ofstream out(script);
+        out << "$browsers = Get-CimInstance Win32_Process -Filter \"Name = 'msedgewebview2.exe' AND ParentProcessId = " << GetCurrentProcessId() << "\"\n"
+            << "foreach ($browser in $browsers) {\n"
+            << "  Get-CimInstance Win32_Process -Filter \"ParentProcessId = $($browser.ProcessId)\" |\n"
+            << "    Where-Object { $_.CommandLine -match '--type=renderer' } |\n"
+            << "    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }\n"
+            << "}\n";
     }
+    const std::string command = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script.string() + "\"";
+    const int         status  = std::system(command.c_str());
+    std::error_code   ignored;
+    std::filesystem::remove(script, ignored);
+    if (status != 0)
+        throw std::runtime_error("the renderers could not be killed");
 }
 #else
 using Frontend = webfront::frontend::WebKitGTKFrontendWithOptions<Recovering>;
