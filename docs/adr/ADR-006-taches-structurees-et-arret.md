@@ -88,6 +88,15 @@ continuations restent associées au scope jusqu'à leur terminaison sur I/O. Auc
 ni buffer de réponse n'est détaché de son propriétaire. Les slots et réservations de
 réponses sont conservés jusqu'à la fin de leur envoi, y compris sur un cache hit.
 
+### Cycle de vie iOS (#1095)
+
+Sur iOS le système possède la boucle et peut suspendre ou tuer le processus, sans appeler `shutdown()` : le cycle de vie ne diverge
+pas du contrat ci-dessus, il se limite à ses événements. Une suspension ne coupe aucune connexion (le pont direct n'a pas de socket)
+et ne rejoue rien ; la fin du processus de contenu web ferme les connexions de la page comme une déconnexion (l'appel en cours
+échoue, ADR-004) et la page rechargée est une nouvelle `UI`. L'application qui veut arrêter et joindre ses tâches avant la
+suspension le fait dans l'observateur `UIKitWKWebViewFrontend::observeLifecycle` : `background` y tient une tâche d'arrière-plan
+(le délai que le système accorde) ; `terminating` ferme les vues avant que le processus ne finisse. Voir [IOS](../IOS.md).
+
 ## Sources et vérification
 
 - [Contrat détaillé](../ASYNC_EXECUTION.md), [TaskScope](../../include/webfront/networking/Tasks.hpp).

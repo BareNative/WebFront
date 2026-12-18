@@ -474,8 +474,52 @@ inline void initialize() {
 /// The scenes' sessions live until the application closes them (or the process ends): open() returns once the first view is attached.
 /// A scene is one view and, for the bridge, one `UI`; what the first one was opened with serves the others.
 inline std::vector<std::unique_ptr<Session>> live;
+inline ViewOptions                           defaults;
+inline std::function<void(int)>              lifecycleObserver;       // a Lifecycle, told on the main thread
+inline bool                                  lifecycleObserving = false;
+inline unsigned long                         backgroundTask     = 0;  // UIBackgroundTaskIdentifier; 0 is UIBackgroundTaskInvalid
 inline std::string                           openedAddress, openedPort;
 inline ViewOptions                           openedOptions;
+
+/// Registers once the observers of the application's notifications; `tell` receives a `Lifecycle` as an int, on the main thread.
+inline void observeSystem(std::function<void(int)> tell) {
+    static std::function<void(int)> told;
+    told = std::move(tell);
+    if (std::exchange(lifecycleObserving, true))
+        return;
+    const auto center = send(type("NSNotificationCenter"), "defaultCenter");
+    const auto watch  = [center](const char* name, void (^handle)(id)) {
+        Object notification(text(name));
+        send(center,
+             "addObserverForName:object:queue:usingBlock:",
+             notification.get(),
+             static_cast<id>(nullptr),
+             send(type("NSOperationQueue"), "mainQueue"),
+             handle);
+    };
+    const auto application = [] {
+        return send(type("UIApplication"), "sharedApplication");
+    };
+    watch("UIApplicationDidEnterBackgroundNotification", ^(id) {
+        if (!backgroundTask) {
+            Object name(text("WebFront"));
+            backgroundTask = send<unsigned long>(application(), "beginBackgroundTaskWithName:expirationHandler:", name.get(), ^{
+                send<void>(application(), "endBackgroundTask:", backgroundTask);
+                backgroundTask = 0;
+            });
+        }
+        told(static_cast<int>(0));
+    });
+    watch("UIApplicationWillEnterForegroundNotification", ^(id) {
+        if (backgroundTask) {
+            send<void>(application(), "endBackgroundTask:", backgroundTask);
+            backgroundTask = 0;
+        }
+        told(1);
+    });
+    watch("UIApplicationDidReceiveMemoryWarningNotification", ^(id) { told(2); });
+    watch("UIApplicationWillTerminateNotification", ^(id) { told(3); });
+}
 
 inline Session* sceneOf(id controller) {
     for (auto& session : live)
@@ -488,6 +532,14 @@ inline Session* sceneOf(id controller) {
 #endif
 
 namespace webfront::frontend {
+
+/// What the system did to the application, told to `UIKitWKWebViewFrontend::observeLifecycle()` on the main thread.
+enum class Lifecycle : int {
+    background,     ///< No scene is on screen any more: the system may suspend the process soon (a background task is held meanwhile).
+    foreground,     ///< The application returns to the screen: its views and connections are those it left.
+    memoryWarning,  ///< The system asks for memory: release what the application can compute again.
+    terminating,    ///< The system ends the process: the views have been closed, their connections failed as lost ones.
+};
 
 /**
  * @brief The iOS and iPadOS frontend (ADR-017, ADR-033): the page of the application in a WKWebView that a UIKit view
@@ -516,6 +568,36 @@ struct UIKitWKWebViewFrontend : EmbeddedFrontend<UIKitWKWebViewFrontend> {
     static void attachTo(void* viewController) {
         detail::uikit::requireMainThread();
         detail::uikit::container = static_cast<id>(viewController);
+    }
+
+    /// The options of the views opened without any (for instance `webProcessLost`); set before `show()`.
+    static void setDefaultOptions(const Options& options) {
+        detail::uikit::defaults = options;
+    }
+    static Options defaultOptions() {
+        return detail::uikit::defaults;
+    }
+
+    /**
+     * @brief Tells `observer` about the system's lifecycle events, on the main thread, until the process ends; replaces the former observer.
+     *
+     * Suspension needs no reconnection of the bridge (it crosses no socket): the pages and their connections are those the application left.
+     * What the system may do while suspended is end the web content process, told by `ViewOptions::webProcessLost`, and the process itself
+     * (`terminating`). `background` holds a background task (the system gives a few seconds) that ends at `foreground` or at its expiry, so
+     * that the observer can stop and join what the application owns (`app.shutdown()` or its own tasks) before the suspension.
+     */
+    static void observeLifecycle(std::function<void(Lifecycle)> observer) {
+        detail::uikit::requireMainThread();
+        detail::uikit::lifecycleObserver = [observer = std::move(observer)](int event) {
+            if (observer)
+                observer(static_cast<Lifecycle>(event));
+        };
+        detail::uikit::observeSystem([](int event) {
+            if (event == static_cast<int>(Lifecycle::terminating))
+                closeNative({});
+            if (detail::uikit::lifecycleObserver)
+                detail::uikit::lifecycleObserver(event);
+        });
     }
 
     static void initializeNative() {

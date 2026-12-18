@@ -43,3 +43,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   webfront_link_uikit(webfront_uikit_direct_view)
   webfront_uikit_bundle(webfront_uikit_direct_view IDENTIFIER org.webfront.tests.uikit-direct-view)
 endif()
+
+# Lifecycle on the simulator: a lost web content process, a pending call, the background and the memory warning (RunUIKitLifecycle.sh).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  add_executable(webfront_uikit_lifecycle app/UIKitLifecycle.cpp app/uikit-lifecycle.html app/uikit-lifecycle.mjs)
+  set_source_files_properties(app/uikit-lifecycle.html app/uikit-lifecycle.mjs PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  target_link_libraries(webfront_uikit_lifecycle PRIVATE WebFront WebFront_warnings WebFront_options)
+  webfront_link_uikit(webfront_uikit_lifecycle)
+  webfront_uikit_bundle(webfront_uikit_lifecycle IDENTIFIER org.webfront.tests.uikit-lifecycle)
+endif()
