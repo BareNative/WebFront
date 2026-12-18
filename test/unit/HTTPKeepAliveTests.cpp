@@ -346,6 +346,14 @@ const Scenario leavingClients{"A client that leaves right after its answer is no
                                       logged += std::string(line) + "\n";
                                   }));
                                   {
+                                      // A failed requirement throws: the sink refers to this scope and must go with it, whatever the way out.
+                                      struct Restore {
+                                          decltype(sink) id;
+                                          ~Restore() {
+                                              log::removeSinks(id);
+                                              log::setLogLevel(log::Error);
+                                          }
+                                      } restore{sink};
                                       Running running;
                                       for (int index = 0; index < 100; ++index) {
                                           Client client(running.server.port());
@@ -358,8 +366,6 @@ const Scenario leavingClients{"A client that leaves right after its answer is no
                                       client.send(get("/echo/z", "Connection: close\r\n"));
                                       require(client.response().ends_with("z"));
                                   }
-                                  log::removeSinks(sink);
-                                  log::setLogLevel(log::Error);
                                   then("no network task failed", [&] {
                                       std::scoped_lock lock{mutex};
                                       if (const auto at = logged.find("Network task failed"); at != std::string::npos)
