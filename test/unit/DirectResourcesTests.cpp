@@ -49,10 +49,10 @@ using DirectOnly   = BasicWF<DirectStdnet, fs::DefaultFS>;
 
 /// A frontend that says it can show a direct view and shows nothing.
 struct DirectAwareFrontend {
-    static constexpr frontend::Action action{frontend::Action::keepServerRunning};
-    static constexpr bool             directViews = true;
-    static void                       initialize() { }
-    static void                       open(std::string_view, std::string_view) { }
+    [[maybe_unused]] static constexpr frontend::Action action{frontend::Action::keepServerRunning};
+    static constexpr bool                              directViews = true;
+    static void                                        initialize() { }
+    static void                                        open(std::string_view, std::string_view) { }
 };
 
 /// An application running on a thread of its own until the end of the scenario.
