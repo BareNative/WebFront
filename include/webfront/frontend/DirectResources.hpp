@@ -16,6 +16,7 @@
 
     #include "../http/InternalExchange.hpp"
 
+    #include <algorithm>
     #include <condition_variable>
     #include <cstddef>
     #include <deque>
@@ -29,6 +30,9 @@
     #include <thread>
     #include <utility>
     #include <vector>
+
+    #include <sys/socket.h>
+    #include <unistd.h>
 
 namespace webfront::frontend::detail {
 
@@ -65,7 +69,8 @@ public:
     }
 
     /// Stops answering: the requests not yet started get no answer at once, on the calling thread (the interface thread
-    /// of the adapter), and those running end with the application's server. Safe to repeat.
+    /// of the adapter), and the exchanges under way are cut, so that a route that answers slowly or without end cannot
+    /// hold a window that closes. Safe to repeat.
     void close() {
         std::deque<Job> dropped;
         {
@@ -73,6 +78,9 @@ public:
             if (std::exchange(closed, true))
                 return;
             dropped.swap(queue);
+            // The connection of each exchange under way ends here: its worker reads the end of the stream and returns.
+            for (const int connection : active)
+                ::shutdown(connection, SHUT_RDWR);
         }
         ready.notify_all();
         for (auto& job : dropped)
@@ -131,6 +139,7 @@ private:
     std::condition_variable             ready;
     std::deque<Job>                     queue;
     bool                                closed = false;
+    std::vector<int>                    active;  // a duplicate of the descriptor of each exchange under way, to cut it
     std::vector<std::thread>            threads;
 
     void work() {
@@ -147,12 +156,33 @@ private:
                 queue.pop_front();
             }
             std::optional<http::InternalResponse> response;
+            int                                   watched = -1;
             try {
                 if (job.request.host.empty() || job.request.host == "app")
                     job.request.host = access->host;
-                response = http::exchange(access->connect(), job.request);
+                const int connection = access->connect();
+                // The exchange owns and closes the connection; this duplicate names the same socket for close(), and stays
+                // valid whatever the exchange does with its own.
+                watched  = ::dup(connection);
+                bool cut = false;
+                {
+                    std::lock_guard lock(mutex);
+                    cut = closed;
+                    if (!cut && watched >= 0)
+                        active.push_back(watched);
+                }
+                if (cut)
+                    ::shutdown(connection, SHUT_RDWR);
+                response = http::exchange(connection, job.request);
             } catch (const std::exception&) {
-                response.reset();  // no connection (shutdown) or a broken exchange: the request fails in the view
+                response.reset();  // no connection (shutdown), a cut or a broken exchange: the request fails in the view
+            }
+            if (watched >= 0) {
+                {
+                    std::lock_guard lock(mutex);
+                    std::erase(active, watched);
+                }
+                ::close(watched);
             }
             // The answer owns what the adapter must release on its own thread: it is moved there whatever happens.
             deliver([answer = std::move(job.answer), response = std::move(response)]() mutable {

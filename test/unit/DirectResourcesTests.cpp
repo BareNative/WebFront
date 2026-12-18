@@ -312,6 +312,18 @@ const Scenario directConfiguration{"A direct view is configured explicitly, and 
                                            require(!app.hasDirectView());
                                            require(app.directViewAccess() == nullptr);
                                        });
+                                       then("an access kept beyond the application refuses instead of reaching it", [] {
+                                           std::shared_ptr<const DirectAccess> kept;
+                                           {
+                                               DirectOnly app{
+                                                   WebFrontConfig{.directView = true, .listen = false}
+                                               };
+                                               kept = app.directViewAccess();
+                                           }
+                                           requireThrows<std::runtime_error>([&] {
+                                               static_cast<void>(kept->connect());
+                                           });
+                                       });
                                        then("after shutdown no internal connection is made", [] {
                                            DirectOnly app{
                                                WebFrontConfig{.directView = true, .listen = false}
@@ -492,6 +504,34 @@ const Scenario directResources{"The resources of a direct view are asked off the
                                            then("a request is refused at once, and closing again is harmless", [&] {
                                                requireEqual(status.value_or(0), -1);
                                                resources.close();
+                                           });
+                                       });
+                                       when("a route never answers and the window closes", [&] {
+                                           std::atomic<bool>         entered{false};
+                                           std::atomic<bool>         release{false};
+                                           const auto                slow = app.addRoute("/slow/", [&](const http::RouteRequest&) {
+                                               entered = true;
+                                               for (int i = 0; i < 3000 && !release; ++i)
+                                                   std::this_thread::sleep_for(10ms);
+                                               return http::RouteReply{};
+                                           });
+                                           const Running<DirectOnly> running{app};
+                                           DirectResources           resources(app.directViewAccess(), toInterface);
+                                           std::optional<int>        status;
+                                           resources.ask({.target = "/slow/x"}, [&](std::optional<http::InternalResponse> response) {
+                                               status = response ? response->status : -1;
+                                           });
+                                           for (int i = 0; i < 500 && !entered; ++i)
+                                               std::this_thread::sleep_for(10ms);
+                                           require(entered.load());
+                                           const auto started = std::chrono::steady_clock::now();
+                                           resources.close();
+                                           const auto waited = std::chrono::steady_clock::now() - started;
+                                           release           = true;
+                                           then("closing cuts the exchange instead of waiting for the route", [&] {
+                                               require(waited < 5s);
+                                               runInterface();
+                                               requireEqual(status.value_or(0), -1);
                                            });
                                        });
                                        then("it needs the access of the application and the interface thread", [&] {

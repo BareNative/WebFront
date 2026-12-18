@@ -843,14 +843,22 @@ private:
     std::shared_ptr<const DirectAccess> makeDirectAccess(bool direct) {
         if (!direct)
             return {};
-        if constexpr (http::Server<Net, Filesystem, Policy>::internalConnections)
+        if constexpr (http::Server<Net, Filesystem, Policy>::internalConnections) {
+            directGate->connect = [this] {
+                return httpServer.openInternalConnection();
+            };
+            // The access may outlive the application in the hands of an adapter or a host: it reaches the server through
+            // a gate that the destructor closes, and refuses afterwards.
             return std::make_shared<const DirectAccess>(
                 DirectAccess{.connect =
-                                 [this] {
-                                     return httpServer.openInternalConnection();
+                                 [gate = directGate] {
+                                     std::scoped_lock lock{gate->mutex};
+                                     if (!gate->connect)
+                                         throw std::runtime_error("WebFront: the application of this view is gone");
+                                     return gate->connect();
                                  },
                              .host = httpServer.listens() ? detail::applicationHost(httpAddress) + ":" + httpPort : std::string("app")});
-        else
+        } else
             return {};  // refused when the server was made: never reached
     }
 
@@ -919,6 +927,11 @@ public:
     }
 
     ~BasicWF() noexcept {
+        {
+            // No direct access reaches this application any more; one that is connecting finishes first.
+            std::scoped_lock lock{directGate->mutex};
+            directGate->connect = nullptr;
+        }
         {
             // A space destroyed after its application only releases what it holds.
             std::scoped_lock lock{spaceRegistry->mutex};
@@ -2899,8 +2912,14 @@ private:
     [[nodiscard]] bool provenView(const Connection& connection) const {
         return connection.viewAssociated && (connection.viewId == 0 || hostedViews->active(connection.viewId, connection.viewProof));
     }
-    std::map<WebLinkId, Connection>                webLinks;
-    WebLinkId                                      idsCounter{0};
+    std::map<WebLinkId, Connection> webLinks;
+    WebLinkId                       idsCounter{0};
+    /// What a DirectAccess reaches the server through, shared with every copy of it; emptied by the destructor.
+    struct DirectGate {
+        std::mutex           mutex;
+        std::function<int()> connect;
+    };
+    std::shared_ptr<DirectGate>                    directGate = std::make_shared<DirectGate>();
     std::shared_ptr<const DirectAccess>            directAccess;          // set when the view is direct (WebFrontConfig::directView)
     WebLinkGeneration                              generationCounter{0};  // guarded by linksMutex; the first connection is 1
     std::function<void(UI)>                        uiStartedHandler;
