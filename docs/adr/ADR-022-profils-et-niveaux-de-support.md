@@ -4,6 +4,7 @@
 
 | Version | Date | État | Auteur | Évolution | Révision Git |
 | --- | --- | --- | --- | --- | --- |
+| 1.2 | 2026-12-18 | Acceptée | Ambroise Leclerc | Profil AppleClang pour iOS et iPadOS (#1092) : Xcode 27.3, iOS 16.4, niveau S3. | Branche `1092-ios-toolchain`. |
 | 1.1 | 2026-11-11 | Acceptée | Ambroise Leclerc | Audit CMake, plancher commun 3.31 et Git des distributions LTS. | Présente modification (#527). |
 | 1.0 | 2026-11-11 | Acceptée | Ambroise Leclerc | Plancher GCC 13 S2, profils et clause de sortie. | Présente modification (#525). |
 
@@ -27,6 +28,7 @@ Les corrections de compatibilité de #526 sont distinctes du plancher de compila
 | GCC 13, Linux aarch64 | S2, best effort | Minimum déclaré pour les en-têtes et exemples ; compilation de toutes les cibles, tests rapides puis ASan/UBSan sur ces tests, chaque semaine et sur les PR vers master. Sans `-Werror`, sans navigateur. |
 | Clang 23, Linux | S2 | Qualification des consommateurs, CEF et sanitizers dans les jobs étendus ; aucun plancher antérieur qualifié. |
 | MSVC, AppleClang | S1 sur les images CI | Versions fournies par windows-2025 et macos-26 ; pas de promesse pour les versions antérieures. |
+| AppleClang d'Xcode 27.3, iOS et iPadOS 16.4 | S3 | Bibliothèque compilée pour le simulateur et pour l'appareil (`arm64`), 332 scénarios de `test/mobile/` passés sur le simulateur iOS 27.3. Aucun frontend, aucun appareil, aucune CI : rien n'est annoncé comme supporté. |
 
 S1 décrit la validation de référence à chaque PR ; S2 une validation périodique
 limitée à son profil. Un échec S2 rend le job rouge et demande une investigation ;
@@ -46,6 +48,22 @@ Le plancher passe à GCC 14 dès qu'une des conditions suivantes est satisfaite 
 
 Ce relèvement est annoncé comme rupture dans le changelog, avec sa cause et les
 profils CI mis à jour. Une montée de dépendance doit donc vérifier ce plancher.
+
+## Profil iOS et iPadOS (#1092)
+
+Observé le 2026-12-18 avec Xcode 27.3 (SDK iOS 27.3, `cmake/toolchains/ios.cmake`, C++23, `-Werror` du projet) :
+
+- la bibliothèque et les 332 scénarios de `test/mobile/` compilent avec la cible de déploiement **16.4** et passent sur le
+  simulateur iPhone (iOS 27.3, `xcrun simctl spawn`) ; ils compilent et se lient aussi pour `iphoneos`. Coroutines,
+  `<expected>`, `<format>`, `std::stop_token`, `std::jthread`, `std::filesystem`, stdexec et stdnet n'ont demandé aucune
+  adaptation ; le serveur HTTP et le WebSocket de la bibliothèque fonctionnent sur boucle locale dans le simulateur.
+- Écarts : `getentropy` et `<sys/random.h>` n'existent pas dans le SDK iOS (corrigé par `arc4random_buf`) ; `std::from_chars`
+  flottant n'est disponible qu'à partir d'iOS 26 (utilisé seulement par `testing/Host.hpp` et un exemple, pas par la
+  bibliothèque) ; `system()`, `posix_spawn_file_actions_addchdir_np` et `libproc.h` manquent (outils de test, composant PTY).
+- **16.4** est le minimum proposé : il égale le minimum macOS 13.3 du frontend WKWebView (`isInspectable`), aucune API du
+  noyau n'impose plus haut. Ce minimum n'est qualifié qu'à la compilation : les tests ont tourné sur un seul simulateur,
+  iOS 27.3. Il sera confirmé, ou relevé, par le frontend et les simulateurs de #1098.
+- Non vérifié : un appareil physique, un iPad, une version d'iOS antérieure à 27.3 à l'exécution, la compilation avec un Xcode plus ancien, x86_64.
 
 ## Éléments vérifiés et portée des preuves
 
