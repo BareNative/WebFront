@@ -475,9 +475,10 @@ inline void initialize() {
 /// A scene is one view and, for the bridge, one `UI`; what the first one was opened with serves the others.
 inline std::vector<std::unique_ptr<Session>> live;
 inline ViewOptions                           defaults;
-inline std::function<void(int)>              lifecycleObserver;       // a Lifecycle, told on the main thread
+inline std::function<void(int)>              lifecycleObserver;                      // a Lifecycle, told on the main thread
 inline bool                                  lifecycleObserving = false;
-inline unsigned long                         backgroundTask     = 0;  // UIBackgroundTaskIdentifier; 0 is UIBackgroundTaskInvalid
+inline constexpr unsigned long               noBackgroundTask   = ~0UL;              // UIBackgroundTaskInvalid
+inline unsigned long                         backgroundTask     = noBackgroundTask;  // a UIBackgroundTaskIdentifier
 inline std::string                           openedAddress, openedPort;
 inline ViewOptions                           openedOptions;
 
@@ -501,19 +502,19 @@ inline void observeSystem(std::function<void(int)> tell) {
         return send(type("UIApplication"), "sharedApplication");
     };
     watch("UIApplicationDidEnterBackgroundNotification", ^(id) {
-        if (!backgroundTask) {
+        if (backgroundTask == noBackgroundTask) {
             Object name(text("WebFront"));
             backgroundTask = send<unsigned long>(application(), "beginBackgroundTaskWithName:expirationHandler:", name.get(), ^{
                 send<void>(application(), "endBackgroundTask:", backgroundTask);
-                backgroundTask = 0;
+                backgroundTask = noBackgroundTask;
             });
         }
         told(static_cast<int>(0));
     });
     watch("UIApplicationWillEnterForegroundNotification", ^(id) {
-        if (backgroundTask) {
+        if (backgroundTask != noBackgroundTask) {
             send<void>(application(), "endBackgroundTask:", backgroundTask);
-            backgroundTask = 0;
+            backgroundTask = noBackgroundTask;
         }
         told(1);
     });
