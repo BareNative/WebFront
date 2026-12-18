@@ -39,6 +39,7 @@ The animation shows the C++ application and the Game of Life example, with termi
 | Windows | System browser, native WebView2, optional CEF | Desktop CI with MSVC; WebView2 needs the Evergreen runtime |
 | macOS 13.3+ for the native window | System browser, system WKWebView, optional CEF | Desktop CI with AppleClang |
 | Linux | System browser, native WebKitGTK 6.0, optional CEF | Desktop CI with GCC; extended Clang coverage |
+| iPhone and iPad (iOS 16.4+) | System WKWebView under UIKit, no socket | **Simulator only** (CI `ios-simulator`, level S3); no device qualified; see the [iOS guide](docs/IOS.md) |
 | Linux ARM64 / NVIDIA Jetson | System browser, WebKitGTK or CEF where available | GCC 13 ARM64 CI and on-board **Orin Nano Super 8 GB** validation; see the [Jetson guide](docs/JETSON.md) |
 
 Designed to follow standard C++ across platforms, the core uses standard facilities and a replaceable networking provider. The default browser path avoids linking a native GUI toolkit or web-view engine. A target needs a suitable **C++23 compiler and standard library, OS networking and threads, and a browser**. GCC 13 is the best-effort minimum; the [support policy](docs/adr/ADR-022-profils-et-niveaux-de-support.md) defines tested toolchains and support levels.
