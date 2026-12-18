@@ -125,12 +125,16 @@ function(webfront_native_window_advice out)
             endif()
         endforeach()
     endif()
-    if(NOT option)
+    if(NOT option AND CMAKE_SYSTEM_NAME MATCHES "^(Android|iOS)$")
+        set(advice "WebFront has no web view frontend for ${CMAKE_SYSTEM_NAME} yet")
+    elseif(NOT option)
         set(advice "no native engine is registered for ${CMAKE_SYSTEM_NAME}")
     elseif(NOT WEBFRONT_AUTODETECT_NATIVE)
         set(advice "enable it with -D${option}=ON (automatic detection is off)")
     elseif(detection STREQUAL "explicit")
         set(advice "enable it with -D${option}=ON (it was explicitly disabled)")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CROSSCOMPILING)
+        set(advice "point pkg-config at the target's packages (PKG_CONFIG_LIBDIR, or a pkg-config of the target as PKG_CONFIG_EXECUTABLE) or enable it with -D${option}=ON once WebKitGTK 6.0 is in that sysroot (see docs/CROSS_COMPILING.md)")
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         set(advice "install the WebKitGTK 6.0 development package (libwebkitgtk-6.0-dev on Ubuntu/Debian, webkitgtk6.0-devel on Fedora; see docs/WEBKITGTK.md)")
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -279,6 +283,26 @@ function(webfront_probe_native_frontend name out reason)
     set(${reason} "${why}" PARENT_SCOPE)
 endfunction()
 
+# Whether the probe of <name> would describe the target and not the build machine. pkg-config searches the directories of
+# the host unless PKG_CONFIG_LIBDIR replaces them, as cross toolchains and Yocto set it, or unless it is a wrapper
+# configured for the target (<triplet>-pkg-config, given as PKG_CONFIG_EXECUTABLE). PKG_CONFIG_SYSROOT_DIR alone only
+# prefixes the paths of what was found on the host, and PKG_CONFIG_PATH only adds directories before the host's. When
+# cross-compiling without one of the two, a WebKitGTK found on the host says nothing about the target, and the engine
+# stays off until the user enables it. Sets <out> to ON or OFF and <reason> to a diagnostic for the OFF case.
+function(webfront_native_probe_reaches_target name out reason)
+    set(reaches ON)
+    set(why "")
+    if(CMAKE_CROSSCOMPILING AND name STREQUAL "WebKitGTK")
+        get_filename_component(pkg_config_name "${PKG_CONFIG_EXECUTABLE}" NAME)
+        if("$ENV{PKG_CONFIG_LIBDIR}" STREQUAL "" AND NOT pkg_config_name MATCHES "^.+-pkg-config(\\.[A-Za-z]+)?$")
+            set(reaches OFF)
+            set(why "cross-compiling without PKG_CONFIG_LIBDIR or a pkg-config of the target: pkg-config would describe the build machine, not the target")
+        endif()
+    endif()
+    set(${out} "${reaches}" PARENT_SCOPE)
+    set(${reason} "${why}" PARENT_SCOPE)
+endfunction()
+
 # Enables, for this platform's native engine, an option the user has not set. Automatic values stay
 # in normal variables: option() honors them (CMP0077), without creating a cache entry. A later
 # configure probes again, while an explicit normal or cached value always wins, even when unchanged.
@@ -298,7 +322,12 @@ function(webfront_autodetect_native_frontends)
             set_property(GLOBAL PROPERTY WEBFRONT_FRONTEND_${name}_DETECTION explicit)
             continue()
         endif()
-        webfront_probe_native_frontend("${name}" available reason)
+        webfront_native_probe_reaches_target("${name}" reaches reason)
+        if(reaches)
+            webfront_probe_native_frontend("${name}" available reason)
+        else()
+            set(available OFF)
+        endif()
         set_property(GLOBAL PROPERTY WEBFRONT_FRONTEND_${name}_DETECTION detected)
         set(${option} "${available}" PARENT_SCOPE)
         if(available)

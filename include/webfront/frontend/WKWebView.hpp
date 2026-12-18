@@ -10,6 +10,7 @@
 #pragma once
 
 #include "../ContentPolicy.hpp"
+#include "../Platform.hpp"
 #include "../ViewAssociation.hpp"
 #include "Action.hpp"
 #include "Capture.hpp"
@@ -48,7 +49,7 @@ using WKWebViewOptions = ViewOptions;
 
 }  // namespace webfront::frontend
 
-#if defined(WEBFRONT_EMBED_WKWEBVIEW) && defined(__APPLE__)
+#if defined(WEBFRONT_EMBED_WKWEBVIEW) && WEBFRONT_TARGET_MACOS
     #include "WKWebViewWindow.hpp"
 
     #include <bit>
@@ -1424,7 +1425,7 @@ struct WKWebViewNative {
     static constexpr std::string_view enable             = "Configure on macOS with -DWEBFRONT_EMBED_WKWEBVIEW=ON";
     using Host                                           = WKWebViewFrontend;
     using Options                                        = WKWebViewOptions;
-#if defined(WEBFRONT_EMBED_WKWEBVIEW) && defined(__APPLE__)
+#if defined(WEBFRONT_EMBED_WKWEBVIEW) && WEBFRONT_TARGET_MACOS
     static constexpr bool compiled = true;
     static void           initializeNative() {
         detail::wkwebview::initialize();

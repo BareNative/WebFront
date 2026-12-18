@@ -21,11 +21,12 @@
 | 1.14 | 2026-12-05 | Proposée | Ambroise Leclerc | État initial, décoration et taille minimale de la fenêtre dans `WindowOptions`, appliqués par WebKitGTK et CEF seulement ; géométrie persistée, menus et zone de notification restent à faire (#764). | Branche `764-window-options` |
 | 1.15 | 2026-12-06 | Proposée | Ambroise Leclerc | Contrat facultatif `static WindowControlRef windowControl()` : la fenêtre d'un frontend intégré, contrôlée sur son thread d'interface, publiée pendant `open()`. Les options d'état de la version 1.14 sont appliquées par les quatre moteurs ; `alwaysOnTop`, `rememberAs` (géométrie persistée de la première fenêtre) et `stateDirectory` s'y ajoutent. Les limites par moteur sont dans `docs/FRONTENDS.md` ; les fenêtres secondaires ne sont ni mémorisées ni contrôlées (#764). | Branche `764-window-services` |
 | 1.16 | 2026-12-06 | Acceptée | Ambroise Leclerc | Acceptation des révisions 1.13 à 1.15. Contrat facultatif `static WindowControlRef windowControl(page)` : la fenêtre secondaire qui montre `page` (`notOpen` avant son ouverture, `closed` après), mémorisée par `WindowOptions::rememberAs` comme la première ; raccourcis globaux et zone de notification Linux dans `WindowControl` (#764). | Branches `764-secondary-window-control`, `764-global-shortcuts`, `764-linux-tray-cef-menu` |
+| 1.17 | 2026-12-18 | Proposée | Ambroise Leclerc | La cible est nommée en un seul endroit (`Platform.hpp`) : Android et iOS, que le compilateur prend pour un Linux et un Darwin, ne sélectionnent plus les adaptateurs de bureau ni les commandes du système ; `NativeWebViewFrontend` y reste déclaré et échoue avec un diagnostic qui nomme la plateforme. En compilation croisée, la détection automatique ne se fie pas au pkg-config de la machine de construction (#1101). | Branche `1101-mobile-platform-guards` |
 
 ## État et chronologie
 
 **Acceptée jusqu’à 1.16** (révisions 1.13 à 1.16 acceptées le 2026-12-06). Décision initiale : **2026-05-31** (version 1.0).
-Dernière révision : **2026-11-16** (version 1.13).
+Révision 1.17 **proposée** le **2026-12-18**.
 Le présent texte expose la décision en vigueur ; le tableau retrace ses états antérieurs.
 
 ## Contexte
@@ -89,6 +90,16 @@ afin d’éviter l’accumulation d’icônes d’exécutables anonymes au fil d
 Que la construction des URL, les choix CMake et les scénarios de cycle de vie soient partagés.
 Un frontend indisponible reste déclaré et échoue avec un diagnostic indiquant l’option requise.
 
+La sélection d’un frontend, l’ouverture d’une fenêtre et le lancement d’une commande du système
+se décident sur la cible nommée par `Platform.hpp` (`WEBFRONT_TARGET_*`), jamais sur les macros du
+compilateur : Android définit `__linux__` et iOS `__APPLE__`, sans avoir ni les toolkits ni les
+commandes des postes de travail. Sur ces deux systèmes, aucun adaptateur de bureau n’est
+sélectionné, `NativeWebViewFrontend` reste déclaré et échoue avec un diagnostic qui nomme la
+plateforme, et `DefaultBrowserFrontend` échoue de même sans lancer de commande. Leurs frontends
+propres relèvent de l’[ADR-017](ADR-017-acces-direct-aux-frontends.md). La détection automatique
+du moteur natif ne se fie pas, en compilation croisée, au pkg-config de la machine de construction
+([CROSS_COMPILING](../CROSS_COMPILING.md)).
+
 ## Options écartées et motifs
 
 - Choisir automatiquement CEF quand il est compilé : ancienne ambiguïté corrigée en faveur
@@ -117,6 +128,9 @@ Un frontend indisponible reste déclaré et échoue avec un diagnostic indiquant
 - Que `detail::applicationUrl()` détermine l’adresse, le port et la référence de page.
 - Qu’aucun téléchargement de moteur ni environnement d’exécution obligatoire ne grève le
   parcours par défaut.
+- Tester `WEBFRONT_TARGET_*` (`Platform.hpp`) et non `__linux__`, `__APPLE__` ou `_WIN32` dans le code qui
+  choisit un frontend, ouvre une fenêtre ou lance une commande du système ; les cas `MobilePlatformGuards`
+  échouent sinon.
 - Ajouter les scénarios partagés de fermeture/échec lors d’un nouveau frontend et documenter
   les contraintes de plateforme sans annoncer une vérification non effectuée.
 

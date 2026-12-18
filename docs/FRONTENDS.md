@@ -518,7 +518,10 @@ An explicit normal or cached option is never replaced, even if it equals the las
 `-UWEBFRONT_EMBED_WKWEBVIEW` (or the corresponding platform option) to resume automatic detection.
 A missing engine only prints a status; the Life examples then use the default browser and CMake explains what to install.
 Platforms without a registered native engine use the default browser as well. `-DWEBFRONT_AUTODETECT_NATIVE=OFF`
-turns the detection off. CEF is never detected.
+turns the detection off. CEF is never detected. When cross-compiling, WebKitGTK is detected only if pkg-config
+searches the target's packages, and no desktop engine is probed or can be enabled for Android or iOS, where
+`NativeWebViewFrontend` and `DefaultBrowserFrontend` throw a diagnostic naming the platform
+([cross-compiling](CROSS_COMPILING.md)).
 `WEBFRONT_ENABLE_TESTING` and `WEBFRONT_ENABLE_FUZZING` disable the detection. A parent project's own `ENABLE_TESTING` or
 `ENABLE_FUZZING` changes neither the detection nor WebFront's tests: only the prefixed options do.
 

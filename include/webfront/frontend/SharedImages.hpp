@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include "../Platform.hpp"
 #include "SharedImagesLayout.hpp"
 
 #include <cstddef>
@@ -22,7 +23,7 @@
 #include <string>
 #include <utility>
 
-#ifdef __linux__
+#if WEBFRONT_TARGET_LINUX
     #include <cerrno>
     #include <cstring>
     #include <new>
@@ -51,7 +52,7 @@ public:
     [[nodiscard]] static std::shared_ptr<SharedImages> create(std::size_t imageBytes, std::filesystem::path extensionDirectory = {}) {
         if (imageBytes == 0 || imageBytes > maximumImageBytes)
             throw std::invalid_argument("SharedImages: an image holds from 1 byte to 256 MiB");
-#ifdef __linux__
+#if WEBFRONT_TARGET_LINUX
         try {
             auto images = std::shared_ptr<SharedImages>(new SharedImages(imageBytes, std::move(extensionDirectory)));
             return images->sealed ? images : nullptr;
@@ -79,7 +80,7 @@ public:
         const std::scoped_lock lock{writing};
         if (++sequence == 0)
             ++sequence;
-#ifdef __linux__
+#if WEBFRONT_TARGET_LINUX
         auto&      slot  = header->slot[sequence % layout::slots];
         const auto stamp = std::uint64_t{sequence} * 2;
         slot.stamp.store(stamp + 1, std::memory_order_relaxed);
@@ -104,7 +105,7 @@ public:
     }
 
     ~SharedImages() {
-#ifdef __linux__
+#if WEBFRONT_TARGET_LINUX
         if (mapping)
             munmap(mapping, bytes);
         if (memory >= 0)
@@ -119,7 +120,7 @@ private:
     std::uint32_t         sequence = 0;
     int                   memory   = -1;
 
-#ifdef __linux__
+#if WEBFRONT_TARGET_LINUX
     std::size_t     bytes   = 0;
     bool            sealed  = false;
     std::uint8_t*   mapping = nullptr;

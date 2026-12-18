@@ -10,6 +10,7 @@
 #pragma once
 
 #include "../ContentPolicy.hpp"
+#include "../Platform.hpp"
 #include "../tooling/Logger.hpp"
 #include "../ViewAssociation.hpp"
 #include "Action.hpp"
@@ -46,7 +47,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
+#if defined(WEBFRONT_EMBED_WEBKITGTK) && WEBFRONT_TARGET_LINUX
     #include <cstdint>
     #include <cstdio>
     #include <cstdlib>
@@ -1380,7 +1381,7 @@ struct BasicWebKitGTKFrontend : EmbeddedFrontend<BasicWebKitGTKFrontend<Mode, Op
     static constexpr bool                           secondaryWindows   = true;  // they share the first window's network session
     static constexpr std::string_view               name               = "WebKitGTKFrontend";
     static constexpr std::string_view               enable             = "Configure on Linux with -DWEBFRONT_EMBED_WEBKITGTK=ON";
-#if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
+#if defined(WEBFRONT_EMBED_WEBKITGTK) && WEBFRONT_TARGET_LINUX
     static constexpr bool compiled = true;
 #else
     static constexpr bool compiled = false;
@@ -1394,7 +1395,7 @@ struct BasicWebKitGTKFrontend : EmbeddedFrontend<BasicWebKitGTKFrontend<Mode, Op
         return OptionsProvider::get();
     }
 
-#if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
+#if defined(WEBFRONT_EMBED_WEBKITGTK) && WEBFRONT_TARGET_LINUX
     static void initializeNative() {
         detail::webkitgtk::initialize(Mode);
     }

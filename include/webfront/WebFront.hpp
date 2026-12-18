@@ -3092,11 +3092,7 @@ struct NoEmbeddedFrontend {
     }
 };
 
-#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
 using NativeOrAbsentFrontend = std::conditional_t<frontend::nativeWebViewAvailable, frontend::NativeWebViewFrontend, NoEmbeddedFrontend>;
-#else
-using NativeOrAbsentFrontend = NoEmbeddedFrontend;
-#endif
 // The native web view wins when both exist; CEF is the engine of a build that has no native one.
 using EmbeddedFrontendType = std::conditional_t<frontend::nativeWebViewAvailable || !cefAvailable, NativeOrAbsentFrontend, frontend::CEFFrontend>;
 }  // namespace detail

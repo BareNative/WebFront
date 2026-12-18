@@ -34,6 +34,7 @@
 #include "../components/graphics/Desktop.hpp"
 #include "../components/graphics/NativeInput.hpp"
 #include "../ContentPolicy.hpp"
+#include "../Platform.hpp"
 #include "UIExecutor.hpp"
 #include "WKWebViewWindow.hpp"
 
@@ -56,7 +57,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(WEBFRONT_EMBED_WKWEBVIEW) && defined(__APPLE__)
+#if defined(WEBFRONT_EMBED_WKWEBVIEW) && WEBFRONT_TARGET_MACOS
 
     #include <Block.h>
     #include <CoreFoundation/CoreFoundation.h>

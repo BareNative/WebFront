@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "../Platform.hpp"
 #include "UIExecutor.hpp"
 
 #include <atomic>
@@ -29,14 +30,14 @@
 #include <stdexcept>
 #include <string>
 
-#if defined(_WIN32)
+#if WEBFRONT_TARGET_WINDOWS
     #include "../system/WindowsCompat.hpp"
 
     #include <windows.h>
-#elif defined(__APPLE__)
+#elif WEBFRONT_TARGET_MACOS
     #include <dlfcn.h>
     #include <pthread.h>
-#elif defined(__linux__)
+#elif WEBFRONT_TARGET_LINUX
     #include <cerrno>
 
     #include <dlfcn.h>
@@ -137,7 +138,7 @@ struct CloseGuard {
     }
 };
 
-#if defined(_WIN32)
+#if WEBFRONT_TARGET_WINDOWS
 
 inline constexpr UINT drainMessage = WM_APP + 0x4C2;
 
@@ -213,7 +214,7 @@ inline void run(UIExecutorHost& host, UILoopStop& stop, const Launch& launch = {
     }
 }
 
-#elif defined(__APPLE__)
+#elif WEBFRONT_TARGET_MACOS
 
 // CoreFoundation and AppKit are loaded at run time: a consumer links nothing for the system browser's loop.
 class CoreFoundation {
@@ -410,7 +411,7 @@ inline void run(UIExecutorHost& host, UILoopStop& stop, const Launch& launch = {
         cf.runInMode(cf.defaultMode, 1.0e9, 1);
 }
 
-#elif defined(__linux__)
+#elif WEBFRONT_TARGET_LINUX
 
 // One kernel counter per loop. Waking from another thread allocates no GLib source and cannot leave a callback
 // referring to this session in the default context after run() returns. A full counter is already readable.
@@ -559,6 +560,7 @@ inline void run(UIExecutorHost& host, UILoopStop& stop, const Launch& launch = {
 #else
 
 inline void run(UIExecutorHost&, UILoopStop&, const Launch& = {}) {
+    // On Android and iOS the system owns the main loop: an application never runs one of its own.
     throw std::runtime_error("UI loop: this platform has no interface-thread loop");
 }
 

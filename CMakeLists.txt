@@ -35,6 +35,12 @@ project(WebFront LANGUAGES CXX VERSION ${VERSION_STRING})
 include(cmake/WebFrontTestOptions.cmake)
 webfront_declare_test_options(${WEBFRONT_IS_TOP_LEVEL})
 
+# The examples are desktop applications (a console, a window, the system browser): a mobile target builds the library only.
+if(WEBFRONT_BUILD_EXAMPLES AND CMAKE_SYSTEM_NAME MATCHES "^(Android|iOS)$")
+    message(STATUS "WebFront: the examples are desktop applications and are not built for ${CMAKE_SYSTEM_NAME}")
+    set(WEBFRONT_BUILD_EXAMPLES OFF)
+endif()
+
 include(cmake/Frontends.cmake)
 # Applications need no -DWEBFRONT_EMBED_* option: unless the user decided, this platform's native window
 # engine is enabled when its dependencies are present. Test and fuzzing builds keep explicit selection.

@@ -8,6 +8,7 @@
 // LLM: default frontend plumbing; quoting of the command line is security sensitive
 
 #pragma once
+#include "../Platform.hpp"
 #include "../system/WindowsCompat.hpp"
 #include "Url.hpp"
 
@@ -20,8 +21,10 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#ifdef _WIN32
+#if WEBFRONT_TARGET_WINDOWS
     #include <shellapi.h>
+#elif WEBFRONT_TARGET_MOBILE
+// No command of the system opens a browser from an Android or iOS process: nothing is spawned there.
 #else
     #include <cerrno>
     #include <cstdio>
@@ -35,6 +38,16 @@ extern char** environ;
 #endif
 
 namespace webfront::browser {
+
+#if WEBFRONT_TARGET_MOBILE
+namespace detail {
+/// A mobile application shows its page in a view it owns; its process starts no browser.
+[[noreturn]] inline void noSystemBrowser() {
+    throw std::runtime_error(std::string("WebFront cannot open the system browser from a process on ") + platform::name
+                             + ": a mobile application shows its interface in its own web view");
+}
+}  // namespace detail
+#endif
 
 inline bool isWSL() {
     std::ifstream proc_version("/proc/version");
@@ -70,14 +83,17 @@ inline std::string wslCommandForUrl(const std::string& url) {
 }
 
 inline std::string commandForUrl(const std::string& url) {
-#ifdef _WIN32
+#if WEBFRONT_TARGET_WINDOWS
     return "start \"\" \"" + url + "\"";
-#elif __linux__
+#elif WEBFRONT_TARGET_LINUX
     if (isWSL())
         return wslCommandForUrl(url);
     return "xdg-open " + shellArgument(url);
-#elif __APPLE__
+#elif WEBFRONT_TARGET_MACOS
     return "open " + shellArgument(url);
+#elif WEBFRONT_TARGET_MOBILE
+    (void)url;
+    detail::noSystemBrowser();
 #else
     return "'" + url + "'";
 #endif
@@ -87,7 +103,7 @@ inline std::string command(std::string_view port, std::string_view file) {
     return commandForUrl(frontend::detail::applicationUrl(port, file));
 }
 
-#ifdef _WIN32
+#if WEBFRONT_TARGET_WINDOWS
 namespace detail {
 inline std::wstring wideBrowserUrl(std::string_view url) {
     if (url.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
@@ -116,8 +132,11 @@ void launchWindowsUrl(std::string_view url, ShellExecutor execute) {
 // below is exercised with an injected launcher and streams.
 // LCOV_EXCL_START
 inline void launch(const std::string& url) {
-#ifdef _WIN32
+#if WEBFRONT_TARGET_WINDOWS
     detail::launchWindowsUrl(url, ShellExecuteW);
+#elif WEBFRONT_TARGET_MOBILE
+    (void)url;
+    detail::noSystemBrowser();
 #else
     const auto invocation = commandForUrl(url);
     if (::system(invocation.c_str()) != 0)
@@ -126,7 +145,7 @@ inline void launch(const std::string& url) {
 }
 // LCOV_EXCL_STOP
 
-#ifndef _WIN32
+#if !WEBFRONT_TARGET_WINDOWS && !WEBFRONT_TARGET_MOBILE
 namespace detail {
 /// Runs `shellCommand` with `/bin/sh -c` and returns once it is spawned, without waiting for it: `xdg-open` and the WSL
 /// bridge may live as long as the browser they start. A spawn that fails throws; the end of the command is awaited by a
@@ -159,7 +178,7 @@ inline void reportBrowserCommand(const std::string& invocation, int status) {
 /// since nobody waits for it. On Windows ShellExecute already returns at once.
 // LCOV_EXCL_START
 inline void launchWithoutWaiting(const std::string& url) {
-#ifdef _WIN32
+#if WEBFRONT_TARGET_WINDOWS || WEBFRONT_TARGET_MOBILE
     launch(url);
 #else
     const auto invocation = commandForUrl(url);

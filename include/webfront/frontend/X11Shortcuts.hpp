@@ -9,9 +9,10 @@
 
 #pragma once
 
+#include "../Platform.hpp"
 #include "WindowControl.hpp"
 
-#if defined(__linux__)
+#if WEBFRONT_TARGET_LINUX
 
     #include <algorithm>
     #include <array>
