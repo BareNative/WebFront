@@ -70,10 +70,28 @@ int main(int argc, char** argv) {
 | Lost web process | The connections of the page close, then `ViewOptions::webProcessLost` decides: `reload` loads the page again as a new `UI`. |
 | Attestation | `ui.isEmbeddedView()` is true for the page of this window ([view association](FRONTENDS.md#view-association)). |
 
+## Lifecycle
+
+The system owns the loop and may suspend the application or end its web content process. WebFront maps these events to the contracts
+that exist, and replays nothing:
+
+| Event | What happens |
+| --- | --- |
+| Background, suspension, foreground | The bridge crosses no socket, so nothing disconnects: the page and its connections are those the application left. `observeLifecycle()` tells `Lifecycle::background` (a background task is held until `foreground` or its expiry, so that the application can stop and join its own tasks), `foreground`, `memoryWarning`. No task or subscription is created or duplicated by a resume. |
+| Web content process ended (crash, memory) | The page's connections close; a call in flight fails like a disconnection (ADR-004). `ViewOptions::webProcessLost` (`setDefaultOptions()`) decides: `reload` loads the page again as a **new `UI`** (`onUIStarted`, `ui.pageId()` attach the state again), the former `UI` receives nothing. |
+| Scene disconnected | `closeScene()` (see above): its connection closes as a lost one. The last scene closes the frontend. |
+| Process terminating | `Lifecycle::terminating` after the views were closed and their connections failed. The system gives no time to join tasks then: do it at `background`. |
+
+`test/mobile/RunUIKitLifecycle.sh` runs these on the simulator: it kills the real web content process, checks the pending call and the
+new `UI`, and posts the system's background, memory warning and foreground notifications.
+
+**Not automatable, to qualify by hand on a device:** a real suspension of the process (the simulator does not suspend), the system
+ending the web content process for memory under pressure, and the time the system really grants at `background`.
+
 ## Limits
 
 - One page per scene; no secondary windows, window control or menus (`WindowOptions` is ignored).
-- No suspension, memory-warning or scene-disconnection handling yet (#1095): do not rely on the session surviving a trip to the background.
+- Suspension was not observed on a real device; do not rely on more than the table above.
 - Not qualified on a physical iPhone or iPad, nor on an iOS older than 27.3.
 - The application's MCP and the code mode of the agent are not offered on iOS.
 
