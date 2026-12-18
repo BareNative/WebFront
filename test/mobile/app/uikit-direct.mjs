@@ -40,6 +40,7 @@ async function observe() {
     note('firstAfter', await webFront.cppFunction('twice')(5));
     note('frame', await frameSees());
     note('fetchPost', await fetch('/echo/', {method: 'POST', body: 'posted'}).then(answer => answer.text()));
+    note('head', await fetch('/uikit-direct.mjs', {method: 'HEAD'}).then(answer => `${answer.status}:${answer.headers.get('Content-Length') > 0}`));
     note('range', await fetch('/uikit-direct.mjs', {headers: {Range: 'bytes=0-9'}}).then(answer => `${answer.status}:${answer.headers.get('Content-Range')}`));
 }
 

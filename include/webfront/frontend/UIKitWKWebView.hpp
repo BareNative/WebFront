@@ -138,7 +138,7 @@ struct Session {
             bridge = DirectBridge::create(options.launch.direct, toMain);
 
         id configuration   = send(type("WKWebViewConfiguration"), "new");
-        schemeHandler      = send(send(reinterpret_cast<id>(schemeHandlerClass()), "new"), "retain");
+        schemeHandler      = send(reinterpret_cast<id>(schemeHandlerClass()), "new");
         messageHandler     = send(reinterpret_cast<id>(messageHandlerClass()), "new");
         navigationDelegate = send(reinterpret_cast<id>(navigationDelegateClass()), "new");
         for (id handler : {schemeHandler, messageHandler, navigationDelegate})
@@ -283,15 +283,17 @@ struct Session {
 
     static void finish(id task, const http::InternalResponse& response) {
         id fields = send(type("NSMutableDictionary"), "dictionary");
+        // A HEAD answer has no body and tells the length the GET would have: that one is the server's, kept as it is.
+        const bool head = utf8(send(send(task, "request"), "HTTPMethod")) == "HEAD";
         for (const auto& [name, value] : response.headers) {
             // The framing of the internal connection is not the engine's business; the length is set below.
-            if (http::InternalResponse::sameField(name, "Content-Length") || http::InternalResponse::sameField(name, "Connection")
+            if ((!head && http::InternalResponse::sameField(name, "Content-Length")) || http::InternalResponse::sameField(name, "Connection")
                 || http::InternalResponse::sameField(name, "Keep-Alive") || http::InternalResponse::sameField(name, "Transfer-Encoding"))
                 continue;
             Object field(text(name)), content(text(value));
             send<void>(fields, "setObject:forKey:", content.get(), field.get());
         }
-        {
+        if (!head) {
             Object field(text("Content-Length")), content(text(std::to_string(response.body.size())));
             send<void>(fields, "setObject:forKey:", content.get(), field.get());
         }
