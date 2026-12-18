@@ -162,7 +162,7 @@ inline std::optional<InternalResponse> parseResponseHead(std::string_view head) 
  */
 inline InternalResponse exchange(int descriptor, const InternalRequest& request, std::size_t maxBody = 256 * 1024 * 1024) {
     const internal::InternalConnection connection(descriptor);
-    const auto                       refused = [](std::string_view text) {
+    const auto                         refused = [](std::string_view text) {
         return text.find_first_of("\r\n") != std::string_view::npos;
     };
     if (request.method.empty() || request.target.empty() || request.target.front() != '/' || refused(request.method) || refused(request.target)
