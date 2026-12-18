@@ -4,6 +4,7 @@
 
 | Version | Date | État | Auteur | Évolution | Révision Git |
 | --- | --- | --- | --- | --- | --- |
+| 1.4 | 2026-12-18 | Acceptée | Ambroise Leclerc | Android : le job `android-emulator` (chaque PR) compile la bibliothèque pour `x86_64` et `arm64-v8a` et passe les scénarios de `test/mobile/` sur un émulateur API 35, un processus par scénario (#1088). Le niveau reste S3 : sans frontend, rien d'autre n'est prouvé. | Branche `1088-android-ci`. |
 | 1.3 | 2026-12-18 | Acceptée | Ambroise Leclerc | iOS et iPadOS : les jobs `ios-simulator` (chaque PR) et `ios-consumer` (hebdomadaire et vers `master`) prouvent le niveau S3 sur simulateur (#1098). | Branche `1098-ios-ci`. |
 | 1.2 | 2026-12-18 | Acceptée | Ambroise Leclerc | Profil AppleClang pour iOS et iPadOS (#1092) : Xcode 27.3, iOS 16.4, niveau S3. | Branche `1092-ios-toolchain`. |
 | 1.1 | 2026-11-11 | Acceptée | Ambroise Leclerc | Audit CMake, plancher commun 3.31 et Git des distributions LTS. | Présente modification (#527). |
@@ -28,7 +29,7 @@ Les corrections de compatibilité de #526 sont distinctes du plancher de compila
 | GCC 16, Linux | S1, référence | Suite desktop à chaque PR, avertissements en erreurs ; tiers étendus selon TEST_TIERS. |
 | GCC 13, Linux aarch64 | S2, best effort | Minimum déclaré pour les en-têtes et exemples ; compilation de toutes les cibles, tests rapides puis ASan/UBSan sur ces tests, chaque semaine et sur les PR vers master. Sans `-Werror`, sans navigateur. |
 | Clang 23, Linux | S2 | Qualification des consommateurs, CEF et sanitizers dans les jobs étendus ; aucun plancher antérieur qualifié. |
-| NDK r30 (Clang 21), Android API 28, `x86_64` et `arm64-v8a` | S3 | Bibliothèque compilée pour les deux ABI, 333 scénarios de `test/mobile/` passés sur l'émulateur `x86_64` (API 35) ; aucun frontend, aucune CI, aucun appareil : rien n'est annoncé comme supporté. Voir « Profil Android ». |
+| NDK r30 (Clang 21), Android API 28, `x86_64` et `arm64-v8a` | S3 | Bibliothèque compilée pour les deux ABI, les scénarios de `test/mobile/` passés sur l'émulateur `x86_64` (API 35), à chaque PR par le job `android-emulator` ; aucun frontend, aucun appareil : rien n'est annoncé comme supporté. Voir « Profil Android ». |
 | MSVC, AppleClang | S1 sur les images CI | Versions fournies par windows-2025 et macos-26 ; pas de promesse pour les versions antérieures. |
 | AppleClang d'Xcode 27.3, iOS et iPadOS 16.4 | S3 | Bibliothèque et frontend `UIKitWKWebViewFrontend` compilés pour le simulateur et pour l'appareil (`arm64`) ; scénarios unitaires de `test/mobile/`, application réelle (page, ressources et pont sans socket, deux scènes, perte du processus web, arrière-plan) et projet consommateur passés sur le simulateur, par le job `ios-simulator` à chaque PR et `ios-consumer` chaque semaine et vers `master`. Aucun appareil physique, aucun iPad, aucune version d'iOS antérieure à celle du runner : le niveau reste S3 et rien n'est annoncé comme supporté au-delà du simulateur. |
 
@@ -73,9 +74,10 @@ Observé le 2026-12-18 avec le NDK r30 (`30.0.14904198`, Clang 21, libc++ du NDK
 C++23 :
 
 - la bibliothèque et les 333 scénarios de `test/mobile/` compilent pour `x86_64` et `arm64-v8a` ; sur l'émulateur `x86_64` (API 35, quatre
-  cœurs) 333 scénarios passent dans 7 exécutions complètes sur 8. L'exécution restante a eu un ou deux échecs de scénarios qui dépendent
-  du temps et passent seuls (diffusion, flux, transport par canal : une scène différente à chaque fois) : un job de CI devra les relancer
-  et les signaler, pas les masquer. Coroutines, `<expected>`, `<format>`, `std::stop_token`, `std::jthread`, `std::filesystem`, stdexec et
+  cœurs) les scénarios passent dans 7 exécutions complètes sur 8 quand ils partagent un processus : l'exécution restante a eu un ou deux
+  échecs de scénarios qui dépendent du temps (diffusion, flux, transport par canal : une scène différente à chaque fois) et qui passent
+  seuls. Chacun dans un processus à part, comme CTest, les 336 scénarios ont passé six exécutions sur six (#1088) : c'est ce que fait le
+  job `android-emulator`, sans nouvelle tentative, un échec est signalé. Coroutines, `<expected>`, `<format>`, `std::stop_token`, `std::jthread`, `std::filesystem`, stdexec et
   stdnet n'ont demandé aucune adaptation ; le serveur HTTP et le WebSocket fonctionnent sur la boucle locale de l'émulateur, et les
   scénarios de la vue directe (`listen = false`) passent.
 - Écarts : `std::timespec_get` n'existe qu'à partir de l'API 29 (corrigé dans le lanceur des tests par `std::chrono`) ; `getentropy`
@@ -84,7 +86,7 @@ C++23 :
 - Alignement des pages : les segments `LOAD` de l'exécutable sont alignés sur 16 Kio (`0x4000`) pour les deux ABI avec le NDK r30,
   sans option particulière.
 - **NDK r30** est le plancher proposé parce que c'est le seul observé ; aucune version antérieure n'a été essayée. Il sera confirmé ou
-  relevé par les jobs de #1088.
+  relevé par `android-emulator`, qui installe ce NDK : aucun autre n'est essayé.
 - Non vérifié : un appareil physique, un API inférieur à 35 à l'exécution, un NDK plus ancien, `armeabi-v7a` et `x86`.
 
 ## Éléments vérifiés et portée des preuves
