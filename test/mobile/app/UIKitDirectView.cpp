@@ -9,12 +9,15 @@
 
 #include <webfront/frontend/UIKitHost.hpp>
 #include <webfront/frontend/UIKitWKWebView.hpp>
+#include <webfront/services/window/WindowService.hpp>
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -25,6 +28,7 @@
 #include <vector>
 
 #include <dispatch/dispatch.h>
+#include <unistd.h>
 
 namespace {
 
@@ -32,11 +36,12 @@ using App = webfront::BasicWFWithFrontend<webfront::NetProvider,
                                           webfront::fs::Multi<webfront::fs::IndexFS, webfront::fs::NativeDebugFS>,
                                           webfront::frontend::UIKitWKWebViewFrontend>;
 
-std::unique_ptr<App> application;
-std::string          resultFile;
-std::mutex           sceneMutex;
-void*                secondScene = nullptr;
-std::string          sceneSaid;
+std::unique_ptr<App>                             application;
+std::string                                      resultFile;
+std::mutex                                       sceneMutex;
+std::unique_ptr<webfront::services::Window<App>> windowService;
+void*                                            secondScene = nullptr;
+std::string                                      sceneSaid;
 
 /// The directory of the resources of the bundle, which the application serves as its document root.
 std::string bundleResources() {
@@ -53,15 +58,26 @@ void finish(const std::string& report) {
         dispatch_get_main_queue(),
         nullptr,
         +[](void*) {
-            std::exit(0);
+            _exit(0);
         });
 }
 
 void start(void* viewController) {
     const char* output = std::getenv("WEBFRONT_TEST_OUT");
     resultFile         = std::string(output ? output : "/tmp") + "/uikit-direct-view.txt";
-    application        = std::make_unique<App>(webfront::WebFrontConfig{.port = "0", .documentRoot = bundleResources(), .directView = true, .listen = false});
-    auto& app          = *application;
+    webfront::frontend::ViewOptions viewOptions;
+    // The boxes of the page are answered by the test, as the other frontends' tests do: the box of the system is qualified by hand (docs/IOS.md).
+    if (!std::getenv("WEBFRONT_TEST_REAL_DIALOGS"))  // set by hand to see the system's box: nobody taps it, so the run does not report
+        viewOptions.answerScriptDialog = [](const webfront::frontend::ScriptDialog& dialog) {
+            webfront::frontend::ScriptDialogAnswer answer;
+            answer.accepted = true;
+            answer.text     = "typed:" + dialog.defaultText + ":" + dialog.message;
+            return answer;
+        };
+    webfront::frontend::UIKitWKWebViewFrontend::setDefaultOptions(viewOptions);
+    application   = std::make_unique<App>(webfront::WebFrontConfig{.port = "0", .documentRoot = bundleResources(), .directView = true, .listen = false});
+    auto& app     = *application;
+    windowService = std::make_unique<webfront::services::Window<App>>(app);
     app.cppFunction("twice", [](int value) {
         return 2 * value;
     });
@@ -117,6 +133,19 @@ void start(void* viewController) {
             return reply;
         },
         webfront::http::RouteOptions{.postBodyLimit = 1024});
+    static const auto downloadRoute = app.addRoute("/download/", [](const webfront::http::RouteRequest&) {
+        webfront::http::RouteReply reply;
+        reply.headers.emplace_back("Content-Type", "application/octet-stream");
+        reply.headers.emplace_back("Content-Disposition", "attachment; filename=\"saved.bin\"");
+        reply.contentLength = 5000;
+        reply.body          = [remaining = std::size_t{5000}](std::span<char> out) mutable -> std::size_t {
+            const auto count = std::min(remaining, out.size());
+            std::memset(out.data(), 'x', count);
+            remaining -= count;
+            return count;
+        };
+        return reply;
+    });
     // The page's way to say what happened when the bridge itself failed to open.
     static const auto reportRoute = app.addRoute("/report/", [](const webfront::http::RouteRequest& request) {
         finish(webfront::uri::decode(request.query, false));

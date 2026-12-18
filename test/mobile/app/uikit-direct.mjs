@@ -1,5 +1,7 @@
 // The page of UIKitDirectView: loaded through the application's scheme, with no socket anywhere, it reaches the application through the
 // channel its view was given (ADR-017) and reports through it.
+window.addEventListener('error', event => fetch('/report/?' + encodeURIComponent('jserror=' + event.message)));
+window.addEventListener('unhandledrejection', event => fetch('/report/?' + encodeURIComponent('rejection=' + event.reason)));
 const seen = [];
 const note = (name, value) => seen.push(`${name}=${value}`);
 const poked = new Promise(resolve => { window.cppSaid = resolve; });
@@ -51,6 +53,15 @@ async function observe() {
     await webFront.cppFunction('closeSecond')();
     await new Promise(resolve => setTimeout(resolve, 300));
     note('afterScene', await webFront.cppFunction('twice')(6));
+    note('alert', String(alert('hello')));
+    note('confirm', String(confirm('sure?')));
+    note('prompt', String(prompt('name?', 'def')));
+    note('windowService', await webFront.cppFunction('webfront.services.window.minimize')().then(() => 'resolved', error => error.code));
+    location.href = '/download/';  // refused: an application scheme cannot become a WKDownload
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    // Reading the attachment's bytes with fetch right after the refused navigation fails now and then ("Load failed", seen on the iOS 26 runtimes of CI and once on 27.3): recorded, not required. The page staying alive (stillHere) is what is checked.
+    note('saved', await fetch('/download/').then(answer => answer.blob()).then(blob => blob.size, error => `fetch-failed:${error}`));
+    note('stillHere', await webFront.cppFunction('twice')(1));
     note('frame', await frameSees());
     note('fetchPost', await fetch('/echo/', {method: 'POST', body: 'posted'}).then(answer => answer.text()));
     note('head', await fetch('/uikit-direct.mjs', {method: 'HEAD'}).then(answer => `${answer.status}:${answer.headers.get('Content-Length') > 0}`));

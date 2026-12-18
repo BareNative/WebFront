@@ -19,9 +19,12 @@
 #include "DirectResources.hpp"
 #include "EmbeddedFrontend.hpp"
 #include "NativeWindow.hpp"
+#include "ScriptDialogs.hpp"
 #include "UIExecutor.hpp"
 #include "Url.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -164,6 +167,8 @@ struct Session {
         webView             = send(send(type("WKWebView"), "alloc"), "initWithFrame:configuration:", bounds, configuration);
         send<void>(configuration, "release");
         send<void>(webView, "setNavigationDelegate:", navigationDelegate);
+        send<void>(webView, "setUIDelegate:", navigationDelegate);  // one object answers both protocols
+        send<void>(webView, "setAllowsBackForwardNavigationGestures:", static_cast<BOOL>(true));
         if (send<BOOL>(webView, "respondsToSelector:", sel_registerName("setInspectable:")))
             send<void>(webView, "setInspectable:", static_cast<BOOL>(options.contentPolicy.devToolsEnabled));
         send<void>(webView, "setAutoresizingMask:", static_cast<unsigned long>(2 | 16));  // flexible width and height
@@ -191,12 +196,14 @@ struct Session {
         if (std::exchange(closed, true))
             return;
         tasks->live.clear();
+        dismissDialogs();
         if (bridge)
             bridge->close();
         if (resources)
             resources->close();
         if (webView) {
             send<void>(webView, "setNavigationDelegate:", static_cast<id>(nullptr));
+            send<void>(webView, "setUIDelegate:", static_cast<id>(nullptr));
             send<void>(webView, "stopLoading");
             send<void>(webView, "removeFromSuperview");
             if (!channelName.empty()) {
@@ -368,6 +375,122 @@ struct Session {
         decision(allowed);
     }
 
+    // ---- WKUIDelegate: alert, confirm and prompt --------------------------------------------------------------------------
+
+    /// `answer` runs exactly once: with a dismissed answer when the frame is not the application's, when the window cannot show a box, or
+    /// when the session closes. A box is a UIAlertController presented by the view controller of the scene.
+    using DialogAnswer = std::shared_ptr<std::function<void(ScriptDialogAnswer)>>;
+    struct PendingDialog {
+        id           alert;
+        DialogAnswer answer;
+    };
+    std::vector<PendingDialog> dialogs;  // the boxes on screen, answered dismissed if the session closes first
+
+    /// Answers once: the box's action, the closing session and a refused presentation all reach here, and the first one wins.
+    static void settle(const DialogAnswer& answer, ScriptDialogAnswer reply) noexcept {
+        if (answer && *answer)
+            try {
+                std::exchange(*answer, nullptr)(std::move(reply));
+            } catch (...) { }
+    }
+
+    void forgetDialog(id alert) noexcept {
+        std::erase_if(dialogs, [alert](const PendingDialog& pending) {
+            return pending.alert == alert;
+        });
+    }
+
+    void runScriptDialog(ScriptDialog dialog, id frame, std::function<void(ScriptDialogAnswer)> answer) noexcept {
+        const auto shared = std::make_shared<std::function<void(ScriptDialogAnswer)>>(std::move(answer));
+        try {
+            if (closed || !policy.isApplicationOrigin(utf8(send(send(send(frame, "request"), "URL"), "absoluteString"))))
+                return settle(shared, {});
+            if (options.answerScriptDialog)
+                return settle(shared, options.answerScriptDialog(dialog));
+            // No window on screen, or a controller already presented: a box could not be shown, and the page would wait for ever.
+            if (!controller || !send(send(controller, "view"), "window") || send(controller, "presentedViewController"))
+                return settle(shared, {});
+            Object message(text(dialog.message));
+            id     alert     = send(type("UIAlertController"), "alertControllerWithTitle:message:preferredStyle:", static_cast<id>(nullptr), message.get(), 1L);
+            auto   fieldText = std::make_shared<std::function<std::string()>>([] {
+                return std::string{};
+            });
+            if (dialog.kind == ScriptDialog::Kind::prompt) {
+                const std::string initial = dialog.defaultText;
+                send<void>(alert, "addTextFieldWithConfigurationHandler:", ^(id field) {
+                    Object value(text(initial));
+                    send<void>(field, "setText:", value.get());
+                });
+                *fieldText = [alert] {
+                    return utf8(send(send(send(alert, "textFields"), "firstObject"), "text"));
+                };
+            }
+            const auto add = [&](const char* title, long style, bool accepts) {
+                Object label(text(title));
+                id     action = send(type("UIAlertAction"), "actionWithTitle:style:handler:", label.get(), style, ^(id) {
+                    ScriptDialogAnswer reply;
+                    reply.accepted = accepts;
+                    if (accepts && dialog.kind == ScriptDialog::Kind::prompt)
+                        reply.text = (*fieldText)();
+                    forgetDialog(alert);  // the session outlives its boxes: close() dismisses and answers them first
+                    settle(shared, std::move(reply));
+                });
+                send<void>(alert, "addAction:", action);
+            };
+            add("OK", 0L, true);
+            if (dialog.kind != ScriptDialog::Kind::alert)
+                add("Cancel", 1L, false);
+            dialogs.push_back({alert, shared});
+            send<void>(controller, "presentViewController:animated:completion:", alert, static_cast<BOOL>(true), static_cast<id>(nullptr));
+            if (send(controller, "presentedViewController") != alert) {  // UIKit refused it: no action will ever run
+                forgetDialog(alert);
+                settle(shared, {});
+            }
+        } catch (...) {
+            settle(shared, {});
+        }
+    }
+
+    /// Closing the session answers the boxes still on screen as dismissed and removes them.
+    void dismissDialogs() noexcept {
+        auto pending = std::move(dialogs);
+        dialogs.clear();
+        for (auto& dialog : pending) {
+            try {
+                send<void>(dialog.alert, "dismissViewControllerAnimated:completion:", static_cast<BOOL>(false), static_cast<id>(nullptr));
+            } catch (...) { }
+            settle(dialog.answer, {});
+        }
+    }
+
+    // ---- what the page cannot show ------------------------------------------------------------------------------------------
+
+    /// WebKit starts no WKDownload for a response of an application scheme, so a main-frame response that asks to be saved
+    /// (`Content-Disposition: attachment`) or that the engine cannot show is cancelled and said: the page saves with `fetch` and a Blob.
+    static long responsePolicy(id navigationResponse) noexcept {
+        try {
+            if (!send<BOOL>(navigationResponse, "isForMainFrame"))
+                return 1;
+            bool     attachment = false;
+            const id response   = send(navigationResponse, "response");
+            if (send<BOOL>(response, "isKindOfClass:", type("NSHTTPURLResponse"))) {
+                Object field(text("Content-Disposition"));
+                if (id value = send(send(response, "allHeaderFields"), "objectForKey:", field.get())) {
+                    auto disposition = utf8(value);
+                    for (auto& character : disposition)
+                        character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+                    attachment = disposition.starts_with("attachment");
+                }
+            }
+            if (!attachment && send<BOOL>(navigationResponse, "canShowMIMEType"))
+                return 1;
+            log::warn("UIKitWKWebViewFrontend: a navigation to a download was refused; fetch it and save a Blob from the page");
+            return 0;
+        } catch (...) {
+            return 0;
+        }
+    }
+
     static void openExternally(id destination) {
         id application = send(type("UIApplication"), "sharedApplication");
         send<void>(application, "openURL:options:completionHandler:", destination, send(type("NSDictionary"), "dictionary"), static_cast<id>(nullptr));
@@ -426,6 +549,61 @@ struct Session {
     static Class navigationDelegateClass() {
         return registerClass("WebFrontUIKitNavigationDelegate", [](Class cls) {
             class_addProtocol(cls, objc_getProtocol("WKNavigationDelegate"));
+            class_addProtocol(cls, objc_getProtocol("WKUIDelegate"));
+            // JavaScript dialogs: without these WebKit answers nothing and the page's call does not return.
+            addMethod(
+                cls,
+                "webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:",
+                +[](id self, SEL, id, id message, id frame, void (^completion)()) {
+                    auto handler = Block_copy(completion);
+                    auto done    = [handler](ScriptDialogAnswer) {
+                        handler();
+                        Block_release(handler);
+                    };
+                    if (auto* s = sessionOf(self))
+                        s->runScriptDialog({ScriptDialog::Kind::alert, utf8(message), {}}, frame, done);
+                    else
+                        done({});
+                },
+                "v@:@@@@?");
+            addMethod(
+                cls,
+                "webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:",
+                +[](id self, SEL, id, id message, id frame, void (^completion)(BOOL)) {
+                    auto handler = Block_copy(completion);
+                    auto done    = [handler](ScriptDialogAnswer reply) {
+                        handler(static_cast<BOOL>(reply.accepted));
+                        Block_release(handler);
+                    };
+                    if (auto* s = sessionOf(self))
+                        s->runScriptDialog({ScriptDialog::Kind::confirm, utf8(message), {}}, frame, done);
+                    else
+                        done({});
+                },
+                "v@:@@@@?");
+            addMethod(
+                cls,
+                "webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:",
+                +[](id self, SEL, id, id message, id defaultText, id frame, void (^completion)(id)) {
+                    auto handler = Block_copy(completion);
+                    auto done    = [handler](ScriptDialogAnswer reply) {
+                        Object value(reply.accepted ? text(reply.text) : nullptr);
+                        handler(value.get());  // nil is the prompt's null
+                        Block_release(handler);
+                    };
+                    if (auto* s = sessionOf(self))
+                        s->runScriptDialog({ScriptDialog::Kind::prompt, utf8(message), defaultText ? utf8(defaultText) : std::string{}}, frame, done);
+                    else
+                        done({});
+                },
+                "v@:@@@@@?");
+            addMethod(
+                cls,
+                "webView:decidePolicyForNavigationResponse:decisionHandler:",
+                +[](id, SEL, id, id navigationResponse, void (^decision)(long)) {
+                    decision(responsePolicy(navigationResponse));
+                },
+                "v@:@@@?");
             addMethod(
                 cls,
                 "webView:decidePolicyForNavigationAction:decisionHandler:",
