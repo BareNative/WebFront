@@ -287,8 +287,10 @@ Contrats observés :
   une réponse `200` de la ressource complète est acceptée. Les médias qui demandent des intervalles n'ont pas été essayés.
 - **Corps de requête.** `shouldInterceptRequest` ne reçoit pas le corps d'un POST : une ressource du schéma n'est pas une voie binaire
   montante (contrairement à WKWebView, où `HTTPBody` est disponible). La voie montante est le message.
-- **Origines.** Le schéma `https://appassets.androidplatform.net` ne parle pas au réseau (`fetch('http://127.0.0.1:1/')` échoue) ; la liste d'origines
-  de `addWebMessageListener` limite le canal à cette origine.
+- **Origines.** La liste d'origines de `addWebMessageListener` limite le canal à `https://appassets.androidplatform.net`. Un `fetch` de la
+  page vers `http://127.0.0.1:1/` échoue, mais ce n'est **pas** une preuve d'isolation du réseau : aucun serveur n'écoutait ce port,
+  le contenu mixte et CORS auraient aussi fait échouer la requête, et le prototype déclare `INTERNET`. La politique de contenu (ADR-008)
+  reste donc à appliquer par le frontend ; son test appartient à #1083.
 
 Lecture et limites :
 
