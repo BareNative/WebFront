@@ -18,10 +18,14 @@
 #include <cstddef>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
+#ifndef _WIN32
+    #include <sys/socket.h>
+#endif
 
 using namespace webfront;
 using namespace webfront::bdd;
@@ -121,6 +125,15 @@ struct Client {
     bool closed() {
         return pending.empty() && !read();
     }
+
+#ifndef _WIN32
+    /// Closes the connection with a reset, as a browser that gives up does.
+    void reset() {
+        const linger abort{1, 0};
+        ::setsockopt(static_cast<int>(socket.native_handle()), SOL_SOCKET, SO_LINGER, &abort, sizeof abort);
+        socket.close();
+    }
+#endif
 
 private:
     bool read() {
@@ -322,3 +335,36 @@ const Scenario promisedBody{"A length announced without a body closes the connec
                                 require(closing(response));
                                 require(client.closed());
                             }};
+
+#ifndef _WIN32
+const Scenario leavingClients{"A client that leaves right after its answer is no failure of the server", [] {
+                                  std::mutex  mutex;
+                                  std::string logged;
+                                  log::setLogLevel(log::Debug);
+                                  const auto sink = log::addSinks(std::function<void(std::string_view)>([&](std::string_view line) {
+                                      std::scoped_lock lock{mutex};
+                                      logged += std::string(line) + "\n";
+                                  }));
+                                  {
+                                      Running running;
+                                      for (int index = 0; index < 100; ++index) {
+                                          Client client(running.server.port());
+                                          client.send(get("/echo/a", "Connection: close\r\n"));
+                                          require(client.response().ends_with("a"));
+                                          client.reset();
+                                      }
+                                      // A last answered connection shows that the server still runs.
+                                      Client client(running.server.port());
+                                      client.send(get("/echo/z", "Connection: close\r\n"));
+                                      require(client.response().ends_with("z"));
+                                  }
+                                  log::removeSinks(sink);
+                                  log::setLogLevel(log::Error);
+                                  then("no network task failed", [&] {
+                                      std::scoped_lock lock{mutex};
+                                      if (const auto at = logged.find("Network task failed"); at != std::string::npos)
+                                          fail(logged.substr(at, 200));
+                                      require(logged.find("Network task failed") == std::string::npos);
+                                  });
+                              }};
+#endif
