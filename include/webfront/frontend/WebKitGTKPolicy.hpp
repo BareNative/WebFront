@@ -60,6 +60,14 @@ inline bool navigationSchemeAllowed(const char* uri) {
     return std::string_view(uri) == "about:blank" || std::string_view(uri) == "about:srcdoc";
 }
 
+/// A URL of the direct origin, or a Blob of it, when the application's pages come from that origin.
+inline bool ownDirectUrl(const webfront::detail::BoundContentPolicy& policy, const char* uri) {
+    if (!uri || !policy.servesDirectViews())
+        return false;
+    const auto inner = webfront::detail::blobOriginUrl(uri);
+    return webfront::detail::directContentOrigin(inner.empty() ? std::string_view(uri) : inner).has_value();
+}
+
 inline PolicyDecision decideResponse(const webfront::detail::BoundContentPolicy& policy, const PolicyRequest& request) {
     if (!request.mainResource)
         return PolicyDecision::allow;
@@ -78,7 +86,8 @@ inline PolicyDecision decidePolicy(const webfront::detail::BoundContentPolicy& p
             return PolicyDecision::popup;
         case PolicyEvent::navigation:
             // Unnamed iframes cannot be identified here; reject opaque schemes in every frame.
-            return navigationSchemeAllowed(request.uri) ? PolicyDecision::allow : PolicyDecision::cancel;
+            // The scheme of a direct view (ADR-017) is the application's own, and no other opaque scheme is.
+            return navigationSchemeAllowed(request.uri) || ownDirectUrl(policy, request.uri) ? PolicyDecision::allow : PolicyDecision::cancel;
     }
     return PolicyDecision::cancel;
 }

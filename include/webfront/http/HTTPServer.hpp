@@ -52,6 +52,14 @@
 #include <utility>
 #include <vector>
 
+#if !defined(_WIN32)
+    #include <cerrno>
+
+    #include <fcntl.h>
+    #include <sys/socket.h>
+    #include <unistd.h>
+#endif
+
 namespace webfront::tls {
 class Credentials;
 }
@@ -1285,23 +1293,39 @@ private:
     std::shared_ptr<const routing::SecretPrefixes> secrets;
 };
 
+/// How the pages of an application reach its server (ADR-017).
+struct ServerAccess {
+    /// False: no socket listens; requests come by Server::openInternalConnection() only.
+    bool listen = true;
+};
+
 template <networking::Features Net, fs::Provider FS, BuffersPolicyType Policy = DefaultBuffersPolicy, typename Decode = gzip::Decoder>
 class Server {
 public:
+    /// `access.listen` false: no socket is bound and nothing is accepted; the requests come by the connections that
+    /// openInternalConnection() makes, and the application's origin is the direct one (ADR-017).
     Server(std::string_view                  address,
            std::string_view                  port,
            std::filesystem::path             docRoot     = ".",
            ContentPolicy                     policy      = {},
            Decode                            decode      = {},
-           std::shared_ptr<tls::Credentials> credentials = {})
+           std::shared_ptr<tls::Credentials> credentials = {},
+           ServerAccess                      access      = {})
         : acceptor(ioContext),
           // The policy is checked before the bind: an invalid one is reported as such, even when the port is in use.
-          listeningPort((detail::BoundContentPolicy::validate(policy), configureTransport(std::move(credentials)), bind(address, port))),
+          listeningPort((detail::BoundContentPolicy::validate(policy),
+                         configureTransport(std::move(credentials), access.listen),
+                         access.listen ? bind(address, port) : std::string{})),
           requestHandler(docRoot,
-                         detail::BoundContentPolicy{detail::applicationOrigin(address, listeningPort, networking::secureTransport<Net>), std::move(policy)}),
+                         detail::BoundContentPolicy{access.listen ? detail::applicationOrigin(address, listeningPort, networking::secureTransport<Net>)
+                                                                  : std::string(detail::directOrigin),
+                                                    std::move(policy)}),
           decodeExecutor(gzip::decodeLimits<Policy>(), std::move(decode)) {
         requestHandler.keepSecret(secrets);
-        spawn(acceptConnections());
+        if (access.listen)
+            spawn(acceptConnections());
+        else
+            spawn(stayRunning());
     }
     ~Server() noexcept {
         drainUntilJoined();
@@ -1323,10 +1347,67 @@ public:
         keepAliveOptions = options;
     }
 
-    /// The bound port, including the OS-assigned port when constructed with "0".
+    /// The bound port, including the OS-assigned port when constructed with "0"; empty for a server that does not listen.
     const std::string& port() const noexcept {
         return listeningPort;
     }
+
+    /// Whether a socket accepts connections: false for a server that only answers its internal connections.
+    [[nodiscard]] bool listens() const noexcept {
+        return !listeningPort.empty();
+    }
+
+    /// Whether this provider and this platform can make a connection inside the process (openInternalConnection).
+    static constexpr bool internalConnections =
+#if defined(_WIN32)
+        false;
+#else
+        requires(typename Net::IoContext& context) { Net::Adopt(context, 0); };
+#endif
+
+#if !defined(_WIN32)
+    /** @brief A connection to this server that crosses no network: one end of a socket pair made in this process, served as
+     * an accepted connection is, with the same routes, files and headers. Returns the other end, a blocking stream descriptor
+     * that the caller owns and closes; it speaks HTTP/1.1 (InternalExchange.hpp). Thread-safe. Throws std::system_error when
+     * the pair cannot be made, and std::runtime_error when the server shuts down. Nothing outside the process can reach
+     * such a connection: it has no address.
+     */
+    [[nodiscard]] int openInternalConnection()
+        requires internalConnections
+    {
+        int ends[2] = {-1, -1};
+        if (::socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0)
+            throw std::system_error(errno, std::generic_category(), "WebFront cannot make an internal connection");
+        for (const int end : ends)
+            ::fcntl(end, F_SETFD, FD_CLOEXEC);
+    #if defined(SO_NOSIGPIPE)
+        const int enabled = 1;
+        ::setsockopt(ends[1], SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof enabled);
+    #endif
+        // Adopted on the context's thread, as an accepted socket is. The descriptor is owned by the work until it is a socket.
+        struct Owned {
+            int descriptor;
+            explicit Owned(int value) : descriptor(value) { }
+            Owned(Owned&& other) noexcept : descriptor(std::exchange(other.descriptor, -1)) { }
+            Owned(const Owned&)            = delete;
+            Owned& operator=(const Owned&) = delete;
+            Owned& operator=(Owned&&)      = delete;
+            ~Owned() {
+                if (descriptor >= 0)
+                    ::close(descriptor);
+            }
+        };
+        const auto served = std::make_shared<Owned>(ends[0]);
+        const bool posted = post([this, served] {
+            spawn(serve(Net::Adopt(ioContext, std::exchange(served->descriptor, -1))));
+        });
+        if (!posted) {
+            ::close(ends[1]);
+            throw std::runtime_error("WebFront is shutting down: no internal connection");
+        }
+        return ends[1];
+    }
+#endif
 
     void run() {
         ioContext.run();
@@ -1708,7 +1789,15 @@ private:
         }
     }
 
-    void configureTransport(std::shared_ptr<tls::Credentials> credentials) {
+    void configureTransport(std::shared_ptr<tls::Credentials> credentials, bool listen = true) {
+        if (!listen) {
+            // No socket, so nothing to secure: an internal connection never leaves the process.
+            if (credentials)
+                throw std::invalid_argument("WebFront: TLS credentials need a listening server");
+            if constexpr (networking::secureTransport<Net>)
+                throw std::invalid_argument("WebFront: the HTTPS provider needs a listening server");
+            return;
+        }
         if constexpr (networking::secureTransport<Net>) {
             if (!credentials)
                 throw std::invalid_argument("WebFront: missing TLS credentials");
@@ -1781,6 +1870,16 @@ private:
             work();
         } catch (const std::exception& error) {
             log::error("Work posted to the server context failed: {}", error.what());
+        }
+        co_return;
+    }
+
+    // Without an acceptor nothing is pending between two internal connections, and run() returns when nothing is: this
+    // wait keeps the context running until the server stops, as the pending accept of a listening server does.
+    networking::Task stayRunning() {
+        if constexpr (requires { Net::ResumeAfter(acceptor, std::chrono::hours(1)); }) {
+            while (!tasks.stopRequested())
+                co_await Net::ResumeAfter(acceptor, std::chrono::hours(1));
         }
         co_return;
     }

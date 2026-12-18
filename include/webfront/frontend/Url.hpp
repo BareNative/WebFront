@@ -55,7 +55,10 @@ inline std::string applicationUrl(std::string_view address, std::string_view por
 }
 
 inline std::string applicationUrl(std::string_view address, std::string_view port, std::string_view page, std::string_view origin) {
-    return origin.starts_with("https://") ? std::string(origin) + "/" + encodePageReference(page) : applicationUrl(address, port, page);
+    // An origin the launch names wins over the address and the port: HTTPS, or the direct scheme of a view that loads no
+    // page over HTTP (ADR-017), for which there may be no port at all.
+    return origin.starts_with("https://") || origin == webfront::detail::directOrigin ? std::string(origin) + "/" + encodePageReference(page)
+                                                                                      : applicationUrl(address, port, page);
 }
 
 inline std::string applicationUrl(std::string_view port, std::string_view page) {

@@ -26,6 +26,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -36,12 +37,24 @@
 
 namespace webfront {
 
+/// What a view that loads its pages without HTTP asks the application for (ADR-017): given to the adapter with the launch.
+struct DirectAccess {
+    /// A connection to the application's server that crosses no network; the caller owns the descriptor it returns and
+    /// gives it to http::exchange() on a worker thread. Throws when the application shuts down. Thread-safe.
+    std::function<int()> connect;
+    /// The `Host` of the requests: the authority of the HTTP server when it also listens, "app" otherwise.
+    std::string host;
+};
+
 /// What an embedded frontend needs to prove its view: the secret to hand to the view, and the origin that may receive it.
 struct ViewLaunch {
     /// Empty when the launch has no secret to give (a test double, an adapter that cannot inject one).
     std::string secret;
     /// The application's origin ("http://127.0.0.1:9002"): the adapter exposes the secret to documents of this origin only.
+    /// The direct origin ("webfront://app") when the view loads its pages through its engine's own scheme.
     std::string origin;
+    /// Set when the view is direct: the adapter registers the scheme of the direct origin and serves it from here.
+    std::shared_ptr<const DirectAccess> direct{};
 };
 
 namespace detail {
