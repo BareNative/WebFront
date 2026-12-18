@@ -83,7 +83,8 @@ std::string run(bool listen) {
         },
         webfront::http::RouteOptions{.postBodyLimit = 1024});
     const auto reported = app.addRoute("/report/", [&](const webfront::http::RouteRequest& request) {
-        // A browser still reaches an application whose view is direct, when it listens.
+        // A browser still reaches an application whose view is direct, when it listens. A route handler runs on a worker
+        // thread of the server, not on its context, which is free to answer this request meanwhile.
         const int status = listen ? httpStatusOf(app.port(), "/WebFront.js") : 0;
         {
             std::scoped_lock lock{report.guard};
