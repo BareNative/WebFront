@@ -1,0 +1,26 @@
+#!/bin/bash
+# Boots an Android emulator (API 35, x86_64) headless and waits until the system is ready; prints its serial. Creates the virtual
+# device when the machine has none of that name. Used by the CI job of the emulator and by anyone running test/mobile/ by hand.
+#   serial=$(test/mobile/BootEmulator.sh [avd name, default wf35])
+# Needs ANDROID_HOME (or ANDROID_SDK_ROOT) with cmdline-tools, platform-tools, emulator and the system image
+#   system-images;android-35;google_apis;x86_64
+set -euo pipefail
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?set ANDROID_HOME}}
+name=${1:-wf35}
+adb=$sdk/platform-tools/adb
+if ! "$sdk/emulator/emulator" -list-avds | grep -qx "$name"; then
+    echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n "$name" -k "system-images;android-35;google_apis;x86_64" -d pixel_6 >&2
+fi
+serial=$("$adb" devices | awk '/^emulator-[0-9]+\tdevice$/ {print $1; exit}')
+if [ -z "$serial" ]; then
+    nohup "$sdk/emulator/emulator" -avd "$name" -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+        >"${TMPDIR:-/tmp}/wf-emulator.log" 2>&1 &
+    "$adb" wait-for-device
+    serial=$("$adb" devices | awk '/^emulator-[0-9]+\t/ {print $1; exit}')
+fi
+for _ in $(seq 1 180); do
+    [ "$("$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { echo "$serial"; exit 0; }
+    sleep 2
+done
+echo "the emulator did not finish booting" >&2
+exit 1
