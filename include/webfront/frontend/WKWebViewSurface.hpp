@@ -323,6 +323,9 @@ public:
             }
             if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true) == kCFRunLoopRunHandledSource)
                 any = true;
+            // Work posted to the interface loop is run here, not left to the wake-up on the main queue: one turn of the run
+            // loop may return after another source, so a caller that pumps once could not count on its own posts having run.
+            uiHost->drain();
             tickOnce();
         } while (std::chrono::steady_clock::now() < until);
         return any;
