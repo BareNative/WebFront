@@ -507,39 +507,41 @@ int run(const Options& options) {
                                 view->container->commit(key.text);  // a character beyond ASCII: typed as text
                                 continue;
                             }
+                            // The key, not what Shift made of it: the symbol of its first level gives the virtual key.
+                            const KeySym base = XLookupKeysym(&event.xkey, 0) != NoSymbol ? XLookupKeysym(&event.xkey, 0) : key.symbol;
                             int            code      = 0;
-                            if (key.symbol >= XK_a && key.symbol <= XK_z)
-                                code = static_cast<int>(key.symbol - XK_a + 'A');
-                            else if (key.symbol >= XK_A && key.symbol <= XK_Z)
-                                code = static_cast<int>(key.symbol);
-                            else if (key.symbol >= XK_0 && key.symbol <= XK_9)
-                                code = static_cast<int>(key.symbol);
-                            else if (key.symbol == XK_BackSpace)
+                            if (base >= XK_a && base <= XK_z)
+                                code = static_cast<int>(base - XK_a + 'A');
+                            else if (base >= XK_A && base <= XK_Z)
+                                code = static_cast<int>(base);
+                            else if (base >= XK_0 && base <= XK_9)
+                                code = static_cast<int>(base);
+                            else if (base == XK_BackSpace)
                                 code = 0x08;
-                            else if (key.symbol == XK_Tab)
+                            else if (base == XK_Tab)
                                 code = 0x09;
-                            else if (key.symbol == XK_Return)
+                            else if (base == XK_Return)
                                 code = 0x0d;
-                            else if (key.symbol == XK_Escape)
+                            else if (base == XK_Escape)
                                 code = 0x1b;
-                            else if (key.symbol == XK_space)
+                            else if (base == XK_space)
                                 code = 0x20;
-                            else if (key.symbol == XK_Left)
+                            else if (base == XK_Left)
                                 code = 0x25;
-                            else if (key.symbol == XK_Up)
+                            else if (base == XK_Up)
                                 code = 0x26;
-                            else if (key.symbol == XK_Right)
+                            else if (base == XK_Right)
                                 code = 0x27;
-                            else if (key.symbol == XK_Down)
+                            else if (base == XK_Down)
                                 code = 0x28;
-                            else if (key.symbol == XK_Home)
+                            else if (base == XK_Home)
                                 code = 0x24;
-                            else if (key.symbol == XK_End)
+                            else if (base == XK_End)
                                 code = 0x23;
-                            else if (key.symbol == XK_Delete)
+                            else if (base == XK_Delete)
                                 code = 0x2e;
-                            else if (key.symbol < 0x80)  // punctuation: the virtual key of the US layout's key that types it
-                                switch (key.symbol) {
+                            else if (base < 0x80)  // punctuation: the virtual key of the US layout's key that types it
+                                switch (base) {
                                     case ';': code = 0xba; break;
                                     case '=': code = 0xbb; break;
                                     case ',': code = 0xbc; break;
