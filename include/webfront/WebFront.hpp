@@ -847,6 +847,19 @@ private:
             directGate->connect = [this] {
                 return httpServer.openInternalConnection();
             };
+            directGate->bridge = [this](DirectAccess::Send send, std::function<void()> stopped) {
+                const auto transport = makeChannelTransport(std::move(send), std::move(stopped));
+                // Refused during shutdown: the transport is stopped, and what the adapter gives it afterwards is dropped.
+                static_cast<void>(attachTransport(transport));
+                return DirectAccess::Bridge{.receive =
+                                                [transport](std::vector<std::byte> message) {
+                                                    transport->receive(std::move(message));
+                                                },
+                                            .closed =
+                                                [transport] {
+                                                    transport->closed();
+                                                }};
+            };
             // The access may outlive the application in the hands of an adapter or a host: it reaches the server through
             // a gate that the destructor closes, and refuses afterwards.
             return std::make_shared<const DirectAccess>(
@@ -857,7 +870,14 @@ private:
                                          throw std::runtime_error("WebFront: the application of this view is gone");
                                      return gate->connect();
                                  },
-                             .host = httpServer.listens() ? detail::applicationHost(httpAddress) + ":" + httpPort : std::string("app")});
+                             .host = httpServer.listens() ? detail::applicationHost(httpAddress) + ":" + httpPort : std::string("app"),
+                             .openBridge =
+                                 [gate = directGate](DirectAccess::Send send, std::function<void()> stopped) {
+                                     std::scoped_lock lock{gate->mutex};
+                                     if (!gate->bridge)
+                                         throw std::runtime_error("WebFront: the application of this view is gone");
+                                     return gate->bridge(std::move(send), std::move(stopped));
+                                 }});
         } else
             return {};  // refused when the server was made: never reached
     }
@@ -931,6 +951,7 @@ public:
             // No direct access reaches this application any more; one that is connecting finishes first.
             std::scoped_lock lock{directGate->mutex};
             directGate->connect = nullptr;
+            directGate->bridge  = nullptr;
         }
         {
             // A space destroyed after its application only releases what it holds.
@@ -2916,8 +2937,9 @@ private:
     WebLinkId                       idsCounter{0};
     /// What a DirectAccess reaches the server through, shared with every copy of it; emptied by the destructor.
     struct DirectGate {
-        std::mutex           mutex;
-        std::function<int()> connect;
+        std::mutex                                                                     mutex;
+        std::function<int()>                                                           connect;
+        std::function<DirectAccess::Bridge(DirectAccess::Send, std::function<void()>)> bridge;
     };
     std::shared_ptr<DirectGate>                    directGate = std::make_shared<DirectGate>();
     std::shared_ptr<const DirectAccess>            directAccess;          // set when the view is direct (WebFrontConfig::directView)

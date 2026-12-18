@@ -33,7 +33,9 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
+#include <vector>
 
 namespace webfront {
 
@@ -44,6 +46,20 @@ struct DirectAccess {
     std::function<int()> connect;
     /// The `Host` of the requests: the authority of the HTTP server when it also listens, "app" otherwise.
     std::string host;
+
+    /// What the adapter keeps of the bridge of one page: it gives each message of the page to `receive` and tells `closed`
+    /// when the page or the view goes away, from its own thread.
+    struct Bridge {
+        std::function<void(std::vector<std::byte>)> receive;
+        std::function<void()>                       closed;
+    };
+    /// Hands one message to the page and calls its second argument once the view took it (weblink::Channel::send).
+    using Send = std::function<void(std::vector<std::byte>, std::function<void(std::error_code)>)>;
+    /// Connects a page of the view to the application over the adapter's own channel, in place of a WebSocket: `send`
+    /// carries the messages to the page, `stopped` is told once that the bridge no longer sends nor accepts anything.
+    /// The adapter answers for the channel belonging to the main frame of a document of the direct origin. Throws when
+    /// the application is gone. Thread-safe.
+    std::function<Bridge(Send send, std::function<void()> stopped)> openBridge;
 };
 
 /// What an embedded frontend needs to prove its view: the secret to hand to the view, and the origin that may receive it.

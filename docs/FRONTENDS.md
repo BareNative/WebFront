@@ -475,7 +475,7 @@ Every frontend currently loads its page over HTTP and exchanges bridge messages 
 (proposed) describes how an adapter may add its engine's native resource scheme and message channel without replacing that
 path.
 
-The bridge side of it exists, and no frontend uses it yet. A `WebLink` only knows `weblink::Transport`; the WebSocket of
+The bridge side of it exists, and the direct view of WebKitGTK uses it. A `WebLink` only knows `weblink::Transport`; the WebSocket of
 the embedded server is one implementation, `weblink::ChannelTransport` another. An adapter that carries the bridge over
 its engine's message channel:
 
@@ -515,13 +515,26 @@ app.show();  // webfront://app/index.html; no socket listens, app.port() is empt
   beside the direct view. The system browser and the developer environment need a listener.
 - The scheme is registered as a secure context and follows CORS. The [content policy](CONTENT_POLICY.md) reads its URLs as
   the application's own for that view only.
-- **A direct view has no bridge yet**: `WebFront.js` finds no channel there and its WebSocket has no address to reach.
-  The direct transport of WebKitGTK is the next step of ADR-017.
+- The bridge of a direct view goes through the view's own channel, not a WebSocket: `WebFront.js` takes the channel the
+  adapter defined before the page's scripts. With `listen = false` the page and its bridge use no socket at all. Each
+  `WebFrontBridge` of the page is a connection of its own; a document that replaces another closes the former one's.
+  `ui.isEmbeddedView()` holds as for any embedded view.
+- **It is not faster.** Measured on WebKitGTK 2.52.6, the bridge over the channel equals the WebSocket for a small
+  isolated call and is slower everywhere else (1.9 times at 32 KiB, 2.7 times at 1 MiB, 4 to 6 times with many calls in
+  flight): the engine's messages carry strings, not bytes, and the page takes one message per connection at a time. Choose a direct view for an application that must not listen, not for speed
+  ([ADR-017](adr/ADR-017-acces-direct-aux-frontends.md) has the figures).
+- The channel is given to the main document of the direct origin only: a framed page has no bridge in a direct view, and
+  a page connected this way belongs to no [space](SPACES.md). The developer environment, whose pages are framed, needs
+  the HTML path.
 - An answer is read whole before the engine gets it: a large or endless body is not streamed.
 
 A new adapter registers the scheme of `detail::directScheme` when `ViewLaunch::direct` is set, reads each request on its
 interface thread, asks `DirectResources`, and finishes the request with the answer it is given back on that thread.
-`WebKitGTKDirectView` loads a page, a module, a range, a missing file and a route this way in a real window.
+`WebKitGTKDirectView` loads a page, a module, a range, a missing file and a route this way in a real window, and its
+`bridge` mode carries calls in both directions, a typed array and a second bridge with no socket anywhere. An adapter
+whose engine exchanges strings carries the bridge with `frontend/DirectBridge.hpp`: it gives the handler's name to the
+main document only (`DirectBridge::channelScript`), passes each posted string to `posted()` and tells `documentGone()`
+and `close()`. `webkitgtk_direct_view measure-direct` and `measure-html` are the manual measure of both carriers.
 
 Transport benchmarks are **manual measurement tools**, excluded from the default build,
 CTest and every CI workflow. The targets are `webkitgtk_transport_benchmark`,

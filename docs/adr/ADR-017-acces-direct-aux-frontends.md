@@ -9,6 +9,7 @@
 | 1.2 | 2026-12-08 | Proposée | Ambroise Leclerc | Capacité facultative d'images partagées sous WebKitGTK (#827) : mémoire anonyme scellée écrite par l'hôte, lue par une extension du processus web ; le bridge reste le porteur des messages et le repli. | À renseigner après intégration. |
 | 1.3 | 2026-12-18 | Proposée | Ambroise Leclerc | Critère 1 réalisé (#1103) : `WebLink` ne connaît plus qu'une interface de transport (`weblink::Transport`), dont le WebSocket est une implémentation et le canal de messages d'une vue (`weblink::ChannelTransport`) une autre ; `BasicWF::attachTransport` relie une page par un tel canal ; `WebFront.js` prend le canal que l'adaptateur a défini avant tout script, sinon ouvre un WebSocket. Aucun frontend n'emploie encore ce chemin. | Branche `1103-transport-interface` |
 | 1.4 | 2026-12-18 | Proposée | Ambroise Leclerc | Ressources directes (#1104) : `WebFrontConfig::directView` fait charger les pages par le schéma de l'origine directe `webfront://app`, que l'adaptateur sert depuis le serveur de l'application par une connexion interne au processus ; `WebFrontConfig::listen` à faux n'ouvre plus aucune socket d'écoute. Premier adaptateur : WebKitGTK. Une vue directe n'a pas encore de pont. | Branche `1104-direct-resources` |
+| 1.5 | 2026-12-18 | Proposée | Ambroise Leclerc | Premier transport direct (#1105) : le pont d'une vue directe WebKitGTK passe par un gestionnaire de messages avec réponse, dont le nom est un secret du lancement remis au seul document principal de l'origine directe. Mesure du transport complet : il n'est pas plus rapide que le WebSocket sur ce moteur, et plus lent dès 1 Kio. Le chemin HTML reste le défaut de WebKitGTK. La suite Jasmine partagée ne passe pas encore par ce canal. | Branche `1105-webkitgtk-direct-transport` |
 
 ## État et chronologie
 
@@ -352,6 +353,54 @@ Limites : la connexion interne demande une paire de sockets (elle n'existe pas s
 tient donc sur quelques threads de l'adaptateur, jamais sur le thread d'interface ; une réponse est lue entière avant d'être
 rendue au moteur, sans flux.
 
+### Premier transport direct : WebKitGTK
+
+Le pont d'une vue directe WebKitGTK passe par un gestionnaire de messages avec réponse
+(`webkit_user_content_manager_register_script_message_handler_with_reply`). Trois faits du moteur, vérifiés sur
+WebKitGTK 2.52.6, ont fixé sa forme :
+
+- un message ne porte pas d'octets : un `Uint8Array` ou un `ArrayBuffer` posté arrive comme un objet générique, à 9 ms
+  pour 1 Kio. Les messages du pont voyagent donc en chaînes, un caractère par octet ;
+- le signal ne dit ni le cadre ni l'origine de l'émetteur, et un sous-cadre qui connaît le nom d'un gestionnaire peut
+  l'appeler. Mais une page ne peut pas énumérer les gestionnaires de sa fenêtre : le nom du gestionnaire est donc un
+  secret du lancement, remis par un script injecté au début du seul document principal de l'origine directe, qui le
+  garde dans sa fermeture. C'est le filtrage par cadre et par origine que le moteur permet, et ce n'est pas un bac à
+  sable ;
+- rien ne pousse un message vers la page sans évaluer du JavaScript : la page garde une requête en attente, à laquelle
+  l'application répond par tous les messages en instance.
+
+`frontend/DirectBridge.hpp` porte ce protocole indépendamment du toolkit et multiplexe les connexions d'une page (une par
+`WebFrontBridge`) ; chacune est un transport attaché par `BasicWF` (`DirectAccess::openBridge`). Un document qui en
+remplace un autre ferme les connexions du précédent. Avec `WebFrontConfig::listen` à faux, la page et son pont n'emploient
+aucune socket.
+
+**Mesure du transport complet** (codec de l'ADR-003, passage au contexte du serveur et retour compris), le 2026-12-18 :
+mêmes échos par le pont, portés par le canal d'une vue directe ou par le WebSocket (`webkitgtk_direct_view measure-direct`
+et `measure-html`, page `test/web/direct-measure.mjs`). Médiane de 5 lots après échauffement du temps moyen par appel, un
+seul lancement de chaque, même machine et mêmes réglages que le tableau ci-dessus (Release, Xvfb, `GSK_RENDERER=cairo`).
+
+| Charge | Octets | Mode | WebSocket (µs/appel) | Canal direct (µs/appel) | Direct/WebSocket |
+| --- | ---: | --- | ---: | ---: | ---: |
+| chaîne | 16 | séquentiel | 128 | 130 | 1,0 |
+| chaîne | 16 | 64 en vol | 20 | 114 | 5,7 |
+| tableau typé | 1024 | séquentiel | 138 | 148 | 1,1 |
+| tableau typé | 1024 | 64 en vol | 27 | 112 | 4,1 |
+| tableau typé | 32768 | séquentiel | 583 | 1088 | 1,9 |
+| tableau typé | 32768 | 64 en vol | 130 | 775 | 6,0 |
+| tableau typé | 1048576 | séquentiel | 9550 | 25900 | 2,7 |
+
+Lecture : le gain que le benchmark initial laissait espérer (un écho sans codec ni changement de thread) ne survit pas
+au transport complet. Le canal direct est à égalité pour un petit appel isolé et **plus lent partout ailleurs** : la
+conversion des octets en chaîne coûte dès 1 Kio, et la page ne prend qu'un message par connexion à chaque requête en
+attente, ce qui divise le débit de 4 à 6 quand plusieurs appels sont en vol. C'est le prix d'une contre-pression exacte :
+une écriture n'est acquittée que lorsque la page l'a reçue, de sorte qu'une page qui cesse de demander retient
+l'application au lieu de remplir un tampon. Sur ce
+moteur, le transport direct ne se justifie que par les contraintes de plateforme et d'exposition, jamais par la
+performance. Une voie binaire existe et a été mesurée à part, hors du pont : une requête `POST` au schéma de ressources
+porte les octets tels quels (écho brut de 32 Kio en 440 µs contre 950 µs par chaîne, de 1 Mio en 6,5 ms contre 22 ms),
+mais coûte plus pour un petit message (163 µs contre 84 µs). L'employer pour les grands messages demande de préserver
+l'ordre entre deux voies : ce n'est pas fait.
+
 ### Fils d'exécution
 
 Les messages directs arrivent sur le thread du toolkit, en général le thread principal. Le transport les remet au
@@ -396,7 +445,8 @@ Recommandation, sans modifier l'état « Proposée » :
 | Cible | Défaut recommandé | Condition |
 | --- | --- | --- |
 | Android, iOS | direct | Cycle de vie et exposition du port ; règles réseau à qualifier selon les versions prises en charge, sans présumer d'une exception obligatoire partout. |
-| WebView2, WKWebView, WebKitGTK, CEF (distribution embarquée) | HTML jusqu'à preuve, puis direct | Critères 1 à 3 ci-dessous remplis, mesures codec et changement de thread comprises, sans régression de la suite Jasmine ; sous WebView2 seulement avec le tampon partagé. |
+| WebKitGTK | HTML | Mesuré le 2026-12-18 : le transport direct complet y est plus lent que le WebSocket. Direct sur option seulement, pour une application sans écoute. |
+| WebView2, WKWebView, CEF (distribution embarquée) | HTML jusqu'à preuve, puis direct | Critères 1 à 3 ci-dessous remplis, mesures codec et changement de thread comprises, sans régression de la suite Jasmine ; sous WebView2 seulement avec le tampon partagé. |
 | Navigateur système, clients distants, micro-contrôleurs | HTML | Seul chemin existant. |
 
 Dans tous les cas, le chemin HTML reste disponible par une option explicite, et le choix du défaut est une décision
@@ -412,6 +462,11 @@ Chacun fera l'objet d'une issue dédiée :
    déconnexion par un canal sans socket, et la suite Jasmine fait de même depuis une page (« Bridge over a channel »).
 2. Un premier transport direct (WebKitGTK ou WKWebView) passe la suite Jasmine partagée par le canal direct, et le
    benchmark mesure ce transport complet (codec et changement de thread compris) face au chemin HTML.
+   **En partie rempli le 2026-12-18 (#1105)** : le transport direct de WebKitGTK existe et il est mesuré complet.
+   `WebKitGTKDirectView-bridge` y fait passer, dans une vraie fenêtre sans aucune socket, le handshake, des appels dans
+   les deux sens, un tableau typé de 70 000 octets, une erreur, l'attestation de la vue et un second pont. La suite
+   Jasmine partagée n'y passe pas encore : elle s'exécute dans un cadre de l'environnement développeur, alors que le
+   canal n'est remis qu'au document principal, et une page attachée par un canal n'appartient à aucun espace.
 3. Les mesures CEF sont ajoutées à cette ADR avec leur configuration (WebKitGTK, WebView2 et WKWebView sont mesurés).
    Sous WKWebView, le coût base64 et les règles du schéma applicatif sont vérifiés sur macOS et iOS ; le défaut de chaque adaptateur est arrêté d'après le transport complet.
 4. Un prototype Android ou iOS charge ses ressources et échange ses messages sans serveur local.
