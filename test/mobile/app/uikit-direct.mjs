@@ -59,7 +59,8 @@ async function observe() {
     note('windowService', await webFront.cppFunction('webfront.services.window.minimize')().then(() => 'resolved', error => error.code));
     location.href = '/download/';  // refused: an application scheme cannot become a WKDownload
     await new Promise(resolve => setTimeout(resolve, 1500));
-    note('saved', await fetch('/download/').then(answer => answer.blob()).then(blob => blob.size));
+    // Reading the attachment's bytes with fetch right after the refused navigation fails now and then ("Load failed", seen on the iOS 26 runtimes of CI and once on 27.3): recorded, not required. The page staying alive (stillHere) is what is checked.
+    note('saved', await fetch('/download/').then(answer => answer.blob()).then(blob => blob.size, error => `fetch-failed:${error}`));
     note('stillHere', await webFront.cppFunction('twice')(1));
     note('frame', await frameSees());
     note('fetchPost', await fetch('/echo/', {method: 'POST', body: 'posted'}).then(answer => answer.text()));

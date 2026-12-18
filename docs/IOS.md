@@ -106,6 +106,7 @@ ending the web content process for memory under pressure, and the time the syste
 ## Limits
 
 - One page per scene; no secondary windows, window control or menus (`WindowOptions` is ignored).
+- Reading the bytes of a refused attachment with `fetch`, right after the refused navigation, fails now and then (`Load failed`); `RunUIKitDirectView.sh` records it without failing, and requires that the page stays alive.
 - Suspension was not observed on a real device; do not rely on more than the table above.
 - Not qualified on a physical iPhone or iPad, nor on an iOS older than 27.3.
 - The application's MCP and the code mode of the agent are not offered on iOS.
