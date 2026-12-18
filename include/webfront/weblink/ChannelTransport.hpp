@@ -90,7 +90,8 @@ public:
         receive(std::vector<std::byte>(message.begin(), message.end()));
     }
 
-    /// The page or its view is gone. Thread-safe; reported once to the bridge, never after stop().
+    /// The page or its view is gone. Thread-safe; reported once to the bridge, never after stop(). A closure that comes
+    /// before start() is reported when the transport starts.
     void closed(CloseEvent event = {}) {
         const auto posted = channel.post([self = this->shared_from_this(), event]() mutable {
             self->close(std::move(event));
@@ -113,12 +114,20 @@ public:
     }
 
     void start() override {
-        bool schedule = false;
+        bool                      schedule = false;
+        std::optional<CloseEvent> missed;
         {
             std::lock_guard lock(mutex);
             started  = true;
             schedule = !closing && !inbox.empty() && !std::exchange(draining, true);
+            missed.swap(closedEarly);
         }
+        // The view went away before anybody listened: the bridge learns it now, as its first and only event.
+        if (missed)
+            static_cast<void>(channel.post([self = this->shared_from_this(), event = std::move(*missed)]() mutable {
+                if (self->closeHandler)
+                    self->closeHandler(std::move(event));
+            }));
         if (schedule)
             postDrain();
     }
@@ -127,6 +136,7 @@ public:
         bool wake = false;
         {
             std::lock_guard lock(mutex);
+            closedEarly.reset();  // whoever stops a transport is not told that it closed
             if (closing)
                 return;
             wake = !writeQueue.empty();
@@ -205,9 +215,10 @@ private:
     bool                                            draining   = false;  // a drain of the inbox is posted or running
     bool                                            sending    = false;  // the first frame of the queue is with the adapter
     bool                                            pumpPosted = false;
+    std::optional<CloseEvent>                       closedEarly;         // a closure of the view that preceded start()
     std::deque<std::vector<std::byte>>              inbox;
-    LatestGroups                                    latestGroups;  // a key is forgotten once nothing is queued for it
-    std::deque<PendingFrame>                        writeQueue;    // the first frame is the one being written
+    LatestGroups                                    latestGroups;        // a key is forgotten once nothing is queued for it
+    std::deque<PendingFrame>                        writeQueue;          // the first frame is the one being written
 
     explicit ChannelTransport(Channel given) : channel(std::move(given)) { }
 
@@ -230,8 +241,14 @@ private:
         return true;
     }
 
-    /// On the context of the bridge: the closure is reported before those waiting for the queue resume.
+    /// On the context of the bridge: the closure is reported before those waiting for the queue resume. Before start()
+    /// nobody listens yet (the link that will own this transport may not exist): the closure is kept for start().
     void close(CloseEvent event) {
+        {
+            std::lock_guard lock(mutex);
+            if (!closing && !started)
+                closedEarly = event;
+        }
         if (!claimClose())
             return;
         if (closeHandler)

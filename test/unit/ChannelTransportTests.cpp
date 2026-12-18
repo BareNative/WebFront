@@ -414,6 +414,41 @@ const Scenario channelCloses{"A channel transport reports a closure once, and ne
                                  });
                              }};
 
+const Scenario channelClosesEarly{"A channel transport that closed before it started tells the bridge when it starts", {"transport"}, [] {
+                                      ChannelDouble view;
+                                      Heard         heard;
+                                      const auto    transport = MockTransport::create(view.channel());
+
+                                      given("a view that went away before a link listened", [&] {
+                                          transport->closed({.status = 0, .reason = "closed before attach"});
+                                          view.run();
+                                          heard.listenTo(*transport);
+                                          then("nothing is reported yet and the adapter is told to stop", [&] {
+                                              require(heard.closures.empty());
+                                              requireEqual(view.stopped, 1);
+                                          });
+                                          when("the transport starts", [&] {
+                                              transport->start();
+                                              view.run();
+                                              then("the closure is reported once, on the context of the bridge", [&] {
+                                                  requireEqual(heard.closures.size(), std::size_t{1});
+                                                  requireEqual(heard.closures[0].reason, std::string("closed before attach"));
+                                                  transport->closed();
+                                                  view.run();
+                                                  requireEqual(heard.closures.size(), std::size_t{1});
+                                              });
+                                          });
+                                          when("the bridge stops it instead", [&] {
+                                              transport->stop();
+                                              transport->start();
+                                              view.run();
+                                              then("no closure is reported", [&] {
+                                                  require(heard.closures.empty());
+                                              });
+                                          });
+                                      });
+                                  }};
+
 const Scenario linkOverChannel{"A WebLink over a channel transport keeps the contracts of the bridge", {"transport"}, [] {
                                    ChannelDouble             view;
                                    std::vector<WebLinkEvent> events;
@@ -474,102 +509,119 @@ const Scenario linkOverChannel{"A WebLink over a channel transport keeps the con
                                    });
                                }};
 
-const Scenario applicationOverChannel{"An application serves a page attached over a channel as it serves a browser", {"transport"}, [] {
-                                          DirectApp                    app{WebFrontConfig{.port = "0"}};
-                                          ViewDouble                   view;
-                                          std::atomic<int>             started{0};
-                                          std::atomic<int>             closed{0};
-                                          std::atomic<bool>            embedded{true};
-                                          std::atomic<bool>            onServerThread{false};
-                                          std::atomic<std::thread::id> serverThread{};
-                                          std::promise<std::string>    answer;
-                                          app.onUIStarted([&](DirectApp::UI ui) {
-                                              embedded       = ui.isEmbeddedView();
-                                              onServerThread = std::this_thread::get_id() == serverThread.load();
-                                              ui.jsFunction("greet")(std::string{"hello page"});
-                                              ++started;
-                                          });
-                                          auto closedSubscription = app.subscribeUIClosed([&](DirectApp::UI) {
-                                              ++closed;
-                                          });
-                                          app.cppFunction("echo", [](std::string text) {
-                                              return "echo: " + text;
-                                          });
-                                          std::thread server([&] {
-                                              serverThread = std::this_thread::get_id();
-                                              app.run();
-                                          });
-                                          // A failed requirement leaves the scenario: the server thread is joined on every path.
-                                          struct Joined {
-                                              DirectApp&   application;
-                                              std::thread& thread;
-                                              ~Joined() {
-                                                  application.stop();
-                                                  if (thread.joinable())
-                                                      thread.join();
-                                              }
-                                          } joined{app, server};
-                                          const auto transport = app.makeChannelTransport(view.send(), [&] {
-                                              ++view.stopped;
-                                          });
-                                          require(app.attachTransport(transport));
-                                          transport->receive(handshakeMessage());
-                                          channelWaitUntil([&] {
-                                              return started == 1;
-                                          });
+const Scenario applicationOverChannel {"An application serves a page attached over a channel as it serves a browser", {"transport"}, [] {
+        DirectApp                    app{WebFrontConfig{.port = "0"}};
+        ViewDouble                   view;
+        std::atomic<int>             started{0};
+        std::atomic<int>             closed{0};
+        std::atomic<bool>            embedded{true};
+        std::atomic<bool>            onServerThread{false};
+        std::atomic<std::thread::id> serverThread{};
+        std::promise<std::string>    answer;
+        app.onUIStarted([&](DirectApp::UI ui) {
+            embedded       = ui.isEmbeddedView();
+            onServerThread = std::this_thread::get_id() == serverThread.load();
+            ui.jsFunction("greet")(std::string{"hello page"});
+            ++started;
+        });
+        auto closedSubscription = app.subscribeUIClosed([&](DirectApp::UI) {
+            ++closed;
+        });
+        app.cppFunction("echo", [](std::string text) {
+            return "echo: " + text;
+        });
+        std::thread server([&] {
+            serverThread = std::this_thread::get_id();
+            app.run();
+        });
+        // A failed requirement leaves the scenario: the server thread is joined on every path.
+        struct Joined {
+            DirectApp&   application;
+            std::thread& thread;
+            ~Joined() {
+                application.stop();
+                if (thread.joinable())
+                    thread.join();
+            }
+        } joined{app, server};
+        const auto transport = app.makeChannelTransport(view.send(), [&] {
+            ++view.stopped;
+        });
+        require(app.attachTransport(transport));
+        transport->receive(handshakeMessage());
+        channelWaitUntil([&] {
+            return started == 1;
+        });
 
-                                          then("the page is started on the server thread, without the proof of an embedded view", [&] {
-                                              requireEqual(started.load(), 1);
-                                              require(onServerThread.load());
-                                              require(!embedded.load());
+        then("the page is started on the server thread, without the proof of an embedded view", [&] {
+            requireEqual(started.load(), 1);
+            require(onServerThread.load());
+            require(!embedded.load());
+        });
+        then("C++ reaches the page through the channel", [&] {
+            const auto greeting = view.find([](const Bytes& message) {
+                return commandOf(message) == msg::Command::callFunction && contains(message, "greet");
+            });
+            require(greeting.has_value());
+            require(contains(*greeting, "hello page"));
+        });
+        when("the page calls a C++ function", [&] {
+            transport->receive(callMessage<Stdnet>(21, "echo", std::string("direct")));
+            then("the result returns through the channel with the identifier of the call", [&] {
+                const auto result = view.find([](const Bytes& message) {
+                    return commandOf(message) == msg::Command::functionReturn;
+                });
+                require(result.has_value());
+                requireEqual(callIdOf(*result), msg::CallId{21});
+                require(contains(*result, "echo: direct"));
+            });
+        });
+        when("the page calls a function that does not exist", [&] {
+            transport->receive(callMessage<Stdnet>(22, "missing"));
+            then("the call is rejected through the channel", [&] {
+                const auto result = view.find([](const Bytes& message) {
+                    return commandOf(message) == msg::Command::functionReturn && callIdOf(message) == 22;
+                });
+                require(result.has_value());
+                require(contains(*result, "missing"));
+            });
+        });
+        when("the view goes away", [&] {
+            transport->closed();
+            channelWaitUntil([&] {
+                return closed == 1;
+            });
+            then("the application is told once and the adapter is told to stop", [&] {
+                requireEqual(closed.load(), 1);
+                requireEqual(view.stopped.load(), 1);
+            });
+        });
+        when("a second view goes away before its transport is attached", [&] {
+            ViewDouble early;
+            const auto gone = app.makeChannelTransport(early.send());
+            gone->closed();
+            require(app.attachTransport(gone));
+            then("its connection is closed and released instead of waiting for a handshake", [&] {
+                // The closure of that connection is the only one: the first view is still attached.
+                channelWaitUntil([&] {
+                    return closed == 1 && app.connectedBrowsers() == 1;
+                });
+                requireEqual(closed.load(), 1);
+                requireEqual(app.connectedBrowsers(), std::size_t{1});
+            });
+        });
                                           });
-                                          then("C++ reaches the page through the channel", [&] {
-                                              const auto greeting = view.find([](const Bytes& message) {
-                                                  return commandOf(message) == msg::Command::callFunction && contains(message, "greet");
-                                              });
-                                              require(greeting.has_value());
-                                              require(contains(*greeting, "hello page"));
-                                          });
-                                          when("the page calls a C++ function", [&] {
-                                              transport->receive(callMessage<Stdnet>(21, "echo", std::string("direct")));
-                                              then("the result returns through the channel with the identifier of the call", [&] {
-                                                  const auto result = view.find([](const Bytes& message) {
-                                                      return commandOf(message) == msg::Command::functionReturn;
-                                                  });
-                                                  require(result.has_value());
-                                                  requireEqual(callIdOf(*result), msg::CallId{21});
-                                                  require(contains(*result, "echo: direct"));
-                                              });
-                                          });
-                                          when("the page calls a function that does not exist", [&] {
-                                              transport->receive(callMessage<Stdnet>(22, "missing"));
-                                              then("the call is rejected through the channel", [&] {
-                                                  const auto result = view.find([](const Bytes& message) {
-                                                      return commandOf(message) == msg::Command::functionReturn && callIdOf(message) == 22;
-                                                  });
-                                                  require(result.has_value());
-                                                  require(contains(*result, "missing"));
-                                              });
-                                          });
-                                          when("the view goes away", [&] {
-                                              transport->closed();
-                                              channelWaitUntil([&] {
-                                                  return closed == 1;
-                                              });
-                                              then("the application is told once and the adapter is told to stop", [&] {
-                                                  requireEqual(closed.load(), 1);
-                                                  requireEqual(view.stopped.load(), 1);
-                                              });
-                                          });
-                                          app.stop();
-                                          server.join();
-                                          app.shutdown();
-                                          then("after shutdown a transport is refused and stopped", [&] {
-                                              ViewDouble late;
-                                              const auto refused = app.makeChannelTransport(late.send(), [&] {
-                                                  ++late.stopped;
-                                              });
-                                              require(!app.attachTransport(refused));
-                                              requireEqual(late.stopped.load(), 1);
-                                          });
-                                      }};
+    app.stop();
+    server.join();
+    app.shutdown();
+    then("after shutdown a transport is refused and stopped", [&] {
+        ViewDouble late;
+        const auto refused = app.makeChannelTransport(late.send(), [&] {
+            ++late.stopped;
+        });
+        require(!app.attachTransport(refused));
+        requireEqual(late.stopped.load(), 1);
+    });
+}
+}
+;
