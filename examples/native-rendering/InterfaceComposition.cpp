@@ -522,7 +522,24 @@ int run(const Options& options) {
                                 code = 0x1b;
                             else if (key.symbol == XK_space)
                                 code = 0x20;
-                            view->container->key({.down = down, .code = code, .nativeCode = static_cast<int>(event.xkey.keycode), .character = down ? character : 0});
+                            else if (key.symbol == XK_Left)
+                                code = 0x25;
+                            else if (key.symbol == XK_Up)
+                                code = 0x26;
+                            else if (key.symbol == XK_Right)
+                                code = 0x27;
+                            else if (key.symbol == XK_Down)
+                                code = 0x28;
+                            else if (key.symbol == XK_Home)
+                                code = 0x24;
+                            else if (key.symbol == XK_End)
+                                code = 0x23;
+                            else if (key.symbol == XK_Delete)
+                                code = 0x2e;
+                            const unsigned held = event.xkey.state;
+                            const webfront::cef::KeyModifiers modifiers{
+                                .shift = (held & ShiftMask) != 0, .control = (held & ControlMask) != 0, .alt = (held & Mod1Mask) != 0, .meta = (held & Mod4Mask) != 0};
+                            view->container->key({.down = down, .code = code, .nativeCode = static_cast<int>(event.xkey.keycode), .character = down ? character : 0, .modifiers = modifiers});
                         }
                     }
                 }

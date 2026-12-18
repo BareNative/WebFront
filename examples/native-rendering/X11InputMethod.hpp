@@ -148,6 +148,13 @@ public:
             status = length > 0 ? (symbol != NoSymbol ? XLookupBoth : XLookupChars) : XLookupKeySym;
         if (length < 0 || status == XBufferOverflow)
             length = 0;
+        // Without an input method the bytes are in the locale's encoding, which only ASCII shares with UTF-8: the rest is dropped.
+        if (!context)
+            for (int at = 0; at < length; ++at)
+                if (static_cast<unsigned char>(buffer[static_cast<std::size_t>(at)]) >= 0x80) {
+                    length = 0;
+                    break;
+                }
         XimKey key{.kind = XimKey::Kind::key, .text = buffer.substr(0, static_cast<std::size_t>(length)), .symbol = symbol};
         if (status == XLookupChars && length > 0)
             key.kind = XimKey::Kind::text;
