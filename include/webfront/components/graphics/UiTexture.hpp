@@ -513,6 +513,10 @@ public:
     [[nodiscard]] Composition composition() const noexcept {
         return core->options.composition;
     }
+    /// Whether both handles are the same exchange.
+    [[nodiscard]] bool sameAs(const UiTextureExchange& other) const noexcept {
+        return core == other.core;
+    }
 
     // ---- proof of shared images (UiProof.hpp) ----
 

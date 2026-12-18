@@ -70,7 +70,7 @@ struct OffscreenShared {
         std::function<void()> close;   // closes its browser
     };
     std::vector<Closer>      closers;  // of the views still there
-    std::weak_ptr<void>      proofRun;  // the run of the proof of shared images that is open, if any
+    std::vector<std::weak_ptr<void>> proofRuns;  // the runs of the proof of shared images that are open, one per exchange
     frontend::UIExecutorHost host;
     bool                     running{false};
     bool                     accelerated{false};
@@ -720,8 +720,9 @@ inline void startOffscreenProof(graphics::UiTextureExchange exchange, const std:
         return;
     }
     if (exchange.proofState() == graphics::UiProofState::pending) {
-        if (const auto open = std::static_pointer_cast<OffscreenProofRun>(shared->proofRun.lock()))
-            open->view = view;
+        for (const auto& each : shared->proofRuns)
+            if (const auto open = std::static_pointer_cast<OffscreenProofRun>(each.lock()); open && open->exchange.sameAs(exchange))
+                open->view = view;
         return;
     }
     if (exchange.proofState() != graphics::UiProofState::unproven)
@@ -729,7 +730,10 @@ inline void startOffscreenProof(graphics::UiTextureExchange exchange, const std:
     exchange.setProof(graphics::UiProofState::pending);
     auto run   = std::make_shared<OffscreenProofRun>(OffscreenProofRun{exchange, view, shared, exchange.proofEpoch()});
     run->self  = run;
-    shared->proofRun = run;
+    std::erase_if(shared->proofRuns, [](const auto& each) {
+        return each.expired();
+    });
+    shared->proofRuns.push_back(run);
     CefRefPtr<OffscreenProofClient> client(new OffscreenProofClient(run));
     CefWindowInfo                   window;
     window.SetAsWindowless(0);
