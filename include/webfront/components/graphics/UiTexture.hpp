@@ -91,6 +91,14 @@ using UiSource = std::variant<CpuImage, DmabufImage, UiSharedImage>;
         source);
 }
 
+/// @brief The pixels of a texture read back, premultiplied and sRGB-encoded like a shared image: `stride` bytes per row.
+struct UiPixels {
+    UiSize                    size{};
+    std::size_t               stride{0};
+    UiPixelFormat             format{UiPixelFormat::bgra8};
+    std::vector<std::uint8_t> bytes{};
+};
+
 /// @brief A texture of the engine. It is destroyed once, on the thread that ends its last use: any thread.
 class UiTexture {
 public:
@@ -104,6 +112,12 @@ public:
     /// Fills the texture with `source` and returns once the source is no longer read and the texture is complete: the
     /// writer of the source is waited for, and so is the copy. A source it cannot read is refused with why.
     [[nodiscard]] virtual std::expected<void, std::string> copy(const UiSource& source) = 0;
+
+    /// Reads the texture back to memory, for the proof of shared images (UiProof.hpp), never during composition. An engine
+    /// that cannot says so, and its shared images stay unproven.
+    [[nodiscard]] virtual std::expected<UiPixels, std::string> read() {
+        return std::unexpected(std::string("this engine cannot read its textures back"));
+    }
 };
 
 /// @brief How the engine creates its textures. Called on the producer's thread, never under a lock.
@@ -189,6 +203,15 @@ enum class UiValidity : std::uint8_t {
     stale,    ///< Its view or its device is gone: give it back without composing it again.
 };
 
+/// @brief What the machine proved of shared images (ADR-031, section 11.6). `uiTexture` is provisional until `confirmed`.
+enum class UiProofState : std::uint8_t {
+    notNeeded,  ///< Pixels in memory: nothing to prove.
+    unproven,   ///< Shared images, and no proof was started.
+    pending,    ///< The test image is being painted and read back.
+    confirmed,  ///< The engine imported the test image and its colours are the page's.
+    refused,    ///< The engine could not take it, or its colours are wrong: the cause says why.
+};
+
 /// @brief How the exchange is set up.
 struct UiExchangeOptions {
     /// `uiTexture` takes shared images, `uiTextureUpload` pixels in memory: the other is refused, never converted.
@@ -255,6 +278,7 @@ public:
 
     UiExchangeCore(std::shared_ptr<UiTextureFactory> engine, UiExchangeOptions settings) : options(settings), factory(std::move(engine)) {
         options.framesInFlight = std::max<std::size_t>(options.framesInFlight, 1);
+        proof                  = options.composition == Composition::uiTexture ? UiProofState::unproven : UiProofState::notNeeded;
     }
 
     [[nodiscard]] std::size_t slotsPerLayer() const noexcept {
@@ -354,6 +378,8 @@ public:
     std::size_t                       frames{0};
     std::size_t                       destroying{0};           // textures retired and not destroyed yet
     UiStatistics                      statistics{};
+    UiProofState                      proof{UiProofState::unproven};
+    std::string                       proofCause{};
     bool                              publishing{false};
     bool                              repaintAsked{false};  // after a failure: once until a success, not in a loop
     bool                              stopped{false};
@@ -466,6 +492,49 @@ public:
 
     [[nodiscard]] Composition composition() const noexcept {
         return core->options.composition;
+    }
+
+    // ---- proof of shared images (UiProof.hpp) ----
+
+    /// Where the machine stands: a view of shared images is provisional until `confirmed`.
+    [[nodiscard]] UiProofState proofState() const {
+        std::lock_guard lock(core->mutex);
+        return core->proof;
+    }
+    /// Why the proof was refused; empty otherwise.
+    [[nodiscard]] std::string proofCause() const {
+        std::lock_guard lock(core->mutex);
+        return core->proofCause;
+    }
+    /// Records the proof's progress. Without effect on an exchange of pixels in memory; a settled proof is final.
+    void setProof(UiProofState state, std::string cause = {}) {
+        std::lock_guard lock(core->mutex);
+        if (core->proof == UiProofState::notNeeded || core->proof == UiProofState::confirmed || core->proof == UiProofState::refused)
+            return;
+        core->proof      = state;
+        core->proofCause = state == UiProofState::refused ? std::move(cause) : std::string{};
+    }
+    /// A texture of the engine's, apart from the view's and not counted in its statistics: the proof's, destroyed by its owner.
+    [[nodiscard]] std::expected<std::unique_ptr<UiTexture>, std::string> scratchTexture(UiSize size) {
+        std::shared_ptr<UiTextureFactory> factory;
+        {
+            std::lock_guard lock(core->mutex);
+            factory = core->factory;
+        }
+        if (!factory)
+            return std::unexpected(std::string("there is no factory"));
+        try {
+            auto made = factory->create(size);
+            if (!made)
+                return std::unexpected(std::move(made.error()));
+            if (!*made)
+                return std::unexpected(std::string("the factory gave no texture"));
+            return std::move(*made);
+        } catch (const std::exception& error) {
+            return std::unexpected(std::string(error.what()));
+        } catch (...) {
+            return std::unexpected(std::string("the engine threw"));
+        }
     }
 
     // ---- producer ----
@@ -673,6 +742,11 @@ public:
                 return;
             previous           = std::exchange(core->factory, std::move(factory));
             core->repaintAsked = false;
+            // Another device proves nothing of the earlier one's: the next image is the test of the new one.
+            if (core->options.composition == Composition::uiTexture) {
+                core->proof      = UiProofState::unproven;
+                core->proofCause = {};
+            }
             core->invalidateLocked(true, gone.textures);
         }
         gone.empty();

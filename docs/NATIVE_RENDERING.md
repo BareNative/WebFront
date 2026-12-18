@@ -245,12 +245,19 @@ What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTUR
 |---|---|---|
 | Linux, Wayland session, DMA-BUF to Vulkan, AMD RADV | **supported** | the offer; images imported by the example's engine |
 | Linux, X11 session or XWayland platform for CEF, DMA-BUF to Vulkan | **refused**: the images name no layout (`DRM_FORMAT_MOD_INVALID`, [observed](CEF_OFFSCREEN.md#why-ozone-x11-is-refused)) | no offer, with that reason (`CEFOffscreen-x11`) |
-| Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer: the adapter does not know the engine's device; the engine's import refuses what it cannot read, and the view then gives nothing |
-| Linux, two GPUs | **untested** (one physical GPU) | the same; an image of the GPU offered to a software device was refused at import |
+| Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer, **provisional** until the proof below; a refused proof gives no image and the cause |
+| Linux, two GPUs | **untested** (one physical GPU) | the same; an image of the GPU offered to a software device is refused by the proof, or at import |
 | Windows, D3D11 shared handle to Vulkan | **untested** (no hardware to qualify it) | no offer: the handle is not read |
 | macOS, IOSurface to Metal | **untested** (same) | no offer: the handle is not read |
 
-Where there is no offer, the application that lists `uiTextureUpload` asks for it (`NativeRenderingInterfaceFallback`).
+**The proof (#1075).** The offer of `uiTexture` is provisional until a 64 x 64 test image of four colours, painted by a small
+view opened beside the interface's, was imported by the engine, read back and compared (2 per channel;
+`graphics::proveSharedImage`, `UiTextureExchange::proofState()`, `OffscreenContainer::sharedImagesProof()`). The interface
+loads meanwhile. A refused proof, or a test image that did not come in 5 s, ends the view with its cause. The engine
+implements `UiTexture::read()` for it (the example's Vulkan engine does). Only the simulated engine ran the proof in this
+project's tests; no physical GPU of any pair was proved by this change.
+
+Where there is no offer, or the proof is refused, the application that lists `uiTextureUpload` asks for it (`NativeRenderingInterfaceFallback`).
 The adapter is built and run by this project on Linux only: neither the refusal nor the uploaded path was compiled or run
 with CEF on Windows or macOS, nor were the application bundle and CEF's subprocesses checked there.
 

@@ -18,6 +18,7 @@
 #include "../components/graphics/Desktop.hpp"
 #include "../components/graphics/ImageSink.hpp"
 #include "../components/graphics/NativeInput.hpp"
+#include "../components/graphics/UiProof.hpp"
 #include "../components/graphics/UiTexture.hpp"
 #include "CEF.hpp"
 #include "CEFOffscreenInput.hpp"
@@ -545,6 +546,99 @@ private:
     bool                             loaded{false};  // the first document is there
 };
 
+    #ifdef __linux__
+/// The test view of the proof of shared images (graphics/UiProof.hpp): a 64 x 64 page of four colours, opened beside the
+/// interface's view, whose first accelerated image goes through the engine and is checked. It loads nothing but a `data:`
+/// page, and closes once the proof is settled.
+class OffscreenProofClient : public CefClient, public CefRenderHandler, public CefLifeSpanHandler {
+public:
+    /// `finished` is called on the interface thread, once, with the proof's outcome.
+    OffscreenProofClient(graphics::UiTextureExchange textures, std::shared_ptr<OffscreenShared> runtime, std::function<void()> finished)
+        : exchange(std::move(textures)), shared(std::move(runtime)), done(std::move(finished)) { }
+
+    CefRefPtr<CefRenderHandler> GetRenderHandler() override {
+        return this;
+    }
+    CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override {
+        return this;
+    }
+    void GetViewRect(CefRefPtr<CefBrowser>, CefRect& rect) override {
+        rect = CefRect(0, 0, static_cast<int>(graphics::uiProofSize.width), static_cast<int>(graphics::uiProofSize.height));
+    }
+    bool GetScreenInfo(CefRefPtr<CefBrowser>, CefScreenInfo& info) override {
+        info.device_scale_factor = 1;
+        info.depth               = 24;
+        info.depth_per_component = 8;
+        info.is_monochrome       = false;
+        info.rect                = CefRect(0, 0, static_cast<int>(graphics::uiProofSize.width), static_cast<int>(graphics::uiProofSize.height));
+        info.available_rect      = info.rect;
+        return true;
+    }
+    void OnAcceleratedPaint(CefRefPtr<CefBrowser> browser, PaintElementType type, const RectList&, const CefAcceleratedPaintInfo& info) override {
+        if (type != PET_VIEW || settled)
+            return;
+        std::uint32_t fourcc{0};
+        if (info.format == CEF_COLOR_TYPE_BGRA_8888)
+            fourcc = graphics::fourccArgb8888;
+        else if (info.format == CEF_COLOR_TYPE_RGBA_8888)
+            fourcc = 0x34324241;
+        if (fourcc == 0 || info.plane_count <= 0 || info.plane_count > kAcceleratedPaintMaxPlanes || info.extra.coded_size.width <= 0 || info.extra.coded_size.height <= 0) {
+            settle(browser, "CEF lent a test image of an unknown format or with no plane");
+            return;
+        }
+        graphics::DmabufImage image{.width    = static_cast<std::uint32_t>(info.extra.coded_size.width),
+                                    .height   = static_cast<std::uint32_t>(info.extra.coded_size.height),
+                                    .fourcc   = fourcc,
+                                    .modifier = info.modifier};
+        for (int plane = 0; plane < info.plane_count; ++plane)
+            image.planes.push_back({info.planes[plane].fd, static_cast<std::uint32_t>(info.planes[plane].offset), info.planes[plane].stride});
+        // The resource is lent for this call only: the engine imports it, reads it back and checks it before it returns.
+        settled = true;
+        static_cast<void>(graphics::proveSharedImage(exchange, image));  // settles the exchange's proof either way
+        finish(browser);
+    }
+    void OnPaint(CefRefPtr<CefBrowser> browser, PaintElementType type, const RectList&, const void*, int, int) override {
+        if (type == PET_VIEW && !settled)
+            settle(browser, "CEF painted the test image in memory: this session has no accelerated painting");
+    }
+    void OnAfterCreated(CefRefPtr<CefBrowser>) override {
+        ++shared->browsers;
+    }
+    void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+        --shared->browsers;
+    }
+
+private:
+    void settle(CefRefPtr<CefBrowser> browser, std::string cause) {
+        settled = true;
+        exchange.setProof(graphics::UiProofState::refused, std::move(cause));
+        finish(browser);
+    }
+    /// Tells the view the proof is settled, then closes the test view, never from inside a callback of the browser: a
+    /// windowless one that closes there ends the process.
+    void finish(CefRefPtr<CefBrowser> browser) {
+        if (done)
+            std::exchange(done, {})();
+        graphics::detail::postToInterface(shared->host.executor(), shared->host.executor().session(), [browser] {
+            browser->GetHost()->CloseBrowser(true);
+        });
+    }
+
+    graphics::UiTextureExchange      exchange;
+    std::shared_ptr<OffscreenShared> shared;
+    std::function<void()>            done;
+    bool                             settled{false};
+        #ifdef __clang__
+            #pragma clang diagnostic push
+            #pragma clang diagnostic ignored "-Wextra-semi"
+        #endif
+    IMPLEMENT_REFCOUNTING(OffscreenProofClient);
+        #ifdef __clang__
+            #pragma clang diagnostic pop
+        #endif
+};
+    #endif
+
 class OffscreenMountedView final : public graphics::MountedView {
     std::shared_ptr<OffscreenView> view;
 
@@ -574,8 +668,12 @@ class OffscreenContainer : public graphics::DesktopContainer {
     graphics::Geometry                       geometry{};
     std::uint64_t                            resizes{0};
     std::shared_ptr<graphics::RoutedInput>   routed{std::make_shared<graphics::RoutedInput>()};
+    std::chrono::steady_clock::time_point    proofStarted{};
 
 public:
+    /// How long the test image of the proof of shared images may take before the machine is taken not to carry them.
+    static constexpr std::chrono::seconds proofDeadline{5};
+
     OffscreenContainer(const OffscreenRuntime&              runtime,
                        graphics::UiTextureExchange          textures,
                        webfront::detail::BoundContentPolicy contentPolicy,
@@ -712,6 +810,21 @@ public:
         return view ? view->selection : std::string{};
     }
 
+    /// Where the proof of shared images stands (ADR-031, section 11.6): `uiTexture` is provisional until `confirmed`. The test
+    /// image is painted beside the interface's view, so the interface does not wait for it; a test image that did not come
+    /// within `proofDeadline` refuses them. On the interface thread. `notNeeded` for pixels painted in memory.
+    [[nodiscard]] graphics::UiProofState sharedImagesProof() {
+        if (exchange.proofState() == graphics::UiProofState::pending && std::chrono::steady_clock::now() - proofStarted > proofDeadline) {
+            exchange.setProof(graphics::UiProofState::refused, "the test image did not arrive in time");
+            refuseInterface("shared images: the test image did not arrive in time");
+        }
+        return exchange.proofState();
+    }
+    /// Why the proof was refused; empty otherwise.
+    [[nodiscard]] std::string sharedImagesRefusal() const {
+        return exchange.proofCause();
+    }
+
     [[nodiscard]] std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override {
         if (std::this_thread::get_id() != thread || !shared->running)
             throw std::logic_error("OffscreenContainer: mounted off the thread of its runtime, or after its end");
@@ -751,6 +864,7 @@ public:
         });
         mounted->apply(geometry);
         view = mounted;
+        startProof(mounted);
         std::erase_if(shared->closers, [](const auto& closer) {
             return closer.view.expired();
         });
@@ -782,6 +896,46 @@ public:
     }
 
 private:
+    /// Shared images were refused: the interface's view shows nothing, and says why, as for any image it cannot take.
+    void refuseInterface(const std::string& why) {
+        if (view && !view->closed && view->failure.empty()) {
+            view->failure = why;
+            view->exchange.endView(view->token);
+        }
+    }
+    /// Opens the test view of the proof beside the interface's, on a machine that offers shared images and has not proved them.
+    void startProof([[maybe_unused]] const std::shared_ptr<detail::OffscreenView>& mounted) {
+    #ifdef __linux__
+        if (exchange.composition() != graphics::Composition::uiTexture || exchange.proofState() != graphics::UiProofState::unproven)
+            return;
+        exchange.setProof(graphics::UiProofState::pending);
+        proofStarted = std::chrono::steady_clock::now();
+        const auto alive = std::make_shared<int>(0);  // lives until the proof is settled: the closer below is then without effect
+        CefRefPtr<detail::OffscreenProofClient> client(new detail::OffscreenProofClient(exchange, shared, [weak = std::weak_ptr(mounted), alive] {
+            const auto target = weak.lock();
+            if (target && !target->closed && target->exchange.proofState() == graphics::UiProofState::refused && target->failure.empty()) {
+                target->failure = "shared images were refused: " + target->exchange.proofCause();
+                target->exchange.endView(target->token);  // the interface is not the page; the application takes its fallback
+            }
+        }));
+        CefWindowInfo window;
+        window.SetAsWindowless(0);
+        window.shared_texture_enabled = true;
+        CefBrowserSettings settings;
+        settings.windowless_frame_rate = 30;
+        const auto browser             = CefBrowserHost::CreateBrowserSync(window, client, graphics::uiProofUrl(), settings, nullptr, nullptr);
+        if (!browser) {
+            exchange.setProof(graphics::UiProofState::refused, "CEF refused to create the test view");
+            refuseInterface("shared images were refused: CEF refused to create the test view");
+            return;
+        }
+        shared->closers.push_back({mounted, [weak = std::weak_ptr(alive), browser] {
+                                       if (weak.lock())
+                                           browser->GetHost()->CloseBrowser(true);
+                                   }});
+    #endif
+    }
+
     /// Cancels in the page the contacts the router took back since the last event.
     void takeBack(const graphics::RoutedInput& routing) {
         for (const auto contact : routing.update())

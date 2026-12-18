@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <set>
 
@@ -37,6 +38,9 @@ struct UiTextureControl {
     std::atomic<bool>     failCreations{false};
     std::atomic<bool>     failCopies{false};
     std::function<void()> duringCopy{};  // set while nothing is publishing
+    /// What read() gives back: unset, the engine cannot read its textures; set while nothing is publishing.
+    std::optional<UiPixels> readback{};
+    std::atomic<bool>       failReads{false};
 };
 
 /// The image a test paints is a number, its mark, carried the way its kind says.
@@ -77,6 +81,12 @@ public:
         mark = markOf(source);
         ++log->copies;
         return {};
+    }
+
+    [[nodiscard]] std::expected<UiPixels, std::string> read() override {
+        if (control->failReads || !control->readback)
+            return std::unexpected("the test cannot read back");
+        return *control->readback;
     }
 
     const UiSize  size;
