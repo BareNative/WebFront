@@ -102,7 +102,7 @@ public class Spike extends Activity {
             root.mkdirs();
             for (String name : new String[] {"spike.html", "module.js"}) {
                 try (InputStream in = getAssets().open(name); FileOutputStream out = new FileOutputStream(new File(root, name))) {
-                    in.transferTo(out);
+                    out.write(readAll(in));
                 } catch (IOException error) {
                     throw new IllegalStateException(error);
                 }
@@ -130,7 +130,7 @@ public class Spike extends Activity {
                 case "spike.html":
                 case "module.js":
                     try (InputStream in = getAssets().open(name)) {
-                        body = in.readAllBytes();
+                        body = readAll(in);
                     }
                     type = name.endsWith(".html") ? "text/html" : "text/javascript";
                     break;
@@ -177,6 +177,16 @@ public class Spike extends Activity {
         } catch (IOException error) {
             return new WebResourceResponse("text/plain", "utf-8", 500, "Error", headers(), new ByteArrayInputStream(new byte[0]));
         }
+    }
+
+    // InputStream.readAllBytes and transferTo need API 33; the floor of the library is API 28.
+    private static byte[] readAll(InputStream in) throws IOException {
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        final byte[] chunk = new byte[8192];
+        for (int count; (count = in.read(chunk)) > 0; ) {
+            out.write(chunk, 0, count);
+        }
+        return out.toByteArray();
     }
 
     private static Map<String, String> headers() {
@@ -261,7 +271,7 @@ public class Spike extends Activity {
         }
         final int size = sizes[index];
         final int count = size <= 1024 ? 200 : size <= 32768 ? 100 : size <= 262144 ? 30 : 10;
-        final String payload = "x".repeat(size);
+        final String payload = new String(new char[size]).replace('\0', 'x');
         final String script = "spikeEcho(\"" + payload + "\")";
         final long[] start = {0};
         final int[] done = {-1};
