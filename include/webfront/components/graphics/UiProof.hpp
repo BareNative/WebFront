@@ -114,9 +114,14 @@ inline constexpr std::array<UiProofColour, 4> uiProofColours{
 /// Imports `source`, the image the browser lent for the test view, into a texture of the engine, reads it back and checks its
 /// colours; the exchange's proof becomes `confirmed` or `refused` with the cause, which is also returned. The texture is
 /// destroyed here, before returning, and nothing of `source` is kept. Never call it under a lock of the engine.
-inline std::expected<void, std::string> proveSharedImage(UiTextureExchange& exchange, const UiSource& source) {
+///
+/// A browser may paint its blank document before the page it was given: with `lastChance` false, wrong colours are returned
+/// without settling the proof (it stays `pending`) so that the caller asks for another paint; every other failure settles at
+/// once. The proof of a device that was replaced meanwhile settles nothing.
+inline std::expected<void, std::string> proveSharedImage(UiTextureExchange& exchange, const UiSource& source, bool lastChance = true) {
+    const auto epoch  = exchange.proofEpoch();
     const auto refuse = [&](std::string cause) -> std::expected<void, std::string> {
-        exchange.setProof(UiProofState::refused, cause);
+        exchange.setProof(UiProofState::refused, cause, epoch);
         return std::unexpected(std::move(cause));
     };
     if (std::holds_alternative<CpuImage>(source))
@@ -133,13 +138,13 @@ inline std::expected<void, std::string> proveSharedImage(UiTextureExchange& exch
         if (!read)
             return refuse("the test image cannot be read back: " + read.error());
         if (auto checked = checkUiProofPixels(*read); !checked)
-            return refuse(std::move(checked.error()));
+            return lastChance ? refuse(std::move(checked.error())) : std::unexpected(std::move(checked.error()));
     } catch (const std::exception& error) {
         return refuse(std::string("the engine threw on the test image: ") + error.what());
     } catch (...) {
         return refuse("the engine threw on the test image");
     }
-    exchange.setProof(UiProofState::confirmed);
+    exchange.setProof(UiProofState::confirmed, {}, epoch);
     return {};
 }
 

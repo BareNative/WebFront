@@ -358,6 +358,24 @@ public:
 
     UiExchangeOptions options;
 
+    /// Asks the adapter to prove shared images again, after a new device: only posts, as repaint does.
+    void askReprove() noexcept {
+        std::function<void()> ask;
+        try {
+            const std::lock_guard calling(repaintMutex);
+            {
+                std::lock_guard lock(mutex);
+                if (stopped || view == 0 || options.composition != Composition::uiTexture)
+                    return;
+                ask = reprove;
+            }
+            if (ask)
+                ask();
+        } catch (...) {
+            // The application sees the proof still unproven.
+        }
+    }
+
     std::recursive_mutex              repaintMutex;  // held while the callback runs or changes; taken before mutex
     mutable std::mutex                mutex;
     std::condition_variable           changed;
@@ -379,6 +397,8 @@ public:
     std::size_t                       destroying{0};           // textures retired and not destroyed yet
     UiStatistics                      statistics{};
     UiProofState                      proof{UiProofState::unproven};
+    std::uint64_t                     proofEpoch{0};  // of the device: a proof of an earlier one settles nothing
+    std::function<void()>             reprove;
     std::string                       proofCause{};
     bool                              publishing{false};
     bool                              repaintAsked{false};  // after a failure: once until a success, not in a loop
@@ -506,9 +526,24 @@ public:
         std::lock_guard lock(core->mutex);
         return core->proofCause;
     }
-    /// Records the proof's progress. Without effect on an exchange of pixels in memory; a settled proof is final.
-    void setProof(UiProofState state, std::string cause = {}) {
+    /// The device the proof is about: it changes with each `replaceFactory`.
+    [[nodiscard]] std::uint64_t proofEpoch() const {
         std::lock_guard lock(core->mutex);
+        return core->proofEpoch;
+    }
+    /// What the exchange calls when a new device needs a new proof, from any thread: it must only post. Forgotten when the view ends.
+    void onProofNeeded(UiViewToken view, std::function<void()> ask) {
+        const std::lock_guard calling(core->repaintMutex);
+        std::lock_guard       lock(core->mutex);
+        if (view == core->token && core->view != 0)
+            core->reprove = std::move(ask);
+    }
+    /// Records the proof's progress. Without effect on an exchange of pixels in memory; a settled proof is final. With `epoch`,
+    /// only for the device that epoch names: a proof begun for a device that was replaced since settles nothing.
+    void setProof(UiProofState state, std::string cause = {}, std::optional<std::uint64_t> epoch = std::nullopt) {
+        std::lock_guard lock(core->mutex);
+        if (epoch && *epoch != core->proofEpoch)
+            return;
         if (core->proof == UiProofState::notNeeded || core->proof == UiProofState::confirmed || core->proof == UiProofState::refused)
             return;
         core->proof      = state;
@@ -547,6 +582,7 @@ public:
         core->invalidateLocked(true, gone.textures);
         core->popupRect.reset();
         core->repaint      = {};  // of the earlier view's adapter, which may be gone
+        core->reprove      = {};
         core->repaintAsked = false;
         core->view         = view;
         core->size         = size;
@@ -564,6 +600,7 @@ public:
         core->popupRect.reset();
         core->view         = 0;
         core->repaint      = {};
+        core->reprove      = {};
         core->repaintAsked = false;
     }
     /// The view's size or scale changed: images painted before are no longer offered, also when only the scale did.
@@ -744,6 +781,7 @@ public:
             core->repaintAsked = false;
             // Another device proves nothing of the earlier one's: the next image is the test of the new one.
             if (core->options.composition == Composition::uiTexture) {
+                ++core->proofEpoch;
                 core->proof      = UiProofState::unproven;
                 core->proofCause = {};
             }
@@ -751,6 +789,7 @@ public:
         }
         gone.empty();
         core->askRepaint();
+        core->askReprove();
     }
 
     /// Final: publications and acquisitions are refused. The frames held stay valid memory until given back.

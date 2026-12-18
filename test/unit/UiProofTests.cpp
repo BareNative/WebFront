@@ -196,6 +196,78 @@ const Scenario newDevice{
         });
     }};
 
+const Scenario laterAttempts{
+    "a browser that paints its blank document first is asked again before the machine is refused",
+    {"graphics", "texture", "proof"},
+    [] {
+        given("an engine that returns a blank image the first time", [&] {
+            Machine machine;
+            UiPixels blank{.size = uiProofSize, .stride = std::size_t{uiProofSize.width} * 4, .format = UiPixelFormat::bgra8, .bytes = {}};
+            blank.bytes.assign(blank.stride * uiProofSize.height, 0);
+            machine.factory->control->readback = blank;
+            when("the colours are wrong and another paint is still to come", [&] {
+                const auto first = proveSharedImage(machine.exchange, lent(), false);
+                then("the proof stays open and nothing is refused", [&] {
+                    check(!first.has_value());
+                    check(machine.exchange.proofState() == UiProofState::unproven);
+                    check(machine.exchange.proofCause().empty());
+                });
+                machine.factory->control->readback = expectedPixels();
+                then("the next paint, right this time, confirms it", [&] {
+                    check(proveSharedImage(machine.exchange, lent(), false).has_value());
+                    check(machine.exchange.proofState() == UiProofState::confirmed);
+                });
+            });
+            when("it is the last paint allowed", [&] {
+                static_cast<void>(proveSharedImage(machine.exchange, lent(), true));
+                then("the colours refuse the machine", [&] {
+                    check(machine.exchange.proofState() == UiProofState::refused);
+                });
+            });
+        });
+    }};
+
+const Scenario replacedDevice{
+    "a proof begun for a device that was replaced settles nothing, and the new device is asked for its own",
+    {"graphics", "texture", "proof"},
+    [] {
+        given("a view and an adapter that wants to be told when a device needs a proof", [&] {
+            Machine                 machine;
+            TestInterfaceProducer   view{machine.exchange, 1, {4, 3}};
+            int                     asked = 0;
+            machine.exchange.onProofNeeded(view.view(), [&] {
+                ++asked;
+            });
+            machine.exchange.setProof(UiProofState::pending);
+            const auto epoch = machine.exchange.proofEpoch();
+            when("the engine replaces its device while the test image is in flight", [&] {
+                machine.exchange.replaceFactory(std::make_shared<TestUiFactory>());
+                then("the adapter is asked for a new proof, and the old one cannot settle the new device", [&] {
+                    checkEqual(asked, 1);
+                    check(machine.exchange.proofState() == UiProofState::unproven);
+                    machine.exchange.setProof(UiProofState::confirmed, {}, epoch);
+                    machine.exchange.setProof(UiProofState::refused, "late", epoch);
+                    check(machine.exchange.proofState() == UiProofState::unproven);
+                    machine.exchange.setProof(UiProofState::confirmed, {}, machine.exchange.proofEpoch());
+                    check(machine.exchange.proofState() == UiProofState::confirmed);
+                });
+            });
+        });
+        given("a view that ended", [&] {
+            Machine                 machine;
+            TestInterfaceProducer   view{machine.exchange, 1, {4, 3}};
+            int                     asked = 0;
+            machine.exchange.onProofNeeded(view.view(), [&] {
+                ++asked;
+            });
+            view.end();
+            machine.exchange.replaceFactory(std::make_shared<TestUiFactory>());
+            then("nobody is asked", [&] {
+                checkEqual(asked, 0);
+            });
+        });
+    }};
+
 const Scenario proofPage{
     "the test page paints four distinct colours and the check names a size that is wrong",
     {"graphics", "texture", "proof"},
