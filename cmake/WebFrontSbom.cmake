@@ -110,6 +110,11 @@ function(_webfront_sbom_enabled_engines out)
             list(APPEND engines ${name})
         endif()
     endforeach()
+    # An iOS application loads the system's WebKit through webfront_link_uikit().
+    get_property(_uikit GLOBAL PROPERTY WEBFRONT_UIKIT_LINKED)
+    if(_uikit AND NOT "WKWebView" IN_LIST engines)
+        list(APPEND engines WKWebView)
+    endif()
     set(${out} "${engines}" PARENT_SCOPE)
 endfunction()
 

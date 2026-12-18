@@ -11,6 +11,8 @@ needed. The wire format and the contracts of the bridge are those of every other
 
 ## Using it
 
+From an installed WebFront or a Swift Package, see [DISTRIBUTION](DISTRIBUTION.md#ios-and-ipados). In a checkout:
+
 ```cmake
 # CMAKE_SYSTEM_NAME iOS: cmake -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/ios.cmake (docs/CROSS_COMPILING.md)
 add_executable(MyApp main.cpp ui/index.html)
@@ -23,8 +25,7 @@ webfront_uikit_bundle(MyApp IDENTIFIER com.example.MyApp)      # the Info.plist 
 #include <webfront/WebFront.hpp>
 #include <webfront/frontend/UIKitHost.hpp>
 
-using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>,
-                                          webfront::frontend::UIKitWKWebViewFrontend>;
+using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::DefaultFS, webfront::frontend::UIKitWKWebViewFrontend>;
 std::unique_ptr<App> application;
 
 int main(int argc, char** argv) {
@@ -50,7 +51,7 @@ int main(int argc, char** argv) {
 - **Threads.** The engine delivers messages on the main thread. The bridge hands each one to the server's execution context before any
   application decoding, so a callback never runs on the main thread unless you decide it (`ui.uiExecutor()`); C++ sends from any thread
   and returns to the main thread for the engine. The completion rules are those of the HTML path ([ASYNC_EXECUTION](ASYNC_EXECUTION.md));
-  no difference was found. The public API shows `void*` for view controllers and no Objective-C type: a Swift host passes
+  no difference was found. The public API shows `void*` for view controllers and no Objective-C type: a Swift host (a target of the Swift Package, compiled with C++ interoperability or an Objective-C++ file) passes
   `Unmanaged.passUnretained(controller).toOpaque()`.
 - **SwiftUI.** No `UIViewRepresentable` is provided: a SwiftUI application wraps a `UIViewController` of its own and passes it to
   `attachTo()`. The application decides how its views are made; WebFront never owns a controller.

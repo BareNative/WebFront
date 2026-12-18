@@ -5,6 +5,7 @@
 | Version | Date | État | Auteur | Évolution | Révision Git |
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2026-12-18 | Proposée | Ambroise Leclerc | Décision initiale (#1102) : statut et emplacement du code hôte d'une plateforme, forme des paquets Android, iOS, Yocto et ESP-IDF, accord des versions entre l'hôte et les en-têtes. | Branche `1102-adr-distribution-plateformes` |
+| 1.1 | 2026-12-18 | Proposée | Ambroise Leclerc | iOS tranché (#1097) : le frontend iOS n'a aucun code hôte compilé, donc aucun `platform/ios/` et aucun XCFramework ; le Swift Package est engendré depuis l'installation, hors de la racine du dépôt, et la liste fermée de la racine n'est pas modifiée. | Branche `1097-ios-distribution` |
 
 ## État et chronologie
 
@@ -58,7 +59,7 @@ est une liste fermée (cas `RepositoryLayout`). Le format de fil (`WebFront.js`,
    | Plateforme | Paquet | Contenu | Ce qui est compilé chez l'application |
    | --- | --- | --- | --- |
    | Android | AAR | classes Kotlin de l'hôte, en-têtes exposés par Prefab comme module en en-têtes | tout le C++, par le NDK de l'application |
-   | iOS, iPadOS | Swift Package, **à trancher** : en-têtes seuls ou XCFramework | en-têtes ; un XCFramework seulement si un code hôte compilé devient nécessaire | tout le C++ |
+   | iOS, iPadOS | Swift Package **en-têtes seuls**, engendré depuis l'installation (`cmake/packaging/swift/`) ; aucun XCFramework | en-têtes (avec stdnet et stdexec épinglés) et un `Package.swift` dont la cible ne contient aucun code compilé | tout le C++ |
    | Yocto | couche `meta-webfront` | recette des en-têtes (paquet `-dev`), `ptest` des tests unitaires, recette d'un exemple | l'application |
    | ESP-IDF | composant | manifeste et en-têtes | l'application |
 
@@ -93,9 +94,9 @@ est une liste fermée (cas `RepositoryLayout`). Le format de fil (`WebFront.js`,
   que le format de fil.
 - **Coût accepté :** la racine du dépôt gagne une entrée ; la CI gagne Gradle, et un job par paquet.
 - **Coût accepté :** l'application compile tout le C++ de WebFront pour chaque ABI qu'elle vise.
-- **Risque :** un Swift Package exige un `Package.swift` à la racine du dépôt qu'il désigne ; s'il ne peut être engendré
-  hors de la racine, la liste fermée de la racine devra l'admettre ou un dépôt miroir engendré par la CI le
-  porter. C'est l'objet du point à trancher de la ligne iOS.
+- **Risque levé pour iOS (#1097) :** un Swift Package exige un `Package.swift` à la racine du dépôt qu'il désigne ; celui d'iOS est
+  engendré hors du dépôt, depuis l'installation (`cmake/packaging/swift/WebFrontSwiftPackage.cmake`), comme paquet local : la liste
+  fermée de la racine n'est pas modifiée. Une publication par URL de dépôt demanderait un dépôt miroir : elle reste à trancher (point 8).
 - **Limite :** cette décision ne dit rien de la signature, des boutiques d'applications ni des identités de publication,
   qui restent à l'application (ADR-028).
 
@@ -103,7 +104,7 @@ est une liste fermée (cas `RepositoryLayout`). Le format de fil (`WebFront.js`,
 
 1. Un projet consommateur Android se construit en CI depuis l'AAR installé dans un registre local, sans accès au dépôt.
 2. Un projet consommateur iOS se construit en CI depuis le paquet, sur le simulateur ; la forme du paquet est
-   arrêtée et la ligne du tableau mise à jour.
+   arrêtée et la ligne du tableau mise à jour (faite : #1097 ; le job de CI est celui de #1098).
 3. Un écart de version entre l'hôte et les en-têtes est refusé par un test.
 4. `AddSubdirectoryConsumer`, `InstalledPackageConsumer` et la CI des plateformes existantes passent sans option nouvelle.
 
