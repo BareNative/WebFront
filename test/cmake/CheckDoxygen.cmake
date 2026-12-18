@@ -7,7 +7,13 @@ file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}/source/include")
 file(WRITE "${WORK}/source/include/Example.hpp" "/** @brief Documentation fixture. */\nstruct Example {};\n")
 file(WRITE "${WORK}/source/CMakeLists.txt" "cmake_minimum_required(VERSION 3.31)\nproject(Docs VERSION 7.8.9 LANGUAGES NONE)\ninclude(\"${ROOT}/cmake/Doxygen.cmake\")\nenable_doxygen()\n")
-execute_process(COMMAND "${CMAKE_COMMAND}" -S "${WORK}/source" -B "${WORK}/build" -DENABLE_DOXYGEN=ON
+# The generator of the project that runs this test: left to its default, the fixture takes the Visual Studio one on a Windows runner,
+# which costs about twenty seconds against two with Ninja (#1067).
+set(generator "")
+if(GENERATOR)
+    set(generator -G "${GENERATOR}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" -S "${WORK}/source" -B "${WORK}/build" ${generator} -DENABLE_DOXYGEN=ON
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Doxygen configuration failed: ${output}${error}")
