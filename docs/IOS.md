@@ -1,0 +1,74 @@
+# iOS and iPadOS
+
+`webfront::frontend::UIKitWKWebViewFrontend` shows the page of a WebFront application in a `WKWebView` that a UIKit view controller of
+your application holds. **There is no listening socket**: the page and its resources come from the engine's own scheme
+(`webfront://app`, a `WKURLSchemeHandler` answered by the application's server over a connection that crosses no network), and the
+bridge goes through a script message handler with reply ([ADR-017](adr/ADR-017-acces-direct-aux-frontends.md)). No ATS exception is
+needed. The wire format and the contracts of the bridge are those of every other frontend.
+
+> **Level.** Nothing here is a supported platform yet: see [ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md) (level S3) and the
+> limits at the end. The frontend was run on the iOS 27.3 simulator only.
+
+## Using it
+
+```cmake
+# CMAKE_SYSTEM_NAME iOS: cmake -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/ios.cmake (docs/CROSS_COMPILING.md)
+add_executable(MyApp main.cpp ui/index.html)
+target_link_libraries(MyApp PRIVATE WebFront::WebFront)
+webfront_link_uikit(MyApp)                                     # defines WEBFRONT_EMBED_UIKIT, links UIKit and WebKit
+webfront_uikit_bundle(MyApp IDENTIFIER com.example.MyApp)      # the Info.plist with the scene manifest
+```
+
+```cpp
+#include <webfront/WebFront.hpp>
+#include <webfront/frontend/UIKitHost.hpp>
+
+using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>,
+                                          webfront::frontend::UIKitWKWebViewFrontend>;
+std::unique_ptr<App> application;
+
+int main(int argc, char** argv) {
+    return webfront::frontend::runUIKitApplication(argc, argv, [](void* viewController) {
+        application = std::make_unique<App>(webfront::WebFrontConfig{.port = "0", .documentRoot = /* or an embedded provider */ "",
+                                                                    .directView = true, .listen = false});
+        application->cppFunction("twice", [](int value) { return 2 * value; });
+        webfront::frontend::UIKitWKWebViewFrontend::attachTo(viewController);
+        application->show("index.html");  // returns once the view is attached: the system owns the main loop
+    });
+}
+```
+
+- **The system owns the loop.** `show()` attaches the view and returns; the server stays up. `requestClose()` removes the view.
+  The frontend never runs or closes a loop. Call `attachTo()` and `show()` on the main thread.
+- **Scenes.** With the SDK of iOS 26 and later UIKit stops an application that does not adopt the scene lifecycle. `UIKitHost.hpp` does it
+  for you (the scene delegate class `WebFrontSceneDelegate`, named by the Info.plist `webfront_uikit_bundle()` writes); an application
+  that has its own scenes calls `attachTo()` with the view controller of its scene instead.
+- **`directView` is required.** The HTTP path would need a listening socket; use it only to debug the page from a browser.
+- **Distribution.** Use an embedded provider (`NativeAppWithAssets<Provider>`): the application starts no development server and
+  downloads nothing at run time.
+
+## What it does
+
+| Subject | Behaviour |
+| --- | --- |
+| Origin | `webfront://app` is a secure context: `crypto.subtle`, `localStorage`, ES modules and `Range` requests work. |
+| Channel | A script that runs at the start of the main document gives `WebFront.js` its channel. The handler name is a secret of the launch. A frame, or any origin other than `webfront://app`, is refused: a same-origin `iframe` sees no channel and no handler. |
+| Binary data | Each byte of a message is one character of a string (no base64); `fetch` on the scheme carries bodies without any encoding. |
+| Compression | WebKit does not decode `Content-Encoding: gzip` of an application scheme: resources are served as they are, never compressed. |
+| Navigation | The application's own origin loads in the window; `http`, `https`, `mailto` and `tel` links go to the system; everything else is cancelled. |
+| Lost web process | The connections of the page close, then `ViewOptions::webProcessLost` decides: `reload` loads the page again as a new `UI`. |
+| Attestation | `ui.isEmbeddedView()` is true for the page of this window ([view association](FRONTENDS.md#view-association)). |
+
+## Limits
+
+- One page at a time; no secondary windows, window control or menus (`WindowOptions` is ignored).
+- No suspension, memory-warning or scene-disconnection handling yet (#1095): do not rely on the session surviving a trip to the background.
+- Not qualified on a physical iPhone or iPad, nor on an iOS older than 27.3.
+- The application's MCP and the code mode of the agent are not offered on iOS (#1094).
+
+## Tests
+
+`test/mobile/` builds the unit scenarios that need nothing of a desktop and `webfront_uikit_direct_view`, a real application that
+`test/mobile/RunUIKitDirectView.sh` installs on a booted simulator: it checks the handshake over the channel, calls in both directions,
+a 70,000-byte typed array, an error and a missing function, the view attestation, a second connection, the refusal of a frame, a POST
+body, a `Range` request, and that the process listens on no TCP port.

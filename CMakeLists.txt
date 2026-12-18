@@ -199,6 +199,8 @@ include(WebFrontUpdater)
 include(WebFrontVideo)
 # webfront_link_graphics(): native rendering surfaces, opt in (docs/NATIVE_RENDERING.md).
 include(WebFrontGraphics)
+# webfront_link_uikit(): the iOS frontend, opt in (docs/IOS.md).
+include(WebFrontUIKit)
 include(WebFrontSharedImages)
 
 if(WEBFRONT_ENABLE_TESTING OR WEBFRONT_ENABLE_FUZZING)

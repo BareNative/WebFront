@@ -39,6 +39,7 @@ enum class NativeWindowKind {
     cocoa,  ///< `NSWindow*`.
     gtk,    ///< `GtkWindow*` (GTK 4).
     cef,    ///< `CefBrowser*` of the application's browser (CEF Views: the window is reached through the browser view).
+    uikit,  ///< `WKWebView*` of the application's view on iOS and iPadOS, which the host application's view controller contains.
 };
 
 /// @brief Why a native window is not given.

@@ -286,7 +286,9 @@ WebFront enforces, on the side of C++.
 - The bridge can be carried by something other than a WebSocket (`weblink::Transport`, `app.attachTransport()`), which
   unit tests and a relay in the browser suite exercise. Only the direct view of WebKitGTK uses it: every other window loads
   its page over HTTP and opens a WebSocket, and a page attached over a channel belongs to no space ([ADR-017](adr/ADR-017-acces-direct-aux-frontends.md)).
-- Android and iOS have no frontend: compiled for them, the library selects no desktop web view and starts no system
+- iOS and iPadOS have an optional frontend, `UIKitWKWebViewFrontend` ([iOS](IOS.md)): the page, resources and bridge of a direct view
+  through the engine's scheme, no listening socket, run on the iOS 27.3 simulator only (level S3, no device, no CI job yet). Android has no
+  frontend, and `NativeWebViewFrontend` still throws a diagnostic on both. Without the frontend: compiled for them, the library selects no desktop web view and starts no system
   command, and `NativeWebViewFrontend` and `DefaultBrowserFrontend` throw a diagnostic naming the platform. The guards
   are checked by simulation on a desktop host; the library was compiled and linked once with the Android NDK r30 at
   API level 28. With Xcode 27.3 the library compiles for iOS 16.4 (simulator and `arm64` device) and 332 unit scenarios pass on the iOS 27.3 simulator (`test/mobile/`, level S3 in ADR-022); nothing ran on a physical device and no CI job covers it ([cross-compiling](CROSS_COMPILING.md)).

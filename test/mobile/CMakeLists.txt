@@ -25,7 +25,7 @@ set(MOBILE_TESTS
     UISubscribersTests.cpp ReadBindingTests.cpp ViewAssociationTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp
     WebLinkTests.cpp ChannelTransportTests.cpp DirectResourcesTests.cpp DirectBridgeTests.cpp JsFunctionSenderTests.cpp
     ApplicationTaskTests.cpp DeferredCallTests.cpp StructuredShutdownTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp
-    EmbeddedCoreAssetsTests.cpp GraphicsMobileTests.cpp)
+    EmbeddedCoreAssetsTests.cpp GraphicsMobileTests.cpp UIKitFrontendTests.cpp)
 list(TRANSFORM MOBILE_TESTS PREPEND "${_unit}/")
 
 add_executable(webfront_mobile_tests ${MOBILE_TESTS})
@@ -33,3 +33,13 @@ target_link_libraries(webfront_mobile_tests PRIVATE WebFront::Bdd WebFront_warni
 target_include_directories(webfront_mobile_tests PRIVATE "${_unit}")
 target_compile_definitions(webfront_mobile_tests PRIVATE WEBFRONT_SOURCE_DIR="${CMAKE_CURRENT_LIST_DIR}/../..")
 set_target_properties(webfront_mobile_tests PROPERTIES MACOSX_BUNDLE OFF)
+
+# A real application on the simulator: the page, resources and bridge of UIKitWKWebViewFrontend with no socket (RunUIKitDirectView.sh).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  add_executable(webfront_uikit_direct_view app/UIKitDirectView.cpp
+      app/uikit-direct.html app/uikit-direct.mjs app/uikit-frame.html)
+  set_source_files_properties(app/uikit-direct.html app/uikit-direct.mjs app/uikit-frame.html PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  target_link_libraries(webfront_uikit_direct_view PRIVATE WebFront WebFront_warnings WebFront_options)
+  webfront_link_uikit(webfront_uikit_direct_view)
+  webfront_uikit_bundle(webfront_uikit_direct_view IDENTIFIER org.webfront.tests.uikit-direct-view)
+endif()
