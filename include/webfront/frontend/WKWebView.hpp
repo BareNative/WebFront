@@ -505,6 +505,19 @@ struct Session {
         });
     }
 
+    /// The web content process is gone: the window fails, unless ViewOptions::webProcessLost asks to load its page again.
+    void processLost(const std::string& reason) noexcept {
+        if (closed)
+            return;
+        const auto message = reason.empty() ? std::string("web content process terminated") : "web content process terminated: " + reason;
+        if (!frontend::detail::reloadsAfterWebProcessLoss(options.webProcessLost, reason.empty() ? "unknown reason" : reason))
+            return fail(message);
+        if (closed)
+            return;  // the handler closed the window
+        log::warn("WKWebView: {}; loading the page again", message);
+        loadPage();
+    }
+
     void rejectNavigation(std::string_view diagnostic) {
         if (!committed)
             fail(std::string(diagnostic));
@@ -690,12 +703,16 @@ struct Session {
             send<void>(send(type("NSRunLoop"), "currentRunLoop"), "addTimer:forMode:", presentTimer, mode.get());
         }
         trace("load started");
+        loadPage();
+    }
+
+    void loadPage() noexcept {
         Object urlText(text(url));
         auto   nativeUrl = send(type("NSURL"), "URLWithString:", urlText.get());
         if (!nativeUrl)
-            throw std::runtime_error("WKWebView: invalid application URL");
+            return fail("invalid application URL");
         if (!send(view, "loadRequest:", send(type("NSURLRequest"), "requestWithURL:", nativeUrl)))
-            fail("initial navigation failed to start");
+            fail("navigation failed to start");
     }
 
     void run() {
@@ -1064,7 +1081,7 @@ inline void navigationFailed(id self, id error) {
 
 inline void contentProcessTerminated(id self, SEL, id) {
     if (auto s = session(self))
-        s->fail("web content process terminated");
+        s->processLost({});
 }
 
 /// Why WebKit ended the web content process, in words (`_WKProcessTerminationReason`, WebKit's private headers).
@@ -1087,7 +1104,7 @@ inline std::string contentTerminationReason(long reason) {
 // with the reason, instead of webViewWebContentProcessDidTerminate:, which remains for a WebKit that would not call it.
 inline void contentProcessTerminatedWithReason(id self, SEL, id, long reason) {
     if (auto s = session(self))
-        s->fail("web content process terminated: " + contentTerminationReason(reason));
+        s->processLost(contentTerminationReason(reason));
 }
 
 inline void menuChosen(id self, SEL, id sender) {

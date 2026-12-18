@@ -151,6 +151,39 @@ startup failures before any window is created. Coordination waits have a 30-seco
 `test/unit/WebFrontTests.cpp` also checks initialization once per frontend type, retry after failed
 initialization, frontend selection and unavailable-engine diagnostics. These tests need no GUI.
 
+## Lost web process
+
+A view's page runs in a process of the engine that can be lost: a crash, or a memory limit, for instance under an agent's
+script (ADR-032). WKWebView and WebKitGTK tell the application through `ViewOptions::webProcessLost`, on the interface
+thread, with the reason in words, and do what it answers:
+
+```cpp
+struct Recovering {
+    static webfront::frontend::ViewOptions get() {
+        webfront::frontend::ViewOptions options;
+        options.webProcessLost = [losses = 0](std::string_view reason) mutable {
+            webfront::log::warn("web process lost: {}", reason);
+            return ++losses <= 3 ? webfront::frontend::WebProcessRecovery::reload : webfront::frontend::WebProcessRecovery::fail;
+        };
+        return options;
+    }
+};
+using Frontend = webfront::frontend::WKWebViewFrontendWithOptions<Recovering>;   // or WebKitGTKFrontendWithOptions
+```
+
+- `reload` loads the window's page again in a new process. The pages of the lost process are gone with their bridge
+  connections: a pending call fails, a running agent's script ends with `webfront.code.viewlost`, and the page that
+  connects is a new `UI`. The application attaches its state again as after a reconnection (`onUIStarted`, `ui.pageId()`);
+  the next script runs in the new page.
+- `fail`, the default without a handler, ends the window: `show()` throws with the reason.
+- A process lost again asks again. Bound the retries, as above: a page that always exhausts its memory would otherwise be
+  reloaded without end.
+
+Secondary windows use the first window's handler. Each window that lost its process asks for itself, so engines that share
+one process between windows ask once per window. The handler's state is copied with the options at each opening. The
+surfaces of native rendering (`WKWebViewSurface`, `WebKitGTKSurface`, `WebView2Surface`) and the CEF off-screen view have
+their own path and do not use this option.
+
 ## File chooser and downloads
 
 The embedded frontends use their engine's file chooser and download handling without a WebFront API (ADR-020, rule 6).

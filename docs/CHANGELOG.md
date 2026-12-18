@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- An application with a WKWebView or WebKitGTK window is told why its web process was lost and may load the page again, with `ViewOptions::webProcessLost`; `WebKitGTKFrontendWithOptions` gives a GTK window its options ([lost web process](FRONTENDS.md#lost-web-process), #994)
 - From developer environment 1.5.1, `wf` provides `@webfront/regions` to a project that has not locked it, so a consuming project needs nothing but its sources and manifest ([regions](NATIVE_RENDERING.md#getting-the-package), #1052)
 - The GTK window of native rendering goes full screen and back, changes its title, can ask for the dark theme and gives its `GtkWindow` as an escape hatch; the example has a full screen button ([Linux](NATIVE_RENDERING_LINUX.md#window-controls), #1051)
 

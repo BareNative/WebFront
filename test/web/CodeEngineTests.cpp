@@ -14,6 +14,7 @@
 
 int runCodeSandbox(int argc, char** argv);  // CodeSandboxTest.cpp: argv[1] may be --hidden
 int runCodeModeReplay();                    // CodeModeReplay.cpp
+int runWebProcessLoss();                    // WebProcessLossTest.cpp
 
 int main(int argc, char** argv) {
 #ifdef WEBFRONT_EMBED_CEF
@@ -25,6 +26,8 @@ int main(int argc, char** argv) {
         return runCodeSandbox(argc - 1, argv + 1);
     if (command == "replay")
         return runCodeModeReplay();
-    std::cerr << "usage: code_engine_tests sandbox [--hidden]|replay\n";
+    if (command == "process-loss")
+        return runWebProcessLoss();
+    std::cerr << "usage: code_engine_tests sandbox [--hidden]|replay|process-loss\n";
     return 2;
 }

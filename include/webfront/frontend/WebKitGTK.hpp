@@ -440,7 +440,9 @@ struct Session : FailureState {
     /// of the first one, runs no loop of its own and reports its closing to `closedHook` instead of ending the loop.
     Api::Object           sharedNetwork = nullptr;
     bool                  secondary     = false;
-    std::string           page;  // the page of a secondary window: its control is published under it
+    std::string           page;    // the page of a secondary window: its control is published under it
+    WebProcessHandler     webProcessLost{};
+    std::string           appUrl;  // what the window loaded, loaded again after a lost web process
     std::function<void()> closedHook;
     /// Download folder; empty selects the user's XDG download folder, else the home folder.
     std::filesystem::path downloadDirectory;
@@ -1015,9 +1017,29 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
         });
         return 1;
     }
-    static void onProcessTerminated(Api::Object, int, Session* self) noexcept {
-        if (!self->closed)
-            self->failAndClose("web process terminated; check the WebKitGTK runtime and sandbox configuration");
+    static std::string_view terminationReason(int reason) noexcept {
+        switch (reason) {
+            case 0:
+                return "it crashed";
+            case 1:
+                return "it exceeded its memory limit";
+            case 2:
+                return "at the request of the application";
+            default:
+                return "unknown reason";
+        }
+    }
+    static void onProcessTerminated(Api::Object, int reason, Session* self) noexcept {
+        if (self->closed)
+            return;
+        const auto why = terminationReason(reason);
+        if (frontend::detail::reloadsAfterWebProcessLoss(self->webProcessLost, why) && !self->closed) {
+            log::warn("WebKitGTK: web process terminated ({}); loading the page again", why);
+            self->guard([self] {
+                self->a.load(self->view, self->appUrl.c_str());
+            });
+        } else if (!self->closed)
+            self->failAndClose("web process terminated (" + std::string(why) + "); check the WebKitGTK runtime and sandbox configuration");
     }
     static int onDecidePolicy(Api::Object, Api::Object decision, int type, Session* self) noexcept {
         try {
@@ -1186,6 +1208,7 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
         presentTimer    = a.timeoutAdd(presentation.delayMs, onPresentTimeout, this);
         presentHidden();
         trace("load started");
+        appUrl = url;
         a.load(view, url.c_str());
         if (!closed)
             a.loopRun(loop);
@@ -1197,6 +1220,7 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
         navigationTimer = a.timeoutAdd(frontend::detail::timerMilliseconds(startupTimeout, "WebKitGTKFrontend"), onNavigationTimeout, this);
         presentTimer    = a.timeoutAdd(presentation.delayMs, onPresentTimeout, this);
         presentHidden();
+        appUrl = url;
         a.load(view, url.c_str());
     }
 };
@@ -1213,6 +1237,7 @@ struct OpenOptions {
     std::function<void(const std::string&)>                downloadFinished{};
     ScriptDialogHandler                                    answerScriptDialog{};
     std::function<std::optional<std::string>(const Menu&)> answerContextMenu{};
+    WebProcessHandler                                      webProcessLost{};
 };
 
 /// The options a frontend receives, as the session of a window takes them.
@@ -1225,7 +1250,8 @@ inline OpenOptions openOptionsOf(const ViewOptions& view) {
             .downloadDirectory  = view.downloadDirectory,
             .downloadFinished   = view.downloadFinished,
             .answerScriptDialog = view.answerScriptDialog,
-            .answerContextMenu  = view.answerContextMenu};
+            .answerContextMenu  = view.answerContextMenu,
+            .webProcessLost     = view.webProcessLost};
 }
 
 /// What the registry of the secondary windows (WindowRegistry.hpp) asks of GTK: reaping is an idle callback.
@@ -1285,6 +1311,7 @@ inline void openSecondary(const std::string& address, const std::string& port, c
             session->downloadDirectory  = primary.downloadDirectory;
             session->downloadFinished   = primary.downloadFinished;
             session->answerScriptDialog = primary.answerScriptDialog;
+            session->webProcessLost     = primary.webProcessLost;
             session->create(mode);
             secondaryWindowControlsOf<WebKitGTKHost>().publish(file, *session->control);
             return session;
@@ -1312,6 +1339,7 @@ open(std::string_view address, std::string_view port, std::string_view file, con
     session.downloadDirectory  = options.downloadDirectory;
     session.downloadFinished   = options.downloadFinished;
     session.answerScriptDialog = options.answerScriptDialog;
+    session.webProcessLost     = options.webProcessLost;
     session.create(mode);
     session.control->answerContextMenu = options.answerContextMenu;
     PublishedWindowControl publishedControl(windowControlHostOf<WebKitGTKHost>(), *session.control);
@@ -1345,8 +1373,8 @@ open(std::string_view address, std::string_view port, std::string_view file, con
 namespace webfront::frontend {
 
 /** @brief Optional Linux WebKitGTK 6.0 window. Construct and open on the process main thread. */
-template <detail::webkitgtk::SandboxMode Mode>
-struct BasicWebKitGTKFrontend : EmbeddedFrontend<BasicWebKitGTKFrontend<Mode>> {
+template <detail::webkitgtk::SandboxMode Mode, typename OptionsProvider>
+struct BasicWebKitGTKFrontend : EmbeddedFrontend<BasicWebKitGTKFrontend<Mode, OptionsProvider>> {
     static constexpr detail::webkitgtk::SandboxMode sandboxMode        = Mode;
     static constexpr bool                           requiresMainThread = true;  // GTK is initialized and run on the process main thread
     static constexpr bool                           secondaryWindows   = true;  // they share the first window's network session
@@ -1359,6 +1387,12 @@ struct BasicWebKitGTKFrontend : EmbeddedFrontend<BasicWebKitGTKFrontend<Mode>> {
 #endif
     using Options = ViewOptions;
     using Host    = WebKitGTKHost;
+
+    static Options defaultOptions()
+        requires(!std::is_void_v<OptionsProvider>)
+    {
+        return OptionsProvider::get();
+    }
 
 #if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
     static void initializeNative() {
