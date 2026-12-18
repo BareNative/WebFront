@@ -5,7 +5,7 @@
 // WebFront — tests/web
 // Role: The loss of a view's web process while an agent's script runs: it is told, the script fails, the view comes back and runs the next one (#994).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: WKWebView and WebKitGTK; each provokes the loss its own way (provokeLoss), the rest is common
+// LLM: one provokeLoss per engine (WKWebView, WebKitGTK, WebView2, CEF), the rest is common
 
 #include "CodeEngineApp.hpp"
 #include <webfront/mcp/Application.hpp>
@@ -24,9 +24,11 @@
     #include <csignal>
 
     #include <objc/message.h>
+#elif defined(_WIN32)
+    #include <cstdlib>
+    #include <filesystem>
+    #include <fstream>
 #endif
-
-#if (defined(__APPLE__) && defined(WEBFRONT_EMBED_WKWEBVIEW)) || defined(WEBFRONT_EMBED_WEBKITGTK)
 
 namespace web_process_loss {
 
@@ -58,7 +60,14 @@ struct Recovering {
     }
 };
 
-    #if defined(__APPLE__)
+#if defined(WEBFRONT_EMBED_CEF)
+using Frontend = webfront::frontend::CEFFrontendWithOptions<Recovering>;
+
+/// Crashes the render process, on the interface thread.
+void provokeLoss(const webfront::frontend::NativeWindowHandle& window) {
+    static_cast<CefBrowser*>(window.pointer)->GetHost()->ExecuteDevToolsMethod(0, "Page.crash", nullptr);
+}
+#elif defined(__APPLE__)
 using Frontend = webfront::frontend::WKWebViewFrontendWithOptions<Recovering>;
 
 /// Kills the view's web content process, on the interface thread.
@@ -71,7 +80,31 @@ void provokeLoss(const webfront::frontend::NativeWindowHandle& window) {
     if (process > 0)
         kill(process, SIGKILL);
 }
-    #else
+#elif defined(_WIN32)
+using Frontend = webfront::frontend::WebView2FrontendWithOptions<Recovering>;
+
+/// Kills the renderers of this process's WebView2 (the processes `--type=renderer` of its browser process): the network and GPU
+/// processes stay, since WebView2 restarts those only after a while and a page loaded meanwhile would fail. The command lines
+/// come from the system's CIM, which can read the sandboxed processes that this process cannot open.
+void provokeLoss(const webfront::frontend::NativeWindowHandle&) {
+    const auto script = std::filesystem::temp_directory_path() / ("webfront-kill-renderers-" + std::to_string(GetCurrentProcessId()) + ".ps1");
+    {
+        std::ofstream out(script);
+        out << "$browsers = Get-CimInstance Win32_Process -Filter \"Name = 'msedgewebview2.exe' AND ParentProcessId = " << GetCurrentProcessId() << "\"\n"
+            << "foreach ($browser in $browsers) {\n"
+            << "  Get-CimInstance Win32_Process -Filter \"ParentProcessId = $($browser.ProcessId)\" |\n"
+            << "    Where-Object { $_.CommandLine -match '--type=renderer' } |\n"
+            << "    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }\n"
+            << "}\n";
+    }
+    const std::string command = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script.string() + "\"";
+    const int         status  = std::system(command.c_str());
+    std::error_code   ignored;
+    std::filesystem::remove(script, ignored);
+    if (status != 0)
+        throw std::runtime_error("the renderers could not be killed");
+}
+#else
 using Frontend = webfront::frontend::WebKitGTKFrontendWithOptions<Recovering>;
 
 void provokeLoss(const webfront::frontend::NativeWindowHandle& window) {
@@ -92,7 +125,7 @@ void provokeLoss(const webfront::frontend::NativeWindowHandle& window) {
     if (void* view = find(window.pointer))
         reinterpret_cast<void (*)(void*)>(dlsym(web, "webkit_web_view_terminate_web_process"))(view);
 }
-    #endif
+#endif
 
 using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>, Frontend>;
 using UI  = App::UI;
@@ -189,6 +222,7 @@ int run() {
                 const auto second = pages.at(1);
                 expect(second.has_value(), "the page is loaded again and connects");
                 if (second) {
+                    expect(second->isEmbeddedView(), "the new page proves it is the application's view");
                     auto next = start(*second, "return 2 + 3;");
                     expect(next.wait_for(30s) == std::future_status::ready && next.get().value == "5", "the next script runs in the new page");
                 }
@@ -214,7 +248,7 @@ int run() {
         ending = error.what();
     }
     worker = {};
-    expect(ending.find("process terminated") != std::string::npos, "a loss the application does not recover ends show(): " + ending);
+    expect(ending.find("process") != std::string::npos, "a loss the application does not recover ends show(): " + ending);
     return failures.empty() ? 0 : 1;
 }
 
@@ -228,11 +262,3 @@ int runWebProcessLoss() {
         return 1;
     }
 }
-
-#else
-
-int runWebProcessLoss() {
-    return 77;  // this frontend has no way here to provoke the loss
-}
-
-#endif

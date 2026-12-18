@@ -323,6 +323,7 @@ public:
     std::unique_ptr<win32::WindowControlWin32> control;
     /// Test injection: chooses in a context menu instead of showing it. Set before createWindow().
     std::function<std::optional<std::string>(const Menu&)> answerContextMenu;
+    WebProcessHandler                                      webProcessLost;
 
     ~Session() {
         close();
@@ -796,10 +797,28 @@ private:
         try {
             COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
             check(args->get_ProcessFailedKind(&kind), "reading browser process failure");
+            if (recoverProcess(kind))
+                return;
             checkProcessFailure(kind);
         } catch (...) {
             fail();
         }
+    }
+
+    /// Tells the application of a lost renderer or browser process; true when the page is loading again, which only a lost
+    /// renderer allows.
+    bool recoverProcess(COREWEBVIEW2_PROCESS_FAILED_KIND kind) {
+        const bool renderer = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED;
+        if (!webProcessLost || (!renderer && kind != COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED))
+            return false;
+        const bool reload = frontend::detail::reloadsAfterWebProcessLoss(webProcessLost,
+                                                                         renderer ? "the render process exited"
+                                                                                  : "the browser process exited, which no reload restores");
+        if (!reload || !renderer)
+            return false;
+        if (!closed && !unloading)  // the handler may have closed the window
+            check(view->Navigate(url.c_str()), "loading the page again");
+        return true;
     }
 
     void handleInitialNavigationFailure(ICoreWebView2NavigationCompletedEventArgs* args) {
@@ -1277,6 +1296,7 @@ inline void openSecondary(std::string_view address, std::string_view port, std::
             session->viewLaunch         = options.launch;
             session->url                = utf16(frontend::detail::applicationUrl(address, port, page, options.launch.origin));
             session->answerScriptDialog = primary.answerScriptDialog;
+            session->webProcessLost     = primary.webProcessLost;
             session->createWindow(primary.shown(), options.window);
             secondaryWindowControlsOf<WebView2Frontend>().publish(page, *session->control);
             return session;
@@ -1319,6 +1339,7 @@ inline void open(std::string_view                     address,
     session->url                = utf16(frontend::detail::applicationUrl(address, port, file, options.launch.origin));
     session->answerScriptDialog = options.answerScriptDialog;
     session->answerContextMenu  = options.answerContextMenu;
+    session->webProcessLost     = options.webProcessLost;
     if (prepare)
         prepare(*session);
     const auto profile = options.userDataFolder.empty() ? userDataFolder() : std::filesystem::absolute(options.userDataFolder);
