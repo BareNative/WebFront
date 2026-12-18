@@ -1078,6 +1078,128 @@ afterAll(async () => { await webFront.cppFunction('specsFinished')(); });
 
 await notifyBrowserReady();
 
+// A channel carries the bridge in place of a WebSocket (ADR-017): the adapter of an embedded view gives one to the page.
+describe('Bridge over a channel', () => {
+    // A channel that is not a WebSocket and offers only what the bridge is told to use, relaying to the server: the
+    // C++ side of the suite answers through it as it answers a browser.
+    function relayChannel(seen) {
+        return {
+            connect(address) {
+                seen.connected.push(address);
+                const socket = new WebSocket(address, 'WebFront_0.1');
+                socket.binaryType = 'arraybuffer';
+                const carrier = {
+                    readyState: 0,
+                    send(data) { ++seen.sent; socket.send(data); },
+                    close() { socket.close(); },
+                };
+                socket.onopen = () => { carrier.readyState = 1; carrier.onopen(); };
+                socket.onmessage = event => { ++seen.received; carrier.onmessage({data: event.data}); };
+                socket.onclose = event => {
+                    carrier.readyState = 3;
+                    carrier.onclose({wasClean: event.wasClean, code: event.code, reason: event.reason});
+                };
+                socket.onerror = () => carrier.onerror();
+                seen.carriers.push(carrier);
+                return carrier;
+            },
+        };
+    }
+
+    function channelBridge() {
+        const seen = {connected: [], carriers: [], sent: 0, received: 0};
+        return {seen, bridge: new WebFrontBridge(WebFrontBridge.defaultUrl(), relayChannel(seen))};
+    }
+
+    it('links, calls C++ and receives its answers through the channel', async () => {
+        const {seen, bridge} = channelBridge();
+        try {
+            await bridge.ready;
+            expect(bridge.connectionState).toBe('connected');
+            expect(bridge.socket).toBe(seen.carriers[0]);
+            // The address the bridge would give a WebSocket, with the mark of a framed page when the suite runs in one.
+            expect(seen.connected.length).toBe(1);
+            expect(seen.connected[0].startsWith(WebFrontBridge.defaultUrl())).toBeTrue();
+            await expectAsync(bridge.cppFunction('returnFromCpp')('channel')).toBeResolvedTo('cpp-result:channel');
+            await expectAsync(bridge.cppFunction('integerInCpp')(7)).toBeResolvedTo(7);
+            expect(seen.sent).toBeGreaterThanOrEqual(3);      // the handshake and two calls
+            expect(seen.received).toBeGreaterThanOrEqual(3);  // the acknowledgement and two answers
+        } finally {
+            bridge.socket.close();
+        }
+    });
+
+    it('keeps the contracts of a call: a missing function rejects, an abandoned call is cancelled', async () => {
+        const {bridge} = channelBridge();
+        try {
+            await bridge.ready;
+            const missing = await bridge.cppFunction('noSuchFunction')().then(() => null, failure => failure);
+            expect(missing.code).toBe('webfront.notFound');
+            const controller = new AbortController();
+            const answer = bridge.cppFunction('deferredEcho', {signal: controller.signal})('abandoned', 30000).then(() => null, error => error);
+            controller.abort();
+            expect((await answer).name).toBe('AbortError');
+            expect(bridge.pendingCalls.size).toBe(0);
+        } finally {
+            bridge.socket.close();
+        }
+    });
+
+    it('rejects the pending calls with the disconnected code when the channel closes', async () => {
+        const {bridge} = channelBridge();
+        await bridge.ready;
+        const disconnected = new Promise(resolve => bridge.onDisconnect(resolve));
+        const pending = bridge.cppFunction('deferredEcho')('lost', 30000).then(() => null, failure => failure);
+        bridge.socket.close();
+        expect((await pending).code).toBe('webfront.disconnected');
+        await disconnected;
+        expect(bridge.connectionState).toBe('closed');
+    });
+
+    it('uses a WebSocket when it is given no channel', async () => {
+        const bridge = new WebFrontBridge(WebFrontBridge.defaultUrl(), null);
+        try {
+            await bridge.ready;
+            expect(bridge.socket instanceof WebSocket).toBeTrue();
+        } finally {
+            bridge.socket.close();
+        }
+    });
+
+    it('takes the channel the adapter defined before the scripts of the page, and opens no WebSocket', async () => {
+        const iframe = document.createElement('iframe');
+        const token = `channel-probe-${Math.random()}`;
+        const outcome = new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => { cleanup(); reject(new Error('The channel probe timed out')); }, 5000);
+            function cleanup() {
+                clearTimeout(timeout);
+                window.removeEventListener('message', receive);
+                iframe.remove();
+            }
+            function receive(event) {
+                if (event.source !== iframe.contentWindow || event.data?.token !== token) return;
+                cleanup();
+                resolve(event.data.outcome);
+            }
+            window.addEventListener('message', receive);
+        });
+        const pageUrl = new URL('/channel-probe.html', location.href);
+        pageUrl.searchParams.set('token', token);
+        iframe.src = pageUrl.href;
+        document.body.append(iframe);
+        const probe = await outcome;
+        expect(probe.ready).toBeTrue();
+        expect(probe.removed).toBeTrue();             // the page cannot read the channel back from its window
+        expect(probe.sockets).toBe(0);
+        expect(probe.state).toBe('connected');
+        expect(probe.connected.length).toBe(1);
+        expect(probe.connected[0]).toContain('wf-frame=1');  // what the server is told of a framed page reaches the channel
+        expect(probe.handshake[0]).toBe(0);           // Command.handshake
+        // No launch secret was defined: after the two header bytes comes the identity of the page, in hexadecimal.
+        expect(String.fromCharCode(...probe.handshake.slice(2))).toBe(probe.pageId);
+    });
+});
+
 describe('Reconnection of the bridge', () => {
     const until = async (predicate, what) => {
         for (let waits = 0; !predicate(); ++waits) {

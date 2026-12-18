@@ -8,7 +8,7 @@
 // LLM: public API; the untyped form is fire-and-forget, the typed form returns a future
 
 #pragma once
-#include "http/WebSocket.hpp"
+#include "http/WebSocketFrame.hpp"
 #include "Introspection.hpp"
 #include "tooling/HexDump.hpp"
 #include "weblink/CallFrame.hpp"

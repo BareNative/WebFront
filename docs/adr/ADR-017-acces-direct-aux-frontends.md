@@ -7,12 +7,14 @@
 | 1.0 | 2026-10-25 | Proposée | Ambroise Leclerc | Décision initiale (#363) : transport direct facultatif par adaptateur, format de l'ADR-003 inchangé, HTML normatif ; mesures WebKitGTK, WebView2 (tampon partagé) et WKWebView, contraintes des API publiques Cocoa, évaluation du défaut par plateforme et correction de deux coûts du chemin chaud du bridge. | À renseigner après intégration. |
 | 1.1 | 2026-10-25 | Proposée | Ambroise Leclerc | Distingue disponibilité du chemin HTML et défaut par plateforme, précise les règles réseau mobiles par version et renouvelle les mesures Linux avec la passe CI Release dédiée. | À renseigner après intégration. |
 | 1.2 | 2026-12-08 | Proposée | Ambroise Leclerc | Capacité facultative d'images partagées sous WebKitGTK (#827) : mémoire anonyme scellée écrite par l'hôte, lue par une extension du processus web ; le bridge reste le porteur des messages et le repli. | À renseigner après intégration. |
+| 1.3 | 2026-12-18 | Proposée | Ambroise Leclerc | Critère 1 réalisé (#1103) : `WebLink` ne connaît plus qu'une interface de transport (`weblink::Transport`), dont le WebSocket est une implémentation et le canal de messages d'une vue (`weblink::ChannelTransport`) une autre ; `BasicWF::attachTransport` relie une page par un tel canal ; `WebFront.js` prend le canal que l'adaptateur a défini avant tout script, sinon ouvre un WebSocket. Aucun frontend n'emploie encore ce chemin. | Branche `1103-transport-interface` |
 
 ## État et chronologie
 
-**Proposée** le **2026-10-24**, mise à jour le **2026-10-25** (issue #363). Cette décision prépare l'ajout de nouveaux frontends, notamment Android,
+**Proposée** le **2026-10-24**, mise à jour le **2026-10-25** (issue #363) ; critère 1 rempli le **2026-12-18** (#1103). Cette décision prépare l'ajout de nouveaux frontends, notamment Android,
 iOS et d'autres plateformes mobiles. Elle ne modifie ni l'API publique ni le format binaire : le seul code livré est
-un benchmark et la correction de deux coûts qu'il a révélés dans le chemin HTML. Elle passera à « Acceptée » quand
+un benchmark, la correction de deux coûts qu'il a révélés dans le chemin HTML et, depuis la version 1.3, l'interface de
+transport qu'aucun frontend n'emploie encore. Elle passera à « Acceptée » quand
 les critères de la section dédiée seront démontrés.
 
 ## Contexte
@@ -309,10 +311,18 @@ ce temps n'a pas été isolée.
 
 ### Une interface de transport sous `WebLink` et dans `WebFront.js`
 
-Côté C++, `WebLink` ne dépendra que d'une interface de transport (envoyer des octets, recevoir un message, fermer,
-signaler une déconnexion), dont le WebSocket actuel devient une implémentation. Côté JavaScript, `WebFront.js`
-choisira le transport direct lorsqu'un objet de canal, injecté par l'adaptateur au début du document et avant tout
-script de la page, est présent ; sinon le WebSocket. Le handshake et `webFront.ready` gardent leur sémantique.
+Côté C++, `WebLink` ne dépend que d'une interface de transport, `weblink::Transport` : envoyer un message, en recevoir
+un entier, fermer, signaler une déconnexion, et borner sa file d'écriture comme le font déjà les flux et les journaux. Le
+WebSocket du serveur embarqué en est une implémentation (`weblink::WebSocketTransport`). `weblink::ChannelTransport` en
+est une autre, pour le canal de messages d'une vue : l'adaptateur lui remet chaque message de la page depuis le thread de
+son toolkit et reçoit ceux à envoyer, un à la fois. `BasicWF::attachTransport` relie une page par un tel transport ; elle
+est ensuite traitée comme toute autre. L'appelant répond de ce que la mise à niveau WebSocket vérifie sur le chemin HTML :
+que le canal appartient au cadre principal d'un document de l'origine de l'application.
+
+Côté JavaScript, `WebFront.js` prend l'objet de canal `__webfrontChannel` que l'adaptateur a défini au début du document,
+avant tout script de la page, et le retire de la fenêtre ; sans lui, il ouvre un WebSocket. Le `connect(adresse)` de cet
+objet rend ce qui porte les messages, avec la partie de l'interface d'un WebSocket que le pont emploie (`send`, `close`,
+`readyState`, `onopen`, `onmessage`, `onclose`, `onerror`). Le handshake et `webFront.ready` gardent leur sémantique.
 
 Les contrats ne changent pas avec le transport : Promise systématique côté JavaScript, appel non typé sans retour et
 `std::future`/sender typés côté C++, échec en cas de déconnexion ([ADR-004](ADR-004-appels-asynchrones-et-erreurs.md)) ;
@@ -322,7 +332,7 @@ de fin de session de l'ADR-007.
 ### Fils d'exécution
 
 Les messages directs arrivent sur le thread du toolkit, en général le thread principal. Le transport les remet au
-contexte d'exécution du serveur avant tout décodage applicatif ; les callbacks applicatifs ne s'exécutent jamais sur
+contexte d'exécution du serveur (`BasicWF::post`) avant tout décodage applicatif ; les callbacks applicatifs ne s'exécutent jamais sur
 le thread de l'interface sans décision explicite. Inversement, les envois C++ → JavaScript repassent par le thread
 du toolkit lorsque le moteur l'exige (WebKitGTK, WKWebView, WebView2). Les règles de complétion de
 [ASYNC_EXECUTION](../ASYNC_EXECUTION.md) restent celles du chemin HTML.
@@ -375,6 +385,8 @@ Chacun fera l'objet d'une issue dédiée :
 
 1. L'interface de transport existe dans `WebLink` et `WebFront.js` ; le WebSocket en est une implémentation et toutes
    les suites existantes passent sans modification de leurs attentes.
+   **Rempli le 2026-12-18 (#1103)** : `ChannelTransportTests.cpp` porte un handshake, des appels dans les deux sens et une
+   déconnexion par un canal sans socket, et la suite Jasmine fait de même depuis une page (« Bridge over a channel »).
 2. Un premier transport direct (WebKitGTK ou WKWebView) passe la suite Jasmine partagée par le canal direct, et le
    benchmark mesure ce transport complet (codec et changement de thread compris) face au chemin HTML.
 3. Les mesures CEF sont ajoutées à cette ADR avec leur configuration (WebKitGTK, WebView2 et WKWebView sont mesurés).

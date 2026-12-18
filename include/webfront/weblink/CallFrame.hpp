@@ -8,7 +8,7 @@
 // LLM: the frame borrows its arguments; send it while they live or own it first
 
 #pragma once
-#include "../http/WebSocket.hpp"
+#include "../http/WebSocketFrame.hpp"
 #include "Messages.hpp"
 
 #include <cstddef>

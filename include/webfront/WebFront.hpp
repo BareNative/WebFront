@@ -34,9 +34,11 @@
 #include "UISubscribers.hpp"
 #include "ViewAssociation.hpp"
 #include "Watches.hpp"
+#include "weblink/ChannelTransport.hpp"
 #include "weblink/DomBatch.hpp"
 #include "weblink/Messages.hpp"
 #include "weblink/WebLink.hpp"
+#include "weblink/WebSocketTransport.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -788,22 +790,11 @@ private:
         httpServer.setKeepAlive(config.keepAlive);  // `config` still holds it: the members only moved other fields
         // Links are created on the server thread, outside the lock: identifiers are only assigned here.
         httpServer.onUpgrade([this](typename Net::Socket&& socket, const http::UpgradeSpace& resolved) {
-            WebLinkId         id{};
-            WebLinkGeneration generation{};
             // The very space resolved for the upgrade request, never another that took its segment since: one destroyed
-            // meanwhile (checked below, under the lock its destruction takes) leaves the socket to close.
+            // meanwhile (checked when the link is registered, under the lock its destruction takes) leaves the socket to close.
             auto space = std::static_pointer_cast<SpaceState>(resolved.target);
             if (!resolved.path.empty() && !space)
                 return;
-            {
-                std::scoped_lock lock{linksMutex};
-                if (space && !space->alive)
-                    return;
-                while (webLinks.contains(idsCounter))
-                    ++idsCounter;
-                id         = idsCounter++;
-                generation = ++generationCounter;
-            }
             bool loopbackPeer = false;
             if constexpr (requires(std::error_code& error) { socket.remote_endpoint(error).address().is_loopback(); }) {
                 if (trustLoopbackClients) {
@@ -812,39 +803,63 @@ private:
                     loopbackPeer         = !error && detail::isLoopbackAddress(peer.address());
                 }
             }
-            auto link = std::make_shared<WebLink<Net, Policy>>(
-                std::move(socket),
-                id,
-                [this](WebLinkEvent event) {
-                    onEvent(event);
+            registerLink(
+                [&] {
+                    return weblink::webSocketTransport<Net, Policy>(std::move(socket), httpServer.taskScope());
                 },
-                httpServer.taskScope(),
-                false);
-            {
-                std::scoped_lock lock{linksMutex};
-                if (space) {
-                    if (!space->alive)
-                        return;  // destroyed meanwhile: the link, never started, closes the socket
-                    ++space->pages;
-                }
-                webLinks.emplace(id,
-                                 Connection{.link           = link,
-                                            .generation     = generation,
-                                            .thread         = std::this_thread::get_id(),
-                                            .closed         = false,
-                                            .stage          = Connection::Stage::handshaking,
-                                            .deferred       = {},
-                                            .viewAssociated = false,
-                                            .loopbackPeer   = loopbackPeer,
-                                            .space          = std::move(space),
-                                            .path           = resolved.requestPath});
-            }
-            link->start();  // registered first: every event it dispatches finds it
+                std::move(space),
+                loopbackPeer,
+                resolved.requestPath);
         });
         // The exchange of the binding secret for the client cookie; the secret is part of the path, so it is never logged.
         readBinding->useNamespace(httpPort);
         bindRoute = httpServer.addRoute(std::string(ReadBinding::bindPath), readBinding->exchangeHandler(), true);
         frontend::detail::traceStartup("application constructed");
+    }
+
+    /// Registers the connection of a page over the transport `makeTransport()` returns, then starts it. On the server
+    /// thread only: identifiers are assigned here. The transport is made once the identifier is reserved and never when the
+    /// space of the page was destroyed meanwhile, so that a refused socket simply closes.
+    template <typename MakeTransport>
+    void registerLink(MakeTransport&& makeTransport, std::shared_ptr<SpaceState> space, bool loopbackPeer, std::string path) {
+        WebLinkId         id{};
+        WebLinkGeneration generation{};
+        {
+            std::scoped_lock lock{linksMutex};
+            if (space && !space->alive)
+                return;
+            while (webLinks.contains(idsCounter))
+                ++idsCounter;
+            id         = idsCounter++;
+            generation = ++generationCounter;
+        }
+        auto link = std::make_shared<WebLink<Net, Policy>>(
+            std::forward<MakeTransport>(makeTransport)(),
+            id,
+            [this](WebLinkEvent event) {
+                onEvent(event);
+            },
+            false);
+        {
+            std::scoped_lock lock{linksMutex};
+            if (space) {
+                if (!space->alive)
+                    return;  // destroyed meanwhile: the link, never started, closes its transport
+                ++space->pages;
+            }
+            webLinks.emplace(id,
+                             Connection{.link           = link,
+                                        .generation     = generation,
+                                        .thread         = std::this_thread::get_id(),
+                                        .closed         = false,
+                                        .stage          = Connection::Stage::handshaking,
+                                        .deferred       = {},
+                                        .viewAssociated = false,
+                                        .loopbackPeer   = loopbackPeer,
+                                        .space          = std::move(space),
+                                        .path           = std::move(path)});
+        }
+        link->start();  // registered first: every event it dispatches finds it
     }
 
 public:
@@ -890,6 +905,52 @@ public:
         httpServer.drain();
         releaseLinks();
         closePtyPages();
+    }
+
+    /** @brief Runs `work` on the server context, from any thread; false when it is refused because the application shuts
+     * down. For the adapters that hand to the bridge what their toolkit gave them on its own thread (ADR-017).
+     */
+    bool post(std::function<void()> work) {
+        return httpServer.post(std::move(work));
+    }
+
+    /** @brief Connects a page over a transport that is not the WebSocket of the embedded server: the direct channel of a
+     * frontend's view (weblink::ChannelTransport, ADR-017). Thread-safe. The link is created on the server context and
+     * the page is then handled as any other: handshake, `onUIStarted`, calls in both directions, closure. Returns false
+     * when the application shuts down, in which case the transport is stopped.
+     *
+     * The caller answers for what a WebSocket upgrade checks on the HTML path: that the channel belongs to the main frame
+     * of a document of the application's origin. A page reached this way is outside every space (docs/SPACES.md).
+     */
+    bool attachTransport(std::shared_ptr<weblink::Transport<Net>> transport) {
+        if (!transport)
+            throw std::invalid_argument("attachTransport requires a transport");
+        const auto posted = post([this, transport] {
+            registerLink(
+                [&] {
+                    return transport;
+                },
+                nullptr,
+                false,
+                {});
+        });
+        if (!posted)
+            transport->stop();
+        return posted;
+    }
+
+    /// The channel of a frontend's view as a transport of this application's bridge: its messages reach the server
+    /// context through post(), and one larger than the buffers policy allows closes it. `send` and `stopped` are those of
+    /// weblink::Channel. Give the result to attachTransport(), and its receive() and closed() to the view.
+    [[nodiscard]] std::shared_ptr<weblink::ChannelTransport<Net>> makeChannelTransport(std::function<void(std::vector<std::byte>, weblink::Channel::Done)> send,
+                                                                                       std::function<void()> stopped = {}) {
+        return weblink::ChannelTransport<Net>::create({.post =
+                                                           [this](std::function<void()> work) {
+                                                               return post(std::move(work));
+                                                           },
+                                                       .send           = std::move(send),
+                                                       .stopped        = std::move(stopped),
+                                                       .maxMessageSize = http::maxMessageSize<Policy>()});
     }
 
     /** @brief Thread-safe while the application lives. Starts on the server thread.

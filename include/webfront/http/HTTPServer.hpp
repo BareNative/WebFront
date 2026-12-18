@@ -1400,6 +1400,13 @@ public:
         return handle;
     }
 
+    /** @brief Runs `work` on the server context, from any thread. False when the scope no longer accepts work (shutdown):
+     * `work` is then destroyed without being called. An exception of `work` is logged and goes no further.
+     */
+    bool post(std::function<void()> work) {
+        return networking::Spawn(tasks, Net::Scheduler(acceptor), posted(std::move(work)));
+    }
+
     /** @brief A sender completing on the server context after the duration, or stopped first by its stop token. */
     template <typename Rep, typename Period>
     auto resumeAfter(std::chrono::duration<Rep, Period> duration) {
@@ -1767,6 +1774,15 @@ private:
 
     void spawn(networking::Task task) {
         networking::Spawn(tasks, Net::Scheduler(acceptor), std::move(task));
+    }
+
+    static networking::Task posted(std::function<void()> work) {
+        try {
+            work();
+        } catch (const std::exception& error) {
+            log::error("Work posted to the server context failed: {}", error.what());
+        }
+        co_return;
     }
 
     // A failed accept (an aborted connection, no file descriptor left...) must not end the accepting.
