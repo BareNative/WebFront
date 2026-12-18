@@ -13,9 +13,9 @@ if ! "$sdk/emulator/emulator" -list-avds | grep -qx "$name"; then
 fi
 serial=$("$adb" devices | awk '/^emulator-[0-9]+\tdevice$/ {print $1; exit}')
 if [ -z "$serial" ]; then
-    nohup "$sdk/emulator/emulator" -avd "$name" -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+    nohup "$sdk/emulator/emulator" -avd "$name" -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on \
         >"${TMPDIR:-/tmp}/wf-emulator.log" 2>&1 &
-    "$adb" wait-for-device
+    timeout 300 "$adb" wait-for-device || { echo "no emulator appeared on adb" >&2; tail -40 "${TMPDIR:-/tmp}/wf-emulator.log" >&2; exit 1; }
     serial=$("$adb" devices | awk '/^emulator-[0-9]+\t/ {print $1; exit}')
 fi
 for _ in $(seq 1 180); do
@@ -23,4 +23,5 @@ for _ in $(seq 1 180); do
     sleep 2
 done
 echo "the emulator did not finish booting" >&2
+tail -40 "${TMPDIR:-/tmp}/wf-emulator.log" >&2 || true
 exit 1
