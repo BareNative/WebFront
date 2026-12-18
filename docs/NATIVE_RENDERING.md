@@ -278,13 +278,15 @@ render and GPU processes and the closes were run with uploaded pixels only.
 
 | Loss | What happens | Seen with |
 |---|---|---|
-| The engine's device | The application gives a new factory (`UiTextureExchange::replaceFactory`): old images are dropped and the view paints again. | `CEFOffscreenRendering`, textures in memory |
+| The engine's device | The application gives a new factory (`UiTextureExchange::replaceFactory`): old images are dropped, a copy in progress on the old device is discarded, frames held become stale and are freed once, a factory that cannot create textures fails each publication with its reason, and the view paints again. The proof of shared images starts again. | `UiTextureTests` (simulated device, every CI run), `CEFOffscreenRendering` (textures in memory) |
 | The page's render process | No image, `failure()` says why; `remount()` gives a new view. | `CEFOffscreen` |
-| CEF's GPU process | CEF starts another; painting went on. | `CEFOffscreenRendering`, images painted in memory only |
+| CEF's GPU process | CEF starts another; painting went on, or `failure()` says why. | `CEFOffscreenRendering`, images painted in memory only; a run with no GPU process to stop ends **skipped** (exit 77), never passed |
 | Close: before a surface, before the first image, with a list open, a new size pending, the runtime with a view open | The browser closes, no image stays offered. | `CEFOffscreenRendering` |
 
 A GPU process that dies while images are shared, and a real device loss of the Vulkan engine (the example stops with an
-error), were not tried.
+error), were not provoked: both need a physical GPU, and the first needs shared images. What the exchange does when a device
+is replaced under a copy or a held frame is checked without any GPU. The reference colours are compared within **2 per
+channel** (`CEFOffscreenRendering`); the proof of shared images uses the same tolerance (`uiProofTolerance`).
 
 #### Inputs of a windowless view
 
