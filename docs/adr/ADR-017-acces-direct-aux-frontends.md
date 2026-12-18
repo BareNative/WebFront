@@ -242,6 +242,68 @@ Ces API sont disponibles dès macOS 11/iOS 14 pour les messages avec réponse et
 pas le minimum macOS 13.3 du frontend. Elles ne prouvent pas le fonctionnement sur iOS, qui reste à prototyper. Le défaut
 macOS reste HTTP tant que le transport complet et les ressources directes ne passent pas les critères d'acceptation.
 
+### Mesures iOS : prototype sans serveur local (#1091)
+
+Prototype : `test/tools/ios-spike/` (une application UIKit en C++ par le runtime Objective-C, sans fichier `.mm`, `run.sh`). Le
+mode `direct` charge `webfront://app/spike.html` par un `WKURLSchemeHandler` et échange ses messages par
+`WKScriptMessageHandlerWithReply` ; le mode `loopback` charge la même page de `http://127.0.0.1:9002` servie par le serveur de la
+bibliothèque (`NSAllowsLocalNetworking`), les appels passant par `webFront.cppFunction`. Le processus du mode direct n'écoute sur aucun
+socket.
+
+Configuration : le 2026-12-18, Mac Apple silicon, Xcode 27.3, **simulateur** iPhone 11 sous iOS 27.3 (l'agent utilisateur du moteur
+annonce « iPhone OS 18_7 »), application compilée en Release avec une cible de déploiement 16.4, trois exécutions de chaque mode,
+chaque cellule étant la moyenne d'une série séquentielle après un appel d'échauffement (`performance.now()` est arrondi à 1 ms hors
+isolation inter-origines). Aller-retour JavaScript → C++ → JavaScript, en ms par appel :
+
+| Charge | chaîne native | base64 | octets en caractères (`DirectBridge`) | `fetch` POST | `fetch` GET | boucle locale, octets | boucle locale, chaîne |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 16 o | 0,06 | 0,05–0,08 | 0,06–0,09 | 0,22 | 0,15 | 0,22–0,34 | 0,15–0,21 |
+| 1 Kio | 0,08 | 0,08–0,09 | 0,08 | 0,18–0,21 | 0,16–0,18 | 0,17–0,18 | 0,15–0,17 |
+| 32 Kio | 0,09–0,12 | 0,28–0,32 | 0,22–0,23 | 0,26–0,31 | 0,18–0,23 | 0,46–0,51 | 0,35–0,37 |
+| 256 Kio | 0,20 | 1,57–1,73 | 1,10–1,20 | 0,53–0,57 | 0,27–0,30 | 2,13 | 1,47–1,70 |
+| 1 Mio | 0,7–0,8 | 6,2 | 4,2–4,3 | 1,6–1,8 | 0,5–0,7 | 7,9–8,6 | 5,3–5,4 |
+
+C++ → JavaScript par `evaluateJavaScript` (chaîne reçue et renvoyée) : 0,11 ms à 16 o et 1 Kio, 0,17 ms à 32 Kio, 0,39 ms à 256 Kio,
+1,24 ms à 1 Mio. Page prête : 8 à 13 ms après le début de la navigation en direct, 28 à 52 ms en boucle locale (qui inclut la
+poignée de main WebSocket). Empreinte physique après la série : 30,3 à 31,1 Mo en direct, 19,3 Mo en boucle locale ; la différence
+n'a pas été expliquée (le moteur de la vue est dans un autre processus dans les deux cas), elle n'est pas une mesure de l'appareil.
+
+Contrats observés dans le mode direct :
+
+- **Contexte sécurisé.** `isSecureContext` est vrai pour `webfront://app`, `crypto.subtle` et `localStorage` existent, les modules
+  ES (`import()`) se chargent avec `text/javascript`, `Range` renvoie un 206 avec `Content-Range` ; `origin` vaut `webfront://app`.
+- **Corps de requête.** Un `fetch` POST arrive dans `HTTPBody` (mille octets, écho identique) : une ressource du schéma applicatif est
+  une voie binaire sans base64 dans les deux sens.
+- **gzip.** WebKit **ne décode pas** `Content-Encoding: gzip` d'une réponse d'un schéma applicatif : la page reçoit les octets
+  compressés. Le fournisseur de ressources doit donc servir le contenu décompressé (la compression n'a pas de sens sans réseau).
+- **WebSocket et origines.** `WebSocket` existe dans la page directe, mais un `fetch` vers `http://127.0.0.1` échoue : le schéma
+  applicatif ne parle pas au réseau sans configuration.
+- **Scènes.** Avec le SDK d'iOS 26 et suivants, une application sans manifeste de scène (`UIApplicationSceneManifest`) et sans
+  délégué de scène est interrompue au démarrage de sa première scène (`EXC_BREAKPOINT` dans UIKit) : la fenêtre appartient à la scène
+  (`initWithWindowScene:`), pas à l'application. L'hôte de #1094 la prévoit.
+
+Lecture et limites :
+
+- Sur ce simulateur, le canal direct n'est plus lent que la boucle locale à aucune taille, base64 comprise (1 Mio : 6,2 ms
+  contre 7,9 à 8,6 ms). Contrairement à macOS, où le HTML l'emportait dès 32 Kio, le coût de la base64 n'efface donc pas le gain
+  ici. Les octets en caractères coûtent environ 30 % de moins que la base64 à 256 Kio et à 1 Mio, sans l'étape de codage ni
+  l'excédent de 4/3.
+- Ces mesures sont celles d'un **simulateur** : la boucle locale n'y traverse pas un vrai réseau ni la politique d'énergie d'un
+  appareil, et le processus de contenu web y tourne sur les cœurs du poste. Aucun iPhone ni iPad physique n'était disponible : le
+  critère « au moins un iPhone et un iPad physiques » de l'épique reste ouvert, comme la suspension (sockets d'un processus en
+  arrière-plan), qui n'a pas pu être observée.
+- Le transport complet (codec, changement de thread, `DirectBridge` en interrogation longue) n'est pas mesuré ici : #1093 le mesurera.
+
+**Décision (révisable par #1093, #1095 et #1098)** :
+
+1. Le chemin par défaut d'iOS est **direct** : schéma applicatif et messages avec réponse, aucune écoute, aucune exception ATS.
+   Le serveur de la bibliothèque reste sur option explicite pour le débogage ; **#1100 (repli loopback) n'est pas justifié par ces
+   mesures** et reste conditionné à une observation sur appareil.
+2. Le premier transport reprend le porteur de `DirectBridge` (octets en caractères, comme WebKitGTK) : plus rapide que la base64,
+   sans nouveau code de fil. Une voie `fetch` du schéma applicatif est réservée à un besoin de gros transferts, à mesurer alors.
+3. La version minimale proposée est **iOS et iPadOS 16.4** (voir l'ADR-022), sous réserve de la qualification de #1098.
+4. Les ressources du schéma sont servies sans compression.
+
 ## Autres possibilités des API natives
 
 Hors des canaux de messages mesurés ci-dessus, les API des moteurs offrent des possibilités que le HTML sur boucle
@@ -469,7 +531,9 @@ Chacun fera l'objet d'une issue dédiée :
    canal n'est remis qu'au document principal, et une page attachée par un canal n'appartient à aucun espace.
 3. Les mesures CEF sont ajoutées à cette ADR avec leur configuration (WebKitGTK, WebView2 et WKWebView sont mesurés).
    Sous WKWebView, le coût base64 et les règles du schéma applicatif sont vérifiés sur macOS et iOS ; le défaut de chaque adaptateur est arrêté d'après le transport complet.
+   **iOS mesuré le 2026-12-18 (#1091), sur simulateur** : voir « Mesures iOS » ; le transport complet reste à mesurer (#1093).
 4. Un prototype Android ou iOS charge ses ressources et échange ses messages sans serveur local.
+   **iOS rempli sur simulateur le 2026-12-18 (#1091)** : `test/tools/ios-spike/` ; pas encore sur appareil.
 
 ## Options écartées et motifs
 
