@@ -596,11 +596,20 @@ public:
 
 namespace webfront::frontend {
 struct WebKitGTKHost { };
-template <detail::webkitgtk::SandboxMode Mode>
+template <detail::webkitgtk::SandboxMode Mode, typename OptionsProvider = void>
 struct BasicWebKitGTKFrontend;
 #if defined(WEBFRONT_DISTRIBUTION) && WEBFRONT_DISTRIBUTION
 using WebKitGTKFrontend = BasicWebKitGTKFrontend<detail::webkitgtk::SandboxMode::distribution>;
 #else
 using WebKitGTKFrontend = BasicWebKitGTKFrontend<detail::webkitgtk::SandboxMode::development>;
 #endif
+/// WebKitGTKFrontend with the application's options: OptionsProvider::get() returns the ViewOptions of each opening.
+template <typename OptionsProvider>
+using WebKitGTKFrontendWithOptions = BasicWebKitGTKFrontend<
+#if defined(WEBFRONT_DISTRIBUTION) && WEBFRONT_DISTRIBUTION
+    detail::webkitgtk::SandboxMode::distribution,
+#else
+    detail::webkitgtk::SandboxMode::development,
+#endif
+    OptionsProvider>;
 }  // namespace webfront::frontend

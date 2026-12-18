@@ -33,7 +33,22 @@
 
 namespace webfront::frontend {
 
+/// What to do with a window whose web process was lost.
+enum class WebProcessRecovery { fail, reload };
+
+/// Told why the web process of a view was lost, on the interface thread, and answering what to do with its window.
+using WebProcessHandler = std::function<WebProcessRecovery(std::string_view reason)>;
+
 namespace detail {
+/// What a frontend does at a lost web process: without a handler, or when the handler throws, the window fails.
+[[nodiscard]] inline bool reloadsAfterWebProcessLoss(const WebProcessHandler& handler, std::string_view reason) noexcept {
+    try {
+        return handler && handler(reason) == WebProcessRecovery::reload;
+    } catch (...) {
+        return false;
+    }
+}
+
 /// A startup deadline a toolkit timer can hold: positive and below 2^31 milliseconds. A negative or huge count would
 /// otherwise wrap around when it becomes the unsigned argument of the timer.
 [[nodiscard]] inline unsigned timerMilliseconds(std::chrono::milliseconds timeout, std::string_view frontend) {
@@ -73,6 +88,10 @@ struct ViewOptions {
     /// WebView2 only: the profile folder; empty keeps the default. Last, so the members before it keep the order that
     /// WKWebViewOptions had.
     std::filesystem::path userDataFolder{};
+    /// WKWebView and WebKitGTK: the web process of a view was lost (a crash, a memory limit). Its pages are gone, with their
+    /// bridge connections: what waits for them fails. `reload` loads the window's page again in a new process, as a new `UI`;
+    /// `fail`, and no handler, end the window with an error. A process lost again asks again: bound the retries here.
+    WebProcessHandler webProcessLost{};
 
     /// A secondary window is built from the first one's: its visibility, its startup deadline and its test injections.
     void inherit(const ViewOptions& first) {
@@ -83,6 +102,7 @@ struct ViewOptions {
         downloadFinished   = first.downloadFinished;
         answerScriptDialog = first.answerScriptDialog;
         answerContextMenu  = first.answerContextMenu;
+        webProcessLost     = first.webProcessLost;
     }
 };
 
