@@ -5,7 +5,7 @@
 // WebFront — tests/web
 // Role: A real GTK 4 window with a WebKitGTK 6 view lends a surface of images to the graphics contract (ADR-031, #930).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes conformance, cpu-copy, import-refused, import-dmabuf, absent; exit 77 when the machine lacks what a mode proves
+// LLM: modes conformance, no-resolution, cpu-copy, import-refused, import-dmabuf, absent; exit 77 when the machine lacks what a mode proves
 
 #include "InputRegression.hpp"
 #include "XTestPointer.hpp"
@@ -692,6 +692,13 @@ int overlay() {
         "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;background:#e01010'></button></body></html>");
     require(!camouflaged.has_value(), "an opaque page of the scene's colour was qualified as an overlay");
     require(camouflaged.error().find("does not show through") != std::string::npos, "refused for another reason: " + camouflaged.error());
+    // A page given no viewport draws the probe's control all the same (#1048): the page's own answer refuses the display.
+    const auto unsized = window->qualifyOverlay(
+        "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
+        "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;background:#e01010'></button>"
+        "<script>Object.defineProperty(window,'devicePixelRatio',{value:Infinity})</script></body></html>");
+    require(!unsized.has_value(), "a page that says it has no usable viewport was qualified as an overlay");
+    require(unsized.error().find("no viewport") != std::string::npos, "refused for another reason: " + unsized.error());
     require(window->qualifyOverlay().has_value(), "the overlay did not qualify again");
     const auto offer = window->offer();
     for (const auto presentation : {gfx::Presentation::cpuImageCopy})
@@ -708,6 +715,35 @@ void pumpFor(gtk::Window& window, std::chrono::milliseconds duration) {
     while (std::chrono::steady_clock::now() < limit)
         if (!window.pump())
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
+}
+
+/// A session without a settings service leaves GTK's `gtk-xft-dpi` at -1 (#1048): the page must still get the widget's size.
+int noResolution() {
+    webfront::frontend::detail::webkitgtk::initialize();
+    auto&      a        = webfront::frontend::detail::webkitgtk::api();
+    const auto settings = a.settingsDefault();
+    require(settings, "GTK has no settings object");
+    a.objectSet(settings, "gtk-xft-dpi", -1, nullptr);
+    auto window = gtk::Window::create();
+    int  dpi    = 0;
+    a.objectGet(settings, "gtk-xft-dpi", &dpi, nullptr);
+    require(dpi == 96 * 1024, "no default resolution was given: gtk-xft-dpi is " + std::to_string(dpi));
+    window->show();
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->pictureSize().first >= 128;
+                      }),
+            "the window never got a size");
+    const auto view = window->mountHtml("<!doctype html><title>viewport</title>");
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->evaluate("document.title").value_or("") == "viewport";
+                      }),
+            "the page never loaded");
+    const auto size = window->evaluate("String(innerWidth>0 && innerHeight>0 && Number.isFinite(devicePixelRatio))");
+    require(size == std::optional<std::string>{"true"},
+            "the page has no viewport: " + window->evaluate("JSON.stringify([innerWidth,innerHeight])").value_or("?"));
+    return 0;
 }
 
 /// The common regression page (#999) with the events of a private X server: in the panel, beside the scene, or over it.
@@ -865,6 +901,8 @@ int main(int argc, char** argv) {
             return conformance(true);
         if (mode == "overlay")
             return overlay();
+        if (mode == "no-resolution")
+            return noResolution();
         if (mode == "input-regression")
             return inputRegression(false);
         if (mode == "input-by-hand" || mode == "input-by-hand-regions")  // docs/INPUT_DEVICE_QUALIFICATION.md
@@ -893,7 +931,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         std::cerr << "usage: webkitgtk_surface "
-                     "conformance|conformance-overlay|overlay|overlay-live|input-regression|input-regression-overlay|input-regression-regions|close|cpu-copy|"
+                     "conformance|conformance-overlay|overlay|no-resolution|overlay-live|input-regression|input-regression-overlay|input-regression-regions|"
+                     "close|cpu-copy|"
                      "import-refused|import-"
                      "dmabuf|absent\n";
         return 2;

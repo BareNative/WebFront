@@ -121,6 +121,8 @@ public:
     Object (*refSink)(Object)                                                     = symbol<decltype(refSink)>("g_object_ref_sink");
     Object (*objectNew)(std::uintptr_t, const char*, ...)                         = symbol<decltype(objectNew)>("g_object_new");
     void (*objectSet)(Object, const char*, ...)                                   = symbol<decltype(objectSet)>("g_object_set");
+    void (*objectGet)(Object, const char*, ...)                                   = symbol<decltype(objectGet)>("g_object_get");
+    Object (*settingsDefault)()                                                   = symbol<decltype(settingsDefault)>("gtk_settings_get_default");
     std::uintptr_t (*viewType)()                                                  = symbol<decltype(viewType)>("webkit_web_view_get_type");
     Object (*networkNew)(const char*, const char*)                                = symbol<decltype(networkNew)>("webkit_network_session_new");
     Object (*settings)(Object)                                                    = symbol<decltype(settings)>("webkit_web_view_get_settings");
@@ -210,6 +212,19 @@ inline void requireMainThread() {
         throw std::runtime_error("WebKitGTK: construct the application and call show()/open() on the process main thread");
 }
 
+/// GTK leaves `gtk-xft-dpi` at -1 in a session without a settings service (no portal, no XSETTINGS daemon: a compositor
+/// without a desktop, `gnome-shell --headless`), and a WebKitGTK view then lays its page out on a 0 x 0 viewport (#1048).
+/// Supplies the usual 96 DPI (in 1024ths) only then, before the first view exists; a resolution the session gives is kept.
+inline void defaultResolution() {
+    auto& a = api();
+    if (const auto settings = a.settingsDefault()) {
+        int dpi = 0;
+        a.objectGet(settings, "gtk-xft-dpi", &dpi, nullptr);
+        if (dpi <= 0)
+            a.objectSet(settings, "gtk-xft-dpi", 96 * 1024, nullptr);
+    }
+}
+
 inline void initialize(SandboxMode mode = SandboxMode::development) {
     requireMainThread();
     static std::atomic<bool> snapRepairClaimed{false};  // initialize() runs again from open(), threads may exist by then
@@ -267,6 +282,7 @@ inline void initialize(SandboxMode mode = SandboxMode::development) {
     acceptSandbox();
     if (!displayOpened)
         throw std::runtime_error("WebKitGTK: cannot open a display; set DISPLAY or WAYLAND_DISPLAY for a working desktop, or run under xvfb-run -a");
+    defaultResolution();
 }
 
 inline std::filesystem::path xdgRoot(const char* variable, const char* fallback) {
