@@ -181,8 +181,8 @@ const Scenario newDevice{
             require(proveSharedImage(machine.exchange, lent()).has_value());
             when("the engine gives a new factory", [&] {
                 machine.exchange.replaceFactory(std::make_shared<TestUiFactory>());
-                then("the proof starts again", [&] {
-                    check(machine.exchange.proofState() == UiProofState::unproven);
+                then("the proof is needed again, and nothing of the new device is offered before it", [&] {
+                    check(machine.exchange.proofState() == UiProofState::pending);
                 });
             });
         });
@@ -222,6 +222,18 @@ const Scenario provisionalFrames{
             machine.exchange.setProof(UiProofState::refused, "no");
             then("nothing is offered", [&] {
                 check(machine.exchange.acquire().error() == UiAcquireError::nothingYet);
+            });
+        });
+        given("a proof in use and a device replaced", [&] {
+            Machine               machine;
+            TestInterfaceProducer view{machine.exchange, 1, {4, 3}};
+            machine.exchange.setProof(UiProofState::confirmed);
+            machine.exchange.replaceFactory(std::make_shared<TestUiFactory>());
+            require(view.paint(1).has_value());
+            then("an image of the new device waits for its proof, whatever the adapter has begun", [&] {
+                check(machine.exchange.acquire().error() == UiAcquireError::nothingYet);
+                machine.exchange.setProof(UiProofState::confirmed);
+                check(machine.exchange.acquire().has_value());
             });
         });
         given("a proof nobody asked for", [&] {
@@ -282,10 +294,10 @@ const Scenario replacedDevice{
                 machine.exchange.replaceFactory(std::make_shared<TestUiFactory>());
                 then("the adapter is asked for a new proof, and the old one cannot settle the new device", [&] {
                     checkEqual(asked, 1);
-                    check(machine.exchange.proofState() == UiProofState::unproven);
+                    check(machine.exchange.proofState() == UiProofState::pending);
                     machine.exchange.setProof(UiProofState::confirmed, {}, epoch);
                     machine.exchange.setProof(UiProofState::refused, "late", epoch);
-                    check(machine.exchange.proofState() == UiProofState::unproven);
+                    check(machine.exchange.proofState() == UiProofState::pending);
                     machine.exchange.setProof(UiProofState::confirmed, {}, machine.exchange.proofEpoch());
                     check(machine.exchange.proofState() == UiProofState::confirmed);
                 });

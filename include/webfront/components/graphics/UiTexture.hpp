@@ -789,7 +789,10 @@ public:
             // Another device proves nothing of the earlier one's: the next image is the test of the new one.
             if (core->options.composition == Composition::uiTexture) {
                 ++core->proofEpoch;
-                core->proof      = UiProofState::unproven;
+                // A proof was in use: the new device must pass it, and none of its frames is offered before. Otherwise nobody
+                // asked for a proof, and none is required.
+                if (core->proof != UiProofState::unproven)
+                    core->proof = UiProofState::pending;
                 core->proofCause = {};
             }
             core->invalidateLocked(true, gone.textures);

@@ -719,15 +719,24 @@ inline void startOffscreenProof(graphics::UiTextureExchange exchange, const std:
         }
         return;
     }
+    if (exchange.proofState() == graphics::UiProofState::confirmed)
+        return;
     if (exchange.proofState() == graphics::UiProofState::pending) {
+        // A run of the current device under way keeps its test view and now answers to this view; another is of a device
+        // that was replaced, and a run of the new device is started.
+        bool taken = false;
         for (const auto& each : shared->proofRuns)
-            if (const auto open = std::static_pointer_cast<OffscreenProofRun>(each.lock()); open && open->exchange.sameAs(exchange))
+            if (const auto open = std::static_pointer_cast<OffscreenProofRun>(each.lock());
+                open && !open->settled && open->exchange.sameAs(exchange) && open->epoch == exchange.proofEpoch()) {
                 open->view = view;
+                taken      = true;
+            }
+        if (taken)
+            return;
+    } else if (exchange.proofState() == graphics::UiProofState::unproven)
+        exchange.setProof(graphics::UiProofState::pending);
+    else
         return;
-    }
-    if (exchange.proofState() != graphics::UiProofState::unproven)
-        return;
-    exchange.setProof(graphics::UiProofState::pending);
     auto run   = std::make_shared<OffscreenProofRun>(OffscreenProofRun{exchange, view, shared, exchange.proofEpoch()});
     run->self  = run;
     std::erase_if(shared->proofRuns, [](const auto& each) {
