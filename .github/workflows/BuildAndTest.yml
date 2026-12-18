@@ -440,6 +440,44 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps: *desktop-steps
 
+  # iOS and iPadOS on the simulator (#1098, docs/IOS.md): the unit scenarios that need nothing of a desktop, and real applications
+  # that load their page and bridge without any socket, lose their web content process and go to the background. Standard tier.
+  # Nothing here runs on a device; docs/PROJECT_STATUS.md says what that leaves unqualified.
+  ios-simulator:
+    if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
+    permissions:
+      contents: read
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-ios-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-ios-${{ runner.os }}-
+      - name: Report the toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes available
+      - name: Boot a simulator
+        id: simulator
+        run: echo "udid=$(test/mobile/BootSimulator.sh)" >> "$GITHUB_OUTPUT"
+      - name: Configure
+        run: cmake -S test/mobile -B build-ios -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/ios.cmake" -DENABLE_CACHE=OFF
+      - name: Build
+        run: cmake --build build-ios --parallel
+      - name: Unit scenarios on the simulator
+        run: test/mobile/RunUnitScenarios.sh "$PWD/build-ios/webfront_mobile_tests" "${{ steps.simulator.outputs.udid }}"
+      - name: Page, resources and bridge without a socket
+        run: test/mobile/RunUIKitDirectView.sh "$PWD/build-ios/webfront_uikit_direct_view.app" "${{ steps.simulator.outputs.udid }}"
+      - name: Lost web process, background and foreground
+        run: test/mobile/RunUIKitLifecycle.sh "$PWD/build-ios/webfront_uikit_lifecycle.app" "${{ steps.simulator.outputs.udid }}"
+
   # The Windows pull requests compile without optimization (desktop-native, Configure), so the push to develop, which keeps
   # /O2, leaves nothing they can reuse in the compiler cache. This build does: same options as theirs, no tests, and no pull
   # request waits for it (#978).
@@ -539,6 +577,29 @@ jobs:
       - name: Portability tests
         shell: bash
         run: ctest --test-dir build -C Release -L portability --output-on-failure --no-tests=error
+
+  # The iOS consumer (#1097, #1098): a project built outside the repository from an installed WebFront and from the generated Swift
+  # Package, then run on the simulator. Part of the portability tier.
+  ios-consumer:
+    if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-ios-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-ios-${{ runner.os }}-
+      - name: Boot a simulator
+        id: simulator
+        run: echo "udid=$(test/mobile/BootSimulator.sh)" >> "$GITHUB_OUTPUT"
+      - name: Consumer from the installed package and the Swift Package
+        run: test/mobile/RunIosConsumer.sh "${{ steps.simulator.outputs.udid }}"
 
   # find_package(WebFront) from the vcpkg overlay port and from the Conan recipe (docs/DISTRIBUTION.md): each installs the
   # package, with the network it needs for the pinned archives, then a consumer configures and builds Hello World with the

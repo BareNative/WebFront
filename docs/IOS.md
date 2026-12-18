@@ -114,6 +114,8 @@ ending the web content process for memory under pressure, and the time the syste
 
 ## Tests
 
+CI runs them: `ios-simulator` on every pull request (unit scenarios, one process each through `RunUnitScenarios.sh` as CTest does on a desktop, since several scenarios assume they are alone with the static state of the mock sockets; `RunUIKitDirectView.sh`, `RunUIKitLifecycle.sh`, on the simulator of the macOS runner) and `ios-consumer` weekly and into `master` (`RunIosConsumer.sh`). `test/mobile/BootSimulator.sh` boots a simulator for them. A failing job fails the check; nothing is skipped silently.
+
 `test/mobile/` builds the unit scenarios that need nothing of a desktop and `webfront_uikit_direct_view`, a real application that
 `test/mobile/RunUIKitDirectView.sh` installs on a booted simulator: it checks the handshake over the channel, calls in both directions,
 a 70,000-byte typed array, an error and a missing function, the view attestation, a second connection, the refusal of a frame, a POST

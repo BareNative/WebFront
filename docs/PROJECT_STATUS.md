@@ -294,11 +294,11 @@ WebFront enforces, on the side of C++.
   unit tests and a relay in the browser suite exercise. Only the direct view of WebKitGTK uses it: every other window loads
   its page over HTTP and opens a WebSocket, and a page attached over a channel belongs to no space ([ADR-017](adr/ADR-017-acces-direct-aux-frontends.md)).
 - iOS and iPadOS have an optional frontend, `UIKitWKWebViewFrontend` ([iOS](IOS.md)): the page, resources and bridge of a direct view
-  through the engine's scheme, no listening socket, run on the iOS 27.3 simulator only (level S3, no device, no CI job yet). Android has no
+  through the engine's scheme, no listening socket, run on the iOS simulator only (level S3, ADR-022): the CI job `ios-simulator` (every pull request) runs the unit scenarios, a real application (page, resources and bridge without a socket, two scenes, a killed web content process, background and foreground) and `ios-consumer` (weekly, and into `master`) builds a project from an installed package and the generated Swift Package. No physical iPhone or iPad was tried, the shared Jasmine suite does not run on iOS (the simulator checks of `test/mobile/` stand in for it), and a real suspension was not observed. Android has no
   frontend, and `NativeWebViewFrontend` still throws a diagnostic on both. Without the frontend: compiled for them, the library selects no desktop web view and starts no system
   command, and `NativeWebViewFrontend` and `DefaultBrowserFrontend` throw a diagnostic naming the platform. The guards
   are checked by simulation on a desktop host; the library was compiled and linked once with the Android NDK r30 at
-  API level 28. With Xcode 27.3 the library compiles for iOS 16.4 (simulator and `arm64` device) and 332 unit scenarios pass on the iOS 27.3 simulator (`test/mobile/`, level S3 in ADR-022); nothing ran on a physical device and no CI job covers it ([cross-compiling](CROSS_COMPILING.md)).
+  API level 28. With Xcode 27.3 the library compiles for iOS 16.4 (simulator and `arm64` device) and 332 unit scenarios pass on the iOS 27.3 simulator (`test/mobile/`, level S3 in ADR-022); nothing ran on a physical device; the simulator is covered by CI (above, [cross-compiling](CROSS_COMPILING.md)).
 - Bridge calls from JavaScript always return Promises and reject on failure, including `void`
   callbacks. Untyped C++ calls are fire-and-forget; typed calls return futures. Result types
   are scalar, string, tuple, numeric typed-array and packed bitset values, and the containers of the standard library
