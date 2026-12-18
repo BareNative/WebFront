@@ -4,6 +4,10 @@ Four things help to ship a WebFront application ([ADR-028](adr/ADR-028-distribut
 vcpkg port and Conan recipe, a CPack installer, a bill of materials and an optional verified updater. WebFront publishes no
 package, holds no key and runs no server: publishing, signing and serving updates are the application's.
 
+The packages of the platforms that are planned and not yet supported (an AAR for Android, a Swift Package for iOS, a Yocto
+layer, an ESP-IDF component) are the subject of a proposed decision, [ADR-033](adr/ADR-033-distribution-par-plateforme.md);
+none of them exists yet.
+
 ## Consuming WebFront as a package
 
 `cmake --install <build> --prefix <prefix>` of a top-level WebFront build (`WEBFRONT_INSTALL`, on by default there) installs
