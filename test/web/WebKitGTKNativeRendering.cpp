@@ -298,6 +298,16 @@ std::string translucentPanel(Stage& stage) {
     return {};
 }
 
+/// The page draws its panel when it gets to it, later on a loaded machine: the blend is waited for, as the picture of the scene is.
+std::string panelBlended(Stage& stage) {
+    std::string why;
+    pumpUntil(stage.window, [&] {
+        why = translucentPanel(stage);
+        return why.empty();
+    });
+    return why;
+}
+
 /// The script of the page stops answering: the engine presents and the window shows meanwhile. The page is blocked for longer
 /// than everything measured meanwhile can take (the waits below and two renderings of at most 2 s each, under 5.5 s), so that
 /// a slow rendering on a loaded machine never outlives the block and leaves nothing to say.
@@ -344,7 +354,7 @@ int hud(nativerender::Mode mode) {
         };
         if (auto why = shownMatches(stage, covered); !why.empty())
             return "under the page: " + why;
-        if (auto why = translucentPanel(stage); !why.empty())
+        if (auto why = panelBlended(stage); !why.empty())
             return why;
         for (const auto& [width, height] : {
                  std::pair{ 760, 520},
@@ -357,7 +367,7 @@ int hud(nativerender::Mode mode) {
                 return "the picture did not take the new size";
             if (auto why = shownMatches(stage, covered); !why.empty())
                 return "after a resize under the page: " + why;
-            if (auto why = translucentPanel(stage); !why.empty())
+            if (auto why = panelBlended(stage); !why.empty())
                 return "after a resize: " + why;
         }
         // What a second of the running scene gives, with the page above it.
