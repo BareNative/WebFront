@@ -477,6 +477,8 @@ jobs:
         run: test/mobile/RunUIKitDirectView.sh "$PWD/build-ios/webfront_uikit_direct_view.app" "${{ steps.simulator.outputs.udid }}"
       - name: Lost web process, background and foreground
         run: test/mobile/RunUIKitLifecycle.sh "$PWD/build-ios/webfront_uikit_lifecycle.app" "${{ steps.simulator.outputs.udid }}"
+      - name: Hello World example
+        run: test/mobile/RunIosExamples.sh "$PWD/build-ios-examples" "${{ steps.simulator.outputs.udid }}"
 
   # The Windows pull requests compile without optimization (desktop-native, Configure), so the push to develop, which keeps
   # /O2, leaves nothing they can reuse in the compiler cache. This build does: same options as theirs, no tests, and no pull

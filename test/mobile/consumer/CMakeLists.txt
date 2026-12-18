@@ -7,8 +7,10 @@ project(WebFrontIosConsumer LANGUAGES CXX)
 
 find_package(WebFront CONFIG REQUIRED)
 
-add_executable(consumer main.cpp index.html index.mjs)
-set_source_files_properties(index.html index.mjs PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+# The sources are those of the Hello World example: this project builds them from an installation, outside the repository's own build.
+set(_hello "${CMAKE_CURRENT_LIST_DIR}/../../../examples/ios/hello")
+add_executable(consumer "${_hello}/main.cpp" "${_hello}/index.html" "${_hello}/index.mjs")
+set_source_files_properties("${_hello}/index.html" "${_hello}/index.mjs" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 target_compile_features(consumer PRIVATE cxx_std_23)
 target_link_libraries(consumer PRIVATE WebFront::WebFront)
 webfront_link_uikit(consumer)
