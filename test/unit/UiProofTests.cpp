@@ -196,6 +196,44 @@ const Scenario newDevice{
         });
     }};
 
+const Scenario provisionalFrames{
+    "no frame is composed from shared images while their proof is open or after it was refused",
+    {"graphics", "texture", "proof"},
+    [] {
+        given("a view that painted while the proof is pending", [&] {
+            Machine               machine;
+            TestInterfaceProducer view{machine.exchange, 1, {4, 3}};
+            machine.exchange.setProof(UiProofState::pending);
+            require(view.paint(1).has_value());
+            then("nothing is offered to the engine", [&] {
+                check(machine.exchange.acquire().error() == UiAcquireError::nothingYet);
+            });
+            when("the proof is confirmed", [&] {
+                machine.exchange.setProof(UiProofState::confirmed);
+                then("the image already copied is offered", [&] {
+                    check(machine.exchange.acquire().has_value());
+                });
+            });
+        });
+        given("a refused proof", [&] {
+            Machine               machine;
+            TestInterfaceProducer view{machine.exchange, 1, {4, 3}};
+            require(view.paint(1).has_value());
+            machine.exchange.setProof(UiProofState::refused, "no");
+            then("nothing is offered", [&] {
+                check(machine.exchange.acquire().error() == UiAcquireError::nothingYet);
+            });
+        });
+        given("a proof nobody asked for", [&] {
+            Machine               machine;
+            TestInterfaceProducer view{machine.exchange, 1, {4, 3}};
+            require(view.paint(1).has_value());
+            then("frames are offered as before", [&] {
+                check(machine.exchange.acquire().has_value());
+            });
+        });
+    }};
+
 const Scenario laterAttempts{
     "a browser that paints its blank document first is asked again before the machine is refused",
     {"graphics", "texture", "proof"},

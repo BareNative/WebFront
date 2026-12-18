@@ -745,12 +745,15 @@ public:
 
     // ---- consumer ----
 
-    /// The last complete images. Never waits for the browser: the same images are given again while nothing new was painted.
+    /// The last complete images, none while the proof of shared images is open or refused. Never waits for the browser: the same images are given again while nothing new was painted.
     [[nodiscard]] std::expected<UiFrame, UiAcquireError> acquire() {
         std::lock_guard lock(core->mutex);
         if (core->stopped)
             return std::unexpected(UiAcquireError::stopped);
         if (!core->page.latest)
+            return std::unexpected(UiAcquireError::nothingYet);
+        // Shared images are provisional while their proof is open, and gone once it is refused: nothing is composed from them.
+        if (core->proof == UiProofState::pending || core->proof == UiProofState::refused)
             return std::unexpected(UiAcquireError::nothingYet);
         if (core->frames >= core->options.framesInFlight)
             return std::unexpected(UiAcquireError::tooManyInFlight);
