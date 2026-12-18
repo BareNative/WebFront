@@ -279,8 +279,8 @@ if(_browser_tests_available)
             webfront_use_own_profile(CodeSandbox-hidden code-sandbox)
             set_tests_properties(CodeSandbox-hidden PROPERTIES SKIP_RETURN_CODE 77)
         endif()
-        # The loss of the web process while a script runs (#994), where the test can provoke it.
-        if(WEBFRONT_WEBTEST_FRONTEND MATCHES "^(WKWebView|WebKitGTK)$")
+        # The loss of the web process while a script runs (#994), provoked in each engine.
+        if(WEBFRONT_WEBTEST_FRONTEND MATCHES "^(WKWebView|WebKitGTK|WebView2|CEF)$")
             add_test(NAME CodeViewProcessLoss COMMAND ${_code_engine_runner} $<TARGET_FILE:code_engine_tests> process-loss)
             webfront_set_browser_test_properties(CodeViewProcessLoss "${CMAKE_CURRENT_SOURCE_DIR}" 180)
             webfront_use_own_profile(CodeViewProcessLoss code-process-loss)

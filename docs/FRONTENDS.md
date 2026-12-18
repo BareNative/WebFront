@@ -154,8 +154,8 @@ initialization, frontend selection and unavailable-engine diagnostics. These tes
 ## Lost web process
 
 A view's page runs in a process of the engine that can be lost: a crash, or a memory limit, for instance under an agent's
-script (ADR-032). WKWebView and WebKitGTK tell the application through `ViewOptions::webProcessLost`, on the interface
-thread, with the reason in words, and do what it answers:
+script (ADR-032). WKWebView, WebKitGTK, WebView2 and CEF tell the application through `ViewOptions::webProcessLost`, on the
+interface thread, with the reason in words, and do what it answers:
 
 ```cpp
 struct Recovering {
@@ -168,14 +168,18 @@ struct Recovering {
         return options;
     }
 };
-using Frontend = webfront::frontend::WKWebViewFrontendWithOptions<Recovering>;   // or WebKitGTKFrontendWithOptions
+// or WebKitGTKFrontendWithOptions, WebView2FrontendWithOptions, CEFFrontendWithOptions
+using Frontend = webfront::frontend::WKWebViewFrontendWithOptions<Recovering>;
 ```
 
 - `reload` loads the window's page again in a new process. The pages of the lost process are gone with their bridge
   connections: a pending call fails, a running agent's script ends with `webfront.code.viewlost`, and the page that
   connects is a new `UI`. The application attaches its state again as after a reconnection (`onUIStarted`, `ui.pageId()`);
   the next script runs in the new page.
-- `fail`, the default without a handler, ends the window: `show()` throws with the reason.
+- `fail` ends the window: `show()` throws with the reason. Without a handler the same happens, except with CEF, which
+  keeps its window as before, dead page and all.
+- With WebView2, only a lost renderer can load again: a lost browser process is told, then ends the window whatever the
+  answer. A windowed CEF application has no secondary windows.
 - A process lost again asks again. Bound the retries, as above: a page that always exhausts its memory would otherwise be
   reloaded without end.
 

@@ -5,7 +5,7 @@
 // WebFront — tests/web
 // Role: The loss of a view's web process while an agent's script runs: it is told, the script fails, the view comes back and runs the next one (#994).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: WKWebView and WebKitGTK; each provokes the loss its own way (provokeLoss), the rest is common
+// LLM: one provokeLoss per engine (WKWebView, WebKitGTK, WebView2, CEF), the rest is common
 
 #include "CodeEngineApp.hpp"
 #include <webfront/mcp/Application.hpp>
@@ -24,9 +24,9 @@
     #include <csignal>
 
     #include <objc/message.h>
+#elif defined(_WIN32)
+    #include <tlhelp32.h>
 #endif
-
-#if (defined(__APPLE__) && defined(WEBFRONT_EMBED_WKWEBVIEW)) || defined(WEBFRONT_EMBED_WEBKITGTK)
 
 namespace web_process_loss {
 
@@ -58,7 +58,14 @@ struct Recovering {
     }
 };
 
-    #if defined(__APPLE__)
+#if defined(WEBFRONT_EMBED_CEF)
+using Frontend = webfront::frontend::CEFFrontendWithOptions<Recovering>;
+
+/// Crashes the render process, on the interface thread.
+void provokeLoss(const webfront::frontend::NativeWindowHandle& window) {
+    static_cast<CefBrowser*>(window.pointer)->GetHost()->ExecuteDevToolsMethod(0, "Page.crash", nullptr);
+}
+#elif defined(__APPLE__)
 using Frontend = webfront::frontend::WKWebViewFrontendWithOptions<Recovering>;
 
 /// Kills the view's web content process, on the interface thread.
@@ -71,7 +78,33 @@ void provokeLoss(const webfront::frontend::NativeWindowHandle& window) {
     if (process > 0)
         kill(process, SIGKILL);
 }
-    #else
+#elif defined(_WIN32)
+using Frontend = webfront::frontend::WebView2FrontendWithOptions<Recovering>;
+
+/// Kills the processes the browser process started, the renderer among them: WebView2 restarts the auxiliary ones itself.
+void provokeLoss(const webfront::frontend::NativeWindowHandle&) {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("no process list");
+    std::vector<PROCESSENTRY32W> processes;
+    PROCESSENTRY32W              entry{.dwSize = sizeof(PROCESSENTRY32W)};
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
+        processes.push_back(entry);
+    CloseHandle(snapshot);
+    for (const auto& browser : processes) {
+        if (browser.th32ParentProcessID != GetCurrentProcessId() || std::wstring_view(browser.szExeFile) != L"msedgewebview2.exe")
+            continue;
+        for (const auto& child : processes) {
+            if (child.th32ParentProcessID != browser.th32ProcessID)
+                continue;
+            if (const HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, child.th32ProcessID)) {
+                TerminateProcess(process, 1);
+                CloseHandle(process);
+            }
+        }
+    }
+}
+#else
 using Frontend = webfront::frontend::WebKitGTKFrontendWithOptions<Recovering>;
 
 void provokeLoss(const webfront::frontend::NativeWindowHandle& window) {
@@ -92,7 +125,7 @@ void provokeLoss(const webfront::frontend::NativeWindowHandle& window) {
     if (void* view = find(window.pointer))
         reinterpret_cast<void (*)(void*)>(dlsym(web, "webkit_web_view_terminate_web_process"))(view);
 }
-    #endif
+#endif
 
 using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>, Frontend>;
 using UI  = App::UI;
@@ -189,6 +222,7 @@ int run() {
                 const auto second = pages.at(1);
                 expect(second.has_value(), "the page is loaded again and connects");
                 if (second) {
+                    expect(second->isEmbeddedView(), "the new page proves it is the application's view");
                     auto next = start(*second, "return 2 + 3;");
                     expect(next.wait_for(30s) == std::future_status::ready && next.get().value == "5", "the next script runs in the new page");
                 }
@@ -228,11 +262,3 @@ int runWebProcessLoss() {
         return 1;
     }
 }
-
-#else
-
-int runWebProcessLoss() {
-    return 77;  // this frontend has no way here to provoke the loss
-}
-
-#endif

@@ -238,13 +238,14 @@ private:
     }
 };
 
-struct CEFFrontend : EmbeddedFrontend<CEFFrontend> {
+/** @brief What CEFFrontend and CEFFrontendWithOptions share: the CEF calls the facade needs. */
+struct CEFNative {
     // CEF is initialized and run on the process main thread; another thread is not a qualified configuration.
     static constexpr bool             requiresMainThread = true;
-    static constexpr bool             secondaryWindows   = false;  // (#616)
-    static constexpr bool             compiled           = true;   // without CEF the functions of cef:: throw their own diagnostic
+    static constexpr bool             secondaryWindows   = false;        // (#616)
+    static constexpr bool             compiled           = true;         // without CEF the functions of cef:: throw their own diagnostic
     static constexpr std::string_view name               = "CEFFrontend";
-    using Host                                           = CEFFrontend;
+    using Host                                           = CEFFrontend;  // one host, whatever the options
     using Options                                        = ViewOptions;
 
     static void initialize() {
@@ -255,12 +256,26 @@ struct CEFFrontend : EmbeddedFrontend<CEFFrontend> {
         }
     }
     static void openNative(std::string_view address, std::string_view port, std::string_view file, const Options& options) {
-        cef::open(address, port, file, options.contentPolicy, options.window, options.launch, options.answerContextMenu);
+        cef::open(address, port, file, options.contentPolicy, options.window, options.launch, options.answerContextMenu, options.webProcessLost);
     }
     static void closeNative([[maybe_unused]] const NativeWindowHandle& window) {
 #ifdef WEBFRONT_EMBED_CEF
         cef::closeBrowser(window.pointer);
 #endif
+    }
+};
+
+struct CEFFrontend : CEFNative, EmbeddedFrontend<CEFFrontend> {
+    // Both bases name initialize(): the toolkit's own is the one to call.
+    using CEFNative::initialize;
+};
+
+/** @brief CEFFrontend with the application's options: OptionsProvider::get() returns the ViewOptions of each opening. */
+template <typename OptionsProvider>
+struct CEFFrontendWithOptions : CEFNative, EmbeddedFrontend<CEFFrontendWithOptions<OptionsProvider>> {
+    using CEFNative::initialize;
+    static ViewOptions defaultOptions() {
+        return OptionsProvider::get();
     }
 };
 

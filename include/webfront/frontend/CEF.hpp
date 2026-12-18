@@ -17,6 +17,7 @@
 #include "CEFPaths.hpp"
 #include "DefaultBrowser.hpp"
 #include "Downloads.hpp"
+#include "EmbeddedFrontend.hpp"
 #include "NativeWindow.hpp"
 #include "ProfileLease.hpp"
 #include "ScriptDialogs.hpp"
@@ -712,6 +713,9 @@ public:
     /// The Chrome runtime already shows its own file dialog and saves downloads; these two hooks only exist for tests.
     /// Test injection: answers <input type="file"> without a dialog (an empty list cancels). Unset keeps the engine's dialog.
     std::function<std::vector<std::string>()> chooseFiles;
+    /// ViewOptions::webProcessLost: without it, a window whose render process ended is left as CEF leaves it.
+    frontend::WebProcessHandler webProcessLost;
+    std::string                 loadedUrl;  ///< What the window loaded, loaded again after a lost render process.
     /// Test injection: a non-empty folder receives downloads without a "save as" dialog.
     std::filesystem::path                          downloadDirectory;
     frontend::detail::DownloadReservations         downloadReservations;
@@ -810,6 +814,20 @@ public:
         }
         if (!reserved.empty())
             downloadReservations.release(reserved);
+    }
+
+    void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, TerminationStatus, int, const CefString& error) override {
+        if (!webProcessLost)
+            return;
+        const auto reason = "the render process ended: " + error.ToString();
+        const auto frame  = browser->GetMainFrame();
+        if (frontend::detail::reloadsAfterWebProcessLoss(webProcessLost, reason)) {
+            log::warn("CEF: {}; loading the page again", reason);
+            frame->LoadURL(loadedUrl);
+        } else {
+            navigationFailure = "CEF: web process terminated, " + reason;  // thrown once the loop has ended
+            browser->GetHost()->CloseBrowser(true);
+        }
     }
 
     bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request, bool, bool) override {
@@ -1140,6 +1158,7 @@ inline void openWindow(std::string                                            ur
         extraInfo->SetString(ViewSecretRenderApp::secretKey, launch.secret);
         extraInfo->SetString(ViewSecretRenderApp::originKey, launch.origin);
     }
+    client->loadedUrl                      = url;
     CefRefPtr<CefBrowserView> browser_view = CefBrowserView::CreateBrowserView(client, url, browser_settings, extraInfo, nullptr, nullptr);
 
     // Create a window delegate for controlling the window appearance
@@ -1219,10 +1238,16 @@ inline void open(std::string_view                                       address,
                  const ContentPolicy&                                   policy            = {},
                  const WindowOptions&                                   window            = {},
                  const ViewLaunch&                                      launch            = {},
-                 std::function<std::optional<std::string>(const Menu&)> answerContextMenu = {}) {
+                 std::function<std::optional<std::string>(const Menu&)> answerContextMenu = {},
+                 frontend::WebProcessHandler                            webProcessLost    = {}) {
+    CefRefPtr<SimpleCEFClient> client;
+    if (webProcessLost) {
+        client                 = new SimpleCEFClient(webfront::detail::BoundContentPolicy{});  // openWindow gives it the policy
+        client->webProcessLost = std::move(webProcessLost);
+    }
     detail::openWindow(frontend::detail::applicationUrl(address, port, file, launch.origin),
                        webfront::detail::BoundContentPolicy{frontend::detail::applicationUrl(address, port, "", launch.origin), policy},
-                       nullptr,
+                       client,
                        {},
                        window,
                        false,
@@ -1251,7 +1276,8 @@ inline void open(std::string_view /*address*/,
                  const ContentPolicy&                                   = {},
                  const WindowOptions&                                   = {},
                  const ViewLaunch&                                      = {},
-                 std::function<std::optional<std::string>(const Menu&)> = {}) {
+                 std::function<std::optional<std::string>(const Menu&)> = {},
+                 frontend::WebProcessHandler                            = {}) {
     throw std::runtime_error("webfront::frontend::CEFFrontend requires CEF support, but this build was configured with "
                              "WEBFRONT_EMBED_CEF=OFF. Reconfigure with -DWEBFRONT_EMBED_CEF=ON to use the embedded CEF frontend.");
 }
