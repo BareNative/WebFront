@@ -252,7 +252,7 @@ fiable qui agit avec les droits du jeton MCP, pas davantage.
 | **Mémoire du script — moyenne** | Aucune : **rien ne la borne** dans une vue web. Une allocation sans fin est observée sur chaque moteur (#951). | Elle peut ralentir ou tuer la vue ; l'application doit rester utilisable et l'exécution suivante réussir. À défaut, cela est consigné comme limite, pas masqué. Constaté (version 1.6) : voir « Essais et écarts » ; reprise suivie par #994. |
 | Un résultat d'outil injecte des consignes — élevée | Un résultat d'outil est une **donnée** : le script peut la transmettre au modèle comme tout autre appel ; documenté. | Le script ne rend pas le texte moins dangereux, il le déplace. |
 | Une page sans preuve fabrique un résultat — élevée | Seule une vue prouvée ou cachée par l'application exécute (section 4). | Une vue compromise par une dépendance embarquée parle au modèle (déjà dans l'ADR-030). |
-| Messages forgés ou en inondation entre cadre et page — moyenne | Source vérifiée, échange lié à son exécution, messages tardifs écartés, volume borné. | À qualifier sur chaque moteur (#951). |
+| Messages forgés ou en inondation entre cadre et page — moyenne | Source vérifiée, échange lié à son exécution, messages tardifs écartés, volume borné : le cadre arrête le Worker qui poste plus de 40 000 messages et termine par `webfront.code.limit`, pour qu'aucune file ne survive à l'exécution (#1067). | À qualifier sur chaque moteur (#951). |
 
 ## Liens avec les ADR existants
 

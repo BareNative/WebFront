@@ -285,7 +285,12 @@ inline constexpr std::string_view sandbox = R"JS(
     "use strict";
     const host = window.parent;
     const harden = %%HARDEN%%;
-    let worker = null, address = null, key = null;
+    let worker = null, address = null, key = null, received = 0, over = false;
+    // A script that posts without end leaves a queue of messages that this frame, and the page when it shares its thread,
+    // must still dispatch after the run was stopped, delaying the next run by seconds (#1067). What a script may post is
+    // bounded where it is received, as its results are: far above the 2000 lines of log the page relays and the calls it
+    // allows, beyond which the Worker is stopped and the run ends.
+    const maxMessages = 40000;
     const send = (message) => host.postMessage(Object.assign({key}, message), "*");
     const fail = (message) => send({type: "done", ok: false, value: "null", code: "webfront.code.script", message});
     const text = (value, limit) => typeof value === "string" ? value.slice(0, limit) : "";
@@ -317,7 +322,18 @@ inline constexpr std::string_view sandbox = R"JS(
             fail("The Worker could not start: " + error.message);
             return;
         }
-        worker.onmessage = (event) => forward(event.data);
+        worker.onmessage = (event) => {
+            if (over)
+                return;
+            if (++received > maxMessages) {
+                over = true;
+                worker.onmessage = null;
+                worker.terminate();
+                send({type: "done", ok: false, value: "null", code: "webfront.code.limit", message: "The script posted more than " + maxMessages + " messages"});
+                return;
+            }
+            forward(event.data);
+        };
         worker.onerror = (event) => {
             event.preventDefault();
             fail(text(event.message, 4096) || "The script could not be loaded");

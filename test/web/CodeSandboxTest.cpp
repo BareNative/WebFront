@@ -187,8 +187,22 @@ struct Suite {
             started.set_value();
         }));
         started.get_future().wait();
-        if (wait.wait_for(expireAfter) != std::future_status::ready)
+        if (wait.wait_for(expireAfter) != std::future_status::ready) {
+            // A long delay used up is not what a test asked for: say what the page does then, so that a failure on a slow machine
+            // shows whether the frame never started the script or the page was busy (#1067). The short delays of the floods are
+            // expected to run out and cost nothing more.
+            if (expireAfter >= 5s) {
+                auto       answer  = view.jsFunction<int>("probeFrames")();
+                const auto asked   = std::chrono::steady_clock::now();
+                const bool replied = answer.wait_for(3s) == std::future_status::ready;
+                std::cerr << "A script did not end within " << milliseconds(expireAfter) << " ms: the page "
+                          << (replied ? "answered after " + std::to_string(milliseconds(std::chrono::steady_clock::now() - asked)) + " ms with "
+                                            + std::to_string(answer.get()) + " frame(s)"
+                                      : std::string("did not answer within 3000 ms"))
+                          << '\n';
+            }
             execution->expire();
+        }
         return wait.get();
     }
 
@@ -417,6 +431,18 @@ void cases(Suite& suite, Witness& witness, const Counter& counter, const std::st
             std::cout << "flood of " << name << ": ended " << outcome.code << " after " << milliseconds(ended - start) << " ms, page answered in "
                       << milliseconds(answered - ended) << " ms\n";
         }
+    }
+    // What a script posts is bounded where the frame receives it: past the bound the Worker is stopped and the run ends at once,
+    // not at its delay, and what it left in the queue is short (#1067).
+    {
+        const auto start   = std::chrono::steady_clock::now();
+        const auto outcome = suite.run("for (let i = 0; i < 100000; ++i) self.postMessage({type: 'junk'});\nawait new Promise(() => { });", code::Reach::run, 10s);
+        suite.expect(!outcome.succeeded && outcome.code == code::codes::limit && outcome.message.find("messages") != std::string::npos,
+                     "a script that posts without end is stopped by the frame: " + valueOf(outcome));
+        suite.expect(std::chrono::steady_clock::now() - start < 8s, "it is stopped before its delay");
+        suite.expect(suite.frames() == 0, "the frame of the script that posted without end is gone");
+        const auto next = suite.run("return 8;");
+        suite.expect(next.succeeded && next.value == "8", "the next script runs after the posts: " + valueOf(next));
     }
     // Memory: nothing bounds it. The probe allocates up to a size of its own, then records how far the engine let it go. The
     // default is modest so that an ordinary run does not weigh on the machine; WEBFRONT_CODE_MEMORY_MIB asks for more.
