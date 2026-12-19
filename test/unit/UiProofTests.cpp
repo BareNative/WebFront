@@ -28,7 +28,7 @@ UiPixels expectedPixels(UiPixelFormat format = UiPixelFormat::bgra8) {
     pixels.bytes.resize(pixels.stride * uiProofSize.height);
     for (std::uint32_t y = 0; y < uiProofSize.height; ++y)
         for (std::uint32_t x = 0; x < uiProofSize.width; ++x) {
-            const auto& colour = uiProofColours[(y >= 32 ? 2 : 0) + (x >= 32 ? 1 : 0)];
+            const auto& colour = uiProofColours[(y >= 32 ? 2U : 0U) + (x >= 32 ? 1U : 0U)];
             auto*       at     = pixels.bytes.data() + y * pixels.stride + x * 4;
             at[0]              = format == UiPixelFormat::bgra8 ? colour.blue : colour.red;
             at[1]              = colour.green;
