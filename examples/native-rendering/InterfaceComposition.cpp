@@ -299,15 +299,21 @@ int run(const Options& options) {
     }
 
     // Ready: the page spoke, and either its first image is there or the view said why there will be none.
+    // Shared images are provisional until the test image went through this engine (ADR-031, section 11.6): the proof runs
+    // beside the interface's own view, so the page loads meanwhile. A refusal ends the interface's view with its cause.
+    const auto proved = [](View& shown) {
+        const auto state = shown.container->sharedImagesProof();
+        return state == graphics::UiProofState::confirmed || state == graphics::UiProofState::notNeeded;
+    };
     const auto ready = [&](View& shown) {
         static_cast<void>(loop.until(
             [&] {
                 const std::scoped_lock lock{mutex};
-                return !shown.container->failure().empty() || (browser && shown.exchange.statistics().copies > 0);
+                return !shown.container->failure().empty() || (browser && shown.exchange.statistics().copies > 0 && proved(shown));
             },
             10s));
         const std::scoped_lock lock{mutex};
-        return browser.has_value() && shown.container->failure().empty() && shown.exchange.statistics().copies > 0;
+        return browser.has_value() && shown.container->failure().empty() && shown.exchange.statistics().copies > 0 && proved(shown);
     };
     // 77 says that this machine cannot do what was asked: shared images only. A CPU path that fails is a failure.
     if (!view || !ready(*view)) {

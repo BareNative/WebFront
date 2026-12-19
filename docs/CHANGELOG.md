@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- Shared images of a windowless CEF view (`uiTexture`) are provisional until a test image of four colours went through the engine: `UiTextureExchange::proofState()`, `graphics::proveSharedImage`, `UiTexture::read()`, `OffscreenContainer::sharedImagesProof()`; a refusal ends the interface's view with its cause and the application takes the fallback it listed ([ADR-031](adr/ADR-031-surface-de-rendu-natif.md), #1075)
 - A WebKitGTK window can load its pages without HTTP, from the origin `webfront://app`: `WebFrontConfig::directView`, and `listen = false` to bind no socket at all; Windows has no direct view ([direct view](FRONTENDS.md#direct-view), ADR-017, #1104)
 - The bridge of a direct WebKitGTK view goes through the view's own channel, so an application can run with no socket at all; it is not faster than the WebSocket, a framed page has no bridge there and such a page belongs to no space ([direct view](FRONTENDS.md#direct-view), ADR-017, #1105)
 - The bridge no longer depends on a WebSocket: `app.attachTransport()` connects a page through the message channel of a view (`weblink::ChannelTransport`), and `WebFront.js` uses the channel an adapter defined before the page's scripts; browsers keep the WebSocket and no frontend uses the channel yet ([direct engine access](FRONTENDS.md#direct-engine-access), ADR-017, #1103)
