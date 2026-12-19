@@ -20,6 +20,8 @@ android {
     defaultConfig {
         minSdk = 28  // the floor of the library (ADR-022)
         buildConfigField("String", "WEBFRONT_VERSION", "\"$webfrontVersion\"")
+        // The native frontend finds the Java host by name: an application that shrinks or obfuscates keeps it.
+        consumerProguardFiles("consumer-rules.pro")
     }
     externalNativeBuild {
         cmake {

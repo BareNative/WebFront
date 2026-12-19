@@ -45,9 +45,9 @@ public final class WebFrontView {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Map<Long, JavaScriptReplyProxy> replies = new HashMap<>();
     private WebView web;
-    private long session;
+    // Written on the main thread, read by the engine's request threads.
+    private volatile long session;
     private long lastHandle;
-    private boolean debuggable;
 
     /** Creates the WebView in {@code activity}; call it on the main thread. */
     public WebFrontView(Activity activity) {
@@ -86,7 +86,6 @@ public final class WebFrontView {
             throw new IllegalStateException("The WebView of this device lacks WEB_MESSAGE_LISTENER or DOCUMENT_START_SCRIPT: update the Android System WebView");
         }
         session = id;
-        debuggable = devTools;
         WebView.setWebContentsDebuggingEnabled(devTools);
         final WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);

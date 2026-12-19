@@ -52,6 +52,8 @@ page is `https://appassets.androidplatform.net/<page>`, the origin of `WebViewAs
 
 - **Requires** a WebView with `WEB_MESSAGE_LISTENER` and `DOCUMENT_START_SCRIPT` (androidx.webkit 1.18.0 is a dependency of the AAR);
   `show()` fails with a message that says so when the device's WebView lacks them.
+- **Shrinking.** The native frontend finds `WebFrontView` by name: the AAR ships consumer rules that keep it, and `android-direct-view` builds its
+  application with R8 shrinking and renaming on, which fails without them.
 - **Strings only.** Messages cross as strings (the bytes of the bridge as characters); the measures of #1081 favour `ArrayBuffer` messages
   from 256 KiB (3.7 ms against 25 ms for 1 MiB). It is not done yet.
 - **No request body.** `shouldInterceptRequest` gives no body: a `POST` to the application's resources reaches it empty. Use the bridge.

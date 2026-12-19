@@ -19,7 +19,12 @@ android {
         prefab = true  // the headers of WebFront come from the AAR, as a Prefab package
     }
     buildTypes {
-        debug { isDebuggable = true }  // run-as reads the result
+        // run-as reads the result; the code is shrunk and renamed as a release's is, which the rules shipped in the AAR must survive
+        debug {
+            isDebuggable = true
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
     }
     externalNativeBuild {
         cmake {
