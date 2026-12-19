@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- The example of native rendering connects its X11 window to the X input method with `--ime` (`--ime-inject` checks the page's side of a composition); `OffscreenViewOptions::textInputChanged` and `graphics::candidateSpot` serve a host's own input method ([native rendering](NATIVE_RENDERING.md#inputs-of-a-windowless-view), #1077)
 - A loss of the engine's device under a copy or a held frame, and a device that cannot create textures, are replayed without a GPU in `UiTextureTests`; the run of `CEFOffscreenRendering` that had no GPU process to stop ends skipped instead of passed ([native rendering](NATIVE_RENDERING.md#a-windowless-cef-view), #1076)
 - Shared images of a windowless CEF view (`uiTexture`) are provisional until a test image of four colours went through the engine: `UiTextureExchange::proofState()`, `graphics::proveSharedImage`, `UiTexture::read()`, `OffscreenContainer::sharedImagesProof()`; a refusal ends the interface's view with its cause and the application takes the fallback it listed ([ADR-031](adr/ADR-031-surface-de-rendu-natif.md), #1075)
 - A WebKitGTK window can load its pages without HTTP, from the origin `webfront://app`: `WebFrontConfig::directView`, and `listen = false` to bind no socket at all; Windows has no direct view ([direct view](FRONTENDS.md#direct-view), ADR-017, #1104)
