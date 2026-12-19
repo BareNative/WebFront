@@ -13,6 +13,7 @@
 #include "../Platform.hpp"
 #include "../ViewAssociation.hpp"
 #include "Action.hpp"
+#include "AndroidWebView.hpp"
 #include "CEF.hpp"
 #include "CloseRequest.hpp"
 #include "DefaultBrowser.hpp"

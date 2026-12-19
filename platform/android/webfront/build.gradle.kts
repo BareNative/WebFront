@@ -50,6 +50,12 @@ android {
     }
 }
 
+dependencies {
+    // The Java side of the frontend (WebFrontView) uses the WebView's message listener and document-start scripts (ADR-017); the application
+    // gets the library through the AAR's metadata.
+    api("androidx.webkit:webkit:1.18.0")
+}
+
 afterEvaluate {
     publishing {
         publications {

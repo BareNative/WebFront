@@ -201,6 +201,8 @@ include(WebFrontVideo)
 include(WebFrontGraphics)
 # webfront_link_uikit(): the iOS frontend, opt in (docs/IOS.md).
 include(WebFrontUIKit)
+# webfront_link_android_webview(): the Android frontend, opt in (docs/ANDROID.md).
+include(WebFrontAndroid)
 include(WebFrontSharedImages)
 
 if(WEBFRONT_ENABLE_TESTING OR WEBFRONT_ENABLE_FUZZING)

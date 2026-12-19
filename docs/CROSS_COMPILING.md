@@ -12,11 +12,11 @@ in [ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md); the platforms that a
 | --- | --- |
 | Linux aarch64, built on the target | Qualified, tested in CI ([tiers](TEST_TIERS.md)) |
 | Linux aarch64, cross-compiled | Configuration rules below; no CI job runs it |
-| Android | The library and its mobile unit tests compile for `x86_64` and `arm64-v8a` with NDK r30 and the tests pass on an emulator in CI (`android-emulator`); no frontend, no supported level, no device ([profile](adr/ADR-022-profils-et-niveaux-de-support.md)) |
+| Android | The library and its mobile unit tests compile for `x86_64` and `arm64-v8a` with NDK r30 and the tests pass on an emulator in CI (`android-emulator`); `AndroidWebViewFrontend` ([Android](ANDROID.md)) shows a page on the emulator (`android-direct-view`); no supported level, no device ([profile](adr/ADR-022-profils-et-niveaux-de-support.md)) |
 | iOS, iPadOS | The library and a part of the unit tests compile for the simulator and for a device (`arm64`) with Xcode, and run on the simulator; no frontend, no supported level, no CI job |
 
 Nothing in this table but its first line is a supported platform. A mobile application cannot show an interface yet:
-the Android and iOS frontends are planned work.
+the frontends of Android and iOS are optional and tried on an emulator and a simulator only.
 
 ## The target is named once
 

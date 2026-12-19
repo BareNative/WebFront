@@ -225,7 +225,7 @@ private:
         std::string script = R"JS((() => {
     if (location.origin !== "@ORIGIN@" || window.top !== window) return;
 @LOOKUP@)JS";
-        script += R"JS(
+        script            += R"JS(
     const carriers = new Map();
     let lastNumber = 0;
     let waiting = false;

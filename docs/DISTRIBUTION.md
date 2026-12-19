@@ -129,14 +129,16 @@ target_link_libraries(app PRIVATE webfront::webfront)
 The package holds the headers of the library with the pinned stdnet and stdexec merged in, no `.so` or `.a`, and no permission:
 the application's manifest asks for none while the transport is direct (ADR-017). A host and headers of different versions are
 refused: the application's native code passes `webfront::version` to `WebFrontHost.requireHeaders`, which throws and names both. The
-AAR has no frontend yet: it comes with the stories that follow in epic #1079, and nothing here says that Android is supported
-(`docs/PROJECT_STATUS.md`). The application's resources (`NativeAppWithAssets<Provider>`) are compiled into its library: nothing is
+AAR also holds the Java side of the Android frontend, `org.webfront.android.WebFrontView` (`docs/ANDROID.md`), which depends on
+androidx.webkit; nothing here says that Android is supported (`docs/PROJECT_STATUS.md`). The application's resources (`NativeAppWithAssets<Provider>`) are compiled into its library: nothing is
 downloaded at run time.
 
 `test/mobile/RunAndroidConsumer.sh` does all of it: it installs, writes the package, publishes the AAR, builds the consumer from that
 Maven directory alone (outside the repository), checks that the AAR holds no compiled library, and runs the consumer on an emulator,
 which reports the version of the headers and checks that another is refused. `webfront_write_sbom()` lists the system WebView when
-you ask for it with `ENGINES AndroidWebView` (no Android frontend exists yet to enable it by itself).
+you ask for it with `ENGINES AndroidWebView` (the application that uses `AndroidWebViewFrontend` says so).
+`test/mobile/RunAndroidDirectView.sh` does the same for an application that shows a page through the frontend, with no permission and no
+listening socket.
 
 ## Installers
 

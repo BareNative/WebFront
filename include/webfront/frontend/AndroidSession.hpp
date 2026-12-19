@@ -56,9 +56,9 @@ public:
 
 /// What the engine gets for a request of its origin: a status, header fields and a body.
 struct Resource {
-    int                                                 status = 0;
-    std::vector<std::pair<std::string, std::string>>    headers;
-    std::string                                         body;
+    int                                              status = 0;
+    std::vector<std::pair<std::string, std::string>> headers;
+    std::string                                      body;
 };
 
 /// What the engine does with a navigation.
@@ -81,10 +81,7 @@ enum class NavigationDecision { allow, external, block };
 class Session {
 public:
     Session(std::shared_ptr<HostPort> given, std::string address, ViewOptions given_options)
-        : host(std::move(given)),
-          options(std::move(given_options)),
-          policy(address, options.contentPolicy),
-          url(std::move(address)) {
+        : host(std::move(given)), options(std::move(given_options)), policy(address, options.contentPolicy), url(std::move(address)) {
         if (!host)
             throw std::invalid_argument("An Android session needs its host");
         if (!options.launch.direct)
@@ -126,21 +123,27 @@ public:
         return engineOrigin;
     }
 
-    /// From any request thread of the engine: the answer of the application's server to a request of the engine's origin, or nothing when
-    /// it did not answer (the application shut down, the exchange failed): the request then fails in the view. Blocks.
-    [[nodiscard]] std::optional<Resource> resource(std::string_view method,
-                                                   std::string_view requestUrl,
-                                                   const std::vector<std::pair<std::string, std::string>>& headers) {
+    /// From any request thread of the engine: the answer of the application's server to a request of the engine's origin (a 503 when it
+    /// did not answer: the application shut down, the exchange failed), and nothing for another origin. Blocks.
+    [[nodiscard]] std::optional<Resource>
+    resource(std::string_view method, std::string_view requestUrl, const std::vector<std::pair<std::string, std::string>>& headers) {
         const auto target = targetOf(requestUrl);
-        if (!target || closed.load())
-            return std::nullopt;
+        if (!target)
+            return std::nullopt;  // another origin: the engine's own rules and the content policy decide, never this session
+        if (closed.load())
+            return unanswered(503);
         http::InternalRequest asked;
         if (!method.empty())
             asked.method = std::string(method);
         asked.target = *target;
         asked.host   = resources->host();
-        for (const auto& [name, value] : headers)
+        for (const auto& [name, value] : headers) {
+            // The engine does not decode a Content-Encoding it is given for an intercepted request (measured by #1081): the server is
+            // told that the page takes the bytes as they are.
+            if (http::InternalResponse::sameField(name, "Accept-Encoding"))
+                continue;
             asked.headers.emplace_back(name, directValueOf(value));
+        }
         auto promise = std::make_shared<std::promise<std::optional<http::InternalResponse>>>();
         auto future  = promise->get_future();
         resources->ask(std::move(asked), [promise](std::optional<http::InternalResponse> response) {
@@ -148,19 +151,24 @@ public:
         });
         auto response = future.get();
         if (!response)
-            return std::nullopt;
+            return unanswered(503);
         Resource answer;
         answer.status = static_cast<int>(response->status);
-        const bool head = method == "HEAD";
         for (auto& [name, value] : response->headers) {
-            // The framing of the internal connection is not the engine's business; the length is that of the body given.
-            if ((!head && http::InternalResponse::sameField(name, "Content-Length")) || http::InternalResponse::sameField(name, "Connection")
+            // The framing of the internal connection is not the engine's business, and the engine sets the length of the body it is given:
+            // given a Content-Length too, it would merge the two ("0, 3066" for a HEAD answer, which has no body), so a HEAD answer's length is lost.
+            if (http::InternalResponse::sameField(name, "Content-Length") || http::InternalResponse::sameField(name, "Connection")
                 || http::InternalResponse::sameField(name, "Keep-Alive") || http::InternalResponse::sameField(name, "Transfer-Encoding"))
                 continue;
             answer.headers.emplace_back(name, value);
         }
         answer.body = std::move(response->body);
         return answer;
+    }
+
+    [[nodiscard]] static Resource unanswered(int status) {
+        // The engine's origin is not a host of the network: a request that fails must not be left to the engine, which would look for it there.
+        return Resource{status, {{"Content-Type", "text/plain; charset=utf-8"}}, "The application did not answer"};
     }
 
     /// The request target ("/path?query") of a URL of the engine's origin, nothing for another origin.

@@ -23,11 +23,12 @@
 | 1.16 | 2026-12-06 | Acceptée | Ambroise Leclerc | Acceptation des révisions 1.13 à 1.15. Contrat facultatif `static WindowControlRef windowControl(page)` : la fenêtre secondaire qui montre `page` (`notOpen` avant son ouverture, `closed` après), mémorisée par `WindowOptions::rememberAs` comme la première ; raccourcis globaux et zone de notification Linux dans `WindowControl` (#764). | Branches `764-secondary-window-control`, `764-global-shortcuts`, `764-linux-tray-cef-menu` |
 | 1.17 | 2026-12-18 | Proposée | Ambroise Leclerc | La cible est nommée en un seul endroit (`Platform.hpp`) : Android et iOS, que le compilateur prend pour un Linux et un Darwin, ne sélectionnent plus les adaptateurs de bureau ni les commandes du système ; `NativeWebViewFrontend` y reste déclaré et échoue avec un diagnostic qui nomme la plateforme. En compilation croisée, la détection automatique ne se fie pas au pkg-config de la machine de construction (#1101). | Branche `1101-mobile-platform-guards` |
 | 1.18 | 2026-12-18 | Proposée | Ambroise Leclerc | Interface `UIKitWKWebViewFrontend` facultative sous iOS et iPadOS (#1093) : choisie par `webfront_link_uikit()`, directe seulement, qui ne fait tourner ni ne ferme aucune boucle (`open()` rend la main une fois la vue attachée, `action` `keepServerRunning`). Elle n'est pas l'alias `NativeWebViewFrontend`, qui reste à lever sur mobile. | Branche `1093-uikit-frontend` |
+| 1.19 | 2026-12-19 | Proposée | Ambroise Leclerc | Interface `AndroidWebViewFrontend` facultative sous Android (#1083, #1084) : choisie par `webfront_link_android_webview()` (ou la définition `WEBFRONT_EMBED_ANDROID_WEBVIEW` avec le paquet Prefab), directe seulement, qui ne fait tourner ni ne ferme aucune boucle ; `NativeWindowKind::android` publie la vue. JNI tient dans `AndroidJni.hpp` ; la page d'une vue est `AndroidSession.hpp`, sans JNI, testée sur un hôte simulé. Elle n'est pas l'alias `NativeWebViewFrontend`. | Branche `1083-android-frontend` |
 
 ## État et chronologie
 
 **Acceptée jusqu’à 1.16** (révisions 1.13 à 1.16 acceptées le 2026-12-06). Décision initiale : **2026-05-31** (version 1.0).
-Révisions 1.17 et 1.18 **proposées** le **2026-12-18**.
+Révisions 1.17 à 1.19 **proposées** les **2026-12-18** et **2026-12-19**.
 Le présent texte expose la décision en vigueur ; le tableau retrace ses états antérieurs.
 
 ## Contexte
