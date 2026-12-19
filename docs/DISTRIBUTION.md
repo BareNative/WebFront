@@ -135,8 +135,8 @@ downloaded at run time.
 
 `test/mobile/RunAndroidConsumer.sh` does all of it: it installs, writes the package, publishes the AAR, builds the consumer from that
 Maven directory alone (outside the repository), checks that the AAR holds no compiled library, and runs the consumer on an emulator,
-which reports the version of the headers and checks that another is refused. `webfront_write_sbom()` lists the system WebView
-(`AndroidWebView`) of an Android build.
+which reports the version of the headers and checks that another is refused. `webfront_write_sbom()` lists the system WebView when
+you ask for it with `ENGINES AndroidWebView` (no Android frontend exists yet to enable it by itself).
 
 ## Installers
 
@@ -237,7 +237,7 @@ changes), listing:
   tools whose code is not in the shipped bundle: the list is an upper bound of the JavaScript you ship;
 - the C++ standard library of the compiler, and OpenSSL when `webfront_use_updater()` was called before;
 - the web engines of the enabled frontends (WebKitGTK with the version of the build machine, the WebView2 SDK and runtime,
-  macOS's WebKit, the system WebView of an Android build, CEF), or those given with `ENGINES` (`NONE` for none);
+  macOS's WebKit, CEF), or those given with `ENGINES` (`NONE` for none);
 - your `PACKAGE` and `SYSTEM` entries.
 
 Licenses are those the sources declare, or yours (`LICENSE`, `LICENSES`); the others are `NOASSERTION`, and nothing is

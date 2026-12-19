@@ -115,10 +115,6 @@ function(_webfront_sbom_enabled_engines out)
     if(_uikit AND NOT "WKWebView" IN_LIST engines)
         list(APPEND engines WKWebView)
     endif()
-    # An Android build loads the system's WebView (the AAR of the host has no engine of its own).
-    if(CMAKE_SYSTEM_NAME STREQUAL "Android" AND NOT "AndroidWebView" IN_LIST engines)
-        list(APPEND engines AndroidWebView)
-    endif()
     set(${out} "${engines}" PARENT_SCOPE)
 endfunction()
 
