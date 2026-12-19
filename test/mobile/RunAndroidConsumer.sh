@@ -26,6 +26,12 @@ aar="$work/maven/org/webfront/webfront/$version/webfront-$version.aar"
 # Headers only: no compiled library may be in the package (ADR-033).
 if unzip -l "$aar" | grep -E '\.(so|a)$'; then echo "the AAR holds a compiled library"; exit 1; fi
 
+# The licenses of what the headers bundle (WebFront, stdnet, stdexec) travel in the AAR.
+unzip -p "$aar" classes.jar >"$work/classes.jar"
+for license in LICENSE stdnet-LICENSE stdexec-LICENSE.txt; do
+    unzip -l "$work/classes.jar" | grep -q "META-INF/licenses/WebFront/$license" || { echo "the AAR holds no $license"; exit 1; }
+done
+
 # 3. The consumer, built from the Maven directory alone.
 copy="$work/consumer"
 rm -rf "$copy" && cp -R "$here/android-consumer" "$copy"
