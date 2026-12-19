@@ -38,6 +38,11 @@ file(REMOVE_RECURSE "${_output}")
 file(MAKE_DIRECTORY "${_output}/include")
 file(COPY "${WEBFRONT_PREFIX}/include/" DESTINATION "${_output}/include")
 foreach(_dependency stdnet stdexec)
+    # The consumer defines STDNET_USE_STDEXEC: an installation made with a standard library that has senders keeps no stdexec, and
+    # would give an AAR its users cannot compile against.
+    if(NOT EXISTS "${_output}/include/webfront-deps/${_dependency}")
+        message(FATAL_ERROR "${WEBFRONT_PREFIX} holds no ${_dependency}: install WebFront configured to use the pinned stdnet and stdexec (include/webfront-deps)")
+    endif()
     if(EXISTS "${_output}/include/webfront-deps/${_dependency}")
         file(COPY "${_output}/include/webfront-deps/${_dependency}/" DESTINATION "${_output}/include")
     endif()
