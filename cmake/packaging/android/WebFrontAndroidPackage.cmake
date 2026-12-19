@@ -1,0 +1,40 @@
+# Writes the content of the Android AAR (its headers and licenses) from an installed WebFront (ADR-033, docs/DISTRIBUTION.md): the headers of the
+# library with the pinned stdnet and stdexec merged in, so that <webfront/...>, <stdnet/...> and <stdexec/...> all resolve from the one
+# include path Prefab gives an application. Nothing is compiled; no network access is needed.
+#
+#   cmake --install build --prefix <prefix> --component WebFront
+#   cmake -DWEBFRONT_PREFIX=<prefix> -DWEBFRONT_ANDROID_PACKAGE_DIR=<directory> -P cmake/packaging/android/WebFrontAndroidPackage.cmake
+#   gradle -PwebfrontPackage=<directory> -PwebfrontRepository=<maven directory> :webfront:publish     (in platform/android)
+cmake_minimum_required(VERSION 3.31)
+if(NOT WEBFRONT_PREFIX OR NOT WEBFRONT_ANDROID_PACKAGE_DIR)
+    message(FATAL_ERROR "usage: cmake -DWEBFRONT_PREFIX=<install prefix> -DWEBFRONT_ANDROID_PACKAGE_DIR=<directory> -P WebFrontAndroidPackage.cmake")
+endif()
+if(NOT EXISTS "${WEBFRONT_PREFIX}/include/webfront/WebFront.hpp")
+    message(FATAL_ERROR "${WEBFRONT_PREFIX} holds no installed WebFront (include/webfront/WebFront.hpp)")
+endif()
+# The directory is emptied: never one that holds, or lies inside, the installation it is written from.
+file(REAL_PATH "${WEBFRONT_PREFIX}" _prefix)
+get_filename_component(_output "${WEBFRONT_ANDROID_PACKAGE_DIR}" ABSOLUTE)
+foreach(_pair "${_prefix}|${_output}" "${_output}|${_prefix}")
+    string(REPLACE "|" ";" _pair "${_pair}")
+    list(GET _pair 0 _outer)
+    list(GET _pair 1 _inner)
+    cmake_path(IS_PREFIX _outer "${_inner}" NORMALIZE _overlaps)
+    if(_overlaps)
+        message(FATAL_ERROR "WEBFRONT_ANDROID_PACKAGE_DIR (${_output}) and WEBFRONT_PREFIX (${_prefix}) overlap: choose a directory of its own")
+    endif()
+endforeach()
+file(REMOVE_RECURSE "${_output}")
+file(MAKE_DIRECTORY "${_output}/include")
+file(COPY "${WEBFRONT_PREFIX}/include/" DESTINATION "${_output}/include")
+foreach(_dependency stdnet stdexec)
+    if(EXISTS "${_output}/include/webfront-deps/${_dependency}")
+        file(COPY "${_output}/include/webfront-deps/${_dependency}/" DESTINATION "${_output}/include")
+    endif()
+endforeach()
+file(REMOVE_RECURSE "${_output}/include/webfront-deps")
+file(GLOB _licenses "${WEBFRONT_PREFIX}/share/licenses/WebFront/*")
+if(_licenses)
+    file(COPY ${_licenses} DESTINATION "${_output}/licenses/META-INF/licenses/WebFront")
+endif()
+message(STATUS "Android package content written to ${_output}")

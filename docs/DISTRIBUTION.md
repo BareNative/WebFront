@@ -6,7 +6,7 @@ package, holds no key and runs no server: publishing, signing and serving update
 
 The packages of the platforms that are planned and not yet supported (an AAR for Android, a Swift Package for iOS, a Yocto
 layer, an ESP-IDF component) are the subject of a proposed decision, [ADR-033](adr/ADR-033-distribution-par-plateforme.md);
-none of them exists yet.
+the Swift Package and the AAR exist below, the Yocto layer and the ESP-IDF component do not yet.
 
 ## Consuming WebFront as a package
 
@@ -93,6 +93,50 @@ dependencies.
 bridge import none of Apple's required-reason APIs (`nm -u` of the test applications lists no `stat`, boot-time, disk-space or
 `NSUserDefaults` symbol), but the application compiles the headers it uses and must scan its own binary and declare the reasons of what its
 own code calls. `webfront_write_sbom()` lists the system WebKit when `webfront_link_uikit()` was called.
+
+### Android
+
+An Android application's C++ is compiled by its own NDK build (API 28 or later, NDK r30, [ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md));
+WebFront ships no compiled library. The **AAR** is what a Gradle application adds: the Java classes of the host
+(`org.webfront.android.WebFrontHost` so far, whose `VERSION` is the one of the headers) and the headers, as a header-only
+[Prefab](https://developer.android.com/build/native-dependencies) package. It is built from an installation of your checkout and
+published to a Maven directory (ADR-033 does not publish it anywhere else):
+
+```bash
+cmake --install build --prefix <prefix> --component WebFront
+cmake -DWEBFRONT_PREFIX=<prefix> -DWEBFRONT_ANDROID_PACKAGE_DIR=<package> -P cmake/packaging/android/WebFrontAndroidPackage.cmake
+cd platform/android && gradle -PwebfrontPackage=<package> -PwebfrontRepository=<maven directory> :webfront:publish
+```
+
+The application then names the repository and the dependency, turns Prefab on and uses the package from its CMake project
+(`test/mobile/android-consumer/` is a working one):
+
+```kotlin
+// settings.gradle.kts: maven { url = uri("<maven directory>") }
+// app/build.gradle.kts
+android { buildFeatures { prefab = true } }
+dependencies { implementation("org.webfront:webfront:<version>") }
+```
+
+```cmake
+find_package(webfront REQUIRED CONFIG)
+add_library(app SHARED app.cpp)
+target_compile_features(app PRIVATE cxx_std_23)
+target_compile_definitions(app PRIVATE STDNET_USE_STDEXEC=1)   # a Prefab module cannot give definitions to its users
+target_link_libraries(app PRIVATE webfront::webfront)
+```
+
+The package holds the headers of the library with the pinned stdnet and stdexec merged in, no `.so` or `.a`, and no permission:
+the application's manifest asks for none while the transport is direct (ADR-017). A host and headers of different versions are
+refused: the application's native code passes `webfront::version` to `WebFrontHost.requireHeaders`, which throws and names both. The
+AAR has no frontend yet: it comes with the stories that follow in epic #1079, and nothing here says that Android is supported
+(`docs/PROJECT_STATUS.md`). The application's resources (`NativeAppWithAssets<Provider>`) are compiled into its library: nothing is
+downloaded at run time.
+
+`test/mobile/RunAndroidConsumer.sh` does all of it: it installs, writes the package, publishes the AAR, builds the consumer from that
+Maven directory alone (outside the repository), checks that the AAR holds no compiled library, and runs the consumer on an emulator,
+which reports the version of the headers and checks that another is refused. `webfront_write_sbom()` lists the system WebView
+(`AndroidWebView`) of an Android build.
 
 ## Installers
 
@@ -193,7 +237,7 @@ changes), listing:
   tools whose code is not in the shipped bundle: the list is an upper bound of the JavaScript you ship;
 - the C++ standard library of the compiler, and OpenSSL when `webfront_use_updater()` was called before;
 - the web engines of the enabled frontends (WebKitGTK with the version of the build machine, the WebView2 SDK and runtime,
-  macOS's WebKit, CEF), or those given with `ENGINES` (`NONE` for none);
+  macOS's WebKit, the system WebView of an Android build, CEF), or those given with `ENGINES` (`NONE` for none);
 - your `PACKAGE` and `SYSTEM` entries.
 
 Licenses are those the sources declare, or yours (`LICENSE`, `LICENSES`); the others are `NOASSERTION`, and nothing is

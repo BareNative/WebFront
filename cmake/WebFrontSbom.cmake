@@ -4,7 +4,7 @@
 #                       [LOCK <webfront-packages.lock.json>]
 #                       [PACKAGE <name> <version> <download location>]...
 #                       [SYSTEM <name> <version>]...
-#                       [ENGINES <WebKitGTK|WebView2|WKWebView|CEF|NONE>...]
+#                       [ENGINES <WebKitGTK|WebView2|WKWebView|AndroidWebView|CEF|NONE>...]
 #                       [LICENSES <package name> <SPDX expression>]...)
 #
 # It lists WebFront, its C++ dependencies (stdnet, stdexec), the packages of a wf lock (every one the lock holds, whether or
@@ -114,6 +114,10 @@ function(_webfront_sbom_enabled_engines out)
     get_property(_uikit GLOBAL PROPERTY WEBFRONT_UIKIT_LINKED)
     if(_uikit AND NOT "WKWebView" IN_LIST engines)
         list(APPEND engines WKWebView)
+    endif()
+    # An Android build loads the system's WebView (the AAR of the host has no engine of its own).
+    if(CMAKE_SYSTEM_NAME STREQUAL "Android" AND NOT "AndroidWebView" IN_LIST engines)
+        list(APPEND engines AndroidWebView)
     endif()
     set(${out} "${engines}" PARENT_SCOPE)
 endfunction()
@@ -234,6 +238,9 @@ function(webfront_write_sbom)
                 "web engine installed on the user's machine (Evergreen, updated by Microsoft)" NOASSERTION)
         elseif(engine STREQUAL "WKWebView")
             _webfront_sbom_package("WebKit.framework" "NOASSERTION" "NOASSERTION" "web engine of macOS" NOASSERTION)
+        elseif(engine STREQUAL "AndroidWebView")
+            _webfront_sbom_package("Android System WebView" "NOASSERTION" "NOASSERTION"
+                "web engine of Android, updated on the device independently of the application (the version is the device's)" NOASSERTION)
         elseif(engine STREQUAL "CEF")
             if(CEF_VERSION)
                 set(version "${CEF_VERSION}")
