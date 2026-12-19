@@ -661,7 +661,7 @@ jobs:
   # The Android consumer (#1087): the AAR is built from an installation and published to a Maven directory, a project built outside the
   # repository from that directory alone uses its headers, and runs on an emulator. Part of the portability tier.
   android-consumer:
-    if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
