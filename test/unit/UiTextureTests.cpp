@@ -626,4 +626,96 @@ const Scenario stopping{
         });
       }
 };
+
+// Losses of the engine's device that need no GPU (#1076): the exchange must resume or report, never reach a freed texture.
+const Scenario deviceLostMidCopy{
+    "a device lost while an image is being copied resumes with the new device and reaches no freed texture",
+    {"graphics", "texture", "threads"},
+    [] {
+        given("a copy in progress on the old device and a frame held", [&] {
+            Scene scene;
+            auto  view = scene.view();
+            require(view.paint(1).has_value());
+            auto         held = scene.exchange->acquire();
+            BlockedPaint blocked{scene, view, 2};
+            when("the engine replaces its device meanwhile, and the copy of the old one then ends", [&] {
+                auto replacement = std::make_shared<TestUiFactory>();
+                scene.exchange->replaceFactory(replacement);
+                blocked.complete();
+                then("that copy is not offered: it belongs to the device that is gone", [&] {
+                    require(blocked.result.has_value());
+                    check(!blocked.result->has_value());
+                    check(scene.exchange->acquire().error() == UiAcquireError::nothingYet);
+                });
+                held->release();
+                then("the new device's first image is composed, and nothing of the old one is left alive", [&] {
+                    require(view.paint(3).has_value());
+                    auto frame = scene.exchange->acquire();
+                    require(frame.has_value());
+                    checkEqual(shown(*frame), 3U);
+                    check(frame->validity() == UiValidity::current);
+                    checkEqual(replacement->log->created.load(), 1);
+                    frame->release();
+                    checkEqual(scene.log().alive(), 0);
+                    checkEqual(scene.log().overlaps.load(), 0);
+                });
+            });
+        });
+    }};
+
+const Scenario deviceLostForGood{
+    "a device that cannot make textures reports why each time, and a later one recovers",
+    {"graphics", "texture"},
+    [] {
+        given("a new device that refuses to create textures", [&] {
+            Scene scene;
+            auto  view = scene.view();
+            require(view.paint(1).has_value());
+            auto broken = std::make_shared<TestUiFactory>();
+            broken->control->failCreations = true;
+            scene.exchange->replaceFactory(broken);
+            when("images are painted", [&] {
+                const auto first  = view.paint(2);
+                const auto second = view.paint(3);
+                then("each says the engine could not create a texture, and nothing is composed", [&] {
+                    require(!first.has_value());
+                    require(!second.has_value());
+                    check(first.error().error == UiPublishError::factory);
+                    check(second.error().error == UiPublishError::factory);
+                    check(!first.error().diagnostic.empty());
+                    check(scene.exchange->acquire().error() == UiAcquireError::nothingYet);
+                    check(broken->log->overlaps == 0);
+                });
+            });
+            when("the device is then replaced by one that works", [&] {
+                scene.exchange->replaceFactory(std::make_shared<TestUiFactory>());
+                then("the next image is composed", [&] {
+                    require(view.paint(4).has_value());
+                    auto frame = scene.exchange->acquire();
+                    require(frame.has_value());
+                    checkEqual(shown(*frame), 4U);
+                });
+            });
+        });
+        given("a device lost many times in a row, with a frame held each time", [&] {
+            Scene scene;
+            auto  view = scene.view();
+            auto  log  = std::make_shared<UiTextureLog>();
+            for (std::uint32_t turn = 1; turn <= 20; ++turn) {
+                require(view.paint(turn).has_value());
+                auto held = scene.exchange->acquire();
+                require(held.has_value());
+                scene.exchange->replaceFactory(std::make_shared<TestUiFactory>(log));
+                check(held->validity() == UiValidity::stale);
+            }
+            then("every texture of every device is destroyed once", [&] {
+                scene.exchange->stop();
+                check(scene.exchange->awaitIdle(1s));
+                checkEqual(log->alive(), 0);
+                checkEqual(log->overlaps.load(), 0);
+                checkEqual(scene.log().alive(), 0);
+                checkEqual(scene.log().overlaps.load(), 0);
+            });
+        });
+    }};
 }  // namespace
