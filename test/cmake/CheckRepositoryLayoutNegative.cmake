@@ -8,7 +8,7 @@ endif()
 file(REMOVE_RECURSE "${WORK_DIR}" "${WORK_DIR}-archive")
 file(MAKE_DIRECTORY "${WORK_DIR}/include/webfront")
 foreach(entry .gitattributes .git-blame-ignore-revs .github .gitignore AGENTS.md CMakeLists.txt README.md
-        cmake docs examples js test)
+        cmake docs examples js platform test)
     file(WRITE "${WORK_DIR}/${entry}/placeholder" "")
 endforeach()
 file(WRITE "${WORK_DIR}/LICENSE" "Apache-2.0 OR CECILL-B\n")
