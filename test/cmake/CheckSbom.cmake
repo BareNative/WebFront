@@ -82,7 +82,7 @@ webfront_write_sbom(OUTPUT "${WORK}/full.json" NAME demo VERSION 1 LICENSE MIT
     LOCK "${ROOT}/js/developer/webfront-packages.lock.json"
     PACKAGE extra 2 https://example.org/extra
     SYSTEM OpenSSL 3.5.0
-    ENGINES WebView2 WKWebView
+    ENGINES WebView2 WKWebView AndroidWebView
     LICENSES extra BSD-3-Clause OpenSSL Apache-2.0 "WebView2 Runtime" "not an expression!")
 file(READ "${WORK}/full.json" full)
 string(JSON count LENGTH "${full}" packages)
@@ -98,7 +98,7 @@ foreach(index RANGE ${last})
     set(license_${key} "${license}")
 endforeach()
 foreach(expected "demo=MIT" "WebFront=Apache-2.0 OR CECILL-B" "stdnet=Apache-2.0 WITH LLVM-exception" "react=MIT"
-        "extra=BSD-3-Clause" "OpenSSL=Apache-2.0" "WebView2 Runtime=NOASSERTION" "WebKit.framework=NOASSERTION"
+        "extra=BSD-3-Clause" "OpenSSL=Apache-2.0" "WebView2 Runtime=NOASSERTION" "WebKit.framework=NOASSERTION" "Android System WebView=NOASSERTION"
         "Microsoft.Web.WebView2=NOASSERTION")
     string(REGEX REPLACE "=.*" "" name "${expected}")
     string(REGEX REPLACE "^[^=]*=" "" license "${expected}")
