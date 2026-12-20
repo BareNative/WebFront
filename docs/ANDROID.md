@@ -50,13 +50,13 @@ page is `https://appassets.androidplatform.net/<page>`, the origin of `WebViewAs
 
 ## What a page expects of a browser
 
-`WebFrontView` gives the page what a bare `WebView` does not. The native session decides what a frame may have (only the application's own
-frames get a dialog, a chooser or a download); the Java side shows the system's boxes.
+`WebFrontView` gives the page what a bare `WebView` does not. The native session decides what may be given (a dialog only to a frame of the application's origin, a chooser or a download only while
+the view shows the application's page); the Java side shows the system's boxes.
 
 | Behaviour | What happens |
 | --- | --- |
 | `alert`, `confirm`, `prompt`, `beforeunload` | A system dialog of the activity. `ViewOptions::answerScriptDialog` answers in place of the box, as on the other embedded frontends; a frame of another origin gets a dismissed answer. A dialog still open when the view closes or its render process is lost is answered as dismissed. |
-| File chooser | `onShowFileChooser` starts the system's chooser with `startActivityForResult`. The application forwards `onActivityResult` to `WebFrontView.onActivityResult`; an activity that does not leaves the chooser cancelled when it resumes. |
+| File chooser | `onShowFileChooser` starts the system's chooser with `startActivityForResult`. The application forwards `onActivityResult` to `WebFrontView.onActivityResult`; an activity that does not leaves the chooser cancelled when it resumes. The engine does not say which frame asked: a frame that the application's page embeds can open the chooser too, and the user picks the file in the system's picker. |
 | Download | A resource of the application's own origin is read from the session and saved in `WebFrontView.downloadDirectory()` (the application's directory of downloads: no permission). The name comes from `Content-Disposition` or the URL, not from the `download` attribute. A `blob:`, `data:` or other origin's download is refused with a toast and a log line. |
 | Links outside the application | `http`, `https`, `mailto` and `tel` go to the system; anything else is refused (see Navigation). |
 | Back | `WebFrontView.goBack()` goes back in the page's history and returns false when there is none: the application then decides (finish, ask, do something else). Call it from `onBackPressed` or an `OnBackPressedCallback`. |

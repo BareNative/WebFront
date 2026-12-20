@@ -230,7 +230,7 @@ public:
         }
     }
 
-    /// Whether the frame at `frameUrl` is the application's: the only one a file chooser, a permission or a download is granted to.
+    /// Whether the frame at `frameUrl` is the application's: the only page a file chooser, a permission or a download is granted to (the engine names no frame for a chooser: the page of the view is judged).
     [[nodiscard]] bool isApplicationFrame(std::string_view frameUrl) const noexcept {
         try {
             return !closed.load() && policy.isApplicationOrigin(frameUrl);

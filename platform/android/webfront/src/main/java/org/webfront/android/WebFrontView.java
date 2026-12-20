@@ -457,6 +457,8 @@ public final class WebFrontView {
         public boolean onShowFileChooser(WebView source, ValueCallback<Uri[]> callback, FileChooserParams params) {
             final long id = session;
             cancelChooser();  // one chooser at a time: a page that asks again abandons the former
+            // The engine does not say which frame asked: the page of the view is checked, so a frame that the application's own page embeds can
+            // ask too (docs/ANDROID.md). The user chooses the file in the system's own picker.
             if (id == 0 || !nativeApplicationFrame(id, String.valueOf(source.getUrl()))) {
                 callback.onReceiveValue(null);
                 return true;
@@ -504,8 +506,9 @@ public final class WebFrontView {
                 }
                 final File directory = downloadDirectory();
                 directory.mkdirs();
+                // createNewFile reserves the name atomically: two downloads of one name never write the same file.
                 File target = new File(directory, name);
-                for (int copy = 1; target.exists(); ++copy) {
+                for (int copy = 1; !target.createNewFile(); ++copy) {
                     target = new File(directory, copy + "-" + name);
                 }
                 try (InputStream in = response.getData(); FileOutputStream out = new FileOutputStream(target)) {
