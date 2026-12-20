@@ -65,6 +65,12 @@ struct AndroidWebViewFrontend : EmbeddedFrontend<AndroidWebViewFrontend> {
     static constexpr std::string_view enable             = "Configure for Android with webfront_link_android_webview() (-DWEBFRONT_EMBED_ANDROID_WEBVIEW)";
     using Host                                           = AndroidWebViewFrontend;
     using Options                                        = ViewOptions;
+
+    /// A phone's view has no window to place, no menu bar and no tray: the window service answers `unsupported` (never `notOpen`, which would
+    /// say that a window is yet to come).
+    [[nodiscard]] static WindowControlRef windowControl() {
+        return {};
+    }
 #if defined(WEBFRONT_EMBED_ANDROID_WEBVIEW) && WEBFRONT_TARGET_ANDROID
     static constexpr bool compiled = true;
 

@@ -4,8 +4,8 @@ project(WebFrontAndroidDirectView LANGUAGES CXX)
 
 find_package(webfront REQUIRED CONFIG)
 
-# Two libraries, one per activity: each has its own application, as two applications of a project would.
-foreach(target directview lifecycle)
+# One library per activity: each has its own application, as two applications of a project would.
+foreach(target directview lifecycle behaviours)
     add_library(${target} SHARED ${target}.cpp)
     target_compile_features(${target} PRIVATE cxx_std_23)
     # What the headers need and a header-only Prefab module cannot carry: the application sets it (docs/ANDROID.md).

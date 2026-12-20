@@ -25,11 +25,12 @@
 | 1.18 | 2026-12-18 | Proposée | Ambroise Leclerc | Interface `UIKitWKWebViewFrontend` facultative sous iOS et iPadOS (#1093) : choisie par `webfront_link_uikit()`, directe seulement, qui ne fait tourner ni ne ferme aucune boucle (`open()` rend la main une fois la vue attachée, `action` `keepServerRunning`). Elle n'est pas l'alias `NativeWebViewFrontend`, qui reste à lever sur mobile. | Branche `1093-uikit-frontend` |
 | 1.19 | 2026-12-19 | Proposée | Ambroise Leclerc | Interface `AndroidWebViewFrontend` facultative sous Android (#1083, #1084) : choisie par `webfront_link_android_webview()` (ou la définition `WEBFRONT_EMBED_ANDROID_WEBVIEW` avec le paquet Prefab), directe seulement, qui ne fait tourner ni ne ferme aucune boucle ; `NativeWindowKind::android` publie la vue. JNI tient dans `AndroidJni.hpp` ; la page d'une vue est `AndroidSession.hpp`, sans JNI, testée sur un hôte simulé. Elle n'est pas l'alias `NativeWebViewFrontend`. | Branche `1083-android-frontend` |
 | 1.20 | 2026-12-20 | Proposée | Ambroise Leclerc | Cycle de vie Android (#1085) : `AndroidWebViewFrontend::observeLifecycle` (`AndroidLifecycle` : arrière-plan, premier plan, mémoire, destruction), la destruction de l'`Activity` ferme la page comme une connexion perdue et l'`Activity` suivante montre une nouvelle `UI`, un WebView dont le processus de rendu a fini est remplacé, et la fin du processus laisse l'application rattacher son état. Section « Cycle de vie Android » de l'ADR-006. | Branche `1085-android-lifecycle` |
+| 1.21 | 2026-12-20 | Proposée | Ambroise Leclerc | Comportements web Android (#1086) : dialogues de script décidés par la session native (cadres de l'application seulement, `ViewOptions::answerScriptDialog` comme ailleurs) et montrés par l'hôte, sélecteur de fichiers, téléchargements des ressources de l'application, retour (`WebFrontView.goBack()`), marges des barres système et du clavier ; caméra, micro et position refusés ; `AndroidWebViewFrontend::windowControl()` répond `unsupported` (le service de fenêtre, ADR-020, est absent d'un téléphone). |
 
 ## État et chronologie
 
 **Acceptée jusqu’à 1.16** (révisions 1.13 à 1.16 acceptées le 2026-12-06). Décision initiale : **2026-05-31** (version 1.0).
-Révisions 1.17 à 1.20 **proposées** les **2026-12-18**, **2026-12-19** et **2026-12-20**.
+Révisions 1.17 à 1.21 **proposées** les **2026-12-18**, **2026-12-19** et **2026-12-20**.
 Le présent texte expose la décision en vigueur ; le tableau retrace ses états antérieurs.
 
 ## Contexte

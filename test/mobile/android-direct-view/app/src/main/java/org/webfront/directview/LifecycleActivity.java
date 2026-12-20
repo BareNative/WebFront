@@ -15,7 +15,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Bundle;
-import android.webkit.WebView;
 
 import org.webfront.android.WebFrontView;
 
@@ -39,7 +38,7 @@ public class LifecycleActivity extends Activity {
         crash = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                ((WebView) view.view()).loadUrl("chrome://crash");
+                view.webView().loadUrl("chrome://crash");
             }
         };
         registerReceiver(crash, new IntentFilter("org.webfront.lifecycle.CRASH"), Context.RECEIVER_EXPORTED);
