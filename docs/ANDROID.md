@@ -64,6 +64,64 @@ the view shows the application's page); the Java side shows the system's boxes.
 | Camera, microphone, position | Refused: the page's own promise rejects (`NotAllowedError`, position error code 1) and a line is logged. |
 | Window service ([ADR-020](adr/ADR-020-services-systeme.md)) | Absent: `webfront.services.window.*` rejects with `window.unsupported` (`app.windowControl()` answers `unsupported`), as there is no window to place, no menu bar and no tray on a phone. |
 
+## Hello World, from a clean machine
+
+`examples/android/` holds Hello World (`hello`: a page that asks the application for 2 x 21 through the bridge) and the Game of Life of the
+README walkthrough (`life`, below). Both are built from the published AAR as an application of yours would be: the project sees a Maven
+directory and nothing else of the repository. What the machine needs, and nothing more:
+
+1. **A JDK 17 or later with `javac`** (`JAVA_HOME`), **Gradle 9** (`gradle` on the `PATH`, or `GRADLE`), **CMake 4** and **Ninja**.
+2. **The Android SDK** (`ANDROID_HOME`) with its command-line tools, then, with `sdkmanager` (accept the licenses once: `sdkmanager --licenses`):
+   `"ndk;30.0.14904198" "cmake;3.31.6" platform-tools`. The Android Gradle plugin installs the platform and the build tools it needs itself,
+   and the network is needed for the first configure (the pinned dependencies of WebFront) and for Gradle's plugins.
+3. **An emulator or a device** on `adb`. For an emulator: `sdkmanager emulator "system-images;android-35;google_apis;x86_64"`, then
+   `test/mobile/BootEmulator.sh` creates the virtual device and boots it headless; it prints its serial. A device needs the developer options with USB debugging and a
+   WebView that has what Limits lists.
+4. **Run it:** `echo "sdk.dir=$ANDROID_HOME" > platform/android/local.properties`, then `test/mobile/RunAndroidExamples.sh [serial]`. It builds the
+   AAR from an installation of the repository, publishes it to a temporary Maven directory, builds Hello World from that directory,
+   installs it, starts it and checks the answer its page got from C++.
+
+The steps that script runs, by hand (`<maven>` is the directory the AAR was published to, `<version>` its version, which `RunAndroidExamples.sh`
+prints in its log; `test/mobile/AndroidAar.sh` shows how the AAR is made):
+
+```sh
+cd examples/android
+gradle -PwebfrontRepository=<maven> -PwebfrontVersion=<version> :hello:assembleDebug
+adb install -r hello/build/outputs/apk/debug/hello-debug.apk
+adb shell am start -n org.webfront.examples.hello/.HelloActivity
+```
+
+In your own project, `implementation("org.webfront:webfront:<version>")` and `buildFeatures { prefab = true }` give the Java classes and the
+headers; the native library is compiled by your own NDK build, `find_package(webfront REQUIRED CONFIG)` and `webfront::webfront` (see
+`examples/android/hello/`). The activity copies its pages from the assets to the files directory, the document root of the application's server
+(assets are not files), and asks nothing of the user: the manifest has no permission. Name your page anything but `index.html`: the
+embedded `IndexFS` of the example's file system serves a fallback page of that name before the document root does.
+
+**The Game of Life** (`life`) exists when the interface it embeds is given, as on iOS: build it with `wf embed` as the README walkthrough
+shows, then `LIFE_ASSETS=<path of LifeUI.hpp> test/mobile/RunAndroidExamples.sh` builds it and starts it (or `-PlifeAssets=<that header>
+-PlifeSources=<examples/life>` to Gradle). No file is copied: the interface is in the native library and served over the view's own channel.
+CI builds and runs Hello World; the Game of Life is built and started by hand, as the generated interface is not a product of that job.
+
+## Development loop
+
+- **Inspecting the page.** `ContentPolicy::devToolsEnabled` turns on `WebView.setWebContentsDebuggingEnabled`: with the device or the emulator on
+  `adb`, `chrome://inspect` of the desktop Chrome lists the page of the view and opens its developer tools. Leave it off in what you
+  distribute. No test opens the inspector; the setting is the engine's own.
+- **Changing the page.** There is no live reload: the pages of an application are its assets, copied at each start, so a change is a
+  rebuild and `gradle :hello:installDebug`. The HTML path of the loopback server, which would let the desktop browser open the page of the
+  phone, is not offered ([#1090](https://github.com/BareNative/WebFront/issues/1090): the measures of
+  [#1081](https://github.com/BareNative/WebFront/issues/1081) did not justify a listening socket and a permission for it).
+- **Rebuilding.** The application is an ordinary Gradle project (`gradle :hello:installDebug`). The
+  developer environment (`wf`) builds the TypeScript interface on your computer, as for the desktop; `wf embed` then generates the header
+  the application embeds.
+
+## What the Android port does not offer
+
+The application's MCP ([ADR-030](adr/ADR-030-mcp-de-l-application-et-mcp-apps.md)) and the code mode of the agent
+([ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md)) are not offered on Android: the first needs a loopback listener, which this direct mode does
+not open (and an `INTERNET` permission the application does not hold), and the second a sandboxed Worker view that was not qualified on the
+Android WebView. The examples do not include them. The window service ([ADR-020](adr/ADR-020-services-systeme.md)) is absent (see above).
+
 ## Lifecycle
 
 The system owns the loop and may pause the activity, destroy and recreate it, end the render process of the WebView or the process itself.

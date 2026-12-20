@@ -747,6 +747,11 @@ jobs:
           export GRADLE="$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" PATH="$ANDROID_HOME/platform-tools:$PATH"
           echo "sdk.dir=$ANDROID_HOME" > platform/android/local.properties
           test/mobile/RunAndroidDirectView.sh "${{ steps.emulator.outputs.serial }}"
+      - name: Hello World example
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export GRADLE="$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" PATH="$ANDROID_HOME/platform-tools:$PATH"
+          test/mobile/RunAndroidExamples.sh "${{ steps.emulator.outputs.serial }}"
 
   # find_package(WebFront) from the vcpkg overlay port and from the Conan recipe (docs/DISTRIBUTION.md): each installs the
   # package, with the network it needs for the pinned archives, then a consumer configures and builds Hello World with the
