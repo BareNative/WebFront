@@ -1,0 +1,109 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebFront Android spike</title>
+<script src="WebFront.js" onerror="window.noWebFront = true"></script>
+<script>
+// Measures the bridge of a page over two paths, which the host selects by the URL it loads:
+//   https://appassets.androidplatform.net/app/spike.html   direct: shouldInterceptRequest serves the page, addWebMessageListener carries the calls;
+//   http://127.0.0.1:<port>/spike.html                     loopback: WebFront's own server, the WebSocket and webFront.cppFunction("echoBytes").
+// Nothing here is a test of performance: it reports numbers and the contracts it observed (#1081, ADR-017).
+const direct = location.protocol === "https:" && location.host === "appassets.androidplatform.net";
+const now = () => performance.now();
+const sizes = [16, 1024, 32768, 262144, 1048576];
+const iterationsFor = size => size <= 1024 ? 200 : size <= 32768 ? 100 : size <= 262144 ? 30 : 10;
+const toBase64 = bytes => { let text = ""; for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)); return btoa(text); };
+const fromBase64 = text => { const raw = atob(text); const bytes = new Uint8Array(raw.length); for (let i = 0; i < raw.length; ++i) bytes[i] = raw.charCodeAt(i); return bytes; };
+const sameBytes = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; ++i) if (a[i] !== b[i]) return false; return true; };
+const payloadOf = size => { const bytes = new Uint8Array(size); for (let i = 0; i < size; ++i) bytes[i] = (i * 31 + 7) & 255; return bytes; };
+const toChars = bytes => { let sent = ""; for (let i = 0; i < bytes.length; i += 8192) sent += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)); return sent; };
+const fromChars = text => { const out = new Uint8Array(text.length); for (let i = 0; i < text.length; ++i) out[i] = text.charCodeAt(i); return out; };
+const within = (ms, promise) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error("timeout " + ms + " ms")), ms))]);
+
+// One call at a time: the listener answers each posted message with one message.
+let waiter = null;
+if (direct) window.wfBridge.onmessage = event => { const resolve = waiter; waiter = null; resolve(event.data); };
+const exchange = value => new Promise(resolve => { waiter = resolve; window.wfBridge.postMessage(value); });
+
+// performance.now() of a page that is not cross-origin isolated is rounded: the whole series is timed, then divided.
+async function timed(size, call) {
+    const count = iterationsFor(size);
+    await call();  // warm-up
+    const start = now();
+    for (let i = 0; i < count; ++i) await call();
+    return {mean_ms: (now() - start) / count, n: count};
+}
+
+async function contracts() {
+    const found = {origin: location.origin, isSecureContext: window.isSecureContext, subtle: !!(window.crypto && window.crypto.subtle),
+                   storage: (() => { try { localStorage.setItem("k", "v"); return localStorage.getItem("k") === "v"; } catch (e) { return String(e); } })(),
+                   webSocket: typeof WebSocket};
+    if (!direct) return found;
+    const attempt = async body => { try { return await within(4000, body()); } catch (error) { return "ERROR " + error; } };
+    found.moduleMime = await attempt(async () => (await import("./module.js")).answer);
+    found.range = await attempt(async () => {
+        const answer = await fetch("blob.bin", {headers: {Range: "bytes=10-19"}});
+        return {status: answer.status, contentRange: answer.headers.get("Content-Range"), length: (await answer.arrayBuffer()).byteLength};
+    });
+    found.plainBlob = await attempt(async () => (await (await fetch("blob.bin")).arrayBuffer()).byteLength);
+    found.rangeXhr = await attempt(() => new Promise((resolve, no) => {
+        const request = new XMLHttpRequest(); request.open("GET", "blob.bin"); request.setRequestHeader("Range", "bytes=10-19"); request.responseType = "arraybuffer";
+        request.onload = () => resolve({status: request.status, contentRange: request.getResponseHeader("Content-Range"), length: request.response.byteLength});
+        request.onerror = () => no(new Error("xhr error")); request.send();
+    }));
+    found.gzip = await attempt(async () => (await (await fetch("gzip.txt")).text()).slice(0, 36));
+    found.postBody = await attempt(async () => {
+        const answer = await fetch("echo", {method: "POST", body: payloadOf(1000)});
+        return {status: answer.status, text: await answer.text()};
+    });
+    found.externalFetch = await attempt(async () => (await fetch("http://127.0.0.1:1/")).status);
+    return found;
+}
+
+async function run() {
+    const report = {mode: direct ? "direct" : "loopback", userAgent: navigator.userAgent, loadMs: now(), results: {}};
+    if (!direct) await webFront.ready;
+    report.readyMs = now();
+    report.contracts = await contracts();
+    const echoBytes = direct ? null : webFront.cppFunction("echoBytes");
+    const echoString = direct ? null : webFront.cppFunction("echoString");
+    // Does the WebView accept an ArrayBuffer message and answer with one? (WEB_MESSAGE_ARRAY_BUFFER)
+    let arrayBuffer = false;
+    if (direct) {
+        try { const back = await within(3000, exchange(payloadOf(8).buffer)); arrayBuffer = back instanceof ArrayBuffer && sameBytes(new Uint8Array(back), payloadOf(8)); } catch (error) { arrayBuffer = "ERROR " + error; }
+    }
+    report.arrayBufferMessages = arrayBuffer;
+    for (const size of sizes) {
+        const bytes = payloadOf(size);
+        const text = "x".repeat(size);
+        const row = {};
+        if (direct) {
+            row.string = await timed(size, async () => { if (await exchange("e" + text) !== "e" + text) throw new Error("string echo"); });
+            row.base64 = await timed(size, async () => { if (!sameBytes(fromBase64((await exchange("e" + toBase64(bytes))).slice(1)), bytes)) throw new Error("base64 echo"); });
+            // DirectBridge's carrier: each byte is a character below 256 (UTF-8 or UTF-16 inside the engine, no base64).
+            row.latin1 = await timed(size, async () => { if (!sameBytes(fromChars((await exchange("e" + toChars(bytes))).slice(1)), bytes)) throw new Error("latin1 echo"); });
+            if (arrayBuffer === true) {
+                row.arrayBuffer = await timed(size, async () => { if (!sameBytes(new Uint8Array(await exchange(bytes.slice().buffer)), bytes)) throw new Error("arraybuffer echo"); });
+            }
+            row.fetchGet = await timed(size, async () => { if ((await (await fetch("down?size=" + size)).arrayBuffer()).byteLength !== size) throw new Error("fetch get"); });
+        } else {
+            row.bridgeBytes = await timed(size, async () => { if (!sameBytes(new Uint8Array(await echoBytes(bytes)), bytes)) throw new Error("bridge echo"); });
+            row.bridgeString = await timed(size, async () => { if (await echoString(text) !== text) throw new Error("bridge string"); });
+        }
+        report.results[size] = row;
+    }
+    return report;
+}
+
+// The native side calls this for the C++ -> JS measure (evaluateJavascript).
+window.spikeEcho = value => value;
+
+// The report goes to the host by the console, the one channel both modes share (WebChromeClient.onConsoleMessage).
+window.addEventListener("load", async () => {
+    try {
+        const report = await run();
+        console.log("SPIKE_REPORT " + JSON.stringify(report));
+    } catch (error) {
+        console.log("SPIKE_REPORT " + JSON.stringify({failure: String(error && error.stack || error)}));
+    }
+});
+</script>
