@@ -59,4 +59,6 @@ case ";$report;" in *";thrown=webfront."*) ;; *) echo "missing: thrown=webfront.
 [ $status -eq 0 ] && echo "direct view: the page, its resources and its bridge, no permission, no listening socket"
 # The same application, built once, also carries the lifecycle test: its own activity, driven from outside by RunAndroidLifecycle.sh.
 "$here/RunAndroidLifecycle.sh" "$copy/app/build/outputs/apk/debug/app-debug.apk" ${1:-} || status=1
+# And the web behaviours test: dialogs, the way back, files, downloads, permissions, the keyboard.
+"$here/RunAndroidBehaviours.sh" "$copy/app/build/outputs/apk/debug/app-debug.apk" ${1:-} || status=1
 exit $status

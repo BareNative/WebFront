@@ -320,6 +320,33 @@ inline jboolean navigation(JNIEnv* current, jclass, jlong id, jstring url, jbool
     });
 }
 
+/// The decision of a script dialog: null when the host shows its box, else `0` (dismissed) or `1` (accepted) followed by the text of a prompt.
+inline jstring dialog(JNIEnv* current, jclass, jlong id, jint kind, jstring url, jstring message, jstring initial) {
+    return guarded<jstring>(nullptr, [&]() -> jstring {
+        const auto session = find(id);
+        if (!session)
+            return javaString(current, "0");
+        ScriptDialog asked;
+        asked.kind          = kind == 0   ? ScriptDialog::Kind::alert
+                              : kind == 1 ? ScriptDialog::Kind::confirm
+                              : kind == 2 ? ScriptDialog::Kind::prompt
+                                          : ScriptDialog::Kind::beforeUnload;
+        asked.message       = utf8Of(current, message);
+        asked.defaultText   = utf8Of(current, initial);
+        const auto decision = session->dialog(asked, utf8Of(current, url));
+        if (decision.show)
+            return nullptr;
+        return javaString(current, std::string(decision.answer.accepted ? "1" : "0") + decision.answer.text);
+    });
+}
+
+inline jboolean applicationFrame(JNIEnv* current, jclass, jlong id, jstring url) {
+    return guarded<jboolean>(JNI_FALSE, [&] {
+        const auto session = find(id);
+        return session && session->isApplicationFrame(utf8Of(current, url)) ? JNI_TRUE : JNI_FALSE;
+    });
+}
+
 inline void documentGone(JNIEnv*, jclass, jlong id) {
     guarded<int>(0, [&] {
         if (const auto session = find(id))
@@ -369,14 +396,16 @@ inline void registerNatives(JNIEnv* current, jobject view) {
         throw std::runtime_error("AndroidWebViewFrontend: cannot reach the JavaVM");
     Local<jclass>         cls(current, current->GetObjectClass(view));
     const JNINativeMethod methods[] = {
-        {    "nativeResource", "(JLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;)[B",     reinterpret_cast<void*>(natives::resource)},
-        {     "nativeMessage",                   "(JJZLjava/lang/String;Ljava/lang/String;)V",      reinterpret_cast<void*>(natives::message)},
-        {  "nativeNavigation",                                      "(JLjava/lang/String;Z)Z",   reinterpret_cast<void*>(natives::navigation)},
-        {"nativeDocumentGone",                                                         "(J)V", reinterpret_cast<void*>(natives::documentGone)},
-        { "nativeProcessLost",                                       "(JLjava/lang/String;)Z",  reinterpret_cast<void*>(natives::processLost)},
-        {       "nativeClose",                                                         "(J)V",        reinterpret_cast<void*>(natives::close)},
-        {   "nativeLifecycle",                                                         "(I)V",    reinterpret_cast<void*>(natives::lifecycle)},
-        {         "nativeRun",                                                        "(JZ)V",          reinterpret_cast<void*>(natives::run)},
+        {        "nativeResource",                 "(JLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;)[B",         reinterpret_cast<void*>(natives::resource)},
+        {         "nativeMessage",                                   "(JJZLjava/lang/String;Ljava/lang/String;)V",          reinterpret_cast<void*>(natives::message)},
+        {      "nativeNavigation",                                                      "(JLjava/lang/String;Z)Z",       reinterpret_cast<void*>(natives::navigation)},
+        {          "nativeDialog", "(JILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",           reinterpret_cast<void*>(natives::dialog)},
+        {"nativeApplicationFrame",                                                       "(JLjava/lang/String;)Z", reinterpret_cast<void*>(natives::applicationFrame)},
+        {    "nativeDocumentGone",                                                                         "(J)V",     reinterpret_cast<void*>(natives::documentGone)},
+        {     "nativeProcessLost",                                                       "(JLjava/lang/String;)Z",      reinterpret_cast<void*>(natives::processLost)},
+        {           "nativeClose",                                                                         "(J)V",            reinterpret_cast<void*>(natives::close)},
+        {       "nativeLifecycle",                                                                         "(I)V",        reinterpret_cast<void*>(natives::lifecycle)},
+        {             "nativeRun",                                                                        "(JZ)V",              reinterpret_cast<void*>(natives::run)},
     };
     if (current->RegisterNatives(cls.get(), methods, sizeof methods / sizeof methods[0]) != JNI_OK) {
         clearPending(current);

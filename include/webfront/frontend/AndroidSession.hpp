@@ -15,6 +15,7 @@
 #include "DirectBridge.hpp"
 #include "DirectResources.hpp"
 #include "EmbeddedFrontend.hpp"
+#include "ScriptDialogs.hpp"
 #include "Url.hpp"
 
 #include <atomic>
@@ -208,6 +209,34 @@ public:
                 }
         } catch (...) { }
         return NavigationDecision::block;
+    }
+
+    /// What becomes of a script dialog (`alert`, `confirm`, `prompt`, `beforeunload`) of the frame at `frameUrl`: a frame that is not the
+    /// application's, or a closed session, gets a dismissed answer without a box; the application's test handler (ViewOptions::answerScriptDialog)
+    /// answers in place of the box; otherwise the host shows its box and gives the answer back.
+    struct DialogDecision {
+        bool               show = false;
+        ScriptDialogAnswer answer{};
+    };
+    [[nodiscard]] DialogDecision dialog(const ScriptDialog& dialog, std::string_view frameUrl) noexcept {
+        try {
+            if (closed.load() || !policy.isApplicationOrigin(frameUrl))
+                return {};
+            if (options.answerScriptDialog)
+                return {false, options.answerScriptDialog(dialog)};
+            return {true, {}};
+        } catch (...) {
+            return {};
+        }
+    }
+
+    /// Whether the frame at `frameUrl` is the application's: the only one a file chooser, a permission or a download is granted to.
+    [[nodiscard]] bool isApplicationFrame(std::string_view frameUrl) const noexcept {
+        try {
+            return !closed.load() && policy.isApplicationOrigin(frameUrl);
+        } catch (...) {
+            return false;
+        }
     }
 
     /// On the interface thread: the main document is replaced (a navigation, a reload): the connections it held are lost.

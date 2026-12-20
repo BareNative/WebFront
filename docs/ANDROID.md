@@ -48,6 +48,22 @@ page is `https://appassets.androidplatform.net/<page>`, the origin of `WebViewAs
   before any callback runs; what the application sends from any thread joins the main thread, in order, before it reaches the page.
   Nothing C++ throws crosses JNI and no Java exception stays pending when a native returns.
 
+## What a page expects of a browser
+
+`WebFrontView` gives the page what a bare `WebView` does not. The native session decides what a frame may have (only the application's own
+frames get a dialog, a chooser or a download); the Java side shows the system's boxes.
+
+| Behaviour | What happens |
+| --- | --- |
+| `alert`, `confirm`, `prompt`, `beforeunload` | A system dialog of the activity. `ViewOptions::answerScriptDialog` answers in place of the box, as on the other embedded frontends; a frame of another origin gets a dismissed answer. A dialog still open when the view closes or its render process is lost is answered as dismissed. |
+| File chooser | `onShowFileChooser` starts the system's chooser with `startActivityForResult`. The application forwards `onActivityResult` to `WebFrontView.onActivityResult`; an activity that does not leaves the chooser cancelled when it resumes. |
+| Download | A resource of the application's own origin is read from the session and saved in `WebFrontView.downloadDirectory()` (the application's directory of downloads: no permission). The name comes from `Content-Disposition` or the URL, not from the `download` attribute. A `blob:`, `data:` or other origin's download is refused with a toast and a log line. |
+| Links outside the application | `http`, `https`, `mailto` and `tel` go to the system; anything else is refused (see Navigation). |
+| Back | `WebFrontView.goBack()` goes back in the page's history and returns false when there is none: the application then decides (finish, ask, do something else). Call it from `onBackPressed` or an `OnBackPressedCallback`. |
+| System bars and keyboard | By default the view keeps clear of the bars and of the keyboard (window insets applied as padding of the view's container; the activity declares `adjustResize` for the keyboard below API 30). `setFitSystemBars(false)` leaves the whole window to the page. |
+| Camera, microphone, position | Refused: the page's own promise rejects (`NotAllowedError`, position error code 1) and a line is logged. |
+| Window service ([ADR-020](adr/ADR-020-services-systeme.md)) | Absent: `webfront.services.window.*` rejects with `window.unsupported` (`app.windowControl()` answers `unsupported`), as there is no window to place, no menu bar and no tray on a phone. |
+
 ## Lifecycle
 
 The system owns the loop and may pause the activity, destroy and recreate it, end the render process of the WebView or the process itself.
@@ -83,8 +99,11 @@ the engine of each device and each OEM.
 - **No redirection, no `HEAD` length.** The engine refuses a redirection answered by an interception (the page gets a 502), and gives a
   `HEAD` answer the `Content-Length: 0` of its empty body. The request's `Accept-Encoding` is not forwarded: the engine does not decode.
 - **One page.** No secondary window, and one activity shows it at a time: `show()` of a second view while the first is live throws, and a
-  recreation destroys the first activity before the second one is created. Dialogs, downloads, file choosers and permissions are not handled
-  ([#1086](https://github.com/BareNative/WebFront/issues/1086)).
+  recreation destroys the first activity before the second one is created.
+- **Web behaviours.** Not handled: a chooser that opens the camera, `blob:` downloads, `window.open` and secondary windows, the Android
+  permission prompts (camera, microphone, position are refused), notifications, payments, the print dialog. A `beforeunload` box and the
+  keyboard are shown by the system; their wording and layout are the device's. Qualified by hand, not by the test: choosing a file in the
+  system's picker (the test opens and cancels it), the layout under a display cutout and with a gesture navigation bar, a hardware keyboard.
 - **No suspension time.** The application has no time at `background` that the system promises; nothing was observed on a device.
 - **Debugging.** `ContentPolicy::devToolsEnabled` enables `WebView.setWebContentsDebuggingEnabled`; the HTML path of the loopback server is
   not offered ([#1090](https://github.com/BareNative/WebFront/issues/1090), not justified by the spike).
@@ -95,4 +114,8 @@ The session is tested on a desktop host over a double of the Java host (`test/un
 from any thread, shutdown during a send) and on the emulator by `test/mobile/RunAndroidDirectView.sh` (CI job `android-direct-view`, every pull
 request): a real application whose page calls C++ and is called back, with a second connection, a framed document that gets no channel,
 a range, a missing resource, no `INTERNET` permission and no socket in `LISTEN` for its uid. The same job runs `RunAndroidLifecycle.sh` on the
-application it just built (see above).
+application it just built (see above), and `RunAndroidBehaviours.sh`, which drives the web behaviours from outside as a person would
+(`uiautomator` finds the buttons of the boxes): `alert`, `confirm` and `prompt` answered by OK and by Cancel, the history of the page and then the
+application on the back button, the system's file chooser opened and cancelled, a download saved and a `blob:` one refused, the camera,
+microphone and position refused, the window service refused as unsupported, a viewport smaller than the screen and smaller again with the
+keyboard, and a `beforeunload` box answered by staying.
