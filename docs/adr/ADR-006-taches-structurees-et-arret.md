@@ -97,6 +97,18 @@ et ne rejoue rien ; la fin du processus de contenu web ferme les connexions de l
 suspension le fait dans l'observateur `UIKitWKWebViewFrontend::observeLifecycle` : `background` y tient une tâche d'arrière-plan
 (le délai que le système accorde) ; `terminating` ferme les vues avant que le processus ne finisse. Voir [IOS](../IOS.md).
 
+### Cycle de vie Android (#1085)
+
+Sur Android le système possède aussi la boucle et peut mettre en pause, détruire et recréer l'`Activity`, mettre fin au processus de rendu du
+WebView ou au processus lui-même : le cycle de vie ne diverge pas du contrat ci-dessus, il se limite à ses événements. Une pause ou un arrière-plan
+ne coupe aucune connexion et ne rejoue rien ; la destruction de l'`Activity` ferme la page avec elle (l'appel en cours échoue comme une déconnexion,
+ADR-004) et l'`Activity` suivante donne sa vue à `attachTo()` puis rappelle `show()` : la même application montre une nouvelle `UI`, ses callbacks et
+ses tâches sont ceux qu'elle avait. Un WebView dont le processus de rendu a fini n'est plus réutilisé : il est remplacé par un autre au même endroit,
+et `ViewOptions::webProcessLost` décide si la page se recharge. La fin du processus ne laisse rien à arrêter ; le système restaure la tâche avec
+l'état que l'`Activity` a enregistré et l'application, nouvelle, rattache le sien. L'application qui veut arrêter et joindre ses tâches avant une
+suspension le fait dans l'observateur `AndroidWebViewFrontend::observeLifecycle` (`background`), sans délai que le système garantisse. Voir
+[Android](../ANDROID.md).
+
 ## Sources et vérification
 
 - [Contrat détaillé](../ASYNC_EXECUTION.md), [TaskScope](../../include/webfront/networking/Tasks.hpp).

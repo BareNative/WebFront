@@ -10,11 +10,16 @@
 package org.webfront.android;
 
 import android.app.Activity;
+import android.app.Application;
+import android.content.ComponentCallbacks2;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -48,11 +53,24 @@ public final class WebFrontView {
     // Written on the main thread, read by the engine's request threads.
     private volatile long session;
     private long lastHandle;
+    // What a replacement of the WebView needs to give the new one what the first had.
+    private String portName = "";
+    private String startScript = "";
+    private String pageOrigin = "";
+    private boolean devTools;
+    private String lastUrl = "";
+    private final Application.ActivityLifecycleCallbacks activityEvents = new ActivityEvents();
+    private final ComponentCallbacks2 memoryEvents = new MemoryEvents();
 
-    /** Creates the WebView in {@code activity}; call it on the main thread. */
+    // What the system did, told to the native observer (AndroidWebViewFrontend::observeLifecycle). The numbers are those of AndroidLifecycle.
+    private static final int BACKGROUND = 0, FOREGROUND = 1, MEMORY_WARNING = 2, DESTROYED = 3;
+
+    /** Creates the WebView in {@code activity}; call it on the main thread. The view follows the activity's events until it is destroyed. */
     public WebFrontView(Activity activity) {
         this.activity = activity;
         this.web = new WebView(activity);
+        activity.getApplication().registerActivityLifecycleCallbacks(activityEvents);
+        activity.getApplication().registerComponentCallbacks(memoryEvents);
     }
 
     /** The view to put in the layout of the activity. */
@@ -86,16 +104,26 @@ public final class WebFrontView {
             throw new IllegalStateException("The WebView of this device lacks WEB_MESSAGE_LISTENER or DOCUMENT_START_SCRIPT: update the Android System WebView");
         }
         session = id;
+        portName = port;
+        startScript = script;
+        pageOrigin = origin;
+        this.devTools = devTools;
+        configure(web);
+    }
+
+    /** Gives {@code target} what the session needs: settings, client, the one message port and the script that sets the bridge up. */
+    private void configure(WebView target) {
+        final long id = session;
         WebView.setWebContentsDebuggingEnabled(devTools);
-        final WebSettings settings = web.getSettings();
+        final WebSettings settings = target.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        web.setWebViewClient(new Client());
-        if (!port.isEmpty()) {
-            WebViewCompat.addWebMessageListener(web, port, Collections.singleton(origin),
+        target.setWebViewClient(new Client());
+        if (!portName.isEmpty()) {
+            WebViewCompat.addWebMessageListener(target, portName, Collections.singleton(pageOrigin),
                 (WebView source, WebMessageCompat message, Uri from, boolean mainFrame, JavaScriptReplyProxy reply) -> {
                     final long handle = ++lastHandle;
                     replies.put(handle, reply);
@@ -104,13 +132,14 @@ public final class WebFrontView {
                     nativeMessage(id, handle, mainFrame, originOf(from), text == null ? "" : text);
                 });
         }
-        if (!script.isEmpty()) {
-            WebViewCompat.addDocumentStartJavaScript(web, script, Collections.singleton(origin));
+        if (!startScript.isEmpty()) {
+            WebViewCompat.addDocumentStartJavaScript(target, startScript, Collections.singleton(pageOrigin));
         }
     }
 
     @SuppressWarnings("unused")
     private void load(String url) {
+        lastUrl = url;
         if (web != null) {
             web.loadUrl(url);
         }
@@ -144,13 +173,15 @@ public final class WebFrontView {
     private void destroyView() {
         session = 0;
         replies.clear();
+        activity.getApplication().unregisterActivityLifecycleCallbacks(activityEvents);
+        activity.getApplication().unregisterComponentCallbacks(memoryEvents);
         if (web != null) {
             final WebView gone = web;
             web = null;
             gone.stopLoading();
             gone.setWebViewClient(new WebViewClient());
-            if (gone.getParent() instanceof android.view.ViewGroup) {
-                ((android.view.ViewGroup) gone.getParent()).removeView(gone);
+            if (gone.getParent() instanceof ViewGroup) {
+                ((ViewGroup) gone.getParent()).removeView(gone);
             }
             gone.destroy();
         }
@@ -200,11 +231,98 @@ public final class WebFrontView {
         @Override
         public boolean onRenderProcessGone(WebView source, RenderProcessGoneDetail detail) {
             final long id = session;
-            if (id != 0) {
-                nativeProcessLost(id, detail.didCrash() ? "the render process crashed" : "the render process was ended by the system");
+            if (id == 0 || source != web) {
+                return true;  // a view that was already replaced or closed: nothing of it is left to tell
             }
-            return true;  // the application stays: the page of that view is gone with its connections, and the view must be made again
+            final boolean reload = nativeProcessLost(id, detail.didCrash() ? "the render process crashed" : "the render process was ended by the system");
+            // The application stays and the dead view cannot be used again (the engine's contract): it is replaced, after this callback returns.
+            ui.post(() -> replaceView(source, reload));
+            return true;
         }
+    }
+
+    /** Puts a new WebView where {@code dead} was, as the first one was set up, and loads the page again when the application asked for it. */
+    private void replaceView(WebView dead, boolean reload) {
+        if (web != dead || session == 0) {
+            return;
+        }
+        replies.clear();
+        final WebView fresh = new WebView(activity);
+        web = fresh;
+        configure(fresh);
+        if (dead.getParent() instanceof ViewGroup) {
+            final ViewGroup parent = (ViewGroup) dead.getParent();
+            final int index = parent.indexOfChild(dead);
+            final ViewGroup.LayoutParams layout = dead.getLayoutParams();
+            parent.removeViewAt(index);
+            parent.addView(fresh, index, layout);
+        }
+        dead.destroy();
+        if (reload && !lastUrl.isEmpty()) {
+            fresh.loadUrl(lastUrl);
+        }
+    }
+
+    // ---- the system's events ---------------------------------------------------------------------------------------------
+
+    private void tell(int event) {
+        try {
+            nativeLifecycle(event);
+        } catch (UnsatisfiedLinkError notAttached) {
+            // The application has not given this view to its native library yet: nobody listens.
+        }
+    }
+
+    private final class ActivityEvents implements Application.ActivityLifecycleCallbacks {
+        @Override public void onActivityPaused(Activity paused) {
+            if (paused == activity && web != null) {
+                web.onPause();
+            }
+        }
+        @Override public void onActivityResumed(Activity resumed) {
+            if (resumed == activity && web != null) {
+                web.onResume();
+            }
+        }
+        @Override public void onActivityStarted(Activity started) {
+            if (started == activity) {
+                tell(FOREGROUND);
+            }
+        }
+        @Override public void onActivityStopped(Activity stopped) {
+            if (stopped == activity) {
+                tell(BACKGROUND);
+            }
+        }
+        @Override public void onActivityDestroyed(Activity destroyed) {
+            if (destroyed != activity) {
+                return;
+            }
+            // The page goes with its activity (a rotation, the system's recreation, the user's back): its connections fail as lost ones, the
+            // application's tasks are its own to stop, and the next activity gives its own view to show() again.
+            final long id = session;
+            if (id != 0) {
+                nativeClose(id);
+            } else {
+                destroyView();
+            }
+            tell(DESTROYED);
+        }
+        @Override public void onActivityCreated(Activity created, Bundle state) { }
+        @Override public void onActivitySaveInstanceState(Activity saved, Bundle state) { }
+    }
+
+    private final class MemoryEvents implements ComponentCallbacks2 {
+        @Override public void onTrimMemory(int level) {
+            // The levels that say the system is short of memory: not UI_HIDDEN, which only says that the interface is no longer on screen.
+            if (level >= TRIM_MEMORY_RUNNING_LOW && level != TRIM_MEMORY_UI_HIDDEN) {
+                tell(MEMORY_WARNING);
+            }
+        }
+        @Override public void onLowMemory() {
+            tell(MEMORY_WARNING);
+        }
+        @Override public void onConfigurationChanged(Configuration configuration) { }
     }
 
     /** The answer of the native session: a status line, header fields, an empty line, the body (HTTP/1.1 without framing). */
@@ -276,5 +394,6 @@ public final class WebFrontView {
     private static native void nativeDocumentGone(long id);
     private static native boolean nativeProcessLost(long id, String reason);
     private static native void nativeClose(long id);
+    private static native void nativeLifecycle(int event);
     private static native void nativeRun(long token, boolean run);
 }

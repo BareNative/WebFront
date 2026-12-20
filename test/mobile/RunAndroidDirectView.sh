@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the Android AAR of WebFront from an installation, builds an application from it alone (outside the repository) whose page, resources
 # and bridge go through AndroidWebViewFrontend, runs it on the connected emulator or device and checks what its page reported, that the
-# application holds no permission and that its process listens on no socket (ADR-017).
+# application holds no permission and that its process listens on no socket (ADR-017), then runs its lifecycle test (RunAndroidLifecycle.sh).
 #   RunAndroidDirectView.sh [adb serial]
 # Needs what RunAndroidConsumer.sh needs.
 set -euo pipefail
@@ -57,4 +57,6 @@ for piece in "taken=true" "origin=https://appassets.androidplatform.net" "secure
 done
 case ";$report;" in *";thrown=webfront."*) ;; *) echo "missing: thrown=webfront.*"; status=1 ;; esac
 [ $status -eq 0 ] && echo "direct view: the page, its resources and its bridge, no permission, no listening socket"
+# The same application, built once, also carries the lifecycle test: its own activity, driven from outside by RunAndroidLifecycle.sh.
+"$here/RunAndroidLifecycle.sh" "$copy/app/build/outputs/apk/debug/app-debug.apk" ${1:-} || status=1
 exit $status

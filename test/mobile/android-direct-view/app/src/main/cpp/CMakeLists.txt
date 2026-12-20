@@ -4,8 +4,11 @@ project(WebFrontAndroidDirectView LANGUAGES CXX)
 
 find_package(webfront REQUIRED CONFIG)
 
-add_library(directview SHARED directview.cpp)
-target_compile_features(directview PRIVATE cxx_std_23)
-# What the headers need and a header-only Prefab module cannot carry: the application sets it (docs/ANDROID.md).
-target_compile_definitions(directview PRIVATE STDNET_USE_STDEXEC=1 WEBFRONT_EMBED_ANDROID_WEBVIEW)
-target_link_libraries(directview PRIVATE webfront::webfront)
+# Two libraries, one per activity: each has its own application, as two applications of a project would.
+foreach(target directview lifecycle)
+    add_library(${target} SHARED ${target}.cpp)
+    target_compile_features(${target} PRIVATE cxx_std_23)
+    # What the headers need and a header-only Prefab module cannot carry: the application sets it (docs/ANDROID.md).
+    target_compile_definitions(${target} PRIVATE STDNET_USE_STDEXEC=1 WEBFRONT_EMBED_ANDROID_WEBVIEW)
+    target_link_libraries(${target} PRIVATE webfront::webfront)
+endforeach()

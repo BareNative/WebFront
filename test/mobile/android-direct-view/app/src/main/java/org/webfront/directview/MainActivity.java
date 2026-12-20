@@ -32,11 +32,19 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         WebFrontHost.requireHeaders(headersVersion());
-        final File root = new File(getFilesDir(), "www");
+        final File root = copyPages(this);
+        final WebFrontView view = new WebFrontView(this);
+        setContentView(view.view());
+        start(view, root.getAbsolutePath(), new File(getFilesDir(), "direct-view.txt").getAbsolutePath());
+    }
+
+    /** Copies the pages of the assets to the files directory, which the application's server serves as its document root. */
+    static File copyPages(Activity activity) {
+        final File root = new File(activity.getFilesDir(), "www");
         root.mkdirs();
         try {
-            for (String name : getAssets().list("www")) {
-                try (InputStream in = getAssets().open("www/" + name); FileOutputStream out = new FileOutputStream(new File(root, name))) {
+            for (String name : activity.getAssets().list("www")) {
+                try (InputStream in = activity.getAssets().open("www/" + name); FileOutputStream out = new FileOutputStream(new File(root, name))) {
                     final byte[] chunk = new byte[8192];
                     for (int count; (count = in.read(chunk)) > 0; ) {
                         out.write(chunk, 0, count);
@@ -46,8 +54,6 @@ public class MainActivity extends Activity {
         } catch (IOException error) {
             throw new IllegalStateException(error);
         }
-        final WebFrontView view = new WebFrontView(this);
-        setContentView(view.view());
-        start(view, root.getAbsolutePath(), new File(getFilesDir(), "direct-view.txt").getAbsolutePath());
+        return root;
     }
 }
