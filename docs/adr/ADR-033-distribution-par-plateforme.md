@@ -6,12 +6,12 @@
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2026-12-18 | Proposée | Ambroise Leclerc | Décision initiale (#1102) : statut et emplacement du code hôte d'une plateforme, forme des paquets Android, iOS, Yocto et ESP-IDF, accord des versions entre l'hôte et les en-têtes. | Branche `1102-adr-distribution-plateformes` |
 | 1.1 | 2026-12-18 | Proposée | Ambroise Leclerc | iOS tranché (#1097) : le frontend iOS n'a aucun code hôte compilé, donc aucun `platform/ios/` et aucun XCFramework ; le Swift Package est engendré depuis l'installation, hors de la racine du dépôt, et la liste fermée de la racine n'est pas modifiée. | Branche `1097-ios-distribution` |
+| 1.2 | 2026-12-19 | Proposée | Ambroise Leclerc | Android tranché pour le paquet (#1087) : `platform/android/` (liste fermée de la racine amendée), AAR en Java sans binaire natif, module Prefab en en-têtes seuls (stdnet et stdexec fusionnés), version de l'hôte lue dans les en-têtes et refus d'un écart par `WebFrontHost.requireHeaders`. L'hôte ne contient pas encore de frontend (#1083, #1084). | Branche `1087-android-aar` |
 
 ## État et chronologie
 
-**Proposée** le **2026-12-18** (issue #1102). Aucun code n'accompagne cette décision : elle précède les ports Android (#1079)
-et iOS (#1080) de l'épique #498 et sera acceptée, révisée ou écartée quand le premier d'entre eux aura construit un projet
-consommateur depuis son paquet. Les points marqués **à trancher** attendent une mesure ou le choix du mainteneur.
+**Proposée** le **2026-12-18** (issue #1102), révisée le **2026-12-19**. Les paquets iOS (#1097) et Android (#1087) ont chacun construit un projet
+consommateur depuis leur paquet ; la décision sera acceptée quand leurs frontends l'auront confirmée. Les points marqués **à trancher** attendent une mesure ou le choix du mainteneur.
 
 ## Contexte
 
@@ -58,7 +58,7 @@ est une liste fermée (cas `RepositoryLayout`). Le format de fil (`WebFront.js`,
 
    | Plateforme | Paquet | Contenu | Ce qui est compilé chez l'application |
    | --- | --- | --- | --- |
-   | Android | AAR | classes Kotlin de l'hôte, en-têtes exposés par Prefab comme module en en-têtes | tout le C++, par le NDK de l'application |
+   | Android | AAR | classes Java de l'hôte (Kotlin n'est pas nécessaire), en-têtes exposés par Prefab comme module en en-têtes | tout le C++, par le NDK de l'application |
    | iOS, iPadOS | Swift Package **en-têtes seuls**, engendré depuis l'installation (`cmake/packaging/swift/`) ; aucun XCFramework | en-têtes (avec stdnet et stdexec épinglés) et un `Package.swift` dont la cible ne contient aucun code compilé | tout le C++ |
    | Yocto | couche `meta-webfront` | recette des en-têtes (paquet `-dev`), `ptest` des tests unitaires, recette d'un exemple | l'application |
    | ESP-IDF | composant | manifeste et en-têtes | l'application |

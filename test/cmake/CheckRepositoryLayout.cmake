@@ -14,7 +14,7 @@ endif()
 set(expected
     .gitattributes .git-blame-ignore-revs .github .gitignore
     AGENTS.md CMakeLists.txt LICENSE README.md
-    cmake docs examples include js test)
+    cmake docs examples include js platform test)
 
 set(actual "")
 set(from_git OFF)

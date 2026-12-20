@@ -4,7 +4,7 @@
 #                       [LOCK <webfront-packages.lock.json>]
 #                       [PACKAGE <name> <version> <download location>]...
 #                       [SYSTEM <name> <version>]...
-#                       [ENGINES <WebKitGTK|WebView2|WKWebView|CEF|NONE>...]
+#                       [ENGINES <WebKitGTK|WebView2|WKWebView|AndroidWebView|CEF|NONE>...]
 #                       [LICENSES <package name> <SPDX expression>]...)
 #
 # It lists WebFront, its C++ dependencies (stdnet, stdexec), the packages of a wf lock (every one the lock holds, whether or
@@ -234,6 +234,9 @@ function(webfront_write_sbom)
                 "web engine installed on the user's machine (Evergreen, updated by Microsoft)" NOASSERTION)
         elseif(engine STREQUAL "WKWebView")
             _webfront_sbom_package("WebKit.framework" "NOASSERTION" "NOASSERTION" "web engine of macOS" NOASSERTION)
+        elseif(engine STREQUAL "AndroidWebView")
+            _webfront_sbom_package("Android System WebView" "NOASSERTION" "NOASSERTION"
+                "web engine of Android, updated on the device independently of the application (the version is the device's)" NOASSERTION)
         elseif(engine STREQUAL "CEF")
             if(CEF_VERSION)
                 set(version "${CEF_VERSION}")

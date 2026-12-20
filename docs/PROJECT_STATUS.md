@@ -298,7 +298,7 @@ WebFront enforces, on the side of C++.
   frontend, and `NativeWebViewFrontend` still throws a diagnostic on both. Without the frontend: compiled for them, the library selects no desktop web view and starts no system
   command, and `NativeWebViewFrontend` and `DefaultBrowserFrontend` throw a diagnostic naming the platform. The guards
   are checked by simulation on a desktop host; the library and its mobile unit tests (`test/mobile/`) were compiled with the Android NDK r30 at
-  API level 28 and the CI job `android-emulator` (every pull request) passes them on an API 35 emulator, one scenario per process (level S3); there is no Android frontend and nothing ran on an Android device ([cross-compiling](CROSS_COMPILING.md)).
+  API level 28 and the CI job `android-emulator` (every pull request) passes them on an API 35 emulator, one scenario per process (level S3); there is no Android frontend and nothing ran on an Android device. An AAR (headers as a Prefab module and the version check of the host, [distribution](DISTRIBUTION.md)) is built by `test/mobile/RunAndroidConsumer.sh`, and the CI job `android-consumer` (weekly, and into `master`) builds a project from it and runs it on an emulator ([cross-compiling](CROSS_COMPILING.md)).
   With Xcode 27.3 the library compiles for iOS 16.4 (simulator and `arm64` device) and 332 unit scenarios pass on the iOS 27.3 simulator (`test/mobile/`, level S3 in ADR-022); nothing ran on a physical device; the simulator is covered by CI (above, [cross-compiling](CROSS_COMPILING.md)).
 - Bridge calls from JavaScript always return Promises and reject on failure, including `void`
   callbacks. Untyped C++ calls are fire-and-forget; typed calls return futures. Result types
