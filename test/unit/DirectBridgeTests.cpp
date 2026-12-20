@@ -86,6 +86,23 @@ std::optional<std::string> post(DirectBridge& bridge, std::string_view message) 
     return *answer;
 }
 
+/// The frame of the binary channel: an operation, the number of the connection on four bytes (least significant first) and a payload.
+std::string frame(char operation, std::uint32_t number, std::string_view payload = {}) {
+    std::string out(1, operation);
+    for (int shift = 0; shift < 32; shift += 8)
+        out.push_back(static_cast<char>((number >> shift) & 0xFF));
+    out.append(payload);
+    return out;
+}
+
+std::optional<std::string> postBinary(DirectBridge& bridge, std::string_view message) {
+    auto answer = std::make_shared<std::optional<std::string>>();
+    bridge.postedBinary(message, [answer](std::string bytes) {
+        *answer = std::move(bytes);
+    });
+    return *answer;
+}
+
 std::vector<std::byte> bytes(std::string_view text) {
     const auto* first = reinterpret_cast<const std::byte*>(text.data());
     return {first, first + text.size()};
@@ -325,6 +342,70 @@ const Scenario directBridgeScenes{"Two scenes of one application are two indepen
                                           });
                                       });
                                   }};
+
+const Scenario directBridgeBinary{"A direct bridge also carries its messages as bytes, with no conversion to characters", {"direct"}, [] {
+                                      ApplicationDouble application;
+                                      InterfaceThread   interface;
+                                      const auto        bridge = DirectBridge::create(application.access(), interface.post());
+
+                                      given("a page that opened a connection with a binary frame", [&] {
+                                          requireEqual(postBinary(*bridge, frame('o', 7)).value_or("?"), std::string{});
+                                          requireEqual(application.connections.size(), std::size_t{1});
+                                          auto& first = *application.connections[0];
+
+                                          then("its messages reach the application as the bytes they are", [&] {
+                                              const std::string every("\x00\x01\x7F\x80\xFF\xC3\xBF", 7);
+                                              requireEqual(postBinary(*bridge, frame('m', 7, every)).value_or("?"), std::string{});
+                                              requireEqual(first.received.size(), std::size_t{1});
+                                              require(first.received[0] == every);
+                                          });
+                                          then("a record is rendered as its operation, the number, the length and the bytes", [&] {
+                                              std::optional<std::string> taken;
+                                              bridge->postedBinary(frame('p', 0), [&](std::string records) {
+                                                  taken = std::move(records);
+                                              });
+                                              first.send(bytes(std::string_view("hi", 2)), [](std::error_code) {});
+                                              interface.run();
+                                              require(taken.has_value());
+                                              require(*taken == std::string("m\x07\0\0\0\x02\0\0\0hi", 11));
+                                          });
+                                          then("a connection the application closes is told as x and its number", [&] {
+                                              std::optional<std::string> taken;
+                                              bridge->postedBinary(frame('p', 0), [&](std::string records) {
+                                                  taken = std::move(records);
+                                              });
+                                              first.stopped();
+                                              interface.run();
+                                              require(taken.has_value());
+                                              require(*taken == std::string("x\x07\0\0\0", 5));
+                                          });
+                                          then("a frame too short to name its connection is answered empty and changes nothing", [&] {
+                                              requireEqual(postBinary(*bridge, std::string("m\x07", 2)).value_or("?"), std::string{});
+                                              requireEqual(first.received.size(), std::size_t{0});
+                                          });
+                                          then("a close from the page closes the application's side", [&] {
+                                              requireEqual(postBinary(*bridge, frame('c', 7)).value_or("?"), std::string{});
+                                              requireEqual(first.closed, 1);
+                                          });
+                                      });
+                                  }};
+
+const Scenario directBridgeBinaryScript{"The binary channel script names its port and its origin and posts ArrayBuffers", {"direct"}, [] {
+                                            const auto script = DirectBridge::channelScriptOverBinaryPort("wf0123abcd", "https://example.test");
+                                            then("it is bound to the port and the origin it was given", [&] {
+                                                require(script.find("window[\"wf0123abcd\"]") != std::string::npos);
+                                                require(script.find("location.origin !== \"https://example.test\"") != std::string::npos);
+                                                require(script.find("@HANDLER@") == std::string::npos);
+                                                require(script.find("@ORIGIN@") == std::string::npos);
+                                                require(script.find("ArrayBuffer") != std::string::npos);
+                                                require(script.find("__webfrontChannel") != std::string::npos);
+                                            });
+                                            then("a value that could leave its string is refused", [] {
+                                                requireThrows<std::invalid_argument>([] {
+                                                    static_cast<void>(DirectBridge::channelScriptOverBinaryPort("a\"b", "https://example.test"));
+                                                });
+                                            });
+                                        }};
 
 const Scenario directBridgeScript{"The channel script names its handler and its origin, and nothing else from outside", {"direct"}, [] {
                                       const auto script = DirectBridge::channelScript("wf0123abcd", "webfront://app");

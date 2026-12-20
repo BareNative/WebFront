@@ -164,14 +164,15 @@ public:
         if (!holder)
             throw std::runtime_error("AndroidWebViewFrontend: cannot hold the view");
         Local<jclass> cls(current, current->GetObjectClass(holder));
-        start         = current->GetMethodID(cls.get(), "start", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V");
+        start         = current->GetMethodID(cls.get(), "start", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V");
         loadUrl       = current->GetMethodID(cls.get(), "load", "(Ljava/lang/String;)V");
         answerMessage = current->GetMethodID(cls.get(), "answer", "(JLjava/lang/String;)V");
+        answerBytes   = current->GetMethodID(cls.get(), "answerBytes", "(J[B)V");
         open          = current->GetMethodID(cls.get(), "openExternally", "(Ljava/lang/String;)V");
         destroyView   = current->GetMethodID(cls.get(), "destroyView", "()V");
         post          = current->GetMethodID(cls.get(), "postToUi", "(J)V");
         uiThread      = current->GetMethodID(cls.get(), "isUiThread", "()Z");
-        if (clearPending(current) || !start || !loadUrl || !answerMessage || !open || !destroyView || !post || !uiThread) {
+        if (clearPending(current) || !start || !loadUrl || !answerMessage || !answerBytes || !open || !destroyView || !post || !uiThread) {
             current->DeleteGlobalRef(holder);
             throw std::runtime_error("AndroidWebViewFrontend: the view is not an org.webfront.android.WebFrontView of this version");
         }
@@ -188,12 +189,13 @@ public:
         return !clearPending(current) && yes;
     }
 
-    void begin(std::int64_t id, const std::string& port, const std::string& script, bool devTools) {
+    void begin(std::int64_t id, const std::string& port, const std::string& script, const std::string& binaryScript, bool devTools) {
         JNIEnv*        current = env();
         Local<jstring> name(current, javaString(current, port));
         Local<jstring> code(current, javaString(current, script));
+        Local<jstring> binaryCode(current, javaString(current, binaryScript));
         Local<jstring> origin(current, javaString(current, engineOrigin));
-        current->CallVoidMethod(holder, start, static_cast<jlong>(id), name.get(), code.get(), origin.get(), static_cast<jboolean>(devTools));
+        current->CallVoidMethod(holder, start, static_cast<jlong>(id), name.get(), code.get(), binaryCode.get(), origin.get(), static_cast<jboolean>(devTools));
         if (clearPending(current))
             throw std::runtime_error("AndroidWebViewFrontend: the view refused to start (see the log; the WebView may lack the features of the bridge)");
     }
@@ -218,6 +220,15 @@ public:
         current->CallVoidMethod(holder, answerMessage, static_cast<jlong>(handle), value.get());
         clearPending(current);
     }
+    void answerBinary(std::uint64_t handle, const std::string& frame) override {
+        JNIEnv*           current = env();
+        Local<jbyteArray> value(current, current->NewByteArray(static_cast<jsize>(frame.size())));
+        if (!value.get())
+            return;
+        current->SetByteArrayRegion(value.get(), 0, static_cast<jsize>(frame.size()), reinterpret_cast<const jbyte*>(frame.data()));
+        current->CallVoidMethod(holder, answerBytes, static_cast<jlong>(handle), value.get());
+        clearPending(current);
+    }
     void openExternally(const std::string& url) override {
         withText(open, url);
     }
@@ -229,7 +240,7 @@ public:
 
 private:
     jobject   holder;
-    jmethodID start{}, loadUrl{}, answerMessage{}, open{}, destroyView{}, post{}, uiThread{};
+    jmethodID start{}, loadUrl{}, answerMessage{}, answerBytes{}, open{}, destroyView{}, post{}, uiThread{};
 
     void withText(jmethodID method, const std::string& text) {
         JNIEnv*        current = env();
@@ -309,6 +320,16 @@ inline void message(JNIEnv* current, jclass, jlong id, jlong handle, jboolean ma
     guarded<int>(0, [&] {
         if (const auto session = find(id))
             session->message(static_cast<std::uint64_t>(handle), mainFrame == JNI_TRUE, utf8Of(current, origin), utf8Of(current, text));
+        return 0;
+    });
+}
+
+inline void messageBinary(JNIEnv* current, jclass, jlong id, jlong handle, jboolean mainFrame, jstring origin, jbyteArray bytes) {
+    guarded<int>(0, [&] {
+        std::string copy(static_cast<std::size_t>(current->GetArrayLength(bytes)), '\0');
+        current->GetByteArrayRegion(bytes, 0, static_cast<jsize>(copy.size()), reinterpret_cast<jbyte*>(copy.data()));
+        if (const auto session = find(id))
+            session->messageBinary(static_cast<std::uint64_t>(handle), mainFrame == JNI_TRUE, utf8Of(current, origin), copy);
         return 0;
     });
 }
@@ -398,6 +419,7 @@ inline void registerNatives(JNIEnv* current, jobject view) {
     const JNINativeMethod methods[] = {
         {        "nativeResource",                 "(JLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;)[B",         reinterpret_cast<void*>(natives::resource)},
         {         "nativeMessage",                                   "(JJZLjava/lang/String;Ljava/lang/String;)V",          reinterpret_cast<void*>(natives::message)},
+        {   "nativeMessageBinary",                                                   "(JJZLjava/lang/String;[B)V",    reinterpret_cast<void*>(natives::messageBinary)},
         {      "nativeNavigation",                                                      "(JLjava/lang/String;Z)Z",       reinterpret_cast<void*>(natives::navigation)},
         {          "nativeDialog", "(JILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",           reinterpret_cast<void*>(natives::dialog)},
         {"nativeApplicationFrame",                                                       "(JLjava/lang/String;)Z", reinterpret_cast<void*>(natives::applicationFrame)},

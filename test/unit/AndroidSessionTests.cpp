@@ -55,6 +55,9 @@ public:
     void answer(std::uint64_t handle, const std::string& text) override {
         answers.emplace_back(handle, text);
     }
+    void answerBinary(std::uint64_t handle, const std::string& frame) override {
+        binaryAnswers.emplace_back(handle, frame);
+    }
     void openExternally(const std::string& url) override {
         external.push_back(url);
     }
@@ -80,7 +83,7 @@ public:
     std::mutex                                         guard;
     std::vector<std::function<void()>>                 queue;
     std::vector<std::string>                           loaded, external;
-    std::vector<std::pair<std::uint64_t, std::string>> answers;
+    std::vector<std::pair<std::uint64_t, std::string>> answers, binaryAnswers;
     int                                                destroyed = 0;
 };
 
@@ -267,6 +270,50 @@ const Scenario androidSessionDialogs{"A script dialog is shown only for the appl
                                              });
                                          });
                                      }};
+
+const Scenario androidSessionBinary{"A message that comes as bytes is judged as a string one and answered as bytes", {"android"}, [] {
+                                        given("a session over a simulated host", [] {
+                                            ApplicationDouble application;
+                                            auto              host = std::make_shared<HostDouble>();
+                                            Session           session(host, pageUrl(), optionsFor(application.access()));
+                                            const auto        serial = std::string("\x05\0\0\0", 4);
+                                            const auto        open   = serial + std::string("o\x01\0\0\0", 5);
+                                            then("the main frame of the application's origin opens a connection and is answered with its serial", [&] {
+                                                session.messageBinary(1, true, engineOrigin, open);
+                                                host->run();
+                                                requireEqual(application.connections.size(), std::size_t{1});
+                                                requireEqual(host->binaryAnswers.size(), std::size_t{1});
+                                                requireEqual(host->binaryAnswers[0].second, serial + "|");
+                                                check(host->answers.empty());
+                                            });
+                                            then("another frame, another origin or a closed session is refused with a reason", [&] {
+                                                session.messageBinary(2, false, engineOrigin, open);
+                                                session.messageBinary(3, true, "https://example.org", open);
+                                                requireEqual(host->binaryAnswers.size(), std::size_t{2});
+                                                for (const auto& [handle, frame] : host->binaryAnswers) {
+                                                    check(frame.starts_with(serial + "!"));
+                                                    check(frame.size() > 5);
+                                                }
+                                                requireEqual(application.connections.size(), std::size_t{0});
+                                                session.close();
+                                                session.messageBinary(4, true, engineOrigin, open);
+                                                check(host->binaryAnswers.back().second.starts_with(serial + "!"));
+                                            });
+                                            then("a frame too short to hold a request is refused", [&] {
+                                                session.messageBinary(5, true, engineOrigin, std::string_view("\x07\0", 2));
+                                                requireEqual(host->binaryAnswers.size(), std::size_t{1});
+                                                check(host->binaryAnswers[0].second.find('!') == 4);
+                                            });
+                                            then("the two scripts are bound to the same port and the origin of the engine", [&] {
+                                                const auto text   = session.documentStartScript();
+                                                const auto binary = session.binaryDocumentStartScript();
+                                                check(text.find(session.portName()) != std::string::npos);
+                                                check(binary.find(session.portName()) != std::string::npos);
+                                                check(binary.find("setUint32") != std::string::npos);
+                                                check(text.find("setUint32") == std::string::npos);
+                                            });
+                                        });
+                                    }};
 
 const Scenario androidSessionResources{"The resources of the engine's origin come from the application's server and from nowhere else", {"android"}, [] {
                                            given("an application that does not listen and its session", [] {

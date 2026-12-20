@@ -26,6 +26,12 @@ async function observe() {
     const bytes = new Uint8Array(70000).map((_, index) => (index * 7) & 255);
     const echoed = await webFront.cppFunction('echoBytes')(bytes);
     note('bytes', `${echoed.length}:${echoed.every((value, index) => value === bytes[index])}`);
+    // A mebibyte of every byte value there is, both ways: where bytes cross as bytes this is the case that was slow as characters (ADR-017).
+    const large = new Uint8Array(1 << 20).map((_, index) => (index * 31 + (index >> 8)) & 255);
+    const before = performance.now();
+    const back = await webFront.cppFunction('echoBytes')(large);
+    note('bytes1m', `${back.length}:${back.every((value, index) => value === large[index])}`);
+    note('bytes1mMs', Math.round(performance.now() - before));
     note('text', await webFront.cppFunction('echoText')('h\u00e9llo \u2603 \ud83d\ude00'));
     note('missing', await webFront.cppFunction('noSuchFunction')().then(() => 'resolved', error => error.code));
     note('thrown', await webFront.cppFunction('fails')().then(() => 'resolved', error => error.code));

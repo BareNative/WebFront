@@ -18,6 +18,7 @@
 #include "ScriptDialogs.hpp"
 #include "Url.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <exception>
@@ -49,6 +50,9 @@ public:
     virtual void load(const std::string& url) = 0;
     /// On the interface thread: answers the message `handle` of the page (the text is `<number>|<answer>` or `<number>!<reason>`).
     virtual void answer(std::uint64_t handle, const std::string& text) = 0;
+    /// On the interface thread: answers the message `handle` of the page that came as bytes (the frame is `<serial><status><payload>`, the
+    /// status `|` for an answer and `!` for a refusal).
+    virtual void answerBinary(std::uint64_t handle, const std::string& frame) = 0;
     /// On the interface thread: hands `url` to the system (a browser, a mail or phone application).
     virtual void openExternally(const std::string& url) = 0;
     /// On the interface thread, once: removes the WebView and forgets the session.
@@ -116,6 +120,15 @@ public:
         std::string script;
         if (bridge)
             script += DirectBridge::channelScriptOverPort(channel, engineOrigin);
+        script += webfront::detail::viewSecretScript(options.launch.secret, engineOrigin);
+        return script;
+    }
+    /// The same, for a WebView that carries ArrayBuffers (`WEB_MESSAGE_ARRAY_BUFFER`): the bytes of a message cross as bytes. The host picks the one
+    /// its engine supports; the session answers each message in the form it came.
+    [[nodiscard]] std::string binaryDocumentStartScript() const {
+        std::string script;
+        if (bridge)
+            script += DirectBridge::channelScriptOverBinaryPort(channel, engineOrigin);
         script += webfront::detail::viewSecretScript(options.launch.secret, engineOrigin);
         return script;
     }
@@ -194,6 +207,26 @@ public:
         });
     }
 
+    /// On the interface thread: a message of the page that came as bytes (`<serial: 4 bytes><frame of DirectBridge::postedBinary>`), under the
+    /// same rules as `message()`.
+    void messageBinary(std::uint64_t handle, bool mainFrame, std::string_view frameOrigin, std::string_view bytes) {
+        std::string serial(bytes.substr(0, std::min<std::size_t>(4, bytes.size())));
+        serial.resize(4, '\0');
+        const auto answer = [host = host, handle, serial](char status, std::string_view payload) {
+            std::string frame = serial;
+            frame.push_back(status);
+            frame.append(payload);
+            host->answerBinary(handle, frame);
+        };
+        if (bytes.size() < 5)
+            return answer('!', "Malformed request");
+        if (closed.load() || !bridge || !mainFrame || frameOrigin != engineOrigin)
+            return answer('!', "The bridge is not offered to this frame");
+        bridge->postedBinary(bytes.substr(4), [answer](std::string value) {
+            answer('|', value);
+        });
+    }
+
     /// On the interface thread: what the engine does with a navigation. What is not the application's goes to the system,
     /// never into its view.
     [[nodiscard]] NavigationDecision navigation(std::string_view destination, bool mainFrame) noexcept {
@@ -230,7 +263,8 @@ public:
         }
     }
 
-    /// Whether the frame at `frameUrl` is the application's: the only page a file chooser, a permission or a download is granted to (the engine names no frame for a chooser: the page of the view is judged).
+    /// Whether the frame at `frameUrl` is the application's: the only page a file chooser, a permission or a download is granted to (the engine names no frame
+    /// for a chooser: the page of the view is judged).
     [[nodiscard]] bool isApplicationFrame(std::string_view frameUrl) const noexcept {
         try {
             return !closed.load() && policy.isApplicationOrigin(frameUrl);
