@@ -316,6 +316,15 @@ jobs:
           cmake --build build-life --parallel 4
           cmake --build build-life --target package
           cmake -DPACKAGE_DIR="$workspace/build-life" -P test/cmake/CheckLifeInstaller.cmake
+      # The interface of the Game of Life that wf embed generated, for the Android example (android-life).
+      - name: Retain the Life interface
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: life-ui-header
+          path: build/jp/generated/LifeUI.hpp
+          retention-days: 1
+          if-no-files-found: error
       - name: Retain the Life installer
         uses: actions/upload-artifact@v4
         with:
@@ -752,6 +761,57 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export GRADLE="$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" PATH="$ANDROID_HOME/platform-tools:$PATH"
           test/mobile/RunAndroidExamples.sh "${{ steps.emulator.outputs.serial }}"
+
+  # The Game of Life of examples/android, with the interface that the developer journey of the desktop job embedded: built from the
+  # published AAR and started on the emulator (docs/ANDROID.md).
+  android-life:
+    needs: desktop
+    if: ${{ !cancelled() && needs.desktop.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_NDK_VERSION: 30.0.14904198
+      GRADLE_VERSION: 9.9.4
+      GRADLE_SHA256: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-android-life-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-android-life-${{ runner.os }}-
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install Gradle, the NDK, CMake, the emulator and its system image
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+          echo "$GRADLE_SHA256  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION" "cmake;3.31.6" platform-tools emulator "system-images;android-35;google_apis;x86_64" >/dev/null
+      - name: Boot an emulator
+        id: emulator
+        run: |
+          serial=$(test/mobile/BootEmulator.sh)
+          echo "serial=$serial" >> "$GITHUB_OUTPUT"
+      - name: Download the interface of the Game of Life
+        uses: actions/download-artifact@v4
+        with:
+          name: life-ui-header
+          path: ${{ runner.temp }}/life
+      - name: Hello World and the Game of Life
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export GRADLE="$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "sdk.dir=$ANDROID_HOME" > platform/android/local.properties
+          LIFE_ASSETS="$RUNNER_TEMP/life/LifeUI.hpp" test/mobile/RunAndroidExamples.sh "${{ steps.emulator.outputs.serial }}"
 
   # find_package(WebFront) from the vcpkg overlay port and from the Conan recipe (docs/DISTRIBUTION.md): each installs the
   # package, with the network it needs for the pinned archives, then a consumer configures and builds Hello World with the
