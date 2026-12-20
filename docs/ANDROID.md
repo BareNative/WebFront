@@ -166,6 +166,7 @@ the engine of each device and each OEM.
   permission prompts (camera, microphone, position are refused), notifications, payments, the print dialog. A `beforeunload` box and the
   keyboard are shown by the system; their wording and layout are the device's. Qualified by hand, not by the test: choosing a file in the
   system's picker (the test opens and cancels it), the layout under a display cutout and with a gesture navigation bar, a hardware keyboard.
+- **No shared Jasmine suite.** The browser integration suite of `test/web/` does not run over the direct view, which has no WebSocket, spaces or restartable server for its fixture to use; `test/mobile/android-direct-view/` checks the bridge, the resources, the lifecycle and the web behaviours on the emulator instead, and the bridge's codec is the one the desktop suite runs.
 - **No suspension time.** The application has no time at `background` that the system promises; nothing was observed on a device.
 - **Debugging.** `ContentPolicy::devToolsEnabled` enables `WebView.setWebContentsDebuggingEnabled`; the HTML path of the loopback server is
   not offered ([#1090](https://github.com/BareNative/WebFront/issues/1090), not justified by the spike).
