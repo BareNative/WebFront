@@ -51,11 +51,14 @@ if [ -n "$listening" ]; then echo "the application listens: $listening"; status=
 $adb shell am force-stop $package
 
 for piece in "taken=true" "origin=https://appassets.androidplatform.net" "secure=true" "portHidden=true" "state=connected" "websocket=false" "twice=42" \
-             "bytes=70000:true" "text=héllo ☃ 😀" "missing=webfront.notFound" "embedded=true" "poked=from C++" "second=8" "secondState=closed" \
+             "bytes=70000:true" "bytes1m=1048576:true" "text=héllo ☃ 😀" "missing=webfront.notFound" "embedded=true" "poked=from C++" "second=8" "secondState=closed" \
              "firstAfter=10" "frame=undefined" "head=200:0:application/javascript" "range=206:bytes 0-9/" "notFound=404"; do
     case ";$report" in *";$piece"*) ;; *) echo "missing: $piece"; status=1 ;; esac
 done
 case ";$report;" in *";thrown=webfront."*) ;; *) echo "missing: thrown=webfront.*"; status=1 ;; esac
+# Where the WebView carries ArrayBuffers (the emulator's does) the bytes of the bridge cross as bytes, which the host says in the log.
+$adb logcat -d | grep -q "WebFront: Bridge transport: binary" || { echo "the bridge did not use ArrayBuffer messages"; status=1; }
+case "$report" in *"bytes1mMs="*) echo "1 MiB echoed in $(echo "$report" | grep -o 'bytes1mMs=[0-9]*' | cut -d= -f2) ms" ;; esac
 [ $status -eq 0 ] && echo "direct view: the page, its resources and its bridge, no permission, no listening socket"
 # The same application, built once, also carries the lifecycle test: its own activity, driven from outside by RunAndroidLifecycle.sh.
 "$here/RunAndroidLifecycle.sh" "$copy/app/build/outputs/apk/debug/app-debug.apk" ${1:-} || status=1

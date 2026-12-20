@@ -135,7 +135,7 @@ struct AndroidWebViewFrontend : EmbeddedFrontend<AndroidWebViewFrontend> {
                 if (ended == liveId && live)
                     closeNative({});
             };
-            host->begin(id, session->portName(), session->documentStartScript(), options.contentPolicy.devToolsEnabled);
+            host->begin(id, session->portName(), session->documentStartScript(), session->binaryDocumentStartScript(), options.contentPolicy.devToolsEnabled);
             session->load();
         } catch (...) {
             nativeWindowHostOf<AndroidWebViewFrontend>().retract();

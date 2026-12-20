@@ -43,6 +43,9 @@ namespace webfront::frontend::detail {
  *   pending (a message is taken by the page then, and the application may send the next one of that connection): `m<n>:<length>:<bytes>` for a message, `x<n>:`
  * when the application closed the connection. The page asks again at once, so one request is pending while a connection is open.
  *
+ * An engine that carries bytes (Android's WebView with `WEB_MESSAGE_ARRAY_BUFFER`) posts the same operations as binary frames, which
+ * postedBinary() takes and answers in bytes, with no character conversion; the records are kept in one form and rendered in the one asked for.
+ *
  * The other messages are answered with an empty string at once. Strings cross as UTF-8 on this side: a byte above 127 is
  * two bytes of it, which bytesOf() and textOf() convert. The adapter must give the handler to the main frame of the
  * direct origin only; this class cannot tell who posts.
@@ -63,44 +66,15 @@ public:
     /// On the interface thread: a message the page posted, as UTF-8, and how to answer it. `reply` is called exactly once,
     /// now or, for a request that waits, when the application sends something or the bridge closes.
     void posted(std::string_view message, Reply reply) {
-        if (closedForGood || message.empty())
-            return reply({});
-        const char operation = message.front();
-        if (operation == 'p') {
-            // A page has one request pending: an earlier one that is still there is released empty.
-            if (auto earlier = std::exchange(waiting, std::move(reply)))
-                earlier({});
-            flush();
-            return;
-        }
-        const auto    rest   = message.substr(1);
-        const auto    colon  = rest.find(':');
-        const auto    digits = rest.substr(0, colon);
-        std::uint32_t number = 0;
-        const auto    parsed = std::from_chars(digits.data(), digits.data() + digits.size(), number);
-        if (digits.empty() || parsed.ec != std::errc{} || parsed.ptr != digits.data() + digits.size())
-            return reply({});
-        switch (operation) {
-            case 'o':
-                open(number);
-                break;
-            case 'm':
-                if (const auto found = connections.find(number); found != connections.end() && colon != std::string_view::npos)
-                    if (auto bytes = bytesOf(rest.substr(colon + 1)))
-                        found->second.receive(std::move(*bytes));
-                break;
-            case 'c':
-                if (const auto found = connections.find(number); found != connections.end()) {
-                    const auto gone = std::move(found->second);
-                    connections.erase(found);
-                    gone.closed();
-                }
-                break;
-            default:
-                break;
-        }
-        reply({});
-        flush();  // a connection the application refused is told so through the request that waits
+        dispatch(false, message, std::move(reply));
+    }
+
+    /// On the interface thread: a message the page posted as bytes (an engine that carries an ArrayBuffer, Android's WebView), and how to
+    /// answer it with bytes. The frame is `<operation><number as 4 bytes, least significant first><payload>`: the operations are those of
+    /// `posted()`, the payload of `m` being the message itself. The answer to `p` is the records pending, each `m<number><length><bytes>`
+    /// (the numbers and the length on 4 bytes) or `x<number>`; any other answer is empty. Nothing is converted: a byte is a byte.
+    void postedBinary(std::string_view frame, Reply reply) {
+        dispatch(true, frame, std::move(reply));
     }
 
     /// On the interface thread: the document that held the connections is gone (another one was committed, the web
@@ -178,6 +152,7 @@ public:
         return channelScriptOver(R"JS(    const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers["@HANDLER@"];
     if (!handler) return;
 )JS",
+                                 textProtocol(),
                                  handlerName,
                                  origin);
     }
@@ -216,16 +191,56 @@ public:
     };
     try { delete window["@HANDLER@"]; } catch (error) { }
 )JS",
+                                 textProtocol(),
+                                 portName,
+                                 origin);
+    }
+
+    /**
+     * @brief The same channel over a port that posts and receives ArrayBuffers (Android's `addWebMessageListener` where the WebView has
+     * `WEB_MESSAGE_ARRAY_BUFFER`): the bytes of a message cross as bytes, with no conversion to characters, which the measures of ADR-017 found
+     * several times faster from 256 KiB. The host is answered through `postedBinary()`.
+     *
+     * Each request is `<number as 4 bytes, least significant first><the frame of postedBinary()>` and is answered by the same number, a
+     * status byte (`|` an answer, `!` a refusal whose payload is its reason in UTF-8) and the payload.
+     */
+    [[nodiscard]] static std::string channelScriptOverBinaryPort(std::string_view portName, std::string_view origin) {
+        return channelScriptOver(R"JS(    const port = window["@HANDLER@"];
+    if (!port || typeof port.postMessage !== "function") return;
+    const pending = new Map();
+    let serial = 0;
+    port.onmessage = event => {
+        if (!(event.data instanceof ArrayBuffer) || event.data.byteLength < 5) return;
+        const view = new DataView(event.data);
+        const number = view.getUint32(0, true);
+        const settle = pending.get(number);
+        if (!settle) return;
+        pending.delete(number);
+        const payload = new Uint8Array(event.data, 5);
+        if (view.getUint8(4) === 0x7C) settle.resolve(payload); else settle.reject(new Error(new TextDecoder().decode(payload)));
+    };
+    const handler = {
+        postMessage(bytes) {
+            return new Promise((resolve, reject) => {
+                const number = (++serial) >>> 0;
+                const message = new Uint8Array(4 + bytes.length);
+                new DataView(message.buffer).setUint32(0, number, true);
+                message.set(bytes, 4);
+                pending.set(number, {resolve, reject});
+                try { port.postMessage(message.buffer); } catch (error) { pending.delete(number); reject(error); }
+            });
+        },
+    };
+    try { delete window["@HANDLER@"]; } catch (error) { }
+)JS",
+                                 binaryProtocol(),
                                  portName,
                                  origin);
     }
 
 private:
-    [[nodiscard]] static std::string channelScriptOver(std::string_view lookup, std::string_view handlerName, std::string_view origin) {
-        std::string script = R"JS((() => {
-    if (location.origin !== "@ORIGIN@" || window.top !== window) return;
-@LOOKUP@)JS";
-        script            += R"JS(
+    [[nodiscard]] static std::string_view textProtocol() {
+        static constexpr std::string_view script = R"JS(
     const carriers = new Map();
     let lastNumber = 0;
     let waiting = false;
@@ -316,10 +331,114 @@ private:
             });
             return carrier;
         },
+    };)JS";
+        return script;
+    }
+
+    [[nodiscard]] static std::string_view binaryProtocol() {
+        static constexpr std::string_view script = R"JS(
+    const carriers = new Map();
+    let lastNumber = 0;
+    let waiting = false;
+    const frameOf = (operation, number, payload) => {
+        const frame = new Uint8Array(5 + (payload ? payload.byteLength : 0));
+        frame[0] = operation.charCodeAt(0);
+        new DataView(frame.buffer).setUint32(1, number, true);
+        if (payload) frame.set(payload, 5);
+        return frame;
     };
+    const ended = (carrier, wasClean, reason) => {
+        if (carrier.readyState === 3) return;
+        carrier.readyState = 3;
+        if (carrier.onclose) carrier.onclose({wasClean, code: wasClean ? 1000 : 1006, reason});
+    };
+    const lost = () => {
+        const open = Array.from(carriers.values());
+        carriers.clear();
+        for (const carrier of open) ended(carrier, false, "view channel lost");
+    };
+    const deliver = records => {
+        const view = new DataView(records.buffer, records.byteOffset, records.byteLength);
+        let cursor = 0;
+        while (cursor + 5 <= records.length) {
+            const kind = records[cursor];
+            const carrier = carriers.get(view.getUint32(cursor + 1, true));
+            if (kind === 0x78) {
+                cursor += 5;
+                if (carrier) {
+                    carriers.delete(carrier.number);
+                    ended(carrier, true, "closed by the application");
+                }
+                continue;
+            }
+            if (cursor + 9 > records.length) return;
+            const length = view.getUint32(cursor + 5, true);
+            const start = cursor + 9;
+            if (start + length > records.length) return;
+            cursor = start + length;
+            if (carrier && carrier.readyState === 1 && carrier.onmessage)
+                carrier.onmessage({data: records.buffer.slice(records.byteOffset + start, records.byteOffset + start + length)});
+        }
+    };
+    const wait = () => {
+        if (waiting || carriers.size === 0) return;
+        waiting = true;
+        handler.postMessage(frameOf("p", 0)).then(records => {
+            waiting = false;
+            if (records && records.length) deliver(records);
+            wait();
+        }, () => {
+            waiting = false;
+            lost();
+        });
+    };
+    const channel = {
+        connect() {
+            const carrier = {
+                number: ++lastNumber,
+                readyState: 0,
+                onopen: null, onmessage: null, onclose: null, onerror: null,
+                send(data) {
+                    if (carrier.readyState !== 1) throw new DOMException("The view channel is not open", "InvalidStateError");
+                    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+                    handler.postMessage(frameOf("m", carrier.number, bytes)).catch(lost);
+                },
+                close() {
+                    if (carrier.readyState >= 2) return;
+                    carrier.readyState = 2;  // closing: an opening still on its way must not open it
+                    carriers.delete(carrier.number);
+                    handler.postMessage(frameOf("c", carrier.number)).catch(() => {});
+                    // As a WebSocket does: the closure is reported after close() returned.
+                    setTimeout(() => ended(carrier, true, ""));
+                },
+            };
+            carriers.set(carrier.number, carrier);
+            handler.postMessage(frameOf("o", carrier.number)).then(() => {
+                if (carrier.readyState !== 0) return;
+                carrier.readyState = 1;
+                if (carrier.onopen) carrier.onopen();
+                wait();
+            }, () => {
+                carriers.delete(carrier.number);
+                if (carrier.onerror) carrier.onerror();
+                ended(carrier, false, "view channel refused");
+            });
+            return carrier;
+        },
+    };)JS";
+        return script;
+    }
+
+    [[nodiscard]] static std::string
+    channelScriptOver(std::string_view lookup, std::string_view protocol, std::string_view handlerName, std::string_view origin) {
+        std::string script = R"JS((() => {
+    if (location.origin !== "@ORIGIN@" || window.top !== window) return;
+@LOOKUP@)JS";
+        script            += protocol;
+        script            += R"JS(
     Object.defineProperty(window, "__webfrontChannel", {value: channel, configurable: true, enumerable: false, writable: false});
 })();)JS";
-        const auto  put    = [&script](std::string_view mark, std::string_view value) {
+        const auto put     = [&script](std::string_view mark, std::string_view value) {
             for (auto at = script.find(mark); at != std::string::npos; at = script.find(mark, at + value.size()))
                 script.replace(at, mark.size(), value);
         };
@@ -335,6 +454,100 @@ private:
         return script;
     }
 
+    struct Record {
+        char                   operation;  // 'm' a message of the application, 'x' a connection it closed
+        std::uint32_t          number;
+        std::vector<std::byte> payload;
+    };
+
+    static void appendNumber(std::string& bytes, std::uint32_t value) {
+        for (int shift = 0; shift < 32; shift += 8)
+            bytes.push_back(static_cast<char>((value >> shift) & 0xFF));
+    }
+
+    /// The records the page asked for, as the text protocol writes them or as bytes.
+    static std::string render(const std::vector<Record>& records, bool binary) {
+        std::string out;
+        for (const auto& record : records) {
+            out.push_back(record.operation);
+            if (binary) {
+                appendNumber(out, record.number);
+                if (record.operation == 'm') {
+                    appendNumber(out, static_cast<std::uint32_t>(record.payload.size()));
+                    out.append(reinterpret_cast<const char*>(record.payload.data()), record.payload.size());
+                }
+            } else {
+                out += std::to_string(record.number);
+                out.push_back(':');
+                if (record.operation == 'm') {
+                    out += std::to_string(record.payload.size());
+                    out.push_back(':');
+                    appendText(out, record.payload);
+                }
+            }
+        }
+        return out;
+    }
+
+    void dispatch(bool binary, std::string_view message, Reply reply) {
+        if (closedForGood || message.empty())
+            return reply({});
+        const char             operation = message.front();
+        std::uint32_t          number    = 0;
+        std::vector<std::byte> payload;
+        bool                   hasPayload = false;
+        if (binary) {
+            if (message.size() < 5)
+                return reply({});
+            for (std::size_t index = 0; index < 4; ++index)
+                number |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[1 + index])) << (8 * index);
+            const auto* first = reinterpret_cast<const std::byte*>(message.data()) + 5;
+            payload.assign(first, first + (message.size() - 5));  // an empty payload (open, close, poll) copies nothing
+            hasPayload = true;
+        }
+        if (operation == 'p') {
+            // A page has one request pending: an earlier one that is still there is released empty.
+            if (auto earlier = std::exchange(waiting, std::move(reply)))
+                earlier({});
+            waitingBinary = binary;
+            flush();
+            return;
+        }
+        if (!binary) {
+            const auto rest   = message.substr(1);
+            const auto colon  = rest.find(':');
+            const auto digits = rest.substr(0, colon);
+            const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), number);
+            if (digits.empty() || parsed.ec != std::errc{} || parsed.ptr != digits.data() + digits.size())
+                return reply({});
+            if (operation == 'm' && colon != std::string_view::npos)
+                if (auto bytes = bytesOf(rest.substr(colon + 1))) {
+                    payload    = std::move(*bytes);
+                    hasPayload = true;
+                }
+        }
+        switch (operation) {
+            case 'o':
+                open(number);
+                break;
+            case 'm':
+                if (const auto found = connections.find(number); found != connections.end() && hasPayload)
+                    found->second.receive(std::move(payload));
+                break;
+            case 'c':
+                if (const auto found = connections.find(number); found != connections.end()) {
+                    const auto gone = std::move(found->second);
+                    connections.erase(found);
+                    gone.closed();
+                }
+                break;
+            default:
+                break;
+        }
+        reply({});
+        flush();  // a connection the application refused is told so through the request that waits
+    }
+
     struct Connection {
         std::function<void(std::vector<std::byte>)> receive;
         std::function<void()>                       closed;
@@ -346,8 +559,9 @@ private:
     std::shared_ptr<const DirectAccess> access;
     ToInterfaceThread                   deliver;
     std::map<std::uint32_t, Connection> connections;
-    std::string                         outbox;   // the records the page has not asked for yet, as UTF-8
+    std::vector<Record>                 outbox;   // the records the page has not asked for yet
     Reply                               waiting;  // the request of the page that waits for them
+    bool                                waitingBinary = false;
     bool                                closedForGood = false;
     std::uint64_t                       lastIdentity  = 0;
     /// The outcome of each message in the outbox, told when the page takes them.
@@ -368,12 +582,7 @@ private:
                         const auto self = weak.lock();
                         if (!self || !self->holds(number, identity))
                             return done(std::make_error_code(std::errc::not_connected));
-                        self->outbox.push_back('m');
-                        self->outbox += std::to_string(number);
-                        self->outbox.push_back(':');
-                        self->outbox += std::to_string(message.size());
-                        self->outbox.push_back(':');
-                        appendText(self->outbox, message);
+                        self->outbox.push_back({'m', number, std::move(message)});
                         // Taken when the page is handed the record, not before: a page that stops asking holds the
                         // writes of the application back, one message per connection, instead of filling this buffer.
                         self->unacknowledged.push_back(std::move(done));
@@ -387,18 +596,14 @@ private:
                         if (!self || !self->holds(number, identity))
                             return;
                         self->connections.erase(number);
-                        self->outbox.push_back('x');
-                        self->outbox += std::to_string(number);
-                        self->outbox.push_back(':');
+                        self->outbox.push_back({'x', number, {}});
                         self->flush();
                     });
                 });
             connections.emplace(number, Connection{std::move(bridge.receive), std::move(bridge.closed), identity});
         } catch (const std::exception&) {
             // The application is gone: the page is told that the connection closed.
-            outbox.push_back('x');
-            outbox += std::to_string(number);
-            outbox.push_back(':');
+            outbox.push_back({'x', number, {}});
         }
     }
 
@@ -412,7 +617,7 @@ private:
         if (!waiting || outbox.empty())
             return;
         auto reply = std::exchange(waiting, nullptr);
-        reply(std::exchange(outbox, {}));
+        reply(render(std::exchange(outbox, {}), waitingBinary));
         for (auto& taken : std::exchange(unacknowledged, {}))
             taken({});
     }

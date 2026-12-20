@@ -82,6 +82,7 @@ public final class WebFrontView {
     // What a replacement of the WebView needs to give the new one what the first had.
     private String portName = "";
     private String startScript = "";
+    private boolean binary;
     private String pageOrigin = "";
     private boolean devTools;
     private String lastUrl = "";
@@ -180,7 +181,7 @@ public final class WebFrontView {
     // ---- called by the native frontend, on the main thread -------------------------------------------------------------
 
     @SuppressWarnings("unused")
-    private void start(long id, String port, String script, String origin, boolean devTools) {
+    private void start(long id, String port, String script, String binaryScript, String origin, boolean devTools) {
         if (web == null) {
             throw new IllegalStateException("This WebFrontView was destroyed");
         }
@@ -191,7 +192,10 @@ public final class WebFrontView {
         }
         session = id;
         portName = port;
-        startScript = script;
+        // Bytes cross as bytes where the WebView carries ArrayBuffers (several times faster from 256 KiB, ADR-017), as strings elsewhere.
+        binary = !port.isEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER);
+        startScript = binary ? binaryScript : script;
+        Log.i(TAG, "Bridge transport: " + (binary ? "binary" : "string"));
         pageOrigin = origin;
         this.devTools = devTools;
         configure(web);
@@ -215,7 +219,12 @@ public final class WebFrontView {
                 (WebView source, WebMessageCompat message, Uri from, boolean mainFrame, JavaScriptReplyProxy reply) -> {
                     final long handle = ++lastHandle;
                     replies.put(handle, reply);
-                    // An ArrayBuffer has no text: the bridge of the page posts strings (DirectBridge), so the native session refuses it.
+                    if (message.getType() == WebMessageCompat.TYPE_ARRAY_BUFFER) {
+                        final byte[] bytes = message.getArrayBuffer();
+                        nativeMessageBinary(id, handle, mainFrame, originOf(from), bytes == null ? new byte[0] : bytes);
+                        return;
+                    }
+                    // Anything else has no text: the bridge of the page posts strings or ArrayBuffers, so the native session refuses it.
                     final String text = message.getType() == WebMessageCompat.TYPE_STRING ? message.getData() : "";
                     nativeMessage(id, handle, mainFrame, originOf(from), text == null ? "" : text);
                 });
@@ -242,6 +251,19 @@ public final class WebFrontView {
         }
         try {
             reply.postMessage(text);
+        } catch (RuntimeException gone) {
+            // The document that asked is gone: its question has no one to receive the answer.
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private void answerBytes(long handle, byte[] frame) {
+        final JavaScriptReplyProxy reply = replies.remove(handle);
+        if (reply == null) {
+            return;
+        }
+        try {
+            reply.postMessage(frame);
         } catch (RuntimeException gone) {
             // The document that asked is gone: its question has no one to receive the answer.
         }
@@ -707,6 +729,7 @@ public final class WebFrontView {
 
     private static native byte[] nativeResource(long id, String method, String url, String[] headers);
     private static native void nativeMessage(long id, long handle, boolean mainFrame, String origin, String text);
+    private static native void nativeMessageBinary(long id, long handle, boolean mainFrame, String origin, byte[] bytes);
     private static native boolean nativeNavigation(long id, String url, boolean mainFrame);
     private static native String nativeDialog(long id, int kind, String url, String message, String initial);
     private static native boolean nativeApplicationFrame(long id, String url);

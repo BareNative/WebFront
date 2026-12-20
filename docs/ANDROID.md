@@ -151,8 +151,12 @@ the engine of each device and each OEM.
   `show()` fails with a message that says so when the device's WebView lacks them.
 - **Shrinking.** The native frontend finds `WebFrontView` by name: the AAR ships consumer rules that keep it, and `android-direct-view` builds its
   application with R8 shrinking and renaming on, which fails without them.
-- **Strings only.** Messages cross as strings (the bytes of the bridge as characters); the measures of #1081 favour `ArrayBuffer` messages
-  from 256 KiB (3.7 ms against 25 ms for 1 MiB). It is not done yet.
+- **Bytes as bytes, where the WebView can.** With `WEB_MESSAGE_ARRAY_BUFFER` the messages of the bridge cross as `ArrayBuffer`s, with no
+  conversion of bytes to characters (the host logs `Bridge transport: binary`); without it they cross as strings, each byte a character, as
+  before. On the emulator's WebView 124 a mebibyte of every byte value goes to the application and comes back, through the whole transport
+  and the codec, in about 100 ms. The string transport is not compared on the same case; the raw figures of
+  [#1081](https://github.com/BareNative/WebFront/issues/1081) (3.7 ms against 25 ms for 1 MiB) are those of the engine's messages alone.
+  The string fallback is covered by the unit scenarios and not run on a WebView that lacks the feature.
 - **No request body.** `shouldInterceptRequest` gives no body: a `POST` to the application's resources reaches it empty. Use the bridge.
 - **No redirection, no `HEAD` length.** The engine refuses a redirection answered by an interception (the page gets a 502), and gives a
   `HEAD` answer the `Content-Length: 0` of its empty body. The request's `Accept-Encoding` is not forwarded: the engine does not decode.
@@ -162,6 +166,7 @@ the engine of each device and each OEM.
   permission prompts (camera, microphone, position are refused), notifications, payments, the print dialog. A `beforeunload` box and the
   keyboard are shown by the system; their wording and layout are the device's. Qualified by hand, not by the test: choosing a file in the
   system's picker (the test opens and cancels it), the layout under a display cutout and with a gesture navigation bar, a hardware keyboard.
+- **No shared Jasmine suite.** The browser integration suite of `test/web/` does not run over the direct view, which has no WebSocket, spaces or restartable server for its fixture to use; `test/mobile/android-direct-view/` checks the bridge, the resources, the lifecycle and the web behaviours on the emulator instead, and the bridge's codec is the one the desktop suite runs.
 - **No suspension time.** The application has no time at `background` that the system promises; nothing was observed on a device.
 - **Debugging.** `ContentPolicy::devToolsEnabled` enables `WebView.setWebContentsDebuggingEnabled`; the HTML path of the loopback server is
   not offered ([#1090](https://github.com/BareNative/WebFront/issues/1090), not justified by the spike).
