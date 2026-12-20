@@ -17,6 +17,7 @@
 
 #include <webfront/testing/bdd/Core.hpp>
 
+#include <chrono>
 #include <cstdio>
 #include <ctime>
 
@@ -24,11 +25,9 @@ namespace webfront::bdd {
 
 namespace impl {
 
+// std::timespec_get needs Android API 29; the library's floor is 28 (docs/CROSS_COMPILING.md).
 inline double now() {
-    std::timespec time{};
-    if (std::timespec_get(&time, TIME_UTC) != TIME_UTC)
-        return 0.;
-    return static_cast<double>(time.tv_sec) + static_cast<double>(time.tv_nsec) / 1e9;
+    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
 struct Options {

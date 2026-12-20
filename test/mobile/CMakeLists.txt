@@ -31,7 +31,10 @@ list(TRANSFORM MOBILE_TESTS PREPEND "${_unit}/")
 add_executable(webfront_mobile_tests ${MOBILE_TESTS})
 target_link_libraries(webfront_mobile_tests PRIVATE WebFront::Bdd WebFront_warnings WebFront_options WebFront)
 target_include_directories(webfront_mobile_tests PRIVATE "${_unit}")
-target_compile_definitions(webfront_mobile_tests PRIVATE WEBFRONT_SOURCE_DIR="${CMAKE_CURRENT_LIST_DIR}/../..")
+# Where the scenarios read the repository's files (js/core, test/web/fixtures/tls). A device has not the build machine's paths:
+# pass -DWEBFRONT_MOBILE_SOURCE_DIR=<directory on the device> and copy those files there (test/mobile/run-android.sh).
+set(WEBFRONT_MOBILE_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../.." CACHE PATH "Directory holding the repository's files, as seen by the tests")
+target_compile_definitions(webfront_mobile_tests PRIVATE WEBFRONT_SOURCE_DIR="${WEBFRONT_MOBILE_SOURCE_DIR}")
 set_target_properties(webfront_mobile_tests PROPERTIES MACOSX_BUNDLE OFF)
 
 # A real application on the simulator: the page, resources and bridge of UIKitWKWebViewFrontend with no socket (RunUIKitDirectView.sh).

@@ -28,6 +28,7 @@ Les corrections de compatibilité de #526 sont distinctes du plancher de compila
 | GCC 16, Linux | S1, référence | Suite desktop à chaque PR, avertissements en erreurs ; tiers étendus selon TEST_TIERS. |
 | GCC 13, Linux aarch64 | S2, best effort | Minimum déclaré pour les en-têtes et exemples ; compilation de toutes les cibles, tests rapides puis ASan/UBSan sur ces tests, chaque semaine et sur les PR vers master. Sans `-Werror`, sans navigateur. |
 | Clang 23, Linux | S2 | Qualification des consommateurs, CEF et sanitizers dans les jobs étendus ; aucun plancher antérieur qualifié. |
+| NDK r30 (Clang 21), Android API 28, `x86_64` et `arm64-v8a` | S3 | Bibliothèque compilée pour les deux ABI, 333 scénarios de `test/mobile/` passés sur l'émulateur `x86_64` (API 35) ; aucun frontend, aucune CI, aucun appareil : rien n'est annoncé comme supporté. Voir « Profil Android ». |
 | MSVC, AppleClang | S1 sur les images CI | Versions fournies par windows-2025 et macos-26 ; pas de promesse pour les versions antérieures. |
 | AppleClang d'Xcode 27.3, iOS et iPadOS 16.4 | S3 | Bibliothèque et frontend `UIKitWKWebViewFrontend` compilés pour le simulateur et pour l'appareil (`arm64`) ; scénarios unitaires de `test/mobile/`, application réelle (page, ressources et pont sans socket, deux scènes, perte du processus web, arrière-plan) et projet consommateur passés sur le simulateur, par le job `ios-simulator` à chaque PR et `ios-consumer` chaque semaine et vers `master`. Aucun appareil physique, aucun iPad, aucune version d'iOS antérieure à celle du runner : le niveau reste S3 et rien n'est annoncé comme supporté au-delà du simulateur. |
 
@@ -65,6 +66,26 @@ Observé le 2026-12-18 avec Xcode 27.3 (SDK iOS 27.3, `cmake/toolchains/ios.cmak
   noyau n'impose plus haut. Ce minimum n'est qualifié qu'à la compilation : les tests ont tourné sur un seul simulateur,
   iOS 27.3. Il sera confirmé, ou relevé, par le frontend et les simulateurs de #1098.
 - Non vérifié : un appareil physique, un iPad, une version d'iOS antérieure à 27.3 à l'exécution, la compilation avec un Xcode plus ancien, x86_64.
+
+## Profil Android (#1082)
+
+Observé le 2026-12-18 avec le NDK r30 (`30.0.14904198`, Clang 21, libc++ du NDK, `-Werror` du projet), `ANDROID_PLATFORM=android-28`,
+C++23 :
+
+- la bibliothèque et les 333 scénarios de `test/mobile/` compilent pour `x86_64` et `arm64-v8a` ; sur l'émulateur `x86_64` (API 35, quatre
+  cœurs) 333 scénarios passent dans 7 exécutions complètes sur 8. L'exécution restante a eu un ou deux échecs de scénarios qui dépendent
+  du temps et passent seuls (diffusion, flux, transport par canal : une scène différente à chaque fois) : un job de CI devra les relancer
+  et les signaler, pas les masquer. Coroutines, `<expected>`, `<format>`, `std::stop_token`, `std::jthread`, `std::filesystem`, stdexec et
+  stdnet n'ont demandé aucune adaptation ; le serveur HTTP et le WebSocket fonctionnent sur la boucle locale de l'émulateur, et les
+  scénarios de la vue directe (`listen = false`) passent.
+- Écarts : `std::timespec_get` n'existe qu'à partir de l'API 29 (corrigé dans le lanceur des tests par `std::chrono`) ; `getentropy`
+  n'existe qu'à partir de l'API 28, ce qui fixe le **niveau d'API minimal à 28** pour la bibliothèque. Les scénarios qui lisent des fichiers du dépôt
+  (`js/core`, `test/web/fixtures/tls`) les trouvent dans la copie que pousse `test/mobile/run-android.sh`.
+- Alignement des pages : les segments `LOAD` de l'exécutable sont alignés sur 16 Kio (`0x4000`) pour les deux ABI avec le NDK r30,
+  sans option particulière.
+- **NDK r30** est le plancher proposé parce que c'est le seul observé ; aucune version antérieure n'a été essayée. Il sera confirmé ou
+  relevé par les jobs de #1088.
+- Non vérifié : un appareil physique, un API inférieur à 35 à l'exécution, un NDK plus ancien, `armeabi-v7a` et `x86`.
 
 ## Éléments vérifiés et portée des preuves
 
