@@ -14,7 +14,6 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
@@ -502,8 +501,8 @@ private:
                 return reply({});
             for (std::size_t index = 0; index < 4; ++index)
                 number |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[1 + index])) << (8 * index);
-            payload.resize(message.size() - 5);
-            std::memcpy(payload.data(), message.data() + 5, payload.size());
+            const auto* first = reinterpret_cast<const std::byte*>(message.data()) + 5;
+            payload.assign(first, first + (message.size() - 5));  // an empty payload (open, close, poll) copies nothing
             hasPayload = true;
         }
         if (operation == 'p') {
