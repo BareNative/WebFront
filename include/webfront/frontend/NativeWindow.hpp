@@ -35,11 +35,12 @@ namespace webfront::frontend {
 
 /// @brief The toolkit that owns the window; says how `NativeWindowHandle::pointer` is to be cast.
 enum class NativeWindowKind {
-    win32,  ///< `HWND` of the top-level window.
-    cocoa,  ///< `NSWindow*`.
-    gtk,    ///< `GtkWindow*` (GTK 4).
-    cef,    ///< `CefBrowser*` of the application's browser (CEF Views: the window is reached through the browser view).
-    uikit,  ///< `WKWebView*` of the application's view on iOS and iPadOS, which the host application's view controller contains.
+    win32,    ///< `HWND` of the top-level window.
+    cocoa,    ///< `NSWindow*`.
+    gtk,      ///< `GtkWindow*` (GTK 4).
+    cef,      ///< `CefBrowser*` of the application's browser (CEF Views: the window is reached through the browser view).
+    uikit,    ///< `WKWebView*` of the application's view on iOS and iPadOS, which the host application's view controller contains.
+    android,  ///< `jobject` (a global reference to the application's `org.webfront.android.WebFrontView`), which the host application's activity contains.
 };
 
 /// @brief Why a native window is not given.

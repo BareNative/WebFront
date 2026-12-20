@@ -13,18 +13,9 @@ repo=$(cd "$here/../.." && pwd)
 work=${WEBFRONT_CONSUMER_WORK:-$(mktemp -d)}
 echo "work directory: $work"
 
-# 1. The installation, made by a host build of the repository, and the content of the AAR written from it.
-cmake -S "$repo" -B "$work/host" -G Ninja -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_BUILD_EXAMPLES=OFF >/dev/null
-cmake --install "$work/host" --prefix "$work/prefix" --component WebFront >/dev/null
-cmake -DWEBFRONT_PREFIX="$work/prefix" -DWEBFRONT_ANDROID_PACKAGE_DIR="$work/package" -P "$repo/cmake/packaging/android/WebFrontAndroidPackage.cmake"
-version=$(sed -n 's/.*version *= *"\([^"]*\)".*/\1/p' "$work/package/include/webfront/WebFront.hpp" | head -1)
-
-# 2. The AAR, published to a Maven directory.
-(cd "$repo/platform/android" && $gradle -PwebfrontPackage="$work/package" -PwebfrontRepository="$work/maven" :webfront:publish)
-aar="$work/maven/org/webfront/webfront/$version/webfront-$version.aar"
-[ -f "$aar" ] || { echo "the AAR was not published: $aar"; exit 1; }
-# Headers only: no compiled library may be in the package (ADR-033).
-if unzip -l "$aar" | grep -E '\.(so|a)$'; then echo "the AAR holds a compiled library"; exit 1; fi
+# 1. and 2. The AAR, published to a Maven directory from an installation of the repository (AndroidAar.sh).
+source "$here/AndroidAar.sh"
+publish_aar "$repo" "$work"
 
 # The licenses of what the headers bundle (WebFront, stdnet, stdexec) travel in the AAR.
 unzip -p "$aar" classes.jar >"$work/classes.jar"

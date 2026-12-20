@@ -87,6 +87,9 @@ std::string text(const NativeWindowResult& result) {
             case NativeWindowKind::uikit:
                 kind = "uikit";
                 break;
+            case NativeWindowKind::android:
+                kind = "android";
+                break;
         }
         return "window kind=" + kind + " portalParent='" + result->portalParent + "'";
     }

@@ -1,0 +1,6 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+// A frame of the application's own origin: the page's channel was given to the main document only.
+parent.postMessage({channel: typeof window.__webfrontChannel}, "*");
+</script>

@@ -703,6 +703,51 @@ jobs:
           echo "sdk.dir=$ANDROID_HOME" > platform/android/local.properties
           test/mobile/RunAndroidConsumer.sh "${{ steps.emulator.outputs.serial }}"
 
+  # The page, resources and bridge of AndroidWebViewFrontend in a real application on the emulator, with no socket and no permission
+  # (ADR-017): the counterpart of the iOS simulator's direct view, on every pull request.
+  android-direct-view:
+    if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_NDK_VERSION: 30.0.14904198
+      GRADLE_VERSION: 9.9.4
+      GRADLE_SHA256: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-android-view-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-android-view-${{ runner.os }}-
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install Gradle, the NDK, CMake, the emulator and its system image
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+          echo "$GRADLE_SHA256  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION" "cmake;3.31.6" platform-tools emulator "system-images;android-35;google_apis;x86_64" >/dev/null
+      - name: Boot an emulator
+        id: emulator
+        run: |
+          serial=$(test/mobile/BootEmulator.sh)
+          echo "serial=$serial" >> "$GITHUB_OUTPUT"
+      - name: AAR and direct view application
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export GRADLE="$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "sdk.dir=$ANDROID_HOME" > platform/android/local.properties
+          test/mobile/RunAndroidDirectView.sh "${{ steps.emulator.outputs.serial }}"
+
   # find_package(WebFront) from the vcpkg overlay port and from the Conan recipe (docs/DISTRIBUTION.md): each installs the
   # package, with the network it needs for the pinned archives, then a consumer configures and builds Hello World with the
   # public network cut. Part of the portability tier.

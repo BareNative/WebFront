@@ -175,10 +175,57 @@ public:
      * keeps the handler in its closure, out of the page's reach once `WebFront.js` has taken the channel.
      */
     [[nodiscard]] static std::string channelScript(std::string_view handlerName, std::string_view origin) {
+        return channelScriptOver(R"JS(    const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers["@HANDLER@"];
+    if (!handler) return;
+)JS",
+                                 handlerName,
+                                 origin);
+    }
+
+    /**
+     * @brief The same channel over a port that posts strings and receives them as events (Android's `addWebMessageListener`: an
+     * object `window[portName]` with `postMessage(string)` and `onmessage`), the way an engine without a reply to a message
+     * gives a page its host.
+     *
+     * Each request carries a number of its own: `<number>|<message>` goes out, and the host answers `<number>|<answer>`, or
+     * `<number>!<reason>` for a request it refused (the Promise rejects, as the answer to a refused message does in WebKit).
+     * The port is taken out of the window once the script holds it, so the page's own scripts do not find it where they look
+     * for the names of its objects.
+     */
+    [[nodiscard]] static std::string channelScriptOverPort(std::string_view portName, std::string_view origin) {
+        return channelScriptOver(R"JS(    const port = window["@HANDLER@"];
+    if (!port || typeof port.postMessage !== "function") return;
+    const pending = new Map();
+    let serial = 0;
+    port.onmessage = event => {
+        const text = String(event.data);
+        const cut = text.search(/[|!]/);
+        const settle = pending.get(Number(text.slice(0, cut)));
+        if (!settle) return;
+        pending.delete(Number(text.slice(0, cut)));
+        if (text[cut] === "|") settle.resolve(text.slice(cut + 1)); else settle.reject(new Error(text.slice(cut + 1)));
+    };
+    const handler = {
+        postMessage(text) {
+            return new Promise((resolve, reject) => {
+                const number = ++serial;
+                pending.set(number, {resolve, reject});
+                try { port.postMessage(number + "|" + text); } catch (error) { pending.delete(number); reject(error); }
+            });
+        },
+    };
+    try { delete window["@HANDLER@"]; } catch (error) { }
+)JS",
+                                 portName,
+                                 origin);
+    }
+
+private:
+    [[nodiscard]] static std::string channelScriptOver(std::string_view lookup, std::string_view handlerName, std::string_view origin) {
         std::string script = R"JS((() => {
     if (location.origin !== "@ORIGIN@" || window.top !== window) return;
-    const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers["@HANDLER@"];
-    if (!handler) return;
+@LOOKUP@)JS";
+        script            += R"JS(
     const carriers = new Map();
     let lastNumber = 0;
     let waiting = false;
@@ -282,12 +329,12 @@ public:
         };
         if (handlerName.empty() || !plain(handlerName) || !plain(origin))
             throw std::invalid_argument("A direct channel needs a plain handler name and origin");
+        put("@LOOKUP@", lookup);
         put("@HANDLER@", handlerName);
         put("@ORIGIN@", origin);
         return script;
     }
 
-private:
     struct Connection {
         std::function<void(std::vector<std::byte>)> receive;
         std::function<void()>                       closed;

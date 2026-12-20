@@ -20,6 +20,8 @@ android {
     defaultConfig {
         minSdk = 28  // the floor of the library (ADR-022)
         buildConfigField("String", "WEBFRONT_VERSION", "\"$webfrontVersion\"")
+        // The native frontend finds the Java host by name: an application that shrinks or obfuscates keeps it.
+        consumerProguardFiles("consumer-rules.pro")
     }
     externalNativeBuild {
         cmake {
@@ -48,6 +50,12 @@ android {
     publishing {
         singleVariant("release")
     }
+}
+
+dependencies {
+    // The Java side of the frontend (WebFrontView) uses the WebView's message listener and document-start scripts (ADR-017); the application
+    // gets the library through the AAR's metadata.
+    api("androidx.webkit:webkit:1.18.0")
 }
 
 afterEvaluate {
