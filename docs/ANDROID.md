@@ -47,6 +47,17 @@ page is `https://appassets.androidplatform.net/<page>`, the origin of `WebViewAs
 - **Threads.** JNI is in `AndroidJni.hpp` only. Messages arrive on the main thread and the bridge hands them to the application's context
   before any callback runs; what the application sends from any thread joins the main thread, in order, before it reaches the page.
   Nothing C++ throws crosses JNI and no Java exception stays pending when a native returns.
+- **Bytes across JNI.** Direct buffers were considered after the measures of #1081 and are not used: the engine's message API hands the
+  host a `byte[]` and takes a `byte[]` to answer (`WebMessageCompat.getArrayBuffer()`, `JavaScriptReplyProxy.postMessage(byte[])`), so a
+  direct buffer would only add a copy on the Java side. Each message is copied once into or out of native memory with
+  `GetByteArrayRegion` or `SetByteArrayRegion` (the string transport, where the engine lacks `ArrayBuffer` messages, adds the conversion
+  of each byte to a character that the measures charged to it).
+- **Completion rules.** Those of [Asynchronous execution](ASYNC_EXECUTION.md) hold as on the HTML path: a call completes on the thread
+  that delivers its result, disconnection or stop, which here is the application's context since messages are handed to it before any
+  decoding, and exactly one terminal completion wins. Two differences: a send from any thread takes a hop through the main thread, in
+  order, before it reaches the page (an extra delay, no change of what completes where), and a call in flight when the page's document is
+  replaced or its render process is lost fails as a disconnection, as the connections of the former document are closed (see the lifecycle
+  section).
 
 ## What a page expects of a browser
 
