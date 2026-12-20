@@ -20,10 +20,12 @@
 #include "Url.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #if defined(WEBFRONT_EMBED_ANDROID_WEBVIEW) && WEBFRONT_TARGET_ANDROID
 namespace webfront::frontend::detail::android {
@@ -34,6 +36,14 @@ inline std::int64_t             liveId = 0;
 #endif
 
 namespace webfront::frontend {
+
+/// What the system did to the activity of the view, told to `AndroidWebViewFrontend::observeLifecycle()` on the main thread.
+enum class AndroidLifecycle : int {
+    background,     ///< The activity is no longer visible (`onStop`): the system may end the process without a word from now on.
+    foreground,     ///< The activity is visible again (`onStart`, also told once at launch): its page and connections are those it left.
+    memoryWarning,  ///< The system is short of memory (`onTrimMemory` from `TRIM_MEMORY_RUNNING_LOW`, `onLowMemory`): release what can be computed again.
+    destroyed,      ///< The activity is destroyed (rotation, recreation, back): the page was closed, its connections failed as lost ones.
+};
 
 /**
  * @brief The Android frontend (ADR-017, ADR-033): the page of the application in the system WebView of an `Activity`, without any
@@ -69,6 +79,22 @@ struct AndroidWebViewFrontend : EmbeddedFrontend<AndroidWebViewFrontend> {
         jni::container = env->NewGlobalRef(static_cast<jobject>(view));
     }
 
+    /**
+     * @brief Tells `observer` about the system's lifecycle events, on the main thread, until the process ends; replaces the former observer.
+     *
+     * A pause or a stop closes no connection (the bridge crosses no socket): the page is the one the application left, and nothing is
+     * created or replayed at the return. `destroyed` comes after the page was closed: its calls in flight failed as a disconnection
+     * (ADR-004) and the next activity gives its own view to attachTo() and calls `show()` again, as a new `UI`. The system gives no time
+     * at `background`: an application that must stop and join its tasks before a suspension does it there. Set the observer before the
+     * activity starts to be told of the launch.
+     */
+    static void observeLifecycle(std::function<void(AndroidLifecycle)> observer) {
+        detail::android::jni::lifecycleObserver = [observer = std::move(observer)](int event) {
+            if (observer)
+                observer(static_cast<AndroidLifecycle>(event));
+        };
+    }
+
     /// The options of the views opened without any (for instance `webProcessLost`); set before `show()`.
     static void setDefaultOptions(const Options& options) {
         detail::android::defaults = options;
@@ -99,8 +125,9 @@ struct AndroidWebViewFrontend : EmbeddedFrontend<AndroidWebViewFrontend> {
         const auto id = jni::add(session);
         try {
             nativeWindowHostOf<AndroidWebViewFrontend>().publish({.kind = NativeWindowKind::android, .pointer = jni::container, .portalParent = {}});
-            jni::endFrontend = [] {
-                closeNative({});
+            jni::endFrontend = [](std::int64_t ended) {
+                if (ended == liveId && live)
+                    closeNative({});
             };
             host->begin(id, session->portName(), session->documentStartScript(), options.contentPolicy.devToolsEnabled);
             session->load();

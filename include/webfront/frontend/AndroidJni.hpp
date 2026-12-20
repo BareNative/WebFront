@@ -244,8 +244,12 @@ private:
 inline std::mutex                                       registryGuard;
 inline std::map<std::int64_t, std::shared_ptr<Session>> registry;
 inline std::int64_t                                     lastId = 0;
-/// Ends the frontend as its own closeNative() does; set by the frontend, called when the application's WebFrontView asks to close.
-inline std::function<void()> endFrontend;
+/// Ends the frontend as its own closeNative() does when `id` names its live session, and does nothing for any other (a view that was
+/// replaced by the application's next activity must not close the page of its successor); set by the frontend, called when a
+/// WebFrontView asks to close.
+inline std::function<void(std::int64_t)> endFrontend;
+/// Told what the system did (an AndroidLifecycle as an int), on the main thread; set by AndroidWebViewFrontend::observeLifecycle.
+inline std::function<void(int)> lifecycleObserver;
 
 inline std::shared_ptr<Session> find(std::int64_t id) {
     std::scoped_lock lock{registryGuard};
@@ -331,10 +335,18 @@ inline jboolean processLost(JNIEnv* current, jclass, jlong id, jstring reason) {
     });
 }
 
-inline void close(JNIEnv*, jclass, jlong) {
+inline void close(JNIEnv*, jclass, jlong id) {
     guarded<int>(0, [&] {
         if (endFrontend)
-            endFrontend();
+            endFrontend(static_cast<std::int64_t>(id));
+        return 0;
+    });
+}
+
+inline void lifecycle(JNIEnv*, jclass, jint event) {
+    guarded<int>(0, [&] {
+        if (lifecycleObserver)
+            lifecycleObserver(static_cast<int>(event));
         return 0;
     });
 }
@@ -363,6 +375,7 @@ inline void registerNatives(JNIEnv* current, jobject view) {
         {"nativeDocumentGone",                                                         "(J)V", reinterpret_cast<void*>(natives::documentGone)},
         { "nativeProcessLost",                                       "(JLjava/lang/String;)Z",  reinterpret_cast<void*>(natives::processLost)},
         {       "nativeClose",                                                         "(J)V",        reinterpret_cast<void*>(natives::close)},
+        {   "nativeLifecycle",                                                         "(I)V",    reinterpret_cast<void*>(natives::lifecycle)},
         {         "nativeRun",                                                        "(JZ)V",          reinterpret_cast<void*>(natives::run)},
     };
     if (current->RegisterNatives(cls.get(), methods, sizeof methods / sizeof methods[0]) != JNI_OK) {
