@@ -10,7 +10,7 @@
 package org.webfront.examples.hello;
 
 import android.app.Activity;
-import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 
 import org.webfront.android.WebFrontHost;
@@ -37,9 +37,10 @@ public class HelloActivity extends Activity {
         WebFrontHost.requireHeaders(headersVersion());  // the host (Java) and the headers (C++) are one release
         view = new WebFrontView(this);
         setContentView(view.view());
-        // The tests give a file where the application writes what its page told it; an application of yours has no use for it.
-        final String output = getIntent().getStringExtra("output");
-        start(view, copyPages().getAbsolutePath(), output == null ? "" : output);
+        // A debuggable build (the tests') tells where the application writes what its page told it; a build of yours does not, and no intent
+        // can name a file: the path is fixed.
+        final boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        start(view, copyPages().getAbsolutePath(), debuggable ? new File(getFilesDir(), "hello.txt").getAbsolutePath() : "");
     }
 
     /** The system's back: the page's history first, then the application's own decision (here, the usual one). */

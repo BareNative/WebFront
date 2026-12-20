@@ -35,8 +35,11 @@ JNIEXPORT jstring JNICALL Java_org_webfront_examples_life_LifeActivity_headersVe
 }
 
 JNIEXPORT void JNICALL Java_org_webfront_examples_life_LifeActivity_start(JNIEnv* env, jclass, jobject view) {
-    application = std::make_unique<App>(webfront::WebFrontConfig{.port = "0", .directView = true, .listen = false});
-    application->cppFunction("life.step", &webfront::demo::nextLife);
+    // Made once: the application outlives the activity, and the next one gives its own view to attachTo() (docs/ANDROID.md, lifecycle).
+    if (!application) {
+        application = std::make_unique<App>(webfront::WebFrontConfig{.port = "0", .directView = true, .listen = false});
+        application->cppFunction("life.step", &webfront::demo::nextLife);
+    }
     webfront::frontend::AndroidWebViewFrontend::attachTo(env, view);
     application->show();
 }

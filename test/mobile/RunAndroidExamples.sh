@@ -31,7 +31,7 @@ fi
 package=org.webfront.examples.hello
 $adb install -r "$copy/hello/build/outputs/apk/debug/hello-debug.apk" >/dev/null
 $adb shell run-as $package rm -f files/hello.txt 2>/dev/null || true
-$adb shell am start -W -n $package/.HelloActivity --es output /data/data/$package/files/hello.txt >/dev/null
+$adb shell am start -W -n $package/.HelloActivity >/dev/null
 result=""
 for _ in $(seq 1 60); do
     result=$($adb shell run-as $package cat files/hello.txt 2>/dev/null | tr -d '\r' || true)

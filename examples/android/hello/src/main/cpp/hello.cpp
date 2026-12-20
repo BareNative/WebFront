@@ -43,15 +43,19 @@ JNIEXPORT jstring JNICALL Java_org_webfront_examples_hello_HelloActivity_headers
 
 JNIEXPORT void JNICALL Java_org_webfront_examples_hello_HelloActivity_start(JNIEnv* env, jclass, jobject view, jstring root, jstring file) {
     output = textOf(env, file);
-    // The pages are files of the application's directory; the view loads them through the engine, so nothing listens.
-    application = std::make_unique<App>(webfront::WebFrontConfig{.port = "0", .documentRoot = textOf(env, root), .directView = true, .listen = false});
-    application->cppFunction("twice", [](int value) {
-        return 2 * value;
-    });
-    application->cppFunction("report", [](std::string text) {
-        if (!output.empty())
-            std::ofstream(output) << text;
-    });
+    // The application is made once and outlives the activity: a rotation destroys the activity and its page, and the next activity gives its
+    // own view to attachTo() and calls show() again (docs/ANDROID.md, lifecycle).
+    if (!application) {
+        // The pages are files of the application's directory; the view loads them through the engine, so nothing listens.
+        application = std::make_unique<App>(webfront::WebFrontConfig{.port = "0", .documentRoot = textOf(env, root), .directView = true, .listen = false});
+        application->cppFunction("twice", [](int value) {
+            return 2 * value;
+        });
+        application->cppFunction("report", [](std::string text) {
+            if (!output.empty())
+                std::ofstream(output) << text;
+        });
+    }
     webfront::frontend::AndroidWebViewFrontend::attachTo(env, view);
     application->show("hello.html");
 }
