@@ -18,6 +18,7 @@
 #include "../components/graphics/Desktop.hpp"
 #include "../components/graphics/ImageSink.hpp"
 #include "../components/graphics/NativeInput.hpp"
+#include "../components/graphics/UiProof.hpp"
 #include "../components/graphics/UiTexture.hpp"
 #include "CEF.hpp"
 #include "CEFOffscreenInput.hpp"
@@ -41,6 +42,7 @@
     #include <vector>
 
     #include "cef_render_handler.h"
+    #include "cef_task.h"
 
 namespace webfront::cef {
 
@@ -68,6 +70,7 @@ struct OffscreenShared {
         std::function<void()> close;   // closes its browser
     };
     std::vector<Closer>      closers;  // of the views still there
+    std::vector<std::weak_ptr<void>> proofRuns;  // the runs of the proof of shared images that are open, one per exchange
     frontend::UIExecutorHost host;
     bool                     running{false};
     bool                     accelerated{false};
@@ -545,6 +548,221 @@ private:
     bool                             loaded{false};  // the first document is there
 };
 
+    #ifdef __linux__
+/// One run of the proof of shared images (graphics/UiProof.hpp): a test view and what ends it. Interface thread only; shared by
+/// the view's client, the deadline and the runtime's closers.
+struct OffscreenProofRun {
+    graphics::UiTextureExchange      exchange;
+    std::weak_ptr<OffscreenView>     view;
+    std::shared_ptr<OffscreenShared> shared;
+    std::uint64_t                    epoch{0};  ///< The device this run proves: a replaced one is proved by a run of its own.
+    CefRefPtr<CefBrowser>            browser{};
+    bool                             settled{false};
+    bool                             closed{false};
+
+    /// The proof is over, one way or the other: a refusal ends the interface's view with its cause, then the test view closes.
+    void finish() {
+        if (std::exchange(settled, true))
+            return;
+        refuseView();
+        // Never from inside a callback of the browser: a windowless one that closes there ends the process.
+        graphics::detail::postToInterface(shared->host.executor(), shared->host.executor().session(), [self = this->self.lock()] {
+            if (self)
+                self->closeNow();
+        });
+    }
+    /// A refused proof ends the view's interface with its cause, as a refused image does: the application takes its fallback.
+    void refuseView() {
+        if (exchange.proofState() == graphics::UiProofState::refused)
+            if (const auto target = view.lock(); target && !target->closed && target->failure.empty()) {
+                target->failure = "shared images were refused: " + exchange.proofCause();
+                target->exchange.endView(target->token);
+            }
+    }
+    void closeNow() {
+        if (!std::exchange(closed, true) && browser)
+            browser->GetHost()->CloseBrowser(true);
+    }
+    /// The test image did not come: the machine is taken not to carry shared images.
+    void expire() {
+        if (settled)
+            return;
+        exchange.setProof(graphics::UiProofState::refused, "the test image did not arrive in 5 s", epoch);
+        finish();
+    }
+    std::weak_ptr<OffscreenProofRun> self{};
+};
+
+/// A call CEF makes on its UI thread after a delay.
+class OffscreenDelayedCall : public CefTask {
+public:
+    explicit OffscreenDelayedCall(std::function<void()> call) : work(std::move(call)) { }
+    void Execute() override {
+        work();
+    }
+
+private:
+    std::function<void()> work;
+        #ifdef __clang__
+            #pragma clang diagnostic push
+            #pragma clang diagnostic ignored "-Wextra-semi"
+        #endif
+    IMPLEMENT_REFCOUNTING(OffscreenDelayedCall);
+        #ifdef __clang__
+            #pragma clang diagnostic pop
+        #endif
+};
+
+/// The test view of the proof: a 64 x 64 page of four colours, opened beside the interface's view. It loads nothing but a
+/// `data:` page; its accelerated images are checked once that page has loaded, a few times if the browser has not painted it yet.
+class OffscreenProofClient : public CefClient, public CefRenderHandler, public CefLifeSpanHandler, public CefLoadHandler {
+public:
+    static constexpr int paintsAllowed = 4;  ///< Paints with wrong colours that are asked again before the machine is refused.
+
+    explicit OffscreenProofClient(std::shared_ptr<OffscreenProofRun> started) : run(std::move(started)) { }
+
+    CefRefPtr<CefRenderHandler> GetRenderHandler() override {
+        return this;
+    }
+    CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override {
+        return this;
+    }
+    CefRefPtr<CefLoadHandler> GetLoadHandler() override {
+        return this;
+    }
+    void GetViewRect(CefRefPtr<CefBrowser>, CefRect& rect) override {
+        rect = CefRect(0, 0, static_cast<int>(graphics::uiProofSize.width), static_cast<int>(graphics::uiProofSize.height));
+    }
+    bool GetScreenInfo(CefRefPtr<CefBrowser>, CefScreenInfo& info) override {
+        info.device_scale_factor = 1;
+        info.depth               = 24;
+        info.depth_per_component = 8;
+        info.is_monochrome       = false;
+        info.rect                = CefRect(0, 0, static_cast<int>(graphics::uiProofSize.width), static_cast<int>(graphics::uiProofSize.height));
+        info.available_rect      = info.rect;
+        return true;
+    }
+    void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int) override {
+        if (!frame->IsMain())
+            return;
+        loaded = true;
+        browser->GetHost()->Invalidate(PET_VIEW);  // what was painted before the page is not the test image
+    }
+    void OnAcceleratedPaint(CefRefPtr<CefBrowser> browser, PaintElementType type, const RectList&, const CefAcceleratedPaintInfo& info) override {
+        if (type != PET_VIEW || run->settled || !loaded)
+            return;
+        if (run->exchange.proofState() != graphics::UiProofState::pending || run->exchange.proofEpoch() != run->epoch) {
+            run->finish();  // the device was replaced: another run proves the new one
+            return;
+        }
+        std::uint32_t fourcc{0};
+        if (info.format == CEF_COLOR_TYPE_BGRA_8888)
+            fourcc = graphics::fourccArgb8888;
+        else if (info.format == CEF_COLOR_TYPE_RGBA_8888)
+            fourcc = 0x34324241;
+        if (fourcc == 0 || info.plane_count <= 0 || info.plane_count > kAcceleratedPaintMaxPlanes || info.extra.coded_size.width <= 0 || info.extra.coded_size.height <= 0) {
+            run->exchange.setProof(graphics::UiProofState::refused, "CEF lent a test image of an unknown format or with no plane", run->epoch);
+            run->finish();
+            return;
+        }
+        graphics::DmabufImage image{.width    = static_cast<std::uint32_t>(info.extra.coded_size.width),
+                                    .height   = static_cast<std::uint32_t>(info.extra.coded_size.height),
+                                    .fourcc   = fourcc,
+                                    .modifier = info.modifier};
+        for (int plane = 0; plane < info.plane_count; ++plane)
+            image.planes.push_back({info.planes[plane].fd, static_cast<std::uint32_t>(info.planes[plane].offset), info.planes[plane].stride});
+        // The resource is lent for this call only: the engine imports it, reads it back and checks it before it returns.
+        static_cast<void>(graphics::proveSharedImage(run->exchange, image, ++paints >= paintsAllowed, run->epoch));
+        if (run->exchange.proofState() == graphics::UiProofState::pending)
+            browser->GetHost()->Invalidate(PET_VIEW);  // wrong colours, and a paint to come: look again
+        else
+            run->finish();
+    }
+    void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const void*, int, int) override {
+        if (type == PET_VIEW && !run->settled && loaded) {
+            run->exchange.setProof(graphics::UiProofState::refused, "CEF painted the test image in memory: this session has no accelerated painting", run->epoch);
+            run->finish();
+        }
+    }
+    void OnAfterCreated(CefRefPtr<CefBrowser>) override {
+        ++run->shared->browsers;
+    }
+    void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+        --run->shared->browsers;
+        run->browser = nullptr;
+    }
+
+private:
+    std::shared_ptr<OffscreenProofRun> run;
+    bool                               loaded{false};
+    int                                paints{0};
+        #ifdef __clang__
+            #pragma clang diagnostic push
+            #pragma clang diagnostic ignored "-Wextra-semi"
+        #endif
+    IMPLEMENT_REFCOUNTING(OffscreenProofClient);
+        #ifdef __clang__
+            #pragma clang diagnostic pop
+        #endif
+};
+
+/// Opens the test view of the proof of shared images for the device the exchange has now, when none was proved or begun, and
+/// arms its deadline. Interface thread. The view it belongs to is the one a refusal ends.
+inline void startOffscreenProof(graphics::UiTextureExchange exchange, const std::shared_ptr<OffscreenShared>& shared, const std::weak_ptr<OffscreenView>& view) {
+    if (exchange.composition() != graphics::Composition::uiTexture || !shared->running)
+        return;
+    // A proof the machine already settled, or one under way for a view that was replaced, now belongs to this view.
+    if (exchange.proofState() == graphics::UiProofState::refused) {
+        if (const auto target = view.lock(); target && !target->closed && target->failure.empty()) {
+            target->failure = "shared images were refused: " + exchange.proofCause();
+            target->exchange.endView(target->token);
+        }
+        return;
+    }
+    if (exchange.proofState() == graphics::UiProofState::confirmed)
+        return;
+    if (exchange.proofState() == graphics::UiProofState::pending) {
+        // A run of the current device under way keeps its test view and now answers to this view; another is of a device
+        // that was replaced, and a run of the new device is started.
+        bool taken = false;
+        for (const auto& each : shared->proofRuns)
+            if (const auto open = std::static_pointer_cast<OffscreenProofRun>(each.lock());
+                open && !open->settled && open->exchange.sameAs(exchange) && open->epoch == exchange.proofEpoch()) {
+                open->view = view;
+                taken      = true;
+            }
+        if (taken)
+            return;
+    } else if (exchange.proofState() == graphics::UiProofState::unproven)
+        exchange.setProof(graphics::UiProofState::pending);
+    else
+        return;
+    auto run   = std::make_shared<OffscreenProofRun>(OffscreenProofRun{exchange, view, shared, exchange.proofEpoch()});
+    run->self  = run;
+    std::erase_if(shared->proofRuns, [](const auto& each) {
+        return each.expired();
+    });
+    shared->proofRuns.push_back(run);
+    CefRefPtr<OffscreenProofClient> client(new OffscreenProofClient(run));
+    CefWindowInfo                   window;
+    window.SetAsWindowless(0);
+    window.shared_texture_enabled = true;
+    CefBrowserSettings settings;
+    settings.windowless_frame_rate = 30;
+    run->browser                   = CefBrowserHost::CreateBrowserSync(window, client, graphics::uiProofUrl(), settings, nullptr, nullptr);
+    if (!run->browser) {
+        run->exchange.setProof(graphics::UiProofState::refused, "CEF refused to create the test view", run->epoch);
+        run->finish();
+        return;
+    }
+    shared->closers.push_back({run, [weak = std::weak_ptr(run)] {
+                                   if (const auto target = weak.lock())
+                                       target->closeNow();
+                               }});
+    CefPostDelayedTask(TID_UI, new OffscreenDelayedCall([run] { run->expire(); }), 5000);
+}
+    #endif
+
 class OffscreenMountedView final : public graphics::MountedView {
     std::shared_ptr<OffscreenView> view;
 
@@ -712,6 +930,18 @@ public:
         return view ? view->selection : std::string{};
     }
 
+    /// Where the proof of shared images stands (ADR-031, section 11.6): `uiTexture` is provisional until `confirmed`. The test
+    /// image is painted beside the interface's view, so the interface does not wait for it; a test image that did not come in
+    /// 5 s refuses them, and a new device of the engine is proved again. A refusal ends the interface's view with its cause.
+    /// `notNeeded` for pixels painted in memory.
+    [[nodiscard]] graphics::UiProofState sharedImagesProof() const {
+        return exchange.proofState();
+    }
+    /// Why the proof was refused; empty otherwise.
+    [[nodiscard]] std::string sharedImagesRefusal() const {
+        return exchange.proofCause();
+    }
+
     [[nodiscard]] std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override {
         if (std::this_thread::get_id() != thread || !shared->running)
             throw std::logic_error("OffscreenContainer: mounted off the thread of its runtime, or after its end");
@@ -751,6 +981,14 @@ public:
         });
         mounted->apply(geometry);
         view = mounted;
+    #ifdef __linux__
+        exchange.onProofNeeded(mounted->token, [loop = shared->host.executor(), runtime = shared, textures = exchange, weak = std::weak_ptr(mounted)] {
+            graphics::detail::postToInterface(loop, loop.session(), [runtime, textures, weak] {
+                detail::startOffscreenProof(textures, runtime, weak);
+            });
+        });
+        detail::startOffscreenProof(exchange, shared, mounted);
+    #endif
         std::erase_if(shared->closers, [](const auto& closer) {
             return closer.view.expired();
         });
