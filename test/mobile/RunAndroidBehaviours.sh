@@ -80,9 +80,13 @@ await "history=tap"
 tap_page
 await "back=waiting"
 echo "back: the page's history, then the application"
-$adb shell input keyevent KEYCODE_BACK </dev/null
-sleep 1
-$adb shell input keyevent KEYCODE_BACK </dev/null
+# The page needs two backs to walk its history. A keyboard that stayed up after a dialog's field takes a back of its own on some devices, so
+# the button is pressed until the page has seen both, and no more: the next one is the application's.
+for _ in 1 2 3 4 5; do
+    $adb shell input keyevent KEYCODE_BACK </dev/null
+    sleep 1
+    case "$(report)" in *"backInPage="*) break ;; esac
+done
 await "backInPage="
 $adb shell input keyevent KEYCODE_BACK </dev/null
 await "backToApplication=true"
