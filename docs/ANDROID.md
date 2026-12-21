@@ -111,7 +111,7 @@ embedded `IndexFS` of the example's file system serves a fallback page of that n
 **The Game of Life** (`life`) exists when the interface it embeds is given, as on iOS: build it with `wf embed` as the README walkthrough
 shows, then `LIFE_ASSETS=<path of LifeUI.hpp> test/mobile/RunAndroidExamples.sh` builds it and starts it (or `-PlifeAssets=<that header>
 -PlifeSources=<examples/life>` to Gradle). No file is copied: the interface is in the native library and served over the view's own channel.
-CI builds and runs Hello World; the Game of Life is built and started by hand, as the generated interface is not a product of that job.
+CI builds and runs Hello World (job `android-direct-view`) and, in the job `android-life`, builds the Game of Life from the interface that the desktop job's developer journey embedded and starts it on the emulator, which checks that the application runs without crashing and not what the page shows.
 
 ## Development loop
 
