@@ -20,6 +20,7 @@ Votre moteur dessine dans une fenêtre native, à sa propre cadence. Par-dessus,
 [![Linux · GCC](https://img.shields.io/badge/CI-Linux%20%C2%B7%20GCC-E95420)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
 [![Linux · aarch64](https://img.shields.io/badge/CI-Linux%20%C2%B7%20aarch64%20%C2%B7%20GCC%2013-E95420)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
 [![Jetson Orin](https://img.shields.io/badge/CI-Jetson%20Orin-76B900)](JETSON.md)
+[![Android · API 28+](https://img.shields.io/badge/CI-Android%20%C2%B7%20API%2028%2B%20%C2%B7%20emulator-3DDC84)](ANDROID.md)
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C)](../CMakeLists.txt)
 [![Header-only](https://img.shields.io/badge/library-header--only-2EA043)](../include/)
 
@@ -101,11 +102,44 @@ L'animation présente le programme C++ et l'interface ; les temps d'attente sont
 | Windows | Navigateur système, WebView2 natif, CEF optionnel | CI desktop avec MSVC ; WebView2 nécessite le runtime Evergreen |
 | macOS 13.3+ pour la fenêtre native | Navigateur système, WKWebView système, CEF optionnel | CI desktop avec AppleClang |
 | Linux | Navigateur système, WebKitGTK 6.0 natif, CEF optionnel | CI desktop avec GCC ; couverture Clang étendue |
+| iPhone et iPad (iOS 16.4+) | WKWebView système sous UIKit, sans socket | **Simulateur seulement** (CI `ios-simulator`, niveau S3) ; aucun appareil qualifié ; voir le [guide iOS](IOS.md) |
+| Android (API 28+) | WebView système dans une `Activity`, sans socket ni permission ; AAR de l'hôte et des en-têtes | **Émulateur en CI** (`android-emulator`, `android-direct-view`, `android-life`, niveau S3) et **une tablette qualifiée à la main** (Android 13, arm64) ; aucun autre appareil ; voir [Android](#android) |
 | Linux ARM64 / NVIDIA Jetson | Navigateur système, WebKitGTK ou CEF selon disponibilité | CI ARM64 avec GCC 13 et validation sur **Orin Nano Super 8 Go** ; voir le [guide Jetson](JETSON.md) |
 
 Conçu pour suivre le C++ standard sur les différentes plateformes, le cœur utilise ses mécanismes et un fournisseur réseau remplaçable. Le chemin navigateur système évite de lier un toolkit graphique ou un moteur de fenêtre web natif. La cible doit fournir un **compilateur et une bibliothèque standard C++23 adaptés, le réseau et les threads du système, ainsi qu'un navigateur**. GCC 13 est le minimum avec support au mieux ; la [politique de support](adr/ADR-022-profils-et-niveaux-de-support.md) précise les chaînes testées et leurs engagements.
 
 **Sans dépendance. Aucun runtime WebFront séparé.** Le cœur suit le modèle du réseau et de l'exécution du C++ standard. En attendant la standardisation et la disponibilité de ces mécanismes dans les bibliothèques standard, CMake fournit des implémentations externes épinglées : la couche réseau `stdnet` maintenue pour cette transition et, si nécessaire, `stdexec` pour les senders. Elles assurent l'intérim à la compilation ; aucun binaire de bibliothèque WebFront n'est à installer. Les fenêtres natives conservent les prérequis de leur plateforme ; CEF est optionnel. L'environnement de développement met ses outils et paquets vérifiés en cache au premier usage ; la version de production embarquée n'a besoin ni de ce cache ni des sources de l'interface.
+
+### Android
+
+WebFront s'exécute dans la WebView système d'une `Activity`, sans socket en écoute et sans permission `INTERNET` : les ressources de la page viennent du
+serveur de votre application par une connexion qui ne traverse aucun réseau, et le pont passe par un seul port de messages de la WebView (messages
+ArrayBuffer là où la WebView les porte, chaînes ailleurs). Votre C++ est compilé par votre propre construction NDK avec les en-têtes ; le seul code
+qui ne peut pas être un en-tête est un petit hôte Java, livré dans un **AAR** qui porte aussi les en-têtes sous forme de paquet Prefab sans binaire
+(aucune bibliothèque compilée, aucune permission).
+
+**Niveau de support.** Android est optionnel et **n'est pas encore un niveau supporté**. La CI le construit avec le NDK r30 (plancher API 28) et l'exécute sur un
+émulateur API 35 : les scénarios unitaires, puis une application réelle (ressources, pont, cycle de vie, boîtes de dialogue, sélecteur de fichiers, téléchargements,
+retour, clavier), Hello World et le jeu de la vie, construits depuis l'AAR seul. Une tablette (CUBOT Tab S9, Android 13, arm64-v8a, WebView 159) a été qualifiée à la
+main. Aucun autre appareil ne l'a été, et le temps que le système accorde avant de suspendre votre processus n'a pas été observé. Une page par application ; le MCP de
+l'application et le mode code ne sont pas proposés ; la suite Jasmine partagée ne s'exécute pas sur la vue directe. [PROJECT_STATUS.md](PROJECT_STATUS.md) donne le périmètre exact.
+
+**Essayer.** Depuis un dépôt cloné, avec le SDK Android, le NDK r30, JDK 17, Gradle 9, CMake 4 et un émulateur ou un appareil sur `adb` :
+
+```bash
+test/mobile/RunAndroidExamples.sh                       # construit l'AAR et Hello World, l'exécute, vérifie le pont
+WEBFRONT_EXAMPLES_VARIANT=release test/mobile/RunAndroidExamples.sh   # les constructions de production, qui doivent démarrer
+```
+
+**Dans votre application**, ajoutez l'AAR et activez Prefab, puis liez les en-têtes depuis votre projet CMake :
+
+```kotlin
+android { buildFeatures { prefab = true } }
+dependencies { implementation("org.webfront:webfront:<version>") }
+```
+
+Le [guide Android](ANDROID.md) part d'une machine vierge et construit Hello World et le jeu de la vie ; la [distribution](DISTRIBUTION.md) dit comment l'AAR est fabriqué et
+consommé. Une construction de production du jeu de la vie, avec son interface React embarquée, pèse environ 3,2 Mo pour arm64. L'AAR n'est sur aucun registre public : Maven Central est prévu quand le projet sera stable.
 
 ### CUDA et applications embarquées
 

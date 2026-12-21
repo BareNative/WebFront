@@ -4,6 +4,7 @@
 
 | Version | Date | État | Auteur | Évolution | Révision Git |
 | --- | --- | --- | --- | --- | --- |
+| 1.5 | 2026-12-21 | Acceptée | Ambroise Leclerc | Android : la ligne du tableau dit ce qui existe (le frontend `AndroidWebViewFrontend`, ses jobs `android-direct-view` et `android-life`, une tablette qualifiée à la main) ; le niveau reste S3 ; les conditions d'un niveau supporté sont écrites (section « Conditions d'un niveau supporté sur Android ») au lieu d'être implicites. | Branche `1089-android-release-readme`. |
 | 1.4 | 2026-12-18 | Acceptée | Ambroise Leclerc | Android : le job `android-emulator` (chaque PR) compile la bibliothèque pour `x86_64` et `arm64-v8a` et passe les scénarios de `test/mobile/` sur un émulateur API 35, un processus par scénario (#1088). Le niveau reste S3 : sans frontend, rien d'autre n'est prouvé. | Branche `1088-android-ci`. |
 | 1.3 | 2026-12-18 | Acceptée | Ambroise Leclerc | iOS et iPadOS : les jobs `ios-simulator` (chaque PR) et `ios-consumer` (hebdomadaire et vers `master`) prouvent le niveau S3 sur simulateur (#1098). | Branche `1098-ios-ci`. |
 | 1.2 | 2026-12-18 | Acceptée | Ambroise Leclerc | Profil AppleClang pour iOS et iPadOS (#1092) : Xcode 27.3, iOS 16.4, niveau S3. | Branche `1092-ios-toolchain`. |
@@ -29,7 +30,7 @@ Les corrections de compatibilité de #526 sont distinctes du plancher de compila
 | GCC 16, Linux | S1, référence | Suite desktop à chaque PR, avertissements en erreurs ; tiers étendus selon TEST_TIERS. |
 | GCC 13, Linux aarch64 | S2, best effort | Minimum déclaré pour les en-têtes et exemples ; compilation de toutes les cibles, tests rapides puis ASan/UBSan sur ces tests, chaque semaine et sur les PR vers master. Sans `-Werror`, sans navigateur. |
 | Clang 23, Linux | S2 | Qualification des consommateurs, CEF et sanitizers dans les jobs étendus ; aucun plancher antérieur qualifié. |
-| NDK r30 (Clang 21), Android API 28, `x86_64` et `arm64-v8a` | S3 | Bibliothèque compilée pour les deux ABI, les scénarios de `test/mobile/` passés sur l'émulateur `x86_64` (API 35), à chaque PR par le job `android-emulator` ; aucun frontend, aucun appareil : rien n'est annoncé comme supporté. Voir « Profil Android ». |
+| NDK r30 (Clang 21), Android API 28, `x86_64` et `arm64-v8a` | S3 | Bibliothèque compilée pour les deux ABI, scénarios de `test/mobile/` passés sur l'émulateur `x86_64` (API 35) par `android-emulator`, puis une application réelle construite depuis l'AAR (`AndroidWebViewFrontend` : page, ressources et pont sans socket ni permission, cycle de vie, comportements web) par `android-direct-view` et le jeu de la vie par `android-life`, à chaque PR. Une tablette (CUBOT Tab S9, Android 13, arm64-v8a, WebView 159) qualifiée à la main le 2026-12-21, rien d'autre sur appareil : rien n'est annoncé comme supporté. Voir « Profil Android » et « Conditions d'un niveau supporté sur Android ». |
 | MSVC, AppleClang | S1 sur les images CI | Versions fournies par windows-2025 et macos-26 ; pas de promesse pour les versions antérieures. |
 | AppleClang d'Xcode 27.3, iOS et iPadOS 16.4 | S3 | Bibliothèque et frontend `UIKitWKWebViewFrontend` compilés pour le simulateur et pour l'appareil (`arm64`) ; scénarios unitaires de `test/mobile/`, application réelle (page, ressources et pont sans socket, deux scènes, perte du processus web, arrière-plan) et projet consommateur passés sur le simulateur, par le job `ios-simulator` à chaque PR et `ios-consumer` chaque semaine et vers `master`. Aucun appareil physique, aucun iPad, aucune version d'iOS antérieure à celle du runner : le niveau reste S3 et rien n'est annoncé comme supporté au-delà du simulateur. |
 
@@ -87,7 +88,23 @@ C++23 :
   sans option particulière.
 - **NDK r30** est le plancher proposé parce que c'est le seul observé ; aucune version antérieure n'a été essayée. Il sera confirmé ou
   relevé par `android-emulator`, qui installe ce NDK : aucun autre n'est essayé.
-- Non vérifié : un appareil physique, un API inférieur à 35 à l'exécution, un NDK plus ancien, `armeabi-v7a` et `x86`.
+- Non vérifié : un API inférieur à 35 à l'exécution sur émulateur, un NDK plus ancien, `armeabi-v7a` et `x86`. Un appareil physique l'a été une fois, à la main (#1088, 2026-12-21) : CUBOT Tab S9, Android 13 (API 33), `arm64-v8a`, Android System WebView 159.0.8154.107 ; Hello World, la vue directe (cycle de vie et comportements web) et le consommateur passent, ce qui ne qualifie pas les autres appareils ni les autres versions de la WebView.
+
+## Conditions d'un niveau supporté sur Android
+
+Android reste S3 tant que ces conditions ne sont pas réunies ; elles sont posées pour que le passage soit une décision explicite du mainteneur,
+qui en fixe les seuils, et non une dérive de la documentation :
+
+1. **Appareils et WebView annoncés.** L'API minimale et les versions d'Android System WebView couvertes sont écrites, avec les appareils qui les
+   prouvent. Aujourd'hui : une tablette, une version de WebView sur appareil (159), 124 sur l'émulateur.
+2. **Plus d'un appareil**, d'un constructeur différent, la qualification étant rejouable (`test/mobile/AndroidDeviceReport.sh` et les scripts de `test/mobile/`).
+3. **Une release réelle** dont l'AAR est joint et consommé depuis elle ([ADR-033](ADR-033-distribution-par-plateforme.md), job `android-aar` de `ReleaseVersion.yml`).
+4. **Les observations manuelles de #1088** faites ou leur limite écrite : le temps accordé par le système avant de suspendre ou de terminer le processus, un
+   processus de rendu tué pour manque de mémoire, une WebView mise à jour pendant l'exécution.
+5. **Le format de fil** : tant que le projet est en pré-alpha, un changement du protocole binaire reste possible ; le support suppose de le geler pour Android
+   ou de dire qu'il peut changer.
+
+Le périmètre de la vue directe (une page par application, ni MCP ni mode code, pas de suite Jasmine partagée) est une limite documentée, pas une condition.
 
 ## Éléments vérifiés et portée des preuves
 

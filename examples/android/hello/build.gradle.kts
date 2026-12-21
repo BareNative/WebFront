@@ -20,6 +20,13 @@ android {
     }
     buildTypes {
         // The code is shrunk and renamed as a release's is: the rules shipped in the AAR keep what the native side finds by name.
+        // A production build: minified, native code optimised and stripped. It is signed with the debug key so that a device or an emulator
+        // accepts it when you try it; sign what you distribute with your own key (docs/ANDROID.md).
+        release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfig = signingConfigs.getByName("debug")
+        }
         debug {
             isDebuggable = true
             isMinifyEnabled = true

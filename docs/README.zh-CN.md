@@ -20,6 +20,7 @@
 [![Linux · GCC](https://img.shields.io/badge/CI-Linux%20%C2%B7%20GCC-E95420)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
 [![Linux · aarch64](https://img.shields.io/badge/CI-Linux%20%C2%B7%20aarch64%20%C2%B7%20GCC%2013-E95420)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
 [![Jetson Orin](https://img.shields.io/badge/CI-Jetson%20Orin-76B900)](JETSON.md)
+[![Android · API 28+](https://img.shields.io/badge/CI-Android%20%C2%B7%20API%2028%2B%20%C2%B7%20emulator-3DDC84)](ANDROID.md)
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C)](../CMakeLists.txt)
 [![Header-only](https://img.shields.io/badge/library-header--only-2EA043)](../include/)
 
@@ -99,11 +100,40 @@ WebFront 是一个 C++ UI 框架，用来构建现代、响应式的界面。它
 | Windows | 系统浏览器、原生 WebView2、可选 CEF | MSVC 桌面 CI。WebView2 需要 Evergreen 运行时 |
 | macOS 13.3 及以上（原生窗口） | 系统浏览器、系统 WKWebView、可选 CEF | AppleClang 桌面 CI |
 | Linux | 系统浏览器、原生 WebKitGTK 6.0、可选 CEF | GCC 桌面 CI，另有 Clang 扩展验证 |
+| iPhone 与 iPad（iOS 16.4+） | UIKit 下的系统 WKWebView，不使用套接字 | **仅模拟器**（CI `ios-simulator`，S3 级）；尚无真机通过验证；见 [iOS 指南](IOS.md) |
+| Android（API 28+） | `Activity` 中的系统 WebView，不使用套接字，不需要权限；提供宿主与头文件的 AAR | **CI 中的模拟器**（`android-emulator`、`android-direct-view`、`android-life`，S3 级）以及**一台手动验证的平板**（Android 13，arm64）；没有其他设备；见 [Android](#android) |
 | Linux ARM64 / NVIDIA Jetson | 系统浏览器，以及平台支持的 WebKitGTK 或 CEF | GCC 13 ARM64 CI，并在 **Orin Nano Super 8 GB** 真机上验证。见 [Jetson 指南](JETSON.md) |
 
 核心采用标准 C++ 设施和可替换的网络实现。使用默认的系统浏览器时，无需链接原生 GUI 工具包或 WebView 引擎。目标平台需要合适的 **C++23 编译器和标准库、操作系统提供的网络与线程支持，以及浏览器**。GCC 13 是尽力支持的最低版本。已验证的工具链和支持级别见[支持策略](adr/ADR-022-profils-et-niveaux-de-support.md)。
 
 **无需单独安装 WebFront 运行时。** 核心遵循标准 C++ 的网络与执行模型。在相关设施逐步标准化并由标准库实现的过程中，CMake 在构建时提供固定版本的替代实现，包括持续维护的网络层 `stdnet`，以及按需提供 sender 支持的 `stdexec`。WebFront 本身以头文件形式提供。原生 WebView 仍需满足各平台的要求，CEF 可选。开发工具和软件包首次使用时经验证后存入缓存，嵌入了界面的发行版无需该缓存和界面源码。
+
+### Android
+
+WebFront 运行在 `Activity` 的系统 WebView 中，不监听任何套接字，也不需要 `INTERNET` 权限：页面资源由应用自己的服务器通过一条不经过网络的连接提供，桥接经由 WebView 的一个消息端口
+（WebView 支持时使用 ArrayBuffer 消息，否则使用字符串）。C++ 由您自己的 NDK 构建配合头文件编译；唯一不能写成头文件的是一个很小的 Java 宿主，它随 **AAR** 一起交付，AAR 同时以无二进制的
+Prefab 包提供头文件（没有编译好的库，也不需要权限）。
+
+**支持级别。** Android 是可选的，**目前还不是受支持的级别**。CI 使用 NDK r30（API 28 为下限）构建，并在 API 35 模拟器上运行：单元场景，随后是一个真实应用（资源、桥接、生命周期、对话框、
+文件选择器、下载、返回键、键盘）、Hello World 和生命游戏，均只从 AAR 构建。一台平板（CUBOT Tab S9，Android 13，arm64-v8a，WebView 159）经手动验证。没有其他设备经过验证，系统在挂起您的进程之前
+给予的时间也未被观察。每个应用一个页面；不提供应用 MCP 和代码模式；共享的 Jasmine 套件不在直连视图上运行。确切范围见 [PROJECT_STATUS.md](PROJECT_STATUS.md)。
+
+**试一试。** 在克隆的仓库中，准备好 Android SDK、NDK r30、JDK 17、Gradle 9、CMake 4，以及通过 `adb` 连接的模拟器或设备：
+
+```bash
+test/mobile/RunAndroidExamples.sh                       # 构建 AAR 与 Hello World，运行并检查桥接
+WEBFRONT_EXAMPLES_VARIANT=release test/mobile/RunAndroidExamples.sh   # 生产构建，必须能够启动
+```
+
+**在您的应用中**，添加 AAR 并启用 Prefab，然后从 CMake 项目链接头文件：
+
+```kotlin
+android { buildFeatures { prefab = true } }
+dependencies { implementation("org.webfront:webfront:<version>") }
+```
+
+[Android 指南](ANDROID.md)从一台干净的机器开始，构建 Hello World 和生命游戏；[分发文档](DISTRIBUTION.md)说明 AAR 如何制作与使用。内嵌 React 界面的生命游戏生产构建在 arm64 上约为 3.2 MB。
+AAR 尚未发布到任何公共仓库：项目稳定后计划使用 Maven Central。
 
 ### CUDA 与嵌入式应用
 

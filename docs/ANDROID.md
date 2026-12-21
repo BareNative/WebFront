@@ -116,6 +116,12 @@ headers; the native library is compiled by your own NDK build, `find_package(web
 (assets are not files), and asks nothing of the user: the manifest has no permission. Name your page anything but `index.html`: the
 embedded `IndexFS` of the example's file system serves a fallback page of that name before the document root does.
 
+**Production builds.** Both examples define a `release` build type: minified Java, native code optimised and stripped, not debuggable.
+`WEBFRONT_EXAMPLES_VARIANT=release test/mobile/RunAndroidExamples.sh` builds, installs and starts them and prints the sizes (about 3.2 MB each
+for arm64 against 8.5 MB for the debug build, which carries symbols). The release is signed with the debug key so that a device accepts it when you try it:
+sign what you distribute with your own key. The answer of Hello World is read through `run-as`, which a release refuses, so this variant checks that the
+applications start and do not crash, not what the page says.
+
 **The Game of Life** (`life`) exists when the interface it embeds is given, as on iOS: build it with `wf embed` as the README walkthrough
 shows, then `LIFE_ASSETS=<path of LifeUI.hpp> test/mobile/RunAndroidExamples.sh` builds it and starts it (or `-PlifeAssets=<that header>
 -PlifeSources=<examples/life>` to Gradle). No file is copied: the interface is in the native library and served over the view's own channel.

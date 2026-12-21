@@ -7,10 +7,11 @@
 | 1.0 | 2026-12-18 | Proposée | Ambroise Leclerc | Décision initiale (#1102) : statut et emplacement du code hôte d'une plateforme, forme des paquets Android, iOS, Yocto et ESP-IDF, accord des versions entre l'hôte et les en-têtes. | Branche `1102-adr-distribution-plateformes` |
 | 1.1 | 2026-12-18 | Proposée | Ambroise Leclerc | iOS tranché (#1097) : le frontend iOS n'a aucun code hôte compilé, donc aucun `platform/ios/` et aucun XCFramework ; le Swift Package est engendré depuis l'installation, hors de la racine du dépôt, et la liste fermée de la racine n'est pas modifiée. | Branche `1097-ios-distribution` |
 | 1.2 | 2026-12-19 | Proposée | Ambroise Leclerc | Android tranché pour le paquet (#1087) : `platform/android/` (liste fermée de la racine amendée), AAR en Java sans binaire natif, module Prefab en en-têtes seuls (stdnet et stdexec fusionnés), version de l'hôte lue dans les en-têtes et refus d'un écart par `WebFrontHost.requireHeaders`. L'hôte ne contient pas encore de frontend (#1083, #1084). | Branche `1087-android-aar` |
+| 1.3 | 2026-12-21 | Proposée | Ambroise Leclerc | Publication de l'AAR tranchée par le mainteneur (#1087) : une release l'attache en archive d'un répertoire Maven avec son SHA-256 (`ReleaseVersion.yml`), sans registre public ; Maven Central est prévu quand le projet sera viabilisé. | Branche `1087-android-aar-release-asset` |
 
 ## État et chronologie
 
-**Proposée** le **2026-12-18** (issue #1102), révisée le **2026-12-19**. Les paquets iOS (#1097) et Android (#1087) ont chacun construit un projet
+**Proposée** le **2026-12-18** (issue #1102), révisée le **2026-12-21**. Les paquets iOS (#1097) et Android (#1087) ont chacun construit un projet
 consommateur depuis leur paquet ; la décision sera acceptée quand leurs frontends l'auront confirmée. Les points marqués **à trancher** attendent une mesure ou le choix du mainteneur.
 
 ## Contexte
@@ -72,8 +73,10 @@ est une liste fermée (cas `RepositoryLayout`). Le format de fil (`WebFront.js`,
 8. **Aucune publication n'est décidée ici.** Comme le port vcpkg et la recette Conan, chaque paquet se construit depuis
    le dépôt où il se trouve, par une commande documentée, et les tests le consomment depuis un registre local, comme le
    registre npm de test. Publier dans un registre public (Maven Central, registre de paquets Swift, index de couches)
-   reviendrait sur « WebFront ne publie aucun paquet » ([DISTRIBUTION](../DISTRIBUTION.md)) : c'est **à trancher** par le
-   mainteneur, et hors de cette décision tant que ce ne l'est pas.
+   reviendrait sur « WebFront ne publie aucun paquet » ([DISTRIBUTION](../DISTRIBUTION.md)) : le mainteneur a tranché
+   (révision 1.3) que l'AAR est, pour l'instant, **attaché à chaque release** (archive du répertoire Maven et son SHA-256,
+   construites par `ReleaseVersion.yml`), sans registre public. Maven Central est prévu quand le projet sera viabilisé ; il
+   reste hors de cette décision, comme les registres des autres plateformes.
 
 ## Options écartées et motifs
 
