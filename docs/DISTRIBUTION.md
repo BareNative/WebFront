@@ -138,8 +138,9 @@ downloaded at run time. The Game of Life of `examples/android/life/` is built th
 `test/mobile/RunAndroidConsumer.sh` does all of it: it installs, writes the package, publishes the AAR, builds the consumer from that
 Maven directory alone (outside the repository), checks that the AAR holds no compiled library, and runs the consumer on an emulator,
 which reports the version of the headers and checks that another is refused. `webfront_write_sbom()` lists the system WebView when
-you ask for it with `ENGINES AndroidWebView` (the application that uses `AndroidWebViewFrontend` says so); that entry also lists the AAR
-and `androidx.webkit`, its Gradle dependency, whose own dependencies the application's Gradle build resolves and the SBOM does not list.
+you ask for it with `ENGINES AndroidWebView` (the application that uses `AndroidWebViewFrontend` says so); that entry also lists the AAR (at the version of the headers)
+and `androidx.webkit`, its Gradle dependency, with the version the AAR requests in a comment: the version shipped, and the libraries it
+pulls in, are resolved by the application's Gradle build, which the SBOM does not see.
 `test/mobile/RunAndroidDirectView.sh` does the same for an application that shows a page through the frontend, with no permission and no
 listening socket.
 
