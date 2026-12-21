@@ -81,8 +81,12 @@ the view shows the application's page); the Java side shows the system's boxes.
 README walkthrough (`life`, below). Both are built from the published AAR as an application of yours would be: the project sees a Maven
 directory and nothing else of the repository. What the machine needs, and nothing more:
 
-1. **A JDK 17 or later with `javac`** (`JAVA_HOME`), **Gradle 9** (`gradle` on the `PATH`, or `GRADLE`), **CMake 4** and **Ninja**.
-2. **The Android SDK** (`ANDROID_HOME`) with its command-line tools, then, with `sdkmanager` (accept the licenses once: `sdkmanager --licenses`):
+1. **A JDK 17 or later with `javac`** (`JAVA_HOME`), **Gradle 9** (`gradle` on the `PATH`, or `GRADLE`), **CMake 4** and **Ninja**, and, as the AAR is
+   made from a host build of the repository, **a C++23 compiler** (GCC 13 is enough) and **`git`** (the first configure fetches the pinned
+   dependencies with it). Distribution packages are often older than that: Gradle 9 comes from `services.gradle.org/distributions`
+   and CMake 4 from `cmake.org/download` (Ubuntu 24.04 packages CMake 3.28).
+2. **The Android SDK** (`ANDROID_HOME`) with its command-line tools (the "Command line tools only" download of `developer.android.com/studio`, unpacked as
+   `$ANDROID_HOME/cmdline-tools/latest`), then, with `sdkmanager` (accept the licenses once: `sdkmanager --licenses`):
    `"ndk;30.0.14904198" "cmake;3.31.6" platform-tools`. The Android Gradle plugin installs the platform and the build tools it needs itself,
    and the network is needed for the first configure (the pinned dependencies of WebFront) and for Gradle's plugins.
 3. **An emulator or a device** on `adb`. For an emulator: `sdkmanager emulator "system-images;android-35;google_apis;x86_64"`, then
@@ -91,6 +95,10 @@ directory and nothing else of the repository. What the machine needs, and nothin
 4. **Run it:** `echo "sdk.dir=$ANDROID_HOME" > platform/android/local.properties`, then `test/mobile/RunAndroidExamples.sh [serial]`. It builds the
    AAR from an installation of the repository, publishes it to a temporary Maven directory, builds Hello World from that directory,
    installs it, starts it and checks the answer its page got from C++.
+
+These steps were followed from a bare Ubuntu 24.04 container (JDK 17, Ninja, `curl` and `unzip` from the distribution, then what is named above), the
+build running there and the emulator being the host's, reached through its `adb` server (`ADB_SERVER_SOCKET`); creating the emulator in the container
+was not tried, `test/mobile/BootEmulator.sh` does it in CI.
 
 The steps that script runs, by hand (`<maven>` is the directory the AAR was published to, `<version>` its version, which `RunAndroidExamples.sh`
 prints in its log; `test/mobile/AndroidAar.sh` shows how the AAR is made):
