@@ -56,6 +56,21 @@ tap_page() {
     $adb shell input tap $(( ${size%x*} / 2 )) $(( ${size#*x} / 3 )) </dev/null
 }
 
+# Taps until the application reports $1. A tap sent as the window regains the focus (after the system's chooser, say) can be lost, and the
+# page, which waits for one click, then waits for ever: the tap is repeated every few seconds, and a tap the page took is not repeated
+# because the report then holds $1.
+tap_until() {
+    local _
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        tap_page
+        for _ in 1 2 3 4 5 6; do
+            case "$(report)" in *"$1"*) return 0 ;; esac
+            sleep 1
+        done
+    done
+    await "$1"
+}
+
 $adb install -r "$apk" >/dev/null
 $adb shell pm clear $package </dev/null >/dev/null 2>&1 || true
 $adb shell rm -rf "$downloads" </dev/null || true
@@ -99,8 +114,7 @@ await "chooserResult=cancelled"
 
 await "download=tap"
 echo "download"
-tap_page
-await "blobDownload=tap"
+tap_until "blobDownload=tap"
 saved=$($adb shell "cat $downloads/payload.txt" </dev/null 2>/dev/null | tr -d '\r' || true)
 echo "saved: $saved"
 tap_page
