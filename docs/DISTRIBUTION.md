@@ -132,13 +132,17 @@ The package holds the headers of the library with the pinned stdnet and stdexec 
 the application's manifest asks for none while the transport is direct (ADR-017). A host and headers of different versions are
 refused: the application's native code passes `webfront::version` to `WebFrontHost.requireHeaders`, which throws and names both. The
 AAR also holds the Java side of the Android frontend, `org.webfront.android.WebFrontView` (`docs/ANDROID.md`), which depends on
-androidx.webkit; nothing here says that Android is supported (`docs/PROJECT_STATUS.md`). The application's resources (`NativeAppWithAssets<Provider>`) are compiled into its library: nothing is
-downloaded at run time.
+androidx.webkit; nothing here says that Android is supported (`docs/PROJECT_STATUS.md`). The application's resources are compiled into its library, with an embedded provider (`fs::DefaultFSWith<Provider>`, which is what
+`NativeAppWithAssets<Provider>` composes for a desktop window; the Android frontend is the one you pass to `BasicWF`): nothing is
+downloaded at run time. The Game of Life of `examples/android/life/` is built that way from the AAR alone, with the interface that
+`wf embed` generates, and started on the emulator by the CI job `android-life`.
 
 `test/mobile/RunAndroidConsumer.sh` does all of it: it installs, writes the package, publishes the AAR, builds the consumer from that
 Maven directory alone (outside the repository), checks that the AAR holds no compiled library, and runs the consumer on an emulator,
 which reports the version of the headers and checks that another is refused. `webfront_write_sbom()` lists the system WebView when
-you ask for it with `ENGINES AndroidWebView` (the application that uses `AndroidWebViewFrontend` says so).
+you ask for it with `ENGINES AndroidWebView` (the application that uses `AndroidWebViewFrontend` says so); that entry also lists the AAR (at the version of the headers)
+and `androidx.webkit`, its Gradle dependency, with the version the AAR requests in a comment: the version shipped, and the libraries it
+pulls in, are resolved by the application's Gradle build, which the SBOM does not see.
 `test/mobile/RunAndroidDirectView.sh` does the same for an application that shows a page through the frontend, with no permission and no
 listening socket.
 

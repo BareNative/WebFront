@@ -9,7 +9,7 @@
 #
 # It lists WebFront, its C++ dependencies (stdnet, stdexec), the packages of a wf lock (every one the lock holds, whether or
 # not its code ended up in the bundle), the C++ standard library of the compiler, the web engines of the enabled frontends
-# (or ENGINES), and the PACKAGE and SYSTEM entries of the application. Licenses are those the sources declare (WebFront,
+# (or ENGINES; AndroidWebView adds the AAR and androidx.webkit), and the PACKAGE and SYSTEM entries of the application. Licenses are those the sources declare (WebFront,
 # stdnet, stdexec, the manifests of the lock) or LICENSES; nothing is concluded. SOURCE_DATE_EPOCH fixes the creation date.
 include_guard(GLOBAL)
 
@@ -32,6 +32,20 @@ endfunction()
 set(_webfront_sbom_root "${CMAKE_CURRENT_LIST_DIR}/.." CACHE INTERNAL "The WebFront sources")
 function(_webfront_sbom_webfront_source out)
     set(${out} "${_webfront_sbom_root}" PARENT_SCOPE)
+endfunction()
+# The version of the headers (`webfront::version`), which is the Maven version of the AAR: from the sources, or the version a find_package
+# recorded, or NOASSERTION.
+function(_webfront_sbom_header_version out source)
+    set(version NOASSERTION)
+    if(EXISTS "${source}/include/webfront/WebFront.hpp")
+        file(STRINGS "${source}/include/webfront/WebFront.hpp" lines REGEX "string_view version = \"[^\"]+\"")
+        if(lines MATCHES "version = \"([^\"]+)\"")
+            set(version "${CMAKE_MATCH_1}")
+        endif()
+    elseif(DEFINED WebFront_VERSION AND NOT WebFront_VERSION STREQUAL "")
+        set(version "${WebFront_VERSION}")
+    endif()
+    set(${out} "${version}" PARENT_SCOPE)
 endfunction()
 function(_webfront_sbom_stdnet_source out)
     set(${out} "${stdnet_SOURCE_DIR}" PARENT_SCOPE)
@@ -168,6 +182,8 @@ function(webfront_write_sbom)
 
     _webfront_sbom_webfront_source(source)
     _webfront_sbom_revision(revision "${source}")
+    set(webfront_revision "${revision}")
+    _webfront_sbom_header_version(webfront_version "${source}")
     _webfront_sbom_package(WebFront "${revision}" "NOASSERTION" "C++ header-only library, https://github.com/BareNative/WebFront" "Apache-2.0 OR CECILL-B")
     _webfront_sbom_stdnet_source(source)
     _webfront_sbom_revision(revision "${source}")
@@ -237,6 +253,13 @@ function(webfront_write_sbom)
         elseif(engine STREQUAL "AndroidWebView")
             _webfront_sbom_package("Android System WebView" "NOASSERTION" "NOASSERTION"
                 "web engine of Android, updated on the device independently of the application (the version is the device's)" NOASSERTION)
+            # What the application's Gradle build adds with the AAR (docs/DISTRIBUTION.md): the AAR carries WebFront's own sources, and
+            # androidx.webkit is its declared dependency (platform/android/webfront/build.gradle.kts, which CheckSbom keeps in step). The
+            # version shipped and the libraries it pulls in are resolved by the application's Gradle build, which the SBOM does not see.
+            _webfront_sbom_package("org.webfront:webfront" "${webfront_version}" "NOASSERTION"
+                "AAR of the Android host: its Java classes and the headers of WebFront, the same sources as the WebFront entry" "Apache-2.0 OR CECILL-B")
+            _webfront_sbom_package("androidx.webkit:webkit" "NOASSERTION" "https://maven.google.com"
+                "Gradle dependency of the AAR, which requests version 1.18.0; the version shipped is the one the application's Gradle build resolves, as are the libraries it pulls in" "Apache-2.0")
         elseif(engine STREQUAL "CEF")
             if(CEF_VERSION)
                 set(version "${CEF_VERSION}")
