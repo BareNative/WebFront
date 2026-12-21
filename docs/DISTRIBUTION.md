@@ -100,7 +100,9 @@ An Android application's C++ is compiled by its own NDK build (API 28 or later, 
 WebFront ships no compiled library. The **AAR** is what a Gradle application adds: the Java classes of the host
 (`org.webfront.android.WebFrontHost` so far, whose `VERSION` is the one of the headers) and the headers, as a header-only
 [Prefab](https://developer.android.com/build/native-dependencies) package. It is built from an installation of your checkout and
-published to a Maven directory (ADR-033 does not publish it anywhere else):
+published to a Maven directory. A release attaches that directory as `webfront-android-<version>-maven.zip`, with its SHA-256
+(`.github/workflows/ReleaseVersion.yml`): unzip it and name it as the repository below. ADR-033 publishes the AAR nowhere else while
+the project is pre-alpha; Maven Central is planned once the interface is stable, and is not available today:
 
 ```bash
 cmake --install build --prefix <prefix> --component WebFront

@@ -30,3 +30,42 @@ jobs:
         run: |
           version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt)
           cmake -DROOT="$GITHUB_WORKSPACE" -DEXPECTED_VERSION="$version" -DRELEASE_TAG="$RELEASE_TAG" -P test/cmake/CheckReleaseVersion.cmake
+
+  # The AAR of Android (#1087, ADR-033), attached to the release as a Maven directory in a zip with its SHA-256. It is not published to a
+  # registry: an application declares the unzipped directory as a repository (docs/DISTRIBUTION.md).
+  android-aar:
+    needs: version
+    if: github.event_name == 'release' && !startsWith(github.event.release.tag_name, 'developer-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GRADLE_VERSION: 9.9.4
+      GRADLE_SHA256: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - name: Install Gradle and the NDK
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+          echo "$GRADLE_SHA256  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.14904198" "cmake;3.31.6" >/dev/null
+      - name: Build the AAR
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export GRADLE="$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle"
+          echo "sdk.dir=$ANDROID_HOME" > platform/android/local.properties
+          test/mobile/AndroidReleaseAssets.sh "$RUNNER_TEMP/android-release"
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP"/android-release/* --clobber
