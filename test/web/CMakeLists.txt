@@ -494,6 +494,7 @@ if(WEBFRONT_EMBED_CEF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     if(_policy_xvfb)
         add_test(NAME CEFOffscreenRendering COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:cef_offscreen_rendering>)
         webfront_set_browser_test_properties(CEFOffscreenRendering "${CMAKE_CURRENT_SOURCE_DIR}" 180)
+        set_tests_properties(CEFOffscreenRendering PROPERTIES SKIP_RETURN_CODE 77)  # the loss of the GPU process needs one to stop
     endif()
     # The example that composes a windowless view with a Vulkan scene, run on a virtual display: the uploaded path, and the
     # refusal of shared images where there is no accelerated painting (docs/NATIVE_RENDERING_EXAMPLE.md).
