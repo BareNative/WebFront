@@ -4,7 +4,7 @@
 `android.permission.INTERNET`: the page's resources come from the application's own server through `WebViewClient.shouldInterceptRequest`,
 and its bridge goes through one message port of the WebView ([ADR-017](adr/ADR-017-acces-direct-aux-frontends.md), measures of
 [#1081](https://github.com/BareNative/WebFront/issues/1081)). It is optional, direct only, and **not a supported level yet**: it ran on an
-API 35 emulator in CI and nothing ran on a device ([ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md), [status](PROJECT_STATUS.md)).
+API 35 emulator in CI, and one tablet (Android 13, arm64-v8a) was qualified by hand; no other device ran it ([ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md), [status](PROJECT_STATUS.md)).
 
 ## Using it
 
