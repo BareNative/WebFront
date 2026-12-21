@@ -7,6 +7,7 @@ set -euo pipefail
 out=${1:?usage: AndroidReleaseAssets.sh <output directory>}
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
+gradle=${GRADLE:-gradle}
 work=$(mktemp -d)
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
