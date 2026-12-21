@@ -99,7 +99,8 @@ foreach(index RANGE ${last})
 endforeach()
 foreach(expected "demo=MIT" "WebFront=Apache-2.0 OR CECILL-B" "stdnet=Apache-2.0 WITH LLVM-exception" "react=MIT"
         "extra=BSD-3-Clause" "OpenSSL=Apache-2.0" "WebView2 Runtime=NOASSERTION" "WebKit.framework=NOASSERTION" "Android System WebView=NOASSERTION"
-        "Microsoft.Web.WebView2=NOASSERTION")
+        "Microsoft.Web.WebView2=NOASSERTION"
+        "org.webfront:webfront=Apache-2.0 OR CECILL-B" "androidx.webkit:webkit=Apache-2.0")
     string(REGEX REPLACE "=.*" "" name "${expected}")
     string(REGEX REPLACE "^[^=]*=" "" license "${expected}")
     string(MAKE_C_IDENTIFIER "${name}" key)
@@ -107,3 +108,13 @@ foreach(expected "demo=MIT" "WebFront=Apache-2.0 OR CECILL-B" "stdnet=Apache-2.0
         message(FATAL_ERROR "License of ${name}: '${license_${key}}', expected '${license}'")
     endif()
 endforeach()
+
+# The androidx.webkit the SBOM names is the one the AAR declares.
+file(READ "${ROOT}/platform/android/webfront/build.gradle.kts" gradle_file)
+if(NOT gradle_file MATCHES "androidx\\.webkit:webkit:([0-9.]+)")
+    message(FATAL_ERROR "platform/android/webfront/build.gradle.kts declares no androidx.webkit")
+endif()
+set(declared "${CMAKE_MATCH_1}")
+if(NOT full MATCHES "\"name\": \"androidx\\.webkit:webkit\", \"versionInfo\": \"${declared}\"")
+    message(FATAL_ERROR "The SBOM lists another androidx.webkit than the AAR's ${declared}")
+endif()

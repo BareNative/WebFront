@@ -9,7 +9,7 @@
 #
 # It lists WebFront, its C++ dependencies (stdnet, stdexec), the packages of a wf lock (every one the lock holds, whether or
 # not its code ended up in the bundle), the C++ standard library of the compiler, the web engines of the enabled frontends
-# (or ENGINES), and the PACKAGE and SYSTEM entries of the application. Licenses are those the sources declare (WebFront,
+# (or ENGINES; AndroidWebView adds the AAR and androidx.webkit), and the PACKAGE and SYSTEM entries of the application. Licenses are those the sources declare (WebFront,
 # stdnet, stdexec, the manifests of the lock) or LICENSES; nothing is concluded. SOURCE_DATE_EPOCH fixes the creation date.
 include_guard(GLOBAL)
 
@@ -168,6 +168,7 @@ function(webfront_write_sbom)
 
     _webfront_sbom_webfront_source(source)
     _webfront_sbom_revision(revision "${source}")
+    set(webfront_revision "${revision}")
     _webfront_sbom_package(WebFront "${revision}" "NOASSERTION" "C++ header-only library, https://github.com/BareNative/WebFront" "Apache-2.0 OR CECILL-B")
     _webfront_sbom_stdnet_source(source)
     _webfront_sbom_revision(revision "${source}")
@@ -237,6 +238,13 @@ function(webfront_write_sbom)
         elseif(engine STREQUAL "AndroidWebView")
             _webfront_sbom_package("Android System WebView" "NOASSERTION" "NOASSERTION"
                 "web engine of Android, updated on the device independently of the application (the version is the device's)" NOASSERTION)
+            # What the application's Gradle build adds with the AAR (docs/DISTRIBUTION.md): the AAR carries WebFront's own sources, and
+            # androidx.webkit is its declared dependency (platform/android/webfront/build.gradle.kts, which CheckSbom keeps in step). The
+            # libraries that androidx.webkit pulls in are resolved by the application's Gradle build and are not listed here.
+            _webfront_sbom_package("org.webfront:webfront" "${webfront_revision}" "NOASSERTION"
+                "AAR of the Android host: its Java classes and the headers of WebFront, the same sources as the WebFront entry" "Apache-2.0 OR CECILL-B")
+            _webfront_sbom_package("androidx.webkit:webkit" "1.18.0" "https://maven.google.com"
+                "Gradle dependency of the AAR; its own dependencies are resolved by the application's build and not listed" "Apache-2.0")
         elseif(engine STREQUAL "CEF")
             if(CEF_VERSION)
                 set(version "${CEF_VERSION}")
