@@ -12,11 +12,11 @@ in [ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md); the platforms that a
 | --- | --- |
 | Linux aarch64, built on the target | Qualified, tested in CI ([tiers](TEST_TIERS.md)) |
 | Linux aarch64, cross-compiled | Configuration rules below; no CI job runs it |
-| Android | The library and its mobile unit tests compile for `x86_64` and `arm64-v8a` with NDK r30 and the tests pass on an emulator in CI (`android-emulator`); `AndroidWebViewFrontend` ([Android](ANDROID.md)) shows a page on the emulator (`android-direct-view`); no supported level, no device ([profile](adr/ADR-022-profils-et-niveaux-de-support.md)) |
-| iOS, iPadOS | The library and a part of the unit tests compile for the simulator and for a device (`arm64`) with Xcode, and run on the simulator; no frontend, no supported level, no CI job |
+| Android | The library and its mobile unit tests compile for `x86_64` and `arm64-v8a` with NDK r30; the tests run on an emulator in CI (`android-emulator`). `AndroidWebViewFrontend` ([Android](ANDROID.md)) shows a page on the emulator in CI (`android-direct-view`) and was qualified by hand on one tablet. Level S3, not a supported platform ([ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md)) |
+| iOS, iPadOS | The library and its mobile unit tests compile for the simulator and for a device (`arm64`) with Xcode; the tests run on the simulator. `UIKitWKWebViewFrontend` ([iOS](IOS.md)) shows a page on the simulator in CI (`ios-simulator`); no physical device was tried. Level S3, not a supported platform |
 
-Nothing in this table but its first line is a supported platform. A mobile application cannot show an interface yet:
-the frontends of Android and iOS are optional and tried on an emulator and a simulator only.
+Nothing in this table but its first line is a supported platform. The mobile frontends are optional: without them a
+mobile application gets the diagnostic described below. [Project status](PROJECT_STATUS.md) says what each was tried on.
 
 ## The target is named once
 
@@ -104,7 +104,7 @@ Observed on 2026-12-18 with NDK r30 (Clang 21) at API level 28, for `arm64-v8a` 
 scenarios compile with the project's `-Werror`; on an API 35 `x86_64` emulator they pass, each in a process of its own (six runs out of six). In one
 process a scenario that depends on timing fails now and then, which is why CI runs them one by one. Below API 28 the C library lacks `getentropy`, which the loopback credentials
 use, and below 29 `std::timespec_get`. The segments of the executables are aligned on 16 KiB pages without an option. This
-is an observation, not a supported level: ADR-022 lists it at S3, nothing ran on a device. The CI job `android-emulator` builds both ABIs and runs the `x86_64` scenarios on an emulator.
+is an observation, not a supported level: ADR-022 lists it at S3, and the unit scenarios have not run on a device. The CI job `android-emulator` builds both ABIs and runs the `x86_64` scenarios on an emulator.
 
 ## iOS and iPadOS
 
