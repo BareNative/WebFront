@@ -13,6 +13,7 @@
 
 #include <cctype>
 #include <chrono>
+#include <iostream>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -56,20 +57,29 @@ inline Reply roundTrip(unsigned short port, std::string_view bytes) {
     require(::connect(peer.value, reinterpret_cast<const sockaddr*>(&address), sizeof address) == 0);
     transport::send(peer.value, bytes);
     std::string text;
-    const auto  deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+    const auto  start    = std::chrono::steady_clock::now();
+    const auto  deadline = start + std::chrono::seconds{10};
+    bool        closed   = false;
     while (std::chrono::steady_clock::now() < deadline) {
         if (!transport::wait(peer.value, POLLIN, 50))
             continue;
         char       buffer[4096];
         const auto count = transport::SocketRead{}(peer.value, buffer, sizeof buffer);
-        if (count <= 0)
+        if (count <= 0) {
+            closed = true;
             break;
+        }
         text.append(buffer, static_cast<std::size_t>(count));
     }
     while (text.starts_with("HTTP/1.1 100"))
         text.erase(0, text.find("\r\n\r\n") + 4);
     Reply      result;
     const auto end = text.find("\r\n\r\n");
+    if (end == std::string::npos) {  // an intermittent failure on Windows gives nothing else to work with (#1115)
+        const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+        std::cerr << "MCP reply without headers: " << text.size() << " bytes, " << (closed ? "connection closed" : "still open") << " after " << waited.count()
+                  << " ms, request \"" << bytes.substr(0, bytes.find('\r')) << "\", received \"" << text.substr(0, 200) << "\"" << std::endl;
+    }
     require(end != std::string::npos);
     result.head   = text.substr(0, end);
     result.body   = text.substr(end + 4);
