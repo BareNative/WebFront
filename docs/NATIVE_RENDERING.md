@@ -450,7 +450,7 @@ What the toolkit, page and region paths cost, on one machine: [latency of the in
 
 ## The input regression page
 
-`test/web/InputRegression.hpp` is one page (controls, field, selection, list, scroller, modal, scene element) and one list
+`test/web/InputRegression.hpp` is one page (controls, field, selection, list, slider, scroller, modal, scene element) and one list
 of scenarios that the three surface adapters run with real events, and the windowless CEF view with events given to it
 (`CEFOffscreenInput`, both routings) (`input-regression` beside the scene,
 `input-regression-overlay` with page routing over it). Each line says `PASS`, `FAIL` or `NOT RUN` with its reason. Touch,
