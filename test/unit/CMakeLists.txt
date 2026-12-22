@@ -615,10 +615,11 @@ find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME FuzzerConcurrency COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/fuzz/TestRunFuzzers.py")
     add_test(NAME TestFlakeReport COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/tools/TestFlakeReport.py")
+    add_test(NAME TestCiTimings COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/tools/TestCiTimings.py")
     add_test(NAME HardwareWorkflows COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/tools/TestHardwareWorkflows.py")
     # The parsing and aggregation of the start-up measurement script (#857).
     add_test(NAME StartupBenchmarkScript COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/tools/StartupBenchmarkTest.py")
-    set_tests_properties(FuzzerConcurrency TestFlakeReport HardwareWorkflows StartupBenchmarkScript PROPERTIES TIMEOUT 60 LABELS fast)
+    set_tests_properties(FuzzerConcurrency TestFlakeReport TestCiTimings HardwareWorkflows StartupBenchmarkScript PROPERTIES TIMEOUT 60 LABELS fast)
 endif()
 
 # Automation does not exist in a distribution build (ADR-025): Enable.hpp, which opens the MCP listener, refuses to compile
