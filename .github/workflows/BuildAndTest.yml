@@ -25,6 +25,10 @@ on:
         description: 'Also run the WebKitGTK aarch64 browser integration (GCC 13)'
         type: boolean
         default: false
+      riscv64:
+        description: 'Also run the unit scenarios built for riscv64 under QEMU'
+        type: boolean
+        default: false
       jetson_orin_measure_only:
         description: 'With jetson_orin: build and run only the image stream measurement, not the test suites'
         type: boolean
@@ -618,6 +622,38 @@ jobs:
       - name: Compiler cache statistics
         if: always()
         run: sccache --show-stats
+
+  # The unit scenarios of test/mobile/, cross-compiled for riscv64 and run under QEMU (#498, docs/CROSS_COMPILING.md): a
+  # strict-alignment target that no other job builds for. A portability check: weekly, into master, or on dispatch.
+  riscv64-qemu:
+    if: >-
+      github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') ||
+      (github.event_name == 'workflow_dispatch' && inputs.riscv64)
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 60
+    steps:
+      # Before the checkout: without git in the container it would download an archive instead of the repository.
+      - name: Install the cross compiler and the emulator
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            g++-riscv64-linux-gnu qemu-user cmake ninja-build git ca-certificates
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the unit scenarios for riscv64
+        shell: bash
+        run: |
+          cmake -S test/mobile -B build-riscv64 -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/linux-riscv64.cmake" \
+            -DCMAKE_BUILD_TYPE=Release -DENABLE_CACHE=OFF -DWEBFRONT_MOBILE_SOURCE_DIR="$PWD"
+          cmake --build build-riscv64 --parallel 4
+      - name: Run each scenario under QEMU
+        shell: bash
+        env:
+          JOBS: '4'
+          WEBFRONT_TEST_TIMEOUT_FACTOR: '5'
+        run: test/mobile/RunEmulatedUnitScenarios.sh build-riscv64/webfront_mobile_tests qemu-riscv64 -L /usr/riscv64-linux-gnu
 
   # Portability tier: the library consumed from another project, across generators and compilers, with a cold compiler cache.
   # It runs weekly and on pull requests into master, where it is a required check (docs/TEST_TIERS.md).

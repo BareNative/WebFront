@@ -37,6 +37,12 @@ set(WEBFRONT_MOBILE_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../.." CACHE PATH "Dir
 target_compile_definitions(webfront_mobile_tests PRIVATE WEBFRONT_SOURCE_DIR="${WEBFRONT_MOBILE_SOURCE_DIR}")
 set_target_properties(webfront_mobile_tests PROPERTIES MACOSX_BUNDLE OFF)
 
+# GCC 15 for riscv64 reports, inside the standard library, accesses that these two files do not make (#498).
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
+  set_source_files_properties("${_unit}/MessagesTests.cpp" PROPERTIES COMPILE_OPTIONS "-Wno-error=null-dereference")
+  set_source_files_properties("${_unit}/WebSocketTests.cpp" PROPERTIES COMPILE_OPTIONS "-Wno-error=array-bounds")
+endif()
+
 # A real application on the simulator: the page, resources and bridge of UIKitWKWebViewFrontend with no socket (RunUIKitDirectView.sh).
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   add_executable(webfront_uikit_direct_view app/UIKitDirectView.cpp
