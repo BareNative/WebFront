@@ -121,6 +121,11 @@ public:
         key(display, keycodeOf(display, modifier), 0, 0);
         settle();
     }
+    /// A key kept down, or let go: a modifier held over pointer events.
+    void keyHeld(unsigned long keysym, bool down) {
+        key(display, keycodeOf(display, keysym), down ? 1 : 0, 0);
+        settle();
+    }
     void moveTo(double x, double y) {
         motion(display, 0, offsetX + static_cast<int>(x), offsetY + static_cast<int>(y), 0);
         settle();

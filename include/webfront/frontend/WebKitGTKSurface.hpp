@@ -198,6 +198,7 @@ public:
     int (*eventEmulated)(Object)                                      = symbol<decltype(eventEmulated)>("gdk_event_get_pointer_emulated");
     void* (*eventSequence)(Object)                                    = symbol<decltype(eventSequence)>("gdk_event_get_event_sequence");
     Object (*eventTool)(Object)                                       = symbol<decltype(eventTool)>("gdk_event_get_device_tool");
+    unsigned (*eventState)(Object)                                    = symbol<decltype(eventState)>("gdk_event_get_modifier_state");
     int (*eventAxis)(Object, int, double*)                            = symbol<decltype(eventAxis)>("gdk_event_get_axis");
     unsigned (*eventButton)(Object)                                   = symbol<decltype(eventButton)>("gdk_button_event_get_button");
     int (*scrollDirection)(Object)                                    = symbol<decltype(scrollDirection)>("gdk_scroll_event_get_direction");
@@ -1445,6 +1446,11 @@ inline bool Window::routeEvent(Object event) {
     static_cast<void>(input.update());
     const auto position = positionOf(event);
     const auto type     = g.eventType(event);  // GdkEventType
+    // GdkModifierType: shift 0, control 2, alt 3, super 26, meta 28.
+    const auto         state = g.eventState(event);
+    const std::uint8_t keys  = static_cast<std::uint8_t>(
+        ((state & (1U << 0)) ? graphics::modifier::shift : 0U) | ((state & (1U << 2)) ? graphics::modifier::control : 0U)
+        | ((state & (1U << 3)) ? graphics::modifier::alt : 0U) | ((state & ((1U << 26) | (1U << 28))) ? graphics::modifier::meta : 0U));
     // The pointer events GTK makes of a touch follow what the touch did.
     // A release goes where its press went, even once the touch itself has ended.
     if (type >= 1 && type <= 3 && g.eventEmulated(event)) {
@@ -1462,7 +1468,7 @@ inline bool Window::routeEvent(Object event) {
             if (!position)
                 return false;
             lastPointer      = *position;
-            const auto route = input.router->pointer(mouse.move(lastPointer, now()));
+            const auto route = input.router->pointer(mouse.move(lastPointer, now(), keys));
             follow(route);
             return mouse.buttons() != 0 ? mouseOwner != Recipient::page : route.to != Recipient::page;
         }
@@ -1477,13 +1483,13 @@ inline bool Window::routeEvent(Object event) {
                 return false;  // a button the router has no bit for is the page's
             if (type == 2) {
                 const bool first = mouse.buttons() == 0;
-                const auto route = input.router->pointer(mouse.down(button, lastPointer, now()));
+                const auto route = input.router->pointer(mouse.down(button, lastPointer, now(), keys));
                 follow(route);
                 if (first)
                     mouseOwner = route.to;
                 return mouseOwner != Recipient::page;
             }
-            if (const auto up = mouse.up(button, lastPointer, now()))
+            if (const auto up = mouse.up(button, lastPointer, now(), keys))
                 static_cast<void>(input.router->pointer(*up));
             // A release whose press was not seen goes to the page, which may have had it before the routing.
             const bool stops = mouseOwner && *mouseOwner != Recipient::page;
@@ -1493,7 +1499,7 @@ inline bool Window::routeEvent(Object event) {
         }
         case 7:  // the pointer left the window
             if (mouse.buttons() == 0)
-                static_cast<void>(input.router->pointer(mouse.leave(lastPointer, now())));
+                static_cast<void>(input.router->pointer(mouse.leave(lastPointer, now(), keys)));
             return false;
         case 15: {  // scroll: an event that says no position is where the pointer was last seen
             if (position)
@@ -1509,7 +1515,7 @@ inline bool Window::routeEvent(Object event) {
                 dy = direction == 0 ? -1.0 : direction == 1 ? 1.0 : 0.0;
                 dx = direction == 2 ? -1.0 : direction == 3 ? 1.0 : 0.0;
             }
-            const auto route = input.router->wheel({.position = lastPointer, .deltaX = dx * unit, .deltaY = dy * unit, .time = now()});
+            const auto route = input.router->wheel({.position = lastPointer, .deltaX = dx * unit, .deltaY = dy * unit, .time = now(), .modifiers = keys});
             return route.to != Recipient::page;
         }
         case 16:  // the grab is taken away: every gesture in progress ends
@@ -1522,15 +1528,16 @@ inline bool Window::routeEvent(Object event) {
             if (!position)
                 return false;
             const auto contact = (graphics::ContactId{1} << 63) | static_cast<graphics::ContactId>(reinterpret_cast<std::uintptr_t>(g.eventSequence(event)));
-            graphics::PointerEvent touch{.contact  = contact,
-                                         .type     = g.eventTool(event) ? graphics::PointerType::pen : graphics::PointerType::touch,
-                                         .phase    = type == 17   ? PointerPhase::began
-                                                     : type == 18 ? PointerPhase::moved
-                                                     : type == 19 ? PointerPhase::ended
-                                                                  : PointerPhase::cancelled,
-                                         .position = *position,
-                                         .buttons  = type < 19 ? 1U : 0U,
-                                         .time     = now()};
+            graphics::PointerEvent touch{.contact   = contact,
+                                         .type      = g.eventTool(event) ? graphics::PointerType::pen : graphics::PointerType::touch,
+                                         .phase     = type == 17   ? PointerPhase::began
+                                                      : type == 18 ? PointerPhase::moved
+                                                      : type == 19 ? PointerPhase::ended
+                                                                   : PointerPhase::cancelled,
+                                         .position  = *position,
+                                         .buttons   = type < 19 ? 1U : 0U,
+                                         .time      = now(),
+                                         .modifiers = keys};
             if (double pressure = 0; g.eventAxis(event, 5 /*GDK_AXIS_PRESSURE*/, &pressure))
                 touch.pressure = pressure;
             const auto route = input.router->pointer(touch);
@@ -1555,10 +1562,10 @@ inline bool Window::routeEvent(Object event) {
             const double grown = phase == 0 || pinchedTo <= 0 ? 0.0 : scale / pinchedTo - 1.0;
             pinchedTo          = scale;
             const auto route   = input.router->gesture(
-                {.kind = graphics::GestureKind::magnify, .phase = read, .position = lastPointer, .delta = grown, .time = now()});
+                {.kind = graphics::GestureKind::magnify, .phase = read, .position = lastPointer, .delta = grown, .time = now(), .modifiers = keys});
             if (const double turned = g.pinchAngle(event); turned != 0.0 || read != graphics::GesturePhase::changed)
-                static_cast<void>(
-                    input.router->gesture({.kind = graphics::GestureKind::rotate, .phase = read, .position = lastPointer, .delta = turned, .time = now()}));
+                static_cast<void>(input.router->gesture(
+                    {.kind = graphics::GestureKind::rotate, .phase = read, .position = lastPointer, .delta = turned, .time = now(), .modifiers = keys}));
             if (phase == 0)
                 pinchOwner = route.to;
             return pinchOwner != Recipient::page;

@@ -89,7 +89,7 @@ public:
         if (!host)
             return;
         // CEF counts a positive delta upwards and to the left.
-        host->SendMouseWheelEvent(at(event.position, flags(keys) | buttonFlags()),
+        host->SendMouseWheelEvent(at(event.position, flags(keys) | flags(event.modifiers) | buttonFlags()),
                                   static_cast<int>(std::lround(-event.deltaX * scale)),
                                   static_cast<int>(std::lround(-event.deltaY * scale)));
     }
@@ -216,6 +216,11 @@ private:
         return flag(keys.shift, EVENTFLAG_SHIFT_DOWN) | flag(keys.control, EVENTFLAG_CONTROL_DOWN) | flag(keys.alt, EVENTFLAG_ALT_DOWN)
                | flag(keys.meta, EVENTFLAG_COMMAND_DOWN);
     }
+    /// The keys an event of a scene's adapter carries, added to those the host says apart.
+    [[nodiscard]] static std::uint32_t flags(std::uint8_t held) noexcept {
+        return flag((held & graphics::modifier::shift) != 0, EVENTFLAG_SHIFT_DOWN) | flag((held & graphics::modifier::control) != 0, EVENTFLAG_CONTROL_DOWN)
+               | flag((held & graphics::modifier::alt) != 0, EVENTFLAG_ALT_DOWN) | flag((held & graphics::modifier::meta) != 0, EVENTFLAG_COMMAND_DOWN);
+    }
     [[nodiscard]] std::uint32_t buttonFlags() const noexcept {
         return flag((held & 1U) != 0, EVENTFLAG_LEFT_MOUSE_BUTTON) | flag((held & 2U) != 0, EVENTFLAG_RIGHT_MOUSE_BUTTON)
                | flag((held & 4U) != 0, EVENTFLAG_MIDDLE_MOUSE_BUTTON);
@@ -234,14 +239,14 @@ private:
             return cancelMouse();
         // Gone over the edge with a button down, the press goes on: its release or its cancellation ends it.
         if (event.phase == left) {
-            last = at(event.position, flags(keys) | buttonFlags());
+            last = at(event.position, flags(keys) | flags(event.modifiers) | buttonFlags());
             return host->SendMouseMoveEvent(last, true);
         }
         mouseContact               = event.contact;
         const std::uint32_t before = held;
         const std::uint32_t now    = event.phase == hover || event.phase == ended ? 0U : event.buttons & 7U;
         held                       = now;
-        last                       = at(event.position, flags(keys) | buttonFlags());
+        last                       = at(event.position, flags(keys) | flags(event.modifiers) | buttonFlags());
         if (now == before) {
             if (dragData)
                 return host->DragTargetDragOver(last, allowed);
@@ -275,7 +280,7 @@ private:
     void contact(const graphics::PointerEvent& event, const KeyModifiers& keys) {
         using enum graphics::PointerPhase;
         const auto type     = event.type == graphics::PointerType::pen ? CEF_POINTER_TYPE_PEN : CEF_POINTER_TYPE_TOUCH;
-        const auto where    = at(event.position, flags(keys));
+        const auto where    = at(event.position, flags(keys) | flags(event.modifiers));
         const auto pressure = static_cast<float>(event.pressure.value_or(0));
         if (event.phase == began) {
             cancel(event.contact);  // an identifier used again while still down: its old contact ends first

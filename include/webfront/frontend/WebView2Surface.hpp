@@ -1515,13 +1515,28 @@ inline bool Window::applyCursor() {
     return false;
 }
 
+namespace detail {
+
+/// The keys held when the message being processed was made. Alt and the Windows keys come from the thread's key state, which
+/// follows the messages; a mouse message says shift and control itself.
+[[nodiscard]] inline std::uint8_t heldModifiers(bool shift, bool control) noexcept {
+    const auto down = [](int key) {
+        return GetKeyState(key) < 0;
+    };
+    return static_cast<std::uint8_t>((shift ? graphics::modifier::shift : 0U) | (control ? graphics::modifier::control : 0U)
+                                     | (down(VK_MENU) ? graphics::modifier::alt : 0U) | (down(VK_LWIN) || down(VK_RWIN) ? graphics::modifier::meta : 0U));
+}
+
+}  // namespace detail
+
 inline bool Window::mouseMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     if (!input || closedFlag)
         return forwardMouse(message, wParam, lParam);
     cancelInPage(input.update(), mouse.buttons());
     if (message == WM_MOUSELEAVE) {
         trackingMouse = false;
-        static_cast<void>(input.router->pointer(mouse.leave(lastPointer, now())));
+        static_cast<void>(
+            input.router->pointer(mouse.leave(lastPointer, now(), detail::heldModifiers(GetKeyState(VK_SHIFT) < 0, GetKeyState(VK_CONTROL) < 0))));
         return forwardMouse(message, wParam, lParam);
     }
     // Windows also says a touch or a pen as a mouse: the pointer messages already routed it.
@@ -1531,11 +1546,13 @@ inline bool Window::mouseMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     const bool wheel = message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL;
     if (wheel)
         ScreenToClient(top, &at);  // the wheel carries screen coordinates
-    lastPointer = logicalPoint(at);
+    lastPointer     = logicalPoint(at);
+    const auto keys = detail::heldModifiers((GET_KEYSTATE_WPARAM(wParam) & MK_SHIFT) != 0, (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL) != 0);
     if (wheel) {
         const double turned = static_cast<double>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA * 48.0;
         const bool   across = message == WM_MOUSEHWHEEL;
-        const auto   route  = input.router->wheel({.position = lastPointer, .deltaX = across ? turned : 0.0, .deltaY = across ? 0.0 : -turned, .time = now()});
+        const auto   route  = input.router->wheel(
+            {.position = lastPointer, .deltaX = across ? turned : 0.0, .deltaY = across ? 0.0 : -turned, .time = now(), .modifiers = keys});
         return route.to != graphics::Recipient::page || forwardMouse(message, wParam, lParam);
     }
     if (!trackingMouse) {
@@ -1570,14 +1587,14 @@ inline bool Window::mouseMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     const bool      released = message == WM_LBUTTONUP || message == WM_RBUTTONUP || message == WM_MBUTTONUP || message == WM_XBUTTONUP;
     graphics::Route route;
     if (message == WM_MOUSEMOVE)
-        route = input.router->pointer(mouse.move(lastPointer, now()));
+        route = input.router->pointer(mouse.move(lastPointer, now(), keys));
     else if (released) {
-        const auto up = mouse.up(button, lastPointer, now());
+        const auto up = mouse.up(button, lastPointer, now(), keys);
         if (!up)
             return true;
         route = input.router->pointer(*up);
     } else {
-        route = input.router->pointer(mouse.down(button, lastPointer, now()));
+        route = input.router->pointer(mouse.down(button, lastPointer, now(), keys));
     }
     if (route.leavePage) {
         static_cast<void>(forwardMouse(WM_MOUSELEAVE, 0, 0));
@@ -1612,7 +1629,8 @@ inline bool Window::pointerMessage(UINT message, WPARAM wParam) {
     if (GetPointerInfo(id, &info)) {
         POINT at = info.ptPixelLocation;
         ScreenToClient(top, &at);
-        event.position = logicalPoint(at);
+        event.position  = logicalPoint(at);
+        event.modifiers = detail::heldModifiers((info.dwKeyStates & POINTER_MOD_SHIFT) != 0, (info.dwKeyStates & POINTER_MOD_CTRL) != 0);
     }
     if (POINTER_PEN_INFO pen{}; type == PT_PEN && GetPointerPenInfo(id, &pen) && (pen.penMask & PEN_MASK_PRESSURE))
         event.pressure = static_cast<double>(pen.pressure) / 1024.0;
