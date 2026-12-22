@@ -48,6 +48,18 @@
             await rejects("window.unsupported", call("alwaysOnTop", true));
         }
 
+        if (has("title")) {
+            const before = await call("title");
+            await call("setTitle", "blink.hex \u2014 \u00e9dit\u00e9");
+            await wait("the title", async () => await call("title") === "blink.hex \u2014 \u00e9dit\u00e9");
+            await rejects("window.invalid", call("setTitle", "two\nlines"));
+            await rejects("window.invalid", call("setTitle", "x".repeat(1025)));
+            if (await call("title") !== "blink.hex \u2014 \u00e9dit\u00e9") throw new Error("a refused title replaced the window's");
+            await call("setTitle", before);
+        } else {
+            await rejects("window.unsupported", call("setTitle", "Untitled"));
+        }
+
         await rejects("window.invalid", call("setMenu", [item(1, "deep", "Too deep")], 1));
         await rejects("window.invalid", call("setMenu", [item(0, "a", "A"), item(0, "a", "Twice")], 1));
         if (has("menu")) {

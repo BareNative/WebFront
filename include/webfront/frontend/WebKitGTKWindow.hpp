@@ -66,6 +66,8 @@ public:
     void (*unfullscreen)(Object)               = symbol<decltype(unfullscreen)>("gtk_window_unfullscreen");
     void (*minimize)(Object)                   = symbol<decltype(minimize)>("gtk_window_minimize");
     void (*sizeRequest)(Object, int, int)      = symbol<decltype(sizeRequest)>("gtk_widget_set_size_request");
+    void (*windowTitle)(Object, const char*)   = symbol<decltype(windowTitle)>("gtk_window_set_title");
+    const char* (*windowGetTitle)(Object)      = symbol<decltype(windowGetTitle)>("gtk_window_get_title");
     int (*width)(Object)                       = symbol<decltype(width)>("gtk_widget_get_width");
     int (*height)(Object)                      = symbol<decltype(height)>("gtk_widget_get_height");
     Object (*nativeSurface)(Object)            = symbol<decltype(nativeSurface)>("gtk_native_get_surface");
@@ -470,7 +472,8 @@ public:
                 .menu            = true,
                 .contextMenu     = true,
                 .tray            = sni::StatusNotifierItem::available(),
-                .globalShortcuts = onX11 && x11::GlobalShortcuts::available()};
+                .globalShortcuts = onX11 && x11::GlobalShortcuts::available(),
+                .title           = true};
     }
 
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
@@ -606,6 +609,16 @@ public:
         if (minimumWidth < 0 || minimumHeight < 0)
             return std::unexpected(WindowFailure::invalid);
         a.sizeRequest(window, minimumWidth > 0 ? minimumWidth : -1, minimumHeight > 0 ? minimumHeight : -1);
+        return {};
+    }
+    [[nodiscard]] std::expected<std::string, WindowFailure> title() override {
+        const auto* text = a.windowGetTitle(window);
+        return std::string(text ? text : "");
+    }
+    WindowStatus setTitle(std::string_view title) override {
+        if (!validTitle(title))
+            return std::unexpected(WindowFailure::invalid);
+        a.windowTitle(window, std::string(title).c_str());
         return {};
     }
 

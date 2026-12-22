@@ -88,6 +88,8 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
         minimize: () => guarded('minimize'),
         setAlwaysOnTop: (on = true) => guarded('alwaysOnTop', on),
         setMinimumSize: (width, height) => guarded('minimumSize', width, height),
+        title: async () => String(await guarded('title')),
+        setTitle: title => guarded('setTitle', String(title)),
         setMenu: (items, onSelect) => install('application', onSelect, generation => call('setMenu', list(menuEntries(items)), generation)),
         setTray: ({title = '', tooltip = '', menu = []}, onSelect) =>
             install('tray', onSelect, generation => call('setTray', title, tooltip, list(menuEntries(menu)), generation)),

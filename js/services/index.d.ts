@@ -21,7 +21,8 @@ export interface WindowPlacement {
     minimized: boolean;
 }
 export type WindowFeature =
-    | 'position' | 'size' | 'maximize' | 'fullscreen' | 'minimize' | 'alwaysOnTop' | 'minimumSize' | 'menu' | 'contextMenu' | 'tray' | 'globalShortcuts';
+    | 'position' | 'size' | 'maximize' | 'fullscreen' | 'minimize' | 'alwaysOnTop' | 'minimumSize' | 'menu' | 'contextMenu' | 'tray' | 'globalShortcuts'
+    | 'title';
 export type MenuSource = 'application' | 'context' | 'tray' | 'global';
 /** A shortcut delivered whichever program has the keyboard, written as a menu shortcut ("CmdOrCtrl+Shift+K"). */
 export interface GlobalShortcut {
@@ -39,6 +40,10 @@ export interface WindowService {
     minimize(): Promise<void>;
     setAlwaysOnTop(on?: boolean): Promise<void>;
     setMinimumSize(width: number, height: number): Promise<void>;
+    /** The title of the window as the system holds it. */
+    title(): Promise<string>;
+    /** `window.invalid` for a title with a control character, longer than 1024 bytes of UTF-8 or that is not well formed. */
+    setTitle(title: string): Promise<void>;
     /** Replaces the application menu; an empty one removes it. */
     setMenu(items: readonly MenuItem[], onSelect?: (id: string) => void): Promise<void>;
     setTray(tray: {title?: string; tooltip?: string; menu?: readonly MenuItem[]}, onSelect?: (id: string) => void): Promise<void>;

@@ -86,6 +86,40 @@ struct WindowPlacement {
     [[nodiscard]] bool operator==(const WindowPlacement&) const = default;
 };
 
+/// The longest title a window takes, in bytes of UTF-8.
+inline constexpr std::size_t maximumTitleSize = 1024;
+
+/// @brief Whether a window can take this title: well-formed UTF-8 of at most maximumTitleSize bytes with no control
+/// character (a title is one line, and the toolkits read it up to its first NUL).
+[[nodiscard]] constexpr bool validTitle(std::string_view title) noexcept {
+    if (title.size() > maximumTitleSize)
+        return false;
+    for (std::size_t at = 0; at < title.size();) {
+        const auto lead = static_cast<unsigned char>(title[at]);
+        if (lead < 0x80) {
+            if (lead < 0x20 || lead == 0x7F)
+                return false;
+            ++at;
+            continue;
+        }
+        const std::size_t length = lead >= 0xC2 && lead <= 0xDF ? 2 : lead >= 0xE0 && lead <= 0xEF ? 3 : lead >= 0xF0 && lead <= 0xF4 ? 4 : 0;
+        if (length == 0 || title.size() - at < length)
+            return false;
+        char32_t point = lead & (0xFFU >> (length + 1));
+        for (std::size_t next = 1; next < length; ++next) {
+            const auto byte = static_cast<unsigned char>(title[at + next]);
+            if ((byte & 0xC0U) != 0x80U)
+                return false;
+            point = (point << 6) | (byte & 0x3FU);
+        }
+        // Overlong forms, surrogates, what is beyond Unicode, and the C1 controls.
+        if (point < (length == 3 ? 0x800U : length == 4 ? 0x10000U : 0x80U) || (point >= 0xD800 && point <= 0xDFFF) || point > 0x10FFFF || point < 0xA0)
+            return false;
+        at += length;
+    }
+    return true;
+}
+
 /// @brief What this window can do; an operation whose flag is false answers `unsupported`.
 struct WindowFeatures {
     bool position{false};
@@ -99,6 +133,7 @@ struct WindowFeatures {
     bool contextMenu{false};
     bool tray{false};
     bool globalShortcuts{false};
+    bool title{false};
 
     [[nodiscard]] std::vector<std::string> names() const {
         std::vector<std::string> result;
@@ -117,6 +152,7 @@ struct WindowFeatures {
         add(contextMenu, "contextMenu");
         add(tray, "tray");
         add(globalShortcuts, "globalShortcuts");
+        add(title, "title");
         return result;
     }
 };
@@ -313,6 +349,14 @@ public:
     }
     /// 0 leaves that side to the toolkit.
     virtual WindowStatus setMinimumSize(int, int) {
+        return unsupported();
+    }
+    /// The title of the window as the system holds it.
+    [[nodiscard]] virtual std::expected<std::string, WindowFailure> title() {
+        return std::unexpected(WindowFailure::unsupported);
+    }
+    /// Replaces the title of the window; `invalid` for a title that validTitle() refuses.
+    virtual WindowStatus setTitle(std::string_view) {
         return unsupported();
     }
     /// Replaces the application menu; an empty menu removes it. `selected` runs on the interface thread.

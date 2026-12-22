@@ -85,6 +85,12 @@ public:
         add<void, std::int32_t, std::int32_t>("minimumSize", [](frontend::WindowControl& window, std::int32_t width, std::int32_t height) {
             check(window.setMinimumSize(width, height));
         });
+        add<std::string>("title", [](frontend::WindowControl& window) {
+            return checked(window.title());
+        });
+        add<void, std::string>("setTitle", [](frontend::WindowControl& window, const std::string& title) {
+            check(window.setTitle(title));
+        });
         addForCaller<void, Entries, std::int32_t>("setMenu", [](frontend::WindowControl& window, UI caller, const Entries& entries, std::int32_t generation) {
             check(window.setMenu(menuOf(entries), notify(caller, "application", generation)));
         });
