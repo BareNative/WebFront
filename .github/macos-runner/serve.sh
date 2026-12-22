@@ -125,12 +125,12 @@ display_pid=""
 finish() {
     [ -n "$display_pid" ] && kill "$display_pid" 2>/dev/null
     display_pid=""
-    release
-    [ -f "$state" ] || return
+    [ -f "$state" ] || { release; return; }
     local run runner
     read -r run runner <"$state"
     [ -n "$runner_pid" ] && kill -- "-$runner_pid" 2>/dev/null && wait "$runner_pid" 2>/dev/null
     runner_pid=""
+    release   # only once the runner is gone: the other project may then start a job
     if give_back "$run"; then
         [ "$runner" != - ] && gh api -X DELETE "$api/runners/$runner" >/dev/null 2>&1   # gone by itself after its job
         rm -f "$state"
