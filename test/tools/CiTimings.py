@@ -113,7 +113,7 @@ def main(arguments=None):
     parser.add_argument("--title", default="Build and test timings")
     options = parser.parse_args(arguments)
     paths = sorted({path for pattern in options.junit for path in glob.glob(pattern)})
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # also on Windows
     sys.stdout.write(summary(read_cases(paths), [item for item in options.phase if item[1] is not None],
                              compiler_of(options.build_dir) if options.build_dir else None,
                              cache_line(options.sccache_stats) if options.sccache_stats else None,
