@@ -34,6 +34,7 @@
     #include "Win32Dpi.hpp"
 
     #include <algorithm>
+    #include <array>
     #include <atomic>
     #include <chrono>
     #include <cmath>
@@ -101,6 +102,9 @@ struct Options {
     /// Behave as a machine without the WebView2 runtime: the offer is empty and says so. For tests of the diagnostic.
     bool   withoutBackend{false};
     Layout layout{Layout::panel};
+    /// 0xRRGGBB of the window where neither the scene nor the page has drawn: before the first frame, and around the two small
+    /// squares `qualifyOverlay()` measures. An application gives the background of its page.
+    std::uint32_t background{0x000000};
     /// Overlay only: leave the page with the opaque background WebView2 gives it, so that the measure of `qualifyOverlay()` can be seen to
     /// refuse a page that hides the scene. Never for an application.
     bool opaquePage{false};
@@ -249,7 +253,10 @@ public:
     /// stays what it was over it, and the window gives the pointer to the page. On the interface thread, with the window shown and no
     /// session attached; the window is made topmost for the measure. A machine whose desktop cannot be read (a locked screen, a session
     /// with no display) refuses with the sentence that says the measure could not be made. The outcome stays in `overlayProof()`.
-    /// `probePage` replaces the page of the proof: its control is the one at (10, 10) in logical units, 40 wide.
+    /// The user sees little of it: the window keeps `Options::background`, apart from a small square of the scene's test colours
+    /// at each of the two points read and the control of the page.
+    /// `probePage` replaces the page of the proof: its control covers the point (30, 30) in logical units, as one at (10, 10),
+    /// 40 wide, does.
     std::expected<OverlayProof, std::string>         qualifyOverlay(std::string probePage = {});
     [[nodiscard]] const std::optional<OverlayProof>& overlayProof() const noexcept {
         return overlayResult;
@@ -543,6 +550,7 @@ private:
                         return TRUE;
                     break;
                 case WM_ERASEBKGND:
+                    self->paintBackground(handle, reinterpret_cast<HDC>(wParam));
                     return 1;
                 case WM_ACTIVATE:
                     if (LOWORD(wParam) == WA_INACTIVE)
@@ -567,14 +575,19 @@ private:
     }
     static LRESULT CALLBACK sceneProcedure(HWND handle, UINT message, WPARAM wParam, LPARAM lParam) {
         const auto* owner = reinterpret_cast<const Window*>(GetWindowLongPtrW(GetParent(handle), GWLP_USERDATA));
+        if (message == WM_ERASEBKGND && owner) {
+            owner->paintBackground(handle, reinterpret_cast<HDC>(wParam));
+            return 1;
+        }
         if (message == WM_PAINT) {
             // The engine draws; a paint request only has to be satisfied, or Windows asks again forever. The measure of the overlay
-            // gives the window a colour to show instead of an engine.
+            // gives the window a colour to show instead of an engine, only around the points it reads.
             PAINTSTRUCT paint;
             const auto  context = BeginPaint(handle, &paint);
             if (owner && owner->probeColour) {
                 const auto brush = CreateSolidBrush(*owner->probeColour);
-                FillRect(context, &paint.rcPaint, brush);
+                for (const auto& patch : owner->probePatches)
+                    FillRect(context, &patch, brush);  // empty until the points are known
                 DeleteObject(brush);
             }
             EndPaint(handle, &paint);
@@ -584,6 +597,14 @@ private:
         if (message == WM_NCHITTEST && owner && owner->settings.layout == Layout::overlay)
             return HTTRANSPARENT;
         return DefWindowProcW(handle, message, wParam, lParam);
+    }
+
+    void paintBackground(HWND handle, HDC context) const {
+        RECT area{};
+        GetClientRect(handle, &area);
+        const auto brush = CreateSolidBrush(RGB((settings.background >> 16) & 0xFF, (settings.background >> 8) & 0xFF, settings.background & 0xFF));
+        FillRect(context, &area, brush);
+        DeleteObject(brush);
     }
 
     [[nodiscard]] unsigned dpiOfWindow() const {
@@ -924,6 +945,7 @@ private:
     std::string                               overlayWhy{"the overlay layout is not qualified on this machine: call qualifyOverlay()"};
     std::optional<OverlayProof>               overlayResult;
     std::optional<COLORREF>                   probeColour;
+    std::array<RECT, 2>                       probePatches{};  ///< Where the measure paints `probeColour`, in the scene window.
     ComPtr<IDCompositionDevice>               dcompDevice;
     ComPtr<IDCompositionTarget>               dcompTarget;
     ComPtr<IDCompositionVisual>               dcompRoot;
@@ -1757,6 +1779,7 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
     } restore{[&] {
         page.reset();
         probeColour.reset();
+        probePatches = {};
         if (probeScene && scene == probeScene) {
             DestroyWindow(probeScene);
             scene = nullptr;
@@ -1771,7 +1794,7 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
     if (probePage.empty())
         probePage =
             "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
-            "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;background:#e01010'></button></body></html>";
+            "<button id='go' style='position:absolute;left:26px;top:26px;width:8px;height:8px;border:0;padding:0;background:#e01010'></button></body></html>";
     page       = mountHtml(std::move(probePage));
     auto& view = static_cast<detail::View&>(*page);
     for (const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
@@ -1785,6 +1808,14 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
     const auto scale  = scaleOfWindow();
     const int  sceneX = std::max(20, static_cast<int>(area.right) - static_cast<int>(60 * scale)), sceneY = static_cast<int>(area.bottom) / 2;
     const int  controlX = static_cast<int>(30 * scale), controlY = static_cast<int>(30 * scale);
+    // The user sees the window while it is measured: only a few pixels around each point read take the colours of the measure.
+    const int  reach = std::max(2, static_cast<int>(std::lround(3 * scale)));
+    const auto patch = [reach](int x, int y) {
+        return RECT{x - reach, y - reach, x + reach + 1, y + reach + 1};
+    };
+    probePatches = {patch(sceneX, sceneY), patch(controlX, controlY)};
+    InvalidateRect(probeScene, nullptr, TRUE);
+    pumpFor(std::chrono::milliseconds(100));
     const auto read = [&](bool withView, std::uint32_t& scenePoint, std::uint32_t& controlPoint) {
         const auto first  = colourAt(sceneX, sceneY, withView);
         const auto second = colourAt(controlX, controlY, withView);

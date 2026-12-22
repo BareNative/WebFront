@@ -14,6 +14,7 @@
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/WebView2Surface.hpp>
 
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -903,8 +904,9 @@ std::string probeWith(const std::string& background) {
 }
 
 /// A shown overlay window, or a skip where the desktop cannot be read from this process (a session with no display).
-std::shared_ptr<win32::Window> overlayWindow(bool opaque = false) {
+std::shared_ptr<win32::Window> overlayWindow(bool opaque = false, std::uint32_t background = 0x000000) {
     win32::Options options;
+    options.background = background;
     options.layout     = win32::Layout::overlay;
     options.opaquePage = opaque;
     auto window        = win32::Window::create(std::move(options));
@@ -924,12 +926,39 @@ std::string measureOrSkip(const std::expected<win32::Window::OverlayProof, std::
 /// Before any proof nothing is offered; qualified, the overlay is offered and the panel is not; refused, the offer carries the measure.
 int overlayQualify() {
     needBackend();
-    auto       window = overlayWindow();
+    auto       window = overlayWindow(false, 0x604020);
     const auto before = window->offer();
     require(!before.supportsGraphics() && !before.unavailable.empty(), "the overlay was offered before any proof");
-    const auto proof = window->qualifyOverlay();
-    const auto why   = measureOrSkip(proof);
+    // What a user sees of the measure away from the points it reads (#1171): another thread watches a pixel of the middle of
+    // the window meanwhile.
+    std::atomic<bool> measuring{true};
+    bool              testColourSeen = false;
+    std::thread       watcher{[&] {
+        const win32::DpiScope dpi;
+        RECT                  area{};
+        GetClientRect(window->nativeWindow(), &area);
+        POINT middle{area.right / 2, area.bottom / 3};
+        ClientToScreen(window->nativeWindow(), &middle);
+        const auto screen = GetDC(nullptr);
+        while (screen && measuring) {
+            const auto pixel = GetPixel(screen, middle.x, middle.y);
+            testColourSeen   = testColourSeen || pixel == RGB(0x20, 0x40, 0xC0) || pixel == RGB(0x20, 0xC0, 0x40);
+            std::this_thread::sleep_for(5ms);
+        }
+        if (screen)
+            ReleaseDC(nullptr, screen);
+    }};
+    const auto        proof = window->qualifyOverlay();
+    measuring               = false;
+    watcher.join();
+    const auto why = measureOrSkip(proof);
     require(why.empty(), "the overlay did not qualify with the transparent default of WebView2: " + why);
+    require(!testColourSeen, "a colour of the measure showed in the middle of the window");
+    window->pumpFor(300ms);
+    RECT client{};
+    GetClientRect(window->nativeWindow(), &client);
+    const auto after = window->colourAt(client.right / 2, client.bottom / 3, true);
+    require(after == std::optional<std::uint32_t>{0x604020}, "the window does not show its background after the measure");
     std::cout << "qualified: scene " << std::hex << proof->sceneAlone << " through " << proof->sceneThrough << ", control " << proof->controlAlone << " -> "
               << proof->controlOver << std::dec << '\n';
     require(proof->transparent && proof->controlDrawn && proof->pageOwnsInput, "an incomplete proof was accepted");

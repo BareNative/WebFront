@@ -23,7 +23,10 @@ creating a panel window instead. WebFront never declares the overlay available w
 `Window::qualifyOverlay()` runs before any session, on the interface thread, with the window shown (it makes the window topmost
 for the measure, then restores it):
 
-1. The scene window paints a colour A1 and a transparent page with one opaque control at (10, 10) is mounted over it.
+1. The scene window paints a colour A1 in a small square around each of the two points read, and a transparent page with one
+   small opaque control at (30, 30) is mounted over it. The rest of the window keeps `Options::background`: an application
+   that gives the background of its page shows its user, for about two seconds, that colour and three dots of a few pixels.
+   The proof is not remembered: it is made at each start.
 2. The desktop is read at two points (`BitBlt` with `CAPTUREBLT` from the screen, in this process, no permission) with the web
    view **hidden, then shown**: the scene point must read the same in both, the control point must read the control's colour.
 3. The scene changes to A2 and the measure is made again: what shows through must follow, and the control must not move. An
