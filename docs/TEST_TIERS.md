@@ -124,6 +124,10 @@ of `.github/actions/` or the workflow itself; a push to `develop`, the weekly ru
 `AddSubdirectoryNativeConsumer` is not one of them: it compiles the native frontend from a consuming project, so any change
 of the headers can break it. Locally, `ctest -LE configuration` leaves them out.
 
+The cases that read the repository only (layout, source headers, documentation, versions, pins, embedded assets) carry the
+label `repository` (`ctest -N -L repository`): their verdict does not depend on the system, so a pull request into
+`develop` runs them in the Linux desktop job only. The full tier runs them everywhere, as a local `ctest` does.
+
 The coverage capture (`lcov`) runs on a push to `develop` or `master` and in the full tier. A pull request still builds and
 runs the instrumented Linux tests, but nothing reads a pull request's capture.
 

@@ -306,7 +306,7 @@ jobs:
       - name: Fast tests
         shell: bash
         run: >-
-          ctest --test-dir build -C ${{ matrix.build_type }} -L fast ${{ env.WEBFRONT_CONFIGURATION != 'true' && '-LE configuration' || '' }}
+          ctest --test-dir build -C ${{ matrix.build_type }} -L fast -LE '${{ runner.os == 'Linux' && (env.WEBFRONT_CONFIGURATION == 'true' && '^$' || '^configuration$') || (env.WEBFRONT_CONFIGURATION == 'true' && '^repository$' || '^(configuration|repository)$') }}'
           --parallel 4 --output-on-failure --no-tests=error --output-junit "$PWD/build/fast-results.xml"
       - name: Test C++ and native browser integration
         id: desktop_suite
@@ -316,7 +316,7 @@ jobs:
         run: >-
           cmake -DBUILD_DIR=build -DCONFIG=${{ matrix.build_type }}
           -DREPEAT=${{ (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests) && inputs.desktop_passes || ((github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master')) && '3' || '1') }}
-          '-DLABEL_EXCLUDE=${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)) && 'none' || (env.WEBFRONT_CONFIGURATION == 'true' && '^(portability|fast)$' || '^(portability|fast|configuration)$') }}'
+          '-DLABEL_EXCLUDE=${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)) && 'none' || (runner.os == 'Linux' && (env.WEBFRONT_CONFIGURATION == 'true' && '^(portability|fast)$' || '^(portability|fast|configuration)$') || (env.WEBFRONT_CONFIGURATION == 'true' && '^(portability|fast|repository)$' || '^(portability|fast|configuration|repository)$')) }}'
           -P test/cmake/RunTestSuite.cmake
       - name: Stop the test timer
         if: ${{ !cancelled() && env.WEBFRONT_TEST_START != '' }}

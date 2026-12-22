@@ -74,5 +74,8 @@ function(webfront_add_embedded_assets)
         # The terminal and webfront::Commands refuse the same command names.
         add_test(NAME CommandNamesAgree
             COMMAND ${CMAKE_COMMAND} -DROOT=${root} -P ${root}/test/cmake/CheckCommandNames.cmake)
+        # They read the repository only: a pull request runs them on Linux only (#966, docs/TEST_TIERS.md).
+        set_property(TEST MinimalCoreAssets MinimalCoreAssetsRejectsUnlisted BundleInputsFresh BundleInputsRejectsChange
+            NoNodeDependency NoNodeDependencyRejectsInjections CommandNamesAgree APPEND PROPERTY LABELS repository)
     endif()
 endfunction()
