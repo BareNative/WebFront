@@ -369,10 +369,11 @@ jobs:
         working-directory: build
         run: |
           set -euo pipefail
-          # lcov 2 on Ubuntu 26.04 rejects the benign line/function hit inconsistencies GCC emits for templates.
+          # lcov 2 on Ubuntu 26.04 rejects the benign line/function hit inconsistencies GCC emits for templates,
+          # and checks them again each time it reads the trace: every command says to ignore them, the listing included.
           lcov --rc lcov_json_module=JSON::XS --ignore-errors inconsistent,inconsistent --gcov-tool gcov-16 --capture --directory . --output-file coverage.info
           lcov --ignore-errors inconsistent,inconsistent --remove coverage.info '/usr/*' '*/examples/*' --output-file coverage.info
-          lcov --list coverage.info
+          lcov --ignore-errors inconsistent,inconsistent --list coverage.info
       - name: Collect macOS browser crash diagnostics
         if: failure() && runner.os == 'macOS'
         timeout-minutes: 1
