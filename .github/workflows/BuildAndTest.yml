@@ -654,7 +654,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build the baseline as distributed
         run: |
-          cmake -S test/tools/startup-baseline -B build-baseline -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_IPO=ON \
+          cmake -S test/tools/startup-baseline -B build-baseline -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
             -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_DISTRIBUTION=ON -DENABLE_CACHE=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
           cmake --build build-baseline --parallel 4
           strip -s build-baseline/WebFrontStartupBaseline

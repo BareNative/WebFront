@@ -43,7 +43,8 @@ WAYLAND_DISPLAY=wf-measure GDK_BACKEND=wayland test/tools/StartupBenchmark.py --
 `xvfb-run` renders in software: its times and memory are not those of a desktop.
 
 The CI job `footprint` (weekly, and on dispatch with `-f footprint=true`) builds the baseline of
-`test/tools/startup-baseline/` this way on Linux x86-64 and records its binary size and the memory of its process tree,
+`test/tools/startup-baseline/` this way on Linux x86-64 (a project of its own, which takes link-time
+optimization from `-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON`: `ENABLE_IPO` has no effect on it) and records its binary size and the memory of its process tree,
 in the run's summary and in the artifact `footprint-linux-x86_64`, kept 90 days. It checks no figure. It runs under Xvfb:
 compare its figures with one another, not with those measured on a desktop.
 
@@ -96,7 +97,7 @@ Life board. Comparing it with the example separates WebKit's share of the first 
 and compositor as above, primed caches, 24 interleaved starts, medians):
 
 ```bash
-cmake -S test/tools/startup-baseline -B build-baseline -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_DISTRIBUTION=ON \
+cmake -S test/tools/startup-baseline -B build-baseline -DCMAKE_BUILD_TYPE=Release -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON -DWEBFRONT_DISTRIBUTION=ON \
   -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON
 cmake --build build-baseline --parallel
 strip -s build-baseline/WebFrontStartupBaseline
