@@ -752,3 +752,9 @@ if(WEBFRONT_IS_TOP_LEVEL)
         -DCONFIG=$<CONFIG> -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckBddConsumer.cmake)
     set_tests_properties(BddConsumer PROPERTIES TIMEOUT 300 LABELS portability)
 endif()
+
+# Checks of the repository's content: the same verdict on every system, so a pull request runs them on Linux only (#966).
+set_property(TEST RepositoryLayout RepositoryLayoutRejectsVendoredSources SourceHeaders SourceHeadersRejectsDrift
+    NewcomerDocsMatchExamples AgentGuidance ReleaseVersionConsistency ReleaseVersionRegression DeveloperPinConsistency
+    DeveloperPinRegression ReleaseDeveloperWorkflow ReleaseDeveloperWorkflowRegression ChangelogFormat
+    APPEND PROPERTY LABELS repository)
