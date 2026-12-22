@@ -222,6 +222,10 @@ def table(temperature, series):
     return "\n".join(lines)
 
 
+def size_line(program, size):
+    return f"{program}: {size} bytes ({size / 1024 / 1024:.2f} MiB)"
+
+
 def host_description():
     processor = ""
     try:
@@ -261,6 +265,7 @@ def main(arguments=None):
     command = [program, *args.argument]
     result = {"program": os.path.basename(program), "programBytes": os.path.getsize(program),
               "settleSeconds": args.settle, "host": host_description(), "series": {}}
+    print(size_line(result["program"], result["programBytes"]), flush=True)
     with tempfile.TemporaryDirectory(prefix="wf-startup-", ignore_cleanup_errors=True) as scratch:
         for temperature in ("cold", "warm") if args.temperature == "both" else (args.temperature,):
             series = run_series(command, environment, temperature, pathlib.Path(scratch), args)
