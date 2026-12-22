@@ -188,6 +188,35 @@ on UNIX when Bash and Git are available. After merging, a repository administrat
 must add `No AI Attribution` as a required status check in branch protection
 if this policy is to block merges; the workflow alone does not make it required.
 
+## A local Mac
+
+The hosted macOS arm64 runners are sometimes all taken, and a job then fails without having started ("The job was not acquired
+by Runner of type hosted"). A maintainer's Apple Silicon Mac can take those jobs:
+
+```bash
+.github/macos-runner/install.sh               # once, with gh logged in with admin rights on the repository
+.github/macos-runner/install.sh --uninstall
+```
+
+The Mac needs `ninja` (Homebrew) and Xcode in `/Applications/Xcode.app` with an iOS simulator runtime. launchd starts
+`serve.sh` every minute; `~/.webfront-runner/serve.log` says what it did. The script is installed as a copy: run `install.sh`
+again after changing it.
+
+- When the macOS jobs of a run have waited three minutes and every other job is done, the run is cancelled, the repository
+  variable `WEBFRONT_MACOS_RUNNER` names a label for that run, and the cancelled jobs are started again. `runs-on` reads the
+  variable; the jobs keep their names and their place in the pull request. A job GitHub already gave up on is taken back for a
+  day.
+- With several macOS jobs waiting, GitHub can only start them together with every job of the run that did not succeed: a
+  hosted job that had failed runs again too.
+- **Only the owner of the Mac is served**: the pull requests they opened, whose last push and every commit not yet in
+  `develop` are theirs. The repository is public: no runner stays registered, each one is made for one job under a random
+  label, and refuses any job of another run.
+- **There is no isolation.** The job runs as the user of the Mac. It gets a `HOME` of its own, which Cocoa frameworks ignore,
+  and a `PATH` without Homebrew. The jobs open windows, boot an iOS simulator, and the desktop job installs
+  `/Applications/webfront-life.app` and removes it.
+- The workflow must not change a self-hosted machine: `remove-node` only checks there, and Xcode is not switched.
+- A Mac that also lends itself to LocalMind serves one job at a time.
+
 ## Additional Notes
 
 - Write clear, descriptive commit messages.

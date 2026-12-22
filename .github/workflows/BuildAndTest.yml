@@ -232,7 +232,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       # GCC 16, WebKitGTK, lcov, Ninja and Xvfb come from the container image (.github/docker/linux-ci.Dockerfile).
       - name: Setup Xcode
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: latest
@@ -447,7 +447,7 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       - name: Setup Xcode
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: latest
@@ -486,7 +486,9 @@ jobs:
             build_type: Release
             test_env: {WEBFRONT_CODE_MEMORY_MIB: '1024'}
             options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
-    runs-on: ${{ matrix.os }}
+    # A Mac of the maintainer takes the macOS jobs when GitHub gives them no runner: it then names itself in this variable,
+    # for one run (.github/macos-runner, .github/CONTRIBUTING.md). Without it, every job goes to the hosted runners.
+    runs-on: ${{ matrix.os == 'macos-26' && fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || matrix.os }}
     steps: *desktop-steps
 
   # iOS and iPadOS on the simulator (#1098, docs/IOS.md): the unit scenarios that need nothing of a desktop, and real applications
@@ -496,7 +498,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
     permissions:
       contents: read
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -714,7 +716,7 @@ jobs:
   portability:
     if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)
     name: portability (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-26' && fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || matrix.os }}
     timeout-minutes: 30
     continue-on-error: ${{ matrix.experimental || false }}
     strategy:
@@ -766,7 +768,7 @@ jobs:
   # Package, then run on the simulator. Part of the portability tier.
   ios-consumer:
     if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7

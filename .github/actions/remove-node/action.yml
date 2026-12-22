@@ -1,7 +1,8 @@
 name: Remove Node.js
 description: >-
-  Deletes node, nodejs, npm, npx and corepack from the runner (an ephemeral machine), then checks that none is reachable:
-  the steps that follow are the proof that a path needs no Node.js.
+  Deletes node, nodejs, npm, npx and corepack from a hosted runner (an ephemeral machine), then checks that none is reachable:
+  the steps that follow are the proof that a path needs no Node.js. Nothing is deleted from a self-hosted machine, which must
+  give its jobs a PATH without them.
 runs:
   using: composite
   steps:
@@ -10,14 +11,16 @@ runs:
       run: |
         # A hosted Windows runner has no sudo: its user may delete the files itself.
         remove() { if [ "$RUNNER_OS" = Windows ]; then rm -f "$1"; else sudo rm -f "$1"; fi; }
-        for tool in node nodejs npm npx corepack; do
+        deletable=(node nodejs npm npx corepack)
+        if [ "$RUNNER_ENVIRONMENT" != github-hosted ]; then deletable=(); fi
+        for tool in ${deletable[@]+"${deletable[@]}"}; do
           while path=$(command -v "$tool"); do
             remove "$path" || exit 1
             hash -r
           done
         done
         # On Windows the command shims (npm.cmd, npx.cmd, corepack.cmd) are separate files next to the executables.
-        if [ "$RUNNER_OS" = Windows ]; then
+        if [ "$RUNNER_OS" = Windows ] && [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
           for tool in npm npx corepack; do
             while path=$(command -v "$tool.cmd"); do
               rm -f "$path" || exit 1
