@@ -217,7 +217,8 @@ again after changing it.
   and a `PATH` without Homebrew. The jobs open windows, boot an iOS simulator, and the desktop job installs
   `/Applications/webfront-life.app` and removes it.
 - The workflow must not change a self-hosted machine: `remove-node` only checks there, and Xcode is not switched.
-- A Mac that also lends itself to LocalMind serves one job at a time.
+- A Mac that also serves another repository (LocalMind) runs one job at a time: each watcher holds `~/.macos-runner.lock`
+  while its job runs, and waits otherwise.
 
 ## Additional Notes
 

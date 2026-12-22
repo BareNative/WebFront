@@ -24,15 +24,16 @@ mkdir -p "$here"
 # One instance at a time, also when it is started by hand. The lock of a process that is gone does not count.
 /usr/bin/shlock -f "$here/lock" -p $$ || exit 0
 
-# Another project of this Mac may lend it too: one job at a time, so its lock is held while a job runs here.
-neighbour="$HOME/.localmind-runner/lock"
+# The Mac may serve other repositories too: each watcher holds this lock while, and only while, one of its jobs runs here,
+# so that one job runs at a time and a watcher that merely waits holds nobody off.
+machine="$HOME/.macos-runner.lock"
 borrowed=""
 borrow() {
-    [ -d "${neighbour%/*}" ] || return 0
-    /usr/bin/shlock -f "$neighbour" -p $$ || return 1
+    /usr/bin/shlock -f "$machine" -p $$ || return 1
     borrowed=1
 }
-release() { [ -n "$borrowed" ] && rm -f "$neighbour"; borrowed=""; }
+release() { [ -n "$borrowed" ] && rm -f "$machine"; borrowed=""; }
+
 trap 'rm -f "$here/lock"' EXIT
 [ "$(stat -f %z "$here/serve.log" 2>/dev/null || echo 0)" -gt 1000000 ] && : >"$here/serve.log"
 
@@ -130,7 +131,7 @@ finish() {
     read -r run runner <"$state"
     [ -n "$runner_pid" ] && kill -- "-$runner_pid" 2>/dev/null && wait "$runner_pid" 2>/dev/null
     runner_pid=""
-    release   # only once the runner is gone: the other project may then start a job
+    release   # only once the runner is gone: another repository may then start a job
     if give_back "$run"; then
         [ "$runner" != - ] && gh api -X DELETE "$api/runners/$runner" >/dev/null 2>&1   # gone by itself after its job
         rm -f "$state"
@@ -247,7 +248,7 @@ serve() {   # serve <run>
     install_runner || return 1
     choose "$run"
     [ "$choice" = ready ] || return 0   # a hosted runner came meanwhile
-    borrow || { log "run $run: another project is using this Mac"; return 0; }
+    borrow || { log "run $run: another repository is using this Mac"; return 0; }
 
     offer "$run" "$label" || return 0   # another Mac is taking a job
     echo "$run -" >"$state"
