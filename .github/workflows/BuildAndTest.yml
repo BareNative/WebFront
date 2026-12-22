@@ -688,6 +688,7 @@ jobs:
           path: .cache/CPM
           key: cpm-android-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
           restore-keys: cpm-android-${{ runner.os }}-
+      - uses: ./.github/actions/gradle-android
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -733,6 +734,7 @@ jobs:
           path: .cache/CPM
           key: cpm-android-view-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
           restore-keys: cpm-android-view-${{ runner.os }}-
+      - uses: ./.github/actions/gradle-android
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -784,6 +786,7 @@ jobs:
           path: .cache/CPM
           key: cpm-android-life-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
           restore-keys: cpm-android-life-${{ runner.os }}-
+      - uses: ./.github/actions/gradle-android
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
