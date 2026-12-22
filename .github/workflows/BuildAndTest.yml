@@ -25,6 +25,10 @@ on:
         description: 'Also run the WebKitGTK aarch64 browser integration (GCC 13)'
         type: boolean
         default: false
+      footprint:
+        description: 'Also record the binary size and memory of the smallest WebKitGTK application'
+        type: boolean
+        default: false
       riscv64:
         description: 'Also run the unit scenarios built for riscv64 under QEMU'
         type: boolean
@@ -622,6 +626,52 @@ jobs:
       - name: Compiler cache statistics
         if: always()
         run: sccache --show-stats
+
+  # The footprint of the smallest embedded window on Linux x86-64 (#498, docs/PERFORMANCE.md): binary size and memory of
+  # its process tree, built as distributed. Figures to compare from one week to the next, never a check: under Xvfb the
+  # page is rendered in software, so the start-up times are not those of a desktop.
+  footprint:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.footprint)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-sandbox-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-sandbox-${{ runner.os }}-
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - name: Install WebKitGTK, its sandbox and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ ninja-build pkg-config xvfb xauth libwebkitgtk-6.0-dev bubblewrap xdg-dbus-proxy
+      # As the job webkitgtk-sandbox does: an application ships an AppArmor profile, this disposable runner lifts the restriction.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build the baseline as distributed
+        run: |
+          cmake -S test/tools/startup-baseline -B build-baseline -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
+            -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_DISTRIBUTION=ON -DENABLE_CACHE=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          cmake --build build-baseline --parallel 4
+          strip -s build-baseline/WebFrontStartupBaseline
+      - name: Measure it
+        shell: bash
+        run: |
+          set -euo pipefail
+          xvfb-run -a python3 test/tools/StartupBenchmark.py --program build-baseline/WebFrontStartupBaseline \
+            --runs 5 --temperature cold --json footprint.json | tee footprint.txt
+          { echo '### Footprint of the smallest window (Linux x86-64, Xvfb)'; echo; echo '```'; cat footprint.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain the figures
+        uses: actions/upload-artifact@v4
+        with:
+          name: footprint-linux-x86_64
+          path: footprint.json
+          retention-days: 90
+          if-no-files-found: error
 
   # The unit scenarios of test/mobile/, cross-compiled for riscv64 and run under QEMU (#498, docs/CROSS_COMPILING.md): a
   # strict-alignment target that no other job builds for. A portability check: weekly, into master, or on dispatch.
