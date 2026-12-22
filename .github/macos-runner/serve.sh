@@ -207,7 +207,7 @@ HOOK
     display_pid=$!
     set -m   # a process group of its own, so that finish() can stop all of it
     (cd "$here/runner" && exec env -i HOME="$here/home" USER="$USER" LOGNAME="$USER" SHELL=/bin/bash LANG=en_US.UTF-8 TMPDIR="${TMPDIR:-/tmp}" \
-        PATH="$here/tools:/usr/bin:/bin:/usr/sbin:/sbin" \
+        PATH="$here/tools:/usr/bin:/bin:/usr/sbin:/sbin" DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
         ACTIONS_RUNNER_HOOK_JOB_STARTED="$here/accept.sh" \
         ./run.sh --jitconfig "$config") >"$here/runner.log" 2>&1 &
     runner_pid=$!
