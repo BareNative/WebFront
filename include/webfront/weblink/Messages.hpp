@@ -431,10 +431,13 @@ public:
         return 0;
     };
 
+    /// The message seen in place in `data`, which starts a buffer of its own: every transport delivers a whole message at
+    /// the start of the vector it received or assembled, so the header is aligned as that allocation is.
     static const T* castFromRawData(std::span<const std::byte> data) {
         if (data.size() < sizeof(typename T::Header))
             throw std::runtime_error("Not enough data to form a message Header");
-        auto message = reinterpret_cast<const T*>(data.data());
+        // Through void*: a strict-alignment target (riscv64) would otherwise reject the cast that the above allows.
+        auto message = static_cast<const T*>(static_cast<const void*>(data.data()));
         if (message->getPayloadSize() > data.size() - sizeof(typename T::Header))
             throw std::runtime_error("Not enough data to form a complete message");
         return message;
