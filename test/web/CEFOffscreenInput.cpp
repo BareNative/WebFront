@@ -384,6 +384,8 @@ int run(bool regions) {
     container->compose("ｱｲ");
     check("a composition is shown before the field changes", is("i.value", "ｱｲ"));
     container->cancelComposition();  // what a host does when textInputChanged tells it the field changed
+    // CEF carries the cancel and the bridge carries the blur below, in no order: a blur that arrives first commits the text.
+    check("an abandoned composition leaves its field", is("i.value", ""));
     static_cast<void>(desktop.evaluate("document.activeElement.blur();'ok'"));
     loop.run(200ms);
     textInput.clear();
