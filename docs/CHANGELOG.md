@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- `webfront::frontend::win32surface::DpiScope` gives a render thread of the host the DPI awareness it needs to present into the lent Windows window; without it the scene is stretched above 100 % ([Windows guide](NATIVE_RENDERING_WINDOWS.md#geometry-and-dpi), #1170)
 - The pointer, wheel and gesture events of a native scene say which of Shift, Control, Alt and Meta were held, in `modifiers` ([input routing](NATIVE_RENDERING.md#input-routing), #1169)
 - The library compiles for Linux riscv64 with `-Wcast-align` as an error, and its unit scenarios run under QEMU with the toolchain file `cmake/toolchains/linux-riscv64.cmake` ([cross-compiling](CROSS_COMPILING.md#linux-riscv64-under-qemu), #498)
 - The example of native rendering connects its X11 window to the X input method with `--ime` (`--ime-inject` checks the page's side of a composition); `OffscreenViewOptions::textInputChanged` and `graphics::candidateSpot` serve a host's own input method ([native rendering](NATIVE_RENDERING.md#inputs-of-a-windowless-view), #1077)

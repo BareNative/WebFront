@@ -355,6 +355,17 @@ int scale() {
     const auto env = run.window->environment();
     require(first.geometry->scale == env.scale && env.scale >= 1.0 / 1.0 - 1e-9, "the scale of the geometry is not the DPI of the window over 96");
     require(static_cast<unsigned>(env.scale * 96.0 + 0.5) == GetDpiForWindow(run.window->nativeWindow()), "the scale is not the DPI of the window");
+    // The scope a render thread of the host takes (#1170): per-monitor v2 while it lives, then the context the thread had.
+    bool aware = false, restored = false;
+    std::thread{[&] {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
+        {
+            const win32::DpiScope dpi;
+            aware = AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != FALSE;
+        }
+        restored = AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_UNAWARE) != FALSE;
+    }}.join();
+    require(aware && restored, "the DPI scope of a render thread did not set and give back the thread's context");
     int monitors = 0;
     EnumDisplayMonitors(
         nullptr,

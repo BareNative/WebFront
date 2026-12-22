@@ -56,6 +56,20 @@ another virtual desktop) and the refresh rate of its monitor (`EnumDisplaySettin
 a hide and a display change each republish it. A scene of zero width or height is not presentable: borrows are refused as
 `notPresentable` and the same generation presents again once it has a size.
 
+**A thread of the host that presents into the scene window needs that awareness too**, and the adapter cannot give it: it
+has it only on the interface thread, while it works. Unless the application is declared per-monitor aware (manifest, or
+`SetProcessDpiAwarenessContext` before any window), a render thread is answered a virtualised client area above 100 %: the
+`currentExtent` of the Vulkan surface is smaller than `geometry->pixels()`, and the scene is stretched, cropped and no
+longer under the regions of the page. At 100 % nothing shows. The first line of that thread:
+
+```cpp
+#include <webfront/frontend/Win32Dpi.hpp>
+
+const webfront::frontend::win32surface::DpiScope dpi;  // per-monitor v2 for as long as it lives
+```
+
+The example's Vulkan engine takes it around each presentation.
+
 The web view is a column of `Options::panelWidth` logical units beside the scene; the scene takes the rest. Both are laid out on
 every resize. Windows reports no true occlusion by other windows: a window covered by another still counts as visible.
 
