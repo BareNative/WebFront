@@ -93,10 +93,12 @@ cancel() {
 restart() {   # restart <run>; writes in "restarted" how many
     local jobs id
     jobs="$(macos_jobs "$1")" || return 1
-    restarted="$(awk '$2 == "completed" && $3 == "cancelled"' <<<"$jobs" | grep -c .)"
+    # Cancelled, or failed without ever getting a runner.
+    local again='$2 == "completed" && ($3 == "cancelled" || ($3 == "failure" && $5 == "-"))'
+    restarted="$(awk "$again" <<<"$jobs" | grep -c .)"
     [ "$restarted" != 0 ] || return 0
     if [ "$restarted" = 1 ]; then
-        id="$(awk '$2 == "completed" && $3 == "cancelled" { print $1 }' <<<"$jobs")"
+        id="$(awk "$again { print \$1 }" <<<"$jobs")"
         gh api -X POST "$api/jobs/$id/rerun" >/dev/null
     else
         gh api -X POST "$api/runs/$1/rerun-failed-jobs" >/dev/null
@@ -304,7 +306,8 @@ choose() {   # choose <run>
     choice=unknown
     jobs="$(macos_jobs "$1")" || return
     queued="$(awk '$2 == "queued" && $5 == "-"' <<<"$jobs" | grep -c .)"
-    ended="$(awk '$2 == "completed" && $3 == "cancelled" && $5 == "-"' <<<"$jobs" | grep -c .)"
+    local never_ran='$2 == "completed" && ($3 == "cancelled" || $3 == "failure") && $5 == "-"'
+    ended="$(awk "$never_ran" <<<"$jobs" | grep -c .)"
     others="$(others_running "$1")" || return
     if awk '$2 != "completed" && !($2 == "queued" && $5 == "-") { found = 1 } END { exit !found }' <<<"$jobs"; then
         choice=later   # a macOS job runs on a hosted runner: cancelling would lose it
@@ -313,7 +316,7 @@ choose() {   # choose <run>
         choice=later
         [ "$oldest" -ge "$delay" ] && [ "$others" = 0 ] && choice=ready
     elif [ "$ended" != 0 ]; then
-        for id in $(awk '$2 == "completed" && $3 == "cancelled" && $5 == "-" { print $1 }' <<<"$jobs"); do
+        for id in $(awk "$never_ran { print \$1 }" <<<"$jobs"); do
             abandoned "$id"
             case $? in
                 0) ;;
