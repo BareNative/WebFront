@@ -55,7 +55,7 @@ inline std::string page(bool transparent) {
            + background
            + ";font:13px sans-serif}"
              "body>*{position:absolute;left:8px;box-sizing:border-box;margin:0}"
-             "#go{top:8px;width:80px;height:28px}#first{top:40px;width:150px;height:22px}#second{top:66px;width:150px;height:22px}"
+             "#go{top:8px;width:80px;height:28px}#level{left:96px;top:8px;width:128px;height:28px}#first{top:40px;width:150px;height:22px}#second{top:66px;width:150px;height:22px}"
              "#text{top:92px;width:220px;height:20px;line-height:20px;white-space:nowrap;background:#fff;user-select:text;-webkit-user-select:text}"
              "#choice{top:116px;width:120px;height:22px}#panel{top:142px;width:200px;height:50px;overflow:auto;background:#eee}"
              "#open{top:196px;width:80px;height:26px}#scene{top:228px;width:200px;height:90px;background:#246;touch-action:none}"
@@ -66,6 +66,7 @@ inline std::string page(bool transparent) {
              "<div id='panel'><div style='height:400px'>scroll</div></div>"
              "<button id='open'>modal</button>"
              "<div id='scene' role='application' tabindex='0' aria-label='3D scene: arrow keys turn the camera'></div>"
+             "<input id='level' type='range' min='0' max='100' value='0' aria-label='level'>"
              "<dialog id='dialog'><button id='close'>close</button></dialog>"
              "<script>window.seen={go:0,down:0,up:0,wheel:0,camera:0,keys:0,shortcut:0};"
              "const at=id=>document.getElementById(id);"
@@ -144,6 +145,17 @@ inline int run(const Desktop& desktop, std::string_view mode) {
     if (needs(static_cast<bool>(desktop.drag), "a drag selects text")) {
         desktop.drag(10, 102, 150, 102);
         expect("a drag selects text", "getSelection().toString().length>3", "true");
+    }
+    if (needs(static_cast<bool>(desktop.drag), "a drag moves the slider, not the scene")) {
+        settle();
+        desktop.drag(104, 22, 190, 22);
+        expect("a drag moves the slider, not the scene", "document.getElementById('level').value>50 && seen.down===0", "true");
+    }
+    if (needs(static_cast<bool>(desktop.arrowRight), "an arrow key steps the slider")) {
+        settle();
+        static_cast<void>(desktop.evaluate("const level=document.getElementById('level'); level.value=10; level.focus(); 'ok'"));
+        desktop.arrowRight();
+        keyboard("an arrow key steps the slider", "[document.getElementById('level').value, seen.camera].join()", "11,0");
     }
     if (needs(static_cast<bool>(desktop.type), "a drop-down list takes a choice from the keyboard")) {
         settle();
@@ -292,6 +304,13 @@ inline int runRegions(const Desktop& desktop, const std::function<std::vector<we
         check("a selection of text is the page's",
               read("getSelection().toString().length>3") == "true" && count(gfx::PointerPhase::began) == 0,
               "selection " + read("getSelection().toString()"));
+        settle();
+        desktop.drag(104, 22, 190, 22);
+        desktop.pump(500ms);
+        collect();
+        check("a drag on a slider is the page's",
+              read("document.getElementById('level').value>50") == "true" && count(gfx::PointerPhase::began) == 0,
+              "slider at " + read("document.getElementById('level').value") + ", " + inScene());
     }
     if (desktop.wheelDown) {
         desktop.wheelDown(100, 165);
