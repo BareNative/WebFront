@@ -162,8 +162,9 @@ public:
         application.cppFunction("webfront.services.window.watchWindows", [watchers = watchers](UI caller) {
             requireView(caller);
             std::scoped_lock lock{watchers->mutex};
-            std::erase_if(watchers->pages, [](const UI& page) {
-                return !page.isEmbeddedView();
+            // Once per connection, however many times its page asks.
+            std::erase_if(watchers->pages, [&](const UI& page) {
+                return page == caller || !page.isEmbeddedView();
             });
             watchers->pages.push_back(caller);
         });

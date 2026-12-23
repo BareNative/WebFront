@@ -14,6 +14,7 @@
 
 #include <array>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -248,9 +249,10 @@ const Scenario closedWindows{"the handlers of closed windows are told once per w
                                  controls.retract("scope.html", newer);
                                  requireEqual(first.size(), std::size_t{2});
                                  requireEqual(second.size(), std::size_t{1});
-                                 // A handler may end its own subscription.
-                                 one = controls.whenClosed([&](const std::string&) {
+                                 // A handler may end its own subscription, and still reads what it captured afterwards.
+                                 one = controls.whenClosed([&, kept = std::string(64, 'k')](const std::string&) {
                                      one.reset();
+                                     requireEqual(kept, std::string(64, 'k'));
                                      first.clear();
                                  });
                                  controls.publish("a.html", scope);
@@ -260,6 +262,16 @@ const Scenario closedWindows{"the handlers of closed windows are told once per w
                                  controls.publish("a.html", scope);
                                  controls.retract("a.html", scope);
                                  check(first.empty());
+                                 // A handler that throws does not keep the next one from being told.
+                                 const auto thrower = controls.whenClosed([](const std::string&) {
+                                     throw std::runtime_error("refused");
+                                 });
+                                 const auto after   = controls.whenClosed([&](const std::string& page) {
+                                     first.push_back(page);
+                                 });
+                                 controls.publish("b.html", scope);
+                                 controls.retract("b.html", scope);
+                                 requireEqual(first.size(), std::size_t{1});
                              }};
 
 const Scenario controlDefaults{"what a toolkit does not do is unsupported", {"window-control"}, [] {

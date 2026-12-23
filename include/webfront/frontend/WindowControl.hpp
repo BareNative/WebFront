@@ -523,8 +523,9 @@ template <typename Tag>
 /// call, it only removes it. A default-constructed one holds nothing.
 class WindowClosedSubscription {
     struct State {
-        std::recursive_mutex                    mutex;  // held while the handler runs
-        std::function<void(const std::string&)> handler;
+        std::recursive_mutex mutex;  // held while the handler runs
+        // Shared with the call that runs it: a handler that ends its own subscription stays alive until it returns.
+        std::shared_ptr<const std::function<void(const std::string&)>> handler;
     };
     std::shared_ptr<State> state;
     friend class SecondaryWindowControls;
@@ -612,23 +613,25 @@ public:
                 told.clear();
             }
         }
-        try {
-            const std::string name(page);
-            for (const auto& state : told) {
+        // Each handler apart: one that throws does not keep the others from being told.
+        for (const auto& state : told) {
+            try {
                 std::lock_guard running(state->mutex);
-                if (state->handler)
-                    state->handler(name);
+                if (const auto handler = state->handler)
+                    (*handler)(std::string(page));
+            } catch (const std::exception& error) {
+                log::error("A handler of closed windows failed: {}", error.what());
+            } catch (...) {
+                log::error("A handler of closed windows failed");
             }
-        } catch (const std::exception& error) {
-            log::error("A handler of closed windows failed: {}", error.what());
-        } catch (...) { }
+        }
     }
 
     /// Calls `handler` with the page of each secondary window that closes from now on (by its user, by requestClose(page) or
     /// with the first window), on the interface thread, for as long as the returned subscription lives.
     [[nodiscard]] WindowClosedSubscription whenClosed(std::function<void(const std::string&)> handler) {
         auto state     = std::make_shared<WindowClosedSubscription::State>();
-        state->handler = std::move(handler);
+        state->handler = std::make_shared<const std::function<void(const std::string&)>>(std::move(handler));
         std::lock_guard lock(mutex);
         listeners.push_back(state);
         return WindowClosedSubscription{std::move(state)};
