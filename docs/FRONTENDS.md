@@ -79,8 +79,8 @@ this.
 embedded frontends (WebKitGTK, CEF, WebView2, WKWebView); the system browser ignores it. An empty title selects the
 executable's name ("WebFront" if it cannot be determined), and a non-positive size selects 1200 x 800. `BasicWF` passes the
 options to a frontend that provides `open(address, port, file, policy, window)`; WebView2 and WKWebView also accept
-them in `WebView2Options::window` and `WKWebViewOptions::window`. The title is fixed at creation: following
-`document.title` is not implemented. `background` colours the view under the page and the window, and every embedded
+them in `WebView2Options::window` and `WKWebViewOptions::window`. The title does not follow
+`document.title`: an application changes it with [`setTitle`](#window-control-persistence-and-menus). `background` colours the view under the page and the window, and every embedded
 frontend shows its window when the first document has loaded or after one second (CEF and WKWebView at the document's load, WebKitGTK
 and WebView2 at their first frame), so that the window does not appear blank; CEF applies the colour to the browser
 and to its window, as an opaque colour whatever non-zero alpha is given (CEF accepts only 0x00 or 0xFF; `#rrggbb00` leaves its default), and `media`, `hardwareBuffers` and [`sharedImages`](WEBKITGTK.md#shared-images) concern WebKitGTK only.
@@ -94,7 +94,8 @@ and full screen state to `<name>.window.json`, and the next window of that name 
 window is remembered too when the `WindowOptions` given to `openSecondaryWindow()` name it: give each window its own name.
 
 `app.windowControl()` gives C++ the window of the embedded view, on its [interface thread](#interface-thread-executor):
-`placement`, `move`, `resize`, `setMaximized`, `setFullscreen`, `minimize`, `setAlwaysOnTop`, `setMinimumSize`, the
+`placement`, `move`, `resize`, `setMaximized`, `setFullscreen`, `minimize`, `setAlwaysOnTop`, `setMinimumSize`, the title
+(`title`, `setTitle`: one line of well-formed UTF-8, at most 1024 bytes, `invalid` otherwise), the
 application menu (`setMenu`, with shortcuts such as `CmdOrCtrl+S`), a context menu (`showContextMenu`), a notification
 icon (`setTray`), global shortcuts that the system delivers whichever program has the keyboard (`setGlobalShortcuts`,
 `failed` when another program holds one) and `features()`, which tells beforehand what answers `unsupported`. `app.windowControl(page)` is
@@ -116,7 +117,7 @@ use the service.
 | | WebKitGTK | WKWebView | WebView2 | CEF |
 |---|---|---|---|---|
 | position, always on top | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |
-| size, maximize, full screen, minimize, minimum size | yes | yes | yes | yes |
+| size, maximize, full screen, minimize, minimum size, title | yes | yes | yes | yes |
 | application menu and shortcuts | menu bar in the window | the macOS menu bar | menu bar; shortcuts while the page has the keyboard | a bar of buttons above the page; shortcuts are accelerators of the window (none with Meta) |
 | context menu | yes | yes | yes | yes |
 | notification icon | StatusNotifierItem on the session bus (GTK 4 has no status icon); `failed` without a notification area | status item | notification area | Linux: as WebKitGTK; elsewhere `unsupported` |

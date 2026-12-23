@@ -127,7 +127,7 @@ describe('Optional @webfront/services package', () => {
         await expectAsync(view.contextMenu([{id: 'a', label: 'A'}], 0, 0)).toBeRejectedWithError(/disposed/);
         for (const call of [() => view.features(), () => view.placement(), () => view.move(1, 2), () => view.resize(3, 4),
                             () => view.maximize(), () => view.fullscreen(), () => view.minimize(), () => view.setAlwaysOnTop(),
-                            () => view.setMinimumSize(1, 2), () => view.activate('application', 'a'), () => view.removeTray(),
+                            () => view.setMinimumSize(1, 2), () => view.title(), () => view.setTitle('T'), () => view.activate('application', 'a'), () => view.removeTray(),
                             () => view.setTray({})])
             await expectAsync(call()).toBeRejectedWithError(/disposed/);
     });
@@ -139,6 +139,15 @@ describe('Optional @webfront/services package', () => {
         view.dispose();
         expect(await chosen).toBeNull();
         expect(bridge.calls).toEqual([]);
+    });
+
+    it('reads and replaces the title of the window', async () => {
+        const bridge = fakeBridge({title: 'Untitled'});
+        const view = windowService({bridge, target: {}});
+        expect(await view.title()).toBe('Untitled');
+        await view.setTitle('blink.hex');
+        expect(bridge.calls).toEqual([['title'], ['setTitle', 'blink.hex']]);
+        view.dispose();
     });
 
     it('describes the placement, without a position where there is none', async () => {

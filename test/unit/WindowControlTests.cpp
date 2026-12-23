@@ -41,6 +41,27 @@ const Scenario shortcuts{"menu shortcuts", {"window-control"}, [] {
                                  check(!parseShortcut(refused));
                          }};
 
+const Scenario titles{"the titles a window takes", {"window-control"}, [] {
+                          for (const auto* accepted : {"",
+                                                       "Untitled",
+                                                       "blink.hex \xE2\x80\x94 \xC3\xA9"
+                                                       "dit\xC3\xA9",
+                                                       "\xF0\x9F\x94\xA7 bench"})
+                              check(validTitle(accepted));
+                          check(validTitle(std::string(maximumTitleSize, 'x')));
+                          check(!validTitle(std::string(maximumTitleSize + 1, 'x')));
+                          check(!validTitle(std::string_view("cut\0here", 8)));
+                          // A second line, a tab, DEL, a C1 control, a lone continuation, a truncated sequence, an overlong
+                          // form, a surrogate and a point beyond Unicode.
+                          for (const auto* refused :
+                               {"two\nlines", "a\tb", "\x7F", "\xC2\x85", "\x80", "\xE2\x80", "\xC0\xAF", "\xE0\x80\xAF", "\xED\xA0\x80", "\xF4\x90\x80\x80"})
+                              check(!validTitle(refused));
+                          BareWindow bare;
+                          check(bare.title().error() == WindowFailure::unsupported);
+                          check(bare.setTitle("Untitled").error() == WindowFailure::unsupported);
+                          check(!bare.features().title);
+                      }};
+
 const Scenario globalShortcuts{"global shortcuts every toolkit can register", {"window-control"}, [] {
                                    require(validGlobalShortcuts({
                                        {.id = "show", .shortcut = "CmdOrCtrl+Shift+K"},
