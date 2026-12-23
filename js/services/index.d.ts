@@ -20,9 +20,15 @@ export interface WindowPlacement {
     fullscreen: boolean;
     minimized: boolean;
 }
+export interface ScreenArea {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
 export type WindowFeature =
     | 'position' | 'size' | 'maximize' | 'fullscreen' | 'minimize' | 'alwaysOnTop' | 'minimumSize' | 'menu' | 'contextMenu' | 'tray' | 'globalShortcuts'
-    | 'title';
+    | 'title' | 'screens';
 export type MenuSource = 'application' | 'context' | 'tray' | 'global';
 /** A shortcut delivered whichever program has the keyboard, written as a menu shortcut ("CmdOrCtrl+Shift+K"). */
 export interface GlobalShortcut {
@@ -40,6 +46,11 @@ export interface WindowService {
     minimize(): Promise<void>;
     setAlwaysOnTop(on?: boolean): Promise<void>;
     setMinimumSize(width: number, height: number): Promise<void>;
+    /**
+     * The part of each screen windows may use, in the units of placement() and move(): a position inside an area places
+     * the window on that screen. `window.unsupported` under Wayland.
+     */
+    screens(): Promise<ScreenArea[]>;
     /** The title of the window as the system holds it. */
     title(): Promise<string>;
     /** `window.invalid` for a title with a control character, longer than 1024 bytes of UTF-8 or that is not well formed. */

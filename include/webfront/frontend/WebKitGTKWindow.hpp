@@ -473,7 +473,8 @@ public:
                 .contextMenu     = true,
                 .tray            = sni::StatusNotifierItem::available(),
                 .globalShortcuts = onX11 && x11::GlobalShortcuts::available(),
-                .title           = true};
+                .title           = true,
+                .screens         = onX11};
     }
 
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
@@ -610,6 +611,11 @@ public:
             return std::unexpected(WindowFailure::invalid);
         a.sizeRequest(window, minimumWidth > 0 ? minimumWidth : -1, minimumHeight > 0 ? minimumHeight : -1);
         return {};
+    }
+    [[nodiscard]] std::expected<std::vector<ScreenArea>, WindowFailure> screenAreas() override {
+        if (!x11())
+            return std::unexpected(WindowFailure::unsupported);
+        return screens();
     }
     [[nodiscard]] std::expected<std::string, WindowFailure> title() override {
         const auto* text = a.windowGetTitle(window);

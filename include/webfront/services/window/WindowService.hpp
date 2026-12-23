@@ -86,6 +86,13 @@ public:
         add<void, std::int32_t, std::int32_t>("minimumSize", [](frontend::WindowControl& window, std::int32_t width, std::int32_t height) {
             check(window.setMinimumSize(width, height));
         });
+        // Each screen as [x, y, width, height], in the units of the placement.
+        add<std::vector<std::tuple<std::int32_t, std::int32_t, std::int32_t, std::int32_t>>>("screens", [](frontend::WindowControl& window) {
+            std::vector<std::tuple<std::int32_t, std::int32_t, std::int32_t, std::int32_t>> areas;
+            for (const auto& area : checked(window.screenAreas()))
+                areas.emplace_back(area.x, area.y, area.width, area.height);
+            return areas;
+        });
         add<std::string>("title", [](frontend::WindowControl& window) {
             return checked(window.title());
         });

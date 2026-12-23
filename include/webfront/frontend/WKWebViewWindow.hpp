@@ -547,7 +547,8 @@ public:
                 .contextMenu     = true,
                 .tray            = true,
                 .globalShortcuts = Carbon::instance().loaded(),
-                .title           = true};
+                .title           = true,
+                .screens         = true};
     }
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
         if (!window)
@@ -621,6 +622,9 @@ public:
             return closed();
         msg<void>(window, "setMinSize:", CGSize{static_cast<CGFloat>(width), static_cast<CGFloat>(height)});
         return {};
+    }
+    [[nodiscard]] std::expected<std::vector<ScreenArea>, WindowFailure> screenAreas() override {
+        return screens();
     }
     [[nodiscard]] std::expected<std::string, WindowFailure> title() override {
         if (!window)

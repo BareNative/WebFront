@@ -95,7 +95,9 @@ window is remembered too when the `WindowOptions` given to `openSecondaryWindow(
 
 `app.windowControl()` gives C++ the window of the embedded view, on its [interface thread](#interface-thread-executor):
 `placement`, `move`, `resize`, `setMaximized`, `setFullscreen`, `minimize`, `setAlwaysOnTop`, `setMinimumSize`, the title
-(`title`, `setTitle`: one line of well-formed UTF-8, at most 1024 bytes, `invalid` otherwise), the
+(`title`, `setTitle`: one line of well-formed UTF-8, at most 1024 bytes, `invalid` otherwise), the screens
+(`screenAreas`: the part of each screen windows may use, in the units of the placement, so that `move` puts a window on a
+chosen screen), the
 application menu (`setMenu`, with shortcuts such as `CmdOrCtrl+S`), a context menu (`showContextMenu`), a notification
 icon (`setTray`), global shortcuts that the system delivers whichever program has the keyboard (`setGlobalShortcuts`,
 `failed` when another program holds one) and `features()`, which tells beforehand what answers `unsupported`. `app.windowControl(page)` is
@@ -130,7 +132,7 @@ first one are told to C++; their pages, which end too, may not hear it.
 
 | | WebKitGTK | WKWebView | WebView2 | CEF |
 |---|---|---|---|---|
-| position, always on top | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |
+| position, always on top, screens | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |
 | size, maximize, full screen, minimize, minimum size, title | yes | yes | yes | yes |
 | application menu and shortcuts | menu bar in the window | the macOS menu bar | menu bar; shortcuts while the page has the keyboard | a bar of buttons above the page; shortcuts are accelerators of the window (none with Meta) |
 | context menu | yes | yes | yes | yes |

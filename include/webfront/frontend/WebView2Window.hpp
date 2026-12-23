@@ -409,7 +409,8 @@ public:
                 .contextMenu     = true,
                 .tray            = true,
                 .globalShortcuts = true,
-                .title           = true};
+                .title           = true,
+                .screens         = true};
     }
 
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
@@ -516,6 +517,9 @@ public:
         minimumWidth  = width;
         minimumHeight = height;
         return {};
+    }
+    [[nodiscard]] std::expected<std::vector<ScreenArea>, WindowFailure> screenAreas() override {
+        return screens();
     }
     [[nodiscard]] std::expected<std::string, WindowFailure> title() override {
         if (!alive())

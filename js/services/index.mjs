@@ -117,6 +117,8 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
         minimize: () => guarded('minimize'),
         setAlwaysOnTop: (on = true) => guarded('alwaysOnTop', on),
         setMinimumSize: (width, height) => guarded('minimumSize', width, height),
+        /** The part of each screen windows may use, in the units of placement() and move(). */
+        screens: async () => [...await guarded('screens')].map(([x, y, width, height]) => ({x, y, width, height})),
         title: async () => String(await guarded('title')),
         setTitle: title => guarded('setTitle', String(title)),
         /** Opens a page of the application in a window of its own, or brings the window already showing it to the front. */

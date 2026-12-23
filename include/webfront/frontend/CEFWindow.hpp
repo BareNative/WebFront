@@ -455,7 +455,8 @@ public:
                 .tray            = false,
                 .globalShortcuts = false,
     #endif
-                .title = true};
+                .title   = true,
+                .screens = placed};
     }
     [[nodiscard]] std::expected<WindowPlacement, frontend::WindowFailure> placement() override {
         if (!window)
@@ -528,6 +529,11 @@ public:
             minimumSizeChanged(width, height);
         window->InvalidateLayout();
         return {};
+    }
+    [[nodiscard]] std::expected<std::vector<frontend::ScreenArea>, frontend::WindowFailure> screenAreas() override {
+        if (!positionable())
+            return std::unexpected(frontend::WindowFailure::unsupported);
+        return screens();
     }
     [[nodiscard]] std::expected<std::string, frontend::WindowFailure> title() override {
         if (!window)
