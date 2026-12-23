@@ -8,6 +8,8 @@
     const name = new URLSearchParams(location.search).get("name") || "main";
     const call = (name, ...values) => webFront.cppFunction("webfront.services.window." + name)(...values);
     const host = (name, ...values) => webFront.cppFunction(name)(...values);
+    const events = [];
+    window.webfrontWindowEvents = (source, id, number) => events.push(source + ":" + id + ":" + number);
     const rejects = async (code, promise) => {
         try { await promise; } catch (error) {
             if (error.code === code) return;
@@ -42,6 +44,7 @@
         const page = "window-caller.html?name=opened";
         await rejects("window.invalid", call("openWindow", "a\nb", "", 0, 0, ""));
         await rejects("window.invalid", call("openWindow", page, "two\nlines", 0, 0, ""));
+        await call("watchWindows");
         await call("openWindow", page, "Opened by the page", 480, 320, "");
         let title = "";
         for (let i = 0; i < 800 && title === ""; ++i) {
@@ -50,8 +53,10 @@
         }
         if (title === "") throw new Error("the window the page opened did not answer");
         const closed = await call("closeWindow", page);
+        for (let i = 0; i < 800 && !events.includes("window:" + page + ":0"); ++i)
+            await new Promise(resolve => setTimeout(resolve, 25));
         const again = await call("closeWindow", page);
-        return answer + "|" + title + "|closed:" + closed + "|again:" + again;
+        return answer + "|" + title + "|closed:" + closed + "|again:" + again + "|" + events.join(",");
     }
 
     webFront.ready

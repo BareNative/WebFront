@@ -46,8 +46,14 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             settle?.(id === '' ? null : id);
             return;
         }
+        if (source === 'window') {
+            for (const handler of [...closedHandlers]) handler(id);
+            return;
+        }
         generations[source]?.get(number)?.(id);
     };
+    const closedHandlers = new Set();
+    let watching = null;
     target[windowEvents] = receive;
 
     // The generation is registered before the call, which a selection may precede the answer of. A refused call forgets its
@@ -95,6 +101,22 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             guarded('openWindow', String(page), String(title), Math.round(width), Math.round(height), String(rememberAs)),
         /** Closes the window showing `page`; resolves with false when none is open. */
         closeWindow: async page => Boolean(await guarded('closeWindow', String(page))),
+        /**
+         * Calls `handler` with the page of each window opened with openWindow() or openSecondaryWindow() that closes from
+         * now on, whoever closed it. Resolves with the function that stops it.
+         */
+        async onWindowClosed(handler) {
+            live();
+            closedHandlers.add(handler);
+            try {
+                await (watching ??= call('watchWindows'));
+            } catch (error) {
+                closedHandlers.delete(handler);
+                watching = null;
+                throw error;
+            }
+            return () => void closedHandlers.delete(handler);
+        },
         setMenu: (items, onSelect) => install('application', onSelect, generation => call('setMenu', list(menuEntries(items)), generation)),
         setTray: ({title = '', tooltip = '', menu = []}, onSelect) =>
             install('tray', onSelect, generation => call('setTray', title, tooltip, list(menuEntries(menu)), generation)),
@@ -124,6 +146,7 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             for (const settle of pending.values()) settle(null);
             pending.clear();
             for (const known of Object.values(generations)) known.clear();
+            closedHandlers.clear();
             if (target[windowEvents] === receive) delete target[windowEvents];
         },
     });

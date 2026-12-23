@@ -161,6 +161,25 @@ describe('Optional @webfront/services package', () => {
         view.dispose();
     });
 
+    it('tells the windows that close to the handlers that asked, until they stop', async () => {
+        const bridge = fakeBridge(), target = {}, closed = [];
+        const view = windowService({bridge, target});
+        const stop = await view.onWindowClosed(page => closed.push(page));
+        await view.onWindowClosed(page => closed.push('again ' + page));
+        expect(bridge.calls).toEqual([['watchWindows']]);
+        target.webfrontWindowEvents('window', 'scope.html', 0);
+        stop();
+        target.webfrontWindowEvents('window', 'serial.html', 0);
+        expect(closed).toEqual(['scope.html', 'again scope.html', 'again serial.html']);
+        view.dispose();
+
+        const refused = Object.assign(new Error('refused'), {code: 'window.notEmbedded'});
+        const outsider = windowService({bridge: fakeBridge({watchWindows: refused}), target: {}});
+        await expectAsync(outsider.onWindowClosed(() => {})).toBeRejectedWith(refused);
+        outsider.dispose();
+        await expectAsync(view.onWindowClosed(() => {})).toBeRejectedWithError(/disposed/);
+    });
+
     it('describes the placement, without a position where there is none', async () => {
         const view = windowService({bridge: fakeBridge({placement: [false, 0, 0, 640, 480, false, true, false]}), target: {}});
         expect(await view.placement()).toEqual({width: 640, height: 480, maximized: false, fullscreen: true, minimized: false});

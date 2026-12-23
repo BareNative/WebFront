@@ -1557,7 +1557,7 @@ int checkWindowCaller() {
         for (auto& opener : openers)
             opener.join();
         std::cout << "window-caller: " << report << std::endl;
-        if (report != std::string("ok:Second window|") + second + "|Opened by the page|closed:true|again:false")
+        if (report != std::string("ok:Second window|") + second + "|Opened by the page|closed:true|again:false|window:window-caller.html?name=opened:0")
             throw std::runtime_error("The window service did not act on the calling window: " + report);
     }
     return 0;

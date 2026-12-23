@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -157,6 +158,25 @@ public:
                 return app.requestClose(page);
             });
         });
+        // A page that asks is told the secondary windows that close, as ("window", page, 0).
+        application.cppFunction("webfront.services.window.watchWindows", [watchers = watchers](UI caller) {
+            requireView(caller);
+            std::scoped_lock lock{watchers->mutex};
+            std::erase_if(watchers->pages, [](const UI& page) {
+                return !page.isEmbeddedView();
+            });
+            watchers->pages.push_back(caller);
+        });
+        closedWindows = application.subscribeWindowClosed([watchers = watchers](const std::string& page) {
+            std::vector<UI> told;
+            {
+                std::scoped_lock lock{watchers->mutex};
+                told = watchers->pages;
+            }
+            for (const auto& watcher : told)
+                if (watcher.isEmbeddedView())
+                    watcher.jsFunction(eventFunction)("window", page, std::int32_t{0});
+        });
         add<void, std::string, std::string>("activate", [](frontend::WindowControl& window, const std::string& source, const std::string& id) {
             using Source = frontend::MenuSource;
             if (source != "application" && source != "context" && source != "tray" && source != "global")
@@ -192,6 +212,12 @@ public:
 
 private:
     App& application;
+    struct Watchers {
+        std::mutex      mutex;
+        std::vector<UI> pages;
+    };
+    std::shared_ptr<Watchers>          watchers = std::make_shared<Watchers>();
+    frontend::WindowClosedSubscription closedWindows;
 
     static void read(const Entries& entries, std::size_t& next, std::int32_t depth, frontend::Menu& menu) {
         while (next < entries.size() && std::get<0>(entries[next]) == depth) {

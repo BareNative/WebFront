@@ -1283,6 +1283,19 @@ public:
             return {};
     }
 
+    /// Tells `handler` the page of each secondary window that closes from now on, whoever closed it (its user,
+    /// requestClose(page), or the end of the first window), on the interface thread and for as long as the returned
+    /// subscription lives. The page is the string given to openSecondaryWindow(). A frontend without secondary windows
+    /// returns an empty subscription and never calls the handler.
+    [[nodiscard]] frontend::WindowClosedSubscription subscribeWindowClosed(std::function<void(const std::string&)> handler) {
+        if constexpr (requires {
+                          { Frontend::whenSecondaryWindowClosed(handler) } -> std::same_as<frontend::WindowClosedSubscription>;
+                      })
+            return Frontend::whenSecondaryWindowClosed(std::move(handler));
+        else
+            return {};
+    }
+
     /// Adds a handler for each browser that connects from now on, called after the onUIStarted
     /// handler and the earlier subscribers. It stays registered while the returned subscription
     /// lives; components use this so they never replace the application's handler.

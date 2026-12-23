@@ -15,6 +15,7 @@
 #include <array>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 using namespace webfront::bdd;
 using namespace webfront::frontend;
@@ -220,6 +221,46 @@ const Scenario waylandSessions{"a Wayland session is recognized from its type", 
                                    check(!waylandSession("x11"));
                                    check(!waylandSession(""));
                                }};
+
+const Scenario closedWindows{"the handlers of closed windows are told once per window, while they are subscribed", {"window-control"}, [] {
+                                 SecondaryWindowControls  controls{UIExecutor{}};
+                                 BareWindow               scope, newer;
+                                 std::vector<std::string> first, second;
+                                 auto                     one = controls.whenClosed([&](const std::string& page) {
+                                     first.push_back(page);
+                                 });
+                                 {
+                                     const auto two = controls.whenClosed([&](const std::string& page) {
+                                         second.push_back(page);
+                                     });
+                                     controls.publish("scope.html", scope);
+                                     controls.retract("scope.html", scope);
+                                     controls.retract("scope.html", scope);  // the destruction of a window that already closed
+                                 }
+                                 requireEqual(first.size(), std::size_t{1});
+                                 requireEqual(first.front(), std::string("scope.html"));
+                                 requireEqual(second.size(), std::size_t{1});
+                                 // A window that is no longer the page's tells nothing; the subscription that ended neither.
+                                 controls.publish("scope.html", scope);
+                                 controls.publish("scope.html", newer);
+                                 controls.retract("scope.html", scope);
+                                 requireEqual(first.size(), std::size_t{1});
+                                 controls.retract("scope.html", newer);
+                                 requireEqual(first.size(), std::size_t{2});
+                                 requireEqual(second.size(), std::size_t{1});
+                                 // A handler may end its own subscription.
+                                 one = controls.whenClosed([&](const std::string&) {
+                                     one.reset();
+                                     first.clear();
+                                 });
+                                 controls.publish("a.html", scope);
+                                 controls.retract("a.html", scope);
+                                 check(first.empty());
+                                 check(!one);
+                                 controls.publish("a.html", scope);
+                                 controls.retract("a.html", scope);
+                                 check(first.empty());
+                             }};
 
 const Scenario controlDefaults{"what a toolkit does not do is unsupported", {"window-control"}, [] {
                                    BareWindow window;
