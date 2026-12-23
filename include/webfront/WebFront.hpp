@@ -853,7 +853,9 @@ private:
         return ViewLaunch{viewSecret, viewOrigin(), directAccess};
     }
     /// The proof of the secondary window showing `page`: a secret of its own, the same for every window of that page, so a
-    /// connection tells which window it comes from (UI::windowPage).
+    /// connection tells which window it comes from (UI::windowPage). A page shows one window at a time (opening it again
+    /// brings that window to the front), so the page names the window; a page that outlives its closed window would reach
+    /// the next window of that page, which the frontends prevent by ending the page with its window (#702, #708).
     [[nodiscard]] ViewLaunch viewLaunch(std::string_view page) {
         std::scoped_lock lock{windowSecretsMutex};
         auto             found = windowSecrets.find(page);
