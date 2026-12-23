@@ -57,7 +57,7 @@ Admission floors do not mean every newer release has been verified.
 |---|---|---|
 | Linux | GCC >=16.1, excluding 16.2; CI pins 16.1.0 because 16.2 corrupts BMIs | 4.0–4.3; Ninja family |
 | Linux | upstream Clang >=20 with std module metadata; reference CI uses Clang 21/libc++ | 4.0–4.3; Ninja family |
-| Windows | MSVC compiler version >=19.40; reference CI uses Visual Studio 2022 | 4.0–4.3; Ninja family |
+| Windows | MSVC compiler version >=19.40 (mddlog's reference CI uses Visual Studio 2022); WebFront itself needs 19.44 | 4.0–4.3; Ninja family |
 | macOS, Apple Silicon only | upstream LLVM/Clang **21.1.8 exactly**, libc++, llvm-ar/llvm-ranlib 21.1.8 | **4.3.1 exactly**; Ninja family |
 
 CMake <4.0 and >=4.4 are rejected on the enabled path. The experimental UUID is
