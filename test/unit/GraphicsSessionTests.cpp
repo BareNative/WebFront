@@ -586,6 +586,10 @@ const Scenario webFrontLoop{"A session attaches inside the loop that WebFront ru
                                 std::atomic<bool>      attached{false};
 
                                 given("the frontend's loop, as show() runs it", [&] {
+                                    // A stop request that an earlier scenario of this process left pending would end the loop at its start,
+                                    // before the client finds it: it is spent on a loop of its own first.
+                                    Browser::requestStop();
+                                    Browser::loop("127.0.0.1", "9002", "index.html", noLaunch);
                                     // No assertion off the main thread: the client records its result and always asks the loop to stop.
                                     std::jthread client([&] {
                                         if (waitUntil([&] {
