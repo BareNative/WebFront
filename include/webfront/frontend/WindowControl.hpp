@@ -120,6 +120,16 @@ inline constexpr std::size_t maximumTitleSize = 1024;
     return true;
 }
 
+/// A screen, or the part of it windows may use, in the units of WindowPlacement.
+struct ScreenArea {
+    int x{0};
+    int y{0};
+    int width{0};
+    int height{0};
+
+    [[nodiscard]] bool operator==(const ScreenArea&) const = default;
+};
+
 /// @brief What this window can do; an operation whose flag is false answers `unsupported`.
 struct WindowFeatures {
     bool position{false};
@@ -134,6 +144,7 @@ struct WindowFeatures {
     bool tray{false};
     bool globalShortcuts{false};
     bool title{false};
+    bool screens{false};
 
     [[nodiscard]] std::vector<std::string> names() const {
         std::vector<std::string> result;
@@ -153,6 +164,7 @@ struct WindowFeatures {
         add(tray, "tray");
         add(globalShortcuts, "globalShortcuts");
         add(title, "title");
+        add(screens, "screens");
         return result;
     }
 };
@@ -358,6 +370,12 @@ public:
     /// Replaces the title of the window; `invalid` for a title that validTitle() refuses.
     virtual WindowStatus setTitle(std::string_view) {
         return unsupported();
+    }
+    /// The part of each screen windows may use (without the system's bars where the toolkit tells it), in the units of
+    /// placement() and move(): a window is placed on a screen with a position inside its area. `unsupported` where the system
+    /// does not tell where a window is (Wayland).
+    [[nodiscard]] virtual std::expected<std::vector<ScreenArea>, WindowFailure> screenAreas() {
+        return std::unexpected(WindowFailure::unsupported);
     }
     /// Replaces the application menu; an empty menu removes it. `selected` runs on the interface thread.
     virtual WindowStatus setMenu(const Menu&, Selected) {
@@ -809,14 +827,6 @@ inline void savePlacement(const WindowOptions& options, const WindowPlacement& p
 [[nodiscard]] inline bool waylandSession(std::string_view sessionType) noexcept {
     return sessionType == "wayland";
 }
-
-/// A screen, or the part of it windows may use.
-struct ScreenArea {
-    int x{0};
-    int y{0};
-    int width{0};
-    int height{0};
-};
 
 /// Whether enough of a window at that position would be on one of the screens for the user to take hold of its title:
 /// a placement saved with a screen that is gone is not applied.

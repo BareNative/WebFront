@@ -127,7 +127,7 @@ describe('Optional @webfront/services package', () => {
         await expectAsync(view.contextMenu([{id: 'a', label: 'A'}], 0, 0)).toBeRejectedWithError(/disposed/);
         for (const call of [() => view.features(), () => view.placement(), () => view.move(1, 2), () => view.resize(3, 4),
                             () => view.maximize(), () => view.fullscreen(), () => view.minimize(), () => view.setAlwaysOnTop(),
-                            () => view.setMinimumSize(1, 2), () => view.title(), () => view.setTitle('T'), () => view.openWindow('a.html'), () => view.closeWindow('a.html'), () => view.activate('application', 'a'), () => view.removeTray(),
+                            () => view.setMinimumSize(1, 2), () => view.title(), () => view.screens(), () => view.setTitle('T'), () => view.openWindow('a.html'), () => view.closeWindow('a.html'), () => view.activate('application', 'a'), () => view.removeTray(),
                             () => view.setTray({})])
             await expectAsync(call()).toBeRejectedWithError(/disposed/);
     });
@@ -238,6 +238,12 @@ describe('Optional @webfront/services package', () => {
         await expectAsync(outsider.onWindowClosed(() => {})).toBeRejectedWith(refused);
         outsider.dispose();
         await expectAsync(view.onWindowClosed(() => {})).toBeRejectedWithError(/disposed/);
+    });
+
+    it('lists the screens as areas', async () => {
+        const view = windowService({bridge: fakeBridge({screens: [[0, 25, 1512, 950], [1512, 0, 2560, 1440]]}), target: {}});
+        expect(await view.screens()).toEqual([{x: 0, y: 25, width: 1512, height: 950}, {x: 1512, y: 0, width: 2560, height: 1440}]);
+        view.dispose();
     });
 
     it('describes the placement, without a position where there is none', async () => {

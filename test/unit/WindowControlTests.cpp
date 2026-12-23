@@ -62,6 +62,8 @@ const Scenario titles{"the titles a window takes", {"window-control"}, [] {
                           check(bare.title().error() == WindowFailure::unsupported);
                           check(bare.setTitle("Untitled").error() == WindowFailure::unsupported);
                           check(!bare.features().title);
+                          check(bare.screenAreas().error() == WindowFailure::unsupported);
+                          check(!bare.features().screens);
                       }};
 
 const Scenario globalShortcuts{"global shortcuts every toolkit can register", {"window-control"}, [] {

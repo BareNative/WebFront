@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- An application knows the screens and the part of each a window may use, to place a window on a chosen one: `WindowControl::screenAreas()`, `screens()` of the page's window service and the feature `screens` ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1182)
 - An application is told when a secondary window closes, whoever closed it: `app.subscribeWindowClosed()` in C++ and `onWindowClosed()` of the page's window service ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1181)
 - A page opens and closes windows of the application itself: `openWindow()` and `closeWindow()` of the window service ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1180)
 - An application changes the title of its window after it opened: `WindowControl::title()` and `setTitle()`, `title()` and `setTitle()` of the page's window service, and the feature `title` ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1177)

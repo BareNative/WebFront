@@ -48,6 +48,16 @@
             await rejects("window.unsupported", call("alwaysOnTop", true));
         }
 
+        if (has("screens")) {
+            const areas = await call("screens");
+            if (areas.length === 0 || areas.some(area => area.length !== 4 || area[2] <= 0 || area[3] <= 0))
+                throw new Error("the screens are not areas: " + JSON.stringify(areas));
+            // The window was just moved to (60, 80), where the test expects a screen: one of the areas reaches there.
+            if (has("position") && !areas.some(([x, y, width, height]) => x < 60 + 640 && x + width > 60 && y < 80 + 480 && y + height > 80))
+                throw new Error("no screen under the window: " + JSON.stringify(areas));
+        } else {
+            await rejects("window.unsupported", call("screens"));
+        }
         if (has("title")) {
             const before = await call("title");
             await call("setTitle", "blink.hex \u2014 \u00e9dit\u00e9");
