@@ -27,11 +27,21 @@ endforeach()
 if(NOT listed MATCHES "Total Tests: 8\n")
     message(FATAL_ERROR "CTest should list 8 cases:\n${listed}")
 endif()
-# Windows gives a program its arguments in the code page of the system, not in the UTF-8 of the titles (#1168).
-execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure WORKING_DIRECTORY "${WORK}" OUTPUT_VARIABLE ran RESULT_VARIABLE result)
+# Windows gives a program its arguments in the code page of the system, not in the UTF-8 of the titles (#1168): the case with an
+# accent runs only where this code page has it (docs/BDD.md).
+set(left_out "")
+if(WIN32)
+    cmake_host_system_information(RESULT code_page QUERY WINDOWS_REGISTRY "HKLM/SYSTEM/CurrentControlSet/Control/Nls/CodePage" VALUE ACP)
+    if(NOT code_page MATCHES "^(936|1250|1252|1254|1257|1258|65001)$")
+        message(STATUS "The code page ${code_page} may not have the accent of the probe: its case is not run")
+        set(left_out -E "Accent: ")
+    endif()
+endif()
+execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure ${left_out} WORKING_DIRECTORY "${WORK}" OUTPUT_VARIABLE ran RESULT_VARIABLE result)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "A case does not run the scenario it names:\n${ran}")
 endif()
+message(STATUS "${ran}")
 
 # Exercise the actual post-build command through cmd.exe: pipes in its arguments used to break Ninja on Windows.
 if(WIN32 AND GENERATOR STREQUAL "Ninja")
