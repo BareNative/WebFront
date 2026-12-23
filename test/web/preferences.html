@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Preferences</title>
+<script src="WebFront.js"></script>
+<script>
+    // The page keeps values through the preferences service (ADR-020): it reads what an earlier session left in the file,
+    // changes it, and is refused what the service does not keep. The host then checks the file.
+    const call = (name, ...values) => webFront.cppFunction("webfront.services.preferences." + name)(...values);
+    const host = (name, ...values) => webFront.cppFunction(name)(...values);
+    const same = (what, actual, expected) => {
+        if (JSON.stringify(actual) !== JSON.stringify(expected))
+            throw new Error(what + ": " + JSON.stringify(actual) + " instead of " + JSON.stringify(expected));
+    };
+    const rejects = async (code, promise) => {
+        try { await promise; } catch (error) {
+            if (error.code === code) return;
+            throw new Error("expected " + code + ", got " + error.code + " " + error.message);
+        }
+        throw new Error("expected " + code + ", but the call succeeded");
+    };
+
+    async function main() {
+        same("what the earlier session left", [...await call("all")], [["seeded", "\"from disk\""]]);
+        same("a key that is kept", [...await call("get", "seeded")], [true, "\"from disk\""]);
+        same("a key that is not kept", [...await call("get", "absent")], [false, ""]);
+
+        const layout = JSON.stringify({columns: [240, 0.6], collapsed: false});
+        const text = "deux\nlignes \u00e9t\u00e9 \ud83d\udd27 \"quoted\" \\ \u0001";
+        await call("set", "layout", layout);
+        await call("set", "th\u00e8me \ud83c\udf19", text);
+        same("a value read back", [...await call("get", "layout")], [true, layout]);
+        same("a text read back", [...await call("get", "th\u00e8me \ud83c\udf19")], [true, text]);
+
+        await rejects("preferences.invalid", call("set", "", "1"));
+        await rejects("preferences.invalid", call("set", "two\nlines", "1"));
+        await rejects("preferences.invalid", call("set", "k".repeat(129), "1"));
+        await rejects("preferences.full", call("set", "large", "x".repeat(64 * 1024 + 1)));
+        await call("set", "large", "x".repeat(64 * 1024));
+        same("the largest value", (await call("get", "large"))[1].length, 64 * 1024);
+        await call("remove", "large");
+        await call("remove", "seeded");
+        await call("remove", "absent");
+        const kept = [...await call("all")].map(([key]) => key).sort();
+        same("the keys kept", kept, ["layout", "th\u00e8me \ud83c\udf19"].sort());
+        return kept.length + " keys";
+    }
+
+    webFront.ready
+        .then(() => main().then(answer => host("windowReport", "ok:" + answer)))
+        .catch(error => host("windowReport", "failed: " + error.message).catch(() => {}));
+</script>

@@ -79,7 +79,24 @@ export interface WindowService {
     dispose(): void;
 }
 export declare function windowService(options?: {bridge?: unknown; target?: object}): WindowService;
+/**
+ * What the page keeps between sessions, in a file of the application: the same in every frontend and at every port, which
+ * `localStorage` is not. Every call rejects with a `preferences.*` error code: `preferences.notEmbedded` for a page opened
+ * in another browser (unless the application admits it), `preferences.invalid` (a key that is not one line of 1 to 128
+ * bytes), `preferences.full` (a value over 64 KiB, more than 1024 keys or 1 MiB in all), `preferences.unavailable`,
+ * `preferences.failed`. No place for a secret: the user's other programs read the file.
+ */
+export interface PreferencesService {
+    /** The value kept under `key`, or `fallback` when none is. */
+    get<Value = unknown>(key: string, fallback?: Value): Promise<Value | undefined>;
+    /** Keeps a value that JSON carries; throws a TypeError for one it does not (a function, `undefined`). */
+    set(key: string, value: unknown): Promise<void>;
+    remove(key: string): Promise<void>;
+    clear(): Promise<void>;
+    all(): Promise<Record<string, unknown>>;
+}
+export declare function preferences(options?: {bridge?: unknown}): PreferencesService;
 /** The services of this package, by name. */
-export declare const services: Readonly<{window: typeof windowService}>;
+export declare const services: Readonly<{window: typeof windowService; preferences: typeof preferences}>;
 /** Proves that the package was installed, resolved and bundled: returns its own name. */
 export declare function selfTest(): '@webfront/services';

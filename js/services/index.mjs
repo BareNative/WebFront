@@ -185,7 +185,50 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
 }
 
 /** The services of this package, by name. */
-export const services = Object.freeze({window: windowService});
+const preferencesPrefix = 'webfront.services.preferences.';
+
+/**
+ * What the page keeps between sessions, served by webfront::services::Preferences: C++ keeps it in a file of the
+ * application, so that it is the same in every frontend and at every port, which `localStorage` is not. A value is
+ * anything JSON carries. Calls reject with a `preferences.*` code: `preferences.notEmbedded` for a page opened in another
+ * browser (unless the application admits it), `preferences.invalid`, `preferences.full`, `preferences.unavailable`,
+ * `preferences.failed`. The file is no place for a secret.
+ */
+export function preferences({bridge = globalThis.webFront} = {}) {
+    if (!bridge) throw new TypeError('The WebFront bridge is not loaded');
+    const call = (name, ...values) => bridge.cppFunction(preferencesPrefix + name)(...values);
+    // What was kept by something else than set() is not JSON: it reads as absent.
+    const parsed = (text, fallback) => {
+        try {
+            return JSON.parse(text);
+        } catch {
+            return fallback;
+        }
+    };
+    const absent = Symbol('absent');
+    return Object.freeze({
+        /** The value kept under `key`, or `fallback` when none is. */
+        async get(key, fallback = undefined) {
+            const [found, text] = await call('get', String(key));
+            return found ? parsed(text, fallback) : fallback;
+        },
+        /** Keeps `value` under `key` (one line of at most 128 bytes); a value JSON cannot carry is refused. */
+        async set(key, value) {
+            const text = JSON.stringify(value);
+            if (typeof text !== 'string') throw new TypeError('A preference is a value that JSON carries');
+            await call('set', String(key), text);
+        },
+        remove: key => call('remove', String(key)),
+        clear: () => call('clear'),
+        /** Every key with its value. */
+        async all() {
+            const entries = [...await call('all')].map(([key, text]) => [key, parsed(text, absent)]);
+            return Object.fromEntries(entries.filter(([, value]) => value !== absent));
+        },
+    });
+}
+
+export const services = Object.freeze({window: windowService, preferences});
 
 /** Proves that the package was installed, resolved and bundled: returns its own name. */
 export function selfTest() {

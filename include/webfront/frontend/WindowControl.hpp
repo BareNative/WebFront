@@ -754,15 +754,18 @@ public:
 
 // --- Persisted placement -----------------------------------------------------------------------------------------------
 
-/// @brief Where the placement of a window with `WindowOptions::rememberAs` is kept; nothing without that name, with a name
-/// that is not made of letters, digits, `.`, `_` and `-` (or starts with a dot), or without a folder to keep it in.
-[[nodiscard]] inline std::optional<std::filesystem::path> placementFile(const WindowOptions& options) {
-    const auto& name = options.rememberAs;
-    if (name.empty() || name.size() > 128 || name.front() == '.' || !std::ranges::all_of(name, [](unsigned char c) {
-            return std::isalnum(c) || c == '.' || c == '_' || c == '-';
-        }))
-        return std::nullopt;
-    auto directory = options.stateDirectory;
+/// @brief Whether `name` may name what an application keeps in its state folder: letters, digits, `.`, `_` and `-`, at
+/// most 128 of them, not starting with a dot.
+[[nodiscard]] inline bool validStateName(std::string_view name) {
+    return !name.empty() && name.size() <= 128 && name.front() != '.' && std::ranges::all_of(name, [](unsigned char c) {
+        return std::isalnum(c) || c == '.' || c == '_' || c == '-';
+    });
+}
+
+/// @brief The folder where an application keeps its state between sessions: `chosen`, or the user's state folder of the
+/// platform when it is empty. Empty when the platform names none.
+[[nodiscard]] inline std::filesystem::path stateDirectory(std::filesystem::path chosen = {}) {
+    auto directory = std::move(chosen);
     if (directory.empty()) {
 #if defined(_WIN32)
         std::wstring buffer(32768, L'\0');  // the longest value Windows keeps; too large for the stack
@@ -781,6 +784,16 @@ public:
             directory = std::filesystem::path(home) / ".local" / "state" / "webfront";
 #endif
     }
+    return directory;
+}
+
+/// @brief Where the placement of a window with `WindowOptions::rememberAs` is kept; nothing without that name, with a name
+/// that is not made of letters, digits, `.`, `_` and `-` (or starts with a dot), or without a folder to keep it in.
+[[nodiscard]] inline std::optional<std::filesystem::path> placementFile(const WindowOptions& options) {
+    const auto& name = options.rememberAs;
+    if (!validStateName(name))
+        return std::nullopt;
+    const auto directory = stateDirectory(options.stateDirectory);
     if (directory.empty())
         return std::nullopt;
     return directory / (name + ".window.json");

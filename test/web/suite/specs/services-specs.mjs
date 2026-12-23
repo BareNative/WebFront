@@ -1,14 +1,14 @@
 // @webfront/services is resolved from the exact archive that wf installed from the local registry (#461): it is installed,
 // resolved by the bundler and runs in the page, with no resource added to the core. The window service is exercised here
 // against a stand-in for the bridge; the engines' lifecycle tests drive its C++ side in real windows.
-import {services, selfTest, windowService} from '@webfront/services';
+import {preferences, services, selfTest, windowService} from '@webfront/services';
 
 function fakeBridge(answers = {}) {
     const calls = [];
     return {
         calls,
         cppFunction: name => async (...values) => {
-            const short = name.replace('webfront.services.window.', '');
+            const short = name.replace('webfront.services.window.', '').replace('webfront.services.preferences.', '');
             calls.push([short, ...values]);
             const answer = answers[short];
             if (answer instanceof Error) throw answer;
@@ -20,7 +20,7 @@ function fakeBridge(answers = {}) {
 describe('Optional @webfront/services package', () => {
     it('is bundled from the installed archive and runs in the page', () => {
         expect(selfTest()).toBe('@webfront/services');
-        expect(Object.keys(services)).toEqual(['window']);
+        expect(Object.keys(services)).toEqual(['window', 'preferences']);
         expect(Object.isFrozen(services)).toBeTrue();
     });
 
@@ -250,5 +250,48 @@ describe('Optional @webfront/services package', () => {
         const view = windowService({bridge: fakeBridge({placement: [false, 0, 0, 640, 480, false, true, false]}), target: {}});
         expect(await view.placement()).toEqual({width: 640, height: 480, maximized: false, fullscreen: true, minimized: false});
         view.dispose();
+    });
+
+    it('keeps preferences as JSON text and reads them back as values', async () => {
+        const kept = new Map();
+        const bridge = {
+            cppFunction: name => async (...values) => {
+                const short = name.replace('webfront.services.preferences.', '');
+                if (short === 'set') return void kept.set(values[0], values[1]);
+                if (short === 'get') return [kept.has(values[0]), kept.get(values[0]) ?? ''];
+                if (short === 'remove') return void kept.delete(values[0]);
+                if (short === 'clear') return void kept.clear();
+                return [...kept];
+            },
+        };
+        const settings = preferences({bridge});
+        expect(Object.isFrozen(settings)).toBeTrue();
+        await settings.set('theme', 'dark');
+        await settings.set('layout', {columns: [240, 0.6], collapsed: false});
+        await settings.set('nothing', null);
+        expect(kept.get('theme')).toBe('"dark"');
+        expect(await settings.get('theme')).toBe('dark');
+        expect(await settings.get('layout')).toEqual({columns: [240, 0.6], collapsed: false});
+        expect(await settings.get('nothing', 'fallback')).toBeNull();
+        expect(await settings.get('absent')).toBeUndefined();
+        expect(await settings.get('absent', 7)).toBe(7);
+        // What something else than set() kept is not JSON: it reads as absent.
+        kept.set('foreign', 'not json');
+        expect(await settings.get('foreign', 'fallback')).toBe('fallback');
+        expect(await settings.all()).toEqual({theme: 'dark', layout: {columns: [240, 0.6], collapsed: false}, nothing: null});
+        await expectAsync(settings.set('callback', () => 1)).toBeRejectedWithError(TypeError);
+        await expectAsync(settings.set('undefined', undefined)).toBeRejectedWithError(TypeError);
+        await settings.remove('theme');
+        expect(await settings.get('theme')).toBeUndefined();
+        await settings.clear();
+        expect(await settings.all()).toEqual({});
+        expect(() => preferences({bridge: null})).toThrowError(TypeError);
+    });
+
+    it('gives the refusals of the preferences service their code', async () => {
+        const refusal = Object.assign(new Error('full'), {code: 'preferences.full'});
+        const settings = preferences({bridge: fakeBridge({set: refusal, get: refusal})});
+        await expectAsync(settings.set('layout', 1)).toBeRejectedWith(refusal);
+        await expectAsync(settings.get('layout')).toBeRejectedWith(refusal);
     });
 });
