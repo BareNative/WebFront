@@ -3,7 +3,7 @@
 // Created: 2026-11-15
 //
 // WebFront — tests/unit
-// Role: Scenarios whose titles hold the characters that split or join CMake lists, for the BddDiscovery case.
+// Role: Scenarios whose titles hold accents or the characters that split or join CMake lists, for the BddDiscovery case.
 // Thread: worker-safe | Alloc: heap-init
 // LLM: fixture of webfront_bdd_discover_tests; keep the odd titles
 
@@ -17,4 +17,5 @@ const Scenario closeBracket{"Third ]x", [] { }};
 const Scenario pairedBrackets{"Fourth [tag] title", [] { }};
 const Scenario literalMarkers{"Literal <bdd-open> %5B %25 <bdd-semicolon>", [] { }};
 const Scenario endsLikeDelimiter{"Ends like a delimiter ]==", [] { }};
+const Scenario accents{"Accents: é, à, ô", [] { }};
 const Scenario trailingBackslash{"Ends with a backslash \\", [] { }};
