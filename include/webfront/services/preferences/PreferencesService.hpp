@@ -18,7 +18,6 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -218,7 +217,11 @@ private:
             std::ifstream input(file, std::ios::binary);
             if (!input)
                 return {};
-            const std::string text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+            // A counted read stays within the checked size even if the file grows, and avoids GCC 13's null-dereference
+            // false positive in an inlined istreambuf_iterator.
+            std::string text(static_cast<std::size_t>(size), '\0');
+            input.read(text.data(), static_cast<std::streamsize>(text.size()));
+            text.resize(static_cast<std::size_t>(input.gcount()));
             if (auto entries = decode(text))
                 return *std::move(entries);
             log::warn("WebFront: the preferences in {} are not readable and are ignored", file.string());
