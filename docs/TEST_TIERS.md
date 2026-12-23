@@ -154,7 +154,8 @@ dispatch with `repeat_desktop_tests`:
   It has no browser frontend. A compile error or a failing fast test under GCC 13 on aarch64 turns it red;
 - the `msvc-2022` job (#1168): MSVC 14.44, the last toolset of Visual Studio 2022, on `windows-2022` (S2 support). It compiles the
   library, the examples, the WebView2 frontend and the tests with warnings as errors, then runs the fast tier. The desktop jobs
-  compile with Visual Studio 2026, which does not report the same diagnostics;
+  compile with Visual Studio 2026, which does not report the same diagnostics. One check is left out with this toolset, the bound
+  of 32 nested MCP structures, which exceeds a limit of the compiler (C1054);
 - the `cef-arm64` job (#524): the `web-integration` suite under CEF `linuxarm64` (GCC 13, Xvfb) on `ubuntu-24.04-arm`, weekly and on demand with `cef_arm64=true`, not on pull requests; it fails if the CEF library is not aarch64;
 - the `webkitgtk-arm64` job (#524): the same suite through the WebKitGTK 6.0 frontend of Ubuntu 24.04 (GCC 13, Xvfb) on `ubuntu-24.04-arm`, weekly and on demand with `webkitgtk_arm64=true`, not on pull requests;
 - the address/undefined and thread sanitizers, the five fuzzers, and the GCC and Clang CEF browser integration.
