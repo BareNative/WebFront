@@ -1889,8 +1889,10 @@ private:
     void addMcpTool(std::string name, auto&& function, mcp::expose exposed) {
         auto           shared     = std::make_shared<std::decay_t<decltype(function)>>(std::forward<decltype(function)>(function));
         constexpr bool contextual = std::same_as<First, mcp::Call>;
-        if (!contextual && exposed.writesConditionally)
-            throw std::invalid_argument("The MCP tool '" + name + "' reads the write switch through mcp::Call: it takes `const mcp::Call&` first");
+        if constexpr (!contextual) {
+            if (exposed.writesConditionally)
+                throw std::invalid_argument("The MCP tool '" + name + "' reads the write switch through mcp::Call: it takes `const mcp::Call&` first");
+        }
         mcpTools.check(name, exposed);
         if constexpr (std::is_void_v<First>)
             mcpTools.add(mcp::detail::makeAnyTool<false, R>(std::move(name), std::move(exposed), std::move(shared)));

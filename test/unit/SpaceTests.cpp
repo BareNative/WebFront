@@ -954,7 +954,7 @@ std::chrono::steady_clock::time_point graceNow() {
 }  // namespace
 
 const Scenario graceDelay{"The documented grace delay counts from the last closure, not from the first", {"spaces"}, [] {
-                              constexpr auto                                     grace = 1000ms;
+                              static constexpr auto                              grace = 1000ms;  // static: MSVC 14.44 refuses the capture (C2326)
                               SpaceApp                                           app{WebFrontConfig{.port = "0"}};
                               GraceSessions                                      sessions;
                               GraceTimers                                        timers;
