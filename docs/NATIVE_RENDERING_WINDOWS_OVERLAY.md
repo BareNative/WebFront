@@ -45,7 +45,7 @@ without showing nor reading anything (`OverlayProof::remembered`). Without that 
 with the window, and each start measures.
 
 The proof is kept with a readable key, and any difference means a new measure: the version of the WebView2 runtime and
-`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, the build of Windows with its cumulative update, every display adapter with its driver,
+the `WEBVIEW2_*` variables that choose it or add to its command line, the build of Windows with its cumulative update, every display adapter with its driver,
 the scale, the colour space and the depth of the window's monitor, a remote session, the high contrast, `Options::opaquePage` and
 the page of the proof. When one of them cannot be read, nothing is kept. A refusal is never kept, and a damaged file counts as none.
 

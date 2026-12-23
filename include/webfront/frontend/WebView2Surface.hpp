@@ -1779,7 +1779,8 @@ inline std::optional<std::string> windowsBuild() {
     return std::format("{}.{}", wv2::utf8(build), revision);
 }
 
-/// The display adapters with their drivers, one per line, then how `monitor` composes its colours; empty when an adapter cannot be identified.
+/// The display adapters with their drivers, one per line, then how `monitor` composes its colours; empty when an adapter or the monitor
+/// cannot be identified.
 inline std::optional<std::string> displayAdapters(HMONITOR monitor) {
     static const HMODULE module  = LoadLibraryW(L"dxgi.dll");
     using Create                 = HRESULT(WINAPI*)(REFIID, void**);
@@ -1812,23 +1813,35 @@ inline std::optional<std::string> displayAdapters(HMONITOR monitor) {
                 colours = std::format("monitor on adapter {} colour space {} bits {}\n", index, static_cast<int>(how.ColorSpace), how.BitsPerColor);
         }
     }
-    if (text.empty())
+    if (text.empty() || colours.empty())
         return std::nullopt;
-    return text + (colours.empty() ? "monitor on no adapter\n" : colours);
+    return text + colours;
 }
 
-/// What the environment adds to the command line of the browser (`--disable-gpu`, for one).
-inline std::string browserArguments() {
+/// The value of an environment variable, empty without one.
+inline std::string environmentText(const wchar_t* name) {
     std::wstring text;
-    for (DWORD size = GetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", nullptr, 0); size > text.size();) {
+    for (DWORD size = GetEnvironmentVariableW(name, nullptr, 0); size > text.size();) {
         text.resize(size);
-        size = GetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", text.data(), size);
+        size = GetEnvironmentVariableW(name, text.data(), size);
         if (size < text.size()) {
             text.resize(size);
             break;
         }
     }
     return wv2::utf8(text);
+}
+
+/// What the environment changes of the browser: another runtime or channel, and its command line (`--disable-gpu`, for one).
+inline std::string browserOverrides() {
+    std::string text;
+    for (const auto* name : {L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+                             L"WEBVIEW2_RELEASE_CHANNEL_PREFERENCE",
+                             L"WEBVIEW2_CHANNEL_SEARCH_KIND",
+                             L"WEBVIEW2_RELEASE_CHANNELS",
+                             L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"})
+        text += environmentText(name) + '\n';
+    return text;
 }
 
 }  // namespace detail
@@ -1842,10 +1855,10 @@ inline std::optional<std::string> Window::overlayKey(std::string_view probePage)
     contrast.cbSize = sizeof contrast;
     if (runtime.empty() || !build || !adapters || !SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof contrast, &contrast, 0))
         return std::nullopt;
-    return std::format("measure {}\nwebview2 {}\narguments {}\nwindows {}\n{}remote {}\ndpi {}\nhigh contrast {}\nopaque page {}\npage {}",
+    return std::format("measure {}\nwebview2 {}\noverrides {}\nwindows {}\n{}remote {}\ndpi {}\nhigh contrast {}\nopaque page {}\npage {}",
                        measure,
                        runtime,
-                       graphics::overlayTextName(detail::browserArguments()),
+                       graphics::overlayTextName(detail::browserOverrides()),
                        *build,
                        *adapters,
                        GetSystemMetrics(SM_REMOTESESSION) != 0,

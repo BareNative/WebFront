@@ -78,14 +78,12 @@ const Scenario overlayMemory{
                 }
                 replace(file, whole + "\n");
                 check(!memory.recall(key));
-                auto altered                = whole;
-                altered[altered.size() - 3] = 'g';
-                replace(file, altered);
-                check(!memory.recall(key));
-                altered                     = whole;
-                altered[altered.size() - 1] = ' ';
-                replace(file, altered);
-                check(!memory.recall(key));
+                for (std::size_t at = 0; at < whole.size(); ++at) {
+                    auto altered = whole;
+                    altered[at]  = whole[at] == '0' ? '1' : '0';  // still a digit where one was: the digest tells
+                    replace(file, altered);
+                    check(!memory.recall(key));
+                }
                 replace(file, whole);
                 check(memory.recall(key) == colours);
             });
