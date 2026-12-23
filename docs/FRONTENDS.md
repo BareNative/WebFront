@@ -211,7 +211,7 @@ await settings.set('theme', 'dark');
 
 The file is `<name>.preferences.json` in `PreferencesOptions::directory`, or in the user's state folder of the platform
 when it is empty: the folder of the [window placements](#window-control-persistence-and-menus). It is one JSON object of
-strings, rewritten whole at each change (written beside, then renamed over the file) and read once, when the service is
+strings, rewritten whole at each change (written beside under a name of its own, then renamed over the file) and read once, when the service is
 constructed. A file that is absent or unreadable gives no preference, and the first change replaces it. Two processes that
 share a name each keep what they read when they started: the last one to write wins.
 

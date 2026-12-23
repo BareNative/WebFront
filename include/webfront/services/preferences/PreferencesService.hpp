@@ -13,14 +13,18 @@
 #include "../../utils/Json.hpp"
 #include "../../WebFront.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -222,14 +226,23 @@ private:
         return {};
     }
 
+    /// A name no other writer of this file uses, in its folder: two writers never share the file they write beside it.
+    [[nodiscard]] std::filesystem::path temporaryFile() const {
+        static std::atomic<unsigned> counter{0};
+        std::random_device           entropy;
+        auto                         temporary = *path;
+        temporary                             += "." + std::to_string(entropy()) + "-" + std::to_string(counter++) + ".tmp";
+        return temporary;
+    }
+
     /// Writes `next`, then keeps it: what is in memory is what the file holds.
     Status commit(Values next) {
         if (!path)
             return std::unexpected(PreferenceFailure::unavailable);
+        std::filesystem::path temporary;
         try {
             std::filesystem::create_directories(path->parent_path());
-            auto temporary = *path;
-            temporary     += ".tmp";
+            temporary = temporaryFile();
             {
                 std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
                 output << encode(next);
@@ -238,6 +251,9 @@ private:
             }
             std::filesystem::rename(temporary, *path);
         } catch (const std::exception& error) {
+            std::error_code ignored;
+            if (!temporary.empty())
+                std::filesystem::remove(temporary, ignored);
             try {
                 log::warn("WebFront: the preferences were not saved: {}", error.what());
             } catch (...) { }
@@ -263,8 +279,8 @@ struct PreferencesOptions {
 /**
  * @brief Keeps what a page wants to find again at the next session (a theme, a layout, the last files opened) in a file of
  * the application, where the page's own storage does not: `localStorage` follows the port of the address, and each
- * frontend keeps it in a profile of its own. Construct it once per application, before show(); the application must
- * outlive its connections as for any cppFunction. The page side is `preferences()` of `@webfront/services`.
+ * frontend keeps it in a profile of its own. Construct it once per application, before show(); the functions it gives
+ * the application keep the preferences alive, so the object may end before the application does. The page side is `preferences()` of `@webfront/services`.
  *
  * A value is text that C++ does not interpret (the page side writes JSON). Failures are rejected with the code
  * `preferences.<describe(PreferenceFailure)>`. The file is readable by the user's other programs: it is no place for a secret.
@@ -277,45 +293,41 @@ public:
     using Entry = std::tuple<std::string, std::string>;
 
     Preferences(App& app, PreferencesOptions options)
-        : everyConnection(options.everyConnection), kept(PreferenceStore::fileOf(options.name, std::move(options.directory))) {
-        app.cppFunction("webfront.services.preferences.all", [this](UI caller) {
-            require(caller);
+        : state(std::make_shared<State>(options.everyConnection, PreferenceStore::fileOf(options.name, std::move(options.directory)))) {
+        // The functions hold the state: the application may still call them after this object is gone.
+        app.cppFunction("webfront.services.preferences.all", [state = state](UI caller) {
+            state->require(caller);
             std::vector<Entry> entries;
-            for (auto& [key, value] : kept.all())
+            for (auto& [key, value] : state->kept.all())
                 entries.emplace_back(key, std::move(value));
             return entries;
         });
         // Whether the key is kept, and its value.
-        app.cppFunction("webfront.services.preferences.get", [this](UI caller, std::string key) {
-            require(caller);
-            auto value = kept.get(key);
+        app.cppFunction("webfront.services.preferences.get", [state = state](UI caller, std::string key) {
+            state->require(caller);
+            auto value = state->kept.get(key);
             return std::tuple<bool, std::string>{value.has_value(), std::move(value).value_or(std::string{})};
         });
-        app.cppFunction("webfront.services.preferences.set", [this](UI caller, std::string key, std::string value) {
-            require(caller);
-            check(kept.set(key, value));
+        app.cppFunction("webfront.services.preferences.set", [state = state](UI caller, std::string key, std::string value) {
+            state->require(caller);
+            check(state->kept.set(key, value));
         });
-        app.cppFunction("webfront.services.preferences.remove", [this](UI caller, std::string key) {
-            require(caller);
-            check(kept.remove(key));
+        app.cppFunction("webfront.services.preferences.remove", [state = state](UI caller, std::string key) {
+            state->require(caller);
+            check(state->kept.remove(key));
         });
-        app.cppFunction("webfront.services.preferences.clear", [this](UI caller) {
-            require(caller);
-            check(kept.clear());
+        app.cppFunction("webfront.services.preferences.clear", [state = state](UI caller) {
+            state->require(caller);
+            check(state->kept.clear());
         });
     }
-    Preferences(const Preferences&)            = delete;
-    Preferences& operator=(const Preferences&) = delete;
 
     /// The preferences, for C++ to read and change them as the page does.
     [[nodiscard]] PreferenceStore& store() noexcept {
-        return kept;
+        return state->kept;
     }
 
 private:
-    bool            everyConnection;
-    PreferenceStore kept;
-
     [[noreturn]] static void fail(PreferenceFailure failure) {
         const auto name = std::string(describe(failure));
         throw BridgeError("preferences." + name, "The preferences service failed: " + name);
@@ -324,10 +336,18 @@ private:
         if (!status)
             fail(status.error());
     }
-    void require(const UI& caller) const {
-        if (!everyConnection && !caller.isEmbeddedView())
-            fail(PreferenceFailure::notEmbedded);
-    }
+
+    struct State {
+        bool            everyConnection;
+        PreferenceStore kept;
+
+        State(bool every, std::optional<std::filesystem::path> file) : everyConnection(every), kept(std::move(file)) { }
+        void require(const UI& caller) const {
+            if (!everyConnection && !caller.isEmbeddedView())
+                fail(PreferenceFailure::notEmbedded);
+        }
+    };
+    std::shared_ptr<State> state;
 };
 
 template <typename App>

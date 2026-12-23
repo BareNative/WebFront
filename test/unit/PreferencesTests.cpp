@@ -11,10 +11,12 @@
 #include <webfront/services/preferences/PreferencesService.hpp>
 #include <webfront/testing/Bdd.hpp>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 
 using namespace webfront::bdd;
 using webfront::services::PreferenceFailure;
@@ -65,7 +67,8 @@ const Scenario preferencesKept{"preferences are found again by the next session"
                                    check(PreferenceStore(file).all().empty());
                                    checkEqual(contentOf(*file), std::string("{}\n"));
                                    // No file is left beside the one that is kept.
-                                   check(!std::filesystem::exists(file->string() + ".tmp"));
+                                   checkEqual(std::distance(std::filesystem::directory_iterator(file->parent_path()), std::filesystem::directory_iterator{}),
+                                              std::ptrdiff_t{1});
                                }};
 
 const Scenario preferencesRefused{
@@ -144,4 +147,22 @@ const Scenario preferencesFile{
         PreferenceStore stuck(PreferenceStore::fileOf("bench", blocked));
         check(stuck.set("theme", "1").error() == PreferenceFailure::failed);
         check(!stuck.get("theme"));
+
+        // Two stores of one file, as two processes: each writes beside the file under a name of its own, so the file
+        // always holds what one of them wrote whole. A system may refuse one of two simultaneous replacements: that
+        // change then answers `failed` and is not kept.
+        PreferenceStore  one(file), other(file);
+        std::atomic<int> written{0};
+        std::thread      writer([&] {
+            for (int round = 0; round < 200; ++round)
+                written += other.set("other", std::to_string(round)).has_value() ? 1 : 0;
+        });
+        int              kept = 0;
+        for (int round = 0; round < 200; ++round)
+            kept += one.set("one", std::to_string(round)).has_value() ? 1 : 0;
+        writer.join();
+        check(kept > 0 && written > 0);
+        check(PreferenceStore::decode(contentOf(*file)).has_value());
+        // The file and `blocked`: nothing else is left in the folder.
+        checkEqual(std::distance(std::filesystem::directory_iterator(directory.path()), std::filesystem::directory_iterator{}), std::ptrdiff_t{2});
     }};
