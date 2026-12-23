@@ -46,6 +46,14 @@ enum class PointerPhase : std::uint8_t {
 /// @brief Identifies a contact while it lasts, never 0; an adapter may reuse it afterwards. A pointer that only hovers has 0.
 using ContactId = std::uint64_t;
 
+/// @brief The bits of the keys held with an input, in the `modifiers` of an event.
+namespace modifier {
+inline constexpr std::uint8_t shift   = 1U << 0;
+inline constexpr std::uint8_t control = 1U << 1;
+inline constexpr std::uint8_t alt     = 1U << 2;  ///< Option on macOS.
+inline constexpr std::uint8_t meta    = 1U << 3;  ///< Command on macOS, the Windows or Super key elsewhere.
+}  // namespace modifier
+
 /// @brief What an adapter translates a toolkit's pointer event into.
 struct PointerEvent {
     ContactId                contact{0};
@@ -56,6 +64,7 @@ struct PointerEvent {
     std::optional<double>    pressure{};     ///< 0 to 1, when the device reports it.
     std::chrono::nanoseconds time{0};        ///< Of the host's monotonic clock, at reception.
     Generation               generation{0};  ///< The surface the adapter saw, 0 for the current one.
+    std::uint8_t             modifiers{0};   ///< Keys held when the event happened, bits of `modifier`.
 };
 
 /// @brief The phase of a scroll or of a gesture of a touchpad; `none` for a wheel that has no such thing.
@@ -68,6 +77,7 @@ struct WheelEvent {
     GesturePhase             phase{GesturePhase::none};
     std::chrono::nanoseconds time{0};
     Generation               generation{0};
+    std::uint8_t             modifiers{0};  ///< Keys held, bits of `modifier`.
 };
 
 enum class GestureKind : std::uint8_t { magnify, rotate };
@@ -80,6 +90,7 @@ struct GestureEvent {
     double                   delta{0};  ///< Since the previous event: a magnification (0.1 is 10 % more) or radians clockwise.
     std::chrono::nanoseconds time{0};
     Generation               generation{0};
+    std::uint8_t             modifiers{0};  ///< Keys held, bits of `modifier`.
 };
 
 /// @brief Where an event is on the surface.
@@ -223,9 +234,19 @@ private:
     /// Whether `next` can replace `waiting` without losing a change the engine must see.
     static bool mergeable(const SceneInput& waiting, const SceneInput& next) {
         if (const auto* pointer = std::get_if<ScenePointer>(&waiting))
-            return pointer->event.buttons == std::get<ScenePointer>(next).event.buttons;
+            return pointer->event.buttons == std::get<ScenePointer>(next).event.buttons
+                   && pointer->event.modifiers == std::get<ScenePointer>(next).event.modifiers;
         if (const auto* wheel = std::get_if<SceneWheel>(&waiting))
-            return wheel->event.phase == std::get<SceneWheel>(next).event.phase;
+            return wheel->event.phase == std::get<SceneWheel>(next).event.phase && sameKeys(waiting, next);
+        return sameKeys(waiting, next);
+    }
+    /// Whether the movements of two entries mean the same: those of a wheel or of a gesture add up only under the same keys, a
+    /// pointer's latest position replaces the earlier one whatever the keys.
+    static bool sameKeys(const SceneInput& waiting, const SceneInput& next) {
+        if (const auto* wheel = std::get_if<SceneWheel>(&waiting))
+            return wheel->event.modifiers == std::get<SceneWheel>(next).event.modifiers;
+        if (const auto* gesture = std::get_if<SceneGesture>(&waiting))
+            return gesture->event.modifiers == std::get<SceneGesture>(next).event.modifiers;
         return true;
     }
     /// The latest position, with the movement of both.
@@ -249,7 +270,7 @@ private:
             for (auto entry = queued.rbegin(); entry != queued.rend(); ++entry) {
                 if (!sameStream(*entry, input))
                     continue;
-                if (isUpdate(*entry) && (full || mergeable(*entry, input))) {
+                if (isUpdate(*entry) && (mergeable(*entry, input) || (full && sameKeys(*entry, input)))) {
                     merge(*entry, std::move(input));
                     return;
                 }

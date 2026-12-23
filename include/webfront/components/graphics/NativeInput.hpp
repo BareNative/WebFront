@@ -57,38 +57,38 @@ class MouseStream {
 public:
     static constexpr ContactId contact = 1;
 
-    [[nodiscard]] PointerEvent down(std::uint32_t button, Point position, std::chrono::nanoseconds time) noexcept {
+    [[nodiscard]] PointerEvent down(std::uint32_t button, Point position, std::chrono::nanoseconds time, std::uint8_t keys = 0) noexcept {
         const auto phase = held == 0 ? PointerPhase::began : PointerPhase::moved;
         held            |= button;
-        return event(phase, position, time);
+        return event(phase, position, time, keys);
     }
-    [[nodiscard]] PointerEvent move(Point position, std::chrono::nanoseconds time) const noexcept {
-        return event(held == 0 ? PointerPhase::hover : PointerPhase::moved, position, time);
+    [[nodiscard]] PointerEvent move(Point position, std::chrono::nanoseconds time, std::uint8_t keys = 0) const noexcept {
+        return event(held == 0 ? PointerPhase::hover : PointerPhase::moved, position, time, keys);
     }
     /// Empty for a button that was not seen going down: its release is nobody's.
-    [[nodiscard]] std::optional<PointerEvent> up(std::uint32_t button, Point position, std::chrono::nanoseconds time) noexcept {
+    [[nodiscard]] std::optional<PointerEvent> up(std::uint32_t button, Point position, std::chrono::nanoseconds time, std::uint8_t keys = 0) noexcept {
         if ((held & button) == 0)
             return std::nullopt;
         held &= ~button;
-        return event(held == 0 ? PointerPhase::ended : PointerPhase::moved, position, time);
+        return event(held == 0 ? PointerPhase::ended : PointerPhase::moved, position, time, keys);
     }
     /// The system takes the capture back; empty when nothing was down.
-    [[nodiscard]] std::optional<PointerEvent> cancel(Point position, std::chrono::nanoseconds time) noexcept {
+    [[nodiscard]] std::optional<PointerEvent> cancel(Point position, std::chrono::nanoseconds time, std::uint8_t keys = 0) noexcept {
         if (held == 0)
             return std::nullopt;
         held = 0;
-        return event(PointerPhase::cancelled, position, time);
+        return event(PointerPhase::cancelled, position, time, keys);
     }
-    [[nodiscard]] PointerEvent leave(Point position, std::chrono::nanoseconds time) const noexcept {
-        return event(PointerPhase::left, position, time);
+    [[nodiscard]] PointerEvent leave(Point position, std::chrono::nanoseconds time, std::uint8_t keys = 0) const noexcept {
+        return event(PointerPhase::left, position, time, keys);
     }
     [[nodiscard]] std::uint32_t buttons() const noexcept {
         return held;
     }
 
 private:
-    [[nodiscard]] PointerEvent event(PointerPhase phase, Point position, std::chrono::nanoseconds time) const noexcept {
-        return {.contact = contact, .type = PointerType::mouse, .phase = phase, .position = position, .buttons = held, .time = time};
+    [[nodiscard]] PointerEvent event(PointerPhase phase, Point position, std::chrono::nanoseconds time, std::uint8_t keys) const noexcept {
+        return {.contact = contact, .type = PointerType::mouse, .phase = phase, .position = position, .buttons = held, .time = time, .modifiers = keys};
     }
 
     std::uint32_t held{0};

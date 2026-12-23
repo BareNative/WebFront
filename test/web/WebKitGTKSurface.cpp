@@ -1017,6 +1017,35 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
                 return queue->drain();
             },
             "regions over the scene");
+        // The keys held with a contact and with the wheel come with them (#1169). Events of the X server only: a private
+        // GNOME Shell's injector holds no key.
+        if constexpr (requires { pointer.keyHeld(0UL, true); }) {
+            static_cast<void>(queue->drain());
+            pointer.keyHeld(0xffe1 /*XK_Shift_L*/, true);
+            pointer.keyHeld(0xffe3 /*XK_Control_L*/, true);
+            desktop.click(100, 270);
+            desktop.wheelDown(100, 270);
+            pointer.keyHeld(0xffe3, false);
+            pointer.keyHeld(0xffe1, false);
+            desktop.click(100, 270);
+            desktop.pump(std::chrono::milliseconds(300));
+            const std::uint8_t both    = gfx::modifier::shift | gfx::modifier::control;
+            std::size_t        pressed = 0, bare = 0, wheeled = 0;
+            for (const auto& routed : queue->drain()) {
+                if (const auto* contact = std::get_if<gfx::ScenePointer>(&routed)) {
+                    if (contact->event.phase != gfx::PointerPhase::began)
+                        continue;
+                    pressed += contact->event.modifiers == both ? 1 : 0;
+                    bare    += contact->event.modifiers == 0 ? 1 : 0;
+                } else if (const auto* wheel = std::get_if<gfx::SceneWheel>(&routed)) {
+                    require(wheel->event.modifiers == both, "a step of the wheel did not say Shift and Control");
+                    ++wheeled;
+                }
+            }
+            require(pressed == 1 && bare == 1 && wheeled > 0,
+                    "the contacts of the scene did not say the keys held: " + std::to_string(pressed) + " with, " + std::to_string(bare) + " without, "
+                        + std::to_string(wheeled) + " wheel steps");
+        }
         // Closing during a gesture ends it for the scene.
         static_cast<void>(queue->drain());
         desktop.press(100, 270);

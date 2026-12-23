@@ -399,7 +399,22 @@ for (auto contact : router.release(ReleaseCause::focusLost))
 | `Route::leavePage`, `cancelledInPage`, the contacts of `release()` and `view()` | tells the web view its pointer left, or cancels the contact there |
 
 The engine reads `queue->drain()`. A queue that is full merges the moves and refuses new contacts; a contact it accepted
-always gets its end. `SurfaceContainer::inputLimits()` says what an adapter does with a mouse, a finger and a pen; it
+always gets its end.
+
+`PointerEvent`, `WheelEvent` and `GestureEvent` carry in `modifiers` the keys held when the event happened, as bits of
+`graphics::modifier` (`shift`, `control`, `alt`, `meta`), so a scene tells a Control + wheel from a wheel without a key
+of its own, in order with the contact:
+
+```cpp
+if (const auto* wheel = std::get_if<SceneWheel>(&input); wheel && (wheel->event.modifiers & modifier::control))
+    scene.magnify(wheel->event.deltaY);
+```
+
+A key pressed or released while the pointer does not move is no event: the next input says it. A cancellation the adapter
+makes itself may carry none. No key event reaches the scene. The wheel and gesture movements of two entries of the queue
+are added up only under the same keys.
+
+`SurfaceContainer::inputLimits()` says what an adapter does with a mouse, a finger and a pen; it
 claims nothing by default.
 
 ## Regions published by the page

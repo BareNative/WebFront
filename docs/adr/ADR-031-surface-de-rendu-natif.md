@@ -317,7 +317,8 @@ Le routage, les publications acceptées et les libérations s'exécutent sur le 
 entrées d'une **file bornée**, depuis son thread, sans bloquer l'interface : les déplacements se regroupent, les débuts,
 fins et annulations ne se perdent jamais (un début n'est accepté que si sa fin a sa place). La page ne fait aucun
 aller-retour synchrone par événement. Le contrat ne suppose ni messages Win32, ni CEF, ni souris : un événement neutre
-porte identifiant, type de pointeur, phase, position logique, boutons, pression si connue et horodatage, et chaque règle
+porte identifiant, type de pointeur, phase, position logique, boutons, touches de modification tenues (Maj, Contrôle,
+Alt, Méta), pression si connue et horodatage, et chaque règle
 ci-dessus se vérifie par des événements simulés. Il vaut pour une texture de l'IHM (#903), où le moteur remet lui-même
 les entrées à la page, et pour les hôtes mobiles (#904).
 

@@ -1146,12 +1146,12 @@ int inputRegression(bool overlay, bool regions = false, bool byHand = false) {
         return CGPoint{left + x, contentHeight - y};
     };
     // A window that is not the key window would use the first click to become it: the event goes to the view under the point.
-    const auto mouse = [&](unsigned long type, CGPoint at, id target) {
+    const auto mouse = [&](unsigned long type, CGPoint at, id target, unsigned long flags = 0UL) {
         const auto event = cocoa::msg(cocoa::classNamed("NSEvent"),
                                       "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:",
                                       type,
                                       at,
-                                      0UL,
+                                      flags,
                                       0.0,
                                       windowNumber,
                                       static_cast<id>(nullptr),
@@ -1267,6 +1267,20 @@ int inputRegression(bool overlay, bool regions = false, bool byHand = false) {
                 return queue->drain();
             },
             "regions over the scene");
+        // The keys an event says are held come with the contact (#1169).
+        static_cast<void>(queue->drain());
+        const auto at     = point(100, 270);
+        const auto target = cocoa::msg(content, "hitTest:", at);
+        mouse(1UL, at, target, 1UL << 17 | 1UL << 20);  // Shift and Command
+        mouse(2UL, at, target);
+        const auto keyed = queue->drain();
+        require(std::ranges::any_of(keyed,
+                                    [](const gfx::SceneInput& input) {
+                                        const auto* pointer = std::get_if<gfx::ScenePointer>(&input);
+                                        return pointer && pointer->event.phase == gfx::PointerPhase::began
+                                               && pointer->event.modifiers == (gfx::modifier::shift | gfx::modifier::meta);
+                                    }),
+                "a press with Shift and Command did not say so to the scene");
         // Closing during a gesture ends it for the scene: nothing stays held by a window that is gone.
         static_cast<void>(queue->drain());
         desktop.press(100, 270);
