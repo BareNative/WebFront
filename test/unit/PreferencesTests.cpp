@@ -157,11 +157,11 @@ const Scenario preferencesFile{
             for (int round = 0; round < 200; ++round)
                 written += other.set("other", std::to_string(round)).has_value() ? 1 : 0;
         });
-        int              kept = 0;
+        int              ownWrites = 0;
         for (int round = 0; round < 200; ++round)
-            kept += one.set("one", std::to_string(round)).has_value() ? 1 : 0;
+            ownWrites += one.set("one", std::to_string(round)).has_value() ? 1 : 0;
         writer.join();
-        check(kept > 0 && written > 0);
+        check(ownWrites > 0 && written > 0);
         check(PreferenceStore::decode(contentOf(*file)).has_value());
         // The file and `blocked`: nothing else is left in the folder.
         checkEqual(std::distance(std::filesystem::directory_iterator(directory.path()), std::filesystem::directory_iterator{}), std::ptrdiff_t{2});
