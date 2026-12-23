@@ -10,6 +10,7 @@
 #include "../driver/TestFrontend.hpp"
 #include "UiaTree.hpp"
 #include <webfront/frontend/X11Shortcuts.hpp>
+#include <webfront/services/preferences/PreferencesService.hpp>
 #include <webfront/services/window/WindowService.hpp>
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/UIThread.hpp>
@@ -1634,6 +1635,47 @@ int checkWindowPersistence() {
     return 0;
 }
 
+// The page of the view reads what an earlier session kept, changes it and is refused what the service does not keep; the
+// file then holds what the page left (ADR-020).
+int checkPreferences() {
+    using Store          = webfront::services::PreferenceStore;
+    const auto directory = std::filesystem::temp_directory_path()
+                           / ("webfront-preferences-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    struct Remove {
+        std::filesystem::path path;
+        ~Remove() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } remove{directory};
+    const auto file = Store::fileOf("lifecycle", directory);
+    if (!file)
+        throw std::runtime_error("The preferences have no file");
+    {
+        Store earlier(file);
+        if (!earlier.set("seeded", "\"from disk\""))
+            throw std::runtime_error("The earlier session could not keep a preference");
+    }
+    std::optional<webfront::services::Preferences<WindowApp>> service;
+    const auto report = windowReport({.documentRoot = std::filesystem::current_path()}, "preferences.html", [&](WindowApp& app) {
+        service.emplace(app, webfront::services::PreferencesOptions{.name = "lifecycle", .directory = directory});
+    });
+    std::cout << "preferences: " << report << std::endl;
+    if (report != "ok:2 keys")
+        throw std::runtime_error("The preferences scenario failed: " + report);
+    // Another store, as the next session's: it reads the file, not what this session holds in memory.
+    const auto        kept = Store(file).all();
+    const std::string key  = "th\xC3\xA8me \xF0\x9F\x8C\x99";
+    if (kept.size() != 2 || !kept.contains("layout") || !kept.contains(key))
+        throw std::runtime_error("The file does not hold what the page kept: " + std::to_string(kept.size()) + " keys");
+    if (kept.at("layout") != R"({"columns":[240,0.6],"collapsed":false})")
+        throw std::runtime_error("A value changed on its way to the file: " + kept.at("layout"));
+    if (kept.at(key) != "deux\nlignes \xC3\xA9t\xC3\xA9 \xF0\x9F\x94\xA7 \"quoted\" \\ \x01")
+        throw std::runtime_error("A text changed on its way to the file: " + kept.at(key));
+    return 0;
+}
+
 #if defined(_WIN32) && defined(WEBFRONT_EMBED_WEBVIEW2)
 // What WebView2 exposes to UI Automation (docs/ACCESSIBILITY.md): once the probe page is ready, another thread of the
 // process reads the tree of the window as a screen reader's client would, and the window is closed.
@@ -1746,6 +1788,7 @@ int run(std::string_view mode) {
     cases.emplace("native-window", checkNativeWindow);
     cases.emplace("window-services", checkWindowServices);
     cases.emplace("window-caller", checkWindowCaller);
+    cases.emplace("preferences", checkPreferences);
     cases.emplace("window-context", checkWindowContext);
     cases.emplace("window-persistence", checkWindowPersistence);
     cases.emplace("window-persistence-first", saveFirstPlacement);

@@ -188,6 +188,42 @@ manager maximized or full-screened it; a sample counts once the next one agrees.
 about 200 ms of that move therefore reopens at its previous normal position, never at a wrong one. CEF reports the
 position as unsupported in a Wayland session (`XDG_SESSION_TYPE=wayland`), even though an X server may be reachable.
 
+## Preferences
+
+A page that keeps a theme or a layout in `localStorage` loses it when the port of the address changes (the storage
+belongs to the origin, see [several instances](HOST_INTEGRATION.md#several-instances-at-once)), and each frontend keeps it
+in a profile of its own: the application shown in WKWebView does not find what it kept in the browser. The optional
+preferences service keeps these values on the C++ side, in one file that every frontend and every port reads:
+
+```cpp
+#include <webfront/services/preferences/PreferencesService.hpp>
+
+webfront::services::Preferences preferences(app, {.name = "bench"});
+```
+
+```js
+import {preferences} from '@webfront/services';
+
+const settings = preferences();
+const layout = await settings.get('layout', {columns: [240, 0.6]});
+await settings.set('theme', 'dark');
+```
+
+The file is `<name>.preferences.json` in `PreferencesOptions::directory`, or in the user's state folder of the platform
+when it is empty: the folder of the [window placements](#window-control-persistence-and-menus). It is one JSON object of
+strings, rewritten whole at each change (written beside, then renamed over the file) and read once, when the service is
+constructed. A file that is absent or unreadable gives no preference, and the first change replaces it. Two processes that
+share a name each keep what they read when they started: the last one to write wins.
+
+A key is one line of 1 to 128 bytes; a value is text that C++ does not interpret (the page side writes JSON) of at most
+64 KiB, with at most 1024 keys and 1 MiB in all. Calls are rejected with the codes `preferences.invalid`,
+`preferences.full`, `preferences.unavailable` (an invalid name, or no state folder) and `preferences.failed` (the file was
+not written: the preferences are as they were). Only the embedded view is answered; another connection is rejected with
+`preferences.notEmbedded` unless the application sets `everyConnection`, which lets a browser that reaches the
+application read and change the same preferences. C++ reads and changes them with `preferences.store()`
+(`get`, `set`, `remove`, `clear`, `all`, from any thread). The user's other programs can read the file: it is no place
+for a secret. A page is not told when another window changes a preference.
+
 ## Content policy
 
 The [shared content policy](CONTENT_POLICY.md) defines bridge-origin authorization, embedded navigation, popup handling, DevTools and context-menu settings, including defaults and opt-outs. The system browser cannot expose embedded navigation/UI hooks; its bridge is protected by the same server check.

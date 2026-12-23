@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- A page keeps values between sessions in a file of the application, the same in every frontend and at every port, where `localStorage` follows the origin and the engine's profile: the optional service `webfront::services::Preferences` and `preferences()` of `@webfront/services` ([preferences](FRONTENDS.md#preferences), #PRNUM)
 - C++ shows a file dialog of the system over its window (open one or several files, choose a folder, save) and receives the paths, which the page never reads: `WindowControl::showFileDialog()`, the feature `fileDialogs` and the test injection `ViewOptions::answerFileDialog` ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1188)
 - An application knows the screens and the part of each a window may use, to place a window on a chosen one: `WindowControl::screenAreas()`, `screens()` of the page's window service and the feature `screens` ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1182)
 - An application is told when a secondary window closes, whoever closed it: `app.subscribeWindowClosed()` in C++ and `onWindowClosed()` of the page's window service ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1181)

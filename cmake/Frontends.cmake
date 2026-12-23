@@ -471,7 +471,7 @@ function(webfront_add_browser_tests target frontend assets_directory lifecycle_t
         endif()
         set(lifecycle_modes no-bridge early-close rejected-ready navigation-failure path-encoding content-policy navigation-allow-list view-association hosted-view stage-report ipv6-bind)
         list(APPEND lifecycle_modes ui-executor native-window second-open host-close second-window)
-        list(APPEND lifecycle_modes window-services window-caller window-persistence)
+        list(APPEND lifecycle_modes window-services window-caller window-persistence preferences)
         # A closed secondary window disconnects at once, window after window: WKWebView's page outlived its window (#702),
         # and WebView2's page its controller (#708).
         if(frontend MATCHES "^(WKWebView|WebView2)$")
