@@ -37,6 +37,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- On Windows, a `webfront::bdd` scenario whose title holds an accent is found by `--exact`, by a filter and by its CTest case ([BDD](BDD.md), #1168)
 - The library and its tests compile again with MSVC 14.44 (Visual Studio 2022 17.14), now the declared minimum on Windows, which a CI job checks ([ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md), #1168)
 - With input routing by regions under GTK, a page is told that the pointer passed to the scene: its hover ends (#1049)
 - Under Linux, a session without a settings service no longer leaves a WebKitGTK page on a 0 x 0 viewport, and an overlay whose page has none is refused (#1048)

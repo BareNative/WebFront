@@ -195,6 +195,10 @@ After each build the executable lists its scenarios (`--list`) and a post-build 
 scenario that skips itself exits with 4, which the cases treat as skipped. When the target has a `CROSSCOMPILING_EMULATOR`
 (or `CMAKE_CROSSCOMPILING_EMULATOR` is set), it lists the scenarios and runs every case.
 
+Titles are UTF-8. Windows gives a program its arguments in the code page of the system, from which the runner converts them: a title
+with a character this code page does not have (Greek on a French system, for one) runs with `SHARDS` or without a filter, not as
+a case of its own.
+
 The executable's own options are `--list`, `--exact`, `--order`, `--rng-seed`, `--shard-count`, `--shard-index`, `--junit`
 and the name filters; run it with `--help`.
 
