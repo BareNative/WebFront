@@ -49,6 +49,13 @@ VALIDATION_CONTROL = """  jetson-validation:
 
 HOSTED = re.compile(r'(?:ubuntu|windows|macos)-(?:latest|[0-9]+(?:\.[0-9]+)?)(?:-arm)?')
 
+# The one other route off the hosted runners: a maintainer's Mac takes a macOS job of one run (.github/macos-runner). Only an
+# administrator of the repository can write the variable; without it each expression yields the hosted macOS label. The Mac
+# itself decides which runs it serves. Audit any change to these literal expressions.
+LOCAL_MAC = "fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id]"
+LOCAL_MAC_ROUTES = (f"${{{{ {LOCAL_MAC} || 'macos-26' }}}}",
+                    f"${{{{ matrix.os == 'macos-26' && {LOCAL_MAC} || matrix.os }}}}")
+
 
 def check_hosted(name, body):
     # Generic Linux/ARM64 labels can select this runner without spelling
@@ -62,7 +69,7 @@ def check_hosted(name, body):
             value = match[1].strip("'\"") if match else ''
             if HOSTED.fullmatch(value):
                 continue
-            if name == 'BuildAndTest.yml' and value == '${{ matrix.os }}':
+            if name == 'BuildAndTest.yml' and value in ('${{ matrix.os }}', *LOCAL_MAC_ROUTES):
                 continue
             raise ValueError(f'{name}: unaudited runner selection: {line.strip()}')
         matrix = re.fullmatch(r'\s*(matrix|include|exclude):\s*(.*)', line)
@@ -145,6 +152,16 @@ class HardwareWorkflows(unittest.TestCase):
             with self.subTest(route=route), self.assertRaises(ValueError):
                 check({'JetsonOrin.yml': CONTROL,
                        'fork.yml': 'on: [pull_request]\njobs:\n  fork:\n    runs-on: ' + route + '\n'})
+
+    def test_confines_the_local_mac_route(self):
+        route = LOCAL_MAC_ROUTES[0]
+        check_hosted('BuildAndTest.yml', '    runs-on: ' + route)
+        for name, changed in [('fork.yml', route),
+                              ('BuildAndTest.yml', route.replace('vars.', 'inputs.')),
+                              ('BuildAndTest.yml', route.replace('[github.run_id]', '.label')),
+                              ('BuildAndTest.yml', route.replace("'macos-26' }}", "'Linux' }}"))]:
+            with self.subTest(name=name, route=changed), self.assertRaises(ValueError):
+                check_hosted(name, '    runs-on: ' + changed)
 
     def test_rejects_untrusted_os_matrices(self):
         body = (ROOT / '.github/workflows/BuildAndTest.yml').read_text()
