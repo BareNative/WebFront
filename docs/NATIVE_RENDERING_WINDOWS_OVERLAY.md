@@ -25,13 +25,17 @@ for the measure, then restores it):
 
 1. The scene window paints a colour A1 in a small square around each of the two points read, and a transparent page with one
    small opaque control at (30, 30) is mounted over it. The rest of the window keeps `Options::background`: an application
-   that gives the background of its page shows its user, for about two seconds, that colour and three dots of a few pixels.
+   that gives the background of its page shows its user, during the measure, that colour and three dots of a few pixels.
    The proof is not remembered: it is made at each start.
 2. The desktop is read at two points (`BitBlt` with `CAPTUREBLT` from the screen, in this process, no permission) with the web
    view **hidden, then shown**: the scene point must read the same in both, the control point must read the control's colour.
 3. The scene changes to A2 and the measure is made again: what shows through must follow, and the control must not move. An
    opaque page painted with the scene's colour passes a colour check and fails here.
 4. `WM_NCHITTEST` of the scene window gives the pointer to the page for a transparent point and for the control.
+
+Each reading of steps 2 and 3 waits until the two points show what a good overlay shows, and still show it 60 ms later; there is
+no fixed wait. A machine that qualifies takes a few frames for each (`OverlayProof::reading` is the total), and a refusal waits
+for up to two seconds, so that a slow machine is not refused for its slowness.
 
 A machine whose desktop cannot be read from the process (a locked screen, no display, a window covered by another) does not get
 a verdict: the call returns the sentence "the overlay cannot be measured: ..." and the tests skip. The outcome is in

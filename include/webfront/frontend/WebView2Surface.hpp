@@ -239,13 +239,14 @@ public:
 
     /// What a measured overlay showed: the pixels of the desktop as Windows composed them, with the web view hidden and shown.
     struct OverlayProof {
-        std::uint32_t sceneAlone{0};         ///< Where the page is transparent, the web view hidden: the scene (0xRRGGBB).
-        std::uint32_t sceneThrough{0};       ///< The same place with the web view shown: the scene again, if the page is transparent.
-        std::uint32_t controlAlone{0};       ///< Under the control of the page, the web view hidden.
-        std::uint32_t controlOver{0};        ///< The same place with the web view shown: the control.
-        bool          transparent{false};    ///< The scene shows through the page, and follows when it changes.
-        bool          controlDrawn{false};   ///< The control is drawn over the scene, in a colour that does not change with it.
-        bool          pageOwnsInput{false};  ///< The window gives the page, not the scene, a point over a transparent area and one over the control.
+        std::uint32_t sceneAlone{0};           ///< Where the page is transparent, the web view hidden: the scene (0xRRGGBB).
+        std::uint32_t sceneThrough{0};         ///< The same place with the web view shown: the scene again, if the page is transparent.
+        std::uint32_t controlAlone{0};         ///< Under the control of the page, the web view hidden.
+        std::uint32_t controlOver{0};          ///< The same place with the web view shown: the control.
+        bool          transparent{false};      ///< The scene shows through the page, and follows when it changes.
+        bool          controlDrawn{false};     ///< The control is drawn over the scene, in a colour that does not change with it.
+        bool          pageOwnsInput{false};    ///< The window gives the page, not the scene, a point over a transparent area and one over the control.
+        std::chrono::milliseconds reading{0};  ///< How long the pixels of an accepted proof took to read, once its page was loaded.
     };
     /// Qualifies the overlay layout on this machine: shows a scene of a known colour in the scene window, mounts a transparent page with
     /// one opaque control over it, reads the pixels Windows composed (the desktop, in this process, no permission) with the web view hidden
@@ -1802,8 +1803,8 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
         pumpFor(std::chrono::milliseconds(20));
     if (!view.failure().empty() || view.loading())
         return declined("the probe page could not be loaded: " + (view.failure().empty() ? std::string{"timed out"} : view.failure()));
-    pumpFor(std::chrono::milliseconds(400));
-    RECT area{};
+    const auto loadedAt = std::chrono::steady_clock::now();
+    RECT       area{};
     GetClientRect(top, &area);
     const auto scale  = scaleOfWindow();
     const int  sceneX = std::max(20, static_cast<int>(area.right) - static_cast<int>(60 * scale)), sceneY = static_cast<int>(area.bottom) / 2;
@@ -1815,43 +1816,89 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
     };
     probePatches = {patch(sceneX, sceneY), patch(controlX, controlY)};
     InvalidateRect(probeScene, nullptr, TRUE);
-    pumpFor(std::chrono::milliseconds(100));
-    const auto read = [&](bool withView, std::uint32_t& scenePoint, std::uint32_t& controlPoint) {
-        const auto first  = colourAt(sceneX, sceneY, withView);
-        const auto second = colourAt(controlX, controlY, withView);
-        if (!first || !second)
-            return false;
-        scenePoint   = *first;
-        controlPoint = *second;
-        return true;
+    // Reads the two points until they show what is expected of a good overlay, for as long as Windows may take to compose it: a machine
+    // that qualifies waits a few frames for each reading, and only a refusal waits for the ceiling. The colours must stay for a while, so
+    // that no frame on the way to another picture counts: nothing else is accepted, the last colours read only say why. The control is
+    // read first: once it shows, so does the page over the scene.
+    enum class Reading : std::uint8_t { unread, other, steady };
+    struct Wanted {
+        std::uint32_t      colour;
+        int                tolerance;
+        [[nodiscard]] bool operator()(std::uint32_t seen) const {
+            return detail::sameColour(seen, colour, tolerance);
+        }
     };
-    if (!read(false, proof.sceneAlone, proof.controlAlone) || !read(true, proof.sceneThrough, proof.controlOver))
-        return declined("the overlay cannot be measured: the desktop cannot be read from this process (no display?)");
-    if (!detail::sameColour(proof.sceneAlone, sceneOne, 24))
-        return declined("the overlay cannot be measured here: the desktop shows " + detail::hex(proof.sceneAlone) + " where the scene of colour "
-                        + detail::hex(sceneOne) + " is (a locked screen, a session with no display, or a window covered by another)");
+    const auto read = [&](Wanted wantedScene, Wanted wantedControl, std::uint32_t& scenePoint, std::uint32_t& controlPoint) {
+        constexpr auto                                       hold  = std::chrono::milliseconds(60);
+        const auto                                           limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        std::optional<std::chrono::steady_clock::time_point> since;
+        for (;;) {
+            pumpFor(std::chrono::milliseconds(10));
+            if (closedFlag || !top)
+                return Reading::unread;
+            const auto overControlPoint = readDesktop(controlX, controlY);
+            const auto overScenePoint   = readDesktop(sceneX, sceneY);
+            const auto now              = std::chrono::steady_clock::now();
+            const bool complete         = overControlPoint && overScenePoint;
+            if (complete) {
+                controlPoint = *overControlPoint;
+                scenePoint   = *overScenePoint;
+            }
+            if (!complete || !wantedScene(scenePoint) || !wantedControl(controlPoint))
+                since.reset();
+            else if (!since)
+                since = now;
+            else if (now - *since >= hold)
+                return Reading::steady;
+            if (now >= limit && !since)
+                return complete ? Reading::other : Reading::unread;
+        }
+    };
+    const auto unread = [&] {
+        return declined(closedFlag || !top ? "the overlay cannot be measured: the window was closed"
+                                           : "the overlay cannot be measured: the desktop cannot be read from this process (no display?)");
+    };
+    constexpr auto unsteady = "the window did not keep the colours of the measure long enough to be read";
+    // Two changes of visibility for the whole measure: hidden here, shown below and kept so while the scene changes.
+    view.setVisible(false);
+    auto reading = read({sceneOne, 24}, {sceneOne, 24}, proof.sceneAlone, proof.controlAlone);
+    if (reading == Reading::unread)
+        return unread();
+    if (reading == Reading::other)
+        return declined("the overlay cannot be measured here: the desktop shows " + detail::hex(proof.sceneAlone) + " and " + detail::hex(proof.controlAlone)
+                        + " where the scene of colour " + detail::hex(sceneOne)
+                        + " is (a locked screen, a session with no display, or a window covered by another)");
+    view.setVisible(true);
+    reading = read({proof.sceneAlone, 24}, {controlColour, 48}, proof.sceneThrough, proof.controlOver);
+    if (reading == Reading::unread)
+        return unread();
     if (!detail::sameColour(proof.sceneThrough, proof.sceneAlone, 24))
         return refuse("the scene does not show through the page: the scene reads " + detail::hex(proof.sceneAlone) + " and the window "
                           + detail::hex(proof.sceneThrough) + " where the page is transparent (the web view is opaque)",
                       proof);
-    if (detail::sameColour(proof.controlOver, proof.controlAlone, 24) || !detail::sameColour(proof.controlOver, controlColour, 48))
+    if (!detail::sameColour(proof.controlOver, controlColour, 48))
         return refuse("the control of the page is not drawn over the scene: it reads " + detail::hex(proof.controlOver) + " where " + detail::hex(controlColour)
                           + " is expected",
                       proof);
+    if (reading != Reading::steady)
+        return refuse(unsteady, proof);
     // The scene changes: what shows through must follow, and the control must not move. An opaque page painted with the colour of the scene
     // passes a colour check and fails here.
     probeColour = RGB((sceneTwo >> 16) & 0xFF, (sceneTwo >> 8) & 0xFF, sceneTwo & 0xFF);
     InvalidateRect(probeScene, nullptr, TRUE);
-    pumpFor(std::chrono::milliseconds(300));
     std::uint32_t changedScene = 0, changedControl = 0;
-    if (!read(true, changedScene, changedControl))
-        return declined("the overlay cannot be measured: the desktop cannot be read from this process (no display?)");
+    reading = read({sceneTwo, 24}, {proof.controlOver, 24}, changedScene, changedControl);
+    if (reading == Reading::unread)
+        return unread();
     if (!detail::sameColour(changedScene, sceneTwo, 24))
         return refuse("the scene does not show through the page: the scene changed to " + detail::hex(sceneTwo) + " and the window reads "
                           + detail::hex(changedScene),
                       proof);
     if (!detail::sameColour(changedControl, proof.controlOver, 24))
         return refuse("the control of the page changed with the scene: " + detail::hex(proof.controlOver) + " then " + detail::hex(changedControl), proof);
+    if (reading != Reading::steady)
+        return refuse(unsteady, proof);
+    proof.reading      = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - loadedAt);
     proof.transparent  = true;
     proof.controlDrawn = true;
     // The pointer: the scene window gives a point to the page, never keeps it.

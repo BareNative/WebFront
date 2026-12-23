@@ -14,6 +14,7 @@
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/WebView2Surface.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -960,7 +961,14 @@ int overlayQualify() {
     const auto after = window->colourAt(client.right / 2, client.bottom / 3, true);
     require(after == std::optional<std::uint32_t>{0x604020}, "the window does not show its background after the measure");
     std::cout << "qualified: scene " << std::hex << proof->sceneAlone << " through " << proof->sceneThrough << ", control " << proof->controlAlone << " -> "
-              << proof->controlOver << std::dec << '\n';
+              << proof->controlOver << std::dec << ", read in " << proof->reading.count() << " ms\n";
+    // The measure waits for the pixels, not for fixed times, which took 3.2 s on any machine (#1183). The quicker of two, so that
+    // a runner that is slow for a moment does not count.
+    const auto again = window->qualifyOverlay();
+    require(again.has_value(), "the overlay did not qualify again: " + (again ? std::string{} : again.error()));
+    const auto quicker = std::min(proof->reading, again->reading);
+    std::cout << "read again in " << again->reading.count() << " ms\n";
+    require(quicker > 0ms && quicker < 3000ms, "the measure took " + std::to_string(quicker.count()) + " ms, twice");
     require(proof->transparent && proof->controlDrawn && proof->pageOwnsInput, "an incomplete proof was accepted");
     const auto offer = window->offer();
     require(offer.provides({gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}), "the qualified overlay is not offered");
