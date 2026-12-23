@@ -981,12 +981,8 @@ above). Rows before 0.9 were reconstructed from the header of each tag; 0.4.0 pr
 <!-- compatibility-table:begin -->
 | Library | Environment | Minimum api |
 | --- | --- | --- |
-<<<<<<< HEAD
-| unreleased | 1.5.0 | 1 |
-| 1.7.0 | 1.5.1 | 1 |
-=======
 | unreleased | 1.5.1 | 1 |
->>>>>>> origin/release/developer-1.5.1
+| 1.7.0 | 1.5.1 | 1 |
 | 1.6.0 | 1.5.0 | 1 |
 | 1.5.1 | 1.5.0 | 1 |
 | 1.5.0 | 1.5.0 | 1 |
