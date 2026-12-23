@@ -1,5 +1,5 @@
 # Registers the scenarios of PROBE with WebFrontBdd.cmake (SCRIPT) and checks that CTest sees one case per scenario,
-# whatever brackets and semicolons their titles hold.
+# whatever brackets and semicolons their titles hold, then that each case runs its scenario.
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
 file(WRITE "${WORK}/properties.cmake" "set(properties [==[TIMEOUT;10;LABELS;one|two]==])\n")
@@ -24,8 +24,13 @@ foreach(title IN ITEMS "A [b title" "Second\; one" "Third ]x" "Fourth [tag] titl
         message(FATAL_ERROR "CTest does not list \"Probe.Scenario: ${title}\":\n${listed}")
     endif()
 endforeach()
-if(NOT listed MATCHES "Total Tests: 7\n")
-    message(FATAL_ERROR "CTest should list 7 cases:\n${listed}")
+if(NOT listed MATCHES "Total Tests: 8\n")
+    message(FATAL_ERROR "CTest should list 8 cases:\n${listed}")
+endif()
+# Windows gives a program its arguments in the code page of the system, not in the UTF-8 of the titles (#1168).
+execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure WORKING_DIRECTORY "${WORK}" OUTPUT_VARIABLE ran RESULT_VARIABLE result)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "A case does not run the scenario it names:\n${ran}")
 endif()
 
 # Exercise the actual post-build command through cmd.exe: pipes in its arguments used to break Ninja on Windows.
