@@ -47,7 +47,15 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             return;
         }
         if (source === 'window') {
-            for (const registration of [...closedHandlers]) registration.handler(id);
+            // Each handler apart: one that throws is reported as an uncaught error (reportError) and the others are still told.
+            for (const registration of [...closedHandlers]) {
+                try {
+                    registration.handler(id);
+                } catch (error) {
+                    if (typeof target.reportError === 'function') target.reportError(error);
+                    else Promise.reject(error);
+                }
+            }
             return;
         }
         generations[source]?.get(number)?.(id);
@@ -56,9 +64,18 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
     const closedHandlers = new Set();
     let watching = null;
     // A reconnection is a new UI for C++, which knows nothing of the watch: it is asked again.
+    // `watching` is the request of the current connection: the failure of an older one changes nothing.
+    const watch = () => {
+        const request = call('watchWindows');
+        watching = request;
+        request.catch(() => {
+            if (watching === request) watching = null;
+        });
+        return request;
+    };
     const forgetWatch = bridge.onReconnect?.(() => {
         watching = null;
-        if (closedHandlers.size > 0 && !disposed) (watching = call('watchWindows')).catch(() => { watching = null; });
+        if (closedHandlers.size > 0 && !disposed) watch();
     });
     target[windowEvents] = receive;
 
@@ -115,12 +132,17 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             live();
             const registration = {handler};
             closedHandlers.add(registration);
-            try {
-                await (watching ??= call('watchWindows'));
-            } catch (error) {
-                closedHandlers.delete(registration);
-                watching = null;
-                throw error;
+            // A request that fails because its connection was lost is followed by the one the reconnection made.
+            for (;;) {
+                const request = watching ?? watch();
+                try {
+                    await request;
+                    break;
+                } catch (error) {
+                    if (watching && watching !== request) continue;
+                    closedHandlers.delete(registration);
+                    throw error;
+                }
             }
             return () => void closedHandlers.delete(registration);
         },

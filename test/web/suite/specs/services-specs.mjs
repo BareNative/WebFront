@@ -200,6 +200,39 @@ describe('Optional @webfront/services package', () => {
         kept.dispose();
         expect(removed).toBeTrue();
 
+        // A watch still unanswered when the connection is lost: its failure neither removes the registration nor the watch
+        // the reconnection made.
+        const pendingCalls = [];
+        let relinked = null;
+        const lossy = {
+            cppFunction: () => () => new Promise((resolve, reject) => pendingCalls.push({resolve, reject})),
+            onReconnect: handler => {
+                relinked = handler;
+                return () => {};
+            },
+        };
+        const reported = [];
+        const lossyTarget = {reportError: error => reported.push(error.message)}, heard = [];
+        const survivor = windowService({bridge: lossy, target: lossyTarget});
+        const registered = survivor.onWindowClosed(page => heard.push(page));
+        await Promise.resolve();
+        relinked();
+        pendingCalls[0].reject(new Error('disconnected'));
+        await Promise.resolve();
+        pendingCalls[1].resolve();
+        await registered;
+        expect(pendingCalls.length).toBe(2);
+        // A handler that throws does not keep the next one from being told.
+        await survivor.onWindowClosed(() => {
+            throw new Error('refused by a handler');
+        });
+        await survivor.onWindowClosed(page => heard.push('next ' + page));
+        expect(pendingCalls.length).toBe(2);
+        lossyTarget.webfrontWindowEvents('window', 'c.html', 0);
+        expect(heard).toEqual(['c.html', 'next c.html']);
+        expect(reported).toEqual(['refused by a handler']);
+        survivor.dispose();
+
         const refused = Object.assign(new Error('refused'), {code: 'window.notEmbedded'});
         const outsider = windowService({bridge: fakeBridge({watchWindows: refused}), target: {}});
         await expectAsync(outsider.onWindowClosed(() => {})).toBeRejectedWith(refused);
