@@ -29,6 +29,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
+- On Windows, `qualifyOverlay()` waits for the pixels it reads instead of fixed times, which took 3.2 s on any machine; a refusal still takes seconds ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#how-the-proof-is-made), #1183)
 - With MSVC, a project that adds WebFront as a subdirectory gets `/bigobj` from the `WebFront::WebFront` target, as one that uses the installed package already did (#1104)
 - The qualification scenario of input on devices has steps for rotation, a field hidden by the software keyboard and the keyboard alone, and its matrix covers the routing modes, fallbacks and the windowless CEF view, none of them run on a device yet ([INPUT_DEVICE_QUALIFICATION](INPUT_DEVICE_QUALIFICATION.md), #1004)
 - The input latency measure of macOS tells a press that the page held while hidden from one that was lost, and its report names the stamps the system does not give ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md), #1003)
