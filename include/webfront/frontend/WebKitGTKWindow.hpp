@@ -68,6 +68,8 @@ public:
     void (*sizeRequest)(Object, int, int)      = symbol<decltype(sizeRequest)>("gtk_widget_set_size_request");
     void (*windowTitle)(Object, const char*)   = symbol<decltype(windowTitle)>("gtk_window_set_title");
     const char* (*windowGetTitle)(Object)      = symbol<decltype(windowGetTitle)>("gtk_window_get_title");
+    void (*transientFor)(Object, Object)       = symbol<decltype(transientFor)>("gtk_window_set_transient_for");
+    Object (*transientOf)(Object)              = symbol<decltype(transientOf)>("gtk_window_get_transient_for");
     int (*width)(Object)                       = symbol<decltype(width)>("gtk_widget_get_width");
     int (*height)(Object)                      = symbol<decltype(height)>("gtk_widget_get_height");
     Object (*nativeSurface)(Object)            = symbol<decltype(nativeSurface)>("gtk_native_get_surface");
@@ -267,6 +269,49 @@ class GtkWindowControl : public WindowControl {
     std::vector<std::string> menuIds;
     Selected                 menuSelected;
     std::unique_ptr<Popup>   popup;
+    // The shortcuts of the menu, kept for the satellites: each one has a controller of its own for them, and the group of
+    // the menu's actions. `self` tells a satellite whether this control still lives.
+    struct Satellite {
+        Object window;
+        Object shortcuts = nullptr;
+    };
+    std::vector<std::pair<std::string, std::string>> menuAccelerators;
+    std::vector<Satellite>                           satellites;
+    std::shared_ptr<GtkWindowControl*>               self = std::make_shared<GtkWindowControl*>(this);
+
+    // The name of the menu's action group in this window, and in a satellite: a satellite may have a menu of its own,
+    // whose group bears the first name in its window.
+    static constexpr const char* menuGroup      = "wf";
+    static constexpr const char* satelliteGroup = "wfs";
+
+    /// A controller of the menu's shortcuts for `target`, which then holds it; their actions are those of `groupName` there.
+    Object addShortcuts(Object target, std::string_view groupName) {
+        const auto controller = a.shortcutControllerNew();
+        a.propagationPhase(controller, 1);  // GTK_PHASE_CAPTURE: before the page sees the key
+        for (const auto& [accelerator, action] : menuAccelerators) {
+            // An action is named "<group>.<name>" where it is used.
+            const auto dot = action.find('.');
+            if (dot == std::string::npos)
+                continue;
+            const auto named = std::string(groupName) + action.substr(dot);
+            if (const auto trigger = a.triggerParse(accelerator.c_str()))
+                a.addShortcut(controller, a.shortcutNew(trigger, a.namedAction(named.c_str())));
+        }
+        a.addController(target, controller);
+        return controller;
+    }
+    void equip(Satellite& satellite) {
+        if (!group || satellite.shortcuts)
+            return;
+        a.insertGroup(satellite.window, satelliteGroup, group);
+        satellite.shortcuts = addShortcuts(satellite.window, satelliteGroup);
+    }
+    void strip(Satellite& satellite) {
+        if (!satellite.shortcuts)
+            return;
+        a.removeController(satellite.window, std::exchange(satellite.shortcuts, nullptr));
+        a.insertGroup(satellite.window, satelliteGroup, nullptr);
+    }
     // A file dialog being shown: it answers by its "response" signal, or when this control ends.
     struct FileRequest {
         GtkWindowControl* owner;
@@ -419,6 +464,9 @@ class GtkWindowControl : public WindowControl {
     }
 
     void removeMenu() {
+        for (auto& satellite : satellites)
+            strip(satellite);
+        menuAccelerators.clear();
         if (shortcuts)
             a.removeController(window, std::exchange(shortcuts, nullptr));
         if (menuBar)
@@ -513,6 +561,7 @@ class GtkWindowControl : public WindowControl {
 public:
     GtkWindowControl(Object gtkWindow, Object gtkBox, Object webView) : window(gtkWindow), box(gtkBox), view(webView) { }
     ~GtkWindowControl() override {
+        *self = nullptr;
         grabber.reset();
         trayIcon.clear();
         if (tracker)
@@ -521,6 +570,31 @@ public:
         while (!fileRequests.empty())
             finishFileRequest(fileRequests.back().get(), false);
         removeMenu();
+    }
+
+    /// Whether this control still lives, for the satellites of its window: they outlive it when the first window ends first.
+    [[nodiscard]] std::shared_ptr<GtkWindowControl*> liveness() const {
+        return self;
+    }
+    /// `other` becomes a satellite of this window: it stays above it, and the shortcuts of the menu answer in it too.
+    void addSatellite(Object other) {
+        a.transientFor(other, window);
+        equip(satellites.emplace_back(Satellite{other}));
+    }
+    /// Before `other` is destroyed.
+    void removeSatellite(Object other) {
+        const auto found = std::ranges::find(satellites, other, &Satellite::window);
+        if (found == satellites.end())
+            return;
+        strip(*found);
+        a.transientFor(other, nullptr);
+        satellites.erase(found);
+    }
+    /// For tests: the satellites of this window, and those the shortcuts of the menu answer in.
+    [[nodiscard]] std::pair<std::size_t, std::size_t> satelliteCounts() const {
+        return {satellites.size(), static_cast<std::size_t>(std::ranges::count_if(satellites, [](const Satellite& satellite) {
+                    return satellite.shortcuts != nullptr;
+                }))};
     }
 
     /// Once the window is mapped: follows its normal position. `known` is where it was put, should it open maximized.
@@ -746,12 +820,10 @@ public:
             a.setSensitive(title, item.enabled ? 1 : 0);
             title = a.nextSibling(title);
         }
-        shortcuts = a.shortcutControllerNew();
-        a.propagationPhase(shortcuts, 1);  // GTK_PHASE_CAPTURE: before the page sees the key
-        for (const auto& [accelerator, action] : accelerators)
-            if (const auto trigger = a.triggerParse(accelerator.c_str()))
-                a.addShortcut(shortcuts, a.shortcutNew(trigger, a.namedAction(action.c_str())));
-        a.addController(window, shortcuts);
+        menuAccelerators = std::move(accelerators);
+        shortcuts        = addShortcuts(window, menuGroup);
+        for (auto& satellite : satellites)
+            equip(satellite);
         return {};
     }
 

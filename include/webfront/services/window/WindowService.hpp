@@ -132,31 +132,36 @@ public:
                 check(window.setGlobalShortcuts(shortcuts, notify(caller, "global", generation)));
             });
         // A window of the application's own pages: the page is a reference under the application's origin, never a URL.
-        application.cppFunction(
-            "webfront.services.window.openWindow",
-            [&app = application](UI caller, std::string page, std::string title, std::int32_t width, std::int32_t height, std::string rememberAs) {
-                requireView(caller);
-                if (!validPage(page) || !frontend::validTitle(title) || width < 0 || height < 0)
-                    fail(frontend::WindowFailure::invalid);
-                if (!App::canShowSecondaryWindow())
-                    fail(frontend::WindowFailure::unsupported);
-                WindowOptions options{.title = std::move(title), .rememberAs = std::move(rememberAs)};
-                if (width > 0)
-                    options.width = width;
-                if (height > 0)
-                    options.height = height;
-                return onExecutor<void>(app.uiExecutor(), [&app, page = std::move(page), options = std::move(options)] {
-                    try {
-                        app.openSecondaryWindow(page, options);
-                    } catch (const std::invalid_argument&) {
+        // openSatellite opens it as a satellite of the first window (WindowOptions::satellite); it is a function of its
+        // own so that a page built with an earlier package still calls openWindow as it did.
+        for (const bool satellite : {false, true})
+            application.cppFunction(
+                satellite ? "webfront.services.window.openSatellite" : "webfront.services.window.openWindow",
+                [&app = application,
+                 satellite](UI caller, std::string page, std::string title, std::int32_t width, std::int32_t height, std::string rememberAs) {
+                    requireView(caller);
+                    if (!validPage(page) || !frontend::validTitle(title) || width < 0 || height < 0)
                         fail(frontend::WindowFailure::invalid);
-                    } catch (const std::logic_error&) {
-                        fail(frontend::WindowFailure::notOpen);
-                    } catch (const std::runtime_error&) {
-                        fail(frontend::WindowFailure::failed);
-                    }
+                    if (!App::canShowSecondaryWindow())
+                        fail(frontend::WindowFailure::unsupported);
+                    WindowOptions options{.title = std::move(title), .rememberAs = std::move(rememberAs)};
+                    options.satellite = satellite;
+                    if (width > 0)
+                        options.width = width;
+                    if (height > 0)
+                        options.height = height;
+                    return onExecutor<void>(app.uiExecutor(), [&app, page = std::move(page), options = std::move(options)] {
+                        try {
+                            app.openSecondaryWindow(page, options);
+                        } catch (const std::invalid_argument&) {
+                            fail(frontend::WindowFailure::invalid);
+                        } catch (const std::logic_error&) {
+                            fail(frontend::WindowFailure::notOpen);
+                        } catch (const std::runtime_error&) {
+                            fail(frontend::WindowFailure::failed);
+                        }
+                    });
                 });
-            });
         application.cppFunction("webfront.services.window.closeWindow", [&app = application](UI caller, std::string page) {
             requireView(caller);
             if (!validPage(page))

@@ -1512,6 +1512,45 @@ int checkWindowServices() {
     return 0;
 }
 
+// Whether the system holds the secondary window showing `page` as a satellite of the first window: "owned" or "free", and
+// under WebKitGTK whether the shortcuts of the menu were given to it. On the interface thread.
+std::string ownerOf([[maybe_unused]] const std::string& page) {
+#if defined(WEBFRONT_EMBED_WKWEBVIEW) && defined(__APPLE__)
+    if constexpr (std::same_as<Frontend, webfront::frontend::WKWebViewFrontend>) {
+        namespace wk        = webfront::frontend::detail::wkwebview;
+        const auto& windows = wk::Windows::instance();
+        const auto  found   = windows.secondary.find(page);
+        if (found == windows.secondary.end() || !windows.primary)
+            return "absent";
+        return wk::send(found->second->window, "parentWindow") == windows.primary->window ? "owned" : "free";
+    }
+#endif
+#if defined(WEBFRONT_EMBED_WEBVIEW2) && defined(_WIN32)
+    if constexpr (std::same_as<Frontend, webfront::frontend::WebView2Frontend>) {
+        const auto& windows = webfront::frontend::detail::webview2::Windows::instance();
+        const auto  found   = windows.secondary.find(page);
+        if (found == windows.secondary.end() || !windows.primary)
+            return "absent";
+        return GetWindow(found->second->window, GW_OWNER) == windows.primary->window ? "owned" : "free";
+    }
+#endif
+#if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
+    if constexpr (std::same_as<Frontend, webfront::frontend::WebKitGTKFrontend>) {
+        namespace gtk       = webfront::frontend::detail::webkitgtk;
+        const auto& windows = gtk::Windows::instance();
+        const auto  found   = windows.secondary.find(page);
+        if (found == windows.secondary.end() || !windows.primary)
+            return "absent";
+        if (gtk::windowApi().transientOf(found->second->window) != windows.primary->window)
+            return "free";
+        // One satellite, with the controller of the menu's shortcuts.
+        const auto counts = windows.primary->control->satelliteCounts();
+        return counts == std::pair<std::size_t, std::size_t>{1, 1} ? "owned" : "owned without the shortcuts";
+    }
+#endif
+    return "unknown";
+}
+
 // A page of a secondary window reaches its own window through the service, never the first one, and C++ is told which
 // window a connection comes from (UI::windowPage).
 int checkWindowCaller() {
@@ -1520,6 +1559,7 @@ int checkWindowCaller() {
         std::mutex               mutex;
         std::string              answer;
         std::string              opened;
+        std::string              owners;
         std::vector<std::thread> openers;
         const auto               report = windowReport({.documentRoot = std::filesystem::current_path()}, "window-caller.html", [&](WindowApp& app) {
             // Off the server's thread, which openSecondaryWindow() would hold until the window exists.
@@ -1554,11 +1594,33 @@ int checkWindowCaller() {
                 std::scoped_lock lock{mutex};
                 return opened;
             });
+            // Off the server's thread, as the interface thread is waited for.
+            app.cppFunction("readOwners", [&] {
+                std::scoped_lock lock{mutex};
+                openers.emplace_back([&] {
+                    std::string read;
+                    try {
+                        webfront::frontend::invokeOnUIThread(app.uiExecutor(), [&] {
+                            read = "opened:" + ownerOf("window-caller.html?name=opened") + ",second:" + ownerOf(second);
+                        });
+                    } catch (const std::exception& error) {
+                        read = std::string("not read: ") + error.what();
+                    }
+                    std::scoped_lock done{mutex};
+                    owners = std::move(read);
+                });
+            });
+            app.cppFunction("ownersResult", [&] {
+                std::scoped_lock lock{mutex};
+                return owners;
+            });
         });
         for (auto& opener : openers)
             opener.join();
         std::cout << "window-caller: " << report << std::endl;
-        if (report != std::string("ok:Second window|") + second + "|Opened by the page|closed:true|again:false|window:window-caller.html?name=opened:0")
+        if (report
+            != std::string("ok:Second window|") + second
+                   + "|Opened by the page|opened:owned,second:free|closed:true|again:false|window:window-caller.html?name=opened:0")
             throw std::runtime_error("The window service did not act on the calling window: " + report);
     }
     return 0;

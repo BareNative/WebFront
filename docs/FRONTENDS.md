@@ -72,8 +72,8 @@ on a command line or in a URL.
 `maximized`, `fullscreen`, `frameless`, `alwaysOnTop`, `minimumWidth` and `minimumHeight` set the initial state,
 decoration and smallest size of the window. Every embedded frontend applies them; a window manager or compositor may not
 honour them, and always-on-top is not available under Wayland. A frameless window has no close button: the page offers
-one (under WKWebView the title bar becomes transparent and its buttons are hidden). The system browser ignores all of
-this.
+one (under WKWebView the title bar becomes transparent and its buttons are hidden). `satellite` makes a secondary
+window a [satellite](#satellite-windows) of the first one. The system browser ignores all of this.
 
 `WebFrontConfig::window` (`webfront::WindowOptions`: `title`, `width`, `height`) sets the initial window of the
 embedded frontends (WebKitGTK, CEF, WebView2, WKWebView); the system browser ignores it. An empty title selects the
@@ -155,7 +155,7 @@ use the service. A page acts on the window it lives in: the page of a secondary 
 window, and its context menu opens there. The application menu of macOS, the notification icon and the global shortcuts
 belong to the application whichever window sets them: the last call wins, and its selections go to the page that made it.
 
-`openWindow(page, {title, width, height, rememberAs})` opens a page of the application in a window of its own, as
+`openWindow(page, {title, width, height, rememberAs, satellite})` opens a page of the application in a window of its own, as
 `openSecondaryWindow()` does, and `closeWindow(page)` closes it. The page is a reference under the application's origin,
 never a URL, and `window.unsupported` answers where the frontend has one window only (CEF).
 
@@ -187,6 +187,23 @@ GTK 4 reports no window move, so WebKitGTK samples the position every 100 ms to 
 manager maximized or full-screened it; a sample counts once the next one agrees. A window moved and then maximized within
 about 200 ms of that move therefore reopens at its previous normal position, never at a wrong one. CEF reports the
 position as unsupported in a Wayland session (`XDG_SESSION_TYPE=wayland`), even though an X server may be reachable.
+
+### Satellite windows
+
+A secondary window opened with `WindowOptions::satellite` (or `satellite: true` from the page) is a tool window of the
+first one, such as an instrument beside a workbench: it stays above the first window, without rising above the windows of
+other programs, and the shortcuts of the application menu answer while it has the keyboard, so that a shortcut set with
+`setMenu` on the first window does not stop working when the user clicks in the satellite. The first window ignores the
+option, and a window keeps what it was opened as.
+
+| Frontend | Mechanism | What the system adds |
+| --- | --- | --- |
+| WKWebView | a child window of the first one (`addChildWindow:ordered:`); the menu bar is the application's | it moves with the first window; a hidden application's satellite is not attached |
+| WebView2 | a window owned by the first one; keys the page does not take are matched against the first window's menu | no taskbar button; it leaves the screen while the first window is minimized and is destroyed with it |
+| WebKitGTK | `gtk_window_set_transient_for`; a shortcut controller of its own for the menu's shortcuts | the window manager decides the stacking: the automated tests, which run without one, check the relation and not its effect |
+
+The selections reach the handler given with the menu, in the first window's page when the page set it. A context menu, the
+tray and the global shortcuts are unchanged.
 
 ## Preferences
 

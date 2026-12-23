@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- A secondary window can be a satellite of the first one: it stays above it, and the shortcuts of the application menu answer while it has the keyboard (`WindowOptions::satellite`, `satellite` of `openWindow()` in the page's window service; [satellite windows](FRONTENDS.md#satellite-windows), #1191)
 - A page keeps values between sessions in a file of the application, the same in every frontend and at every port, where `localStorage` follows the origin and the engine's profile: the optional service `webfront::services::Preferences` and `preferences()` of `@webfront/services` ([preferences](FRONTENDS.md#preferences), #1189)
 - C++ shows a file dialog of the system over its window (open one or several files, choose a folder, save) and receives the paths, which the page never reads: `WindowControl::showFileDialog()`, the feature `fileDialogs` and the test injection `ViewOptions::answerFileDialog` ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1188)
 - On Windows, an application that sets `win32surface::Options::profileFolder` measures the overlay once: `qualifyOverlay()` takes the proof back at the next starts until the runtime, Windows, a driver or a display setting changes ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#one-measure-for-several-starts), #1183)

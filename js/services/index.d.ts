@@ -57,9 +57,10 @@ export interface WindowService {
     setTitle(title: string): Promise<void>;
     /**
      * Opens a page of the application (a reference under its origin, never a URL) in a window of its own, or brings the
-     * window already showing it to the front. `window.unsupported` where the frontend has one window only.
+     * window already showing it to the front. `window.unsupported` where the frontend has one window only. A `satellite`
+     * stays above the first window, and the shortcuts of the application menu answer while it has the keyboard.
      */
-    openWindow(page: string, options?: {title?: string; width?: number; height?: number; rememberAs?: string}): Promise<void>;
+    openWindow(page: string, options?: {title?: string; width?: number; height?: number; rememberAs?: string; satellite?: boolean}): Promise<void>;
     /** Closes the window showing `page`; false when none is open. */
     closeWindow(page: string): Promise<boolean>;
     /**

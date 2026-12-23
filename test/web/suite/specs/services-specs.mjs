@@ -155,8 +155,10 @@ describe('Optional @webfront/services package', () => {
         const view = windowService({bridge, target: {}});
         await view.openWindow('scope.html', {title: 'Scope', width: 640.4});
         await view.openWindow('plain.html');
+        await view.openWindow('probe.html', {satellite: true});
         expect(await view.closeWindow('scope.html')).toBeTrue();
         expect(bridge.calls).toEqual([['openWindow', 'scope.html', 'Scope', 640, 0, ''], ['openWindow', 'plain.html', '', 0, 0, ''],
+            ['openSatellite', 'probe.html', '', 0, 0, ''],
             ['closeWindow', 'scope.html']]);
         view.dispose();
     });
