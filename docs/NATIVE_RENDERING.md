@@ -528,6 +528,7 @@ demonstrated, refused and not tested.
 | `NativeInput.hpp` | `RoutedInput`, `MouseStream`: what the desktop adapters share |
 | `Routing.hpp` | `Recipient`, `Route`, `ReleaseCause`, `RegionsState`, `InputRouter` |
 | `RegionChannel.hpp` | `RegionChannel`, `regionSetOfPage` |
+| `OverlayMemory.hpp` | `OverlayMemory`, `overlayTextName`: the proof of an overlay kept from one start to the next, used by the Windows window ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#one-measure-for-several-starts)) |
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
 | `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
 | `ImageSink.hpp` | `ImageSink`, `DmabufFormat`, `DmabufImage`, `DmabufPlane`, `CpuImage`, `fourccArgb8888`, `fourccXrgb8888` (the surface of kind `imageSink`) |

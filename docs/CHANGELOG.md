@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- On Windows, an application that sets `win32surface::Options::profileFolder` measures the overlay once: `qualifyOverlay()` takes the proof back at the next starts until the runtime, Windows, a driver or a display setting changes ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#one-measure-for-several-starts), #1183)
 - `qualifyOverlay()` no longer fills the Windows window with its test colours: they show only in a few pixels around the points read, and `win32surface::Options::background` colours the rest, also before the first frame ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#how-the-proof-is-made), #1171)
 - `webfront::frontend::win32surface::DpiScope` gives a render thread of the host the DPI awareness it needs to present into the lent Windows window; without it the scene is stretched above 100 % ([Windows guide](NATIVE_RENDERING_WINDOWS.md#geometry-and-dpi), #1170)
 - The pointer, wheel and gesture events of a native scene say which of Shift, Control, Alt and Meta were held, in `modifiers` ([input routing](NATIVE_RENDERING.md#input-routing), #1169)
