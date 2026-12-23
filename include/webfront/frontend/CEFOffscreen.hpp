@@ -67,14 +67,14 @@ struct OffscreenShared {
     std::size_t                           browsers{0};
     struct Closer {
         std::weak_ptr<void>   view;
-        std::function<void()> close;   // closes its browser
+        std::function<void()> close;             // closes its browser
     };
-    std::vector<Closer>      closers;  // of the views still there
+    std::vector<Closer>              closers;    // of the views still there
     std::vector<std::weak_ptr<void>> proofRuns;  // the runs of the proof of shared images that are open, one per exchange
-    frontend::UIExecutorHost host;
-    bool                     running{false};
-    bool                     accelerated{false};
-    bool                     wayland{false};  ///< Accelerated on a Wayland session: the one platform whose images can be read.
+    frontend::UIExecutorHost         host;
+    bool                             running{false};
+    bool                             accelerated{false};
+    bool                             wayland{false};  ///< Accelerated on a Wayland session: the one platform whose images can be read.
 
     void requestPump(std::chrono::milliseconds delay) {
         std::function<void()> call;
@@ -672,7 +672,8 @@ public:
             fourcc = graphics::fourccArgb8888;
         else if (info.format == CEF_COLOR_TYPE_RGBA_8888)
             fourcc = 0x34324241;
-        if (fourcc == 0 || info.plane_count <= 0 || info.plane_count > kAcceleratedPaintMaxPlanes || info.extra.coded_size.width <= 0 || info.extra.coded_size.height <= 0) {
+        if (fourcc == 0 || info.plane_count <= 0 || info.plane_count > kAcceleratedPaintMaxPlanes || info.extra.coded_size.width <= 0
+            || info.extra.coded_size.height <= 0) {
             run->exchange.setProof(graphics::UiProofState::refused, "CEF lent a test image of an unknown format or with no plane", run->epoch);
             run->finish();
             return;
@@ -692,7 +693,9 @@ public:
     }
     void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const void*, int, int) override {
         if (type == PET_VIEW && !run->settled && loaded) {
-            run->exchange.setProof(graphics::UiProofState::refused, "CEF painted the test image in memory: this session has no accelerated painting", run->epoch);
+            run->exchange.setProof(graphics::UiProofState::refused,
+                                   "CEF painted the test image in memory: this session has no accelerated painting",
+                                   run->epoch);
             run->finish();
         }
     }
@@ -720,7 +723,8 @@ private:
 
 /// Opens the test view of the proof of shared images for the device the exchange has now, when none was proved or begun, and
 /// arms its deadline. Interface thread. The view it belongs to is the one a refusal ends.
-inline void startOffscreenProof(graphics::UiTextureExchange exchange, const std::shared_ptr<OffscreenShared>& shared, const std::weak_ptr<OffscreenView>& view) {
+inline void
+startOffscreenProof(graphics::UiTextureExchange exchange, const std::shared_ptr<OffscreenShared>& shared, const std::weak_ptr<OffscreenView>& view) {
     if (exchange.composition() != graphics::Composition::uiTexture || !shared->running)
         return;
     // A proof the machine already settled, or one under way for a view that was replaced, now belongs to this view.
@@ -749,8 +753,8 @@ inline void startOffscreenProof(graphics::UiTextureExchange exchange, const std:
         exchange.setProof(graphics::UiProofState::pending);
     else
         return;
-    auto run   = std::make_shared<OffscreenProofRun>(OffscreenProofRun{exchange, view, shared, exchange.proofEpoch()});
-    run->self  = run;
+    auto run  = std::make_shared<OffscreenProofRun>(OffscreenProofRun{exchange, view, shared, exchange.proofEpoch()});
+    run->self = run;
     std::erase_if(shared->proofRuns, [](const auto& each) {
         return each.expired();
     });
@@ -771,7 +775,11 @@ inline void startOffscreenProof(graphics::UiTextureExchange exchange, const std:
                                    if (const auto target = weak.lock())
                                        target->closeNow();
                                }});
-    CefPostDelayedTask(TID_UI, new OffscreenDelayedCall([run] { run->expire(); }), 5000);
+    CefPostDelayedTask(TID_UI,
+                       new OffscreenDelayedCall([run] {
+                           run->expire();
+                       }),
+                       5000);
 }
     #endif
 

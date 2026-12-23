@@ -745,7 +745,8 @@ public:
 
     // ---- consumer ----
 
-    /// The last complete images, none while the proof of shared images is open or refused. Never waits for the browser: the same images are given again while nothing new was painted.
+    /// The last complete images, none while the proof of shared images is open or refused. Never waits for the browser: the same images are given again while
+    /// nothing new was painted.
     [[nodiscard]] std::expected<UiFrame, UiAcquireError> acquire() {
         std::lock_guard lock(core->mutex);
         if (core->stopped)

@@ -5,12 +5,14 @@
 // WebFront — tests/mobile
 // Role: The native side of the Android consumer: compiled from the headers of the AAR only, it reports the version of those headers
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: compiled by the consumer's own NDK build from the Prefab headers of the AAR only (RunAndroidConsumer.sh); keep it free of anything that needs the repository
+// LLM: compiled by the consumer's own NDK build from the Prefab headers of the AAR only (RunAndroidConsumer.sh); keep it free of anything that needs the
+// repository
 
-#include <jni.h>
 #include <webfront/WebFront.hpp>
 
 #include <string>
+
+#include <jni.h>
 
 extern "C" JNIEXPORT jstring JNICALL Java_org_webfront_consumer_MainActivity_headersVersion(JNIEnv* environment, jobject) {
     // The application's own code uses the library: a configuration is made here so that the headers are compiled and not only found.

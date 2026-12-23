@@ -414,11 +414,11 @@ public:
         auto relay = std::shared_ptr<ViewRelay>(new ViewRelay(options));
         auto state = relay->state;
         // The route first: it is the one a conflict can leave behind without harm, and its registration ends with `relay`.
-        relay->route              = app.addRoute(std::string(scripts::routePrefix), [harden = relay->harden, messages = relay->messages](const http::RouteRequest& request) {
+        relay->route = app.addRoute(std::string(scripts::routePrefix), [harden = relay->harden, messages = relay->messages](const http::RouteRequest& request) {
             if (request.path != scripts::sandboxPath)
                 return http::textReply(http::Response::notFound, "Not found");
             const auto nonce = transport::nonce();
-            auto       reply = http::textReply(http::Response::ok, scripts::sandboxDocument(nonce, harden->load(), messages->load()), "text/html; charset=utf-8");
+            auto reply = http::textReply(http::Response::ok, scripts::sandboxDocument(nonce, harden->load(), messages->load()), "text/html; charset=utf-8");
             reply.headers.emplace_back("Content-Security-Policy", scripts::sandboxPolicy(nonce));
             reply.headers.emplace_back("Cache-Control", "no-store");
             reply.headers.emplace_back("X-Content-Type-Options", "nosniff");
@@ -562,14 +562,16 @@ private:
         std::string            run;
     };
 
-    explicit ViewRelay(Options options) : state(std::make_shared<State>()), harden(std::make_shared<std::atomic<bool>>(options.hardenGlobals)),
+    explicit ViewRelay(Options options)
+        : state(std::make_shared<State>()),
+          harden(std::make_shared<std::atomic<bool>>(options.hardenGlobals)),
           messages(std::make_shared<std::atomic<std::uint32_t>>(options.maxMessages)) { }
 
-    std::shared_ptr<State>             state;
-    std::shared_ptr<std::atomic<bool>> harden;
+    std::shared_ptr<State>                      state;
+    std::shared_ptr<std::atomic<bool>>          harden;
     std::shared_ptr<std::atomic<std::uint32_t>> messages;
-    http::RouteTable::Registration     route;
-    UISubscription                     closedSubscription;
+    http::RouteTable::Registration              route;
+    UISubscription                              closedSubscription;
 };
 
 }  // namespace webfront::mcp::code

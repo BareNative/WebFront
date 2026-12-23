@@ -17,12 +17,6 @@
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/WebFront.hpp>
 
-#include <Block.h>
-#include <CoreGraphics/CGGeometry.h>
-#include <mach/mach.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
-
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -35,11 +29,17 @@
 #include <string_view>
 #include <vector>
 
+#include <Block.h>
+#include <CoreGraphics/CGGeometry.h>
+#include <mach/mach.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+
 extern "C" int UIApplicationMain(int, char**, id, id);
 
 namespace {
 
-using Clock = std::chrono::steady_clock;
+using Clock             = std::chrono::steady_clock;
 const auto processStart = Clock::now();
 
 template <typename Result = id, typename... Args>
@@ -72,9 +72,9 @@ std::string bundleResources() {
     return utf8(send(send(type("NSBundle"), "mainBundle"), "resourcePath"));
 }
 
-id webView = nullptr;
-id rootController = nullptr;
-id window  = nullptr;
+id          webView        = nullptr;
+id          rootController = nullptr;
+id          window         = nullptr;
 std::string outDirectory;
 std::string mode;
 double      firstRequestMs = -1;
@@ -84,7 +84,7 @@ double sinceStart() {
 }
 
 std::string residentMemory() {
-    task_vm_info_data_t info{};
+    task_vm_info_data_t    info{};
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
     if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS)
         return "-1";
@@ -106,13 +106,20 @@ std::vector<unsigned char> pattern(std::size_t size) {
     return bytes;
 }
 
-constexpr unsigned char gzipText[] = {31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 11, 79, 77, 114, 43, 202, 207, 43, 81, 72, 175, 202, 44, 80, 40, 207, 44, 201, 200, 47, 45, 81, 200, 75, 77, 207, 47, 201, 76, 44, 201, 204, 207, 211, 83, 8, 31, 85, 50, 170, 100, 84, 201, 168, 146, 81, 37, 212, 83, 2, 0, 220, 168, 195, 193, 120, 5, 0, 0};
+constexpr unsigned char gzipText[] = {31, 139, 8,   0,   0,   0,   0,   0,   0,   255, 11, 79,  77,  114, 43,  202, 207, 43,  81,  72,  175, 202, 44,
+                                      80, 40,  207, 44,  201, 200, 47,  45,  81,  200, 75, 77,  207, 47,  201, 76,  44,  201, 204, 207, 211, 83,  8,
+                                      31, 85,  50,  170, 100, 84,  201, 168, 146, 81,  37, 212, 83,  2,   0,   220, 168, 195, 193, 120, 5,   0,   0};
 
 // ---- the scheme handler -------------------------------------------------------------------------------------------------
 
-void respond(id task, id url, long status, const std::string& mime, const std::vector<unsigned char>& body, std::vector<std::pair<std::string, std::string>> headers = {}) {
-    id fields = send(type("NSMutableDictionary"), "new");
-    auto put = [&](const std::string& name, const std::string& value) {
+void respond(id                                               task,
+             id                                               url,
+             long                                             status,
+             const std::string&                               mime,
+             const std::vector<unsigned char>&                body,
+             std::vector<std::pair<std::string, std::string>> headers = {}) {
+    id   fields = send(type("NSMutableDictionary"), "new");
+    auto put    = [&](const std::string& name, const std::string& value) {
         send<void>(fields, "setObject:forKey:", text(value), text(name));
     };
     put("Content-Type", mime);
@@ -133,8 +140,8 @@ std::vector<unsigned char> fileBytes(const std::string& name) {
 
 std::vector<unsigned char> requestBody(id request, std::string& source) {
     if (id body = send(request, "HTTPBody")) {
-        source = "HTTPBody";
-        const auto size = send<std::size_t>(body, "length");
+        source            = "HTTPBody";
+        const auto  size  = send<std::size_t>(body, "length");
         const auto* bytes = send<const unsigned char*>(body, "bytes");
         return {bytes, bytes + size};
     }
@@ -158,37 +165,66 @@ std::vector<unsigned char> requestBody(id request, std::string& source) {
 void startTask(id, SEL, id, id task) {
     if (firstRequestMs < 0)
         firstRequestMs = sinceStart();
-    id request = send(task, "request");
-    id url     = send(request, "URL");
-    const auto path   = utf8(send(url, "path"));
-    const auto query  = utf8(send(url, "query"));
-    const auto method = utf8(send(request, "HTTPMethod"));
+    id         request = send(task, "request");
+    id         url     = send(request, "URL");
+    const auto path    = utf8(send(url, "path"));
+    const auto query   = utf8(send(url, "query"));
+    const auto method  = utf8(send(request, "HTTPMethod"));
     trace(method + " " + path);
     if (path == "/spike.html")
         return respond(task, url, 200, "text/html; charset=utf-8", fileBytes("spike.html"));
     if (path == "/module.js")
         return respond(task, url, 200, "text/javascript", fileBytes("module.js"));
     if (path == "/gzip.txt")
-        return respond(task, url, 200, "text/plain", {std::begin(gzipText), std::end(gzipText)}, {{"Content-Encoding", "gzip"}});
+        return respond(task,
+                       url,
+                       200,
+                       "text/plain",
+                       {
+                           std::begin(gzipText),
+                           std::end(gzipText)
+        },
+                       {{"Content-Encoding", "gzip"}});
     if (path == "/echo" && method == "POST") {
         std::string source;
-        auto body = requestBody(request, source);
-        return respond(task, url, 200, "application/octet-stream", body, {{"X-Body-Source", source}, {"X-Body-Length", std::to_string(body.size())}});
+        auto        body = requestBody(request, source);
+        return respond(task,
+                       url,
+                       200,
+                       "application/octet-stream",
+                       body,
+                       {
+                           {"X-Body-Source",                      source},
+                           {"X-Body-Length", std::to_string(body.size())}
+        });
     }
     if (path == "/down") {
         const auto size = static_cast<std::size_t>(std::strtoul(query.substr(query.find('=') + 1).c_str(), nullptr, 10));
         return respond(task, url, 200, "application/octet-stream", pattern(size));
     }
     if (path == "/blob.bin") {
-        const auto all   = pattern(4096);
-        const auto range = utf8(send(request, "valueForHTTPHeaderField:", text("Range")));
+        const auto    all   = pattern(4096);
+        const auto    range = utf8(send(request, "valueForHTTPHeaderField:", text("Range")));
         unsigned long first = 0, last = all.size() - 1;
         if (std::sscanf(range.c_str(), "bytes=%lu-%lu", &first, &last) == 2 && first <= last && last < all.size()) {
             std::vector<unsigned char> part(all.begin() + static_cast<long>(first), all.begin() + static_cast<long>(last) + 1);
-            return respond(task, url, 206, "application/octet-stream", part,
-                           {{"Content-Range", "bytes " + std::to_string(first) + "-" + std::to_string(last) + "/" + std::to_string(all.size())}});
+            return respond(task,
+                           url,
+                           206,
+                           "application/octet-stream",
+                           part,
+                           {
+                               {"Content-Range", "bytes " + std::to_string(first) + "-" + std::to_string(last) + "/" + std::to_string(all.size())}
+            });
         }
-        return respond(task, url, 200, "application/octet-stream", all, {{"Accept-Ranges", "bytes"}});
+        return respond(task,
+                       url,
+                       200,
+                       "application/octet-stream",
+                       all,
+                       {
+                           {"Accept-Ranges", "bytes"}
+        });
     }
     respond(task, url, 404, "text/plain", {'n', 'o', 't', ' ', 'f', 'o', 'u', 'n', 'd'});
 }
@@ -197,12 +233,12 @@ void stopTask(id, SEL, id, id) { }
 // ---- the message handler, with reply ------------------------------------------------------------------------------------
 
 struct Native {
-    int              size = 0, index = 0, remaining = 0;
-    std::string      expected;
+    int               size = 0, index = 0, remaining = 0;
+    std::string       expected;
     Clock::time_point begun;
-    std::string      json;
+    std::string       json;
 };
-Native native;
+Native    native;
 const int sizesToJs[] = {16, 1024, 32768, 262144, 1048576};
 
 void measureNext();
@@ -212,12 +248,14 @@ void completedEvaluation(id value, id) {
     }
     if (--native.remaining > 0) {
         native.begun = native.begun;  // one clock for the whole series
-        send<void>(webView, "evaluateJavaScript:completionHandler:", text("spikeEcho(\"" + native.expected + "\")"),
-                   ^(id nextValue, id nextError) { completedEvaluation(nextValue, nextError); });
+        send<void>(webView, "evaluateJavaScript:completionHandler:", text("spikeEcho(\"" + native.expected + "\")"), ^(id nextValue, id nextError) {
+            completedEvaluation(nextValue, nextError);
+        });
         return;
     }
     const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - native.begun).count();
-    native.json += "\"" + std::to_string(native.size) + "\":{\"evaluateJavaScript_ms_per_call\":" + std::to_string(elapsed / (native.size <= 1024 ? 100 : 20)) + "},";
+    native.json += "\"" + std::to_string(native.size) + "\":{\"evaluateJavaScript_ms_per_call\":" + std::to_string(elapsed / (native.size <= 1024 ? 100 : 20))
+                   + "},";
     ++native.index;
     measureNext();
 }
@@ -231,8 +269,9 @@ void measureNext() {
     native.remaining = native.size <= 1024 ? 100 : 20;
     native.expected  = std::string(static_cast<std::size_t>(native.size), 'x');
     native.begun     = Clock::now();
-    send<void>(webView, "evaluateJavaScript:completionHandler:", text("spikeEcho(\"" + native.expected + "\")"),
-               ^(id value, id error) { completedEvaluation(value, error); });
+    send<void>(webView, "evaluateJavaScript:completionHandler:", text("spikeEcho(\"" + native.expected + "\")"), ^(id value, id error) {
+        completedEvaluation(value, error);
+    });
 }
 
 using Reply = void (^)(id, id);
@@ -244,8 +283,8 @@ void received(id, SEL, id, id message, Reply reply) {
     if (name == "echo") {
         reply(body, nullptr);
     } else if (name == "report") {
-        auto json = utf8(body);
-        const auto head = json.rfind('}');
+        auto       json  = utf8(body);
+        const auto head  = json.rfind('}');
         const auto extra = ",\"native\":{\"mode\":\"" + mode + "\",\"firstResourceRequest_ms\":" + std::to_string(firstRequestMs)
                            + ",\"reportedAt_ms\":" + std::to_string(sinceStart()) + ",\"physFootprint_bytes\":" + residentMemory() + "}";
         if (head != std::string::npos)
@@ -262,19 +301,20 @@ void received(id, SEL, id, id message, Reply reply) {
 
 struct SpikeFrontend {
     static constexpr webfront::frontend::Action action{webfront::frontend::Action::keepServerRunning};
-    static constexpr bool requiresMainThread = false;
-    static void initialize() { }
-    static void launch(std::string_view, std::string_view, std::string_view) { }
-    static void open(std::string_view, std::string_view) { }
-    static void open(std::string_view, std::string_view, std::string_view) { }
+    static constexpr bool                       requiresMainThread = false;
+    static void                                 initialize() { }
+    static void                                 launch(std::string_view, std::string_view, std::string_view) { }
+    static void                                 open(std::string_view, std::string_view) { }
+    static void                                 open(std::string_view, std::string_view, std::string_view) { }
 };
-using LoopbackApp = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS, webfront::fs::NativeDebugFS>, SpikeFrontend>;
+using LoopbackApp =
+    webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS, webfront::fs::NativeDebugFS>, SpikeFrontend>;
 std::unique_ptr<LoopbackApp> loopback;
 
 BOOL launched(id, SEL, id, id) {
-    outDirectory = environment("SPIKE_OUT", "/tmp");
-    mode = environment("SPIKE_MODE", "direct");
-    id configuration = send(type("WKWebViewConfiguration"), "new");
+    outDirectory              = environment("SPIKE_OUT", "/tmp");
+    mode                      = environment("SPIKE_MODE", "direct");
+    id          configuration = send(type("WKWebViewConfiguration"), "new");
     std::string address;
     if (mode == "direct") {
         Class handlerClass = objc_allocateClassPair(reinterpret_cast<Class>(type("NSObject")), "SpikeSchemeHandler", 0);
@@ -304,7 +344,7 @@ BOOL launched(id, SEL, id, id) {
     for (const char* name : {"echo", "report"})
         send<void>(manager, "addScriptMessageHandlerWithReply:contentWorld:name:", handler, send(type("WKContentWorld"), "pageWorld"), text(name));
     const CGRect bounds = send<CGRect>(send(type("UIScreen"), "mainScreen"), "bounds");
-    webView = send(send(type("WKWebView"), "alloc"), "initWithFrame:configuration:", bounds, configuration);
+    webView             = send(send(type("WKWebView"), "alloc"), "initWithFrame:configuration:", bounds, configuration);
     if (send<BOOL>(webView, "respondsToSelector:", sel_registerName("setInspectable:")))
         send<void>(webView, "setInspectable:", static_cast<BOOL>(true));
     id controller = send(type("UIViewController"), "new");

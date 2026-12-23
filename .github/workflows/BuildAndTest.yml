@@ -1275,7 +1275,7 @@ jobs:
   sanitizers:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'master')
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60  # a build with an empty compiler cache alone takes 43 minutes
     strategy:
       fail-fast: false
       matrix:

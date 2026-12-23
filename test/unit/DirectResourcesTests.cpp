@@ -23,8 +23,8 @@
     #include <chrono>
     #include <cstddef>
     #include <cstdint>
-    #include <filesystem>
     #include <cstring>
+    #include <filesystem>
     #include <functional>
     #include <memory>
     #include <mutex>
@@ -57,10 +57,17 @@ constexpr std::string_view compressedText = "stored compressed, served as text t
 struct CompressedFS {
     CompressedFS(std::filesystem::path /*docRoot*/) { }
     static std::optional<fs::File> open(std::filesystem::path file) {
-        static constexpr std::array<std::uint64_t, 11> data{
-        0x1f8b080000000000, 0x02ffddccb10d8030, 0x1003c09e293c004b, 0xbd780b529047b115,
-        0x181fe6a0bde2e41a, 0x4c6c755e83127385, 0x38e64721988fe142, 0x6036def011461685,
-        0x5e46e75e6e612efa, 0xd1f1020fe27cc010, 0x0100000000000000};
+        static constexpr std::array<std::uint64_t, 11> data{0x1f8b080000000000,
+                                                            0x02ffddccb10d8030,
+                                                            0x1003c09e293c004b,
+                                                            0xbd780b529047b115,
+                                                            0x181fe6a0bde2e41a,
+                                                            0x4c6c755e83127385,
+                                                            0x38e64721988fe142,
+                                                            0x6036def011461685,
+                                                            0x5e46e75e6e612efa,
+                                                            0xd1f1020fe27cc010,
+                                                            0x0100000000000000};
         if (file.relative_path().string() != "stored.txt")
             return {};
         return fs::File{data, 83, "gzip"};
@@ -291,28 +298,28 @@ const Scenario directServer{"An application that does not listen answers its dir
                             }};
 
 const Scenario directCompressed{"A direct view, which negotiates no coding, gets a compressed asset decoded", {"direct"}, [] {
-                                      DirectGzip app{
-                                          WebFrontConfig{.directView = true, .listen = false}
-                                      };
-                                      const Running<DirectGzip> running{app};
-                                      std::string               expected;
-                                      for (int line = 0; line < 4; ++line)
-                                          expected += compressedText;
+                                    DirectGzip app{
+                                        WebFrontConfig{.directView = true, .listen = false}
+                                    };
+                                    const Running<DirectGzip> running{app};
+                                    std::string               expected;
+                                    for (int line = 0; line < 4; ++line)
+                                        expected += compressedText;
 
-                                      then("without Accept-Encoding, as the adapters ask, the text arrives and no coding is announced", [&] {
-                                          const auto reply = ask(app, {.target = "/stored.txt"});
-                                          requireEqual(reply.status, 200);
-                                          requireEqual(reply.body, expected);
-                                          require(!reply.header("Content-Encoding").has_value());
-                                          requireEqual(std::string(reply.header("Vary").value_or("")), std::string("Accept-Encoding"));
-                                      });
-                                      then("a request that accepts gzip gets the stored bytes, which shows the asset is compressed", [&] {
-                                          const auto reply = ask(app, {.target = "/stored.txt", .headers = {{"Accept-Encoding", "gzip"}}});
-                                          requireEqual(reply.status, 200);
-                                          requireEqual(std::string(reply.header("Content-Encoding").value_or("")), std::string("gzip"));
-                                          require(reply.body.starts_with("\x1f\x8b"));
-                                      });
-                                  }};
+                                    then("without Accept-Encoding, as the adapters ask, the text arrives and no coding is announced", [&] {
+                                        const auto reply = ask(app, {.target = "/stored.txt"});
+                                        requireEqual(reply.status, 200);
+                                        requireEqual(reply.body, expected);
+                                        require(!reply.header("Content-Encoding").has_value());
+                                        requireEqual(std::string(reply.header("Vary").value_or("")), std::string("Accept-Encoding"));
+                                    });
+                                    then("a request that accepts gzip gets the stored bytes, which shows the asset is compressed", [&] {
+                                        const auto reply = ask(app, {.target = "/stored.txt", .headers = {{"Accept-Encoding", "gzip"}}});
+                                        requireEqual(reply.status, 200);
+                                        requireEqual(std::string(reply.header("Content-Encoding").value_or("")), std::string("gzip"));
+                                        require(reply.body.starts_with("\x1f\x8b"));
+                                    });
+                                }};
 
 const Scenario directConfiguration{"A direct view is configured explicitly, and refused where it cannot be shown", {"direct"}, [] {
                                        then("an application that neither listens nor has a direct view is refused", [] {

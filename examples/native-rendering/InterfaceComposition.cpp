@@ -19,7 +19,6 @@
 #include "Presenter.hpp"
 #include "VulkanInterfaceEngine.hpp"
 #include "X11InputMethod.hpp"
-
 #include <webfront/components/graphics/NativeInput.hpp>
 
 #include <chrono>
@@ -77,10 +76,10 @@ struct Options {
     bool        animated{false};
     bool        resize{false};
     bool        popup{false};
-    std::string measure{};      ///< A directory: the run is recorded there instead of checked.
+    std::string measure{};         ///< A directory: the run is recorded there instead of checked.
     bool        engineOnly{false};
-    bool        inputs{false};  ///< While measuring, a key every quarter of a second.
-    bool        ime{false};     ///< Type into the page for `seconds`: the window's keys go through the X input method.
+    bool        inputs{false};     ///< While measuring, a key every quarter of a second.
+    bool        ime{false};        ///< Type into the page for `seconds`: the window's keys go through the X input method.
     bool        imeInject{false};  ///< Check the page's side of a composition with events given to the view, no input method.
     int         width{960};
     int         height{540};
@@ -249,9 +248,9 @@ int run(const Options& options) {
         browser = ui;
         loop.wake();
     });
-    std::string           focused;  // the field of the page that has the focus, and what each holds
-    std::string           typedField, typedValue;
-    bool                  fieldChanged{false};
+    std::string focused;  // the field of the page that has the focus, and what each holds
+    std::string typedField, typedValue;
+    bool        fieldChanged{false};
     app.cppFunction("ui.field", [&](std::string id) {
         {
             const std::scoped_lock lock{mutex};
@@ -476,7 +475,7 @@ int run(const Options& options) {
             std::printf("input method: injected events only (no real input method)\n");
         } else {
             nativerendering::X11InputMethod method;
-            const bool real = method.open(window.display, window.handle);
+            const bool                      real = method.open(window.display, window.handle);
             std::printf("input method: %s\n", real ? "a real one answered" : "none answered: plain keys only");
             method.focus(true);
             bool open = true;
@@ -501,7 +500,8 @@ int run(const Options& options) {
                         if (key.kind == nativerendering::XimKey::Kind::text) {
                             view->container->commit(key.text);
                         } else {
-                            const bool     ascii     = key.text.size() == 1 && static_cast<unsigned char>(key.text[0]) >= 0x20 && static_cast<unsigned char>(key.text[0]) < 0x7f;
+                            const bool     ascii     = key.text.size() == 1 && static_cast<unsigned char>(key.text[0]) >= 0x20
+                                                       && static_cast<unsigned char>(key.text[0]) < 0x7f;
                             const char32_t character = ascii ? static_cast<char32_t>(static_cast<unsigned char>(key.text[0])) : U'\0';
                             if (down && !ascii && key.text.size() > 0 && static_cast<unsigned char>(key.text[0]) >= 0x80) {
                                 view->container->commit(key.text);  // a character beyond ASCII: typed as text
@@ -509,7 +509,7 @@ int run(const Options& options) {
                             }
                             // The key, not what Shift made of it: the symbol of its first level gives the virtual key.
                             const KeySym base = XLookupKeysym(&event.xkey, 0) != NoSymbol ? XLookupKeysym(&event.xkey, 0) : key.symbol;
-                            int            code      = 0;
+                            int          code = 0;
                             if (base >= XK_a && base <= XK_z)
                                 code = static_cast<int>(base - XK_a + 'A');
                             else if (base >= XK_A && base <= XK_Z)
@@ -542,30 +542,59 @@ int run(const Options& options) {
                                 code = 0x2e;
                             else if (base < 0x80)  // punctuation: the virtual key of the US layout's key that types it
                                 switch (base) {
-                                    case ';': code = 0xba; break;
-                                    case '=': code = 0xbb; break;
-                                    case ',': code = 0xbc; break;
-                                    case '-': code = 0xbd; break;
-                                    case '.': code = 0xbe; break;
-                                    case '/': code = 0xbf; break;
-                                    case '`': code = 0xc0; break;
-                                    case '[': code = 0xdb; break;
-                                    case '\\': code = 0xdc; break;
-                                    case ']': code = 0xdd; break;
-                                    case '\'': code = 0xde; break;
-                                    default: break;
+                                    case ';':
+                                        code = 0xba;
+                                        break;
+                                    case '=':
+                                        code = 0xbb;
+                                        break;
+                                    case ',':
+                                        code = 0xbc;
+                                        break;
+                                    case '-':
+                                        code = 0xbd;
+                                        break;
+                                    case '.':
+                                        code = 0xbe;
+                                        break;
+                                    case '/':
+                                        code = 0xbf;
+                                        break;
+                                    case '`':
+                                        code = 0xc0;
+                                        break;
+                                    case '[':
+                                        code = 0xdb;
+                                        break;
+                                    case '\\':
+                                        code = 0xdc;
+                                        break;
+                                    case ']':
+                                        code = 0xdd;
+                                        break;
+                                    case '\'':
+                                        code = 0xde;
+                                        break;
+                                    default:
+                                        break;
                                 }
-                            const unsigned held = event.xkey.state;
-                            const webfront::cef::KeyModifiers modifiers{
-                                .shift = (held & ShiftMask) != 0, .control = (held & ControlMask) != 0, .alt = (held & Mod1Mask) != 0, .meta = (held & Mod4Mask) != 0};
-                            view->container->key({.down = down, .code = code, .nativeCode = static_cast<int>(event.xkey.keycode), .character = down ? character : 0, .modifiers = modifiers});
+                            const unsigned                    held = event.xkey.state;
+                            const webfront::cef::KeyModifiers modifiers{.shift   = (held & ShiftMask) != 0,
+                                                                        .control = (held & ControlMask) != 0,
+                                                                        .alt     = (held & Mod1Mask) != 0,
+                                                                        .meta    = (held & Mod4Mask) != 0};
+                            view->container->key({.down       = down,
+                                                  .code       = code,
+                                                  .nativeCode = static_cast<int>(event.xkey.keycode),
+                                                  .character  = down ? character : 0,
+                                                  .modifiers  = modifiers});
                         }
                     }
                 }
                 bool changed = false;
                 {
                     const std::scoped_lock lock{mutex};
-                    changed      = std::exchange(fieldChanged, false);
+                    changed = std::exchange(fieldChanged, false);
                 }
                 if (changed) {  // another field: what was being composed belongs to the one left
                     method.reset();
@@ -865,7 +894,8 @@ int main(int argc, char** argv) {
                 options.capture = value();
             else {
                 std::cerr << "usage: " << argv[0]
-                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--popup] [--ime | --ime-inject] [--measure dir [--engine-only] [--inputs]] [--seconds s] "
+                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--popup] [--ime | --ime-inject] [--measure dir [--engine-only] "
+                             "[--inputs]] [--seconds s] "
                              "[--device name] [--capture file.ppm]\n";
                 return 2;
             }

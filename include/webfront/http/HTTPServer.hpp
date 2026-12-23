@@ -2153,8 +2153,7 @@ private:
             } catch (const std::exception& error) {
                 log::debug("Closing a connection failed: {}", error.what());
             }
-        }
-        else if (upgradeHandler)
+        } else if (upgradeHandler)
             upgradeHandler(std::move(socket), exchange.space);
     }
 

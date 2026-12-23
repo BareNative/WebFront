@@ -55,7 +55,8 @@ inline std::string page(bool transparent) {
            + background
            + ";font:13px sans-serif}"
              "body>*{position:absolute;left:8px;box-sizing:border-box;margin:0}"
-             "#go{top:8px;width:80px;height:28px}#level{left:96px;top:8px;width:128px;height:28px}#first{top:40px;width:150px;height:22px}#second{top:66px;width:150px;height:22px}"
+             "#go{top:8px;width:80px;height:28px}#level{left:96px;top:8px;width:128px;height:28px}#first{top:40px;width:150px;height:22px}#second{top:66px;"
+             "width:150px;height:22px}"
              "#text{top:92px;width:220px;height:20px;line-height:20px;white-space:nowrap;background:#fff;user-select:text;-webkit-user-select:text}"
              "#choice{top:116px;width:120px;height:22px}#panel{top:142px;width:200px;height:50px;overflow:auto;background:#eee}"
              "#open{top:196px;width:80px;height:26px}#scene{top:228px;width:200px;height:90px;background:#246;touch-action:none}"

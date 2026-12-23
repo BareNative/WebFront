@@ -6,11 +6,11 @@
 // Role: A target of an application that includes the WebFront headers through the generated Swift Package.
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: built by RunIosConsumer.sh with SwiftPM; it proves the package exposes the headers and their dependencies
-#include "SwiftConsumer.h"
-
-#include <webfront/WebFront.hpp>
 #include <webfront/frontend/UIKitHost.hpp>
 #include <webfront/frontend/UIKitWKWebView.hpp>
+#include <webfront/WebFront.hpp>
+
+#include "SwiftConsumer.h"
 
 extern "C" unsigned long webfront_swift_consumer_size(void) {
     using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::DefaultFS, webfront::frontend::UIKitWKWebViewFrontend>;
