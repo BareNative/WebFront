@@ -63,6 +63,11 @@ struct WindowOptions {
     int minimumHeight{0};
     /// Keeps the window above the others, where the system allows it (not under Wayland).
     bool alwaysOnTop{false};
+    /// A secondary window only: a satellite of the first window. It stays above the first window (not above the windows
+    /// of other programs), and the shortcuts of the application menu answer while it has the keyboard. The system decides
+    /// the rest of what a window owned by another does (WKWebView: it moves with the first window; WebView2: it has no
+    /// taskbar button and leaves the screen while the first window is minimized). The first window ignores it.
+    bool satellite{false};
     /// Name under which the first window's position, size and state are kept when it closes and applied when it opens again;
     /// empty (the default) keeps nothing. Letters, digits, `.`, `_` and `-`, not starting with a dot (placementFile()).
     std::string rememberAs{};

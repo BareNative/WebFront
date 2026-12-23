@@ -488,12 +488,14 @@ struct Session : FailureState {
     std::chrono::milliseconds        startupTimeout{30000};  // the initial document must load within this interval
     /// A window opened beside the application's own (#616): it shares the network session (cookies, storage and downloads)
     /// of the first one, runs no loop of its own and reports its closing to `closedHook` instead of ending the loop.
-    Api::Object           sharedNetwork = nullptr;
-    bool                  secondary     = false;
-    std::string           page;    // the page of a secondary window: its control is published under it
-    WebProcessHandler     webProcessLost{};
-    std::string           appUrl;  // what the window loaded, loaded again after a lost web process
-    std::function<void()> closedHook;
+    Api::Object sharedNetwork = nullptr;
+    bool        secondary     = false;
+    // A satellite (WindowOptions::satellite): the control of the first window, null once that one is gone.
+    std::shared_ptr<GtkWindowControl*> ownerControl;
+    std::string                        page;    // the page of a secondary window: its control is published under it
+    WebProcessHandler                  webProcessLost{};
+    std::string                        appUrl;  // what the window loaded, loaded again after a lost web process
+    std::function<void()>              closedHook;
     /// Download folder; empty selects the user's XDG download folder, else the home folder.
     std::filesystem::path downloadDirectory;
     /// Test injection: answers <input type="file"> without a dialog (an empty list cancels). Unset shows the system dialog.
@@ -603,9 +605,15 @@ struct Session : FailureState {
         }
         downloads.clear();
     }
+    /// A satellite leaves the first window, if that one still lives, before its own window is destroyed.
+    void leaveOwner() {
+        if (const auto owner = std::exchange(ownerControl, nullptr); owner && *owner && window)
+            (*owner)->removeSatellite(window);
+    }
     void destroyWindow() {
         if (!window)
             return;
+        leaveOwner();
         if (windowHandler)
             a.disconnect(window, windowHandler);
         a.windowDestroy(std::exchange(window, nullptr));
@@ -644,8 +652,10 @@ struct Session : FailureState {
         a.loopQuit(loop);
         // A secondary window is destroyed later, from an idle callback: it disappears now, so that the close request that
         // reported it closed is not answered while the window is still on screen.
-        if (first && secondary && window)
+        if (first && secondary && window) {
+            leaveOwner();  // a closed satellite no longer answers the shortcuts of the first window's menu
             a.widgetVisible(window, 0);
+        }
         if (first && closedHook) {
             try {
                 closedHook();
@@ -1546,6 +1556,10 @@ inline void openSecondary(const std::string& address, const std::string& port, c
             session->answerScriptDialog = primary.answerScriptDialog;
             session->webProcessLost     = primary.webProcessLost;
             session->create(mode);
+            if (options.window.satellite && primary.control) {
+                primary.control->addSatellite(session->window);
+                session->ownerControl = primary.control->liveness();
+            }
             secondaryWindowControlsOf<WebKitGTKHost>().publish(file, *session->control);
             return session;
         },

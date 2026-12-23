@@ -293,7 +293,8 @@ struct Session {
     long                           previousActivationPolicy = 0;
     bool                           installed = false, running = false, closed = false, loaded = false;
     bool                           secondary = false;
-    std::string                    page;  // the page of a secondary window: its control is published under it
+    std::string                    page;                       // the page of a secondary window: its control is published under it
+    id                             ownerWindow     = nullptr;  // the first window, for a satellite: read while the window is created only
     id                             sharedDataStore = nullptr;
     std::function<void()>          closedHook;
     bool                           receivedResponse = false, committed = false;
@@ -428,8 +429,12 @@ struct Session {
         }
         closed = true;
         if (secondary) {
-            if (window)
+            if (window) {
+                // A satellite leaves the first window, which AppKit names while that window lives.
+                if (const auto parent = send(window, "parentWindow"))
+                    send<void>(parent, "removeChildWindow:", window);
                 send<void>(window, "orderOut:", static_cast<id>(nullptr));
+            }
             if (closedHook) {
                 try {
                     closedHook();
@@ -640,6 +645,10 @@ struct Session {
             // Nearly transparent, not hidden: an occluded window would suspend the page's animation frames.
             send<void>(window, "setAlphaValue:", 0.01);
             send<void>(window, "makeKeyAndOrderFront:", static_cast<id>(nullptr));
+            // A satellite is a child of the first window, above it (NSWindowAbove). Only a window on screen: becoming a
+            // child orders a window in, which would show a hidden one.
+            if (secondary && windowOptions.satellite && ownerWindow)
+                send<void>(ownerWindow, "addChildWindow:ordered:", window, 1L);
             send<void>(app, "activateIgnoringOtherApps:", static_cast<BOOL>(true));
             if (windowOptions.fullscreen)
                 static_cast<void>(control->setFullscreen(true));
@@ -1320,6 +1329,7 @@ inline void openSecondary(std::string_view address, std::string_view port, std::
             child->page            = std::string(page);
             child->trace.label     = std::string(page);  // its milestones are told from the first window's (#716)
             child->sharedDataStore = send(send(primary.view, "configuration"), "websiteDataStore");
+            child->ownerWindow     = primary.window;
             child->create();
             secondaryWindowControlsOf<WKWebViewFrontend>().publish(page, *child->control);
             return child;

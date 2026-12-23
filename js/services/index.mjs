@@ -122,8 +122,8 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
         title: async () => String(await guarded('title')),
         setTitle: title => guarded('setTitle', String(title)),
         /** Opens a page of the application in a window of its own, or brings the window already showing it to the front. */
-        openWindow: (page, {title = '', width = 0, height = 0, rememberAs = ''} = {}) =>
-            guarded('openWindow', String(page), String(title), Math.round(width), Math.round(height), String(rememberAs)),
+        openWindow: (page, {title = '', width = 0, height = 0, rememberAs = '', satellite = false} = {}) =>
+            guarded('openWindow', String(page), String(title), Math.round(width), Math.round(height), String(rememberAs), Boolean(satellite)),
         /** Closes the window showing `page`; resolves with false when none is open. */
         closeWindow: async page => Boolean(await guarded('closeWindow', String(page))),
         /**

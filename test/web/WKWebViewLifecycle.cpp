@@ -322,6 +322,44 @@ void secondaryScheduling() {
             "An inactive secondary window would suspend, and its closed page keep its connection");
 }
 
+// A satellite is a child window of the first one, above it, until it closes; another secondary window is no one's child.
+void satelliteWindow() {
+    Object  pool(send(type("NSAutoreleasePool"), "new"));
+    Session primary("http://127.0.0.1:0/", {.visible = true});
+    primary.create();
+    auto& windows   = Windows::instance();
+    windows.primary = &primary;
+    struct Clear {
+        Windows& windows;
+        ~Clear() {
+            windows.clear();
+        }
+    } clear{windows};
+    webfront::frontend::WKWebViewOptions satellite;
+    satellite.window.satellite = true;
+    openSecondary("127.0.0.1", "0", "probe.html", satellite);
+    openSecondary("127.0.0.1", "0", "plain.html", {});
+    const auto probe = windows.secondary.find("probe.html");
+    const auto plain = windows.secondary.find("plain.html");
+    require(probe != windows.secondary.end() && plain != windows.secondary.end(), "The secondary windows were not opened");
+    const auto children = [&] {
+        const auto list = send(primary.window, "childWindows");
+        return list ? send<unsigned long>(list, "count") : 0UL;
+    };
+    require(send(probe->second->window, "parentWindow") == primary.window, "The satellite is not a child of the first window");
+    require(send(plain->second->window, "parentWindow") == nullptr, "A secondary window that is no satellite became a child window");
+    require(children() == 1, "The first window does not have its one satellite");
+    // Opening it again brings it forward and leaves it where it is.
+    openSecondary("127.0.0.1", "0", "probe.html", satellite);
+    require(children() == 1 && windows.secondary.size() == 2, "Opening the satellite again opened another window");
+    const id closing = probe->second->window;
+    send<void>(closing, "retain");
+    require(closeSecondary("probe.html"), "The satellite was not closed");
+    const bool left = send(closing, "parentWindow") == nullptr;
+    send<void>(closing, "release");
+    require(left && children() == 0, "A closed satellite is still a child of the first window");
+}
+
 void missingResponse() {
     Object  pool(send(type("NSAutoreleasePool"), "new"));
     Session session("http://127.0.0.1:0/", {.visible = webfront::testdriver::visibleWindows});
@@ -838,6 +876,7 @@ int main(int argc, char** argv) {
             {          "hidden-scheduling",          hiddenScheduling},
             {           "hidden-secondary",           hiddenSecondary},
             {       "secondary-scheduling",       secondaryScheduling},
+            {           "satellite-window",           satelliteWindow},
             {     "translucent-background",     translucentBackground},
             {      "navigation-diagnostic",      navigationDiagnostic},
             {           "missing-response",           missingResponse},

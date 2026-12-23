@@ -134,13 +134,15 @@ public:
         // A window of the application's own pages: the page is a reference under the application's origin, never a URL.
         application.cppFunction(
             "webfront.services.window.openWindow",
-            [&app = application](UI caller, std::string page, std::string title, std::int32_t width, std::int32_t height, std::string rememberAs) {
+            [&app =
+                 application](UI caller, std::string page, std::string title, std::int32_t width, std::int32_t height, std::string rememberAs, bool satellite) {
                 requireView(caller);
                 if (!validPage(page) || !frontend::validTitle(title) || width < 0 || height < 0)
                     fail(frontend::WindowFailure::invalid);
                 if (!App::canShowSecondaryWindow())
                     fail(frontend::WindowFailure::unsupported);
                 WindowOptions options{.title = std::move(title), .rememberAs = std::move(rememberAs)};
+                options.satellite = satellite;
                 if (width > 0)
                     options.width = width;
                 if (height > 0)
