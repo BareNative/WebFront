@@ -16,7 +16,7 @@ workflow="BuildAndTest.yml"
 variable="WEBFRONT_MACOS_RUNNER"                # read by runs-on in the workflow: {"<run id>": "<label>"}
 prefix="webfront-macos-"
 here="$(cd "$(dirname "$0")" && pwd)"
-state="$here/state"                             # the run being served: "<run id> <runner id>"
+state="$here/state"                             # the run being served: "<run id> <runner id> <process group>"
 skipped="$here/skipped"                         # "<run id>/<attempt>" not to look at again: not the owner's, not abandoned, or an old workflow
 api="repos/$repo/actions"
 mkdir -p "$here"
@@ -123,13 +123,26 @@ give_back() {
 
 runner_pid=""
 display_pid=""
+# Stops the runner of a process group and waits until it is gone. It can outlive a watcher that was killed: the group is then
+# read from the state, and only signalled while it still is a runner of this script.
+stop_runner() {   # stop_runner <process group>
+    local i
+    [ -n "$1" ] && pgrep -g "$1" -f "$here/runner|run\.sh" >/dev/null || return 0
+    kill -- "-$1" 2>/dev/null
+    wait "$1" 2>/dev/null
+    for i in $(seq 1 30); do
+        kill -0 -- "-$1" 2>/dev/null || return 0
+        sleep 1
+    done
+    kill -9 -- "-$1" 2>/dev/null
+}
 finish() {
     [ -n "$display_pid" ] && kill "$display_pid" 2>/dev/null
     display_pid=""
     [ -f "$state" ] || { release; return; }
-    local run runner
-    read -r run runner <"$state"
-    [ -n "$runner_pid" ] && kill -- "-$runner_pid" 2>/dev/null && wait "$runner_pid" 2>/dev/null
+    local run runner group
+    read -r run runner group <"$state"
+    stop_runner "${runner_pid:-$group}"
     runner_pid=""
     release   # only once the runner is gone: another repository may then start a job
     if give_back "$run"; then
@@ -215,6 +228,7 @@ HOOK
         ./run.sh --jitconfig "$config") >"$here/runner.log" 2>&1 &
     runner_pid=$!
     set +m
+    echo "$1 $runner $runner_pid" >"$state"
 }
 
 stop_display() {
