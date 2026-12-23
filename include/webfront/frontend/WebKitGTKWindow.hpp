@@ -141,10 +141,12 @@ public:
     char* (*filePath)(Object)                    = optionalSymbol<decltype(filePath)>("g_file_get_path");
     void (*gFree)(void*)                         = optionalSymbol<decltype(gFree)>("g_free");
     void (*errorFree)(void*)                     = optionalSymbol<decltype(errorFree)>("g_error_free");
+    int (*isFloating)(Object)                    = optionalSymbol<decltype(isFloating)>("g_object_is_floating");
+    Object (*refSink)(Object)                    = optionalSymbol<decltype(refSink)>("g_object_ref_sink");
 
     [[nodiscard]] bool fileDialogs() const {
         return chooserNew && dialogModal && dialogShow && dialogDestroy && chooserMultiple && chooserAddFilter && chooserName && chooserFolder && chooserFiles
-               && filterNew && filterName && filterPattern && fileForPath && filePath && gFree && errorFree;
+               && filterNew && filterName && filterPattern && fileForPath && filePath && gFree && errorFree && isFloating && refSink;
     }
     // Xlib, absent on a Wayland-only system.
     int (*xMove)(Object, unsigned long, int, int)                                                 = xSymbol<decltype(xMove)>("XMoveWindow");
@@ -849,11 +851,14 @@ protected:
                 const auto filter = a.filterNew();
                 if (!filter)
                     continue;
+                // GTK 4 gives a reference of the filter; were it a floating one, as in GTK 3, it is made ours first.
+                if (a.isFloating(filter))
+                    a.refSink(filter);
                 a.filterName(filter, kind.name.c_str());
                 for (const auto& extension : kind.extensions)
                     a.filterPattern(filter, ("*." + extension).c_str());
                 a.chooserAddFilter(native, filter);
-                a.unref(filter);  // the chooser holds it
+                a.unref(filter);  // ours; the chooser holds its own
             }
             if (!dialog.directory.empty())
                 if (const auto folder = a.fileForPath(dialog.directory.c_str())) {
