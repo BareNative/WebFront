@@ -100,7 +100,10 @@ application menu (`setMenu`, with shortcuts such as `CmdOrCtrl+S`), a context me
 icon (`setTray`), global shortcuts that the system delivers whichever program has the keyboard (`setGlobalShortcuts`,
 `failed` when another program holds one) and `features()`, which tells beforehand what answers `unsupported`. `app.windowControl(page)` is
 the control of the secondary window showing `page` (the string given to `openSecondaryWindow()`): `notOpen` until it
-opens, `closed` once it closed, then the next window of that page. The page service controls the first window only.
+opens, `closed` once it closed, then the next window of that page.
+
+`ui.windowPage()` names the secondary window a connection comes from (nothing for the first window): each secondary window
+proves itself with a secret of its own, so the page does not choose it. `ui.windowControl()` is the control of that window.
 
 The page reaches the same operations when the application constructs the optional service before `show()`:
 
@@ -112,7 +115,9 @@ webfront::services::Window<decltype(app)> windowService(app);
 
 The page side is `windowService()` of `@webfront/services`. Only the connection of the embedded view is served: any other
 one is rejected with `window.notEmbedded` ([ADR-020](adr/ADR-020-services-systeme.md)). Every script the view admits can
-use the service.
+use the service. A page acts on the window it lives in: the page of a secondary window moves, resizes and renames that
+window, and its context menu opens there. The application menu of macOS, the notification icon and the global shortcuts
+belong to the application whichever window sets them: the last call wins, and its selections go to the page that made it.
 
 | | WebKitGTK | WKWebView | WebView2 | CEF |
 |---|---|---|---|---|

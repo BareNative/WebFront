@@ -212,7 +212,7 @@ private:
         application.cppFunction(std::string("webfront.services.window.") + name, [&app = application, function](UI caller, Args... arguments) {
             requireView(caller);
             return onInterfaceThread<Result>(app.uiExecutor(),
-                                             app.windowControl(),
+                                             caller.windowControl(),
                                              [function, caller, ... values = std::move(arguments)](frontend::WindowControl& window) {
                                                  return function(window, caller, values...);
                                              });

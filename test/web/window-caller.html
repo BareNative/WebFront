@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Window caller</title>
+<script src="WebFront.js"></script>
+<script>
+    // The page of a secondary window uses the window service on its own window (ADR-020): the second window renames
+    // itself, and the first one checks that its own title did not move. The host checks the report.
+    const name = new URLSearchParams(location.search).get("name") || "main";
+    const call = (name, ...values) => webFront.cppFunction("webfront.services.window." + name)(...values);
+    const host = (name, ...values) => webFront.cppFunction(name)(...values);
+
+    async function second() {
+        await call("setTitle", "Second window");
+        await host("secondDone", await call("title") + "|" + await host("whoAmI"));
+    }
+
+    async function main() {
+        const before = await call("title");
+        if (await host("whoAmI") !== "(first)") throw new Error("the first window is named as a secondary one");
+        await host("openSecond");
+        let answer = "";
+        for (let i = 0; i < 800 && answer === ""; ++i) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+            answer = await host("secondResult");
+        }
+        if (answer === "") throw new Error("the second window did not answer");
+        const after = await call("title");
+        if (after !== before) throw new Error("the second window renamed the first: " + after);
+        return answer;
+    }
+
+    webFront.ready
+        .then(() => name === "second" ? second() : main().then(answer => host("windowReport", "ok:" + answer)))
+        .catch(error => host(name === "second" ? "secondDone" : "windowReport", "failed: " + error.message).catch(() => {}));
+</script>

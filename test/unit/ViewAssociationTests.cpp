@@ -39,6 +39,9 @@ struct LaunchSecret {
     static const std::string& of(const Application& app) {
         return app.viewSecret;
     }
+    static std::string ofWindow(Application& app, std::string_view page) {
+        return app.viewLaunch(page).secret;
+    }
 };
 }  // namespace webfront::testing
 
@@ -61,8 +64,9 @@ using ViewSocket = testing::InjectableSocket;
 using ViewApp    = BasicWF<ViewOneBrowserNet, fs::DefaultFS>;
 
 struct ViewVerdict {
-    bool embedded = false;
-    bool local    = false;
+    bool                       embedded = false;
+    bool                       local    = false;
+    std::optional<std::string> window;
 };
 
 // Connects one browser whose handshake carries `proof` after its two header bytes, and reports what the UI says.
@@ -73,6 +77,7 @@ ViewVerdict connect(Application& app, const std::string& proof, const std::strin
     app.onUIStarted([&](typename Application::UI ui) {
         verdict.embedded = ui.isEmbeddedView();
         verdict.local    = ui.isLocalClient();
+        verdict.window   = ui.windowPage();
         started          = true;
     });
     ViewSocket::receive(std::as_bytes(std::span(request)));
@@ -177,6 +182,57 @@ const Scenario connectionAssociated{"A connection is associated with the view of
                                             });
                                         });
                                     }};
+
+const Scenario windowNamed{"A connection is told from which secondary window it comes by the secret of that window", {"view-association"}, [] {
+                               freshNetwork();
+                               ViewApp    app{WebFrontConfig{.port = "0"}};
+                               const auto first  = testing::LaunchSecret<ViewApp>::of(app);
+                               const auto editor = testing::LaunchSecret<ViewApp>::ofWindow(app, "editor.html");
+                               const auto scope  = testing::LaunchSecret<ViewApp>::ofWindow(app, "scope.html");
+
+                               then("each window has a secret of its own, kept for the next window of its page", [&] {
+                                   require(editor.size() == 64);
+                                   require(editor != first);
+                                   require(editor != scope);
+                                   require(testing::LaunchSecret<ViewApp>::ofWindow(app, "editor.html") == editor);
+                               });
+                               when("the handshake carries the secret of the launch", [&] {
+                                   const auto verdict = connect(app, first);
+                                   then("the connection is the first window's", [&] {
+                                       require(verdict.embedded);
+                                       require(!verdict.window);
+                                   });
+                               });
+                               when("the handshake carries the secret of a secondary window", [&] {
+                                   const auto verdict = connect(app, scope);
+                                   then("the connection is an embedded view, of that window", [&] {
+                                       require(verdict.embedded);
+                                       require(verdict.local);
+                                       require(verdict.window == std::optional<std::string>("scope.html"));
+                                   });
+                               });
+                               when("the handshake carries the secret of a secondary window opened on the root", [&] {
+                                   const auto verdict = connect(app, testing::LaunchSecret<ViewApp>::ofWindow(app, ""));
+                                   then("the connection is that window's, not the first one's", [&] {
+                                       require(verdict.embedded);
+                                       require(verdict.window == std::optional<std::string>(""));
+                                   });
+                               });
+                               when("the handshake carries the secret of a window cut short", [&] {
+                                   const auto verdict = connect(app, scope.substr(0, 63));
+                                   then("the connection is no view", [&] {
+                                       require(!verdict.embedded);
+                                       require(!verdict.window);
+                                   });
+                               });
+                               when("the handshake carries the secret of a window with one more byte", [&] {
+                                   const auto verdict = connect(app, scope + "0");
+                                   then("the connection is no view", [&] {
+                                       require(!verdict.embedded);
+                                       require(!verdict.window);
+                                   });
+                               });
+                           }};
 
 const Scenario scriptHands{"The script that hands the secret to a view refuses what it cannot write safely", {"view-association"}, [] {
                                const std::string secret(64, 'a');
