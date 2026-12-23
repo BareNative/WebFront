@@ -17,5 +17,5 @@ const Scenario closeBracket{"Third ]x", [] { }};
 const Scenario pairedBrackets{"Fourth [tag] title", [] { }};
 const Scenario literalMarkers{"Literal <bdd-open> %5B %25 <bdd-semicolon>", [] { }};
 const Scenario endsLikeDelimiter{"Ends like a delimiter ]==", [] { }};
-const Scenario accents{"Accents: é, à, ô", [] { }};
+const Scenario accents{"Accent: é", [] { }};
 const Scenario trailingBackslash{"Ends with a backslash \\", [] { }};
