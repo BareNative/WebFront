@@ -263,7 +263,7 @@ std::string structureSchema() {
             throw std::logic_error("The name of a described member is not UTF-8");
         }
         properties += (properties.empty() ? "" : ",") + json::quote(member.name) + ":" + schema;
-        if (D == Direction::output || !OptionalOf<M>::value)
+        if constexpr (D == Direction::output || !OptionalOf<M>::value)
             required += (required.empty() ? "" : ",") + json::quote(member.name);
     });
     return "{\"type\":\"object\",\"properties\":{" + properties + "}" + (required.empty() ? "" : ",\"required\":[" + required + "]")

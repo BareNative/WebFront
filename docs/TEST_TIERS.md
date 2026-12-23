@@ -152,6 +152,9 @@ dispatch with `repeat_desktop_tests`:
   the fast tier, then rebuilding the tests under GCC 13 ASan/UBSan and repeating the fast tier (#525, S2 support).
   The instrumented configuration uses `WEBFRONT_TEST_TIMEOUT_FACTOR=2` for the CPU rendering tests on ARM64.
   It has no browser frontend. A compile error or a failing fast test under GCC 13 on aarch64 turns it red;
+- the `msvc-2022` job (#1168): MSVC 14.44, the last toolset of Visual Studio 2022, on `windows-2022` (S2 support). It compiles the
+  library, the examples, the WebView2 frontend and the tests with warnings as errors, then runs the fast tier. The desktop jobs
+  compile with Visual Studio 2026, which does not report the same diagnostics;
 - the `cef-arm64` job (#524): the `web-integration` suite under CEF `linuxarm64` (GCC 13, Xvfb) on `ubuntu-24.04-arm`, weekly and on demand with `cef_arm64=true`, not on pull requests; it fails if the CEF library is not aarch64;
 - the `webkitgtk-arm64` job (#524): the same suite through the WebKitGTK 6.0 frontend of Ubuntu 24.04 (GCC 13, Xvfb) on `ubuntu-24.04-arm`, weekly and on demand with `webkitgtk_arm64=true`, not on pull requests;
 - the address/undefined and thread sanitizers, the five fuzzers, and the GCC and Clang CEF browser integration.
@@ -165,6 +168,8 @@ to the extended checks without enabling the repeated desktop matrix. For example
 ```bash
 gh workflow run BuildAndTest.yml --ref <branch> -f gcc13_arm64=true
 ```
+
+`msvc_2022=true` likewise adds the MSVC 14.44 job.
 
 `cef_arm64=true` and `webkitgtk_arm64=true` likewise run only the CEF `linuxarm64` or the WebKitGTK aarch64 browser integration. The two aarch64 browser jobs and `gcc13-arm64` share the `cpm-extended-Linux-ARM64-*` key, so whichever finishes first saves it; the bootstrap and registry archives have a key per job. None of them uses a compiler cache (`ENABLE_CACHE=OFF`).
 
@@ -185,7 +190,7 @@ does not block either. Three green weekly runs and workstation usability remain 
 hardware acceptance criteria, independently of a successful manual validation.
 
 A pull request into `master` must pass all of: the desktop jobs, `portability` (except the experimental Visual Studio
-leg), `gcc13-arm64`, `sanitizers` and `web-integration`. GitHub only enforces this once the checks are marked required in the branch
+leg), `gcc13-arm64`, `msvc-2022`, `sanitizers` and `web-integration`. GitHub only enforces this once the checks are marked required in the branch
 protection rules of `master`; the workflow cannot set that itself.
 
 The fast tier runs once on a pull request: the step that follows it runs everything else, and a failed fast step
