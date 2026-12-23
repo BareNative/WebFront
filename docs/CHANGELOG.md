@@ -10,8 +10,16 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+## [1.7.0] - 2026-12-23
+
+WebFront 1.7.0 keeps developer environment 1.5.0. A page can manage the windows of its application, keep preferences and
+be served with no socket at all, and the library gains first frontends for Android and iOS, neither of them a supported
+level yet. No breaking change, but the page of a secondary window now acts on its own window, not on the first one (#1178).
+
 ### Added
 
+- On Android, `AndroidWebViewFrontend` shows the page in the system WebView of an `Activity`, with no socket and no permission; an AAR is attached to the release. Tried on an emulator and one tablet, not a supported level yet ([Android](ANDROID.md), ADR-033, #1083, #1084, #1086, #1087, #1089)
+- On iOS and iPadOS, `UIKitWKWebViewFrontend` shows the page in a `WKWebView` of your view controller, with no socket and with several scenes. Run on the simulator only, not a supported level yet ([iOS](IOS.md), #1093, #1094, #1095, #1096, #1097)
 - A secondary window can be a satellite of the first one: it stays above it, and the shortcuts of the application menu answer while it has the keyboard (`WindowOptions::satellite`, `satellite` of `openWindow()` in the page's window service; [satellite windows](FRONTENDS.md#satellite-windows), #1191)
 - A page keeps values between sessions in a file of the application, the same in every frontend and at every port, where `localStorage` follows the origin and the engine's profile: the optional service `webfront::services::Preferences` and `preferences()` of `@webfront/services` ([preferences](FRONTENDS.md#preferences), #1189)
 - C++ shows a file dialog of the system over its window (open one or several files, choose a folder, save) and receives the paths, which the page never reads: `WindowControl::showFileDialog()`, the feature `fileDialogs` and the test injection `ViewOptions::answerFileDialog` ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1188)
@@ -29,10 +37,10 @@ these entries stays in the GitHub releases and the Git history.
 - Shared images of a windowless CEF view (`uiTexture`) are provisional until a test image of four colours went through the engine: `UiTextureExchange::proofState()`, `graphics::proveSharedImage`, `UiTexture::read()`, `OffscreenContainer::sharedImagesProof()`; a refusal ends the interface's view with its cause and the application takes the fallback it listed ([ADR-031](adr/ADR-031-surface-de-rendu-natif.md), #1075)
 - A WebKitGTK window can load its pages without HTTP, from the origin `webfront://app`: `WebFrontConfig::directView`, and `listen = false` to bind no socket at all; Windows has no direct view ([direct view](FRONTENDS.md#direct-view), ADR-017, #1104)
 - The bridge of a direct WebKitGTK view goes through the view's own channel, so an application can run with no socket at all; it is not faster than the WebSocket, a framed page has no bridge there and such a page belongs to no space ([direct view](FRONTENDS.md#direct-view), ADR-017, #1105)
-- The bridge no longer depends on a WebSocket: `app.attachTransport()` connects a page through the message channel of a view (`weblink::ChannelTransport`), and `WebFront.js` uses the channel an adapter defined before the page's scripts; browsers keep the WebSocket and no frontend uses the channel yet ([direct engine access](FRONTENDS.md#direct-engine-access), ADR-017, #1103)
-- Compiled for Android or iOS, the library no longer selects the desktop web views or runs `xdg-open` or `open`: `NativeWebViewFrontend` and `DefaultBrowserFrontend` throw a diagnostic that names the platform, and a cross build no longer trusts the build machine's pkg-config to detect WebKitGTK; neither mobile platform has a frontend yet ([cross-compiling](CROSS_COMPILING.md), #1101)
+- The bridge no longer depends on a WebSocket: `app.attachTransport()` connects a page through the message channel of a view (`weblink::ChannelTransport`), and `WebFront.js` uses the channel an adapter defined before the page's scripts; browsers keep the WebSocket ([direct engine access](FRONTENDS.md#direct-engine-access), ADR-017, #1103)
+- Compiled for Android or iOS, the library no longer selects the desktop web views or runs `xdg-open` or `open`: `NativeWebViewFrontend` and `DefaultBrowserFrontend` throw a diagnostic that names the platform, and a cross build no longer trusts the build machine's pkg-config to detect WebKitGTK ([cross-compiling](CROSS_COMPILING.md), #1101)
 - An application is told why the web process of its WKWebView, WebKitGTK, WebView2 or CEF window was lost and may load the page again, with `ViewOptions::webProcessLost`; `WebKitGTKFrontendWithOptions` and `CEFFrontendWithOptions` give those windows their options ([lost web process](FRONTENDS.md#lost-web-process), #994)
-- From developer environment 1.5.1, `wf` provides `@webfront/regions` to a project that has not locked it, so a consuming project needs nothing but its sources and manifest ([regions](NATIVE_RENDERING.md#getting-the-package), #1052)
+- From developer environment 1.5.1, not published yet, `wf` provides `@webfront/regions` to a project that has not locked it, so a consuming project needs nothing but its sources and manifest ([regions](NATIVE_RENDERING.md#getting-the-package), #1052)
 - The GTK window of native rendering goes full screen and back, changes its title, can ask for the dark theme and gives its `GtkWindow` as an escape hatch; the example has a full screen button ([Linux](NATIVE_RENDERING_LINUX.md#window-controls), #1051)
 
 ### Changed
@@ -506,7 +514,8 @@ Coroutines and the opt-in developer environment. One **breaking** change to the 
 
 - Fail decoding when a bridge integer is out of the requested C++ range, instead of invoking undefined behavior.
 
-[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/BareNative/WebFront/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/BareNative/WebFront/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/BareNative/WebFront/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/BareNative/WebFront/compare/v1.4.0...v1.5.0
