@@ -26,8 +26,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
-#include <optional>
 #include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -119,10 +119,8 @@ inline constexpr std::array<UiProofColour, 4> uiProofColours{
 /// A browser may paint its blank document before the page it was given: with `lastChance` false, wrong colours are returned
 /// without settling the proof (it stays `pending`) so that the caller asks for another paint; every other failure settles at
 /// once. The proof of a device that was replaced meanwhile settles nothing.
-inline std::expected<void, std::string> proveSharedImage(UiTextureExchange&           exchange,
-                                                        const UiSource&              source,
-                                                        bool                         lastChance = true,
-                                                        std::optional<std::uint64_t> forEpoch   = std::nullopt) {
+inline std::expected<void, std::string>
+proveSharedImage(UiTextureExchange& exchange, const UiSource& source, bool lastChance = true, std::optional<std::uint64_t> forEpoch = std::nullopt) {
     const auto epoch  = forEpoch.value_or(exchange.proofEpoch());
     const auto refuse = [&](std::string cause) -> std::expected<void, std::string> {
         exchange.setProof(UiProofState::refused, cause, epoch);

@@ -364,7 +364,7 @@ const Scenario directBridgeBinary{"A direct bridge also carries its messages as 
                                               bridge->postedBinary(frame('p', 0), [&](std::string records) {
                                                   taken = std::move(records);
                                               });
-                                              first.send(bytes(std::string_view("hi", 2)), [](std::error_code) {});
+                                              first.send(bytes(std::string_view("hi", 2)), [](std::error_code) { });
                                               interface.run();
                                               require(taken.has_value());
                                               require(*taken == std::string("m\x07\0\0\0\x02\0\0\0hi", 11));

@@ -22,10 +22,10 @@ namespace {
 struct SpikeFrontend {
     static constexpr webfront::frontend::Action action{webfront::frontend::Action::keepServerRunning};
     static constexpr bool                       requiresMainThread = false;
-    static void                                 initialize() {}
-    static void                                 launch(std::string_view, std::string_view, std::string_view) {}
-    static void                                 open(std::string_view, std::string_view) {}
-    static void                                 open(std::string_view, std::string_view, std::string_view) {}
+    static void                                 initialize() { }
+    static void                                 launch(std::string_view, std::string_view, std::string_view) { }
+    static void                                 open(std::string_view, std::string_view) { }
+    static void                                 open(std::string_view, std::string_view, std::string_view) { }
 };
 using LoopbackApp =
     webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS, webfront::fs::NativeDebugFS>, SpikeFrontend>;

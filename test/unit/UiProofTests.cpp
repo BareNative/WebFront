@@ -53,7 +53,7 @@ struct Machine {
 
 const Scenario provenImage{
     "an engine that imports the test image and returns its colours confirms shared images",
-    {"graphics", "texture", "proof"},
+    {"graphics", "proof"},
     [] {
         given("shared images that nobody proved", [&] {
             Machine machine;
@@ -87,11 +87,12 @@ const Scenario provenImage{
                 check(proveSharedImage(machine.exchange, lent()).has_value());
             });
         });
-    }};
+      }
+};
 
 const Scenario refusedImage{
     "a test image the machine cannot carry refuses shared images with its cause, and does not settle twice",
-    {"graphics", "texture", "proof"},
+    {"graphics", "proof"},
     [] {
         given("an engine that returns red where the page painted blue", [&] {
             Machine machine;
@@ -110,7 +111,7 @@ const Scenario refusedImage{
         });
         given("an image that is not opaque", [&] {
             Machine machine;
-            auto    pixels = expectedPixels();
+            auto    pixels                                  = expectedPixels();
             pixels.bytes[(48 * pixels.stride) + 48 * 4 + 3] = 100;
             machine.factory->control->readback              = pixels;
             then("it is refused for its alpha", [&] {
@@ -169,11 +170,12 @@ const Scenario refusedImage{
                 });
             });
         });
-    }};
+      }
+};
 
 const Scenario newDevice{
     "a new device must prove shared images again, and pixels in memory need no proof",
-    {"graphics", "texture", "proof"},
+    {"graphics", "proof"},
     [] {
         given("shared images confirmed on a device that is then lost", [&] {
             Machine machine;
@@ -194,15 +196,19 @@ const Scenario newDevice{
                 check(exchange.proofState() == UiProofState::notNeeded);
             });
         });
-    }};
+      }
+};
 
 const Scenario provisionalFrames{
     "no frame is composed from shared images while their proof is open or after it was refused",
-    {"graphics", "texture", "proof"},
+    {"graphics", "proof"},
     [] {
         given("a view that painted while the proof is pending", [&] {
             Machine               machine;
-            TestInterfaceProducer view{machine.exchange, 1, {4, 3}};
+            TestInterfaceProducer view{
+                machine.exchange,
+                1,
+                {4, 3}};
             machine.exchange.setProof(UiProofState::pending);
             require(view.paint(1).has_value());
             then("nothing is offered to the engine", [&] {
@@ -217,7 +223,10 @@ const Scenario provisionalFrames{
         });
         given("a refused proof", [&] {
             Machine               machine;
-            TestInterfaceProducer view{machine.exchange, 1, {4, 3}};
+            TestInterfaceProducer view{
+                machine.exchange,
+                1,
+                {4, 3}};
             require(view.paint(1).has_value());
             machine.exchange.setProof(UiProofState::refused, "no");
             then("nothing is offered", [&] {
@@ -226,7 +235,10 @@ const Scenario provisionalFrames{
         });
         given("a proof in use and a device replaced", [&] {
             Machine               machine;
-            TestInterfaceProducer view{machine.exchange, 1, {4, 3}};
+            TestInterfaceProducer view{
+                machine.exchange,
+                1,
+                {4, 3}};
             machine.exchange.setProof(UiProofState::confirmed);
             machine.exchange.replaceFactory(std::make_shared<TestUiFactory>());
             require(view.paint(1).has_value());
@@ -238,20 +250,24 @@ const Scenario provisionalFrames{
         });
         given("a proof nobody asked for", [&] {
             Machine               machine;
-            TestInterfaceProducer view{machine.exchange, 1, {4, 3}};
+            TestInterfaceProducer view{
+                machine.exchange,
+                1,
+                {4, 3}};
             require(view.paint(1).has_value());
             then("frames are offered as before", [&] {
                 check(machine.exchange.acquire().has_value());
             });
         });
-    }};
+      }
+};
 
 const Scenario laterAttempts{
     "a browser that paints its blank document first is asked again before the machine is refused",
-    {"graphics", "texture", "proof"},
+    {"graphics", "proof"},
     [] {
         given("an engine that returns a blank image the first time", [&] {
-            Machine machine;
+            Machine  machine;
             UiPixels blank{.size = uiProofSize, .stride = std::size_t{uiProofSize.width} * 4, .format = UiPixelFormat::bgra8, .bytes = {}};
             blank.bytes.assign(blank.stride * uiProofSize.height, 0);
             machine.factory->control->readback = blank;
@@ -274,17 +290,20 @@ const Scenario laterAttempts{
                     check(machine.exchange.proofState() == UiProofState::refused);
                 });
             });
-        });
-    }};
+        });                 }
+};
 
 const Scenario replacedDevice{
     "a proof begun for a device that was replaced settles nothing, and the new device is asked for its own",
-    {"graphics", "texture", "proof"},
+    {"graphics", "proof"},
     [] {
         given("a view and an adapter that wants to be told when a device needs a proof", [&] {
-            Machine                 machine;
-            TestInterfaceProducer   view{machine.exchange, 1, {4, 3}};
-            int                     asked = 0;
+            Machine               machine;
+            TestInterfaceProducer view{
+                machine.exchange,
+                1,
+                {4, 3}};
+            int asked = 0;
             machine.exchange.onProofNeeded(view.view(), [&] {
                 ++asked;
             });
@@ -315,9 +334,12 @@ const Scenario replacedDevice{
             });
         });
         given("a view that ended", [&] {
-            Machine                 machine;
-            TestInterfaceProducer   view{machine.exchange, 1, {4, 3}};
-            int                     asked = 0;
+            Machine               machine;
+            TestInterfaceProducer view{
+                machine.exchange,
+                1,
+                {4, 3}};
+            int asked = 0;
             machine.exchange.onProofNeeded(view.view(), [&] {
                 ++asked;
             });
@@ -327,11 +349,12 @@ const Scenario replacedDevice{
                 checkEqual(asked, 0);
             });
         });
-    }};
+      }
+};
 
 const Scenario proofPage{
     "the test page paints four distinct colours and the check names a size that is wrong",
-    {"graphics", "texture", "proof"},
+    {"graphics", "proof"},
     [] {
         given("the test page", [&] {
             const auto url = uiProofUrl();
@@ -349,6 +372,7 @@ const Scenario proofPage{
                 check(!checkUiProofPixels(pixels).has_value());
             });
         });
-    }};
+      }
+};
 
 }  // namespace

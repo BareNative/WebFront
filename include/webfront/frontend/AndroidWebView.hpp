@@ -130,7 +130,7 @@ struct AndroidWebViewFrontend : EmbeddedFrontend<AndroidWebViewFrontend> {
         });
         const auto id = jni::add(session);
         try {
-            nativeWindowHostOf<AndroidWebViewFrontend>().publish({.kind = NativeWindowKind::android, .pointer = jni::container, .portalParent = {}});
+            nativeWindowHostOf<AndroidWebViewFrontend>().publish({.kind = NativeWindowKind::android, .pointer = jni::container, .portalParent = { }});
             jni::endFrontend = [](std::int64_t ended) {
                 if (ended == liveId && live)
                     closeNative({});

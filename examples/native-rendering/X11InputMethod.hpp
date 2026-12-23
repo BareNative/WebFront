@@ -16,8 +16,8 @@
 #include <webfront/components/graphics/NativeInput.hpp>
 
 #include <clocale>
-#include <cwchar>
 #include <cstddef>
+#include <cwchar>
 #include <string>
 
 #include <X11/Xlib.h>
@@ -35,19 +35,19 @@ struct XimKey {
 
 /// Text in the encoding of the current locale as UTF-8; what the locale cannot decode is dropped.
 inline std::string utf8FromLocale(const std::string& text) {
-    std::string  utf8;
+    std::string    utf8;
     std::mbstate_t state{};
-    const char*   at  = text.data();
-    const char*   end = at + text.size();
+    const char*    at  = text.data();
+    const char*    end = at + text.size();
     while (at < end) {
-        wchar_t     wide   = 0;
+        wchar_t    wide  = 0;
         const auto taken = std::mbrtowc(&wide, at, static_cast<std::size_t>(end - at), &state);
         if (taken == static_cast<std::size_t>(-1) || taken == static_cast<std::size_t>(-2)) {
             state = {};
             ++at;  // not in this locale
             continue;
         }
-        at += taken == 0 ? 1 : taken;
+        at              += taken == 0 ? 1 : taken;
         const auto point = static_cast<char32_t>(wide);
         if (point < 0x80)
             utf8 += static_cast<char>(point);

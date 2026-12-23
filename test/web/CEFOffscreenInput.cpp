@@ -186,19 +186,21 @@ int run(bool regions) {
                                                           .profile = folder.path / "profile"});
     const std::string                         origin = "http://127.0.0.1:" + std::string(app.port());
     std::optional<webfront::cef::CursorShape> cursor;
-    std::vector<bool>                         textInput;  // what the page's focus told: a field that takes text, or none
+    std::vector<bool>                         textInput;      // what the page's focus told: a field that takes text, or none
     auto                                      queue = std::make_shared<gfx::SceneInputQueue>();
     gfx::InputRouter                          router{queue};  // before the session: closing the view still uses it
     gfx::UiTextureExchange                    exchange{std::make_shared<Sinks>(), {.composition = gfx::Composition::uiTextureUpload}};
     auto       container = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime,
                                                                                exchange,
                                                                                webfront::detail::BoundContentPolicy{origin + "/", {}},
-                                                                               webfront::cef::OffscreenViewOptions{.cursorChanged = [&](auto shape) {
-                                                                             cursor = shape;
-                                                                               },
-                                                                               .textInputChanged = [&](bool editable) {
-                                                                             textInput.push_back(editable);
-                                                                               }});
+                                                                               webfront::cef::OffscreenViewOptions{.cursorChanged =
+                                                                                                                       [&](auto shape) {
+                                                                                                                     cursor = shape;
+                                                                                                                       },
+                                                                                                                   .textInputChanged =
+                                                                                                                       [&](bool editable) {
+                                                                                                                     textInput.push_back(editable);
+                                                                                                                       }});
     const auto routing   = regions ? gfx::InputRouting::regions : gfx::InputRouting::page;
     auto       session   = gfx::Session::attach(loop.runtime->executor(),
                                                 container,
@@ -379,7 +381,8 @@ int run(bool regions) {
     container->focus(false);
     check("a composition is abandoned, not committed, when the focus is lost", is("i.value", ""));
     container->focus(true);
-    static_cast<void>(desktop.evaluate("document.body.insertAdjacentHTML('beforeend',\"<input id=j style='position:absolute;left:8px;top:30px;width:200px'>\");i.focus();'ok'"));
+    static_cast<void>(desktop.evaluate(
+        "document.body.insertAdjacentHTML('beforeend',\"<input id=j style='position:absolute;left:8px;top:30px;width:200px'>\");i.focus();'ok'"));
     loop.run(200ms);
     container->compose("ｱｲ");
     check("a composition is shown before the field changes", is("i.value", "ｱｲ"));
@@ -391,7 +394,11 @@ int run(bool regions) {
     textInput.clear();
     static_cast<void>(desktop.evaluate("j.focus();'ok'"));
     check("the page's focus entering a field is reported to the host as editable",
-          loop.until([&] { return !textInput.empty() && textInput.back(); }, 3s));
+          loop.until(
+              [&] {
+                  return !textInput.empty() && textInput.back();
+              },
+              3s));
     container->commit("x");
     check("nothing of the abandoned composition reaches the field it was not typed in", is("i.value", ""));
     static_cast<void>(desktop.evaluate("i.focus();i.value='漢';'ok'"));

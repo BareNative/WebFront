@@ -661,7 +661,8 @@ const Scenario deviceLostMidCopy{
                 });
             });
         });
-    }};
+      }
+};
 
 const Scenario deviceLostForGood{
     "a device that cannot make textures reports why each time, and a later one recovers",
@@ -671,7 +672,7 @@ const Scenario deviceLostForGood{
             Scene scene;
             auto  view = scene.view();
             require(view.paint(1).has_value());
-            auto broken = std::make_shared<TestUiFactory>();
+            auto broken                    = std::make_shared<TestUiFactory>();
             broken->control->failCreations = true;
             scene.exchange->replaceFactory(broken);
             when("images are painted", [&] {
@@ -717,5 +718,6 @@ const Scenario deviceLostForGood{
                 checkEqual(scene.log().overlaps.load(), 0);
             });
         });
-    }};
+      }
+};
 }  // namespace
