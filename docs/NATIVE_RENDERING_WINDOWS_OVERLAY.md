@@ -45,11 +45,13 @@ without showing nor reading anything (`OverlayProof::remembered`). Without that 
 with the window, and each start measures.
 
 The proof is kept with a readable key, and any difference means a new measure: the version of the WebView2 runtime and
-the `WEBVIEW2_*` variables that choose it or add to its command line, the build of Windows with its cumulative update, every display adapter with its driver,
-the scale, the colour space and the depth of the window's monitor, a remote session, the high contrast, `Options::opaquePage` and
-the page of the proof. When one of them cannot be read, nothing is kept. A refusal is never kept, and a damaged file counts as none.
+the `WEBVIEW2_*` variables and the policies that choose it or add to its command line, the build of Windows with its cumulative update, every display adapter with its driver,
+the window's monitor, its scale, colour space and depth, a remote session, the high contrast, `Options::opaquePage` and
+the page of the proof. When the system, an adapter or the monitor cannot be identified, nothing is kept (`Window::overlayKey()` is then
+empty). A refusal is never kept, and a damaged file counts as none.
 
-The key does not see everything: browser arguments set by a policy, or a program that changes how windows are composed. An
+The key does not see everything, such as a program that changes how windows are composed. Only the last proof is kept: a window
+that opens on another monitor measures again. An
 application whose user reports a page that hides the scene calls `Window::forgetOverlayProof()`, then qualifies again. The
 proof is as trustworthy as the profile folder: a program that can write there can declare the overlay proven, on a machine where
 the page would then hide the scene; it gains nothing else.

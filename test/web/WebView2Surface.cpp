@@ -1076,8 +1076,10 @@ int overlayRemembered() {
     };
     {
         const auto window = open();
-        const auto first  = window->qualifyOverlay();
-        const auto why    = measureOrSkip(first);
+        if (!window->overlayKey(""))
+            throw Skip{"this machine does not describe its display adapters or its monitor: nothing can be remembered"};
+        const auto first = window->qualifyOverlay();
+        const auto why   = measureOrSkip(first);
         require(why.empty(), "the overlay did not qualify: " + why);
         require(!first->remembered, "a proof was remembered before any measure");
         require(std::filesystem::exists(file), "the accepted proof was not kept in the profile folder");

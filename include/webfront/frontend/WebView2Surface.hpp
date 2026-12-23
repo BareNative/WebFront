@@ -279,6 +279,9 @@ public:
         if (const auto memory = overlayMemory())
             static_cast<void>(memory->forget());
     }
+    /// All that an accepted proof made with this page depends on, one line each, for a diagnostic: the proof is kept under it. Empty when part of
+    /// it cannot be known (a driver without a version, a monitor DXGI does not describe): nothing is then remembered.
+    [[nodiscard]] std::optional<std::string> overlayKey(std::string_view probePage) const;
     /// The colour (0xRRGGBB) the desktop shows at a point of the client area, in pixels, as Windows composed it; empty when the desktop
     /// cannot be read. With the web view shown or hidden (a test or a diagnostic of the measure).
     [[nodiscard]] std::optional<std::uint32_t> colourAt(int x, int y, bool withWebView);
@@ -783,8 +786,6 @@ private:
             return std::nullopt;
         return graphics::OverlayMemory{settings.profileFolder / "webfront-overlay-proof.txt"};
     }
-    /// All that an accepted proof depends on; empty when part of it cannot be known, and nothing is then remembered.
-    [[nodiscard]] std::optional<std::string> overlayKey(std::string_view probePage) const;
     /// The colour the desktop shows at a point of the client area (pixels), by reading it from the screen.
     [[nodiscard]] std::optional<std::uint32_t> readDesktop(int x, int y) const;
 
@@ -1809,8 +1810,18 @@ inline std::optional<std::string> displayAdapters(HMONITOR monitor) {
             ComPtr<IDXGIOutput6> modern;
             if (!output || FAILED(output->GetDesc(&where)))
                 return std::nullopt;
-            if (where.Monitor == monitor && SUCCEEDED(output.As(&modern)) && SUCCEEDED(modern->GetDesc1(&how)))
-                colours = std::format("monitor on adapter {} colour space {} bits {}\n", index, static_cast<int>(how.ColorSpace), how.BitsPerColor);
+            if (where.Monitor == monitor && SUCCEEDED(output.As(&modern)) && SUCCEEDED(modern->GetDesc1(&how))) {
+                DISPLAY_DEVICEW device{};
+                device.cb = sizeof device;
+                if (!EnumDisplayDevicesW(where.DeviceName, 0, &device, EDD_GET_DEVICE_INTERFACE_NAME))
+                    return std::nullopt;
+                colours = std::format("monitor {} {} on adapter {} colour space {} bits {}\n",
+                                      wv2::utf8(where.DeviceName),
+                                      wv2::utf8(device.DeviceID),
+                                      index,
+                                      static_cast<int>(how.ColorSpace),
+                                      how.BitsPerColor);
+            }
         }
     }
     if (text.empty() || colours.empty())
@@ -1832,7 +1843,29 @@ inline std::string environmentText(const wchar_t* name) {
     return wv2::utf8(text);
 }
 
-/// What the environment changes of the browser: another runtime or channel, and its command line (`--disable-gpu`, for one).
+/// The values of a registry key, names included, whatever their type; empty without the key.
+inline std::string registryValues(HKEY root, const std::wstring& path) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(root, path.c_str(), 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return {};
+    std::string text;
+    DWORD       longestName = 0, longestValue = 0;
+    if (RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &longestName, &longestValue, nullptr, nullptr) == ERROR_SUCCESS) {
+        std::wstring name(static_cast<std::size_t>(longestName) + 1, L'\0');
+        std::string  value(static_cast<std::size_t>(longestValue) + 1, '\0');
+        for (DWORD index = 0;; ++index) {
+            auto  nameSize = static_cast<DWORD>(name.size()), valueSize = static_cast<DWORD>(value.size());
+            DWORD type = 0;
+            if (RegEnumValueW(key, index, name.data(), &nameSize, nullptr, &type, reinterpret_cast<BYTE*>(value.data()), &valueSize) != ERROR_SUCCESS)
+                break;
+            text += wv2::utf8(std::wstring_view{name.data(), nameSize}) + '=' + std::to_string(type) + ':' + value.substr(0, valueSize) + '\n';
+        }
+    }
+    RegCloseKey(key);
+    return text;
+}
+
+/// What the environment and the policies change of the browser: another runtime or channel, and its command line (`--disable-gpu`, for one).
 inline std::string browserOverrides() {
     std::string text;
     for (const auto* name : {L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
@@ -1841,6 +1874,11 @@ inline std::string browserOverrides() {
                              L"WEBVIEW2_RELEASE_CHANNELS",
                              L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"})
         text += environmentText(name) + '\n';
+    // The same settings by policy, for the machine and for the user, each value named after an application or `*`: any of them counts.
+    for (const auto* setting :
+         {L"BrowserExecutableFolder", L"ReleaseChannelPreference", L"ChannelSearchKind", L"ReleaseChannels", L"AdditionalBrowserArguments"})
+        for (const auto root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER})
+            text += registryValues(root, std::wstring{L"SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\"} + setting) + '\n';
     return text;
 }
 
