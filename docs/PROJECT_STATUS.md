@@ -10,6 +10,8 @@ weekly and `master` PR ARM64 job builds everything without `-Werror`, runs the f
 and repeats that tier under ASan/UBSan. Browser frontends are disabled in this job.
 GCC 16 remains the reference compiler. Clang 23 is qualified in the extended jobs;
 no older upstream Clang minimum is qualified. AppleClang and MSVC follow the native CI images.
+MSVC 14.44 (Visual Studio 2022 17.14) is the minimum for Windows, with S2 support: a weekly and
+`master` PR job builds everything with it, warnings as errors, and runs the fast tier.
 Optional C++26 reflection and mddlog retain their separate compiler requirements.
 The [support ADR](adr/ADR-022-profils-et-niveaux-de-support.md) defines the GCC 14 exit clause.
 

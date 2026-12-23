@@ -13,6 +13,7 @@ these entries stays in the GitHub releases and the Git history.
 ### Added
 
 - C++ shows a file dialog of the system over its window (open one or several files, choose a folder, save) and receives the paths, which the page never reads: `WindowControl::showFileDialog()`, the feature `fileDialogs` and the test injection `ViewOptions::answerFileDialog` ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1188)
+- On Windows, an application that sets `win32surface::Options::profileFolder` measures the overlay once: `qualifyOverlay()` takes the proof back at the next starts until the runtime, Windows, a driver or a display setting changes ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#one-measure-for-several-starts), #1183)
 - An application knows the screens and the part of each a window may use, to place a window on a chosen one: `WindowControl::screenAreas()`, `screens()` of the page's window service and the feature `screens` ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1182)
 - An application is told when a secondary window closes, whoever closed it: `app.subscribeWindowClosed()` in C++ and `onWindowClosed()` of the page's window service ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1181)
 - A page opens and closes windows of the application itself: `openWindow()` and `closeWindow()` of the window service ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1180)
@@ -34,6 +35,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
+- On Windows, `qualifyOverlay()` waits for the pixels it reads instead of fixed times, which took 3.2 s on any machine; a refusal still takes seconds ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#how-the-proof-is-made), #1183)
 - The page of a secondary window reaches its own window through the window service, where it used to act on the first one; `ui.windowPage()` and `ui.windowControl()` tell C++ which window a connection comes from ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1178)
 - With MSVC, a project that adds WebFront as a subdirectory gets `/bigobj` from the `WebFront::WebFront` target, as one that uses the installed package already did (#1104)
 - The qualification scenario of input on devices has steps for rotation, a field hidden by the software keyboard and the keyboard alone, and its matrix covers the routing modes, fallbacks and the windowless CEF view, none of them run on a device yet ([INPUT_DEVICE_QUALIFICATION](INPUT_DEVICE_QUALIFICATION.md), #1004)
@@ -42,6 +44,8 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- On Windows, a `webfront::bdd` scenario whose title holds an accent is found by `--exact`, by a filter and by its CTest case ([BDD](BDD.md), #1168)
+- The library and its tests compile again with MSVC 14.44 (Visual Studio 2022 17.14), now the declared minimum on Windows, which a CI job checks ([ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md), #1168)
 - With input routing by regions under GTK, a page is told that the pointer passed to the scene: its hover ends (#1049)
 - Under Linux, a session without a settings service no longer leaves a WebKitGTK page on a 0 x 0 viewport, and an overlay whose page has none is refused (#1048)
 - A script that posts messages without end is stopped by its frame after 40 000 messages (`webfront.code.limit`) instead of leaving a queue that delayed the page and the next script by seconds ([ADR-032](adr/ADR-032-execution-de-code-par-l-agent.md), #1067).

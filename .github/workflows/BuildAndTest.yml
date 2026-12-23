@@ -17,6 +17,10 @@ on:
         description: 'Also run GCC 13 ARM64 and its ASan/UBSan fast tests'
         type: boolean
         default: false
+      msvc_2022:
+        description: 'Also build with MSVC 14.44 (Visual Studio 2022) and run the fast tests'
+        type: boolean
+        default: false
       cef_arm64:
         description: 'Also run the CEF linuxarm64 browser integration (GCC 13)'
         type: boolean
@@ -1060,6 +1064,53 @@ jobs:
           path: |
             build/Testing/Temporary/LastTest.log
             build-sanitizers/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
+
+  # MSVC 14.44 (#1168), the last toolset of Visual Studio 2022: the desktop jobs compile with Visual Studio 2026, which reports
+  # neither the same warnings nor the same errors. It builds the library, the examples, the WebView2 frontend and every test
+  # with warnings as errors, then runs the fast tier; the browser suites stay with the desktop jobs.
+  msvc-2022:
+    if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && (inputs.repeat_desktop_tests || inputs.msvc_2022))
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-extended-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-extended-${{ runner.os }}-
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        with:
+          vsversion: '2022'
+          toolset: '14.44'
+      # An image change must not move the compiler silently: fail unless this really is MSVC 14.44 (cl 19.44).
+      - name: Verify the compiler
+        shell: pwsh
+        run: |
+          Write-Host "Toolset $env:VCToolsVersion"
+          if ($env:VCToolsVersion -notlike '14.44.*') { Write-Host "::error::Expected MSVC 14.44, got $env:VCToolsVersion"; exit 1 }
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_ENABLE_TESTING=ON
+          -DENABLE_CACHE=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          -DWEBFRONT_TEST_UNITY_BATCH=4 -DWEBFRONT_MSVC_ANALYZE=OFF -DWEBFRONT_TEST_REPRODUCIBILITY=OFF
+      # Keeps going, to list every error.
+      - name: Build
+        run: cmake --build build --parallel 4 -- -k 0
+      - name: Fast tests
+        run: ctest --test-dir build -L fast --output-on-failure --no-tests=error --parallel 4
+      - name: Retain test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log-msvc-2022
+          path: build/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
 
   # CEF on Linux aarch64 (#524): the pinned CEF picks its linuxarm64 archive from the target, so the browser integration suite runs
