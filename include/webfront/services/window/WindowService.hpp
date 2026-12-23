@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -85,6 +86,19 @@ public:
         add<void, std::int32_t, std::int32_t>("minimumSize", [](frontend::WindowControl& window, std::int32_t width, std::int32_t height) {
             check(window.setMinimumSize(width, height));
         });
+        // Each screen as [x, y, width, height], in the units of the placement.
+        add<std::vector<std::tuple<std::int32_t, std::int32_t, std::int32_t, std::int32_t>>>("screens", [](frontend::WindowControl& window) {
+            std::vector<std::tuple<std::int32_t, std::int32_t, std::int32_t, std::int32_t>> areas;
+            for (const auto& area : checked(window.screenAreas()))
+                areas.emplace_back(area.x, area.y, area.width, area.height);
+            return areas;
+        });
+        add<std::string>("title", [](frontend::WindowControl& window) {
+            return checked(window.title());
+        });
+        add<void, std::string>("setTitle", [](frontend::WindowControl& window, const std::string& title) {
+            check(window.setTitle(title));
+        });
         addForCaller<void, Entries, std::int32_t>("setMenu", [](frontend::WindowControl& window, UI caller, const Entries& entries, std::int32_t generation) {
             check(window.setMenu(menuOf(entries), notify(caller, "application", generation)));
         });
@@ -117,6 +131,60 @@ public:
                     shortcuts.push_back({.id = id, .shortcut = shortcut});
                 check(window.setGlobalShortcuts(shortcuts, notify(caller, "global", generation)));
             });
+        // A window of the application's own pages: the page is a reference under the application's origin, never a URL.
+        application.cppFunction(
+            "webfront.services.window.openWindow",
+            [&app = application](UI caller, std::string page, std::string title, std::int32_t width, std::int32_t height, std::string rememberAs) {
+                requireView(caller);
+                if (!validPage(page) || !frontend::validTitle(title) || width < 0 || height < 0)
+                    fail(frontend::WindowFailure::invalid);
+                if (!App::canShowSecondaryWindow())
+                    fail(frontend::WindowFailure::unsupported);
+                WindowOptions options{.title = std::move(title), .rememberAs = std::move(rememberAs)};
+                if (width > 0)
+                    options.width = width;
+                if (height > 0)
+                    options.height = height;
+                return onExecutor<void>(app.uiExecutor(), [&app, page = std::move(page), options = std::move(options)] {
+                    try {
+                        app.openSecondaryWindow(page, options);
+                    } catch (const std::invalid_argument&) {
+                        fail(frontend::WindowFailure::invalid);
+                    } catch (const std::logic_error&) {
+                        fail(frontend::WindowFailure::notOpen);
+                    } catch (const std::runtime_error&) {
+                        fail(frontend::WindowFailure::failed);
+                    }
+                });
+            });
+        application.cppFunction("webfront.services.window.closeWindow", [&app = application](UI caller, std::string page) {
+            requireView(caller);
+            if (!validPage(page))
+                fail(frontend::WindowFailure::invalid);
+            return onExecutor<bool>(app.uiExecutor(), [&app, page = std::move(page)] {
+                return app.requestClose(page);
+            });
+        });
+        // A page that asks is told the secondary windows that close, as ("window", page, 0).
+        application.cppFunction("webfront.services.window.watchWindows", [watchers = watchers](UI caller) {
+            requireView(caller);
+            std::scoped_lock lock{watchers->mutex};
+            // Once per connection, however many times its page asks.
+            std::erase_if(watchers->pages, [&](const UI& page) {
+                return page == caller || !page.isEmbeddedView();
+            });
+            watchers->pages.push_back(caller);
+        });
+        closedWindows = application.subscribeWindowClosed([watchers = watchers](const std::string& page) {
+            std::vector<UI> told;
+            {
+                std::scoped_lock lock{watchers->mutex};
+                told = watchers->pages;
+            }
+            for (const auto& watcher : told)
+                if (watcher.isEmbeddedView())
+                    watcher.jsFunction(eventFunction)("window", page, std::int32_t{0});
+        });
         add<void, std::string, std::string>("activate", [](frontend::WindowControl& window, const std::string& source, const std::string& id) {
             using Source = frontend::MenuSource;
             if (source != "application" && source != "context" && source != "tray" && source != "global")
@@ -139,8 +207,25 @@ public:
         return menu;
     }
 
+    /// Whether a page may name a window of the application: at most 2048 bytes, no control character and no backslash. It
+    /// is always resolved under the application's origin, so it cannot name another site.
+    [[nodiscard]] static bool validPage(std::string_view page) noexcept {
+        if (page.size() > 2048)
+            return false;
+        for (const auto character : page)
+            if (static_cast<unsigned char>(character) < 0x20 || character == 0x7F || character == '\\')
+                return false;
+        return true;
+    }
+
 private:
     App& application;
+    struct Watchers {
+        std::mutex      mutex;
+        std::vector<UI> pages;
+    };
+    std::shared_ptr<Watchers>          watchers = std::make_shared<Watchers>();
+    frontend::WindowClosedSubscription closedWindows;
 
     static void read(const Entries& entries, std::size_t& next, std::int32_t depth, frontend::Menu& menu) {
         while (next < entries.size() && std::get<0>(entries[next]) == depth) {
@@ -184,6 +269,17 @@ private:
             fail(frontend::WindowFailure::notEmbedded);
     }
 
+    /// Runs `work` on the interface thread.
+    template <typename Result, typename Work>
+    static ResultTask<Result> onExecutor(frontend::UIExecutor executor, Work work) {
+        if (!executor.available())
+            fail(frontend::WindowFailure::unsupported);
+        if constexpr (std::is_void_v<Result>)
+            co_await (executor.schedule() | networking::ex::then(std::move(work)));
+        else
+            co_return co_await (executor.schedule() | networking::ex::then(std::move(work)));
+    }
+
     /// Runs `operation` on the interface thread with the window's control.
     template <typename Result, typename Operation>
     static ResultTask<Result> onInterfaceThread(frontend::UIExecutor executor, frontend::WindowControlRef reference, Operation operation) {
@@ -206,7 +302,7 @@ private:
         application.cppFunction(std::string("webfront.services.window.") + name, [&app = application, function](UI caller, Args... arguments) {
             requireView(caller);
             return onInterfaceThread<Result>(app.uiExecutor(),
-                                             app.windowControl(),
+                                             caller.windowControl(),
                                              [function, caller, ... values = std::move(arguments)](frontend::WindowControl& window) {
                                                  return function(window, caller, values...);
                                              });

@@ -152,6 +152,13 @@ struct EmbeddedFrontend {
         return secondaryWindowControlsOf<typename Derived::Host>().control(page);
     }
 
+    /// Tells `handler` the page of each secondary window that closes, on the interface thread, while the subscription lives.
+    [[nodiscard]] static WindowClosedSubscription whenSecondaryWindowClosed(std::function<void(const std::string&)> handler)
+        requires(Derived::secondaryWindows)
+    {
+        return secondaryWindowControlsOf<typename Derived::Host>().whenClosed(std::move(handler));
+    }
+
     static void initialize() {
         if constexpr (requires { Derived::initializeNative(); })
             Derived::initializeNative();
