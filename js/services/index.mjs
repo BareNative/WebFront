@@ -90,6 +90,11 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
         setMinimumSize: (width, height) => guarded('minimumSize', width, height),
         title: async () => String(await guarded('title')),
         setTitle: title => guarded('setTitle', String(title)),
+        /** Opens a page of the application in a window of its own, or brings the window already showing it to the front. */
+        openWindow: (page, {title = '', width = 0, height = 0, rememberAs = ''} = {}) =>
+            guarded('openWindow', String(page), String(title), Math.round(width), Math.round(height), String(rememberAs)),
+        /** Closes the window showing `page`; resolves with false when none is open. */
+        closeWindow: async page => Boolean(await guarded('closeWindow', String(page))),
         setMenu: (items, onSelect) => install('application', onSelect, generation => call('setMenu', list(menuEntries(items)), generation)),
         setTray: ({title = '', tooltip = '', menu = []}, onSelect) =>
             install('tray', onSelect, generation => call('setTray', title, tooltip, list(menuEntries(menu)), generation)),

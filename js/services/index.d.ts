@@ -44,6 +44,13 @@ export interface WindowService {
     title(): Promise<string>;
     /** `window.invalid` for a title with a control character, longer than 1024 bytes of UTF-8 or that is not well formed. */
     setTitle(title: string): Promise<void>;
+    /**
+     * Opens a page of the application (a reference under its origin, never a URL) in a window of its own, or brings the
+     * window already showing it to the front. `window.unsupported` where the frontend has one window only.
+     */
+    openWindow(page: string, options?: {title?: string; width?: number; height?: number; rememberAs?: string}): Promise<void>;
+    /** Closes the window showing `page`; false when none is open. */
+    closeWindow(page: string): Promise<boolean>;
     /** Replaces the application menu; an empty one removes it. */
     setMenu(items: readonly MenuItem[], onSelect?: (id: string) => void): Promise<void>;
     setTray(tray: {title?: string; tooltip?: string; menu?: readonly MenuItem[]}, onSelect?: (id: string) => void): Promise<void>;

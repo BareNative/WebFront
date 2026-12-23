@@ -127,7 +127,7 @@ describe('Optional @webfront/services package', () => {
         await expectAsync(view.contextMenu([{id: 'a', label: 'A'}], 0, 0)).toBeRejectedWithError(/disposed/);
         for (const call of [() => view.features(), () => view.placement(), () => view.move(1, 2), () => view.resize(3, 4),
                             () => view.maximize(), () => view.fullscreen(), () => view.minimize(), () => view.setAlwaysOnTop(),
-                            () => view.setMinimumSize(1, 2), () => view.title(), () => view.setTitle('T'), () => view.activate('application', 'a'), () => view.removeTray(),
+                            () => view.setMinimumSize(1, 2), () => view.title(), () => view.setTitle('T'), () => view.openWindow('a.html'), () => view.closeWindow('a.html'), () => view.activate('application', 'a'), () => view.removeTray(),
                             () => view.setTray({})])
             await expectAsync(call()).toBeRejectedWithError(/disposed/);
     });
@@ -147,6 +147,17 @@ describe('Optional @webfront/services package', () => {
         expect(await view.title()).toBe('Untitled');
         await view.setTitle('blink.hex');
         expect(bridge.calls).toEqual([['title'], ['setTitle', 'blink.hex']]);
+        view.dispose();
+    });
+
+    it('opens and closes a window of the application', async () => {
+        const bridge = fakeBridge({closeWindow: true});
+        const view = windowService({bridge, target: {}});
+        await view.openWindow('scope.html', {title: 'Scope', width: 640.4});
+        await view.openWindow('plain.html');
+        expect(await view.closeWindow('scope.html')).toBeTrue();
+        expect(bridge.calls).toEqual([['openWindow', 'scope.html', 'Scope', 640, 0, ''], ['openWindow', 'plain.html', '', 0, 0, ''],
+            ['closeWindow', 'scope.html']]);
         view.dispose();
     });
 

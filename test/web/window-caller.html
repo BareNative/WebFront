@@ -8,6 +8,17 @@
     const name = new URLSearchParams(location.search).get("name") || "main";
     const call = (name, ...values) => webFront.cppFunction("webfront.services.window." + name)(...values);
     const host = (name, ...values) => webFront.cppFunction(name)(...values);
+    const rejects = async (code, promise) => {
+        try { await promise; } catch (error) {
+            if (error.code === code) return;
+            throw new Error("expected " + code + ", got " + error.code + " " + error.message);
+        }
+        throw new Error("expected " + code + ", but the call succeeded");
+    };
+
+    async function opened() {
+        await host("openedDone", await call("title"));
+    }
 
     async function second() {
         await call("setTitle", "Second window");
@@ -26,10 +37,24 @@
         if (answer === "") throw new Error("the second window did not answer");
         const after = await call("title");
         if (after !== before) throw new Error("the second window renamed the first: " + after);
-        return answer;
+
+        // The page opens a window itself: a page of the application, never a URL of its choosing.
+        const page = "window-caller.html?name=opened";
+        await rejects("window.invalid", call("openWindow", "a\nb", "", 0, 0, ""));
+        await rejects("window.invalid", call("openWindow", page, "two\nlines", 0, 0, ""));
+        await call("openWindow", page, "Opened by the page", 480, 320, "");
+        let title = "";
+        for (let i = 0; i < 800 && title === ""; ++i) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+            title = await host("openedResult");
+        }
+        if (title === "") throw new Error("the window the page opened did not answer");
+        const closed = await call("closeWindow", page);
+        const again = await call("closeWindow", page);
+        return answer + "|" + title + "|closed:" + closed + "|again:" + again;
     }
 
     webFront.ready
-        .then(() => name === "second" ? second() : main().then(answer => host("windowReport", "ok:" + answer)))
+        .then(() => name === "opened" ? opened() : name === "second" ? second() : main().then(answer => host("windowReport", "ok:" + answer)))
         .catch(error => host(name === "second" ? "secondDone" : "windowReport", "failed: " + error.message).catch(() => {}));
 </script>
