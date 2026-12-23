@@ -64,9 +64,9 @@ using ViewSocket = testing::InjectableSocket;
 using ViewApp    = BasicWF<ViewOneBrowserNet, fs::DefaultFS>;
 
 struct ViewVerdict {
-    bool        embedded = false;
-    bool        local    = false;
-    std::string window;
+    bool                       embedded = false;
+    bool                       local    = false;
+    std::optional<std::string> window;
 };
 
 // Connects one browser whose handshake carries `proof` after its two header bytes, and reports what the UI says.
@@ -200,7 +200,7 @@ const Scenario windowNamed{"A connection is told from which secondary window it 
                                    const auto verdict = connect(app, first);
                                    then("the connection is the first window's", [&] {
                                        require(verdict.embedded);
-                                       require(verdict.window.empty());
+                                       require(!verdict.window);
                                    });
                                });
                                when("the handshake carries the secret of a secondary window", [&] {
@@ -208,21 +208,28 @@ const Scenario windowNamed{"A connection is told from which secondary window it 
                                    then("the connection is an embedded view, of that window", [&] {
                                        require(verdict.embedded);
                                        require(verdict.local);
-                                       requireEqual(verdict.window, std::string("scope.html"));
+                                       require(verdict.window == std::optional<std::string>("scope.html"));
+                                   });
+                               });
+                               when("the handshake carries the secret of a secondary window opened on the root", [&] {
+                                   const auto verdict = connect(app, testing::LaunchSecret<ViewApp>::ofWindow(app, ""));
+                                   then("the connection is that window's, not the first one's", [&] {
+                                       require(verdict.embedded);
+                                       require(verdict.window == std::optional<std::string>(""));
                                    });
                                });
                                when("the handshake carries the secret of a window cut short", [&] {
                                    const auto verdict = connect(app, scope.substr(0, 63));
                                    then("the connection is no view", [&] {
                                        require(!verdict.embedded);
-                                       require(verdict.window.empty());
+                                       require(!verdict.window);
                                    });
                                });
                                when("the handshake carries the secret of a window with one more byte", [&] {
                                    const auto verdict = connect(app, scope + "0");
                                    then("the connection is no view", [&] {
                                        require(!verdict.embedded);
-                                       require(verdict.window.empty());
+                                       require(!verdict.window);
                                    });
                                });
                            }};

@@ -1533,7 +1533,7 @@ int checkWindowCaller() {
                 });
             });
             app.cppFunction("whoAmI", [](WindowApp::UI caller) {
-                return caller.windowPage();
+                return caller.windowPage().value_or("(first)");
             });
             app.cppFunction("secondDone", [&](std::string text) {
                 std::scoped_lock lock{mutex};

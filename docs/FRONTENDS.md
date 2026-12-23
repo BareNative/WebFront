@@ -102,7 +102,7 @@ icon (`setTray`), global shortcuts that the system delivers whichever program ha
 the control of the secondary window showing `page` (the string given to `openSecondaryWindow()`): `notOpen` until it
 opens, `closed` once it closed, then the next window of that page.
 
-`ui.windowPage()` names the secondary window a connection comes from (empty for the first window): each secondary window
+`ui.windowPage()` names the secondary window a connection comes from (nothing for the first window): each secondary window
 proves itself with a secret of its own, so the page does not choose it. `ui.windowControl()` is the control of that window.
 
 The page reaches the same operations when the application constructs the optional service before `show()`:

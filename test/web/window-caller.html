@@ -16,7 +16,7 @@
 
     async function main() {
         const before = await call("title");
-        if (await host("whoAmI") !== "") throw new Error("the first window is named as a secondary one");
+        if (await host("whoAmI") !== "(first)") throw new Error("the first window is named as a secondary one");
         await host("openSecond");
         let answer = "";
         for (let i = 0; i < 800 && answer === ""; ++i) {

@@ -220,10 +220,10 @@ public:
         return webFront->nativeWindowOf(webLinkId, generation);
     }
 
-    /// The secondary window this connection's view lives in, named as BasicWF::openSecondaryWindow() was given it; empty for
-    /// the first window, for a connection that is no view of an embedded frontend, and once the connection is gone. The
-    /// window proved it at the handshake with a secret of its own: the page does not choose it.
-    [[nodiscard]] std::string windowPage() const {
+    /// The secondary window this connection's view lives in, named as BasicWF::openSecondaryWindow() was given it (the name
+    /// may be empty); nothing for the first window, for a connection that is no view of an embedded frontend, and once the
+    /// connection is gone. The window proved it at the handshake with a secret of its own: the page does not choose it.
+    [[nodiscard]] std::optional<std::string> windowPage() const {
         return webFront->windowPageOf(webLinkId, generation);
     }
 
@@ -1376,16 +1376,16 @@ private:
         return found != webLinks.end() && found->second.generation == generation && !found->second.closed && provenView(found->second);
     }
 
-    [[nodiscard]] std::string windowPageOf(WebLinkId id, WebLinkGeneration generation) const {
+    [[nodiscard]] std::optional<std::string> windowPageOf(WebLinkId id, WebLinkGeneration generation) const {
         std::scoped_lock lock{linksMutex};
         const auto       found = webLinks.find(id);
-        return found != webLinks.end() && found->second.generation == generation && !found->second.closed && provenView(found->second)
-                   ? found->second.windowPage
-                   : std::string{};
+        if (found == webLinks.end() || found->second.generation != generation || found->second.closed || !provenView(found->second))
+            return std::nullopt;
+        return found->second.windowPage;
     }
 
     [[nodiscard]] frontend::WindowControlRef windowControlOf(WebLinkId id, WebLinkGeneration generation) const {
-        std::string page;
+        std::optional<std::string> page;
         {
             // As nativeWindowOf(): a view a host mounted is not in a window of the frontend.
             std::scoped_lock lock{linksMutex};
@@ -1395,7 +1395,7 @@ private:
                 return {};
             page = found->second.windowPage;
         }
-        return page.empty() ? windowControl() : windowControl(page);
+        return page ? windowControl(*page) : windowControl();
     }
 
     [[nodiscard]] std::uint64_t viewIdOf(WebLinkId id, WebLinkGeneration generation) const {
@@ -2974,7 +2974,7 @@ private:
         std::shared_ptr<SpaceState>             space{};       // the space the page was loaded in; null outside the spaces
         std::string                             path{};        // the path of the upgrade, within the space (UI::path)
         std::string                             pageId{};      // what the page announced in its handshake (UI::pageId)
-        std::string                             windowPage{};  // the secondary window whose secret it presented (UI::windowPage)
+        std::optional<std::string>              windowPage{};  // the secondary window whose secret it presented (UI::windowPage)
     };
     /// Whether the connection is still the view of an embedded frontend: a hosted view loses it when its proof is revoked.
     [[nodiscard]] bool provenView(const Connection& connection) const {
@@ -3128,7 +3128,7 @@ private:
                                 return proofs->active(hosted.view, hosted.proof);
                             };
                         if (auto window = secondaryWindowOf(event.text)) {
-                            found->second.windowPage     = std::move(*window);
+                            found->second.windowPage     = std::move(window);
                             found->second.viewAssociated = true;
                         }
                         found->second.viewAssociated = found->second.viewAssociated || found->second.viewId != 0
