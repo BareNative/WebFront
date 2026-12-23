@@ -1518,6 +1518,7 @@ int checkWindowCaller() {
         constexpr const char*    second = "window-caller.html?name=second";
         std::mutex               mutex;
         std::string              answer;
+        std::string              opened;
         std::vector<std::thread> openers;
         const auto               report = windowReport({.documentRoot = std::filesystem::current_path()}, "window-caller.html", [&](WindowApp& app) {
             // Off the server's thread, which openSecondaryWindow() would hold until the window exists.
@@ -1543,11 +1544,20 @@ int checkWindowCaller() {
                 std::scoped_lock lock{mutex};
                 return answer;
             });
+            // The window the page opened itself, with the service.
+            app.cppFunction("openedDone", [&](std::string text) {
+                std::scoped_lock lock{mutex};
+                opened = std::move(text);
+            });
+            app.cppFunction("openedResult", [&] {
+                std::scoped_lock lock{mutex};
+                return opened;
+            });
         });
         for (auto& opener : openers)
             opener.join();
         std::cout << "window-caller: " << report << std::endl;
-        if (report != std::string("ok:Second window|") + second)
+        if (report != std::string("ok:Second window|") + second + "|Opened by the page|closed:true|again:false")
             throw std::runtime_error("The window service did not act on the calling window: " + report);
     }
     return 0;

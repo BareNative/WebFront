@@ -123,6 +123,40 @@ public:
                     shortcuts.push_back({.id = id, .shortcut = shortcut});
                 check(window.setGlobalShortcuts(shortcuts, notify(caller, "global", generation)));
             });
+        // A window of the application's own pages: the page is a reference under the application's origin, never a URL.
+        application.cppFunction(
+            "webfront.services.window.openWindow",
+            [&app = application](UI caller, std::string page, std::string title, std::int32_t width, std::int32_t height, std::string rememberAs) {
+                requireView(caller);
+                if (!validPage(page) || !frontend::validTitle(title) || width < 0 || height < 0)
+                    fail(frontend::WindowFailure::invalid);
+                if (!App::canShowSecondaryWindow())
+                    fail(frontend::WindowFailure::unsupported);
+                WindowOptions options{.title = std::move(title), .rememberAs = std::move(rememberAs)};
+                if (width > 0)
+                    options.width = width;
+                if (height > 0)
+                    options.height = height;
+                return onExecutor<void>(app.uiExecutor(), [&app, page = std::move(page), options = std::move(options)] {
+                    try {
+                        app.openSecondaryWindow(page, options);
+                    } catch (const std::invalid_argument&) {
+                        fail(frontend::WindowFailure::invalid);
+                    } catch (const std::logic_error&) {
+                        fail(frontend::WindowFailure::notOpen);
+                    } catch (const std::runtime_error&) {
+                        fail(frontend::WindowFailure::failed);
+                    }
+                });
+            });
+        application.cppFunction("webfront.services.window.closeWindow", [&app = application](UI caller, std::string page) {
+            requireView(caller);
+            if (!validPage(page))
+                fail(frontend::WindowFailure::invalid);
+            return onExecutor<bool>(app.uiExecutor(), [&app, page = std::move(page)] {
+                return app.requestClose(page);
+            });
+        });
         add<void, std::string, std::string>("activate", [](frontend::WindowControl& window, const std::string& source, const std::string& id) {
             using Source = frontend::MenuSource;
             if (source != "application" && source != "context" && source != "tray" && source != "global")
@@ -143,6 +177,17 @@ public:
         if (next != entries.size() || !frontend::validMenu(menu))
             fail(frontend::WindowFailure::invalid);
         return menu;
+    }
+
+    /// Whether a page may name a window of the application: at most 2048 bytes, no control character and no backslash. It
+    /// is always resolved under the application's origin, so it cannot name another site.
+    [[nodiscard]] static bool validPage(std::string_view page) noexcept {
+        if (page.size() > 2048)
+            return false;
+        for (const auto character : page)
+            if (static_cast<unsigned char>(character) < 0x20 || character == 0x7F || character == '\\')
+                return false;
+        return true;
     }
 
 private:
@@ -188,6 +233,17 @@ private:
     static void requireView(const UI& caller) {
         if (!caller.isEmbeddedView())
             fail(frontend::WindowFailure::notEmbedded);
+    }
+
+    /// Runs `work` on the interface thread.
+    template <typename Result, typename Work>
+    static ResultTask<Result> onExecutor(frontend::UIExecutor executor, Work work) {
+        if (!executor.available())
+            fail(frontend::WindowFailure::unsupported);
+        if constexpr (std::is_void_v<Result>)
+            co_await (executor.schedule() | networking::ex::then(std::move(work)));
+        else
+            co_return co_await (executor.schedule() | networking::ex::then(std::move(work)));
     }
 
     /// Runs `operation` on the interface thread with the window's control.

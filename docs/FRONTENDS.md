@@ -119,6 +119,10 @@ use the service. A page acts on the window it lives in: the page of a secondary 
 window, and its context menu opens there. The application menu of macOS, the notification icon and the global shortcuts
 belong to the application whichever window sets them: the last call wins, and its selections go to the page that made it.
 
+`openWindow(page, {title, width, height, rememberAs})` opens a page of the application in a window of its own, as
+`openSecondaryWindow()` does, and `closeWindow(page)` closes it. The page is a reference under the application's origin,
+never a URL, and `window.unsupported` answers where the frontend has one window only (CEF).
+
 | | WebKitGTK | WKWebView | WebView2 | CEF |
 |---|---|---|---|---|
 | position, always on top | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |
