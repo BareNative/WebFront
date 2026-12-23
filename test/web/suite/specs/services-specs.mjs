@@ -173,6 +173,33 @@ describe('Optional @webfront/services package', () => {
         expect(closed).toEqual(['scope.html', 'again scope.html', 'again serial.html']);
         view.dispose();
 
+        // The same function given twice is told twice, and each registration stops apart.
+        const twice = windowService({bridge: fakeBridge(), target}), told = [];
+        const same = page => told.push(page);
+        const stopFirst = await twice.onWindowClosed(same);
+        await twice.onWindowClosed(same);
+        target.webfrontWindowEvents('window', 'a.html', 0);
+        stopFirst();
+        target.webfrontWindowEvents('window', 'b.html', 0);
+        expect(told).toEqual(['a.html', 'a.html', 'b.html']);
+        twice.dispose();
+
+        // After a reconnection, C++ sees a new UI: the watch is asked again while a handler is registered.
+        const again = fakeBridge();
+        let reconnected = null, removed = false;
+        again.onReconnect = handler => {
+            reconnected = handler;
+            return () => { removed = true; };
+        };
+        const kept = windowService({bridge: again, target: {}});
+        reconnected();
+        expect(again.calls).toEqual([]);
+        await kept.onWindowClosed(() => {});
+        reconnected();
+        expect(again.calls).toEqual([['watchWindows'], ['watchWindows']]);
+        kept.dispose();
+        expect(removed).toBeTrue();
+
         const refused = Object.assign(new Error('refused'), {code: 'window.notEmbedded'});
         const outsider = windowService({bridge: fakeBridge({watchWindows: refused}), target: {}});
         await expectAsync(outsider.onWindowClosed(() => {})).toBeRejectedWith(refused);

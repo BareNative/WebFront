@@ -47,13 +47,19 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             return;
         }
         if (source === 'window') {
-            for (const handler of [...closedHandlers]) handler(id);
+            for (const registration of [...closedHandlers]) registration.handler(id);
             return;
         }
         generations[source]?.get(number)?.(id);
     };
+    // One registration per call of onWindowClosed, so that the same function given twice is told twice and stopped apart.
     const closedHandlers = new Set();
     let watching = null;
+    // A reconnection is a new UI for C++, which knows nothing of the watch: it is asked again.
+    const forgetWatch = bridge.onReconnect?.(() => {
+        watching = null;
+        if (closedHandlers.size > 0 && !disposed) (watching = call('watchWindows')).catch(() => { watching = null; });
+    });
     target[windowEvents] = receive;
 
     // The generation is registered before the call, which a selection may precede the answer of. A refused call forgets its
@@ -107,15 +113,16 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
          */
         async onWindowClosed(handler) {
             live();
-            closedHandlers.add(handler);
+            const registration = {handler};
+            closedHandlers.add(registration);
             try {
                 await (watching ??= call('watchWindows'));
             } catch (error) {
-                closedHandlers.delete(handler);
+                closedHandlers.delete(registration);
                 watching = null;
                 throw error;
             }
-            return () => void closedHandlers.delete(handler);
+            return () => void closedHandlers.delete(registration);
         },
         setMenu: (items, onSelect) => install('application', onSelect, generation => call('setMenu', list(menuEntries(items)), generation)),
         setTray: ({title = '', tooltip = '', menu = []}, onSelect) =>
@@ -147,6 +154,7 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             pending.clear();
             for (const known of Object.values(generations)) known.clear();
             closedHandlers.clear();
+            forgetWatch?.();
             if (target[windowEvents] === receive) delete target[windowEvents];
         },
     });
