@@ -29,6 +29,7 @@
 
     #include "../components/graphics/Desktop.hpp"
     #include "../components/graphics/NativeInput.hpp"
+    #include "../components/graphics/OverlayMemory.hpp"
     #include "../ContentPolicy.hpp"
     #include "UIExecutor.hpp"
     #include "Win32Dpi.hpp"
@@ -43,20 +44,24 @@
     #include <cstdlib>
     #include <exception>
     #include <filesystem>
+    #include <format>
     #include <functional>
     #include <memory>
     #include <mutex>
     #include <optional>
     #include <stdexcept>
     #include <string>
+    #include <string_view>
     #include <thread>
     #include <utility>
     #include <vector>
 
     #include <dcomp.h>
     #include <dwmapi.h>
+    #include <dxgi1_6.h>
     #include <windowsx.h>
 
+    #pragma comment(lib, "advapi32.lib")
     #pragma comment(lib, "dwmapi.lib")
 
 namespace webfront::frontend::win32surface {
@@ -110,6 +115,7 @@ struct Options {
     bool opaquePage{false};
     /// The folder of the web views' profile; empty: a folder of its own, made and removed with the window. A folder the runtime cannot
     /// use makes the view fail (its `failure()` says why) and leaves the scene working: what a test of that failure gives.
+    /// Overlay: a folder given here also remembers the proof of `qualifyOverlay()` from one start to the next.
     std::filesystem::path profileFolder{};
     /// The rules every navigation of the view obeys; the application's own origin is the one of the view's URL.
     ContentPolicy contentPolicy{};
@@ -239,13 +245,15 @@ public:
 
     /// What a measured overlay showed: the pixels of the desktop as Windows composed them, with the web view hidden and shown.
     struct OverlayProof {
-        std::uint32_t sceneAlone{0};         ///< Where the page is transparent, the web view hidden: the scene (0xRRGGBB).
-        std::uint32_t sceneThrough{0};       ///< The same place with the web view shown: the scene again, if the page is transparent.
-        std::uint32_t controlAlone{0};       ///< Under the control of the page, the web view hidden.
-        std::uint32_t controlOver{0};        ///< The same place with the web view shown: the control.
-        bool          transparent{false};    ///< The scene shows through the page, and follows when it changes.
-        bool          controlDrawn{false};   ///< The control is drawn over the scene, in a colour that does not change with it.
-        bool          pageOwnsInput{false};  ///< The window gives the page, not the scene, a point over a transparent area and one over the control.
+        std::uint32_t sceneAlone{0};                  ///< Where the page is transparent, the web view hidden: the scene (0xRRGGBB).
+        std::uint32_t sceneThrough{0};                ///< The same place with the web view shown: the scene again, if the page is transparent.
+        std::uint32_t controlAlone{0};                ///< Under the control of the page, the web view hidden.
+        std::uint32_t controlOver{0};                 ///< The same place with the web view shown: the control.
+        bool          transparent{false};             ///< The scene shows through the page, and follows when it changes.
+        bool          controlDrawn{false};            ///< The control is drawn over the scene, in a colour that does not change with it.
+        bool          pageOwnsInput{false};           ///< The window gives the page, not the scene, a point over a transparent area and one over the control.
+        std::chrono::milliseconds reading{0};         ///< How long the pixels of an accepted proof took to read, once its page was loaded.
+        bool                      remembered{false};  ///< Taken back from the profile folder, where an earlier start measured it: nothing was read this time.
     };
     /// Qualifies the overlay layout on this machine: shows a scene of a known colour in the scene window, mounts a transparent page with
     /// one opaque control over it, reads the pixels Windows composed (the desktop, in this process, no permission) with the web view hidden
@@ -255,12 +263,25 @@ public:
     /// with no display) refuses with the sentence that says the measure could not be made. The outcome stays in `overlayProof()`.
     /// The user sees little of it: the window keeps `Options::background`, apart from a small square of the scene's test colours
     /// at each of the two points read and the control of the page.
+    /// With `Options::profileFolder`, an accepted proof is kept there and a later call takes it back without measuring, nor showing anything,
+    /// as long as nothing it depends on changed: the WebView2 runtime and its command line, the build of Windows, the display adapters and their
+    /// drivers, the scale, the colours and the HDR of the monitor, a remote session, the high contrast, the page of the proof. A refusal is
+    /// never kept.
     /// `probePage` replaces the page of the proof: its control covers the point (30, 30) in logical units, as one at (10, 10),
     /// 40 wide, does.
     std::expected<OverlayProof, std::string>         qualifyOverlay(std::string probePage = {});
     [[nodiscard]] const std::optional<OverlayProof>& overlayProof() const noexcept {
         return overlayResult;
     }
+    /// Removes the proof kept in `Options::profileFolder`: the next `qualifyOverlay()` measures, whatever has not changed. For a user who
+    /// reports that the page hides the scene. What this window offers stays as it is.
+    void forgetOverlayProof() const {
+        if (const auto memory = overlayMemory())
+            static_cast<void>(memory->forget());
+    }
+    /// All that an accepted proof made with this page depends on, one line each, for a diagnostic: the proof is kept under it. Empty when part of
+    /// it cannot be known (a driver without a version, a monitor DXGI does not describe): nothing is then remembered.
+    [[nodiscard]] std::optional<std::string> overlayKey(std::string_view probePage) const;
     /// The colour (0xRRGGBB) the desktop shows at a point of the client area, in pixels, as Windows composed it; empty when the desktop
     /// cannot be read. With the web view shown or hidden (a test or a diagnostic of the measure).
     [[nodiscard]] std::optional<std::uint32_t> colourAt(int x, int y, bool withWebView);
@@ -759,6 +780,12 @@ private:
     }
     /// The composition device, its target on the top window and its root visual, made on the first view of an overlay window.
     bool ensureCompositor(std::string& why);
+    /// The file of the remembered proof; empty without a folder of the application.
+    [[nodiscard]] std::optional<graphics::OverlayMemory> overlayMemory() const {
+        if (settings.profileFolder.empty())
+            return std::nullopt;
+        return graphics::OverlayMemory{settings.profileFolder / "webfront-overlay-proof.txt"};
+    }
     /// The colour the desktop shows at a point of the client area (pixels), by reading it from the screen.
     [[nodiscard]] std::optional<std::uint32_t> readDesktop(int x, int y) const;
 
@@ -1740,6 +1767,145 @@ inline std::string hex(std::uint32_t colour) {
 }
 }  // namespace detail
 
+namespace detail {
+
+/// The build of Windows with its cumulative update, which carries the compositor; empty when the registry does not say.
+inline std::optional<std::string> windowsBuild() {
+    constexpr wchar_t path[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    wchar_t           build[32]{};
+    DWORD             size = sizeof build, revision = 0, revisionSize = sizeof revision;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, path, L"CurrentBuildNumber", RRF_RT_REG_SZ, nullptr, build, &size) != ERROR_SUCCESS
+        || RegGetValueW(HKEY_LOCAL_MACHINE, path, L"UBR", RRF_RT_REG_DWORD, nullptr, &revision, &revisionSize) != ERROR_SUCCESS)
+        return std::nullopt;
+    return std::format("{}.{}", wv2::utf8(build), revision);
+}
+
+/// The display adapters with their drivers, one per line, then how `monitor` composes its colours; empty when an adapter or the monitor
+/// cannot be identified.
+inline std::optional<std::string> displayAdapters(HMONITOR monitor) {
+    static const HMODULE module  = LoadLibraryW(L"dxgi.dll");
+    using Create                 = HRESULT(WINAPI*)(REFIID, void**);
+    const auto            create = module ? reinterpret_cast<Create>(reinterpret_cast<void*>(GetProcAddress(module, "CreateDXGIFactory1"))) : nullptr;
+    ComPtr<IDXGIFactory1> factory;
+    if (!create || FAILED(create(IID_PPV_ARGS(&factory))))
+        return std::nullopt;
+    std::string           text, colours;
+    ComPtr<IDXGIAdapter1> adapter;
+    for (UINT index = 0; factory->EnumAdapters1(index, adapter.ReleaseAndGetAddressOf()) != DXGI_ERROR_NOT_FOUND; ++index) {
+        DXGI_ADAPTER_DESC1 about{};
+        if (!adapter || FAILED(adapter->GetDesc1(&about)))
+            return std::nullopt;
+        std::string driver = "windows";  // a software adapter comes with the build of Windows
+        if (!(about.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+            LARGE_INTEGER version{};
+            if (FAILED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version)))
+                return std::nullopt;
+            driver = std::format("{}.{}.{}.{}", HIWORD(version.HighPart), LOWORD(version.HighPart), HIWORD(version.LowPart), LOWORD(version.LowPart));
+        }
+        text += std::format("adapter {:04x}:{:04x}:{:08x}:{:02x} driver {}\n", about.VendorId, about.DeviceId, about.SubSysId, about.Revision, driver);
+        ComPtr<IDXGIOutput> output;
+        for (UINT screen = 0; adapter->EnumOutputs(screen, output.ReleaseAndGetAddressOf()) != DXGI_ERROR_NOT_FOUND; ++screen) {
+            DXGI_OUTPUT_DESC     where{};
+            DXGI_OUTPUT_DESC1    how{};
+            ComPtr<IDXGIOutput6> modern;
+            if (!output || FAILED(output->GetDesc(&where)))
+                return std::nullopt;
+            if (where.Monitor == monitor && SUCCEEDED(output.As(&modern)) && SUCCEEDED(modern->GetDesc1(&how))) {
+                DISPLAY_DEVICEW device{};
+                device.cb = sizeof device;
+                if (!EnumDisplayDevicesW(where.DeviceName, 0, &device, EDD_GET_DEVICE_INTERFACE_NAME))
+                    return std::nullopt;
+                colours = std::format("monitor {} {} on adapter {} colour space {} bits {}\n",
+                                      wv2::utf8(where.DeviceName),
+                                      wv2::utf8(device.DeviceID),
+                                      index,
+                                      static_cast<int>(how.ColorSpace),
+                                      how.BitsPerColor);
+            }
+        }
+    }
+    if (text.empty() || colours.empty())
+        return std::nullopt;
+    return text + colours;
+}
+
+/// The value of an environment variable, empty without one.
+inline std::string environmentText(const wchar_t* name) {
+    std::wstring text;
+    for (DWORD size = GetEnvironmentVariableW(name, nullptr, 0); size > text.size();) {
+        text.resize(size);
+        size = GetEnvironmentVariableW(name, text.data(), size);
+        if (size < text.size()) {
+            text.resize(size);
+            break;
+        }
+    }
+    return wv2::utf8(text);
+}
+
+/// The values of a registry key, names included, whatever their type; empty without the key.
+inline std::string registryValues(HKEY root, const std::wstring& path) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(root, path.c_str(), 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return {};
+    std::string text;
+    DWORD       longestName = 0, longestValue = 0;
+    if (RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &longestName, &longestValue, nullptr, nullptr) == ERROR_SUCCESS) {
+        std::wstring name(static_cast<std::size_t>(longestName) + 1, L'\0');
+        std::string  value(static_cast<std::size_t>(longestValue) + 1, '\0');
+        for (DWORD index = 0;; ++index) {
+            auto  nameSize = static_cast<DWORD>(name.size()), valueSize = static_cast<DWORD>(value.size());
+            DWORD type = 0;
+            if (RegEnumValueW(key, index, name.data(), &nameSize, nullptr, &type, reinterpret_cast<BYTE*>(value.data()), &valueSize) != ERROR_SUCCESS)
+                break;
+            text += wv2::utf8(std::wstring_view{name.data(), nameSize}) + '=' + std::to_string(type) + ':' + value.substr(0, valueSize) + '\n';
+        }
+    }
+    RegCloseKey(key);
+    return text;
+}
+
+/// What the environment and the policies change of the browser: another runtime or channel, and its command line (`--disable-gpu`, for one).
+inline std::string browserOverrides() {
+    std::string text;
+    for (const auto* name : {L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+                             L"WEBVIEW2_RELEASE_CHANNEL_PREFERENCE",
+                             L"WEBVIEW2_CHANNEL_SEARCH_KIND",
+                             L"WEBVIEW2_RELEASE_CHANNELS",
+                             L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"})
+        text += environmentText(name) + '\n';
+    // The same settings by policy, for the machine and for the user, each value named after an application or `*`: any of them counts.
+    for (const auto* setting :
+         {L"BrowserExecutableFolder", L"ReleaseChannelPreference", L"ChannelSearchKind", L"ReleaseChannels", L"AdditionalBrowserArguments"})
+        for (const auto root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER})
+            text += registryValues(root, std::wstring{L"SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\"} + setting) + '\n';
+    return text;
+}
+
+}  // namespace detail
+
+inline std::optional<std::string> Window::overlayKey(std::string_view probePage) const {
+    constexpr int measure  = 1;  // raise it when the measure, or how the window draws the page over the scene, changes
+    const auto    monitor  = MonitorFromWindow(top, MONITOR_DEFAULTTONEAREST);
+    const auto    build    = detail::windowsBuild();
+    const auto    adapters = detail::displayAdapters(monitor);
+    HIGHCONTRASTW contrast{};
+    contrast.cbSize = sizeof contrast;
+    if (runtime.empty() || !build || !adapters || !SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof contrast, &contrast, 0))
+        return std::nullopt;
+    return std::format("measure {}\nwebview2 {}\noverrides {}\nwindows {}\n{}remote {}\ndpi {}\nhigh contrast {}\nopaque page {}\npage {}",
+                       measure,
+                       runtime,
+                       graphics::overlayTextName(detail::browserOverrides()),
+                       *build,
+                       *adapters,
+                       GetSystemMetrics(SM_REMOTESESSION) != 0,
+                       dpiOfWindow(),
+                       (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0,
+                       settings.opaquePage,
+                       graphics::overlayTextName(probePage));
+}
+
 inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(std::string probePage) {
     const DpiScope dpiScope;
     // A measure that cannot start leaves what was proven (or refused) as it was.
@@ -1764,6 +1930,29 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
         overlayResult = proof;
         return std::unexpected(std::move(reason));
     };
+    if (probePage.empty())
+        probePage =
+            "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
+            "<button id='go' style='position:absolute;left:26px;top:26px;width:8px;height:8px;border:0;padding:0;background:#e01010'></button></body></html>";
+    const auto memory = overlayMemory();
+    const auto key    = memory ? overlayKey(probePage) : std::nullopt;
+    const auto accept = [&](const OverlayProof& proven) {
+        overlayProven = true;
+        overlayWhy.clear();
+        overlayResult = proven;
+        return proven;
+    };
+    if (key)
+        if (const auto kept = memory->recall(*key))
+            return accept({.sceneAlone    = (*kept)[0],
+                           .sceneThrough  = (*kept)[1],
+                           .controlAlone  = (*kept)[2],
+                           .controlOver   = (*kept)[3],
+                           .transparent   = true,
+                           .controlDrawn  = true,
+                           .pageOwnsInput = true,
+                           .reading       = std::chrono::milliseconds{0},
+                           .remembered    = true});
     constexpr std::uint32_t sceneOne = 0x2040C0, sceneTwo = 0x20C040, controlColour = 0xE01010;
     qualifying = true;
     OverlayProof proof;
@@ -1791,19 +1980,15 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
     probeScene  = makeScene();
     probeColour = RGB((sceneOne >> 16) & 0xFF, (sceneOne >> 8) & 0xFF, sceneOne & 0xFF);
     InvalidateRect(probeScene, nullptr, TRUE);
-    if (probePage.empty())
-        probePage =
-            "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
-            "<button id='go' style='position:absolute;left:26px;top:26px;width:8px;height:8px;border:0;padding:0;background:#e01010'></button></body></html>";
-    page       = mountHtml(std::move(probePage));
+    page       = mountHtml(probePage);
     auto& view = static_cast<detail::View&>(*page);
     for (const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
          (view.loading() || !view.created()) && view.failure().empty() && std::chrono::steady_clock::now() < limit;)
         pumpFor(std::chrono::milliseconds(20));
     if (!view.failure().empty() || view.loading())
         return declined("the probe page could not be loaded: " + (view.failure().empty() ? std::string{"timed out"} : view.failure()));
-    pumpFor(std::chrono::milliseconds(400));
-    RECT area{};
+    const auto loadedAt = std::chrono::steady_clock::now();
+    RECT       area{};
     GetClientRect(top, &area);
     const auto scale  = scaleOfWindow();
     const int  sceneX = std::max(20, static_cast<int>(area.right) - static_cast<int>(60 * scale)), sceneY = static_cast<int>(area.bottom) / 2;
@@ -1815,43 +2000,89 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
     };
     probePatches = {patch(sceneX, sceneY), patch(controlX, controlY)};
     InvalidateRect(probeScene, nullptr, TRUE);
-    pumpFor(std::chrono::milliseconds(100));
-    const auto read = [&](bool withView, std::uint32_t& scenePoint, std::uint32_t& controlPoint) {
-        const auto first  = colourAt(sceneX, sceneY, withView);
-        const auto second = colourAt(controlX, controlY, withView);
-        if (!first || !second)
-            return false;
-        scenePoint   = *first;
-        controlPoint = *second;
-        return true;
+    // Reads the two points until they show what is expected of a good overlay, for as long as Windows may take to compose it: a machine
+    // that qualifies waits a few frames for each reading, and only a refusal waits for the ceiling. The colours must stay for a while, so
+    // that no frame on the way to another picture counts: nothing else is accepted, the last colours read only say why. The control is
+    // read first: once it shows, so does the page over the scene.
+    enum class Reading : std::uint8_t { unread, other, steady };
+    struct Wanted {
+        std::uint32_t      colour;
+        int                tolerance;
+        [[nodiscard]] bool operator()(std::uint32_t seen) const {
+            return detail::sameColour(seen, colour, tolerance);
+        }
     };
-    if (!read(false, proof.sceneAlone, proof.controlAlone) || !read(true, proof.sceneThrough, proof.controlOver))
-        return declined("the overlay cannot be measured: the desktop cannot be read from this process (no display?)");
-    if (!detail::sameColour(proof.sceneAlone, sceneOne, 24))
-        return declined("the overlay cannot be measured here: the desktop shows " + detail::hex(proof.sceneAlone) + " where the scene of colour "
-                        + detail::hex(sceneOne) + " is (a locked screen, a session with no display, or a window covered by another)");
+    const auto read = [&](Wanted wantedScene, Wanted wantedControl, std::uint32_t& scenePoint, std::uint32_t& controlPoint) {
+        constexpr auto                                       hold  = std::chrono::milliseconds(60);
+        const auto                                           limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        std::optional<std::chrono::steady_clock::time_point> since;
+        for (;;) {
+            pumpFor(std::chrono::milliseconds(10));
+            if (closedFlag || !top)
+                return Reading::unread;
+            const auto overControlPoint = readDesktop(controlX, controlY);
+            const auto overScenePoint   = readDesktop(sceneX, sceneY);
+            const auto now              = std::chrono::steady_clock::now();
+            const bool complete         = overControlPoint && overScenePoint;
+            if (complete) {
+                controlPoint = *overControlPoint;
+                scenePoint   = *overScenePoint;
+            }
+            if (!complete || !wantedScene(scenePoint) || !wantedControl(controlPoint))
+                since.reset();
+            else if (!since)
+                since = now;
+            else if (now - *since >= hold)
+                return Reading::steady;
+            if (now >= limit && !since)
+                return complete ? Reading::other : Reading::unread;
+        }
+    };
+    const auto unread = [&] {
+        return declined(closedFlag || !top ? "the overlay cannot be measured: the window was closed"
+                                           : "the overlay cannot be measured: the desktop cannot be read from this process (no display?)");
+    };
+    constexpr auto unsteady = "the window did not keep the colours of the measure long enough to be read";
+    // Two changes of visibility for the whole measure: hidden here, shown below and kept so while the scene changes.
+    view.setVisible(false);
+    auto reading = read({sceneOne, 24}, {sceneOne, 24}, proof.sceneAlone, proof.controlAlone);
+    if (reading == Reading::unread)
+        return unread();
+    if (reading == Reading::other)
+        return declined("the overlay cannot be measured here: the desktop shows " + detail::hex(proof.sceneAlone) + " and " + detail::hex(proof.controlAlone)
+                        + " where the scene of colour " + detail::hex(sceneOne)
+                        + " is (a locked screen, a session with no display, or a window covered by another)");
+    view.setVisible(true);
+    reading = read({proof.sceneAlone, 24}, {controlColour, 48}, proof.sceneThrough, proof.controlOver);
+    if (reading == Reading::unread)
+        return unread();
     if (!detail::sameColour(proof.sceneThrough, proof.sceneAlone, 24))
         return refuse("the scene does not show through the page: the scene reads " + detail::hex(proof.sceneAlone) + " and the window "
                           + detail::hex(proof.sceneThrough) + " where the page is transparent (the web view is opaque)",
                       proof);
-    if (detail::sameColour(proof.controlOver, proof.controlAlone, 24) || !detail::sameColour(proof.controlOver, controlColour, 48))
+    if (!detail::sameColour(proof.controlOver, controlColour, 48))
         return refuse("the control of the page is not drawn over the scene: it reads " + detail::hex(proof.controlOver) + " where " + detail::hex(controlColour)
                           + " is expected",
                       proof);
+    if (reading != Reading::steady)
+        return refuse(unsteady, proof);
     // The scene changes: what shows through must follow, and the control must not move. An opaque page painted with the colour of the scene
     // passes a colour check and fails here.
     probeColour = RGB((sceneTwo >> 16) & 0xFF, (sceneTwo >> 8) & 0xFF, sceneTwo & 0xFF);
     InvalidateRect(probeScene, nullptr, TRUE);
-    pumpFor(std::chrono::milliseconds(300));
     std::uint32_t changedScene = 0, changedControl = 0;
-    if (!read(true, changedScene, changedControl))
-        return declined("the overlay cannot be measured: the desktop cannot be read from this process (no display?)");
+    reading = read({sceneTwo, 24}, {proof.controlOver, 24}, changedScene, changedControl);
+    if (reading == Reading::unread)
+        return unread();
     if (!detail::sameColour(changedScene, sceneTwo, 24))
         return refuse("the scene does not show through the page: the scene changed to " + detail::hex(sceneTwo) + " and the window reads "
                           + detail::hex(changedScene),
                       proof);
     if (!detail::sameColour(changedControl, proof.controlOver, 24))
         return refuse("the control of the page changed with the scene: " + detail::hex(proof.controlOver) + " then " + detail::hex(changedControl), proof);
+    if (reading != Reading::steady)
+        return refuse(unsteady, proof);
+    proof.reading      = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - loadedAt);
     proof.transparent  = true;
     proof.controlDrawn = true;
     // The pointer: the scene window gives a point to the page, never keeps it.
@@ -1862,10 +2093,10 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
                           && SendMessageW(probeScene, WM_NCHITTEST, 0, MAKELPARAM(overControl.x, overControl.y)) == HTTRANSPARENT;
     if (!proof.pageOwnsInput)
         return refuse("the window does not give the pointer to the page over the scene", proof);
-    overlayProven = true;
-    overlayWhy.clear();
-    overlayResult = proof;
-    return proof;
+    // Kept only if nothing changed while it was measured; a folder that refuses the file means a new measure at the next start.
+    if (key && overlayKey(probePage) == key)
+        static_cast<void>(memory->remember(*key, {proof.sceneAlone, proof.sceneThrough, proof.controlAlone, proof.controlOver}));
+    return accept(proof);
 }
 }  // namespace webfront::frontend::win32surface
 
