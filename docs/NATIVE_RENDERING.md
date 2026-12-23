@@ -441,7 +441,7 @@ With developer environment 1.5.1 or later there is nothing to install: `wf` prov
 that goes with it, to any project whose lock has no package of that name. `wf dev`, `wf build`, `wf test`, `wf check` and
 `wf embed` resolve the import and its declarations. A locked package of that name wins. The package is not on npm.
 
-With an earlier environment (1.5.0 is the last published one), or in a page built without `wf`, copy the package into the
+With an earlier environment, or in a page built without `wf`, copy the package into the
 page's sources from the WebFront sources the C++ side is built from (with `add_subdirectory` or `FetchContent`, the source
 directory CMake uses):
 
