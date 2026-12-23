@@ -42,12 +42,13 @@
 
         // The page opens a window itself: a page of the application, never a URL of its choosing.
         const page = "window-caller.html?name=opened";
-        await rejects("window.invalid", call("openWindow", "a\nb", "", 0, 0, "", false));
-        await rejects("window.invalid", call("openWindow", page, "two\nlines", 0, 0, "", false));
+        await rejects("window.invalid", call("openWindow", "a\nb", "", 0, 0, ""));
+        await rejects("window.invalid", call("openWindow", page, "two\nlines", 0, 0, ""));
+        await rejects("window.invalid", call("openSatellite", "a\nb", "", 0, 0, ""));
         await call("watchWindows");
         // A satellite of the first window, whose menu has a shortcut for it to answer.
         await call("setMenu", [[0, "", "Run", "", 0], [1, "step", "Step", "Ctrl+Alt+Shift+F8", 0]], 1);
-        await call("openWindow", page, "Opened by the page", 480, 320, "", true);
+        await call("openSatellite", page, "Opened by the page", 480, 320, "");
         let title = "";
         for (let i = 0; i < 800 && title === ""; ++i) {
             await new Promise(resolve => setTimeout(resolve, 25));

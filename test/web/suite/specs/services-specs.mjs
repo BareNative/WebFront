@@ -157,8 +157,8 @@ describe('Optional @webfront/services package', () => {
         await view.openWindow('plain.html');
         await view.openWindow('probe.html', {satellite: true});
         expect(await view.closeWindow('scope.html')).toBeTrue();
-        expect(bridge.calls).toEqual([['openWindow', 'scope.html', 'Scope', 640, 0, '', false], ['openWindow', 'plain.html', '', 0, 0, '', false],
-            ['openWindow', 'probe.html', '', 0, 0, '', true],
+        expect(bridge.calls).toEqual([['openWindow', 'scope.html', 'Scope', 640, 0, ''], ['openWindow', 'plain.html', '', 0, 0, ''],
+            ['openSatellite', 'probe.html', '', 0, 0, ''],
             ['closeWindow', 'scope.html']]);
         view.dispose();
     });
