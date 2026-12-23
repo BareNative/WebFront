@@ -241,7 +241,9 @@ private:
             return std::unexpected(PreferenceFailure::unavailable);
         std::filesystem::path temporary;
         try {
-            std::filesystem::create_directories(path->parent_path());
+            // A file named without a folder is kept in the current one, which exists.
+            if (const auto folder = path->parent_path(); !folder.empty())
+                std::filesystem::create_directories(folder);
             temporary = temporaryFile();
             {
                 std::ofstream output(temporary, std::ios::binary | std::ios::trunc);

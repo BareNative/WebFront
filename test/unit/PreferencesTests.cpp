@@ -148,6 +148,23 @@ const Scenario preferencesFile{
         check(stuck.set("theme", "1").error() == PreferenceFailure::failed);
         check(!stuck.get("theme"));
 
+        // A file named without a folder is kept in the current one.
+        {
+            const auto before = std::filesystem::current_path();
+            struct Back {
+                std::filesystem::path path;
+                ~Back() {
+                    std::error_code ignored;
+                    std::filesystem::current_path(path, ignored);
+                }
+            } back{before};
+            std::filesystem::create_directory(directory.path() / "here");
+            std::filesystem::current_path(directory.path() / "here");
+            PreferenceStore local(std::filesystem::path("local.json"));
+            check(local.set("theme", "1").has_value());
+            check(PreferenceStore(std::filesystem::path("local.json")).get("theme") == std::string("1"));
+        }
+
         // Two stores of one file, as two processes: each writes beside the file under a name of its own, so the file
         // always holds what one of them wrote whole. A system may refuse one of two simultaneous replacements: that
         // change then answers `failed` and is not kept.
@@ -163,6 +180,6 @@ const Scenario preferencesFile{
         writer.join();
         check(ownWrites > 0 && written > 0);
         check(PreferenceStore::decode(contentOf(*file)).has_value());
-        // The file and `blocked`: nothing else is left in the folder.
-        checkEqual(std::distance(std::filesystem::directory_iterator(directory.path()), std::filesystem::directory_iterator{}), std::ptrdiff_t{2});
+        // The file, `blocked` and `here`: nothing else is left in the folder.
+        checkEqual(std::distance(std::filesystem::directory_iterator(directory.path()), std::filesystem::directory_iterator{}), std::ptrdiff_t{3});
     }};
