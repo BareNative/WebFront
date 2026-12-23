@@ -565,6 +565,70 @@ void closeWithSavePanel() {
     closeWithPanel("file-services.html?download", "");
 }
 
+/// A file dialog asked by C++ opens the system panel as a sheet; a window closed under it answers once that nothing was chosen.
+void closeWithFileDialog(webfront::frontend::FileDialog dialog) {
+    Object                                  pool(send(type("NSAutoreleasePool"), "new"));
+    static bool                             sawPanel;
+    static int                              answers;
+    static std::size_t                      chosen;
+    static webfront::frontend::FileDialog   asked;
+    static webfront::frontend::WindowStatus shown;
+    sawPanel                    = false;
+    answers                     = 0;
+    chosen                      = 0;
+    asked                       = std::move(dialog);
+    shown                       = {};
+    ScenarioFrontend::configure = [](webfront::frontend::WKWebViewOptions& options) {
+        options.visible = true;  // No injection: the real panel opens as a sheet of a visible window.
+    };
+    ScenarioFrontend::started = [](Session& session) {
+        Session* live = &session;
+        shown         = live->control->showFileDialog(asked, [](std::vector<std::filesystem::path> paths) {
+            ++answers;
+            chosen = paths.size();
+        });
+        auto ticks    = std::make_shared<int>(0);
+        auto tick     = ^(id timer) {
+            if (send<unsigned long>(send(live->window, "sheets"), "count") > 0)
+                sawPanel = true;
+            if (++*ticks > (sawPanel ? 8 : 100)) {  // Let the sheet settle, then close the window under it.
+                send<void>(timer, "invalidate");
+                send<void>(live->window, "close");
+            }
+        };
+        send(type("NSTimer"), "scheduledTimerWithTimeInterval:repeats:block:", 0.1, static_cast<BOOL>(true), tick);
+    };
+    {
+        ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
+        app.show("file-services.html");
+    }
+    resetScenario();
+    // A late answer from AppKit after the session ended must find nothing to touch.
+    send<void>(send(type("NSRunLoop"), "currentRunLoop"), "runUntilDate:", send(type("NSDate"), "dateWithTimeIntervalSinceNow:", 0.5));
+    require(shown.has_value(), "The file dialog was refused");
+    require(sawPanel, "The system panel did not open");
+    require(answers == 1, "The file dialog did not answer exactly once");
+    require(chosen == 0, "A file dialog closed with its window chose a file");
+}
+void closeWithOpenFileDialog() {
+    closeWithFileDialog({
+        .kind      = webfront::frontend::FileDialog::Kind::openMany,
+        .title     = "Load firmware",
+        .filters   = {{"Firmware", {"hex", "elf"}}, {"Unknown kind", {"wfunknownkind"}}},
+        .directory = std::filesystem::temp_directory_path()
+    });
+}
+void closeWithSaveFileDialog() {
+    closeWithFileDialog({.kind          = webfront::frontend::FileDialog::Kind::save,
+                         .title         = "Save the trace",
+                         .filters       = {{"Trace", {"vcd"}}},
+                         .directory     = std::filesystem::temp_directory_path(),
+                         .suggestedName = "trace.vcd"});
+}
+void closeWithFolderDialog() {
+    closeWithFileDialog({.kind = webfront::frontend::FileDialog::Kind::folder});
+}
+
 /// alert, confirm and prompt reach the injection point and their answers reach the page (issue #452).
 void scriptDialogs() {
     Object                   pool(send(type("NSAutoreleasePool"), "new"));
@@ -788,6 +852,9 @@ int main(int argc, char** argv) {
             {           "choose-in-srcdoc",       chooseInSrcdocFrame},
             {      "close-with-open-panel",        closeWithOpenPanel},
             {      "close-with-save-panel",        closeWithSavePanel},
+            {"close-with-open-file-dialog",   closeWithOpenFileDialog},
+            {"close-with-save-file-dialog",   closeWithSaveFileDialog},
+            {   "close-with-folder-dialog",     closeWithFolderDialog},
             {             "script-dialogs",             scriptDialogs},
             {   "close-with-script-dialog",     closeWithScriptDialog},
             {    "sandboxed-script-dialog",     sandboxedScriptDialog},

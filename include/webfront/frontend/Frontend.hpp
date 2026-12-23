@@ -264,7 +264,15 @@ struct CEFNative {
         }
     }
     static void openNative(std::string_view address, std::string_view port, std::string_view file, const Options& options) {
-        cef::open(address, port, file, options.contentPolicy, options.window, options.launch, options.answerContextMenu, options.webProcessLost);
+        cef::open(address,
+                  port,
+                  file,
+                  options.contentPolicy,
+                  options.window,
+                  options.launch,
+                  options.answerContextMenu,
+                  options.webProcessLost,
+                  options.answerFileDialog);
     }
     static void closeNative([[maybe_unused]] const NativeWindowHandle& window) {
 #ifdef WEBFRONT_EMBED_CEF

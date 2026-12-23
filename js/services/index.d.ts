@@ -28,7 +28,7 @@ export interface ScreenArea {
 }
 export type WindowFeature =
     | 'position' | 'size' | 'maximize' | 'fullscreen' | 'minimize' | 'alwaysOnTop' | 'minimumSize' | 'menu' | 'contextMenu' | 'tray' | 'globalShortcuts'
-    | 'title' | 'screens';
+    | 'title' | 'screens' | 'fileDialogs';
 export type MenuSource = 'application' | 'context' | 'tray' | 'global';
 /** A shortcut delivered whichever program has the keyboard, written as a menu shortcut ("CmdOrCtrl+Shift+K"). */
 export interface GlobalShortcut {

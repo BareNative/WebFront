@@ -66,6 +66,86 @@ const Scenario titles{"the titles a window takes", {"window-control"}, [] {
                           check(!bare.features().screens);
                       }};
 
+const Scenario fileDialogs{"the file dialogs a window shows", {"window-control"}, [] {
+                               using Kind                       = FileDialog::Kind;
+                               const std::filesystem::path home = std::filesystem::temp_directory_path();
+                               check(validFileDialog({}));
+                               check(validFileDialog({
+                                   .kind      = Kind::openMany,
+                                   .title     = "Load firmware",
+                                   .filters   = {{"Firmware", {"hex", "elf", "bin"}}, {"Intel HEX", {"hex"}}},
+                                   .directory = home
+                               }));
+                               check(validFileDialog({.kind = Kind::save, .filters = {{"Trace", {"vcd"}}}, .suggestedName = "trace \xC3\xA9t\xC3\xA9.vcd"}));
+                               check(validFileDialog({.kind = Kind::folder, .title = "Project folder", .directory = home}));
+                               // A second line in the title, a filter without a name or without an extension, an extension
+                               // that is a pattern, a dotted one or too long, a name the filter syntaxes would cut.
+                               check(!validFileDialog({.title = "two\nlines"}));
+                               check(!validFileDialog({.filters = {{"", {"hex"}}}}));
+                               check(!validFileDialog({.filters = {{"Firmware", {}}}}));
+                               check(!validFileDialog({.filters = {{"Firmware", {"*"}}}}));
+                               check(!validFileDialog({.filters = {{"Firmware", {".hex"}}}}));
+                               check(!validFileDialog({.filters = {{"Firmware", {""}}}}));
+                               check(!validFileDialog({.filters = {{"Firmware", {std::string(maximumExtensionSize + 1, 'x')}}}}));
+                               check(!validFileDialog({.filters = {{"Firmware|*.exe", {"hex"}}}}));
+                               check(!validFileDialog({.filters = std::vector<FileFilter>(maximumFileFilters + 1, FileFilter{"Firmware", {"hex"}})}));
+                               // A folder has no kinds of files; only a save proposes a name, which is not a path.
+                               check(!validFileDialog({.kind = Kind::folder, .filters = {{"Firmware", {"hex"}}}}));
+                               check(!validFileDialog({.kind = Kind::open, .suggestedName = "a.hex"}));
+                               for (const auto* refused : {"../a.hex", "dir/a.hex", "dir\\a.hex", "C:a.hex", "..", ".", "a\nb"})
+                                   check(!validFileDialog({.kind = Kind::save, .suggestedName = refused}));
+                               check(!validFileDialog({.kind = Kind::save, .suggestedName = std::string(maximumSuggestedName + 1, 'x')}));
+                               check(!validFileDialog({.directory = "relative/folder"}));
+
+                               BareWindow bare;
+                               check(!bare.features().fileDialogs);
+                               int answers = 0;
+                               check(bare.showFileDialog({},
+                                                         [&](auto) {
+                                                             ++answers;
+                                                         })
+                                         .error()
+                                     == WindowFailure::unsupported);
+                               check(bare.showFileDialog({.title = "two\nlines"},
+                                                         [&](auto) {
+                                                             ++answers;
+                                                         })
+                                         .error()
+                                     == WindowFailure::invalid);
+                               check(bare.showFileDialog({}, {}).error() == WindowFailure::invalid);
+                               checkEqual(answers, 0);
+                               // The test injection answers in place of the system, once, with what it is asked.
+                               std::vector<std::filesystem::path> chosen;
+                               bare.answerFileDialog = [&](const FileDialog& asked) {
+                                   return asked.kind == Kind::save ? std::vector{home / asked.suggestedName} : std::vector<std::filesystem::path>{};
+                               };
+                               require(bare.showFileDialog({.kind = Kind::save, .suggestedName = "trace.vcd"},
+                                                           [&](auto paths) {
+                                                               ++answers;
+                                                               chosen = std::move(paths);
+                                                           })
+                                           .has_value());
+                               checkEqual(answers, 1);
+                               require(chosen.size() == 1);
+                               check(chosen.front() == home / "trace.vcd");
+                               require(bare.showFileDialog({},
+                                                           [&](auto paths) {
+                                                               ++answers;
+                                                               chosen = std::move(paths);
+                                                           })
+                                           .has_value());
+                               checkEqual(answers, 2);
+                               check(chosen.empty());
+                               // An invalid request is refused before the injection is asked.
+                               check(bare.showFileDialog({.kind = Kind::open, .suggestedName = "a.hex"},
+                                                         [&](auto) {
+                                                             ++answers;
+                                                         })
+                                         .error()
+                                     == WindowFailure::invalid);
+                               checkEqual(answers, 2);
+                           }};
+
 const Scenario globalShortcuts{"global shortcuts every toolkit can register", {"window-control"}, [] {
                                    require(validGlobalShortcuts({
                                        {.id = "show", .shortcut = "CmdOrCtrl+Shift+K"},

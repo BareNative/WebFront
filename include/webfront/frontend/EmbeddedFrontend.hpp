@@ -82,6 +82,8 @@ struct ViewOptions {
     ScriptDialogHandler answerScriptDialog{};
     /// Test injection: chooses in a native context menu (the id, or nothing to dismiss it) instead of showing it.
     std::function<std::optional<std::string>(const Menu&)> answerContextMenu{};
+    /// Test injection: chooses in a file dialog of the system (the paths, or none to dismiss it) instead of showing it.
+    std::function<std::vector<std::filesystem::path>(const FileDialog&)> answerFileDialog{};
     /// Per-launch proof of this view (ADR-020): given to documents of the application's origin only, at the start of the
     /// document, for WebFront.js to present in its handshake. Set by WebFront; empty gives the view no association.
     ViewLaunch launch{};
@@ -102,6 +104,7 @@ struct ViewOptions {
         downloadFinished   = first.downloadFinished;
         answerScriptDialog = first.answerScriptDialog;
         answerContextMenu  = first.answerContextMenu;
+        answerFileDialog   = first.answerFileDialog;
         webProcessLost     = first.webProcessLost;
     }
 };
