@@ -51,6 +51,12 @@ export interface WindowService {
     openWindow(page: string, options?: {title?: string; width?: number; height?: number; rememberAs?: string}): Promise<void>;
     /** Closes the window showing `page`; false when none is open. */
     closeWindow(page: string): Promise<boolean>;
+    /**
+     * Tells the page of each secondary window that closes from now on; resolves with the function that stops it. A
+     * registration that resolved is kept across a reconnection. One still pending when the connection is lost rejects, as
+     * any call in flight does, and is not kept: register again.
+     */
+    onWindowClosed(handler: (page: string) => void): Promise<() => void>;
     /** Replaces the application menu; an empty one removes it. */
     setMenu(items: readonly MenuItem[], onSelect?: (id: string) => void): Promise<void>;
     setTray(tray: {title?: string; tooltip?: string; menu?: readonly MenuItem[]}, onSelect?: (id: string) => void): Promise<void>;

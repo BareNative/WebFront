@@ -518,6 +518,46 @@ template <typename Tag>
     return host;
 }
 
+/// @brief Keeps a handler of closed secondary windows registered for as long as it lives (SecondaryWindowControls::whenClosed).
+/// Destroying it removes the handler and waits for a call of it that is running on another thread; destroyed inside that
+/// call, it only removes it. A default-constructed one holds nothing.
+class WindowClosedSubscription {
+    struct State {
+        std::recursive_mutex mutex;  // held while the handler runs
+        // Shared with the call that runs it: a handler that ends its own subscription stays alive until it returns.
+        std::shared_ptr<const std::function<void(const std::string&)>> handler;
+    };
+    std::shared_ptr<State> state;
+    friend class SecondaryWindowControls;
+    explicit WindowClosedSubscription(std::shared_ptr<State> value) : state(std::move(value)) { }
+
+public:
+    WindowClosedSubscription()                                    = default;
+    WindowClosedSubscription(WindowClosedSubscription&&) noexcept = default;
+    WindowClosedSubscription& operator=(WindowClosedSubscription&& other) noexcept {
+        if (this != &other) {
+            reset();
+            state = std::move(other.state);
+        }
+        return *this;
+    }
+    ~WindowClosedSubscription() {
+        reset();
+    }
+    void reset() noexcept {
+        if (!state)
+            return;
+        {
+            std::lock_guard lock(state->mutex);
+            state->handler = nullptr;
+        }
+        state.reset();
+    }
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return static_cast<bool>(state);
+    }
+};
+
 /// @brief The controls of the secondary windows of a frontend, by the page they show (the string given to
 /// openSecondaryWindow()). A reference follows the page: it answers `notOpen` before its window first opens, `closed` once it
 /// closed, and the next window of that page again.
@@ -525,6 +565,7 @@ class SecondaryWindowControls {
     mutable std::mutex                                                               mutex;
     std::map<std::string, std::shared_ptr<detail::WindowControlShared>, std::less<>> windows;
     std::map<std::string, const WindowControl*, std::less<>>                         owners;
+    std::vector<std::weak_ptr<WindowClosedSubscription::State>>                      listeners;
     UIExecutor                                                                       executor;
 
     std::shared_ptr<detail::WindowControlShared> entry(std::string_view page) {
@@ -548,14 +589,52 @@ public:
         owners.insert_or_assign(std::string(page), &control);
     }
     /// The window of `page` that had `control` is closing; a newer window of that page, opened meanwhile, stays published.
+    /// The handlers of whenClosed() are told once per window, on the calling (interface) thread.
     void retract(std::string_view page, const WindowControl& control) noexcept {
+        std::vector<std::shared_ptr<WindowClosedSubscription::State>> told;
+        {
+            std::lock_guard lock(mutex);
+            const auto      owner = owners.find(page);
+            if (owner == owners.end() || owner->second != &control)
+                return;
+            owners.erase(owner);
+            if (const auto found = windows.find(page); found != windows.end())
+                found->second->retract();
+            try {
+                // The subscriptions that ended are forgotten here.
+                std::erase_if(listeners, [&](const auto& listener) {
+                    auto state = listener.lock();
+                    if (!state)
+                        return true;
+                    told.push_back(std::move(state));
+                    return false;
+                });
+            } catch (...) {  // out of memory: nobody is told, the window is retracted all the same
+                told.clear();
+            }
+        }
+        // Each handler apart: one that throws does not keep the others from being told.
+        for (const auto& state : told) {
+            try {
+                std::lock_guard running(state->mutex);
+                if (const auto handler = state->handler)
+                    (*handler)(std::string(page));
+            } catch (const std::exception& error) {
+                log::error("A handler of closed windows failed: {}", error.what());
+            } catch (...) {
+                log::error("A handler of closed windows failed");
+            }
+        }
+    }
+
+    /// Calls `handler` with the page of each secondary window that closes from now on (by its user, by requestClose(page) or
+    /// with the first window), on the interface thread, for as long as the returned subscription lives.
+    [[nodiscard]] WindowClosedSubscription whenClosed(std::function<void(const std::string&)> handler) {
+        auto state     = std::make_shared<WindowClosedSubscription::State>();
+        state->handler = std::make_shared<const std::function<void(const std::string&)>>(std::move(handler));
         std::lock_guard lock(mutex);
-        const auto      owner = owners.find(page);
-        if (owner == owners.end() || owner->second != &control)
-            return;
-        owners.erase(owner);
-        if (const auto found = windows.find(page); found != windows.end())
-            found->second->retract();
+        listeners.push_back(state);
+        return WindowClosedSubscription{std::move(state)};
     }
 };
 

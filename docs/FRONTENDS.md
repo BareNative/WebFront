@@ -123,6 +123,11 @@ belong to the application whichever window sets them: the last call wins, and it
 `openSecondaryWindow()` does, and `closeWindow(page)` closes it. The page is a reference under the application's origin,
 never a URL, and `window.unsupported` answers where the frontend has one window only (CEF).
 
+`app.subscribeWindowClosed(handler)` tells C++ the page of each secondary window that closes, whoever closed it (its user,
+`requestClose(page)`, or the end of the first window), on the interface thread and for as long as the returned
+subscription lives. A page asks for the same with `onWindowClosed(handler)` of the service. The windows that end with the
+first one are told to C++; their pages, which end too, may not hear it.
+
 | | WebKitGTK | WKWebView | WebView2 | CEF |
 |---|---|---|---|---|
 | position, always on top | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |

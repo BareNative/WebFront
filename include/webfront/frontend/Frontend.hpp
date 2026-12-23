@@ -423,6 +423,17 @@ struct NativeOrBrowserFrontendFor {
         return {};
     }
 
+    /// The closed secondary windows of the native frontend; the system browser has none to tell.
+    [[nodiscard]] static WindowClosedSubscription whenSecondaryWindowClosed(std::function<void(const std::string&)> handler)
+        requires requires {
+            { Native::whenSecondaryWindowClosed(handler) } -> std::same_as<WindowClosedSubscription>;
+        }
+    {
+        if (usesNativeWindow())
+            return Native::whenSecondaryWindowClosed(std::move(handler));
+        return {};
+    }
+
     // Called once per process by BasicWF (std::call_once). It resets the decision, so a direct caller must not
     // race it with open(); the unit tests call it repeatedly on purpose.
     static void initialize() {

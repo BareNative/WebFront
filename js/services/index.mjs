@@ -46,8 +46,37 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             settle?.(id === '' ? null : id);
             return;
         }
+        if (source === 'window') {
+            // Each handler apart: one that throws is reported as an uncaught error (reportError) and the others are still told.
+            for (const registration of [...closedHandlers]) {
+                try {
+                    registration.handler(id);
+                } catch (error) {
+                    if (typeof target.reportError === 'function') target.reportError(error);
+                    else Promise.reject(error);
+                }
+            }
+            return;
+        }
         generations[source]?.get(number)?.(id);
     };
+    // One registration per call of onWindowClosed, so that the same function given twice is told twice and stopped apart.
+    const closedHandlers = new Set();
+    let watching = null;
+    // A reconnection is a new UI for C++, which knows nothing of the watch: it is asked again.
+    // `watching` is the request of the current connection: the failure of an older one changes nothing.
+    const watch = () => {
+        const request = call('watchWindows');
+        watching = request;
+        request.catch(() => {
+            if (watching === request) watching = null;
+        });
+        return request;
+    };
+    const forgetWatch = bridge.onReconnect?.(() => {
+        watching = null;
+        if (closedHandlers.size > 0 && !disposed) watch();
+    });
     target[windowEvents] = receive;
 
     // The generation is registered before the call, which a selection may precede the answer of. A refused call forgets its
@@ -95,6 +124,28 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             guarded('openWindow', String(page), String(title), Math.round(width), Math.round(height), String(rememberAs)),
         /** Closes the window showing `page`; resolves with false when none is open. */
         closeWindow: async page => Boolean(await guarded('closeWindow', String(page))),
+        /**
+         * Calls `handler` with the page of each window opened with openWindow() or openSecondaryWindow() that closes from
+         * now on, whoever closed it. Resolves with the function that stops it.
+         */
+        async onWindowClosed(handler) {
+            live();
+            const registration = {handler};
+            closedHandlers.add(registration);
+            // A request that fails because its connection was lost is followed by the one the reconnection made.
+            for (;;) {
+                const request = watching ?? watch();
+                try {
+                    await request;
+                    break;
+                } catch (error) {
+                    if (watching && watching !== request) continue;
+                    closedHandlers.delete(registration);
+                    throw error;
+                }
+            }
+            return () => void closedHandlers.delete(registration);
+        },
         setMenu: (items, onSelect) => install('application', onSelect, generation => call('setMenu', list(menuEntries(items)), generation)),
         setTray: ({title = '', tooltip = '', menu = []}, onSelect) =>
             install('tray', onSelect, generation => call('setTray', title, tooltip, list(menuEntries(menu)), generation)),
@@ -124,6 +175,8 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
             for (const settle of pending.values()) settle(null);
             pending.clear();
             for (const known of Object.values(generations)) known.clear();
+            closedHandlers.clear();
+            forgetWatch?.();
             if (target[windowEvents] === receive) delete target[windowEvents];
         },
     });
