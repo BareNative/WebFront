@@ -365,6 +365,9 @@ const Scenario mcpValuesExactness{
                 values::encode<Limits>(Limits{.count = 40, .gain = 2, .open = 1e300});
             });
         });
+#if !defined(_MSC_VER) || _MSC_VER >= 1950
+        // MSVC 14.44 cannot instantiate 33 structures inside one another (C1054). The bound itself is checked at run time, the same way
+        // by every compiler.
         then("a result is nested as deeply as an argument may be, and no more", [] {
             checkNothrow([] {
                 values::encode<Nested<32>>({});
@@ -380,6 +383,7 @@ const Scenario mcpValuesExactness{
                 values::encode<std::vector<Nested<31>>>({Nested<31>{}});
             });
         });
+#endif
         then("a malformed text is refused like any other broken argument", [] {
             for (const auto* text : {"{", "{\"count\":}", "[]", "{} {}", "\xff"}) {
                 checkThrows<values::ValueError>([&] {
