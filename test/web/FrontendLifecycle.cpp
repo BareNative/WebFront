@@ -1444,12 +1444,14 @@ bool pressGlobalShortcut() {
 }
 
 // Shows `page` with the window service and returns what the page reports before the host closes the window.
-std::string windowReport(webfront::WebFrontConfig config, std::string_view page) {
+std::string windowReport(webfront::WebFrontConfig config, std::string_view page, const std::function<void(WindowApp&)>& extend = {}) {
     WindowApp                             app(std::move(config));
     webfront::services::Window<WindowApp> service(app);
-    std::mutex                            mutex;
-    std::string                           report;
-    std::atomic<bool>                     reported = false;
+    if (extend)
+        extend(app);
+    std::mutex        mutex;
+    std::string       report;
+    std::atomic<bool> reported = false;
     app.cppFunction("windowReport", [&](std::string text) {
         {
             std::scoped_lock lock{mutex};
@@ -1506,6 +1508,48 @@ int checkWindowServices() {
     // Wayland neither tells nor accepts where a window is: the page is told so (it then checked the `unsupported` errors).
     if (!linuxTestVariable("WEBFRONT_TEST_WAYLAND").empty() && (report.contains("position") || report.contains("alwaysOnTop")))
         throw std::runtime_error("A position or an always-on-top is announced under Wayland: " + report);
+    return 0;
+}
+
+// A page of a secondary window reaches its own window through the service, never the first one, and C++ is told which
+// window a connection comes from (UI::windowPage).
+int checkWindowCaller() {
+    if constexpr (WindowApp::supportsSecondaryWindow) {
+        constexpr const char*    second = "window-caller.html?name=second";
+        std::mutex               mutex;
+        std::string              answer;
+        std::vector<std::thread> openers;
+        const auto               report = windowReport({.documentRoot = std::filesystem::current_path()}, "window-caller.html", [&](WindowApp& app) {
+            // Off the server's thread, which openSecondaryWindow() would hold until the window exists.
+            app.cppFunction("openSecond", [&] {
+                std::scoped_lock lock{mutex};
+                openers.emplace_back([&] {
+                    try {
+                        app.openSecondaryWindow(second);
+                    } catch (const std::exception& error) {
+                        std::scoped_lock failed{mutex};
+                        answer = std::string("not opened: ") + error.what();
+                    }
+                });
+            });
+            app.cppFunction("whoAmI", [](WindowApp::UI caller) {
+                return caller.windowPage();
+            });
+            app.cppFunction("secondDone", [&](std::string text) {
+                std::scoped_lock lock{mutex};
+                answer = std::move(text);
+            });
+            app.cppFunction("secondResult", [&] {
+                std::scoped_lock lock{mutex};
+                return answer;
+            });
+        });
+        for (auto& opener : openers)
+            opener.join();
+        std::cout << "window-caller: " << report << std::endl;
+        if (report != std::string("ok:Second window|") + second)
+            throw std::runtime_error("The window service did not act on the calling window: " + report);
+    }
     return 0;
 }
 
@@ -1691,6 +1735,7 @@ int run(std::string_view mode) {
     cases.emplace("ui-executor", checkUIExecutor);
     cases.emplace("native-window", checkNativeWindow);
     cases.emplace("window-services", checkWindowServices);
+    cases.emplace("window-caller", checkWindowCaller);
     cases.emplace("window-context", checkWindowContext);
     cases.emplace("window-persistence", checkWindowPersistence);
     cases.emplace("window-persistence-first", saveFirstPlacement);
