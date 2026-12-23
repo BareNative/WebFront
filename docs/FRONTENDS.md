@@ -104,6 +104,40 @@ icon (`setTray`), global shortcuts that the system delivers whichever program ha
 the control of the secondary window showing `page` (the string given to `openSecondaryWindow()`): `notOpen` until it
 opens, `closed` once it closed, then the next window of that page.
 
+`showFileDialog(dialog, chosen)` shows a file dialog of the system over the window, asked by C++ and for C++: a menu
+entry such as "Open…" or "Save as…" needs no gesture in the page, and the paths never reach the page unless the
+application sends them. `dialog.kind` is `open` (one existing file), `openMany`, `folder` or `save` (the system asks
+before an existing file is replaced); `title`, `filters` (a name and extensions without their dot, e.g.
+`{"Firmware", {"hex", "elf"}}`; none offers every file), `directory` (absolute, shown first) and `suggestedName`
+(`save` only, a file name and not a path) are optional, and a request that cannot be shown as described answers
+`invalid`. `chosen` runs once on the interface thread with the absolute paths, or with none when the dialog was
+dismissed or its window closed first; it may run before `showFileDialog` returns (Windows runs the dialog in a modal
+loop, during which the interface thread's work still runs).
+
+```cpp
+// The page asks for it from a menu entry; the dialog and its answer stay on the C++ side.
+app.cppFunction("openFirmware", [&](App::UI ui) -> webfront::ResultTask<void> {
+    co_await (app.uiExecutor().schedule() | ex::then([&, ui] {
+        if (const auto window = ui.windowControl().get())
+            static_cast<void>((*window)->showFileDialog(
+                {.kind = FileDialog::Kind::open, .title = "Load firmware", .filters = {{"Firmware", {"hex", "elf"}}}},
+                [&](std::vector<std::filesystem::path> paths) {
+                    if (!paths.empty())
+                        load(paths.front());
+                }));
+    }));
+});
+```
+
+| Frontend | Dialog | Notes |
+| --- | --- | --- |
+| WKWebView | `NSOpenPanel` / `NSSavePanel` as a sheet of the window | the title shows as the panel's message; the extensions of all the filters are accepted together (AppKit has no list of kinds) |
+| WebView2 | `IFileOpenDialog` / `IFileSaveDialog` owned by the window | file system paths only; `save` adds the extension of the first filter to a name typed without one |
+| WebKitGTK | `GtkFileChooserNative` (the portal's dialog where the session has one) | feature `fileDialogs` absent when the GTK in use lacks it |
+| CEF (Chrome runtime) | the runtime's dialog (`CefBrowserHost::RunFileDialog`) | |
+
+`ViewOptions::answerFileDialog` is the test injection: it answers in place of the system, after the request was validated.
+
 `ui.windowPage()` names the secondary window a connection comes from (nothing for the first window): each secondary window
 proves itself with a secret of its own, so the page does not choose it. `ui.windowControl()` is the control of that window.
 

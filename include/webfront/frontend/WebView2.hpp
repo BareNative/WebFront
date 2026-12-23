@@ -323,7 +323,9 @@ public:
     std::unique_ptr<win32::WindowControlWin32> control;
     /// Test injection: chooses in a context menu instead of showing it. Set before createWindow().
     std::function<std::optional<std::string>(const Menu&)> answerContextMenu;
-    WebProcessHandler                                      webProcessLost;
+    /// Test injection: chooses in a file dialog instead of showing it. Set before createWindow().
+    std::function<std::vector<std::filesystem::path>(const FileDialog&)> answerFileDialog;
+    WebProcessHandler                                                    webProcessLost;
 
     ~Session() {
         close();
@@ -520,6 +522,7 @@ public:
             resize();
         });
         control->answerContextMenu = answerContextMenu;
+        control->answerFileDialog  = answerFileDialog;
         control->modalPump         = [] {
             uiExecutorHostOf<WebView2Frontend>().drain();
         };
@@ -1339,6 +1342,7 @@ inline void open(std::string_view                     address,
     session->url                = utf16(frontend::detail::applicationUrl(address, port, file, options.launch.origin));
     session->answerScriptDialog = options.answerScriptDialog;
     session->answerContextMenu  = options.answerContextMenu;
+    session->answerFileDialog   = options.answerFileDialog;
     session->webProcessLost     = options.webProcessLost;
     if (prepare)
         prepare(*session);

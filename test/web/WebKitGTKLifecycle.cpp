@@ -458,6 +458,52 @@ void closeWithDialog() {
                                  + std::to_string(ticks) + " pointer steps)");
 }
 
+/// A file dialog asked by C++ is shown by the system; a window closed under it answers once that nothing was chosen.
+void closeWithFileDialog() {
+    const FakeClick pointer;
+    if (!pointer.available())
+        throw std::runtime_error("XTest is unavailable: run the scenario under Xvfb with libXtst");
+    int                              tick    = 0;
+    int                              answers = 0;
+    std::size_t                      chosen  = 0;
+    bool                             offered = false;
+    webfront::frontend::WindowStatus shown{};
+    ScenarioFrontend::configure = [](gtk::Session&) { };
+    ScenarioFrontend::finished  = [&](gtk::Session& session) {
+        const char* title = session.a.viewTitle(session.view);
+        if (!title || std::string_view(title) != "ready" || !pointer.mapped(session.window))
+            return false;
+        auto& control = *session.control;
+        if (++tick == 1) {
+            offered = control.features().fileDialogs;
+            shown   = control.showFileDialog(
+                {
+                    .kind          = webfront::frontend::FileDialog::Kind::save,
+                    .title         = "Save the trace",
+                    .filters       = {{"Trace", {"vcd"}}, {"Text", {"txt", "log"}}},
+                    .directory     = std::filesystem::temp_directory_path(),
+                    .suggestedName = "trace.vcd"
+            },
+                [&](std::vector<std::filesystem::path> paths) {
+                    ++answers;
+                    chosen = paths.size();
+                });
+        }
+        return tick > 15;  // Let the dialog map, then close the window under it.
+    };
+    {
+        ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
+        app.show("file-services.html?choose");
+    }
+    if (!offered)
+        throw std::runtime_error("The window does not offer file dialogs");
+    if (!shown)
+        throw std::runtime_error("The file dialog was refused: " + std::string(webfront::frontend::describe(shown.error())));
+    if (answers != 1 || chosen != 0)
+        throw std::runtime_error("A file dialog closed with its window must answer once, with nothing (" + std::to_string(answers) + " answers, "
+                                 + std::to_string(chosen) + " paths)");
+}
+
 /// alert, confirm and prompt reach the injection point and their answers reach the page (issue #452).
 void scriptDialogs() {
     std::vector<std::string> seen;
@@ -944,6 +990,7 @@ void run(std::string_view mode) {
         {                "download",                 download},
         {       "download-user-dir",    downloadUserDirectory},
         {       "close-with-dialog",          closeWithDialog},
+        {  "close-with-file-dialog",      closeWithFileDialog},
         {             "choose-file",                chooseOne},
         {           "cancel-choose",             chooseCancel},
         {          "script-dialogs",            scriptDialogs},

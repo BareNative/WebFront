@@ -1072,14 +1072,15 @@ inline std::atomic<bool>& frontendStarted() {
     return started;
 }
 
-inline void openWindow(std::string                                            url,
-                       webfront::detail::BoundContentPolicy                   contentPolicy,
-                       CefRefPtr<SimpleCEFClient>                             client                 = nullptr,
-                       const std::filesystem::path&                           profile                = {},
-                       WindowOptions                                          windowSettings         = {},
-                       bool                                                   preserveSignalHandlers = false,
-                       const ViewLaunch&                                      launch                 = {},
-                       std::function<std::optional<std::string>(const Menu&)> answerContextMenu      = {}) {
+inline void openWindow(std::string                                                                    url,
+                       webfront::detail::BoundContentPolicy                                           contentPolicy,
+                       CefRefPtr<SimpleCEFClient>                                                     client                 = nullptr,
+                       const std::filesystem::path&                                                   profile                = {},
+                       WindowOptions                                                                  windowSettings         = {},
+                       bool                                                                           preserveSignalHandlers = false,
+                       const ViewLaunch&                                                              launch                 = {},
+                       std::function<std::optional<std::string>(const Menu&)>                         answerContextMenu      = {},
+                       std::function<std::vector<std::filesystem::path>(const frontend::FileDialog&)> answerFileDialog       = {}) {
     // One window per process. Refuse a second open() first, before CefInitialize (which succeeds again when the context
     // exists) and before any view: its browser would reach OnAfterCreated and replace the published window of the running
     // one, before host.attach() could refuse it, and the first connection's dialogs would be parented to the new window.
@@ -1170,6 +1171,7 @@ inline void openWindow(std::string                                            ur
         delegate->SetMinimumSize(width, height);
     });
     windowControl.answerContextMenu = std::move(answerContextMenu);
+    windowControl.answerFileDialog  = std::move(answerFileDialog);
     window_delegate->SetControl(&windowControl, saved);
     // The delegate outlives this function while CEF holds it: whatever leaves the function (an exception included) must
     // first take the window and view references out of the control and the control out of the delegate.
@@ -1232,14 +1234,15 @@ inline void closeBrowser(void* browser) {
     static_cast<CefBrowser*>(browser)->GetHost()->CloseBrowser(true);
 }
 
-inline void open(std::string_view                                       address,
-                 std::string_view                                       port,
-                 std::string_view                                       file,
-                 const ContentPolicy&                                   policy            = {},
-                 const WindowOptions&                                   window            = {},
-                 const ViewLaunch&                                      launch            = {},
-                 std::function<std::optional<std::string>(const Menu&)> answerContextMenu = {},
-                 frontend::WebProcessHandler                            webProcessLost    = {}) {
+inline void open(std::string_view                                                               address,
+                 std::string_view                                                               port,
+                 std::string_view                                                               file,
+                 const ContentPolicy&                                                           policy            = {},
+                 const WindowOptions&                                                           window            = {},
+                 const ViewLaunch&                                                              launch            = {},
+                 std::function<std::optional<std::string>(const Menu&)>                         answerContextMenu = {},
+                 frontend::WebProcessHandler                                                    webProcessLost    = {},
+                 std::function<std::vector<std::filesystem::path>(const frontend::FileDialog&)> answerFileDialog  = {}) {
     CefRefPtr<SimpleCEFClient> client;
     if (webProcessLost) {
         client                 = new SimpleCEFClient(webfront::detail::BoundContentPolicy{});  // openWindow gives it the policy
@@ -1252,7 +1255,8 @@ inline void open(std::string_view                                       address,
                        window,
                        false,
                        launch,
-                       std::move(answerContextMenu));
+                       std::move(answerContextMenu),
+                       std::move(answerFileDialog));
 }
 
 }  // namespace webfront::cef
@@ -1273,11 +1277,12 @@ inline void initialize() {
 inline void open(std::string_view /*address*/,
                  std::string_view /*port*/,
                  std::string_view /*file*/,
-                 const ContentPolicy&                                   = {},
-                 const WindowOptions&                                   = {},
-                 const ViewLaunch&                                      = {},
-                 std::function<std::optional<std::string>(const Menu&)> = {},
-                 frontend::WebProcessHandler                            = {}) {
+                 const ContentPolicy&                                                           = {},
+                 const WindowOptions&                                                           = {},
+                 const ViewLaunch&                                                              = {},
+                 std::function<std::optional<std::string>(const Menu&)>                         = {},
+                 frontend::WebProcessHandler                                                    = {},
+                 std::function<std::vector<std::filesystem::path>(const frontend::FileDialog&)> = {}) {
     throw std::runtime_error("webfront::frontend::CEFFrontend requires CEF support, but this build was configured with "
                              "WEBFRONT_EMBED_CEF=OFF. Reconfigure with -DWEBFRONT_EMBED_CEF=ON to use the embedded CEF frontend.");
 }

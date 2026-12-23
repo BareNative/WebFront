@@ -145,6 +145,7 @@ struct WindowFeatures {
     bool globalShortcuts{false};
     bool title{false};
     bool screens{false};
+    bool fileDialogs{false};
 
     [[nodiscard]] std::vector<std::string> names() const {
         std::vector<std::string> result;
@@ -165,6 +166,7 @@ struct WindowFeatures {
         add(globalShortcuts, "globalShortcuts");
         add(title, "title");
         add(screens, "screens");
+        add(fileDialogs, "fileDialogs");
         return result;
     }
 };
@@ -190,6 +192,58 @@ struct GlobalShortcut {
     std::string id{};
     std::string shortcut{};
 };
+
+/// @brief A kind of file that a file dialog offers: a name the user reads and the extensions it covers, without their dot
+/// ("png").
+struct FileFilter {
+    std::string              name{};
+    std::vector<std::string> extensions{};
+};
+
+/// @brief A file dialog of the system, asked by C++ only: a page never asks for one through this, and never reads the paths.
+struct FileDialog {
+    /// `open` chooses one existing file, `openMany` one or more, `folder` one existing folder, `save` the file to write
+    /// (the system asks before it lets an existing one be replaced).
+    enum class Kind { open, openMany, folder, save };
+
+    Kind                    kind{Kind::open};
+    std::string             title{};          ///< Empty keeps the system's title. Some systems show none.
+    std::vector<FileFilter> filters{};        ///< The kinds of files offered, the first one selected; none offers every file. Not for `folder`.
+    std::filesystem::path   directory{};      ///< The absolute folder shown first; empty lets the system choose (often the last one used).
+    std::string             suggestedName{};  ///< The file name proposed by `save`; no other kind takes one.
+};
+
+inline constexpr std::size_t maximumFileFilters      = 32;
+inline constexpr std::size_t maximumFilterExtensions = 32;
+inline constexpr std::size_t maximumExtensionSize    = 16;
+inline constexpr std::size_t maximumSuggestedName    = 255;
+
+/// @brief Whether a file dialog can be shown as described: one line of text for the title and the names, extensions of
+/// ASCII letters and digits, an absolute folder, and a suggested name that is a file name and not a path.
+[[nodiscard]] inline bool validFileDialog(const FileDialog& dialog) {
+    if (!validTitle(dialog.title) || dialog.filters.size() > maximumFileFilters)
+        return false;
+    if (dialog.kind == FileDialog::Kind::folder && !dialog.filters.empty())
+        return false;
+    for (const auto& filter : dialog.filters) {
+        if (filter.name.empty() || !validTitle(filter.name) || filter.name.contains('|'))
+            return false;
+        if (filter.extensions.empty() || filter.extensions.size() > maximumFilterExtensions)
+            return false;
+        for (const auto& extension : filter.extensions)
+            if (extension.empty() || extension.size() > maximumExtensionSize || !std::ranges::all_of(extension, [](unsigned char letter) {
+                    return std::isalnum(letter) != 0;
+                }))
+                return false;
+    }
+    if (!dialog.directory.empty() && !dialog.directory.is_absolute())
+        return false;
+    const auto& name = dialog.suggestedName;
+    if (name.empty())
+        return true;
+    return dialog.kind == FileDialog::Kind::save && name.size() <= maximumSuggestedName && validTitle(name) && name.find_first_of("/\\:") == std::string::npos
+           && name != "." && name != "..";
+}
 
 /// @brief A keyboard shortcut of a menu item, e.g. "Ctrl+Shift+S", "CmdOrCtrl+Q" or "F5".
 struct Shortcut {
@@ -328,6 +382,8 @@ class WindowControl {
 public:
     using Selected = std::function<void(const std::string&)>;
     using Closed   = std::function<void(std::optional<std::string>)>;
+    /// What a file dialog answers: the absolute paths chosen, none when it was dismissed.
+    using FilesChosen = std::function<void(std::vector<std::filesystem::path>)>;
 
     WindowControl()                                = default;
     WindowControl(const WindowControl&)            = delete;
@@ -409,8 +465,27 @@ public:
     /// Test injection (ViewOptions::answerContextMenu): chooses in a context menu instead of showing it.
     std::function<std::optional<std::string>(const Menu&)> answerContextMenu{};
 
+    /// Shows a file dialog of the system over this window. `chosen` runs once on the interface thread with the paths, or
+    /// with none when the dialog was dismissed or its window closed first; it may run before this returns. The paths go to
+    /// C++ only: what the page learns of them is the application's decision.
+    WindowStatus showFileDialog(const FileDialog& dialog, FilesChosen chosen) {
+        if (!chosen || !validFileDialog(dialog))
+            return std::unexpected(WindowFailure::invalid);
+        if (answerFileDialog) {
+            chosen(answerFileDialog(dialog));
+            return {};
+        }
+        return runFileDialog(dialog, std::move(chosen));
+    }
+
+    /// Test injection (ViewOptions::answerFileDialog): chooses in a file dialog instead of showing it.
+    std::function<std::vector<std::filesystem::path>(const FileDialog&)> answerFileDialog{};
+
 protected:
     virtual WindowStatus popUp(const Menu&, int, int, Closed) {
+        return unsupported();
+    }
+    virtual WindowStatus runFileDialog(const FileDialog&, FilesChosen) {
         return unsupported();
     }
     static WindowStatus unsupported() {

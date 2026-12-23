@@ -1463,12 +1463,13 @@ struct OpenOptions {
     ViewLaunch                    launch{};
     std::chrono::milliseconds     startupTimeout{30000};  // the initial document must load within this interval
     // The test injections of ViewOptions, for the first window and for the secondary ones.
-    std::function<std::vector<std::string>()>              chooseFiles{};
-    std::filesystem::path                                  downloadDirectory{};
-    std::function<void(const std::string&)>                downloadFinished{};
-    ScriptDialogHandler                                    answerScriptDialog{};
-    std::function<std::optional<std::string>(const Menu&)> answerContextMenu{};
-    WebProcessHandler                                      webProcessLost{};
+    std::function<std::vector<std::string>()>                            chooseFiles{};
+    std::filesystem::path                                                downloadDirectory{};
+    std::function<void(const std::string&)>                              downloadFinished{};
+    ScriptDialogHandler                                                  answerScriptDialog{};
+    std::function<std::optional<std::string>(const Menu&)>               answerContextMenu{};
+    std::function<std::vector<std::filesystem::path>(const FileDialog&)> answerFileDialog{};
+    WebProcessHandler                                                    webProcessLost{};
 };
 
 /// The options a frontend receives, as the session of a window takes them.
@@ -1482,6 +1483,7 @@ inline OpenOptions openOptionsOf(const ViewOptions& view) {
             .downloadFinished   = view.downloadFinished,
             .answerScriptDialog = view.answerScriptDialog,
             .answerContextMenu  = view.answerContextMenu,
+            .answerFileDialog   = view.answerFileDialog,
             .webProcessLost     = view.webProcessLost};
 }
 
@@ -1573,6 +1575,7 @@ open(std::string_view address, std::string_view port, std::string_view file, con
     session.webProcessLost     = options.webProcessLost;
     session.create(mode);
     session.control->answerContextMenu = options.answerContextMenu;
+    session.control->answerFileDialog  = options.answerFileDialog;
     PublishedWindowControl publishedControl(windowControlHostOf<WebKitGTKHost>(), *session.control);
     if (options.configure)
         options.configure(session);

@@ -619,6 +619,7 @@ struct Session {
         send<void>(window, "center");
         control                    = std::make_unique<cocoawindow::CocoaWindowControl>(window, view, delegate);
         control->answerContextMenu = options.answerContextMenu;
+        control->answerFileDialog  = options.answerFileDialog;
         control->modalPump         = [] {
             Object pool(send(type("NSAutoreleasePool"), "new"));
             uiExecutorHostOf<WKWebViewFrontend>().drain();
