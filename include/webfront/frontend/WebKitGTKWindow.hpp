@@ -279,27 +279,38 @@ class GtkWindowControl : public WindowControl {
     std::vector<Satellite>                           satellites;
     std::shared_ptr<GtkWindowControl*>               self = std::make_shared<GtkWindowControl*>(this);
 
-    /// A controller of the menu's shortcuts for `target`, which then holds it.
-    Object addShortcuts(Object target) {
+    // The name of the menu's action group in this window, and in a satellite: a satellite may have a menu of its own,
+    // whose group bears the first name in its window.
+    static constexpr const char* menuGroup      = "wf";
+    static constexpr const char* satelliteGroup = "wfs";
+
+    /// A controller of the menu's shortcuts for `target`, which then holds it; their actions are those of `groupName` there.
+    Object addShortcuts(Object target, std::string_view groupName) {
         const auto controller = a.shortcutControllerNew();
         a.propagationPhase(controller, 1);  // GTK_PHASE_CAPTURE: before the page sees the key
-        for (const auto& [accelerator, action] : menuAccelerators)
+        for (const auto& [accelerator, action] : menuAccelerators) {
+            // An action is named "<group>.<name>" where it is used.
+            const auto dot = action.find('.');
+            if (dot == std::string::npos)
+                continue;
+            const auto named = std::string(groupName) + action.substr(dot);
             if (const auto trigger = a.triggerParse(accelerator.c_str()))
-                a.addShortcut(controller, a.shortcutNew(trigger, a.namedAction(action.c_str())));
+                a.addShortcut(controller, a.shortcutNew(trigger, a.namedAction(named.c_str())));
+        }
         a.addController(target, controller);
         return controller;
     }
     void equip(Satellite& satellite) {
         if (!group || satellite.shortcuts)
             return;
-        a.insertGroup(satellite.window, "wf", group);
-        satellite.shortcuts = addShortcuts(satellite.window);
+        a.insertGroup(satellite.window, satelliteGroup, group);
+        satellite.shortcuts = addShortcuts(satellite.window, satelliteGroup);
     }
     void strip(Satellite& satellite) {
         if (!satellite.shortcuts)
             return;
         a.removeController(satellite.window, std::exchange(satellite.shortcuts, nullptr));
-        a.insertGroup(satellite.window, "wf", nullptr);
+        a.insertGroup(satellite.window, satelliteGroup, nullptr);
     }
     // A file dialog being shown: it answers by its "response" signal, or when this control ends.
     struct FileRequest {
@@ -810,7 +821,7 @@ public:
             title = a.nextSibling(title);
         }
         menuAccelerators = std::move(accelerators);
-        shortcuts        = addShortcuts(window);
+        shortcuts        = addShortcuts(window, menuGroup);
         for (auto& satellite : satellites)
             equip(satellite);
         return {};
