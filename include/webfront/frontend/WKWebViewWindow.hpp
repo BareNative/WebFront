@@ -546,7 +546,9 @@ public:
                 .menu            = true,
                 .contextMenu     = true,
                 .tray            = true,
-                .globalShortcuts = Carbon::instance().loaded()};
+                .globalShortcuts = Carbon::instance().loaded(),
+                .title           = true,
+                .screens         = true};
     }
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
         if (!window)
@@ -619,6 +621,24 @@ public:
         if (!window)
             return closed();
         msg<void>(window, "setMinSize:", CGSize{static_cast<CGFloat>(width), static_cast<CGFloat>(height)});
+        return {};
+    }
+    [[nodiscard]] std::expected<std::vector<ScreenArea>, WindowFailure> screenAreas() override {
+        return screens();
+    }
+    [[nodiscard]] std::expected<std::string, WindowFailure> title() override {
+        if (!window)
+            return std::unexpected(WindowFailure::closed);
+        const auto* text = msg<const char*>(msg(window, "title"), "UTF8String");
+        return std::string(text ? text : "");
+    }
+    WindowStatus setTitle(std::string_view title) override {
+        if (!validTitle(title))
+            return std::unexpected(WindowFailure::invalid);
+        if (!window)
+            return closed();
+        const Owned text(string(title));
+        msg<void>(window, "setTitle:", text.value);
         return {};
     }
 

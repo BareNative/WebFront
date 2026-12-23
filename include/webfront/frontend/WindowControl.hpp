@@ -86,6 +86,50 @@ struct WindowPlacement {
     [[nodiscard]] bool operator==(const WindowPlacement&) const = default;
 };
 
+/// The longest title a window takes, in bytes of UTF-8.
+inline constexpr std::size_t maximumTitleSize = 1024;
+
+/// @brief Whether a window can take this title: well-formed UTF-8 of at most maximumTitleSize bytes with no control
+/// character (a title is one line, and the toolkits read it up to its first NUL).
+[[nodiscard]] constexpr bool validTitle(std::string_view title) noexcept {
+    if (title.size() > maximumTitleSize)
+        return false;
+    for (std::size_t at = 0; at < title.size();) {
+        const auto lead = static_cast<unsigned char>(title[at]);
+        if (lead < 0x80) {
+            if (lead < 0x20 || lead == 0x7F)
+                return false;
+            ++at;
+            continue;
+        }
+        const std::size_t length = lead >= 0xC2 && lead <= 0xDF ? 2 : lead >= 0xE0 && lead <= 0xEF ? 3 : lead >= 0xF0 && lead <= 0xF4 ? 4 : 0;
+        if (length == 0 || title.size() - at < length)
+            return false;
+        char32_t point = lead & (0xFFU >> (length + 1));
+        for (std::size_t next = 1; next < length; ++next) {
+            const auto byte = static_cast<unsigned char>(title[at + next]);
+            if ((byte & 0xC0U) != 0x80U)
+                return false;
+            point = (point << 6) | (byte & 0x3FU);
+        }
+        // Overlong forms, surrogates, what is beyond Unicode, and the C1 controls.
+        if (point < (length == 3 ? 0x800U : length == 4 ? 0x10000U : 0x80U) || (point >= 0xD800 && point <= 0xDFFF) || point > 0x10FFFF || point < 0xA0)
+            return false;
+        at += length;
+    }
+    return true;
+}
+
+/// A screen, or the part of it windows may use, in the units of WindowPlacement.
+struct ScreenArea {
+    int x{0};
+    int y{0};
+    int width{0};
+    int height{0};
+
+    [[nodiscard]] bool operator==(const ScreenArea&) const = default;
+};
+
 /// @brief What this window can do; an operation whose flag is false answers `unsupported`.
 struct WindowFeatures {
     bool position{false};
@@ -99,6 +143,8 @@ struct WindowFeatures {
     bool contextMenu{false};
     bool tray{false};
     bool globalShortcuts{false};
+    bool title{false};
+    bool screens{false};
 
     [[nodiscard]] std::vector<std::string> names() const {
         std::vector<std::string> result;
@@ -117,6 +163,8 @@ struct WindowFeatures {
         add(contextMenu, "contextMenu");
         add(tray, "tray");
         add(globalShortcuts, "globalShortcuts");
+        add(title, "title");
+        add(screens, "screens");
         return result;
     }
 };
@@ -315,6 +363,20 @@ public:
     virtual WindowStatus setMinimumSize(int, int) {
         return unsupported();
     }
+    /// The title of the window as the system holds it.
+    [[nodiscard]] virtual std::expected<std::string, WindowFailure> title() {
+        return std::unexpected(WindowFailure::unsupported);
+    }
+    /// Replaces the title of the window; `invalid` for a title that validTitle() refuses.
+    virtual WindowStatus setTitle(std::string_view) {
+        return unsupported();
+    }
+    /// The part of each screen windows may use (without the system's bars where the toolkit tells it), in the units of
+    /// placement() and move(): a window is placed on a screen with a position inside its area. `unsupported` where the system
+    /// does not tell where a window is (Wayland).
+    [[nodiscard]] virtual std::expected<std::vector<ScreenArea>, WindowFailure> screenAreas() {
+        return std::unexpected(WindowFailure::unsupported);
+    }
     /// Replaces the application menu; an empty menu removes it. `selected` runs on the interface thread.
     virtual WindowStatus setMenu(const Menu&, Selected) {
         return unsupported();
@@ -474,6 +536,46 @@ template <typename Tag>
     return host;
 }
 
+/// @brief Keeps a handler of closed secondary windows registered for as long as it lives (SecondaryWindowControls::whenClosed).
+/// Destroying it removes the handler and waits for a call of it that is running on another thread; destroyed inside that
+/// call, it only removes it. A default-constructed one holds nothing.
+class WindowClosedSubscription {
+    struct State {
+        std::recursive_mutex mutex;  // held while the handler runs
+        // Shared with the call that runs it: a handler that ends its own subscription stays alive until it returns.
+        std::shared_ptr<const std::function<void(const std::string&)>> handler;
+    };
+    std::shared_ptr<State> state;
+    friend class SecondaryWindowControls;
+    explicit WindowClosedSubscription(std::shared_ptr<State> value) : state(std::move(value)) { }
+
+public:
+    WindowClosedSubscription()                                    = default;
+    WindowClosedSubscription(WindowClosedSubscription&&) noexcept = default;
+    WindowClosedSubscription& operator=(WindowClosedSubscription&& other) noexcept {
+        if (this != &other) {
+            reset();
+            state = std::move(other.state);
+        }
+        return *this;
+    }
+    ~WindowClosedSubscription() {
+        reset();
+    }
+    void reset() noexcept {
+        if (!state)
+            return;
+        {
+            std::lock_guard lock(state->mutex);
+            state->handler = nullptr;
+        }
+        state.reset();
+    }
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return static_cast<bool>(state);
+    }
+};
+
 /// @brief The controls of the secondary windows of a frontend, by the page they show (the string given to
 /// openSecondaryWindow()). A reference follows the page: it answers `notOpen` before its window first opens, `closed` once it
 /// closed, and the next window of that page again.
@@ -481,6 +583,7 @@ class SecondaryWindowControls {
     mutable std::mutex                                                               mutex;
     std::map<std::string, std::shared_ptr<detail::WindowControlShared>, std::less<>> windows;
     std::map<std::string, const WindowControl*, std::less<>>                         owners;
+    std::vector<std::weak_ptr<WindowClosedSubscription::State>>                      listeners;
     UIExecutor                                                                       executor;
 
     std::shared_ptr<detail::WindowControlShared> entry(std::string_view page) {
@@ -504,14 +607,52 @@ public:
         owners.insert_or_assign(std::string(page), &control);
     }
     /// The window of `page` that had `control` is closing; a newer window of that page, opened meanwhile, stays published.
+    /// The handlers of whenClosed() are told once per window, on the calling (interface) thread.
     void retract(std::string_view page, const WindowControl& control) noexcept {
+        std::vector<std::shared_ptr<WindowClosedSubscription::State>> told;
+        {
+            std::lock_guard lock(mutex);
+            const auto      owner = owners.find(page);
+            if (owner == owners.end() || owner->second != &control)
+                return;
+            owners.erase(owner);
+            if (const auto found = windows.find(page); found != windows.end())
+                found->second->retract();
+            try {
+                // The subscriptions that ended are forgotten here.
+                std::erase_if(listeners, [&](const auto& listener) {
+                    auto state = listener.lock();
+                    if (!state)
+                        return true;
+                    told.push_back(std::move(state));
+                    return false;
+                });
+            } catch (...) {  // out of memory: nobody is told, the window is retracted all the same
+                told.clear();
+            }
+        }
+        // Each handler apart: one that throws does not keep the others from being told.
+        for (const auto& state : told) {
+            try {
+                std::lock_guard running(state->mutex);
+                if (const auto handler = state->handler)
+                    (*handler)(std::string(page));
+            } catch (const std::exception& error) {
+                log::error("A handler of closed windows failed: {}", error.what());
+            } catch (...) {
+                log::error("A handler of closed windows failed");
+            }
+        }
+    }
+
+    /// Calls `handler` with the page of each secondary window that closes from now on (by its user, by requestClose(page) or
+    /// with the first window), on the interface thread, for as long as the returned subscription lives.
+    [[nodiscard]] WindowClosedSubscription whenClosed(std::function<void(const std::string&)> handler) {
+        auto state     = std::make_shared<WindowClosedSubscription::State>();
+        state->handler = std::make_shared<const std::function<void(const std::string&)>>(std::move(handler));
         std::lock_guard lock(mutex);
-        const auto      owner = owners.find(page);
-        if (owner == owners.end() || owner->second != &control)
-            return;
-        owners.erase(owner);
-        if (const auto found = windows.find(page); found != windows.end())
-            found->second->retract();
+        listeners.push_back(state);
+        return WindowClosedSubscription{std::move(state)};
     }
 };
 
@@ -686,14 +827,6 @@ inline void savePlacement(const WindowOptions& options, const WindowPlacement& p
 [[nodiscard]] inline bool waylandSession(std::string_view sessionType) noexcept {
     return sessionType == "wayland";
 }
-
-/// A screen, or the part of it windows may use.
-struct ScreenArea {
-    int x{0};
-    int y{0};
-    int width{0};
-    int height{0};
-};
 
 /// Whether enough of a window at that position would be on one of the screens for the user to take hold of its title:
 /// a placement saved with a screen that is gone is not applied.

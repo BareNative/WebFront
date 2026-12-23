@@ -22,6 +22,7 @@ import {windowService} from '@webfront/services';
 const view = windowService();
 if ((await view.features()).includes('menu'))
     await view.setMenu([{label: 'File', items: [{id: 'save', label: 'Save', shortcut: 'CmdOrCtrl+S'}]}], id => save());
+await view.setTitle('blink.hex \u2014 My application');
 const chosen = await view.contextMenu([{id: 'copy', label: 'Copy'}], event.clientX, event.clientY);
 ```
 

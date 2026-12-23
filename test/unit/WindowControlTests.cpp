@@ -14,7 +14,9 @@
 
 #include <array>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 using namespace webfront::bdd;
 using namespace webfront::frontend;
@@ -40,6 +42,29 @@ const Scenario shortcuts{"menu shortcuts", {"window-control"}, [] {
                              for (const auto* refused : {"", "s", "Shift+S", "Ctrl+", "Ctrl+F13", "Hyper+S", "Ctrl+Save", "Enter"})
                                  check(!parseShortcut(refused));
                          }};
+
+const Scenario titles{"the titles a window takes", {"window-control"}, [] {
+                          for (const auto* accepted : {"",
+                                                       "Untitled",
+                                                       "blink.hex \xE2\x80\x94 \xC3\xA9"
+                                                       "dit\xC3\xA9",
+                                                       "\xF0\x9F\x94\xA7 bench"})
+                              check(validTitle(accepted));
+                          check(validTitle(std::string(maximumTitleSize, 'x')));
+                          check(!validTitle(std::string(maximumTitleSize + 1, 'x')));
+                          check(!validTitle(std::string_view("cut\0here", 8)));
+                          // A second line, a tab, DEL, a C1 control, a lone continuation, a truncated sequence, an overlong
+                          // form, a surrogate and a point beyond Unicode.
+                          for (const auto* refused :
+                               {"two\nlines", "a\tb", "\x7F", "\xC2\x85", "\x80", "\xE2\x80", "\xC0\xAF", "\xE0\x80\xAF", "\xED\xA0\x80", "\xF4\x90\x80\x80"})
+                              check(!validTitle(refused));
+                          BareWindow bare;
+                          check(bare.title().error() == WindowFailure::unsupported);
+                          check(bare.setTitle("Untitled").error() == WindowFailure::unsupported);
+                          check(!bare.features().title);
+                          check(bare.screenAreas().error() == WindowFailure::unsupported);
+                          check(!bare.features().screens);
+                      }};
 
 const Scenario globalShortcuts{"global shortcuts every toolkit can register", {"window-control"}, [] {
                                    require(validGlobalShortcuts({
@@ -199,6 +224,57 @@ const Scenario waylandSessions{"a Wayland session is recognized from its type", 
                                    check(!waylandSession("x11"));
                                    check(!waylandSession(""));
                                }};
+
+const Scenario closedWindows{"the handlers of closed windows are told once per window, while they are subscribed", {"window-control"}, [] {
+                                 SecondaryWindowControls  controls{UIExecutor{}};
+                                 BareWindow               scope, newer;
+                                 std::vector<std::string> first, second;
+                                 auto                     one = controls.whenClosed([&](const std::string& page) {
+                                     first.push_back(page);
+                                 });
+                                 {
+                                     const auto two = controls.whenClosed([&](const std::string& page) {
+                                         second.push_back(page);
+                                     });
+                                     controls.publish("scope.html", scope);
+                                     controls.retract("scope.html", scope);
+                                     controls.retract("scope.html", scope);  // the destruction of a window that already closed
+                                 }
+                                 requireEqual(first.size(), std::size_t{1});
+                                 requireEqual(first.front(), std::string("scope.html"));
+                                 requireEqual(second.size(), std::size_t{1});
+                                 // A window that is no longer the page's tells nothing; the subscription that ended neither.
+                                 controls.publish("scope.html", scope);
+                                 controls.publish("scope.html", newer);
+                                 controls.retract("scope.html", scope);
+                                 requireEqual(first.size(), std::size_t{1});
+                                 controls.retract("scope.html", newer);
+                                 requireEqual(first.size(), std::size_t{2});
+                                 requireEqual(second.size(), std::size_t{1});
+                                 // A handler may end its own subscription, and still reads what it captured afterwards.
+                                 one = controls.whenClosed([&, kept = std::string(64, 'k')](const std::string&) {
+                                     one.reset();
+                                     requireEqual(kept, std::string(64, 'k'));
+                                     first.clear();
+                                 });
+                                 controls.publish("a.html", scope);
+                                 controls.retract("a.html", scope);
+                                 check(first.empty());
+                                 check(!one);
+                                 controls.publish("a.html", scope);
+                                 controls.retract("a.html", scope);
+                                 check(first.empty());
+                                 // A handler that throws does not keep the next one from being told.
+                                 const auto thrower = controls.whenClosed([](const std::string&) {
+                                     throw std::runtime_error("refused");
+                                 });
+                                 const auto after   = controls.whenClosed([&](const std::string& page) {
+                                     first.push_back(page);
+                                 });
+                                 controls.publish("b.html", scope);
+                                 controls.retract("b.html", scope);
+                                 requireEqual(first.size(), std::size_t{1});
+                             }};
 
 const Scenario controlDefaults{"what a toolkit does not do is unsupported", {"window-control"}, [] {
                                    BareWindow window;

@@ -450,11 +450,13 @@ public:
                 .contextMenu = true,
     #if defined(__linux__)
                 .tray            = frontend::detail::sni::StatusNotifierItem::available(),
-                .globalShortcuts = frontend::detail::x11::GlobalShortcuts::available()};
+                .globalShortcuts = frontend::detail::x11::GlobalShortcuts::available(),
     #else
                 .tray            = false,
-                .globalShortcuts = false};
+                .globalShortcuts = false,
     #endif
+                .title   = true,
+                .screens = placed};
     }
     [[nodiscard]] std::expected<WindowPlacement, frontend::WindowFailure> placement() override {
         if (!window)
@@ -526,6 +528,24 @@ public:
         if (minimumSizeChanged)
             minimumSizeChanged(width, height);
         window->InvalidateLayout();
+        return {};
+    }
+    [[nodiscard]] std::expected<std::vector<frontend::ScreenArea>, frontend::WindowFailure> screenAreas() override {
+        if (!positionable())
+            return std::unexpected(frontend::WindowFailure::unsupported);
+        return screens();
+    }
+    [[nodiscard]] std::expected<std::string, frontend::WindowFailure> title() override {
+        if (!window)
+            return std::unexpected(frontend::WindowFailure::closed);
+        return window->GetTitle().ToString();
+    }
+    frontend::WindowStatus setTitle(std::string_view title) override {
+        if (!frontend::validTitle(title))
+            return std::unexpected(frontend::WindowFailure::invalid);
+        if (!window)
+            return closed();
+        window->SetTitle(CefString(std::string(title)));
         return {};
     }
     frontend::WindowStatus setMenu(const Menu& menu, Selected selected) override {

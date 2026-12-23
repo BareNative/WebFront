@@ -79,8 +79,8 @@ this.
 embedded frontends (WebKitGTK, CEF, WebView2, WKWebView); the system browser ignores it. An empty title selects the
 executable's name ("WebFront" if it cannot be determined), and a non-positive size selects 1200 x 800. `BasicWF` passes the
 options to a frontend that provides `open(address, port, file, policy, window)`; WebView2 and WKWebView also accept
-them in `WebView2Options::window` and `WKWebViewOptions::window`. The title is fixed at creation: following
-`document.title` is not implemented. `background` colours the view under the page and the window, and every embedded
+them in `WebView2Options::window` and `WKWebViewOptions::window`. The title does not follow
+`document.title`: an application changes it with [`setTitle`](#window-control-persistence-and-menus). `background` colours the view under the page and the window, and every embedded
 frontend shows its window when the first document has loaded or after one second (CEF and WKWebView at the document's load, WebKitGTK
 and WebView2 at their first frame), so that the window does not appear blank; CEF applies the colour to the browser
 and to its window, as an opaque colour whatever non-zero alpha is given (CEF accepts only 0x00 or 0xFF; `#rrggbb00` leaves its default), and `media`, `hardwareBuffers` and [`sharedImages`](WEBKITGTK.md#shared-images) concern WebKitGTK only.
@@ -94,12 +94,18 @@ and full screen state to `<name>.window.json`, and the next window of that name 
 window is remembered too when the `WindowOptions` given to `openSecondaryWindow()` name it: give each window its own name.
 
 `app.windowControl()` gives C++ the window of the embedded view, on its [interface thread](#interface-thread-executor):
-`placement`, `move`, `resize`, `setMaximized`, `setFullscreen`, `minimize`, `setAlwaysOnTop`, `setMinimumSize`, the
+`placement`, `move`, `resize`, `setMaximized`, `setFullscreen`, `minimize`, `setAlwaysOnTop`, `setMinimumSize`, the title
+(`title`, `setTitle`: one line of well-formed UTF-8, at most 1024 bytes, `invalid` otherwise), the screens
+(`screenAreas`: the part of each screen windows may use, in the units of the placement, so that `move` puts a window on a
+chosen screen), the
 application menu (`setMenu`, with shortcuts such as `CmdOrCtrl+S`), a context menu (`showContextMenu`), a notification
 icon (`setTray`), global shortcuts that the system delivers whichever program has the keyboard (`setGlobalShortcuts`,
 `failed` when another program holds one) and `features()`, which tells beforehand what answers `unsupported`. `app.windowControl(page)` is
 the control of the secondary window showing `page` (the string given to `openSecondaryWindow()`): `notOpen` until it
-opens, `closed` once it closed, then the next window of that page. The page service controls the first window only.
+opens, `closed` once it closed, then the next window of that page.
+
+`ui.windowPage()` names the secondary window a connection comes from (nothing for the first window): each secondary window
+proves itself with a secret of its own, so the page does not choose it. `ui.windowControl()` is the control of that window.
 
 The page reaches the same operations when the application constructs the optional service before `show()`:
 
@@ -111,12 +117,23 @@ webfront::services::Window<decltype(app)> windowService(app);
 
 The page side is `windowService()` of `@webfront/services`. Only the connection of the embedded view is served: any other
 one is rejected with `window.notEmbedded` ([ADR-020](adr/ADR-020-services-systeme.md)). Every script the view admits can
-use the service.
+use the service. A page acts on the window it lives in: the page of a secondary window moves, resizes and renames that
+window, and its context menu opens there. The application menu of macOS, the notification icon and the global shortcuts
+belong to the application whichever window sets them: the last call wins, and its selections go to the page that made it.
+
+`openWindow(page, {title, width, height, rememberAs})` opens a page of the application in a window of its own, as
+`openSecondaryWindow()` does, and `closeWindow(page)` closes it. The page is a reference under the application's origin,
+never a URL, and `window.unsupported` answers where the frontend has one window only (CEF).
+
+`app.subscribeWindowClosed(handler)` tells C++ the page of each secondary window that closes, whoever closed it (its user,
+`requestClose(page)`, or the end of the first window), on the interface thread and for as long as the returned
+subscription lives. A page asks for the same with `onWindowClosed(handler)` of the service. The windows that end with the
+first one are told to C++; their pages, which end too, may not hear it.
 
 | | WebKitGTK | WKWebView | WebView2 | CEF |
 |---|---|---|---|---|
-| position, always on top | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |
-| size, maximize, full screen, minimize, minimum size | yes | yes | yes | yes |
+| position, always on top, screens | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |
+| size, maximize, full screen, minimize, minimum size, title | yes | yes | yes | yes |
 | application menu and shortcuts | menu bar in the window | the macOS menu bar | menu bar; shortcuts while the page has the keyboard | a bar of buttons above the page; shortcuts are accelerators of the window (none with Meta) |
 | context menu | yes | yes | yes | yes |
 | notification icon | StatusNotifierItem on the session bus (GTK 4 has no status icon); `failed` without a notification area | status item | notification area | Linux: as WebKitGTK; elsewhere `unsupported` |

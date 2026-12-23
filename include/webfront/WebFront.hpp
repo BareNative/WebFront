@@ -220,6 +220,19 @@ public:
         return webFront->nativeWindowOf(webLinkId, generation);
     }
 
+    /// The secondary window this connection's view lives in, named as BasicWF::openSecondaryWindow() was given it (the name
+    /// may be empty); nothing for the first window, for a connection that is no view of an embedded frontend, and once the
+    /// connection is gone. The window proved it at the handshake with a secret of its own: the page does not choose it.
+    [[nodiscard]] std::optional<std::string> windowPage() const {
+        return webFront->windowPageOf(webLinkId, generation);
+    }
+
+    /// Control of the window this connection's view lives in, the first one or a secondary one (see windowPage()), on the
+    /// interface thread; `unsupported` for a connection that is not a view of an embedded frontend.
+    [[nodiscard]] frontend::WindowControlRef windowControl() const {
+        return webFront->windowControlOf(webLinkId, generation);
+    }
+
     /// The only criterion of a "local client" for system services (ADR-020, rule 3): an embedded view, or a
     /// loopback peer when the application set WebFrontConfig::trustLoopbackClients. The address is otherwise never
     /// consulted. False once the connection is gone.
@@ -839,6 +852,17 @@ private:
     [[nodiscard]] ViewLaunch viewLaunch() const {
         return ViewLaunch{viewSecret, viewOrigin(), directAccess};
     }
+    /// The proof of the secondary window showing `page`: a secret of its own, the same for every window of that page, so a
+    /// connection tells which window it comes from (UI::windowPage). A page shows one window at a time (opening it again
+    /// brings that window to the front), so the page names the window; a page that outlives its closed window would reach
+    /// the next window of that page, which the frontends prevent by ending the page with its window (#702, #708).
+    [[nodiscard]] ViewLaunch viewLaunch(std::string_view page) {
+        std::scoped_lock lock{windowSecretsMutex};
+        auto             found = windowSecrets.find(page);
+        if (found == windowSecrets.end())
+            found = windowSecrets.emplace(std::string(page), detail::newViewSecret()).first;
+        return ViewLaunch{found->second, viewOrigin(), directAccess};
+    }
 
     std::shared_ptr<const DirectAccess> makeDirectAccess(bool direct) {
         if (!direct)
@@ -1259,6 +1283,19 @@ public:
             return {};
     }
 
+    /// Tells `handler` the page of each secondary window that closes from now on, whoever closed it (its user,
+    /// requestClose(page), or the end of the first window), on the interface thread and for as long as the returned
+    /// subscription lives. The page is the string given to openSecondaryWindow(). A frontend without secondary windows
+    /// returns an empty subscription and never calls the handler.
+    [[nodiscard]] frontend::WindowClosedSubscription subscribeWindowClosed(std::function<void(const std::string&)> handler) {
+        if constexpr (requires {
+                          { Frontend::whenSecondaryWindowClosed(handler) } -> std::same_as<frontend::WindowClosedSubscription>;
+                      })
+            return Frontend::whenSecondaryWindowClosed(std::move(handler));
+        else
+            return {};
+    }
+
     /// Adds a handler for each browser that connects from now on, called after the onUIStarted
     /// handler and the earlier subscribers. It stays registered while the returned subscription
     /// lives; components use this so they never replace the application's handler.
@@ -1352,6 +1389,28 @@ private:
         std::scoped_lock lock{linksMutex};
         const auto       found = webLinks.find(id);
         return found != webLinks.end() && found->second.generation == generation && !found->second.closed && provenView(found->second);
+    }
+
+    [[nodiscard]] std::optional<std::string> windowPageOf(WebLinkId id, WebLinkGeneration generation) const {
+        std::scoped_lock lock{linksMutex};
+        const auto       found = webLinks.find(id);
+        if (found == webLinks.end() || found->second.generation != generation || found->second.closed || !provenView(found->second))
+            return std::nullopt;
+        return found->second.windowPage;
+    }
+
+    [[nodiscard]] frontend::WindowControlRef windowControlOf(WebLinkId id, WebLinkGeneration generation) const {
+        std::optional<std::string> page;
+        {
+            // As nativeWindowOf(): a view a host mounted is not in a window of the frontend.
+            std::scoped_lock lock{linksMutex};
+            const auto       found = webLinks.find(id);
+            if (found == webLinks.end() || found->second.generation != generation || found->second.closed || !provenView(found->second)
+                || found->second.viewId != 0)
+                return {};
+            page = found->second.windowPage;
+        }
+        return page ? windowControl(*page) : windowControl();
     }
 
     [[nodiscard]] std::uint64_t viewIdOf(WebLinkId id, WebLinkGeneration generation) const {
@@ -2294,7 +2353,7 @@ public:
                 frontend::invokeOnUIThreadWhenReady(executor, [&] {
                     if (showEpoch.load() != epoch || executor.session() != session)
                         throw std::logic_error("webfront::BasicWF::openSecondaryWindow(): the interface session has ended");
-                    Frontend::openSecondaryWindow(httpAddress, httpPort, page, contentPolicy, options, viewLaunch());
+                    Frontend::openSecondaryWindow(httpAddress, httpPort, page, contentPolicy, options, viewLaunch(page));
                 });
             } catch (const frontend::UIExecutorUnavailable&) {
                 throw std::logic_error("webfront::BasicWF::openSecondaryWindow(): the interface session has ended");
@@ -2887,22 +2946,24 @@ private:
     }
 
     // Before the server: the routes' handlers use it, and the server drains them before it is destroyed.
-    std::shared_ptr<ReadBinding>            readBinding;
-    http::Server<Net, Filesystem, Policy>   httpServer;
-    http::RouteTable::Registration          bindRoute;
-    std::string                             httpAddress;
-    std::string                             httpPort;
-    std::filesystem::path                   httpDocRoot;
-    ContentPolicy                           contentPolicy;
-    WindowOptions                           windowOptions;
-    const std::string                       viewSecret  = detail::newViewSecret();  // this launch's proof of an embedded view
-    const std::shared_ptr<ViewProofs>       hostedViews = std::make_shared<ViewProofs>();
-    const bool                              trustLoopbackClients;
-    const bool                              ptyPagesAllowed;
-    const std::chrono::milliseconds         defaultCallTimeout;
-    bool                                    developerEnvironment = false;
-    mutable std::mutex                      watchRegistryMutex;
-    std::shared_ptr<inspect::WatchRegistry> watchRegistry;  // set once by enableInspectors(), read by watch() from any thread
+    std::shared_ptr<ReadBinding>                    readBinding;
+    http::Server<Net, Filesystem, Policy>           httpServer;
+    http::RouteTable::Registration                  bindRoute;
+    std::string                                     httpAddress;
+    std::string                                     httpPort;
+    std::filesystem::path                           httpDocRoot;
+    ContentPolicy                                   contentPolicy;
+    WindowOptions                                   windowOptions;
+    const std::string                               viewSecret  = detail::newViewSecret();  // this launch's proof of an embedded view
+    const std::shared_ptr<ViewProofs>               hostedViews = std::make_shared<ViewProofs>();
+    mutable std::mutex                              windowSecretsMutex;
+    std::map<std::string, std::string, std::less<>> windowSecrets;  // the proof of each secondary window, by its page
+    const bool                                      trustLoopbackClients;
+    const bool                                      ptyPagesAllowed;
+    const std::chrono::milliseconds                 defaultCallTimeout;
+    bool                                            developerEnvironment = false;
+    mutable std::mutex                              watchRegistryMutex;
+    std::shared_ptr<inspect::WatchRegistry>         watchRegistry;  // set once by enableInspectors(), read by watch() from any thread
     // What cppFunction registered (ADR-027, section 7); shared with the records' owners, which may outlive a registration.
     std::shared_ptr<inspect::FunctionRegistry> functionRegistry = std::make_shared<inspect::FunctionRegistry>();
     // The counters of the calls to JavaScript, empty until enableInspectors(); null in a distribution build. Never replaced.
@@ -2927,9 +2988,10 @@ private:
         std::shared_ptr<std::atomic<bool>>      open           = std::make_shared<std::atomic<bool>>(true);  // for ViewGrant
         bool                                    loopbackPeer   = false;  // peer address was the loopback (read only with trustLoopbackClients)
         std::shared_ptr<detail::DeferredCalls>  deferredCalls  = std::make_shared<detail::DeferredCalls>();  // calls a callback answers later
-        std::shared_ptr<SpaceState>             space{};   // the space the page was loaded in; null outside the spaces
-        std::string                             path{};    // the path of the upgrade, within the space (UI::path)
-        std::string                             pageId{};  // what the page announced in its handshake (UI::pageId)
+        std::shared_ptr<SpaceState>             space{};       // the space the page was loaded in; null outside the spaces
+        std::string                             path{};        // the path of the upgrade, within the space (UI::path)
+        std::string                             pageId{};      // what the page announced in its handshake (UI::pageId)
+        std::optional<std::string>              windowPage{};  // the secondary window whose secret it presented (UI::windowPage)
     };
     /// Whether the connection is still the view of an embedded frontend: a hosted view loses it when its proof is revoked.
     [[nodiscard]] bool provenView(const Connection& connection) const {
@@ -3051,6 +3113,16 @@ private:
         }
     }
 
+    /// The secondary window whose secret `presented` is. Every secret is compared, each in constant time.
+    [[nodiscard]] std::optional<std::string> secondaryWindowOf(std::string_view presented) const {
+        std::scoped_lock           lock{windowSecretsMutex};
+        std::optional<std::string> window;
+        for (const auto& [page, secret] : windowSecrets)
+            if (detail::viewSecretMatches(secret, presented))
+                window = page;
+        return window;
+    }
+
     void onEvent(WebLinkEvent event) {
         switch (event.code) {
             case WebLinkEvent::Code::linked: {
@@ -3072,6 +3144,10 @@ private:
                             stillLocal = [proofs = hostedViews, hosted] {
                                 return proofs->active(hosted.view, hosted.proof);
                             };
+                        if (auto window = secondaryWindowOf(event.text)) {
+                            found->second.windowPage     = std::move(window);
+                            found->second.viewAssociated = true;
+                        }
                         found->second.viewAssociated = found->second.viewAssociated || found->second.viewId != 0
                                                        || detail::viewSecretMatches(viewSecret, event.text);
                         bindKey                      = found->second.generation;

@@ -12,6 +12,10 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- An application knows the screens and the part of each a window may use, to place a window on a chosen one: `WindowControl::screenAreas()`, `screens()` of the page's window service and the feature `screens` ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1182)
+- An application is told when a secondary window closes, whoever closed it: `app.subscribeWindowClosed()` in C++ and `onWindowClosed()` of the page's window service ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1181)
+- A page opens and closes windows of the application itself: `openWindow()` and `closeWindow()` of the window service ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1180)
+- An application changes the title of its window after it opened: `WindowControl::title()` and `setTitle()`, `title()` and `setTitle()` of the page's window service, and the feature `title` ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1177)
 - `qualifyOverlay()` no longer fills the Windows window with its test colours: they show only in a few pixels around the points read, and `win32surface::Options::background` colours the rest, also before the first frame ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#how-the-proof-is-made), #1171)
 - `webfront::frontend::win32surface::DpiScope` gives a render thread of the host the DPI awareness it needs to present into the lent Windows window; without it the scene is stretched above 100 % ([Windows guide](NATIVE_RENDERING_WINDOWS.md#geometry-and-dpi), #1170)
 - The pointer, wheel and gesture events of a native scene say which of Shift, Control, Alt and Meta were held, in `modifiers` ([input routing](NATIVE_RENDERING.md#input-routing), #1169)
@@ -30,6 +34,7 @@ these entries stays in the GitHub releases and the Git history.
 ### Changed
 
 - On Windows, `qualifyOverlay()` waits for the pixels it reads instead of fixed times, which took 3.2 s on any machine; a refusal still takes seconds ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#how-the-proof-is-made), #1183)
+- The page of a secondary window reaches its own window through the window service, where it used to act on the first one; `ui.windowPage()` and `ui.windowControl()` tell C++ which window a connection comes from ([window control](FRONTENDS.md#window-control-persistence-and-menus), #1178)
 - With MSVC, a project that adds WebFront as a subdirectory gets `/bigobj` from the `WebFront::WebFront` target, as one that uses the installed package already did (#1104)
 - The qualification scenario of input on devices has steps for rotation, a field hidden by the software keyboard and the keyboard alone, and its matrix covers the routing modes, fallbacks and the windowless CEF view, none of them run on a device yet ([INPUT_DEVICE_QUALIFICATION](INPUT_DEVICE_QUALIFICATION.md), #1004)
 - The input latency measure of macOS tells a press that the page held while hidden from one that was lost, and its report names the stamps the system does not give ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md), #1003)

@@ -408,7 +408,9 @@ public:
                 .menu            = true,
                 .contextMenu     = true,
                 .tray            = true,
-                .globalShortcuts = true};
+                .globalShortcuts = true,
+                .title           = true,
+                .screens         = true};
     }
 
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
@@ -515,6 +517,30 @@ public:
         minimumWidth  = width;
         minimumHeight = height;
         return {};
+    }
+    [[nodiscard]] std::expected<std::vector<ScreenArea>, WindowFailure> screenAreas() override {
+        return screens();
+    }
+    [[nodiscard]] std::expected<std::string, WindowFailure> title() override {
+        if (!alive())
+            return std::unexpected(WindowFailure::closed);
+        std::wstring text(static_cast<std::size_t>(GetWindowTextLengthW(window)) + 1, L'\0');
+        text.resize(static_cast<std::size_t>(GetWindowTextW(window, text.data(), static_cast<int>(text.size()))));
+        if (text.empty())
+            return std::string{};
+        const auto  length = static_cast<int>(text.size());
+        const auto  size   = WideCharToMultiByte(CP_UTF8, 0, text.data(), length, nullptr, 0, nullptr, nullptr);
+        std::string result(static_cast<std::size_t>(size > 0 ? size : 0), '\0');
+        if (size > 0)
+            WideCharToMultiByte(CP_UTF8, 0, text.data(), length, result.data(), size, nullptr, nullptr);
+        return result;
+    }
+    WindowStatus setTitle(std::string_view title) override {
+        if (!validTitle(title))
+            return std::unexpected(WindowFailure::invalid);
+        if (!alive())
+            return closed();
+        return status(SetWindowTextW(window, wide(title).c_str()));
     }
 
     WindowStatus setMenu(const Menu& menu, Selected selected) override {
