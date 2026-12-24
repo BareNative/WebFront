@@ -432,14 +432,14 @@ public:
         tickOnce();
     }
     /// Asks AppKit to put the window in full screen, in a Space of its own, or to bring it back. It is a request: the system animates
-    /// it, the geometry published to the session follows, and a request made during another one is ignored. Main thread; nothing once
-    /// the window is closed.
+    /// it and the geometry published to the session follows. AppKit ignores one made during that animation: the last one is kept, and
+    /// made when the animation ends. Main thread; nothing once the window is closed.
     void setFullscreen(bool on) {
-        if (closedFlag || on == isFullscreen())
+        if (closedFlag)
             return;
-        // Full screen primary, which excludes the auxiliary behaviour of a discreet window.
-        msg<void>(window, "setCollectionBehavior:", (msg<unsigned long>(window, "collectionBehavior") & ~(1UL << 8)) | (1UL << 7));
-        msg<void>(window, "toggleFullScreen:", static_cast<id>(nullptr));
+        fullscreenWanted   = on;
+        fullscreenRefusals = 0;
+        applyFullscreen();
     }
     /// Whether the window is in full screen now, as AppKit says. Main thread.
     [[nodiscard]] bool isFullscreen() const {
@@ -602,6 +602,31 @@ private:
         });
     }
 
+    /// Makes the last request that AppKit has not carried out, unless it is still animating another one.
+    void applyFullscreen() {
+        if (closedFlag || fullscreenMoving || !fullscreenWanted)
+            return;
+        if (*fullscreenWanted == isFullscreen()) {
+            fullscreenWanted.reset();
+            return;
+        }
+        // Full screen primary, which excludes the auxiliary behaviour of a discreet window.
+        msg<void>(window, "setCollectionBehavior:", (msg<unsigned long>(window, "collectionBehavior") & ~(1UL << 8)) | (1UL << 7));
+        msg<void>(window, "toggleFullScreen:", static_cast<id>(nullptr));
+    }
+    /// AppKit starts or ends a change of full screen, asked by the application or by the user.
+    void onFullscreenMoving() noexcept {
+        fullscreenMoving = true;
+    }
+    void onFullscreenSettled(bool refused) noexcept {
+        fullscreenMoving = false;
+        // AppKit refuses a change in the middle of another animation of the system: asked again, but not for ever.
+        if (refused && ++fullscreenRefusals > 3)
+            fullscreenWanted.reset();
+        onWindowChange();
+        schedule();  // not from inside the notification: AppKit is still ending its change
+    }
+
     static Class delegateClass() {
         return detail::ownedClass("WebFrontSurfaceWindowDelegate", [](Class cls) {
             const auto changed = +[](id self, SEL, id) {
@@ -617,6 +642,24 @@ private:
                                      "windowDidDeminiaturize:",
                                      "windowDidExpose:"})
                 detail::addMethod(cls, name, changed, "v@:@");
+            const auto moving = +[](id self, SEL, id) {
+                if (auto* target = static_cast<Window*>(detail::ownerOf(self)))
+                    target->onFullscreenMoving();
+            };
+            for (const char* name : {"windowWillEnterFullScreen:", "windowWillExitFullScreen:"})
+                detail::addMethod(cls, name, moving, "v@:@");
+            const auto settled = +[](id self, SEL, id) {
+                if (auto* target = static_cast<Window*>(detail::ownerOf(self)))
+                    target->onFullscreenSettled(false);
+            };
+            for (const char* name : {"windowDidEnterFullScreen:", "windowDidExitFullScreen:"})
+                detail::addMethod(cls, name, settled, "v@:@");
+            const auto refused = +[](id self, SEL, id) {
+                if (auto* target = static_cast<Window*>(detail::ownerOf(self)))
+                    target->onFullscreenSettled(true);
+            };
+            for (const char* name : {"windowDidFailToEnterFullScreen:", "windowDidFailToExitFullScreen:"})
+                detail::addMethod(cls, name, refused, "v@:@");
             detail::addMethod(
                 cls,
                 "windowDidResignKey:",
@@ -746,8 +789,10 @@ private:
         auto* context = new std::weak_ptr<Window>(weak_from_this());
         dispatch_async_f(dispatch_get_main_queue(), context, [](void* data) {
             std::unique_ptr<std::weak_ptr<Window>> owner{static_cast<std::weak_ptr<Window>*>(data)};
-            if (const auto self = owner->lock())
+            if (const auto self = owner->lock()) {
+                self->applyFullscreen();
                 self->tickOnce();
+            }
         });
     }
 
@@ -898,6 +943,9 @@ private:
     std::vector<id>                           views;             ///< The web views mounted, the one on top last.
     std::string                               metalWhy;
     bool                                      closedFlag{false};
+    std::optional<bool>                       fullscreenWanted;         ///< The last request, until AppKit has carried it out.
+    bool                                      fullscreenMoving{false};  ///< AppKit animates a change, and ignores a request.
+    int                                       fullscreenRefusals{0};
     bool                                      holding{false};
     bool                                      announced{false};
     bool                                      qualifying{false};
