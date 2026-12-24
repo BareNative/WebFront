@@ -5,6 +5,7 @@
 | Version | Date | État | Auteur | Évolution | Révision Git |
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2026-12-24 | Proposée | Ambroise Leclerc | Façade commune de la fenêtre de scène et présentateurs Vulkan et Metal au-dessus des adaptateurs de l'ADR-031 (#1192). | Branche `1192-scene-window-adr` |
+| 1.1 | 2026-12-24 | Proposée | Ambroise Leclerc | Section 4 précisée par le code : tampons, octets jamais convertis, bail gardé entre deux images, extensions dites par périphérique. | Branche `1192-vulkan-presenter` |
 
 ## État et chronologie
 
@@ -90,17 +91,23 @@ La façade ne reçoit que l'URL et les preuves de vue : elle ne dépend pas du s
 Le moteur crée son instance, son périphérique et sa file, et les **prête** au présentateur. Le présentateur possède ce qui
 relie une image finale à l'écran : swapchain, anneau d'images exportées, tampon de copie, clôtures.
 
-- **Une opération.** `present(bail, image, fini)` prend le bail, copie l'image du moteur vers la cible et rend le bail quand
-  plus rien n'utilise la surface. `fini` dit au moteur que son image est réutilisable.
+- **Une opération.** `present(bail, image, fini)` prend le bail et copie l'image du moteur vers la cible. `fini` dit au moteur
+  que son image est réutilisable. La source est une image, ou un tampon qu'un shader a écrit.
+- **Le bail rentre de lui-même.** Une fenêtre reste empruntée tant que sa swapchain vit, y compris entre deux images : rendre le
+  bail à chaque image obligerait à attendre que la file soit vide, donc à arrêter le moteur. Le présentateur le rend dès que
+  l'hôte reprend la surface, après avoir détruit la swapchain. Un `imageSink` est rendu à la fin de chaque image.
+- **Les octets ne sont jamais convertis.** 8 bits par canal, dans l'ordre que le moteur annonce ; le résultat est le même que le
+  format soit UNORM ou SRGB.
 - **L'image est copiée**, de GPU à GPU. Prêter au moteur l'image de la swapchain éviterait cette copie, mais lui imposerait
   le format, l'usage, l'ordre d'acquisition et le modifier de la cible, c'est-à-dire ce que le présentateur doit cacher. Un
   moteur qui veut cette copie en moins emprunte la surface et présente lui-même.
 - **La cible vient du bail** : `win32Window` donne une swapchain, `imageSink` des DMA-BUF au format que l'hôte a validé, ou la
   copie par le CPU quand la session l'a négociée. Le présentateur ne change jamais de voie de lui-même.
-- **La file est partagée.** `vkQueueSubmit` exige un accès exclusif : le moteur donne le verrou de sa file, ou garantit que
-  personne ne s'en sert pendant l'appel.
-- **Les extensions sont dites avant la création** du périphérique (`requiredInstanceExtensions()`,
-  `requiredDeviceExtensions()`), puisque le moteur le crée.
+- **La file est partagée.** `vkQueueSubmit` exige un accès exclusif : le moteur donne le verrou de sa file, ou prête une file que
+  personne d'autre n'utilise. Le présentateur n'attend jamais le périphérique entier, dont les autres files ne sont pas à lui.
+- **Les extensions sont dites avant la création** du périphérique (`instanceExtensions()`,
+  `deviceExtensions()`), puisque le moteur le crée. La seconde ne rend que celles que le périphérique possède : un périphérique
+  sans export peut encore servir la copie par le CPU.
 - **La sonde d'import** (`graphics::ImportProbe`) est fournie par le présentateur et donnée à `open()`. L'application n'y
   voit ni fourcc ni modifier.
 

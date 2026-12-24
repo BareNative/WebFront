@@ -70,7 +70,7 @@ int main() {
     options.title  = "My scene";
     options.url    = "http://127.0.0.1:" + std::string(app.port()) + "/";
     options.proofs = app.viewProofs();
-    // options.importProbe = ...;  // Linux: how the engine proves that its images are imported
+    // options.importProbe = presenter.importProbe();  // Linux: the proof that the images of the engine are imported
     auto window = webfront::scene::Window::open(options);
     if (!window) {
         std::cerr << toString(window.error().step) << ": " << window.error().reason << '\n';
@@ -93,6 +93,57 @@ int main() {
   on Windows, and does nothing elsewhere.
 
 An application that lives in a loop of its own does not use this window: it attaches a session to the adapter as below.
+
+## Presenting from Vulkan
+
+`components/graphics/VulkanPresenter.hpp` shows the final image of a Vulkan engine in the surface it borrowed, on Windows and
+Linux, with the same code (ADR-034). The engine keeps its instance, its device and its queue, and lends them; the presenter owns
+what links an image to the screen: the swapchain of the window, the ring of exported DMA-BUF images, or the buffer of a copy by
+the CPU. It needs the Vulkan headers, and links nothing.
+
+```cpp
+#include <webfront/components/graphics/VulkanPresenter.hpp>
+using webfront::graphics::VulkanPresenter;
+
+// The engine makes its instance and its device with what the presenter needs, besides its own extensions.
+auto instanceNames = VulkanPresenter::instanceExtensions();
+auto deviceNames   = VulkanPresenter::deviceExtensions(vkGetInstanceProcAddr, instance, physicalDevice);
+// ... and picks a queue family for which VulkanPresenter::canPresent(...) is true.
+
+auto presenter = VulkanPresenter::create({.getInstanceProcAddr = vkGetInstanceProcAddr,
+                                          .instance            = instance,
+                                          .physicalDevice      = physicalDevice,
+                                          .device              = device,
+                                          .queue               = queue,
+                                          .queueFamily         = family,
+                                          .extensions          = {deviceNames.begin(), deviceNames.end()},
+                                          .queueLock           = &queueLock});
+options.importProbe = presenter->importProbe();              // then scene::Window::open(options)
+presenter->presentAs(window->configuration().presentation);  // what the session was given
+
+// On the thread of the engine, for each frame:
+if (auto lease = surface.borrow()) {
+    const auto shown = presenter->present(std::move(*lease),
+                                          {.image = image, .width = width, .height = height, .layout = VK_IMAGE_LAYOUT_GENERAL},
+                                          [&] { imageIsFree = true; });
+    if (!shown && !shown.error().transient)
+        report(shown.error().reason);
+}
+```
+
+- **The image is copied, on the GPU**, by a command submitted after those of the engine: an image (`VulkanImage`) or a buffer that
+  a shader wrote (`VulkanBuffer`). An engine that wants to save that copy borrows the surface and presents by itself.
+- **The bytes are never converted.** The images are B8G8R8A8 or R8G8B8A8, UNORM or SRGB (`Options::format`), as they must be
+  shown, with an alpha of 1.
+- **A frame that is not shown is either transient or a failure.** Transient: the window was resized, hidden or replaced
+  meanwhile, or the host still reads every image; draw the next one. In both cases `done` does not run, and the image is still
+  the engine's.
+- **The queue is shared.** Its lock is taken around each use, from the caller's thread and from the presenter's own; without a
+  lock, the queue must be the presenter's alone. The engine does not hold it when it calls `present()`.
+- **The surface goes back by itself**, between two frames too: a window keeps its swapchain, and its lease, until the host asks
+  for the surface. Call `stop()` before joining the thread of the engine, and destroy the presenter before the device.
+- **Nothing is chosen in place of the application.** Where the host imports none of the images, `present()` fails, unless
+  `presentAs()` said that the session was given `cpuImageCopy`.
 
 ## Sequence 1: a desktop window
 
@@ -576,6 +627,7 @@ On real devices (touch, stylus, software keyboard, screen reader) input routing 
 | The desktop path (`Desktop.hpp`) and its conformance fixture, on the test host | unit tests, and out of the tree by `GraphicsConsumer` |
 | GTK 4 and WebKitGTK 6 window: conformance fixture, pixel copy, DMA-BUF import with a GPU buffer ([Linux guide](NATIVE_RENDERING_LINUX.md)) | real window on Wayland and under Xvfb |
 | Linux example stage: Vulkan compute engine handing DMA-BUF images (or pixels) to the GTK window beside the page: shown pixels against the reference, resize, commands, lost target, close, absent backend ([Linux guide](NATIVE_RENDERING_LINUX.md#the-examples-engine-and-window)) | real window, real engine (AMD GPU and lavapipe); one GPU vendor |
+| The Vulkan presenter: images and buffers, both byte orders, refusals, a host that holds every image, a revoked surface; then in the common window: pixels read back, resize, lost target, close under an engine that draws ([presenting from Vulkan](#presenting-from-vulkan)) | real window under Xvfb, by import and by copy, on an AMD GPU and lavapipe, without an error of the Khronos validation layers |
 | Linux overlay: the page over the real engine's scene, offered only after the proof: scene and translucency read back, real X events (click, keys, wheel, focus), static and animated HUD, blocked script, strict refusal and requested fallback ([Linux guide](NATIVE_RENDERING_LINUX.md#the-overlay-with-the-real-engine)) | Xvfb in CI (Cairo, copy); headless Wayland by hand; cadence on one 60 Hz screen (Wayland and Xwayland); no real X11 session |
 | macOS AppKit window with a `CAMetalLayer` beside a WKWebView: conformance fixture, resize, zero size, closing with a command in flight, lost target, page and commands, absence of Metal ([macOS guide](NATIVE_RENDERING_MACOS.md)) | real window, real Metal engine (compute shader, or CPU ray tracing on request, presented through Metal); Apple M2, one screen |
 | Windows Win32 window with a scene HWND beside a WebView2 controller: conformance fixture, scene and panel layout, resize, DPI scale, hide, closing with a command in flight, lost target, page and commands, absent runtime ([Windows guide](NATIVE_RENDERING_WINDOWS.md)) | real window, real Vulkan engine (compute shader, or CPU ray tracing on request, presented through a swapchain); one RTX 4060 Ti, one monitor; [composition times of the panel at 60 Hz](NATIVE_RENDERING_WINDOWS.md#campaign-on-a-real-screen) |
@@ -603,6 +655,7 @@ demonstrated, refused and not tested.
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
 | `SceneOpening.hpp` | `scene::Layout`, `Step`, `Refused`, `OpeningPlan`, `Opened`, `ScenePlatform`, `openScene`: the order and the fallbacks of the common window, over a description of a platform |
 | `webfront/frontend/SceneWindow.hpp` | `scene::Options`, `Window`, `EngineThread`, `adapter` (the namespace of the adapter of the target) |
+| `VulkanPresenter.hpp` | `VulkanPresenter`, `VulkanDevice`, `VulkanImage`, `VulkanBuffer`, `NotPresented` (Windows and Linux; needs the Vulkan headers) |
 | `WindowCapture.hpp` | `WindowCapture`: what `renderContent()` of the desktop adapters gives |
 | `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
 | `ImageSink.hpp` | `ImageSink`, `DmabufFormat`, `DmabufImage`, `DmabufPlane`, `ProbeImage`, `ImportProbe`, `CpuImage`, `fourccArgb8888`, `fourccXrgb8888` (the surface of kind `imageSink`) |
