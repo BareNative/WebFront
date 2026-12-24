@@ -1379,7 +1379,9 @@ private:
             begin(slot);
             take(slot.commands, source);
             if (frame.image) {
-                // The content of a reused image is not needed: the transition from UNDEFINED discards it, and no ownership is taken back.
+                // A reused image was released to the foreign queue and is not acquired back: its content is not needed, the transition from
+                // UNDEFINED discards it and the copy rewrites all of it. The specification asks to skip the transfer of ownership then
+                // (Synchronization, "Queue Family Ownership Transfer": "should be skipped").
                 barrier(slot.commands, frame.image->handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
                 copy(slot.commands, source, frame.image->handle, source.width, source.height);
                 handOver(slot.commands, frame.image->handle);
