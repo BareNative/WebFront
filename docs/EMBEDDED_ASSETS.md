@@ -94,14 +94,19 @@ int main(int argc, char** argv) {
 - **What it serves.** Every file under the directory, by its path relative to it (`index.html`, `lib/chart.js`; `/`
   is `index.html`), with the bytes of the file. The server derives the MIME type from the extension, as for a file on
   disk. `CLASS` defaults to `EmbeddedDirectory`, `NAMESPACE` to `webfront::fs` (a C++ keyword, a reserved identifier, `open` and, under `webfront`, a name WebFront
-  declares such as `File` are refused); the header is `<CLASS>.hpp`. `EXCLUDE`
+  declares such as `File` are refused); the header is `<CLASS>.hpp`; it also declares the namespace `<CLASS>Contents`. `EXCLUDE`
   takes regular expressions matched against the relative paths (above: hidden files such as `.DS_Store`). A path may
   hold letters, digits, `_ . - + @ ~` and spaces; another name stops the configuration and names the file (a name
   with `;`, which CMake splits, can only be renamed). The directory's own path may hold `[ ] * ?`, read as
   themselves, but not `;` or an unpaired bracket; a directory with no file left to embed stops the configuration.
-- **When it is regenerated.** The build renders the header again when a file of the directory changes, and configures
-  again by itself when a file is added or removed (`file(GLOB_RECURSE CONFIGURE_DEPENDS)`). An unchanged directory
-  regenerates nothing.
+- **What a change of the interface costs.** The header names the files, and their bytes are in `<CLASS>.cpp`, which the
+  call adds to the target. A change of a file's content renders and compiles that unit alone: it includes nothing of
+  WebFront, and the unit that instantiates the application, the most expensive of a project, is left as it is. When a file is
+  added, removed or renamed, the build configures again by itself (`file(GLOB_RECURSE CONFIGURE_DEPENDS)`) and compiles both.
+  An unchanged directory regenerates nothing. Neither file holds the path of the directory, so another checkout of the same
+  sources finds both in a compilation cache. An `INTERFACE` library compiles nothing: its header holds the bytes, and what
+  includes it is compiled again with each change.
+- **During development**, a document root (the `--ui` option above) serves the files of the disk: nothing is built at all.
 - **Composition (ADR-002).** `fs::DefaultFSWith<app::AppUI>` puts the embedded files in front of any document root: the
   choice for a component, or for a build that must never serve from disk. `fs::DocumentRootFirstFSWith<app::AppUI>` puts
   a configured document root in front of them, for a `--ui <dir>` option during development; without a root it touches
@@ -111,11 +116,25 @@ int main(int argc, char** argv) {
   larger interface compiles slowly. An application built with the developer environment uses `wf embed`, which also
   bundles, type-checks and compresses with gzip.
 
+Measured on `examples/mcp-measure` with GCC 16.1 in `Release` (Ryzen 9 3900X, one run each), one comment added to
+`ui/index.html`: 1.2 s to build again, where the bytes in the header took 53.9 s. The unit of the bytes alone, by the size of
+the interface:
+
+| Interface | Render the unit | Compile it (`-O3`) | Peak memory of the compiler |
+| ---: | ---: | ---: | ---: |
+| 128 KiB | 0.05 s | 0.06 s | 31 MB |
+| 1 MiB | 0.35 s | 0.42 s | 64 MB |
+| 4 MiB | 1.4 s | 1.8 s | 176 MB |
+
+`webfront_mcp_view()` already writes a view in a source file of its own, which includes the light `mcp/Views.hpp`. `wf embed`
+still writes one header, which a project may commit: a new version of it compiles again whatever includes it.
+
 The `EmbedDirectoryConsumer` CTest case builds a parent project that embeds a directory with nested folders, binary,
 empty and hidden files, serves every file through the HTTP request handler from the embedded provider and from the disk,
 and compares status, `Content-Type` and bytes; it then changes, adds and removes files and checks that each build serves
-the directory as it now is. `EmbedDirectoryArguments` checks the file list, the rendered header and the configuration
-errors without a compiler. The consumer also compiles the program above (`test/cmake/embed-directory/app.cpp`).
+the directory as it now is, and that a changed content compiles no unit that includes WebFront. `EmbedDirectoryArguments`
+checks the file list, the rendered files, that two checkouts render the same ones, and the configuration errors, without a
+compiler. The consumer also compiles the program above (`test/cmake/embed-directory/app.cpp`).
 
 ## Licenses
 
