@@ -45,12 +45,13 @@ foreach(log IN LISTS previous_logs)
     endif()
 endforeach()
 # One dedicated display for the entire fixture graph, reused by all compatible browser processes.
+# -noreset: a server that starts afresh when its last client leaves cuts off the test that connects at that moment.
 # Direct ctest invocations retain per-process xvfb-run isolation and never open windows on the user's display.
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND NOT "$ENV{WEBFRONT_TEST_SHARED_DISPLAY}" STREQUAL "1")
     find_program(XVFB_RUN xvfb-run)
     if(XVFB_RUN)
         execute_process(COMMAND "${CMAKE_COMMAND}" -E env WEBFRONT_TEST_SHARED_DISPLAY=1
-            "${XVFB_RUN}" -a "${CMAKE_COMMAND}" -DBUILD_DIR=${BUILD_DIR} -DCONFIG=${CONFIG}
+            "${XVFB_RUN}" -a -s "-screen 0 1280x1024x24 -noreset" "${CMAKE_COMMAND}" -DBUILD_DIR=${BUILD_DIR} -DCONFIG=${CONFIG}
             -DREPEAT=${REPEAT} -DPARALLEL=${PARALLEL} "-DLABEL_EXCLUDE=${LABEL_EXCLUDE}" -P "${CMAKE_CURRENT_LIST_FILE}" RESULT_VARIABLE status)
         if(NOT status EQUAL 0)
             message(FATAL_ERROR "CTest suite failed: ${status}")
