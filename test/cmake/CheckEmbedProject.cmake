@@ -101,6 +101,16 @@ endif()
 file(WRITE "${project}/ui/greeting.ts" "export const greeting: string = 'third greeting';\n")
 require_served("once the module is repaired" "third greeting")
 
+# A module that takes the place of the one the import found: .ts comes before .js. Visual Studio and Xcode do not follow it.
+if(NOT TEST_GENERATOR MATCHES "Visual Studio|Xcode")
+    file(WRITE "${project}/ui/greeting.js" "export const greeting = 'fourth greeting';\n")
+    file(REMOVE "${project}/ui/greeting.ts")
+    require_served("with the module in JavaScript" "fourth greeting")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+    file(WRITE "${project}/ui/greeting.ts" "export const greeting: string = 'third greeting';\n")
+    require_served("with a module that comes first" "third greeting")
+endif()
+
 # The first package of a project brings its lock: the build then restores what it names, here nothing yet.
 file(WRITE "${project}/webfront-packages.lock.json" "{\"format\": 1, \"roots\": {}, \"packages\": {}}\n")
 file(TIMESTAMP "${header}" embedded "%s" UTC)

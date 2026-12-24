@@ -77,7 +77,7 @@ endfunction()
 # and need not be kept with the sources.
 #
 # The build runs `wf restore`, when the project has a lock, then `wf embed <name>`, and runs them again when a file they read
-# changes: the manifest, the lock, and the modules, styles and images the entry reaches. The packages are
+# changes, or a file is added beside them: the manifest, the lock, and the modules, styles and images the entry reaches. The packages are
 # those of the lock, in the project's own cache (.webfront/, which Git must ignore): a missing one is downloaded from the
 # registry of the manifest and verified, the others need no network.
 #
@@ -132,13 +132,19 @@ function(webfront_embed_project target)
     endif()
     _webfront_provision_wf_environment(archive integrity)
 
+    # A new module may take the place of the one an import found (widget.ts before widget.js): the step also depends on the
+    # directories of the modules, whose date changes when a file comes or goes. Visual Studio and Xcode follow files only.
+    set(directories ON)
+    if(CMAKE_GENERATOR MATCHES "Visual Studio|Xcode")
+        set(directories OFF)
+    endif()
     get_property(modules GLOBAL PROPERTY WEBFRONT_EMBED_PROJECT_MODULE_DIR)
     set(directory "${CMAKE_CURRENT_BINARY_DIR}/webfront-embed/${target}/${ARG_PROVIDER}")
     set(header "${directory}/include/${ARG_PROVIDER}.hpp")
     add_custom_command(OUTPUT "${header}"
         COMMAND "${CMAKE_COMMAND}" "-DDRIVER=${driver}" "-DENVIRONMENT=${archive}" "-DINTEGRITY=${integrity}" "-DPROJECT=${project}"
             "-DMANIFEST_DIR=${ARG_MANIFEST_DIR}" "-DLOCK=${lock}" "-DPROVIDER=${ARG_PROVIDER}" "-DGENERATED=${output}" "-DWORK=${directory}"
-            "-DHEADER=${header}" "-DDEPFILE=${directory}/inputs.d" -P "${modules}/WebFrontEmbedProjectRun.cmake"
+            "-DHEADER=${header}" "-DDEPFILE=${directory}/inputs.d" "-DDIRECTORIES=${directories}" -P "${modules}/WebFrontEmbedProjectRun.cmake"
         DEPENDS "${manifest}" ${lock} "${driver_dependency}" "${archive}" "${modules}/WebFrontEmbedProjectRun.cmake"
         DEPFILE "${directory}/inputs.d"
         COMMENT "Embedding the interface ${ARG_PROVIDER} of ${project}" VERBATIM)
