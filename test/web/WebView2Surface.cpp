@@ -84,6 +84,13 @@ std::unique_ptr<nativerender::VulkanEngine> makeEngine(nativerender::VulkanEngin
         throw Skip{why};
     return engine;
 }
+
+/// A software device (SwiftShader) waits for its queue to be empty when it presents: a command that a test holds on the queue would then
+/// hold the thread that has to release it.
+void skipSoftwareQueue(const nativerender::VulkanEngine& engine) {
+    if (engine.softwareDevice())
+        throw Skip{engine.deviceName() + " presents only once its queue is empty, so no command can be held in flight"};
+}
 #endif
 
 /// The window of the contract, as the conformance fixture turns it.
@@ -841,6 +848,7 @@ int closeInFlight() {
     auto engine = makeEngine();
     auto run    = start();
     engine->holdFrames();
+    skipSoftwareQueue(*engine);
     auto lease = run.session.surface().borrow();
     require(lease.has_value(), "no borrow");
     auto held = std::make_shared<gfx::Lease>(std::move(*lease));
@@ -885,6 +893,7 @@ int targetLost() {
     auto       run    = start();
     const auto first  = run.session.surface().snapshot().generation;
     engine->holdFrames();
+    skipSoftwareQueue(*engine);
     auto lease = run.session.surface().borrow();
     require(lease.has_value(), "no borrow");
     auto held = std::make_shared<gfx::Lease>(std::move(*lease));
