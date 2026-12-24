@@ -12,7 +12,7 @@
 | 1.5 | 2026-12-18 | Proposée | Ambroise Leclerc | Premier transport direct (#1105) : le pont d'une vue directe WebKitGTK passe par un gestionnaire de messages avec réponse, dont le nom est un secret du lancement remis au seul document principal de l'origine directe. Mesure du transport complet : il n'est pas plus rapide que le WebSocket sur ce moteur, et plus lent dès 1 Kio. Le chemin HTML reste le défaut de WebKitGTK. La suite Jasmine partagée ne passe pas encore par ce canal. | Branche `1105-webkitgtk-direct-transport` |
 | 1.6 | 2026-12-24 | Proposée | Ambroise Leclerc | Point sur les critères (#1134) : 1 et 4 remplis, 2 et 3 en partie. La décision reste « Proposée » ; la section « Ce qui manque pour l'accepter » le détaille. | Branche `1134-ios-decisions` |
 | 1.7 | 2026-12-24 | Proposée | Ambroise Leclerc | Critère 2 rempli (#1105) : la suite Jasmine partagée passe dans le document principal d'une vue directe WebKitGTK sans socket. Les specs qui supposent une socket, un cadre relié ou une page HTTP sont exclues nommément, chacune avec sa raison. | Branche `1105-direct-jasmine` |
-| 1.8 | 2026-12-24 | Proposée | Ambroise Leclerc | Mesures CEF (#1105) : le canal de messages entre processus porte des chaînes ou des octets, 1,3 à 2,6 fois plus vite que le chemin HTML avant codec et changement de thread. Le défaut de CEF reste HTML. | Branche `1105-cef-transport` |
+| 1.8 | 2026-12-24 | Proposée | Ambroise Leclerc | Mesures CEF (#1105) : le canal de messages entre processus porte des chaînes ou des octets, 1,2 à 2,6 fois plus vite que le chemin HTML avant codec et changement de thread. Le défaut de CEF reste HTML. | Branche `1105-cef-transport` |
 
 ## État et chronologie
 
