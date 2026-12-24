@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- The input regression page is also run with fingers, an input method, a drag and drop and the accessibility tree of the system, under Wayland ([input regression page](NATIVE_RENDERING.md#the-input-regression-page), #902)
 - The input latency of the three routing paths is measured on Linux too, from an event the compositor makes to the frame GTK paints: 0.4 ms to reach the window, and the engine at once unless the page relays it ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md#on-linux), #1003)
 - The shared Jasmine suite runs on the iOS simulator over the direct view, on every pull request ([iOS tests](IOS.md#tests), #1131)
 - An interface texture survives the loss of the engine's device even when a paint meets it first: `UiTextureFactory::deviceLost()` keeps the view until `replaceFactory()`, and the composition example shows the whole recovery ([losses](NATIVE_RENDERING.md#what-the-engine-composes), #1076)

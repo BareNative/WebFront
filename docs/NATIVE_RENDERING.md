@@ -646,8 +646,8 @@ What the toolkit, page and region paths cost, on one macOS and one Linux machine
 of scenarios that the three surface adapters run with real events, and the windowless CEF view with events given to it
 (`CEFOffscreenInput`, both routings) (`input-regression` beside the scene,
 `input-regression-overlay` with page routing over it). Each line says `PASS`, `FAIL` or `NOT RUN` with its reason. Touch,
-pen, input method composition, drag and drop, the cursor's shape and the accessibility tree the system exposes are not
-injected: they are not run, on every platform. On macOS the overlay is only reached with the test's non-public setting
+the composition of an input method, drag and drop and the accessibility tree the system exposes are run under Wayland only, where
+a private GNOME Shell makes them; the other platforms report them not run. A pen and the cursor's shape are run nowhere. On macOS the overlay is only reached with the test's non-public setting
 (the product refuses it), and drop-down menus are operated by the keyboard.
 
 ## Testing without a toolkit
@@ -667,7 +667,8 @@ assert(container->resources().views == 0);
 
 ## What is verified
 
-On real devices (touch, stylus, software keyboard, screen reader) input routing is **not tested**: the
+On real devices (touch, stylus, software keyboard, screen reader) input routing is **not tested**, fingers and an input method being
+simulated by the compositor under Wayland only: the
 [scenario and the matrix](INPUT_DEVICE_QUALIFICATION.md) say what remains.
 
 | | Status |

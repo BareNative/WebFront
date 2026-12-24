@@ -46,7 +46,7 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   real click, key, wheel and focus events tested under Xvfb only. On one 60 Hz screen under GNOME, the panel and both HUDs
   held 60 Hz at p95 both as Wayland clients and as X11 clients through Xwayland. No mobile port exists. The desktop
   adapters can route inputs by regions over a proven overlay (not on macOS with its public API); this is checked with injected
-  events only, and [no touch, stylus, software keyboard or screen reader](INPUT_DEVICE_QUALIFICATION.md) was tried. Input
+  events only (touch and an input method under Wayland only), and [no touch screen, stylus, software keyboard or screen reader](INPUT_DEVICE_QUALIFICATION.md) was tried. Input
   latency was [measured on one macOS and one Linux machine, to GPU completion or to the paint of the toolkit](INPUT_ROUTING_MEASURE.md). macOS has an AppKit
   window with a `CAMetalLayer` beside a WKWebView ([guide](NATIVE_RENDERING_MACOS.md)) that lends the layer as a `cocoaLayer`
   surface to the example's Metal engine (the scene is ray traced by a compute shader, or on the CPU on request); verified on an Apple M2 with one

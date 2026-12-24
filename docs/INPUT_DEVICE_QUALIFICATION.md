@@ -77,11 +77,11 @@ A step passes only if it was done with the device named. A failure is kept, with
 | Mouse: press, drag, wheel | simulated | simulated | simulated¹ | simulated |
 | Loss of focus, closing during a gesture | simulated | simulated | simulated¹ | simulated |
 | Touchpad scroll momentum, pinch, rotation | not tested | not tested | not tested | not tested |
-| Touch | not tested | not tested | refused (no touch screen) | not tested |
+| Touch | not tested | simulated | refused (no touch screen) | not tested |
 | Stylus and pressure | not tested | not tested | not tested | not tested |
 | Software keyboard | not tested | not tested | not tested | not tested |
-| Input method composition | not tested | not tested | not tested | not tested |
-| Drag and drop | not tested | not tested | not tested | not tested |
+| Input method composition | not tested | simulated | not tested | not tested |
+| Drag and drop | not tested | simulated | not tested | not tested |
 | Screen reader | not tested | not tested | not tested | not tested |
 
 ¹ With the tests' transparency setting, which a product does not have.
@@ -91,8 +91,8 @@ cell not tested is a cell for the scenario above):
 
 | Mode or view | Mouse | Touch, stylus | Software keyboard, input method | Screen reader |
 | --- | --- | --- | --- | --- |
-| `toolkit` routing (scene beside the page: `input-regression`) | simulated, real events on each of the three desktop adapters | not tested | not tested | not tested |
-| `page` routing (the page over the scene: `input-regression-overlay`) | simulated, real events on each of the three desktop adapters¹ | not tested | not tested | not tested |
+| `toolkit` routing (scene beside the page: `input-regression`) | simulated, real events on each of the three desktop adapters | touch simulated under Wayland; stylus not tested | input method simulated under Wayland; software keyboard not tested | not tested; under Wayland the accessibility tree has the controls and the scene |
+| `page` routing (the page over the scene: `input-regression-overlay`) | simulated, real events on each of the three desktop adapters¹ | touch simulated under Wayland; stylus not tested | input method simulated under Wayland; software keyboard not tested | not tested; under Wayland the accessibility tree has the controls and the scene |
 | `regions` routing | see above | see above | see above | see above |
 | A fallback the application listed (no adapter chooses one by itself) | the negotiation is simulated; the input of a fallback is not run on its own | not tested | not tested | not tested |
 | Windowless CEF view (`CEFOffscreenInput`, both routings) | simulated, events given to the view; each line says `PASS`, `FAIL` or `NOT RUN` | not tested | not tested | not tested |

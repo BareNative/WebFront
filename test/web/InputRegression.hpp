@@ -42,6 +42,13 @@ struct Desktop {
     std::function<void(double x, double y)>                         press{};      ///< A button that stays down (regions only).
     std::function<void(double x, double y)>                         hover{};      ///< The pointer moved there, no button (regions only).
     std::function<void()>                                           interrupt{};  ///< What takes the focus or the capture away.
+    /// A finger of its own number: down, moved or up, at (`x`, `y`).
+    std::function<void(int finger, char what, double x, double y)>  touch{};
+    std::function<void()>                                           interruptTouch{};  ///< Takes the focus away with a finger down, then lifts it.
+    std::function<void(double x, double y, double toX, double toY)> dragAndDrop{};     ///< The system's own drag, not a drag of the page.
+    std::function<void(const std::string& composed)>                compose{};         ///< What an input method shows before it validates.
+    std::function<void(const std::string& text)>                    commit{};          ///< What it validates, which ends the composition.
+    std::function<std::string()>                                    accessible{};      ///< What a screen reader finds, one "role name" a line.
     /// The keys go to whichever window has the keyboard: when the page saw none, the case did not run.
     bool keysNeedTheForeground{false};
 };
@@ -55,6 +62,7 @@ inline std::string page(bool transparent) {
            + background
            + ";font:13px sans-serif}"
              "body>*{position:absolute;left:8px;box-sizing:border-box;margin:0}"
+             "#source,#target{top:196px;width:60px;height:26px;background:#ddd}#source{left:96px}#target{left:164px}"
              "#go{top:8px;width:80px;height:28px}#level{left:96px;top:8px;width:128px;height:28px}#first{top:40px;width:150px;height:22px}#second{top:66px;"
              "width:150px;height:22px}"
              "#text{top:92px;width:220px;height:20px;line-height:20px;white-space:nowrap;background:#fff;user-select:text;-webkit-user-select:text}"
@@ -66,10 +74,11 @@ inline std::string page(bool transparent) {
              "<select id='choice'><option>alpha</option><option>bravo</option></select>"
              "<div id='panel'><div style='height:400px'>scroll</div></div>"
              "<button id='open'>modal</button>"
+             "<div id='source' draggable='true'>drag</div><div id='target'>drop</div>"
              "<div id='scene' role='application' tabindex='0' aria-label='3D scene: arrow keys turn the camera'></div>"
              "<input id='level' type='range' min='0' max='100' value='0' aria-label='level'>"
              "<dialog id='dialog'><button id='close'>close</button></dialog>"
-             "<script>window.seen={go:0,down:0,up:0,wheel:0,camera:0,keys:0,shortcut:0};"
+             "<script>window.seen={go:0,down:0,up:0,wheel:0,camera:0,keys:0,shortcut:0,fingers:0,composed:'',compositions:0,dropped:''};"
              "const at=id=>document.getElementById(id);"
              "at('go').onclick=()=>{seen.go++};at('go').onpointerenter=()=>{seen.over=true};at('go').onpointerleave=()=>{seen.over=false};at('open').onclick=()"
              "=>at('dialog').showModal();at('close').onclick=()=>at('dialog').close();"
@@ -77,6 +86,11 @@ inline std::string page(bool transparent) {
              "at('scene').addEventListener('wheel',e=>{seen.wheel++;e.preventDefault()},{passive:false});"
              "at('scene').addEventListener('keydown',e=>{if(e.key==='ArrowRight'){seen.camera++;e.preventDefault()}});"
              "addEventListener('keydown',e=>{seen.keys++;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){seen.shortcut++;e.preventDefault()}},true);"
+             "addEventListener('pointerdown',e=>{if(e.pointerType==='touch')seen.fingers++},true);"
+             "at('first').addEventListener('compositionupdate',e=>{seen.composed=e.data});at('first').addEventListener('compositionend',()=>{seen.compositions+"
+             "+"
+             "});at('source').ondragstart=e=>e.dataTransfer.setData('text/plain','dropped words');at('target').ondragover=e=>e.preventDefault();"
+             "at('target').ondrop=e=>{e.preventDefault();seen.dropped=e.dataTransfer.getData('text/plain')};"
              "</script></body></html>";
 }
 
@@ -199,12 +213,48 @@ inline int run(const Desktop& desktop, std::string_view mode) {
     expect("an open modal takes the input", "seen.go", "1");
     static_cast<void>(desktop.evaluate("document.getElementById('dialog').close(); 'ok'"));
 
-    for (const std::string_view name : {"touch: a press is not delivered a second time as a mouse click",
-                                        "pen",
-                                        "composition of an input method",
-                                        "drag and drop",
-                                        "shape of the cursor",
-                                        "the accessibility tree the system exposes"})
+    if (needs(static_cast<bool>(desktop.touch), "touch: a tap is one click, not a second one as a mouse")) {
+        settle();
+        static_cast<void>(desktop.evaluate("Object.assign(seen,{go:0,down:0,up:0,fingers:0}); 'ok'"));
+        desktop.touch(1, 'd', 48, 22);
+        desktop.touch(1, 'u', 48, 22);
+        desktop.pump(1s);  // a second click would come late
+        expect("touch: a tap is one click, not a second one as a mouse", "[seen.fingers,seen.go,seen.down].join()", "1,1,0");
+        desktop.touch(1, 'd', 100, 270);
+        desktop.touch(2, 'd', 140, 290);
+        desktop.touch(1, 'u', 100, 270);
+        desktop.touch(2, 'u', 140, 290);
+        desktop.pump(1s);
+        expect("touch: two fingers on the scene are two contacts", "[seen.fingers,seen.down,seen.up,seen.go].join()", "3,2,2,1");
+    }
+    if (needs(static_cast<bool>(desktop.compose), "an input method composes in the field, then validates")) {
+        settle();
+        desktop.click(60, 51);
+        static_cast<void>(desktop.evaluate("document.getElementById('first').value=''; 'ok'"));
+        desktop.compose("e\u0301");
+        expect("the page shows what an input method composes", "[seen.composed,seen.compositions].join()", "e\u0301,0");
+        desktop.commit("\u00e9t\u00e9");
+        expect("an input method composes in the field, then validates", "[document.getElementById('first').value,seen.compositions].join()", "\u00e9t\u00e9,1");
+    }
+    if (needs(static_cast<bool>(desktop.dragAndDrop), "drag and drop")) {
+        settle();
+        desktop.dragAndDrop(120, 209, 194, 209);
+        expect("drag and drop between two elements of the page", "seen.dropped", "dropped words");
+    }
+    if (needs(static_cast<bool>(desktop.accessible), "the accessibility tree the system exposes")) {
+        // The roles of AT-SPI: 43 a button, 51 a slider, 79 an entry, 95 a document of the web.
+        const auto  tree = desktop.accessible();
+        std::string missing;
+        for (const std::string_view object : {"95 input regression", "43 go", "51 level", " 3D scene: arrow keys turn the camera"})
+            if (!tree.contains(object))
+                missing += std::string(missing.empty() ? "" : ", ") + std::string(object);
+        if (!missing.empty() && !tree.empty())
+            ++failures;
+        report(missing.empty() ? "PASS" : (tree.empty() ? "NOT RUN" : "FAIL"),
+               "the accessibility tree the system exposes has the controls and the scene, by their names",
+               missing.empty() ? std::string{} : (tree.empty() ? "the session has no accessibility bus" : missing + " missing from\n" + tree));
+    }
+    for (const std::string_view name : {"pen", "shape of the cursor"})
         report("NOT RUN", name, "no injection in an automated session");
     return failures;
 }
@@ -249,6 +299,12 @@ inline int runRegions(const Desktop& desktop, const std::function<std::vector<we
     };
     const auto inScene = [&] {
         return std::to_string(got.size()) + " inputs in the scene";
+    };
+
+    const auto needs = [&](bool available, std::string_view name) {
+        if (!available)
+            report("NOT RUN", name, "this adapter's test cannot inject it");
+        return available;
     };
 
     settle();
@@ -365,8 +421,109 @@ inline int runRegions(const Desktop& desktop, const std::function<std::vector<we
               count(gfx::PointerPhase::began) == 1 && count(gfx::PointerPhase::cancelled) == 1,
               inScene() + ", no cancellation");
     }
-    for (const std::string_view name :
-         {"touch", "pen", "composition of an input method", "drag and drop", "gestures of the system", "the accessibility tree the system exposes"})
+    if (needs(static_cast<bool>(desktop.touch), "touch")) {
+        const auto fingers = [&](gfx::PointerPhase phase) {
+            return std::ranges::count_if(got, [&](const gfx::SceneInput& input) {
+                const auto* pointer = std::get_if<gfx::ScenePointer>(&input);
+                return pointer && pointer->event.phase == phase && pointer->event.type == gfx::PointerType::touch;
+            });
+        };
+        const auto pageSaw = [&] {
+            return read("[seen.fingers,seen.go,seen.down].join()");
+        };
+        settle();
+        collect();
+        static_cast<void>(desktop.evaluate("Object.assign(seen,{go:0,down:0,fingers:0}); 'ok'"));
+        desktop.touch(1, 'd', 48, 22);
+        desktop.touch(1, 'u', 48, 22);
+        desktop.pump(1s);  // a second click would come late
+        collect();
+        check("a tap on a control is the page's alone, one click", pageSaw() == "1,1,0" && got.empty(), pageSaw() + ", " + inScene());
+
+        desktop.touch(1, 'd', 100, 270);
+        desktop.touch(1, 'm', 120, 280);
+        desktop.touch(1, 'm', 48, 22);
+        desktop.touch(1, 'u', 48, 22);
+        desktop.pump(1s);
+        collect();
+        // Every press counts, those of a mouse too: a touch must not come twice.
+        check("a finger from the scene stays there, over a button too, and is no mouse",
+              fingers(gfx::PointerPhase::began) == 1 && count(gfx::PointerPhase::began) == 1 && fingers(gfx::PointerPhase::moved) >= 1
+                  && fingers(gfx::PointerPhase::ended) == 1 && pageSaw() == "1,1,0",
+              pageSaw() + ", " + inScene());
+
+        desktop.touch(1, 'd', 100, 270);
+        desktop.touch(2, 'd', 48, 22);
+        desktop.touch(1, 'm', 120, 280);
+        desktop.touch(2, 'u', 48, 22);
+        desktop.touch(1, 'u', 120, 280);
+        desktop.pump(1s);
+        collect();
+        check("one finger in the scene and one on a control at the same time: each its own",
+              count(gfx::PointerPhase::began) == 1 && fingers(gfx::PointerPhase::ended) == 1 && read("seen.down") == "0" && read("seen.fingers") == "2",
+              pageSaw() + ", " + inScene());
+
+        desktop.touch(1, 'd', 80, 260);
+        desktop.touch(2, 'd', 140, 290);
+        desktop.touch(1, 'u', 80, 260);
+        desktop.touch(2, 'u', 140, 290);
+        desktop.pump(500ms);
+        collect();
+        std::vector<gfx::ContactId> contacts;
+        for (const auto& input : got)
+            if (const auto* pointer = std::get_if<gfx::ScenePointer>(&input); pointer && pointer->event.phase == gfx::PointerPhase::began)
+                contacts.push_back(pointer->event.contact);
+        check("two fingers in the scene are two contacts", contacts.size() == 2 && contacts[0] != contacts[1], inScene());
+        if (desktop.interruptTouch) {
+            desktop.touch(1, 'd', 100, 270);
+            desktop.interruptTouch();
+            desktop.pump(500ms);
+            collect();
+            check("losing the focus cancels the finger of the scene",
+                  fingers(gfx::PointerPhase::began) == 1 && fingers(gfx::PointerPhase::cancelled) == 1 && fingers(gfx::PointerPhase::ended) == 0,
+                  inScene());
+        }
+    }
+    if (needs(static_cast<bool>(desktop.compose), "composition of an input method")) {
+        settle();
+        desktop.click(60, 51);
+        static_cast<void>(desktop.evaluate("document.getElementById('first').value=''; 'ok'"));
+        desktop.compose("e\u0301");
+        desktop.wheelDown(100, 270);
+        const auto composing = read("[seen.composed,seen.compositions].join()");
+        desktop.commit("\u00e9t\u00e9");
+        desktop.pump(500ms);
+        auto value = read("document.getElementById('first').value");
+        check("the wheel in the scene leaves the composition of the page's field alone",
+              composing == "e\u0301,0" && value == "\u00e9t\u00e9",
+              composing + ", then '" + value + "'");
+        // A press does not: mutter ends the composition at any press on the surface, whoever gets it
+        // (meta_wayland_text_input_handle_event). The field keeps the keyboard and the input method.
+        desktop.click(100, 270);
+        desktop.commit(" encore");
+        desktop.pump(500ms);
+        value = read("document.getElementById('first').value");
+        collect();
+        check("the input method still writes in the page's field after a press in the scene",
+              value == "\u00e9t\u00e9 encore" && count(gfx::PointerPhase::began) == 1,
+              "'" + value + "', " + inScene());
+    }
+    if (needs(static_cast<bool>(desktop.dragAndDrop), "drag and drop")) {
+        settle();
+        collect();
+        desktop.dragAndDrop(120, 209, 194, 209);
+        desktop.pump(500ms);
+        collect();
+        check("drag and drop between two elements is the page's",
+              read("seen.dropped") == "dropped words" && count(gfx::PointerPhase::began) == 0,
+              "dropped '" + read("seen.dropped") + "', " + inScene());
+        settle();
+        desktop.click(100, 270);
+        desktop.pump(500ms);
+        collect();
+        check("the scene has its gestures again after a drag and drop", count(gfx::PointerPhase::began) == 1, inScene());
+    }
+    for (const std::string_view name : {"pen", "gestures of the system"})
         report("NOT RUN", name, "no injection in an automated session");
     return failures;
 }

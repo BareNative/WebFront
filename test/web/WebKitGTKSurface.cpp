@@ -978,8 +978,28 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
         pointer.tap(0xff53);  // XK_Right
     };
     desktop.shortcut = [&] {
-        pointer.chord(0xffe3, 'k');  // XK_Control_L
+        pointer.chord(0xffe3, 'k');                               // XK_Control_L
     };
+    if constexpr (requires { pointer.touch(1, 'd', 0., 0.); }) {  // a private GNOME Shell makes these too
+        desktop.touch = [&](int finger, char what, double x, double y) {
+            pointer.touch(finger, what, x, y);
+        };
+        desktop.compose = [&](const std::string& text) {
+            pointer.compose(text);
+        };
+        desktop.commit = [&](const std::string& text) {
+            pointer.commit(text);
+        };
+        desktop.dragAndDrop    = desktop.drag;
+        desktop.interruptTouch = [&] {
+            pointer.takeFocus();
+            pointer.touch(1, 'u', 0, 0);
+            pointer.giveFocusBack();
+        };
+        desktop.accessible = [&] {
+            return pointer.accessible();
+        };
+    }
     int failures = 0;
     if (!regions) {
         failures = inputregression::run(desktop, over ? "page routing over the scene" : "panel beside the scene");
