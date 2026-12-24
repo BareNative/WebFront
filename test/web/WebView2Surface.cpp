@@ -286,7 +286,7 @@ int windowControls() {
     require(titled(L"caf\u00E9"), "the title given at the start is not that of the window");
     window.setTitle("renomm\xC3\xA9");
     require(titled(L"renomm\u00E9"), "the title did not change");
-    std::optional<std::string> dark;  // the browser process hands the theme to a page that is already there
+    std::optional<std::string> dark;  // told to the browser process, which answers in its time
     require(pumpUntil(window,
                       [&] {
                           dark = view.evaluate("String(matchMedia('(prefers-color-scheme: dark)').matches)", 5s);
