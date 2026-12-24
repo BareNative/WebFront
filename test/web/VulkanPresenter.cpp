@@ -175,6 +175,8 @@ public:
             ok(engine.on<PFN_vkMapMemory>("vkMapMemory")(engine.device, bufferMemory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory");
             const bool red = format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB;
             const auto to  = static_cast<std::uint32_t*>(mapped);
+            if (!to)
+                throw std::runtime_error("vkMapMemory gave no address");
             for (std::uint32_t y = 0; y < height; ++y)
                 for (std::uint32_t x = 0; x < row; ++x) {
                     const auto rgb               = x >= width ? 0xFF00FFU : quarters[(y * 2 / height) * 2 + x * 2 / width];
