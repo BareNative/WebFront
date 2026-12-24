@@ -12,7 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
-- JSON strings are written and read by runs of ordinary characters instead of one temporary string per character: the file of the preferences, the inspectors and MCP answer faster on long values (#1189)
+- JSON strings are written and read by runs of ordinary characters instead of one temporary string per character: 1.5 to 8 times faster on a text of 1 MiB, for the file of the preferences, the inspectors and MCP (#1189)
 
 ## [1.7.0] - 2026-12-23
 
