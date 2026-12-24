@@ -407,7 +407,7 @@ What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTUR
 | Linux, Wayland session, DMA-BUF to Vulkan, AMD RADV | **supported** | the offer; images imported by the example's engine |
 | Linux, X11 session or XWayland platform for CEF, DMA-BUF to Vulkan | **refused**: the images name no layout (`DRM_FORMAT_MOD_INVALID`, [observed](CEF_OFFSCREEN.md#why-ozone-x11-is-refused)) | no offer, with that reason (`CEFOffscreen-x11`) |
 | Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer, **provisional** until the proof below; a refused proof gives no image and the cause |
-| Linux, two GPUs | **untested** (one physical GPU) | the same; an image of the GPU offered to a software device is refused by the proof, or at import |
+| Linux, two GPUs | **untested** (one physical GPU) | the same; a GPU and a software device were tried in their place: refused at import, with that cause (`NativeRenderingInterfaceSharedRefused`) |
 | Windows, D3D11 shared handle to Vulkan | **untested** (no hardware to qualify it) | no offer: the handle is not read |
 | macOS, IOSurface to Metal | **untested** (same) | no offer: the handle is not read |
 
@@ -415,8 +415,12 @@ What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTUR
 view opened beside the interface's, was imported by the engine, read back and compared (2 per channel;
 `graphics::proveSharedImage`, `UiTextureExchange::proofState()`, `OffscreenContainer::sharedImagesProof()`). The interface
 loads meanwhile. A refused proof, or a test image that did not come in 5 s, ends the view with its cause. The engine
-implements `UiTexture::read()` for it (the example's Vulkan engine does). Only the simulated engine ran the proof in this
-project's tests; no physical GPU of any pair was proved by this change.
+implements `UiTexture::read()` for it (the example's Vulkan engine does). The simulated engine runs the proof on every
+machine. On a machine with a GPU, two cases run it with the browser's own images, in a GNOME Shell without a screen:
+`NativeRenderingInterfaceShared` (proved on an AMD Radeon AI PRO R9700, Mesa RADV, 2026-12-24) and
+`NativeRenderingInterfaceSharedRefused`, whose engine runs on a software device that cannot import the image of the GPU: the
+proof is refused with that cause, and the application's fallback shows the interface. Both are skipped without a GPU, GNOME
+Shell or Xwayland, so a run on NVIDIA, on Intel or with two GPUs is `ctest -R NativeRenderingInterfaceShared` away.
 
 Where there is no offer, or the proof is refused, the application that lists `uiTextureUpload` asks for it (`NativeRenderingInterfaceFallback`).
 The adapter is built and run by this project on Linux only: neither the refusal nor the uploaded path was compiled or run

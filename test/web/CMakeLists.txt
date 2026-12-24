@@ -524,6 +524,16 @@ if(WEBFRONT_EMBED_CEF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 webfront_set_browser_test_properties(NativeRenderingInterface${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 120)
                 set_tests_properties(NativeRenderingInterface${mode} PROPERTIES SKIP_RETURN_CODE 77)
             endforeach()
+            # The GPU of the machine, if it has one: the browser's shared images under a private GNOME Shell, their proof, and the
+            # fallback once a device that cannot read them refused the proof. Skipped on a machine without a GPU (#1075).
+            add_test(NAME NativeRenderingInterfaceShared COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithGnomeShell.sh" --xwayland
+                $<TARGET_FILE:native_interface> --popup --resize --seconds 2)
+            add_test(NAME NativeRenderingInterfaceSharedRefused COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithGnomeShell.sh" --xwayland
+                $<TARGET_FILE:native_interface> --device llvmpipe --fallback --seconds 1)
+            foreach(mode Shared SharedRefused)
+                webfront_set_browser_test_properties(NativeRenderingInterface${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 120)
+                set_tests_properties(NativeRenderingInterface${mode} PROPERTIES SKIP_RETURN_CODE 77)
+            endforeach()
             # Real keys through a real input method, IBus, on an X server and a session bus of their own: a table with candidates, and
             # the dead keys of a layout. Skipped where IBus or its table is not installed (#1077).
             foreach(case "table|table:cangjie5|1" "table-scaled|table:cangjie5|2" "compose|xkb:us:intl:eng|1")

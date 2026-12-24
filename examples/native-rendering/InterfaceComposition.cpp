@@ -483,6 +483,8 @@ int run(const Options& options) {
             return 1;
         }
     }
+    if (composition == graphics::Composition::uiTexture)
+        std::cout << "test image of four colours: imported by this device and read back\n";
     std::cout << "interface: " << (composition == graphics::Composition::uiTexture ? "shared GPU images" : "pixels painted in memory, uploaded") << '\n';
 
     Controls           controls{Settings{.load = 1}};
