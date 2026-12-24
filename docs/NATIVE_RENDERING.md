@@ -266,6 +266,43 @@ The windows of the three desktop adapters also take the same few calls, so that 
 
 What differs from one system to the other is in each guide.
 
+### What the page asks of its window
+
+The page of these windows has the [window service](FRONTENDS.md#window-control-persistence-and-menus) of any embedded view,
+once the application constructs it: nothing else to write, and nothing of the window system.
+
+```cpp
+#include <webfront/services/window/WindowService.hpp>
+
+const webfront::services::Window windowService{app};
+```
+
+```js
+import {windowService} from '@webfront/services';
+
+const view = windowService();
+await view.setTitle('blink.vox');
+await view.onWindowClosed(page => dockAgain(page));
+await view.openWindow('panel.html', {title: 'Layers', width: 360, height: 480, rememberAs: 'layers', satellite: true});
+```
+
+`openWindow()` shows another page of the application in a window of its own: the page alone, with no scene, no surface and no
+overlay to qualify. It has a proof of its own, runs on the loop of the first window and closes with it; `closeWindow()`,
+`onWindowClosed()` and `rememberAs` do what they do beside a window of a frontend. `window->windowControl()` gives the host
+the same control as the page, on the interface thread, and `app.openSecondaryWindow(page, options)` the same second window.
+
+| | Linux | Windows | macOS |
+| --- | --- | --- | --- |
+| Position, always on top, screens | X11 only | yes | yes |
+| Application menu | menu bar in the window, over the scene and the page | menu bar; its shortcuts while the page has the keyboard | in the menu bar the application made (`NSApplication.mainMenu`); `window.unsupported` without one |
+| Units of `resize()` and of a placement | logical units of the content | pixels of the outer window | points of the frame |
+| Size given to `openWindow()` | content, logical units | content, logical units | content, points |
+
+The size of the page's `resize()` is that of the whole window, the scene and the panel; `Window::resize()` of an adapter is that
+of the scene. The view of a windowless interface and those of Android and iOS are in no such window: the service still answers
+them `window.unsupported`. A second window whose page fails to load stays open, where a frontend closes it: its content is then
+the engine's own error page.
+
 ## Sequence 2: a mobile view that is recreated
 
 The application holds the `Session` outside the Activity (or the scene's view controller).
@@ -691,6 +728,7 @@ simulated by the compositor under Wayland only: the
 | Windows overlay: a WebView2 composition controller in a DirectComposition tree over the scene window, offered only after a measured proof; refusal and panel fallback, input relay, static and animated HUD against the panel ([Windows overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md)) | real window, real Vulkan engine; one RTX 4060 Ti, one monitor; touch not exercised |
 | A displayed rate on Linux: compositor or window manager times on one 60 Hz screen, one AMD GPU ([Linux guide](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen)) | native Wayland and Xwayland; no real X11 session, no latency |
 | A displayed rate on macOS: the panel on one 60 Hz screen, one Apple M2 ([macOS guide](NATIVE_RENDERING_MACOS.md#measuring-the-window)) | camera changes posted to the controls; no system input |
+| The page of the common window places it, names it, gives it a menu and opens satellites with the window service; the satellites end with it ([what the page asks](#what-the-page-asks-of-its-window)) | real window and real web engine on the three systems, and beside the example's engine; order and failures in unit tests over a window without a toolkit |
 | Scan out on Windows, any rate above 60 Hz, the rate or the latency of an Android surface, or an iOS surface | **not verified** |
 
 [The matrix](NATIVE_RENDERING_MATRIX.md) says, for each configuration of the panel and of the HUD on the three systems, what is
@@ -701,6 +739,7 @@ demonstrated, refused and not tested.
 | Header | Public names |
 | --- | --- |
 | `Capabilities.hpp` | `InputSupport`, `InputLimits`, `Composition`, `Presentation`, `InputRouting`, `Configuration`, `incompatibility`, `Offer`, `Request`, `Rejection`, `CapabilityError`, `Selection`, `Refusal`, `negotiate`, `toString` |
+| `PageWindows.hpp` | `PageWindows`, `backgroundOf`: the second windows of a desktop adapter's window |
 | `Host.hpp` | `ViewId`, `Generation`, `CreationTicket`, `IdleStatus`, `SurfaceKind`, `NativeSurface`, `SessionError`, `SessionResult`, `ViewRequest`, `MountedView`, `Subscription`, `ContainerEvents`, `SurfaceContainer` |
 | `Geometry.hpp` | `LogicalRect`, `PixelRect`, `Insets`, `Rotation`, `Geometry` |
 | `Input.hpp` | `Point`, `PointerType`, `PointerPhase`, `ContactId`, `PointerEvent`, `GesturePhase`, `WheelEvent`, `GestureKind`, `GestureEvent`, `ScenePoint`, `scenePoint`, `ScenePointer`, `SceneWheel`, `SceneGesture`, `SceneInput`, `SceneInputQueue` |

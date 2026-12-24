@@ -5,7 +5,7 @@
 // WebFront — tests/web
 // Role: The stage of the native rendering example in a real window, one source for the three systems: its engine, its page and its window.
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes frame, scene, scene-copy, hud, command, fullscreen, loss, close, absent; exit 77 when the machine lacks what a mode proves
+// LLM: modes frame, scene, scene-copy, hud, command, fullscreen, satellite, loss, close, absent; exit 77 when the machine lacks what a mode proves
 
 #include "../../examples/native-rendering/SceneStage.hpp"
 
@@ -224,6 +224,51 @@ int fullscreen() {
     });
 }
 
+/// The page of the scene asks the window service: its window, a satellite of its own, and the scene that goes on beside both.
+int satellite() {
+    std::vector<std::string> closed;
+    const auto               status = nativerender::runSceneStage({}, [&](SceneStage& stage) -> std::string {
+        const auto watching = stage.app.subscribeWindowClosed([&](const std::string& page) {
+            closed.push_back(page);
+        });
+        if (!waitFor(stage.window, telemetryArrived, "true"))
+            return "the page never received the telemetry of the engine";
+        std::string answer;
+        const auto  ask = [&](const std::string& call) {
+            static_cast<void>(stage.window.evaluate("globalThis.answer = ''; (async () => { const call = (name, ...values) => "
+                                                    "webFront.cppFunction('webfront.services.window.' + name)(...values); try { answer = JSON.stringify(await "
+                                                    + call + ") ?? 'void'; } catch (error) { answer = '!' + (error.code ?? error.message); } })(); 'ok'"));
+            answer.clear();
+            static_cast<void>(pumpUntil(stage.window, [&] {
+                answer = stage.window.evaluate("globalThis.answer", 2s).value_or("");
+                return !answer.empty();
+            }));
+            std::cout << call << " -> " << answer << '\n';
+            return answer;
+        };
+        if (ask("(await call('placement'))[3] > 0") != "true")
+            return "the page cannot read the placement of its window: " + answer;
+        if (ask("call('setTitle', 'Scene of the page')") != "void" || ask("call('title')") != "\"Scene of the page\"")
+            return "the page cannot set the title of its window: " + answer;
+        static_cast<void>(stage.window.evaluate("globalThis.told = ''; globalThis.webfrontWindowEvents = (source, id) => { told = source + ':' + id; }; 'ok'"));
+        if (ask("call('watchWindows')") != "void" || ask("call('openSatellite', '?panel=1', 'Panel', 360, 240, '')") != "void")
+            return "the page cannot open a satellite: " + answer;
+        const auto from = stage.engine.statistics().presented;
+        if (!pumpUntil(stage.window, [&] {
+                return stage.engine.statistics().presented > from + 3;
+            }))
+            return "the engine stopped presenting beside the satellite: " + stage.engine.lastFailure();
+        if (ask("call('closeWindow', '?panel=1')") != "true" || !waitFor(stage.window, "globalThis.told", "window:?panel=1"))
+            return "the page is not told that its satellite closed: " + answer;
+        // The scene ends first: the satellite goes with it.
+        if (ask("call('openSatellite', '?panel=2', 'Panel', 360, 240, '')") != "void")
+            return "the page cannot open another satellite: " + answer;
+        stage.window.close();
+        return stage.window.closed() && closed == std::vector<std::string>{"?panel=1", "?panel=2"} ? "" : "the satellite did not end with the scene";
+    });
+    return status;
+}
+
 /// The surface goes and another comes with frames in flight: the engine follows.
 int loss() {
     return nativerender::runSceneStage({}, [](SceneStage& stage) -> std::string {
@@ -294,13 +339,15 @@ int main(int argc, char** argv) {
             return command();
         if (mode == "fullscreen")
             return fullscreen();
+        if (mode == "satellite")
+            return satellite();
         if (mode == "loss")
             return loss();
         if (mode == "close")
             return close();
         if (mode == "absent")
             return absent();
-        std::cerr << "usage: native_scene_stage <frame|scene|scene-copy|hud|command|fullscreen|loss|close|absent>\n";
+        std::cerr << "usage: native_scene_stage <frame|scene|scene-copy|hud|command|fullscreen|satellite|loss|close|absent>\n";
         return 2;
     } catch (const std::exception& error) {
         std::cerr << "FAILED: " << error.what() << '\n';

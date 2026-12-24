@@ -30,9 +30,12 @@
     #include "../components/graphics/Desktop.hpp"
     #include "../components/graphics/NativeInput.hpp"
     #include "../components/graphics/OverlayMemory.hpp"
+    #include "../components/graphics/PageWindows.hpp"
     #include "../components/graphics/WindowCapture.hpp"
     #include "../ContentPolicy.hpp"
+    #include "HostedWindow.hpp"
     #include "UIExecutor.hpp"
+    #include "WebView2Window.hpp"
     #include "Win32Dpi.hpp"
 
     #include <algorithm>
@@ -97,6 +100,7 @@ enum class Layout : std::uint8_t {
     panel,    ///< The web view is a column beside the scene (adjacent viewport), a windowed WebView2.
     overlay,  ///< The web view covers the scene, with a transparent page: a WebView2 composition tree above the scene window (offered only once
               ///< `qualifyOverlay()` measured it).
+    page,     ///< The web view alone, with no scene: what a second window of the application's pages is made with. It offers no surface.
 };
 
 struct Options {
@@ -128,8 +132,9 @@ struct Options {
 
 namespace detail {
 
-inline constexpr UINT messageDrain = WM_APP + 0x5A1;  ///< The interface loop has work.
-inline constexpr UINT messageTick  = WM_APP + 0x5A2;  ///< Look again at the window's size and visibility.
+inline constexpr UINT     messageDrain = WM_APP + 0x5A1;  ///< The interface loop has work.
+inline constexpr UINT     messageTick  = WM_APP + 0x5A2;  ///< Look again at the window's size and visibility.
+inline constexpr UINT_PTR settleTimer  = 0x5A3;           ///< Second windows that closed under a menu are still to be destroyed.
 
 inline constexpr wchar_t windowClass[] = L"WebFrontSurfaceWindow";
 inline constexpr wchar_t sceneClass[]  = L"WebFrontSurfaceScene";
@@ -216,6 +221,8 @@ public:
             return graphics::Offer::none(backendWhy);
         if (qualifying)
             return graphics::Offer::none("the overlay is being qualified: attach again when it has finished");
+        if (settings.layout == Layout::page)
+            return graphics::Offer::none("a window of a page alone has no scene");
         graphics::Offer result;
         if (settings.layout == Layout::overlay) {
             if (!overlayProven)
@@ -412,28 +419,20 @@ public:
     /// Makes the window cover its monitor, with no frame, or gives it back its place and size. Interface thread; nothing once the
     /// window is closed.
     void setFullscreen(bool on) {
-        if (!top || closedFlag || on == full)
-            return;
-        const DpiScope dpiScope;
-        if (on) {
-            before.length = sizeof before;
-            if (!GetWindowPlacement(top, &before))
-                return;
-            full       = true;
-            frameStyle = GetWindowLongPtrW(top, GWL_STYLE);
-            SetWindowLongPtrW(top, GWL_STYLE, frameStyle & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
-            coverMonitor();
-        } else {
-            full = false;
-            SetWindowLongPtrW(top, GWL_STYLE, frameStyle);
-            SetWindowPlacement(top, &before);
-            SetWindowPos(top, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
-        }
-        onWindowChange();
+        if (top && !closedFlag)
+            static_cast<void>(control->setFullscreen(on));
     }
     /// Whether the window covers its monitor now. Interface thread.
     [[nodiscard]] bool isFullscreen() const noexcept {
-        return full && !closedFlag;
+        return !closedFlag && control->fullscreen();
+    }
+    /// The control of this window (position, size, state, title, menus), as `UI::windowControl()` gives it to its page: usable on
+    /// the interface thread until the window closes.
+    [[nodiscard]] WindowControlRef windowControl() const {
+        return hosted->control();
+    }
+    [[nodiscard]] std::shared_ptr<HostedWindow> hostedWindow() override {
+        return hosted;
     }
     /// The title of the window, in UTF-8 as in the other adapters. Interface thread; nothing once the window is closed.
     void setTitle(const std::string& title) {
@@ -484,8 +483,11 @@ public:
 
 private:
     friend class detail::View;
+    friend class graphics::PageWindows<Window>;
 
-    explicit Window(Options options) : settings(std::move(options)), uiHost(std::make_shared<frontend::UIExecutorHost>()) {
+    /// `owner` and `frameless` are for the window of a page alone (`besideFirst()`).
+    explicit Window(Options options, HWND owner = nullptr, bool frameless = false)
+        : settings(std::move(options)), uiHost(std::make_shared<frontend::UIExecutorHost>()) {
         const auto apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         if (apartment == RPC_E_CHANGED_MODE)
             throw std::runtime_error("WebView2Surface: the window needs an STA thread; this thread already uses MTA COM");
@@ -502,12 +504,12 @@ private:
         top               = CreateWindowExW(0,
                                             detail::windowClass,
                                             settings.title.c_str(),
-                                            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                                            CW_USEDEFAULT,
-                                            CW_USEDEFAULT,
-                                            CW_USEDEFAULT,
-                                            CW_USEDEFAULT,
-                                            nullptr,
+                                            (frameless ? WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX : WS_OVERLAPPEDWINDOW) | WS_CLIPCHILDREN,
+                                            frameless ? 100 : CW_USEDEFAULT,
+                                            frameless ? 100 : CW_USEDEFAULT,
+                                            frameless ? 100 : CW_USEDEFAULT,
+                                            frameless ? 100 : CW_USEDEFAULT,
+                                            owner,  // the system keeps a satellite above it
                                             nullptr,
                                             module,
                                             this);
@@ -519,13 +521,99 @@ private:
             if (const auto handle = target->load())
                 PostMessageW(handle, detail::messageDrain, 0, 0);
         });
+        std::erase_if(loops, [](const auto& loop) {
+            return loop.expired();
+        });
+        loops.push_back(uiHost);
+        control             = std::make_unique<frontend::detail::win32::WindowControlWin32>(top, [this] {
+            onWindowChange();
+        });
+        control->pageOrigin = [this] {
+            return POINT{panel.left, panel.top};
+        };
+        control->modalPump = [] {
+            const auto running = loops;  // a copy: the work may open a window
+            for (const auto& loop : running)
+                if (const auto host = loop.lock())
+                    host->drain();
+        };
+        hosted = std::make_shared<HostedWindow>(uiHost->executor());
+        hosted->publish(*control);
         if (settings.darkTheme) {
             const BOOL dark = *settings.darkTheme ? TRUE : FALSE;
             // DWMWA_USE_IMMERSIVE_DARK_MODE; a Windows that does not know it keeps its light title bar.
             static_cast<void>(DwmSetWindowAttribute(top, 20, &dark, sizeof dark));
         }
         resizeScene(settings.width, settings.height);
+        if (settings.layout == Layout::page)
+            return;  // the system places it, and no page opens a window beside it but beside the first
         center();
+        pages = std::make_unique<graphics::PageWindows<Window>>(*this, hosted);
+        hosted->opensPages(
+            [this](HostedPage wanted) {
+                pages->open(std::move(wanted));
+            },
+            [this](const std::string& page) {
+                return pages->close(page);
+            });
+    }
+
+    // What graphics::PageWindows asks of the window of a page.
+    static std::shared_ptr<Window> besideFirst(Window& first, const WindowOptions& wanted) {
+        Options made       = first.settings;
+        made.layout        = Layout::page;
+        made.title         = wv2::utf16(wanted.title);
+        made.width         = wanted.width;
+        made.height        = wanted.height;
+        made.background    = graphics::backgroundOf(wanted).value_or(first.settings.background);
+        made.profileFolder = first.profileFolder();  // one browser process for the pages of the application
+        const auto result  = std::shared_ptr<Window>(new Window(std::move(made), wanted.satellite ? first.top : nullptr, wanted.frameless));
+        if (wanted.satellite)
+            result->ownerWindow = first.weak_from_this();
+        return result;
+    }
+    void present() {
+        if (closedFlag || !top)
+            return;
+        ShowWindow(top, IsIconic(top) ? SW_RESTORE : SW_SHOW);
+        SetForegroundWindow(top);
+    }
+    [[nodiscard]] WindowControl* controlOf() noexcept {
+        return control.get();
+    }
+    static bool inModalLoop() noexcept {
+        return frontend::detail::win32::modalDepth > 0;
+    }
+    void settleLater() noexcept {
+        if (top)
+            SetTimer(top, detail::settleTimer, 100, nullptr);
+    }
+    /// The window goes, whoever closes it: its second windows first, then what reaches its page.
+    void leaveApplication() noexcept {
+        if (pages)
+            pages->closeAll();
+        if (const auto told = std::exchange(closing, nullptr))
+            told();
+        hosted->retract();
+    }
+    /// A key pressed in the page: the item of the menu it chooses runs from the loop, not inside the event of the web view, which its
+    /// handler may close. A satellite without such an item leaves the key to the menu of the first window.
+    bool shortcut(UINT key) {
+        auto target = shared_from_this();
+        auto item   = closedFlag ? std::nullopt : control->itemOfKey(key);
+        if (!item) {
+            target = ownerWindow.lock();
+            if (!target || target->closedFlag)
+                return false;
+            item = target->control->itemOfKey(key);
+        }
+        if (!item)
+            return false;
+        graphics::detail::postToInterface(target->uiHost->executor(), target->uiHost->executor().session(), [weak = std::weak_ptr<Window>{target}, id = *item] {
+            if (const auto window = weak.lock(); window && !window->closedFlag)
+                static_cast<void>(window->control->activate(MenuSource::application, id));
+        });
+        return true;
     }
 
     /// Places the full-screen window over the monitor it is on.
@@ -572,8 +660,17 @@ private:
         if (message == WM_NCCREATE)
             SetWindowLongPtrW(handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams));
         auto* self = reinterpret_cast<Window*>(GetWindowLongPtrW(handle, GWLP_USERDATA));
+        if (LRESULT result = 0; self && self->control && self->control->handleMessage(message, wParam, lParam, result))
+            return result;  // nothing of the window is read after a handler of its menus
         if (self) {
             switch (message) {
+                case WM_TIMER:
+                    if (wParam != detail::settleTimer)
+                        break;
+                    KillTimer(handle, detail::settleTimer);
+                    if (self->pages)
+                        self->pages->settle();
+                    return 0;
                 case detail::messageDrain:
                     self->uiHost->drain();
                     return 0;
@@ -586,12 +683,12 @@ private:
                     self->onWindowChange();
                     break;
                 case WM_DISPLAYCHANGE:
-                    if (self->full)
+                    if (self->isFullscreen())
                         self->coverMonitor();
                     self->onWindowChange();
                     break;
                 case WM_DPICHANGED: {
-                    if (self->full) {  // it covers a monitor, whatever its scale is
+                    if (self->isFullscreen()) {  // it covers a monitor, whatever its scale is
                         self->coverMonitor();
                         self->onWindowChange();
                         return 0;
@@ -744,8 +841,8 @@ private:
     }
 
     [[nodiscard]] int panelPixels() const {
-        if (settings.layout == Layout::overlay)
-            return 0;  // the page covers the scene: no column
+        if (settings.layout != Layout::panel)
+            return 0;  // the page covers the scene, or is alone: no column
         return static_cast<int>(std::lround(static_cast<double>(settings.panelWidth) * scaleOfWindow()));
     }
     void resizeScene(int width, int height) {
@@ -755,7 +852,7 @@ private:
         RECT           wanted{0, 0, static_cast<LONG>(std::lround(width * scale)) + panelPixels(), static_cast<LONG>(std::lround(height * scale))};
         AdjustWindowRectExForDpi(&wanted,
                                  static_cast<DWORD>(GetWindowLongPtrW(top, GWL_STYLE)),
-                                 FALSE,
+                                 GetMenu(top) ? TRUE : FALSE,
                                  static_cast<DWORD>(GetWindowLongPtrW(top, GWL_EXSTYLE)),
                                  dpiOfWindow());
         SetWindowPos(top, nullptr, 0, 0, wanted.right - wanted.left, wanted.bottom - wanted.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -884,10 +981,12 @@ private:
     void onWindowClosing() noexcept {
         try {
             releaseInputs(graphics::ReleaseCause::detached);
+            leaveApplication();
             closedFlag = true;
             ShowWindow(top, SW_HIDE);
             resetAnnouncement();
             windowClosed();  // the session detaches and destroys the view while the window still exists
+            control->release();
         } catch (...) {
             // Closing goes on: the window is leaving.
         }
@@ -919,7 +1018,7 @@ private:
 
     void tickOnce() {
         const DpiScope dpiScope;
-        if (closedFlag || holding || !top || !backendWhy.empty())
+        if (closedFlag || holding || !top || !backendWhy.empty() || settings.layout == Layout::page)
             return;
         // The scene window may be made before its geometry is known: a window shown with no size yet is not ready.
         const bool visible = IsWindowVisible(top) != 0;
@@ -971,6 +1070,8 @@ private:
     }
 
     void destroy() noexcept {
+        leaveApplication();
+        pages.reset();
         input      = {};  // the application's router may already be gone
         *aliveFlag = false;
         if (top) {
@@ -989,6 +1090,7 @@ private:
                 pumpFor(std::chrono::milliseconds(10));
             uiHost->close();  // no wake-up may reach the window once it is gone
             waker->store(nullptr);
+            control->release();
             SetWindowLongPtrW(top, GWLP_USERDATA, 0);
             DestroyWindow(top);
             top = nullptr;
@@ -1030,9 +1132,6 @@ private:
     std::string                               runtime;
     std::filesystem::path                     profile;
     bool                                      closedFlag{false};
-    bool                                      full{false};
-    LONG_PTR                                  frameStyle{0};  ///< The style and the place of the window, for when it leaves full screen.
-    WINDOWPLACEMENT                           before{};
     bool                                      holding{false};
     bool                                      announced{false};
     bool                                      layingOut{false};
@@ -1051,6 +1150,13 @@ private:
     ComPtr<IDCompositionVisual>               dcompRoot;
     std::optional<graphics::CreationTicket>   pendingTicket;
     std::optional<graphics::Geometry>         published;
+
+    static inline thread_local std::vector<std::weak_ptr<frontend::UIExecutorHost>> loops;  ///< Of this thread: all run while a menu is open.
+    std::unique_ptr<frontend::detail::win32::WindowControlWin32>                    control;
+    std::shared_ptr<HostedWindow>                                                   hosted;
+    std::unique_ptr<graphics::PageWindows<Window>>                                  pages;        ///< The second windows; none for one of them.
+    std::weak_ptr<Window>                                                           ownerWindow;  ///< Of a satellite: the first window.
+    std::function<void()>                                                           closing;      ///< Of a second window: tells the first that it closes.
 };
 
 /// @brief A container that is never offered a surface: the window cannot be made, and it says why.
@@ -1093,6 +1199,11 @@ public:
         state->devTools = owner.settings.contentPolicy.devToolsEnabled;
         state->menus    = owner.settings.contentPolicy.contextMenusEnabled;
         state->dark     = owner.settings.darkTheme;
+        if (owner.settings.layout == Layout::page)
+            state->background = owner.settings.background;
+        state->shortcut = [target = &owner, lives = owner.alive()](UINT key) {
+            return *lives && target->shortcut(key);
+        };
         if (owner.settings.layout == Layout::overlay) {
             std::string why;
             if (!owner.ensureCompositor(why))
@@ -1309,7 +1420,9 @@ private:
         std::wstring                         url, script, html;
         bool                                 ownHtml{false};
         bool                                 devTools{false}, menus{false};
-        std::optional<bool>                  dark;  ///< `Options::darkTheme`.
+        std::optional<bool>                  dark;        ///< `Options::darkTheme`.
+        std::optional<std::uint32_t>         background;  ///< 0xRRGGBB until the page draws; the browser's own when empty.
+        std::function<bool(UINT)>            shortcut;    ///< Whether a key chooses an item of the application's menu.
         HWND                                 parent{nullptr};
         ComPtr<ICoreWebView2Environment>     environment;
         ComPtr<ICoreWebView2Controller>      controller;
@@ -1498,6 +1611,25 @@ private:
                 }).Get(),
                 &focus);
         }
+        if (ComPtr<ICoreWebView2Controller2> second; self->background && SUCCEEDED(created->QueryInterface(IID_PPV_ARGS(&second)))) {
+            const auto channel = [colour = *self->background](int shift) {
+                return static_cast<BYTE>((colour >> shift) & 0xFFU);
+            };
+            second->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{255, channel(16), channel(8), channel(0)});
+        }
+        EventRegistrationToken keys{};
+        created->add_AcceleratorKeyPressed(
+            Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>([weak](ICoreWebView2Controller*,
+                                                                            ICoreWebView2AcceleratorKeyPressedEventArgs* args) -> HRESULT {
+                COREWEBVIEW2_KEY_EVENT_KIND kind{};
+                UINT                        key    = 0;
+                const auto                  target = weak.lock();
+                if (target && !target->closed && SUCCEEDED(args->get_KeyEventKind(&kind)) && SUCCEEDED(args->get_VirtualKey(&key))
+                    && (kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) && target->shortcut(key))
+                    args->put_Handled(TRUE);
+                return S_OK;
+            }).Get(),
+            &keys);
         created->put_IsVisible(self->visible ? TRUE : FALSE);
         if (FAILED(created->get_CoreWebView2(&self->view)) || !self->view) {
             fail(self, "the controller has no browser");
@@ -1614,7 +1746,7 @@ inline void Window::layoutPanes() {
     const auto column = std::clamp<int>(panelPixels(), 0, static_cast<int>(area.right));
     const auto sceneW = static_cast<int>(area.right) - column;
     // An overlay covers the whole scene; a panel is the column beside it.
-    panel = settings.layout == Layout::overlay ? area : RECT{sceneW, 0, area.right, area.bottom};
+    panel = settings.layout != Layout::panel ? area : RECT{sceneW, 0, area.right, area.bottom};
     if (scene)
         SetWindowPos(scene, nullptr, 0, 0, std::max(sceneW, 0), static_cast<int>(area.bottom), SWP_NOZORDER | SWP_NOACTIVATE);
     for (auto* view : views)

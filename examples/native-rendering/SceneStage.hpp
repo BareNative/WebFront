@@ -15,6 +15,7 @@
 #include "SceneUI.hpp"
 #include <webfront/frontend/SceneWindow.hpp>
 #include <webfront/frontend/ServerOnly.hpp>
+#include <webfront/services/window/WindowService.hpp>
 #include <webfront/WebFront.hpp>
 
 #include <algorithm>
@@ -45,8 +46,11 @@ struct StageOptions {
     std::function<void(webfront::scene::adapter::Options&)> adapt{};
 };
 
+using StageApp = webfront::WebFrontWithFrontend<webfront::frontend::ServerOnlyFrontend>;
+
 /// What a test drives.
 struct SceneStage {
+    StageApp&                app;
     webfront::scene::Window& window;
     Controls&                controls;
     SceneEngine&             engine;
@@ -97,7 +101,7 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
     using namespace std::chrono_literals;
     namespace gfx   = webfront::graphics;
     namespace scene = webfront::scene;
-    using App       = webfront::WebFrontWithFrontend<webfront::frontend::ServerOnlyFrontend>;
+    using App       = StageApp;
 
     // 1. The engine of the application, on a device of its own.
     SceneEngine engine;
@@ -127,6 +131,8 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
     TelemetryHub<App> hub;
     App               app{webfront::WebFrontConfig{.port = "0"}};
     install(app, commands, hub);
+    // The page places its window, names it and opens others beside it with `@webfront/services`: nothing else to write.
+    const webfront::services::Window windowService{app};
     app.cppFunction("window.fullscreen", [&access](App::UI ui) -> webfront::ResultTask<void> {
         // Only the view this application mounted moves its window: not a browser that reaches the server.
         auto* const window = ui.isEmbeddedView() ? access.window() : nullptr;
@@ -174,7 +180,7 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
 
     std::string failure;
     if (drive) {
-        SceneStage stage{window, controls, engine};
+        SceneStage stage{app, window, controls, engine};
         failure = drive(stage);
     } else {
         const auto limit = options.seconds > 0

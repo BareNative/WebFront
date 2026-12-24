@@ -30,6 +30,8 @@ class DpiScope {
 
 public:
     DpiScope() noexcept : previous(SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) { }
+    /// The awareness of `window`, whose coordinates are then those the thread asks for and gives.
+    explicit DpiScope(HWND window) noexcept : previous(window ? SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(window)) : nullptr) { }
     DpiScope(const DpiScope&)            = delete;
     DpiScope& operator=(const DpiScope&) = delete;
     ~DpiScope() {

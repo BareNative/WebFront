@@ -35,6 +35,16 @@ namespace {
 using HostStdnet = webfront::networking::TCPStdnet;
 using SceneApp   = webfront::BasicWF<HostStdnet, webfront::fs::DefaultFS>;
 
+/// The control of a window that does nothing.
+struct BareWindow final : webfront::frontend::WindowControl {
+    webfront::frontend::WindowFeatures features() override {
+        return {};
+    }
+    std::expected<webfront::frontend::WindowPlacement, webfront::frontend::WindowFailure> placement() override {
+        return webfront::frontend::WindowPlacement{.width = 10, .height = 10};
+    }
+};
+
 AttachOptions proven(std::shared_ptr<webfront::ViewProofs> proofs, std::string url = "app://scene") {
     return {
         .capabilities = {.preferred = {Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit}, .fallbacks = {}},
@@ -309,6 +319,69 @@ const Scenario connectionsAndViews{"Only a connection that presents the proof of
                                            require(one->accessFor(uiOne).has_value());
                                            require(two->accessFor(uiOne).error() == ViewAccessError::foreignView);
                                            require(two->accessFor(uiTwo).has_value());
+                                       });
+                                       then("a page controls the window its container says it is in, and opens others beside it", [&] {
+                                           using webfront::frontend::WindowFailure;
+                                           BareWindow                                  window, panel;
+                                           std::vector<webfront::frontend::HostedPage> asked;
+                                           const auto hosted = std::make_shared<webfront::frontend::HostedWindow>(loop.executor());
+                                           require(!uiOne.canShowSecondaryWindow());
+                                           require(!uiOne.uiExecutor().available());
+                                           require(uiOne.windowControl().get().error() == WindowFailure::unsupported);
+                                           requireThrows<std::logic_error>([&] {
+                                               uiOne.openSecondaryWindow("panel.html");
+                                           });
+                                           hosted->publish(window);
+                                           hosted->opensPages(
+                                               [&](webfront::frontend::HostedPage page) {
+                                                   page.windows->publish(page.page, panel, hosted->uiExecutor(), hosted);
+                                                   asked.push_back(std::move(page));
+                                               },
+                                               [&](const std::string& page) {
+                                                   if (!asked.back().windows->holderOf(page))
+                                                       return false;
+                                                   asked.back().windows->retract(page, panel);
+                                                   return true;
+                                               });
+                                           proofs->hostedBy(one->view(), hosted);
+                                           require(uiOne.windowControl().get() == &window && uiTwo.windowControl().get().error() == WindowFailure::unsupported);
+                                           require(uiOne.canShowSecondaryWindow() && !uiTwo.canShowSecondaryWindow());
+                                           require(uiOne.uiExecutor().onUIThread() && !uiTwo.uiExecutor().available());
+                                           require(!uiOne.windowPage());
+
+                                           std::vector<std::string> closed;
+                                           const auto               watching = served.app.subscribeWindowClosed([&](const std::string& page) {
+                                               closed.push_back(page);
+                                           });
+                                           uiOne.openSecondaryWindow("panel \xC3\xA9.html?id=1", {.title = "Panel"});
+                                           requireEqual(asked.size(), std::size_t{1});
+                                           requireEqual(asked.front().url, "http://127.0.0.1:" + std::string(served.app.port()) + "/panel%20%C3%A9.html?id=1");
+                                           require(asked.front().options.title == "Panel" && asked.front().proofs == proofs);
+                                           require(served.app.windowControl("panel \xC3\xA9.html?id=1").get() == &panel);
+                                           // Whatever the name, the page is one of the application's origin.
+                                           uiOne.openSecondaryWindow("//elsewhere.example/");
+                                           requireEqual(asked.back().url, "http://127.0.0.1:" + std::string(served.app.port()) + "///elsewhere.example/");
+                                           // The application names no browser: its first hosted window. It may ask from any thread, the loop running.
+                                           std::atomic<bool> opened{false};
+                                           std::thread       asking{[&] {
+                                               served.app.openSecondaryWindow("other.html");
+                                               opened = true;
+                                           }};
+                                           while (!opened) {
+                                               loop.turn();
+                                               std::this_thread::yield();
+                                           }
+                                           asking.join();
+                                           requireEqual(asked.back().page, std::string("other.html"));
+                                           require(served.app.requestClose("other.html") && !served.app.requestClose("other.html"));
+                                           requireEqual(closed, std::vector<std::string>{"other.html"});
+
+                                           // The view goes: its page keeps no hand on the window.
+                                           require(one->remount(first).has_value());
+                                           require(uiOne.windowControl().get().error() == WindowFailure::unsupported);
+                                           requireThrows<std::logic_error>([&] {
+                                               served.app.openSecondaryWindow("late.html");
+                                           });
                                        });
                                        then("the same page identifier and a loopback address alone grant nothing", [&] {
                                            ProvenPage stranger{served.app.port(), "", samePage};

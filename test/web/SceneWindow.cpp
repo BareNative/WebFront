@@ -5,13 +5,14 @@
 // WebFront — tests/web
 // Role: The common scene window on the real toolkit of each system: opened, used, refused and closed by the same source (ADR-034, #1192).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes panel, overlay, refused, conformance; no system test here: a difference between platforms belongs to SceneWindow.hpp; exit 77 without the web
-// engine or, on macOS, a Metal device
+// LLM: modes panel, overlay, services, satellites, refused, conformance; no system test here: a difference between platforms belongs to SceneWindow.hpp; exit
+// 77 without the web engine or, on macOS, a Metal device
 
 #include "../driver/TestFrontend.hpp"
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/SceneWindow.hpp>
 #include <webfront/frontend/ServerOnly.hpp>
+#include <webfront/services/window/WindowService.hpp>
 #include <webfront/WebFront.hpp>
 
 #include <atomic>
@@ -19,14 +20,17 @@
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <functional>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -99,11 +103,14 @@ bool sameColour(std::uint32_t found, std::uint32_t wanted) {
 
 /// An application that serves one red page, whose view proves to be the window's.
 struct Served {
-    std::atomic<int> embedded{0};
-    App              app{webfront::WebFrontConfig{.port = "0"}};
+    std::atomic<int>             embedded{0};
+    std::function<void(App::UI)> connected;  ///< Set before a window opens.
+    App                          app{webfront::WebFrontConfig{.port = "0"}};
 
     Served() {
         app.onUIStarted([this](App::UI ui) {
+            if (connected)
+                connected(ui);
             if (ui.isEmbeddedView())
                 ++embedded;
             ui.addScript("document.body.innerHTML = ''; document.documentElement.style.background = document.body.style.background = '#e01010';"
@@ -246,6 +253,193 @@ int overlay() {
                 && window.configuration().input == (over ? gfx::InputRouting::page : gfx::InputRouting::toolkit),
             "the session has not the configuration of the layout");
     use(window, served);
+    return 0;
+}
+
+/// The application whose pages ask the window service, and the scene window that shows the first of them.
+struct Serviced {
+    std::mutex                                   mutex;
+    std::vector<std::string>                     pages;  ///< Of each view that connected, as `UI::windowPage()` names it.
+    Served                                       served;
+    webfront::services::Window<App>              service{served.app};
+    webfront::frontend::WindowClosedSubscription closings;
+    std::vector<std::string>                     closed;
+    std::unique_ptr<scene::Window>               window;
+
+    Serviced()
+        : closings(served.app.subscribeWindowClosed([this](const std::string& page) {
+              closed.push_back(page);
+          })) {
+        served.connected = [this](App::UI ui) {
+            const std::lock_guard lock(mutex);
+            pages.push_back(ui.windowPage().value_or(""));
+        };
+        window = std::make_unique<scene::Window>(openOrSkip(served.options()));
+        seen(window->native());
+        require(waitFor("document.title", "served"), "the page of the application was not loaded");
+        run("globalThis.told = []; globalThis.webfrontWindowEvents = (source, id) => told.push(source + ':' + id);"
+            "globalThis.call = (name, ...values) => webFront.cppFunction('webfront.services.window.' + name)(...values); 'ok'");
+    }
+    void turn() const {
+        window->pump();
+    }
+    void run(const std::string& script) const {
+        require(window->evaluate(script).has_value(), "the page did not run: " + script);
+    }
+    [[nodiscard]] bool waitFor(const std::string& script, const std::string& expected, std::chrono::milliseconds within = 10s) const {
+        return until(
+            [&] {
+                turn();
+            },
+            [&] {
+                return window->evaluate(script, 1s) == expected;
+            },
+            within);
+    }
+    /// What a call of the page settles with: its value in JSON, or "!" and the code of the refusal.
+    [[nodiscard]] std::string answer(const std::string& call) const {
+        run("globalThis.answer = ''; (async () => { try { answer = JSON.stringify(await " + call
+            + ") ?? 'void'; } catch (error) { answer = '!' + (error.code ?? error.message); } })(); 'ok'");
+        std::string found;
+        require(until(
+                    [&] {
+                        turn();
+                    },
+                    [&] {
+                        found = window->evaluate("globalThis.answer", 1s).value_or("");
+                        return !found.empty();
+                    }),
+                "no answer to " + call);
+        std::cout << call << " -> " << found << '\n';
+        return found;
+    }
+    [[nodiscard]] bool can(const std::string& feature) const {
+        return answer("(await call('features')).includes('" + feature + "')") == "true";
+    }
+};
+
+/// The page of a scene window asks the window service as it would in a window of a frontend, whatever the layout.
+int services() {
+    Serviced host;
+    require(host.answer("call('setTitle', 'title of the page')") == "void", "the page cannot set the title of its window");
+    require(host.answer("call('title')") == "\"title of the page\"", "the title of the window is not the one the page gave");
+    require(host.answer("(await call('placement')).length") == "8", "the page cannot read the placement of its window");
+    require(host.answer("call('minimumSize', 300, 200)") == "void" && host.answer("call('minimumSize', -1, 0)") == "!window.invalid",
+            "the smallest size is not taken as it should");
+    require(host.answer("call('resize', 700, 460)") == "void", "the page cannot size its window");
+    require(host.waitFor("(call('placement').then((now) => { globalThis.sized = now[3] + 'x' + now[4]; }), String(globalThis.sized))", "700x460"),
+            "the window did not take the size its page asked for");
+    if (host.can("position")) {
+        require(host.answer("call('move', 70, 90)") == "void", "the page cannot move its window");
+        require(host.waitFor("(call('placement').then((now) => { globalThis.moved = now[1] + ',' + now[2]; }), String(globalThis.moved))", "70,90"),
+                "the window did not go where its page asked");
+        require(host.answer("(await call('screens')).length > 0") == "true", "no screen is given to the page");
+    } else {
+        require(host.answer("call('move', 70, 90)") == "!window.unsupported", "a move that cannot be made is not refused");
+    }
+    require(host.answer("call('contract')") == "1", "the page cannot read the contract of the service");
+
+    // The host's own hand on that window, the same control.
+    const auto control = host.window->windowControl().get();
+    require(control.has_value() && (*control)->title() == "title of the page", "the host does not control the window of its page");
+    std::string chosen;
+    if ((*control)->features().menu) {
+        const webfront::Menu menu{
+            {.label = "File", .items = {{.id = "close", .label = "Close", .shortcut = "Ctrl+Q"}}}
+        };
+        require((*control)
+                    ->setMenu(menu,
+                              [&](const std::string& id) {
+                                  chosen = id;
+                                  host.window->close();  // from inside the menu's own handler
+                              })
+                    .has_value(),
+                "the window does not take a menu");
+        for (int round = 0; round < 20; ++round)
+            host.window->pumpFor(10ms);
+        const auto drawn = host.window->renderContent();
+        require(drawn.has_value() || webfront::testdriver::discreetWindows(), "the window draws no more under its menu");
+        require((*control)->activate(webfront::frontend::MenuSource::application, "close").has_value() && chosen == "close", "the menu did not answer");
+    } else {
+        host.window->close();
+    }
+    require(until(
+                [&] {
+                    host.turn();
+                },
+                [&] {
+                    return host.window->closed();
+                }),
+            "the window did not close from its own menu");
+    require(!host.window->windowControl().get(), "a closed window still gives its control");
+    require(host.window->shutdown(5s), "the surface did not come back");
+    return 0;
+}
+
+/// The page of a scene window opens other pages of its application: their proof, their control, their closing, and the first window
+/// that ends before them.
+int satellites() {
+    Serviced   host;
+    const auto connected = [&](int count) {
+        return until(
+            [&] {
+                host.turn();
+            },
+            [&] {
+                return host.served.embedded == count;
+            });
+    };
+    const auto told = [&](std::size_t count) {
+        return until(
+            [&] {
+                host.turn();
+            },
+            [&] {
+                return host.closed.size() == count;
+            });
+    };
+    require(host.answer("call('watchWindows')") == "void", "the page cannot watch the windows");
+    require(host.answer("call('openSatellite', '?panel=1', 'Panel', 420, 300, '')") == "void", "the page cannot open a satellite");
+    require(connected(2), "the satellite does not show a page of the application with a proof of its own");
+    const auto panel = host.served.app.windowControl("?panel=1").get();
+    require(panel.has_value() && (*panel)->title() == "Panel", "the application does not control the satellite by its page");
+    require(host.pages == std::vector<std::string>{"", "?panel=1"}, "the application does not know which page each of its windows shows");
+    const auto size = (*panel)->placement();
+    std::cout << "satellite of " << size->width << "x" << size->height << '\n';
+    require(size && size->width >= 420 && size->width < 700, "the satellite has not the size asked for");
+
+    // One window by page, and none for what is not a page.
+    require(host.answer("call('openSatellite', '?panel=1', 'Again', 420, 300, '')") == "void", "opening a page shown already is refused");
+    host.window->pumpFor(300ms);
+    require(host.served.embedded == 2 && (*panel)->title() == "Panel", "a page shown already got a second window");
+    require(host.answer("call('openWindow', 'a\\\\b', '', 0, 0, '')") == "!window.invalid", "a page that is no reference is accepted");
+
+    // Its user closes it: the page that watches is told, and the page can be shown again.
+    require(host.answer("call('closeWindow', '?panel=1')") == "true", "the page cannot close the satellite");
+    require(told(1) && host.closed.back() == "?panel=1", "the application is not told that the satellite closed");
+    require(host.waitFor("told.join()", "window:?panel=1"), "the page that watches is not told that the satellite closed");
+    require(host.answer("call('closeWindow', '?panel=1')") == "false", "a satellite that is closed closes again");
+    require(!host.served.app.windowControl("?panel=1").get(), "a satellite that is closed is still controlled");
+    require(host.answer("call('openWindow', '?panel=1', 'Back', 300, 200, '')") == "void" && connected(3), "the page cannot be shown again");
+
+    // What the host opens is beside the same window, and a page opened from a second window is one more of the first.
+    host.served.app.openSecondaryWindow("?panel=2", {.title = "Second", .width = 320, .height = 220, .background = "#102030"});
+    require(connected(4), "the application cannot open a page beside its scene window");
+
+    // The first window ends first: the others go with it, and everybody is told while they may still be asked.
+    host.window->close();
+    require(host.window->closed() && host.closed.size() == 3, "the windows beside it did not end with the first one");
+    bool refused = false;
+    try {
+        host.served.app.openSecondaryWindow("?panel=3");
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    require(refused, "a page opens beside a window that has closed");
+    require(host.window->shutdown(5s), "the surface did not come back");
+    const auto held = host.window->native().counters();
+    require(held->views == 0 && held->releasedTwice == 0 && held->releasedAbroad == 0, "something of the windows is left behind");
+    host.window.reset();
     return 0;
 }
 
@@ -393,11 +587,15 @@ int main(int argc, char** argv) {
             return panel();
         if (mode == "overlay")
             return overlay();
+        if (mode == "services")
+            return services();
+        if (mode == "satellites")
+            return satellites();
         if (mode == "refused")
             return refused();
         if (mode == "conformance")
             return conformance();
-        std::cerr << "usage: scene_window panel|overlay|refused|conformance\n";
+        std::cerr << "usage: scene_window panel|overlay|services|satellites|refused|conformance\n";
         return 2;
     } catch (const Skip& skip) {
         std::cout << "Skipped: " << skip.why << '\n';

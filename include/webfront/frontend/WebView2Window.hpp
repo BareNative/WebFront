@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include "Win32Dpi.hpp"
 #include "WindowControl.hpp"
 
 #if defined(_WIN32)
@@ -91,6 +92,8 @@ inline UINT layoutModifiers(const Shortcut& shortcut) {
 }
 
 class WindowControlWin32 : public WindowControl {
+    using Scale = win32surface::DpiScope;  // the window's own coordinates, whatever the awareness of the calling thread
+
     static constexpr UINT applicationBase = 1000;
     static constexpr UINT trayBase        = 2000;
     static constexpr UINT contextBase     = 3000;
@@ -305,6 +308,8 @@ class WindowControlWin32 : public WindowControl {
 public:
     /// What the interface thread runs while a menu is open (WebView2: the executor's queue).
     std::function<void()> modalPump;
+    /// Where the page starts in the client area, in pixels, when it does not fill it.
+    std::function<POINT()> pageOrigin;
 
     WindowControlWin32(HWND handle, std::function<void()> onClientAreaChanged) : window(handle), relayout(std::move(onClientAreaChanged)) { }
     ~WindowControlWin32() override {
@@ -360,22 +365,28 @@ public:
         return false;
     }
 
-    /// A key pressed in the page: true when it is a shortcut of the application menu, which then has been chosen.
-    bool handleKey(UINT key) {
+    /// The item of the application menu whose shortcut is `key` with the modifiers held now.
+    [[nodiscard]] std::optional<std::string> itemOfKey(UINT key) const {
         const auto down = [](int code) {
             return (GetKeyState(code) & 0x8000) != 0;
         };
         for (const auto& accelerator : accelerators) {
             const auto& shortcut = accelerator.shortcut;
             if (accelerator.key == key && down(VK_CONTROL) == shortcut.control && down(VK_MENU) == shortcut.alt && down(VK_SHIFT) == shortcut.shift
-                && (down(VK_LWIN) || down(VK_RWIN)) == shortcut.meta) {
-                const auto found = std::ranges::find(menuIds, accelerator.id);
-                if (found != menuIds.end())
-                    choose(menuIds, menuSelected, static_cast<std::size_t>(found - menuIds.begin()));
-                return true;
-            }
+                && (down(VK_LWIN) || down(VK_RWIN)) == shortcut.meta)
+                return accelerator.id;
         }
-        return false;
+        return std::nullopt;
+    }
+    /// A key pressed in the page: true when it is a shortcut of the application menu, which then has been chosen.
+    bool handleKey(UINT key) {
+        const auto id = itemOfKey(key);
+        if (!id)
+            return false;
+        const auto found = std::ranges::find(menuIds, *id);
+        if (found != menuIds.end())
+            choose(menuIds, menuSelected, static_cast<std::size_t>(found - menuIds.begin()));
+        return true;
     }
 
     /// The work areas of the monitors.
@@ -420,6 +431,7 @@ public:
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
         if (!alive())
             return std::unexpected(WindowFailure::closed);
+        const Scale     scale{window};
         const auto      bounds = outerRect();
         WindowPlacement result;
         result.x          = static_cast<int>(bounds.left);
@@ -436,6 +448,7 @@ public:
         auto result = placement();
         if (!result || (!result->maximized && !result->minimized && !result->fullscreen))
             return result;
+        const Scale     scale{window};
         WINDOWPLACEMENT state{};
         state.length = sizeof(state);
         if (full)
@@ -459,6 +472,7 @@ public:
     WindowStatus move(int x, int y) override {
         if (!alive())
             return closed();
+        const Scale scale{window};
         return status(SetWindowPos(window, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
     }
     WindowStatus resize(int width, int height) override {
@@ -466,6 +480,7 @@ public:
             return std::unexpected(WindowFailure::invalid);
         if (!alive())
             return closed();
+        const Scale scale{window};
         return status(SetWindowPos(window, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
     }
     WindowStatus setMaximized(bool on) override {
@@ -486,6 +501,7 @@ public:
             return closed();
         if (on == full)
             return {};
+        const Scale scale{window};
         if (on) {
             savedWindowPlacement.length = sizeof(savedWindowPlacement);
             MONITORINFO monitor{};
@@ -522,7 +538,12 @@ public:
         minimumHeight = height;
         return {};
     }
+    /// Whether the window covers its monitor now.
+    [[nodiscard]] bool fullscreen() const noexcept {
+        return full;
+    }
     [[nodiscard]] std::expected<std::vector<ScreenArea>, WindowFailure> screenAreas() override {
+        const Scale scale{window};
         return screens();
     }
     [[nodiscard]] std::expected<std::string, WindowFailure> title() override {
@@ -680,12 +701,11 @@ protected:
         if (!alive())
             return closed();
         ShownContext shown;
-        const auto   popup   = build(withInheritedState(menu), CreatePopupMenu(), contextBase, shown.ids, nullptr);
-        const auto   context = GetDC(window);
-        const int    dpi     = context ? GetDeviceCaps(context, LOGPIXELSX) : 96;
-        if (context)
-            ReleaseDC(window, context);
-        POINT at{MulDiv(x, dpi, 96), MulDiv(y, dpi, 96)};
+        const auto   popup = build(withInheritedState(menu), CreatePopupMenu(), contextBase, shown.ids, nullptr);
+        const Scale  scale{window};
+        const auto   dpi    = static_cast<int>(GetDpiForWindow(window));
+        const auto   origin = pageOrigin ? pageOrigin() : POINT{};
+        POINT        at{origin.x + MulDiv(x, dpi, 96), origin.y + MulDiv(y, dpi, 96)};
         ClientToScreen(window, &at);
         SetForegroundWindow(window);
         // A menu shown from inside another one's loop replaces it as the one activate() chooses in, until it closes.

@@ -173,6 +173,7 @@ public:
         if (options.proofs) {
             try {
                 request.launch = options.proofs->issue(request.view);
+                options.proofs->hostedBy(request.view, target->hostedWindow());
             } catch (const std::exception& error) {
                 return AttachFailure{AttachError::hostFailure, error.what(), {}};
             }

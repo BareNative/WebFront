@@ -327,6 +327,27 @@ class GtkWindowControl : public WindowControl {
     std::unique_ptr<x11::GlobalShortcuts> grabber;   // the global shortcuts, X11 only
     sni::TrayIcon                         trayIcon;  // GTK 4 has no status icon: a StatusNotifierItem on the session bus
 
+    // The handlers of the application that this control runs now: it must not be destroyed under them.
+    std::shared_ptr<int> running = std::make_shared<int>(0);
+    Selected             counted(Selected handler) const {
+        if (!handler)
+            return handler;
+        return [handler = std::move(handler), count = running](const std::string& id) {
+            struct Scope {
+                int& value;
+                explicit Scope(int& counter) : value(counter) {
+                    ++value;
+                }
+                Scope(const Scope&)            = delete;
+                Scope& operator=(const Scope&) = delete;
+                ~Scope() {
+                    --value;
+                }
+            } const scope{*count};
+            handler(id);
+        };
+    }
+
     static int runPosted(void* data) noexcept {
         try {
             (*static_cast<std::function<void()>*>(data))();
@@ -397,7 +418,8 @@ class GtkWindowControl : public WindowControl {
     }
     static void onActivate(Object, Object, Choice* choice) noexcept {
         try {
-            choice->chosen();
+            const auto chosen = choice->chosen;  // a copy: it may replace the menu it comes from
+            chosen();
         } catch (...) {
             try {
                 log::error("WebKitGTK: a menu handler failed");
@@ -570,6 +592,18 @@ public:
         while (!fileRequests.empty())
             finishFileRequest(fileRequests.back().get(), false);
         removeMenu();
+    }
+
+    /// Whether a handler of a menu, of the tray or of a global shortcut is running.
+    [[nodiscard]] bool handling() const noexcept {
+        return *running > 0;
+    }
+    /// The web view the page's coordinates are those of, null when the window shows none: a window whose view is replaced
+    /// says it, before the view it had is destroyed.
+    void showsView(Object webView) {
+        if (webView != view)
+            finishPopup();
+        view = webView;
     }
 
     /// Whether this control still lives, for the satellites of its window: they outlive it when the first window ends first.
@@ -792,7 +826,7 @@ public:
         removeMenu();
         if (menu.empty())
             return {};
-        menuSelected = std::move(selected);
+        menuSelected = counted(std::move(selected));
         group        = a.groupNew();
         std::vector<std::pair<std::string, std::string>> accelerators;
         const auto                                       inherited = withInheritedState(menu);
@@ -828,7 +862,7 @@ public:
     }
 
     WindowStatus setTray(const std::optional<Tray>& tray, Selected selected) override {
-        return trayIcon.set(tray, std::move(selected));
+        return trayIcon.set(tray, counted(std::move(selected)));
     }
 
     WindowStatus setGlobalShortcuts(const std::vector<GlobalShortcut>& list, Selected selected) override {
@@ -851,7 +885,7 @@ public:
         if (const auto status = grabber->set(keys); !status)
             return status;
         globals        = list;
-        globalSelected = std::move(selected);
+        globalSelected = counted(std::move(selected));
         return {};
     }
 
@@ -882,6 +916,8 @@ public:
 
 protected:
     WindowStatus popUp(const Menu& menu, int x, int y, Closed closed) override {
+        if (!view)
+            return std::unexpected(WindowFailure::notOpen);
         finishPopup();
         popup         = std::make_unique<Popup>();
         popup->owner  = this;
