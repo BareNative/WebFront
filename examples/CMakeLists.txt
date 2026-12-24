@@ -122,6 +122,12 @@ if(WEBFRONT_ENABLE_NATIVE_RENDERING)
                 add_test(NAME NativeRenderingWindow COMMAND "${native_display_runner}" -a $<TARGET_FILE:WebFrontNativeRendering> --window --seconds 3)
                 set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77
                     ENVIRONMENT "GDK_BACKEND=x11;GSK_RENDERER=gl;NO_AT_BRIDGE=1")
+                # The record of the overlay that docs/INTERFACE_TEXTURE.md compares with the texture: its files, not its figures.
+                add_test(NAME NativeRenderingOverlayRecord COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithGnomeShell.sh"
+                    $<TARGET_FILE:WebFrontNativeRendering> --window --interface-measure "${CMAKE_CURRENT_BINARY_DIR}/overlay-record"
+                    --animated --size 800x450 --seconds 1)
+                set_tests_properties(NativeRenderingOverlayRecord PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
+                    ENVIRONMENT "GDK_BACKEND=wayland;NO_AT_BRIDGE=1")
             endif()
         endif()
         # One short campaign proves the command and its result files; it measures nothing.

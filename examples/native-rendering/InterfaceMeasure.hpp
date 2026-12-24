@@ -16,13 +16,17 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <iostream>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -197,6 +201,61 @@ inline std::optional<double> gpuBusy() {
         }
     }
     return only;
+}
+
+/// The load of the program over a run: call `follow()` from its loop.
+class Load {
+public:
+    Load() {
+        processor.sample();
+    }
+    void follow() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now < next)
+            return;
+        next += std::chrono::milliseconds(250);
+        processor.sample();
+        if (const auto busy = gpuBusy()) {
+            gpu += *busy;
+            ++samples;
+        }
+    }
+    void finish(webfront::graphics::measure::Trace& trace) {
+        processor.sample();
+        trace.cpuPercent = 100 * processor.seconds() / std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        if (samples > 0)
+            trace.gpuPercent = gpu / static_cast<double>(samples);
+    }
+
+private:
+    ProcessorTime                         processor;
+    std::chrono::steady_clock::time_point began{std::chrono::steady_clock::now()}, next{began};
+    double                                gpu{0};
+    std::size_t                           samples{0};
+};
+
+/// What shows the window, as `WEBFRONT_DISPLAY_KIND` declares it: only the person who runs it knows.
+inline webfront::graphics::measure::DisplayKind declaredDisplay() {
+    using webfront::graphics::measure::DisplayKind;
+    const char*            value = std::getenv("WEBFRONT_DISPLAY_KIND");
+    const std::string_view kind  = value ? value : "";
+    return kind == "physical" ? DisplayKind::physical : kind == "xvfb" ? DisplayKind::xvfb : DisplayKind::unknown;
+}
+
+/// Writes the samples, the summary and `run`, what the protocol has no place for, under the name of the trace.
+inline bool write(const std::filesystem::path& directory, const webfront::graphics::measure::Trace& trace, const std::string& run) {
+    std::error_code ignored;  // the writes say whether the directory serves
+    std::filesystem::create_directories(directory, ignored);
+    const auto one = [&](const char* extension, const std::string& content) {
+        const auto    path = directory / (trace.name + extension);
+        std::ofstream file(path);
+        file << content;
+        file.close();
+        if (!file)
+            std::cerr << "cannot write " << path.string() << '\n';
+        return static_cast<bool>(file);
+    };
+    return one(".csv", samplesCsv(trace)) && one(".json", toJson(summarize(trace))) && one(".run.json", run);
 }
 
 }  // namespace nativerender::interfacemeasure

@@ -40,6 +40,8 @@ namespace nativerender {
 
 namespace gtkstage {
 
+using App = webfront::WebFrontWithFrontend<ServerOnlyFrontend>;
+
 struct Options {
     double        seconds{0};  ///< 0: until the window is closed.
     std::uint32_t load{1};
@@ -64,6 +66,10 @@ struct Options {
     int sceneHeight{0};
     /// Empty, or a directory where the measures of `report` are written as JSON and CSV (docs/PRESENTATION_MEASURE.md).
     std::string output{};
+    /// A directory whose `index.html` replaces the scene's interface, what follows its address, and the functions it calls.
+    std::filesystem::path     documentRoot{};
+    std::string               fragment{};
+    std::function<void(App&)> functions{};
 };
 
 /// The command of that button. The window is the interface thread's: the call completes there.
@@ -237,7 +243,7 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
     using namespace std::chrono_literals;
     namespace gfx = webfront::graphics;
     namespace gtk = webfront::frontend::gtksurface;
-    using App     = webfront::WebFrontWithFrontend<ServerOnlyFrontend>;
+    using App     = gtkstage::App;
 
     auto               run = options;  // the mode becomes the panel's when the overlay is refused and a fallback was asked for
     gtkstage::Measures measures;       // before the engine and the presenter, which report into it
@@ -329,8 +335,12 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
                                            },
                                            {run.mode}};  // the layout is chosen when the window is made
     TelemetryHub<App>             hub;
-    App                           app{webfront::WebFrontConfig{.port = "0"}};
+    App                           app{
+        webfront::WebFrontConfig{.port = "0", .documentRoot = run.documentRoot}
+    };
     install(app, commands, hub);
+    if (run.functions)
+        run.functions(app);
     app.cppFunction("window.fullscreen",
                     [loop = window->interfaceLoop().executor(), target = std::weak_ptr<gtk::Window>{window}](App::UI ui) -> webfront::ResultTask<void> {
                         // Only the view this application mounted moves its window: not a browser that reaches the server.
@@ -339,9 +349,10 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
                         return gtkstage::toggleFullscreen(loop, target);
                     });
     const auto page = stagePage(run.mode);
-    app.onUIStarted([page](App::UI ui) {  // a copy: the server outlives this scope's later objects
-        ui.addScript(page);
-    });
+    if (run.documentRoot.empty())
+        app.onUIStarted([page](App::UI ui) {  // a copy: the server outlives this scope's later objects
+            ui.addScript(page);
+        });
     app.start();  // the server only: the window is ours
     const auto port = ServerOnlyFrontend::port();
     if (port.empty()) {
@@ -361,7 +372,7 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
         };
     else
         attach.capabilities = {.preferred = copy, .fallbacks = {}};
-    attach.url     = "http://127.0.0.1:" + port + "/";
+    attach.url     = "http://127.0.0.1:" + port + (run.documentRoot.empty() ? "/" : "/index.html") + run.fragment;
     attach.proofs  = app.viewProofs();
     auto attaching = gfx::attachDesktop(window->interfaceLoop().executor(), window, std::move(attach));
     while (attaching.wait_for(0s) != std::future_status::ready)

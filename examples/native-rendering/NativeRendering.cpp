@@ -35,11 +35,13 @@
 //   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz]
 //   [--window [--panel-fallback] [--cpu-copy]]
 //   [--window --report [--output dir] [--size WxH] [--block-js] [--minimize] [--cpu]]
+//   [--window --interface-measure dir [--animated] [--block-js] [--size WxH]]
 //
 // `--window`: the scene in a window of the system, its page beside it or over it, until closed when --seconds is 0. It is the same source on
 // Windows, Linux and macOS (SceneStage.hpp): what an application writes, with the window and the presenters of the library.
 // `--report`, and the options that go with it: a measured run (docs/PRESENTATION_MEASURE.md), in the stage of each system
 // (MeasuredWindow.hpp), whose engine presents by itself and so can date its frames.
+// `--interface-measure`: the overlay with the interface of WebFrontNativeInterface, to compare the two (docs/INTERFACE_TEXTURE.md).
 //
 // Without `--window`, this executable needs no graphics SDK: it runs on the host of the test component and the engine of `SimulatedEngine`: it
 // exercises the attachment, the surface lifecycle and the pacing, and prints what each mode submitted. A host with a real
@@ -64,6 +66,8 @@ struct Options {
     std::string                     output{};
     int                             sceneWidth{0};  ///< 0: the window's default size.
     int                             sceneHeight{0};
+    std::string                     interfaceMeasure{};
+    bool                            animated{false};
 };
 
 std::optional<Options> parse(int argc, char** argv) {
@@ -121,6 +125,13 @@ std::optional<Options> parse(int argc, char** argv) {
             } else if (argument == "--block-js") {
                 options.blockJs = true;
                 options.report  = true;
+            } else if (argument == "--animated") {
+                options.animated = true;
+            } else if (argument == "--interface-measure") {
+                const auto text = value();
+                if (!text)
+                    return std::nullopt;
+                options.interfaceMeasure = std::string(*text);
             } else if (argument == "--cpu") {
                 options.cpu = true;
             } else if (argument == "--minimize") {
@@ -182,25 +193,31 @@ int main(int argc, char** argv) {
         std::cerr << "--cpu-copy, --panel-fallback, --report, --output, --size and --cpu need --window\n";
         return 2;
     }
+    if ((!options->interfaceMeasure.empty() || options->animated) && !(options->window && !options->interfaceMeasure.empty() && options->seconds > 0)) {
+        std::cerr << "--interface-measure needs --window and --seconds above 0, and --animated needs --interface-measure\n";
+        return 2;
+    }
     if (options->window) {
         if (options->modes.size() != 1 || options->modes.front() == Mode::engineOnly) {
             std::cerr << "--window takes one layout: --mode panel (the default), static-hud or animated-hud\n";
             return 2;
         }
-        if (options->report || !options->output.empty() || options->cpu || options->sceneWidth > 0)
-            return runMeasuredWindow({.seconds       = options->seconds,
-                                      .load          = options->load,
-                                      .rate          = options->rate,
-                                      .mode          = options->modes.front(),
-                                      .panelFallback = options->panelFallback,
-                                      .cpuCopy       = options->cpuCopy,
-                                      .report        = options->report,
-                                      .output        = options->output,
-                                      .blockJs       = options->blockJs,
-                                      .minimize      = options->minimize,
-                                      .cpu           = options->cpu,
-                                      .sceneWidth    = options->sceneWidth,
-                                      .sceneHeight   = options->sceneHeight});
+        if (options->report || !options->output.empty() || options->cpu || options->sceneWidth > 0 || !options->interfaceMeasure.empty())
+            return runMeasuredWindow({.seconds          = options->seconds,
+                                      .load             = options->load,
+                                      .rate             = options->rate,
+                                      .mode             = options->modes.front(),
+                                      .panelFallback    = options->panelFallback,
+                                      .cpuCopy          = options->cpuCopy,
+                                      .report           = options->report,
+                                      .output           = options->output,
+                                      .blockJs          = options->blockJs,
+                                      .minimize         = options->minimize,
+                                      .cpu              = options->cpu,
+                                      .sceneWidth       = options->sceneWidth,
+                                      .sceneHeight      = options->sceneHeight,
+                                      .interfaceMeasure = options->interfaceMeasure,
+                                      .animated         = options->animated});
 #if defined(WEBFRONT_NATIVE_SCENE)
         return runSceneStage({.seconds       = options->seconds,
                               .load          = options->load,

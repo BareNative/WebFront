@@ -514,7 +514,7 @@ if(WEBFRONT_EMBED_CEF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
             webfront_link_graphics(native_interface)
             target_compile_options(native_interface PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-missing-field-initializers>)
             add_test(NAME NativeRenderingInterfaceUpload COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --cpu --block --popup --resize --seconds 2)
-            add_test(NAME NativeRenderingInterfaceRecord COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --cpu --inputs --seconds 1
+            add_test(NAME NativeRenderingInterfaceRecord COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --cpu --inputs --size 800x450 --seconds 1
                                                                  --measure "${CMAKE_CURRENT_BINARY_DIR}/interface-record")
             # The device is lost by injection: a real reset of the GPU would take the desktop with it.
             add_test(NAME NativeRenderingInterfaceDeviceLoss COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --cpu --lose-device --popup --seconds 1)

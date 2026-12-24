@@ -17,6 +17,7 @@
 // After CEF's headers: Xlib.h, which the engine includes, defines names they use.
 #include "ChildProcesses.hpp"
 #include "InterfaceMeasure.hpp"
+#include "InterfacePage.hpp"
 #include "Presenter.hpp"
 #include "VulkanInterfaceEngine.hpp"
 #include "X11InputMethod.hpp"
@@ -44,31 +45,6 @@ namespace graphics = webfront::graphics;
 
 // The example serves the page and mounts its own view: the application's frontend is never opened.
 using App = webfront::BasicWF<webfront::NetProvider, webfront::fs::Multi<webfront::fs::NativeDebugFS, webfront::fs::IndexFS>>;
-
-// A transparent page: an opaque block, a half-transparent one, and nothing elsewhere. The checks below read these places.
-constexpr const char* page = R"html(<!DOCTYPE html><html><head><style>
-html,body{margin:0;background:transparent;overflow:hidden;font:16px sans-serif;color:#000}
-.block{position:absolute;left:24px;width:160px;height:72px;line-height:72px;text-align:center}
-#solid{top:24px;background:#10c080}
-#veil{top:112px;background:rgba(255,255,255,0.5)}
-#spinner{position:absolute;left:24px;top:200px;width:40px;height:40px;background:#f0a020;animation:turn 1s linear infinite}
-@keyframes turn{to{transform:rotate(1turn)}}
-#list{position:absolute;left:24px;top:260px;width:160px;height:28px}
-</style></head><body><div id="solid" class="block">interface</div><div id="veil" class="block">half</div>
-<select id="list"><option>one</option><option>two</option><option>three</option></select>
-<input id="field" style="position:absolute;left:24px;top:310px;width:220px"><input id="other" style="position:absolute;left:24px;top:350px;width:220px">
-<script src="WebFront.js"></script><script>
-if (location.hash === '#animated') document.body.insertAdjacentHTML('beforeend', '<div id="spinner"></div>');
-window.ui = { focus: id => document.getElementById(id).focus(), block: ms => { webFront.cppFunction('ui.blocking')(); setTimeout(() => { const end = Date.now() + Number(ms); while (Date.now() < end) {} }, 50); } };
-let pressed = 0;
-addEventListener('keydown', () => { document.getElementById('solid').style.background = ++pressed % 2 ? '#c04010' : '#10c080'; });
-for (const id of ['field', 'other']) {
-    const input = document.getElementById(id);
-    input.addEventListener('focus', () => { const box = input.getBoundingClientRect(); webFront.cppFunction('ui.field')(id, box.left, box.top, box.height); });
-    input.addEventListener('input', () => webFront.cppFunction('ui.typed')(id, input.value));
-}
-webFront.ready.then(() => webFront.cppFunction('ui.ready')());
-</script></body></html>)html";
 
 struct Options {
     double      seconds{4};
@@ -319,7 +295,7 @@ int run(const Options& options) {
     } folder;
     const auto root = folder.path / "page";
     std::filesystem::create_directories(root);
-    std::ofstream(root / "index.html") << page;
+    std::ofstream(root / "index.html") << interfacePage;
 
     Window window;
     if (!window.open(options.width, options.height)) {
@@ -803,28 +779,18 @@ int run(const Options& options) {
         }
         view->container->focus(true);
         loop.run(1500ms);  // warm-up
-        interfacemeasure::ProcessorTime processor;
-        processor.sample();
-        const auto  copiedAt = view->exchange.statistics().copies;
-        const auto  began    = std::chrono::steady_clock::now();
-        const auto  length   = std::chrono::duration<double>(options.seconds);
-        auto        nextKey = began, nextSample = began;
-        double      gpu        = 0;
-        std::size_t gpuSamples = 0;
-        bool        blocked    = false;
-        auto        stalledAt  = std::chrono::steady_clock::time_point{};  // when the page said it was about to stall
-        const auto  follow     = loop.turn;
-        loop.turn              = [&] {
+        const auto             copiedAt = view->exchange.statistics().copies;
+        const auto             began    = std::chrono::steady_clock::now();
+        const auto             length   = std::chrono::duration<double>(options.seconds);
+        auto                   nextKey  = began;
+        interfacemeasure::Load load;
+        bool                   blocked   = false;
+        auto                   stalledAt = std::chrono::steady_clock::time_point{};  // when the page said it was about to stall
+        const auto             follow    = loop.turn;
+        loop.turn                        = [&] {
             follow();
             const auto now = std::chrono::steady_clock::now();
-            if (now >= nextSample) {
-                processor.sample();
-                nextSample += 250ms;
-                if (const auto busy = interfacemeasure::gpuBusy()) {
-                    gpu += *busy;
-                    ++gpuSamples;
-                }
-            }
+            load.follow();
             if (options.inputs && now >= nextKey) {
                 nextKey += 250ms;
                 recorder.input();
@@ -848,18 +814,11 @@ int run(const Options& options) {
                                                                                                           : "shared")
                                       + (options.animated ? "-animated" : "-still") + (options.inputs ? "-inputs" : "") + (options.block ? "-blocked" : ""),
                              .clock = "CLOCK_MONOTONIC"};
-        trace.frames  = recorder.take();
-        trace.sources = {measure::Source::cpuClock, measure::Source::cpuClock, measure::Source::cpuClock, measure::Source::none};
-        // Only the person who runs it knows what shows the window.
-        const auto* kind = std::getenv("WEBFRONT_DISPLAY_KIND");
-        trace.display    = kind && std::string_view(kind) == "physical" ? measure::DisplayKind::physical
-                           : kind && std::string_view(kind) == "xvfb"   ? measure::DisplayKind::xvfb
-                                                                        : measure::DisplayKind::unknown;
-        trace.targetHz   = 60;
-        processor.sample();
-        trace.cpuPercent = 100 * processor.seconds() / std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-        if (gpuSamples > 0)
-            trace.gpuPercent = gpu / static_cast<double>(gpuSamples);
+        trace.frames   = recorder.take();
+        trace.sources  = {measure::Source::cpuClock, measure::Source::cpuClock, measure::Source::cpuClock, measure::Source::none};
+        trace.display  = interfacemeasure::declaredDisplay();
+        trace.targetHz = 60;
+        load.finish(trace);
         const auto processes = interfacemeasure::processTree();
         const auto memory    = interfacemeasure::proportionalMegabytes(processes);
         const auto copies    = view->exchange.statistics().copies - copiedAt;
@@ -879,19 +838,10 @@ int run(const Options& options) {
             std::cerr << "the measure is not valid: the page did not stall for its second during the run\n";
             return 1;
         }
-        const std::filesystem::path directory{options.measure};
-        std::filesystem::create_directories(directory);
-        const auto write = [&](const char* extension, const std::string& content) {
-            std::ofstream file(directory / (trace.name + extension));
-            file << content;
-            file.close();
-            if (!file)
-                std::cerr << "cannot write " << (directory / (trace.name + extension)).string() << '\n';
-            return static_cast<bool>(file);
-        };
         // The protocol's summary counts the copies of a frame; how many images of the interface the run copied is beside it.
-        const auto run = "{\"imagesCopied\":" + std::to_string(copies) + ",\"frames\":" + std::to_string(trace.frames.size()) + "}\n";
-        if (!write(".csv", measure::samplesCsv(trace)) || !write(".json", measure::toJson(measure::summarize(trace))) || !write(".run.json", run))
+        const auto run = "{\"imagesCopied\":" + std::to_string(copies) + ",\"frames\":" + std::to_string(trace.frames.size())
+                         + ",\"memoryMiB\":" + std::to_string(memory) + "}\n";
+        if (!interfacemeasure::write(options.measure, trace, run))
             return 1;
         std::printf("measure %s: %zu frames, %llu images copied, %.0f MiB (PSS, %zu processes)\n",
                     trace.name.c_str(),
@@ -1095,7 +1045,15 @@ int main(int argc, char** argv) {
                 options.fallback = true;
             else if (argument == "--block")
                 options.block = true;
-            else if (argument == "--measure")
+            else if (argument == "--size") {
+                const auto size = value();
+                char       rest = 0;
+                if (std::sscanf(size.c_str(), "%dx%d%c", &options.width, &options.height, &rest) != 2 || options.width < 256 || options.height < 256
+                    || options.width > 8192 || options.height > 8192) {
+                    std::cerr << "--size takes WIDTHxHEIGHT, from 256 to 8192\n";
+                    return 2;
+                }
+            } else if (argument == "--measure")
                 options.measure = value();
             else if (argument == "--engine-only")
                 options.engineOnly = true;
@@ -1131,7 +1089,7 @@ int main(int argc, char** argv) {
                              "[--kill-gpu-process] "
                              "[--ime | --ime-inject | "
                              "--ime-check table|compose] [--scale s] "
-                             "[--measure dir [--engine-only] "
+                             "[--size WxH] [--measure dir [--engine-only] "
                              "[--inputs]] [--seconds s] "
                              "[--device name] [--capture file.ppm]\n";
                 return 2;
