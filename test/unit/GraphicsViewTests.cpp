@@ -11,6 +11,7 @@
 
 #include <webfront/components/graphics/Session.hpp>
 #include <webfront/components/graphics/TestHost.hpp>
+#include <webfront/frontend/ServerOnly.hpp>
 #include <webfront/networking/TCPNetworkingStdnet.hpp>
 #include <webfront/system/DefaultFS.hpp>
 #include <webfront/testing/Bdd.hpp>
@@ -33,7 +34,6 @@ using namespace std::chrono_literals;
 
 namespace {
 using HostStdnet = webfront::networking::TCPStdnet;
-using SceneApp   = webfront::BasicWF<HostStdnet, webfront::fs::DefaultFS>;
 
 /// The control of a window that does nothing.
 struct BareWindow final : webfront::frontend::WindowControl {
@@ -53,6 +53,18 @@ AttachOptions proven(std::shared_ptr<webfront::ViewProofs> proofs, std::string u
         .listener     = {}
     };
 }
+
+/// A frontend that has second windows of its own, one of which `control` stands for.
+struct OwnWindows : webfront::frontend::ServerOnlyFrontend {
+    static webfront::frontend::SecondaryWindowControls& controls() {
+        static webfront::frontend::SecondaryWindowControls shown{webfront::frontend::UIExecutor{}};
+        return shown;
+    }
+    static webfront::frontend::WindowControlRef windowControl(std::string_view page) {
+        return controls().control(page);
+    }
+};
+using SceneApp = webfront::BasicWF<HostStdnet, webfront::fs::DefaultFS, webfront::http::DefaultBuffersPolicy, OwnWindows>;
 
 /// A page whose bridge presented `proof` and `pageId` in its handshake, as WebFront.js does in a hosted view.
 class ProvenPage {
@@ -375,6 +387,12 @@ const Scenario connectionsAndViews{"Only a connection that presents the proof of
                                            requireEqual(asked.back().page, std::string("other.html"));
                                            require(served.app.requestClose("other.html") && !served.app.requestClose("other.html"));
                                            requireEqual(closed, std::vector<std::string>{"other.html"});
+                                           // A window of the frontend shows that page after the hosted one: it is the one to answer.
+                                           require(served.app.windowControl("other.html").get().error() == WindowFailure::closed);
+                                           BareWindow own;
+                                           OwnWindows::controls().publish("other.html", own, hosted->uiExecutor());
+                                           require(served.app.windowControl("other.html").get() == &own);
+                                           OwnWindows::controls().retract("other.html", own);
 
                                            // The view goes: its page keeps no hand on the window.
                                            require(one->remount(first).has_value());
