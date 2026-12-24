@@ -8,6 +8,7 @@
 // LLM: the relay adds the token for this test alone; it is never written, and never part of a URL or a page
 
 #include "../../examples/mcp-measure/Bench.hpp"
+#include "../driver/TestFrontend.hpp"
 #include "../unit/McpHttpHarness.hpp"
 #include <webfront/mcp/Application.hpp>
 
@@ -106,7 +107,10 @@ int main(int argc, char** argv) {
         measure_example::Bench bench;
         std::atomic<bool>      passed{false};
         {
-            webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>, WEBFRONT_TEST_FRONTEND> app;
+            webfront::BasicWFWithFrontend<webfront::NetProvider,
+                                          webfront::fs::Multi<webfront::fs::IndexFS>,
+                                          webfront::testdriver::TestFrontend<WEBFRONT_TEST_FRONTEND>>
+                app;
             measure_example::declare(app, bench);
             app.cppFunction(
                 "report",

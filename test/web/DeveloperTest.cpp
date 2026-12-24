@@ -11,6 +11,7 @@
 #include "../../examples/life/LifeWatches.hpp"
 #include "../../examples/life/react/LifeReact.hpp"
 #include "../driver/RequestLog.hpp"
+#include "../driver/TestFrontend.hpp"
 #include "../unit/TemporaryDirectory.hpp"
 #include <webfront/Commands.hpp>
 #include <webfront/utils/Json.hpp>
@@ -352,7 +353,7 @@ constexpr auto runScript =
 
 // A part is a process of its own: its project, its origin, its bridge, its commands and its visible window.
 class Part {
-    using App = webfront::BasicDeveloperApp<WEBFRONT_TEST_FRONTEND, FixturesFS>;
+    using App = webfront::BasicDeveloperApp<webfront::testdriver::TestFrontend<WEBFRONT_TEST_FRONTEND>, FixturesFS>;
 
 public:
     Part(const std::filesystem::path& fixtures, Mode selected)

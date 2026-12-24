@@ -8,6 +8,7 @@
 // LLM: real-browser test of webfront/components/video; the CTest timeout ends a page that draws nothing
 
 #include "../../examples/host-loop/HostLoopUI.hpp"
+#include "../driver/TestFrontend.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -239,8 +240,10 @@ int main(int argc, char** argv) {
                 {boing::Engine::cpu, false, glass, 0},
                 2
             };
-            webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>, WEBFRONT_TEST_FRONTEND> app{
-                webfront::WebFrontConfig{.window = {.sharedImages = shared}}};
+            webfront::BasicWFWithFrontend<webfront::NetProvider,
+                                          webfront::fs::Multi<webfront::fs::IndexFS>,
+                                          webfront::testdriver::TestFrontend<WEBFRONT_TEST_FRONTEND>>
+                app{webfront::WebFrontConfig{.window = {.sharedImages = shared}}};
             boing::install(app, host, encoders, jpegs, shared);
             app.cppFunction("probe.done", [&](std::string stats, std::uint32_t at4, std::uint32_t atTop, std::string) {
                 shown  = std::move(stats);

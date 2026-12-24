@@ -160,9 +160,10 @@ inline std::string measuredWindow(webfront::frontend::cocoasurface::Window& wind
 inline int runMacWindow(double                                                                           seconds,
                         std::uint32_t                                                                    load,
                         double                                                                           rate,
-                        std::function<std::string(webfront::frontend::cocoasurface::Window&, Controls&)> drive   = {},
-                        const MacMeasure&                                                                measure = {},
-                        MetalEngine::Shading                                                             shading = MetalEngine::Shading::gpu) {
+                        std::function<std::string(webfront::frontend::cocoasurface::Window&, Controls&)> drive    = {},
+                        const MacMeasure&                                                                measure  = {},
+                        MetalEngine::Shading                                                             shading  = MetalEngine::Shading::gpu,
+                        bool                                                                             discreet = false) {
     using namespace std::chrono_literals;
     namespace gfx   = webfront::graphics;
     namespace cocoa = webfront::frontend::cocoasurface;
@@ -170,6 +171,7 @@ inline int runMacWindow(double                                                  
 
     cocoa::Options windowOptions;
     windowOptions.title    = "WebFront native rendering (Metal)";
+    windowOptions.discreet = discreet;  // for the tests, on a machine someone is using
     auto       window      = cocoa::Window::create(windowOptions);
     const auto environment = window->environment();
     if (!environment.metal) {

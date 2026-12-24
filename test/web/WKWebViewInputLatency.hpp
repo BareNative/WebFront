@@ -12,6 +12,7 @@
 #include "../../examples/native-rendering/MetalEngine.hpp"
 #include "../../examples/native-rendering/Presenter.hpp"
 #include "../../examples/native-rendering/ServerOnlyFrontend.hpp"
+#include "../driver/TestFrontend.hpp"
 #include <webfront/components/graphics/Desktop.hpp>
 #include <webfront/components/graphics/Measure.hpp>
 #include <webfront/frontend/WKWebViewSurface.hpp>
@@ -125,8 +126,9 @@ inline std::vector<Cell> measurePath(Path path, int samples, int blockedSamples,
     using App              = webfront::WebFrontWithFrontend<nativerender::ServerOnlyFrontend>;
     const bool     overlay = path != Path::toolkit;
     cocoa::Options options;
-    options.title  = "WebFront input latency";
-    options.layout = overlay ? cocoa::Layout::overlay : cocoa::Layout::panel;
+    options.title    = "WebFront input latency";
+    options.layout   = overlay ? cocoa::Layout::overlay : cocoa::Layout::panel;
+    options.discreet = webfront::testdriver::discreetWindows();
     if (overlay)
         options.configureView = configure;
     auto window = cocoa::Window::create(options);

@@ -116,6 +116,9 @@ struct Options {
     /// a sleeping display, a headless runner): frames are then submitted and complete, but nothing is displayed, and the geometry
     /// says so no longer. Never for an application: a window that is not seen should not be presented into.
     bool ignoreOcclusion{false};
+    /// For automated tests on a machine someone is using: the window is drawn but transparent, and takes neither the keyboard,
+    /// the mouse nor the front (`ViewOptions::discreet`).
+    bool discreet{false};
     /// The rules every navigation of the view obeys; the application's own origin is the one of the view's URL.
     ContentPolicy contentPolicy{};
     /// Runs on each web view the window makes, before it loads anything, with the `WKWebView`. WebFront itself uses public API only,
@@ -287,8 +290,13 @@ public:
 
     /// Shows the window and brings it to the front.
     void show() {
+        if (settings.discreet) {
+            cocoa::makeDiscreet(window);
+            cocoa::keepUncovered(window);
+        }
         msg<void>(window, "makeKeyAndOrderFront:", static_cast<id>(nullptr));
-        msg<void>(application, "activateIgnoringOtherApps:", static_cast<BOOL>(true));
+        if (!settings.discreet)
+            msg<void>(application, "activateIgnoringOtherApps:", static_cast<BOOL>(true));
         layoutPanes();
         schedule();
     }
@@ -511,7 +519,9 @@ private:
         if (!application)
             throw std::runtime_error("WKWebViewSurface: no NSApplication (a WindowServer session is required)");
         // A program that has not set a policy is a background process for AppKit: give it a Dock tile and windows that can show.
-        if (msg<long>(application, "activationPolicy") == 2L)
+        if (settings.discreet)
+            msg<BOOL>(application, "setActivationPolicy:", 2L);
+        else if (msg<long>(application, "activationPolicy") == 2L)
             msg<BOOL>(application, "setActivationPolicy:", 0L);
         msg<void>(application, "finishLaunching");
         if (settings.withoutMetal) {
@@ -525,7 +535,8 @@ private:
             {                                   0,                                     0},
             {static_cast<CGFloat>(settings.width), static_cast<CGFloat>(settings.height)}
         };
-        window = msg(msg(classNamed("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:", bounds, 15UL, 2UL, static_cast<BOOL>(false));
+        const auto windowClass = settings.discreet ? reinterpret_cast<id>(cocoa::discreetWindowClass()) : classNamed("NSWindow");
+        window                 = msg(msg(windowClass, "alloc"), "initWithContentRect:styleMask:backing:defer:", bounds, 15UL, 2UL, static_cast<BOOL>(false));
         if (!window)
             throw std::runtime_error("WKWebViewSurface: cannot create the window (a WindowServer session is required)");
         msg<void>(window, "setReleasedWhenClosed:", static_cast<BOOL>(false));
