@@ -8,10 +8,11 @@
 | 1.1 | 2026-12-18 | Proposée | Ambroise Leclerc | iOS tranché (#1097) : le frontend iOS n'a aucun code hôte compilé, donc aucun `platform/ios/` et aucun XCFramework ; le Swift Package est engendré depuis l'installation, hors de la racine du dépôt, et la liste fermée de la racine n'est pas modifiée. | Branche `1097-ios-distribution` |
 | 1.2 | 2026-12-19 | Proposée | Ambroise Leclerc | Android tranché pour le paquet (#1087) : `platform/android/` (liste fermée de la racine amendée), AAR en Java sans binaire natif, module Prefab en en-têtes seuls (stdnet et stdexec fusionnés), version de l'hôte lue dans les en-têtes et refus d'un écart par `WebFrontHost.requireHeaders`. L'hôte ne contient pas encore de frontend (#1083, #1084). | Branche `1087-android-aar` |
 | 1.3 | 2026-12-21 | Proposée | Ambroise Leclerc | Publication de l'AAR tranchée par le mainteneur (#1087) : une release l'attache en archive d'un répertoire Maven avec son SHA-256 (`ReleaseVersion.yml`), sans registre public ; Maven Central est prévu quand le projet sera viabilisé. | Branche `1087-android-aar-release-asset` |
+| 1.4 | 2026-12-24 | Proposée | Ambroise Leclerc | SwiftUI tranché (#1134) : la bibliothèque n'offre pas de vue `UIViewControllerRepresentable`, qui serait du Swift compilé par WebFront ; le guide donne celle que l'application écrit, et le simulateur la vérifie. L'absence d'XCFramework est confirmée : il n'y a rien de compilé à y mettre. | Branche `1134-ios-decisions` |
 
 ## État et chronologie
 
-**Proposée** le **2026-12-18** (issue #1102), révisée le **2026-12-21**. Les paquets iOS (#1097) et Android (#1087) ont chacun construit un projet
+**Proposée** le **2026-12-18** (issue #1102), révisée le **2026-12-24**. Les paquets iOS (#1097) et Android (#1087) ont chacun construit un projet
 consommateur depuis leur paquet ; la décision sera acceptée quand leurs frontends l'auront confirmée. Les points marqués **à trancher** attendent une mesure ou le choix du mainteneur.
 
 ## Contexte
@@ -47,7 +48,8 @@ est une liste fermée (cas `RepositoryLayout`). Le format de fil (`WebFront.js`,
    politique de contenu et n'expose aucune API applicative : ces rôles restent au C++ des en-têtes, pour que le
    comportement d'une plateforme soit celui que les suites communes prouvent.
 3. **Le plus possible en en-têtes.** Le frontend iOS suit la technique du frontend macOS et partage son code WebKit ; il
-   n'a pas de code hôte compilé tant que les API publiques d'UIKit s'atteignent ainsi. Du côté Android, la partie JNI est
+   n'a pas de code hôte compilé tant que les API publiques d'UIKit s'atteignent ainsi. Une vue SwiftUI ne
+   s'écrit qu'en Swift : l'application la tient (`docs/IOS.md`), sur un contrôleur qu'elle garde. Du côté Android, la partie JNI est
    en en-têtes (`RegisterNatives`), seule la partie Kotlin ne l'est pas.
 4. **Le code hôte vit dans ce dépôt, hors de `include/`**, sous `platform/<plateforme>/` (`platform/android/` d'abord),
    versionné, relu et testé avec les en-têtes dont il dépend. La liste fermée de la racine et le cas `RepositoryLayout`

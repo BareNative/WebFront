@@ -53,11 +53,37 @@ int main(int argc, char** argv) {
   and returns to the main thread for the engine. The completion rules are those of the HTML path ([ASYNC_EXECUTION](ASYNC_EXECUTION.md));
   no difference was found. The public API shows `void*` for view controllers and no Objective-C type: a Swift host (a target of the Swift Package, compiled with C++ interoperability or an Objective-C++ file) passes
   `Unmanaged.passUnretained(controller).toOpaque()`.
-- **SwiftUI.** No `UIViewRepresentable` is provided: a SwiftUI application wraps a `UIViewController` of its own and passes it to
-  `attachTo()`. The application decides how its views are made; WebFront never owns a controller.
+- **SwiftUI.** The library has no SwiftUI view: see [below](#in-a-swiftui-application) for the few lines an application writes.
 - **`directView` is required.** The HTTP path would need a listening socket; use it only to debug the page from a browser.
 - **Distribution.** Use an embedded provider (`NativeAppWithAssets<Provider>`): the application starts no development server and
   downloads nothing at run time.
+
+## In a SwiftUI application
+
+WebFront is headers of C++: a SwiftUI view would be Swift that it compiles for you, which [ADR-033](adr/ADR-033-distribution-par-plateforme.md)
+leaves out while UIKit is reached without it. The application writes the view, over a controller that it keeps:
+
+```swift
+@MainActor
+final class WebFrontPage {
+    static let shared = WebFrontPage()
+    let controller = UIViewController()
+    private init() { webfront_start(Unmanaged.passUnretained(controller).toOpaque()) }  // C++: attachTo(controller), then show()
+}
+
+struct WebFrontView: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController { WebFrontPage.shared.controller }
+    func updateUIViewController(_ controller: UIViewController, context: Context) {}
+}
+```
+
+- **Keep the controller**, as `shared` does here. SwiftUI removes and makes its views as it likes; with a controller of its own the page,
+  its state and its `UI` stay when the view goes and comes back. `attachTo()` does not retain the controller.
+- `webfront_start` is a C function of the application (`extern "C"`), declared in its bridging header: Swift needs no C++ interoperability.
+- The scene is SwiftUI's own: do not name `WebFrontSceneDelegate` in the `Info.plist`, nor call `runUIKitApplication()`.
+
+`test/mobile/swiftui/` is that application, which `test/mobile/RunIosSwiftUI.sh` builds with `swiftc` and runs on the simulator in CI: the
+page calls C++, SwiftUI hides the view and shows it again, and the page must still be the same one.
 
 ## What it does
 
@@ -127,6 +153,9 @@ Inspector and the console. Turn it off for a distributed application.
 
 ## Limits
 
+- No native rendering surface (ADR-031): a scene of the application drawn with Metal beside the page or under it has no adapter here. The
+  frontend it was waiting for exists; what is missing is a container that lends a `CAMetalLayer` of the scene, its geometry with the safe areas
+  and the keyboard, its suspension in the background before the release deadline of the system, and a device to qualify it on (#904).
 - One page per scene; no secondary windows, window control or menus (`WindowOptions` is ignored).
 - Reading the bytes of a refused attachment with `fetch`, right after the refused navigation, fails now and then (`Load failed`); `RunUIKitDirectView.sh` records it without failing, and requires that the page stays alive.
 - Suspension was not observed on a real device; do not rely on more than the table above.
@@ -135,7 +164,7 @@ Inspector and the console. Turn it off for a distributed application.
 
 ## Tests
 
-CI runs them: `ios-simulator` on every pull request (unit scenarios, one process each through `RunUnitScenarios.sh` as CTest does on a desktop, since several scenarios assume they are alone with the static state of the mock sockets; `RunUIKitDirectView.sh`, `RunUIKitLifecycle.sh`, on the simulator of the macOS runner), `ios-life` on every pull request (the examples) and `ios-consumer` weekly and into `master` (`RunIosConsumer.sh`). `test/mobile/BootSimulator.sh` boots a simulator for them. A failing job fails the check; nothing is skipped silently.
+CI runs them: `ios-simulator` on every pull request (unit scenarios, one process each through `RunUnitScenarios.sh` as CTest does on a desktop, since several scenarios assume they are alone with the static state of the mock sockets; `RunUIKitDirectView.sh`, `RunUIKitLifecycle.sh`, `RunIosSwiftUI.sh`, on the simulator of the macOS runner), `ios-life` on every pull request (the examples) and `ios-consumer` weekly and into `master` (`RunIosConsumer.sh`). `test/mobile/BootSimulator.sh` boots a simulator for them. A failing job fails the check; nothing is skipped silently.
 
 `test/mobile/` builds the unit scenarios that need nothing of a desktop and `webfront_uikit_direct_view`, a real application that
 `test/mobile/RunUIKitDirectView.sh` installs on a booted simulator: it checks the handshake over the channel, calls in both directions,
