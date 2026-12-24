@@ -10,6 +10,7 @@
 #pragma once
 #include <webfront/WebFront.hpp>
 
+#include <cstddef>
 #include <cstdlib>
 #include <memory>
 #include <string_view>
@@ -23,8 +24,19 @@ inline constexpr bool visibleWindows = true;
 // using the machine (ViewOptions::discreet, WKWebView only). The macOS runner of a maintainer's own Mac sets it.
 inline bool discreetWindows() {
     static const bool asked = [] {
+#if defined(_MSC_VER)
+        // std::getenv is deprecated for MSVC (C4996, an error with /WX); _dupenv_s copies the value.
+        char*       value = nullptr;
+        std::size_t size  = 0;
+        if (_dupenv_s(&value, &size, "WEBFRONT_TEST_DISCREET_WINDOWS") != 0 || !value)
+            return false;
+        const bool discreet = std::string_view(value) == "1";
+        std::free(value);
+        return discreet;
+#else
         const char* value = std::getenv("WEBFRONT_TEST_DISCREET_WINDOWS");
         return value && std::string_view(value) == "1";
+#endif
     }();
     return asked;
 }
