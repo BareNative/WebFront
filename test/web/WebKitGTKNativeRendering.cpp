@@ -519,6 +519,9 @@ int input() {
         if (!field || !list)
             return "the elements of the test were not added";
         pointer.click(*field);
+        // On a loaded machine the page takes the click after the keys, which then go nowhere.
+        if (!waitFor(window, "String(document.activeElement.id === 'typed')", "true"))
+            return "a click on the field of the page did not focus it";
         pointer.type("abc");
         if (!waitFor(window, "document.getElementById('typed').value", "abc"))
             return "what was typed did not arrive in the field of the page";
