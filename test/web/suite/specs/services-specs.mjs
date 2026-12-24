@@ -9,6 +9,7 @@ function fakeBridge(answers = {}) {
         calls,
         cppFunction: name => async (...values) => {
             const short = name.replace('webfront.services.window.', '').replace('webfront.services.preferences.', '');
+            if (short === 'contract') return answers.contract ?? 1;
             calls.push([short, ...values]);
             const answer = answers[short];
             if (answer instanceof Error) throw answer;
@@ -76,7 +77,8 @@ describe('Optional @webfront/services package', () => {
 
     it('routes a selection to the menu it was made in, whatever calls are unanswered', async () => {
         const target = {}, selected = [], sent = [];
-        const bridge = {cppFunction: () => (...values) => new Promise((resolve, reject) => sent.push({generation: values.at(-1), resolve, reject}))};
+        const bridge = {cppFunction: name => (...values) => name.endsWith('.contract') ? Promise.resolve(1)
+            : new Promise((resolve, reject) => sent.push({generation: values.at(-1), resolve, reject}))};
         const view = windowService({bridge, target});
         for (const source of ['setMenu', 'setTray']) {
             const set = name => source === 'setMenu' ? view.setMenu([], () => selected.push(name))
@@ -207,7 +209,8 @@ describe('Optional @webfront/services package', () => {
         const pendingCalls = [];
         let relinked = null;
         const lossy = {
-            cppFunction: () => () => new Promise((resolve, reject) => pendingCalls.push({resolve, reject})),
+            cppFunction: name => () => name.endsWith('.contract') ? Promise.resolve(1)
+                : new Promise((resolve, reject) => pendingCalls.push({resolve, reject})),
             onReconnect: handler => {
                 relinked = handler;
                 return () => {};
@@ -263,6 +266,7 @@ describe('Optional @webfront/services package', () => {
                 if (short === 'get') return [kept.has(values[0]), kept.get(values[0]) ?? ''];
                 if (short === 'remove') return void kept.delete(values[0]);
                 if (short === 'clear') return void kept.clear();
+                if (short === 'contract') return 1;
                 return [...kept];
             },
         };
@@ -288,6 +292,34 @@ describe('Optional @webfront/services package', () => {
         await settings.clear();
         expect(await settings.all()).toEqual({});
         expect(() => preferences({bridge: null})).toThrowError(TypeError);
+    });
+
+    it('says once on the console that the page and the library do not go together', async () => {
+        const said = spyOn(console, 'warn');
+        const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+        const agreed = windowService({bridge: fakeBridge({title: 'T'}), target: {}});
+        await agreed.title();
+        await settle();
+        expect(said).not.toHaveBeenCalled();
+        agreed.dispose();
+
+        const bridge = fakeBridge({title: 'T', contract: 7});
+        const older = windowService({bridge, target: {}});
+        expect(await older.title()).toBe('T');  // the call itself is answered as before
+        await older.title();
+        await settle();
+        expect(said).toHaveBeenCalledOnceWith(jasmine.stringMatching(/expects contract 1 of webfront\.services\.window, the application answers 7\./));
+        older.dispose();
+
+        // A library without the function, and an application that lost its connection, which says nothing of the contract.
+        said.calls.reset();
+        for (const [code, times] of [['webfront.notFound', 1], ['webfront.disconnected', 0]]) {
+            const failing = {cppFunction: () => async () => { throw Object.assign(new Error('failed'), {code}); }};
+            await expectAsync(preferences({bridge: failing}).get('a')).toBeRejectedWithError('failed');
+            await settle();
+            expect(said).toHaveBeenCalledTimes(times);
+            said.calls.reset();
+        }
     });
 
     it('gives the refusals of the preferences service their code', async () => {

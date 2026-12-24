@@ -6,6 +6,7 @@
 # exist, or not, once the command ended.
 # SLEEP_ENVIRONMENT uses a tiny compatible archive whose command records its start before sleeping; EXPECT_FILE
 # requires that record after the watchdog exits. Real packaged-script execution is covered by the other driver cases.
+# ENVIRONMENT is an archive, or `sources`: the one the driver finds by itself where the SelfBuild test wrote it.
 # PROVISION is the provision.json of ENVIRONMENT, from which an INTEGRITY left empty is read when the test runs.
 # PROFILE is a directory for the browser's own persistent state (WebKitGTK/WebView2 profiles), emptied first: a browser reuses the
 # modules it loaded by URL, and the first page that loads another environment through the same profile fails with
@@ -41,7 +42,7 @@ if(FORGE)
     webfront_file_sri("${ENVIRONMENT}" INTEGRITY)
 endif()
 
-if(PROVISION AND ENVIRONMENT AND NOT INTEGRITY AND NOT FORGE)
+if(PROVISION AND ENVIRONMENT AND NOT ENVIRONMENT STREQUAL "sources" AND NOT INTEGRITY AND NOT FORGE)
     file(READ "${PROVISION}" provision)
     string(JSON INTEGRITY GET "${provision}" integrity)
 endif()
@@ -90,7 +91,9 @@ if(RENAME_ENTRY)
 endif()
 
 set(arguments --project "${PROJECT}")
-if(ENVIRONMENT)
+if(ENVIRONMENT STREQUAL "sources")
+    list(APPEND arguments --environment sources)
+elseif(ENVIRONMENT)
     list(APPEND arguments --environment "${ENVIRONMENT}" --integrity "${INTEGRITY}")
 endif()
 if(REGISTRY)

@@ -25,8 +25,9 @@ export function lockedFile(lock, name, file) {
     return `${packageRoot}/${node.key}/${file}`;
 }
 
-// @webfront/regions is the page side of graphics::RegionChannel: it must match the library, and no registry serves it.
-const builtinPackages = {'@webfront/regions': 'js/regions'};
+// The page side of what include/webfront/ offers as an option: it must match the library, and no registry serves it. Every
+// package of js/ is here (the BuiltinPackages CTest case).
+const builtinPackages = ['js/pty', 'js/react', 'js/regions', 'js/services', 'js/store'];
 
 // Written next to the sources of every starter by `wf create`, as AGENTS.md: the model (C++ with a TypeScript interface in
 // ui/, developed with wf dev) and how an agent runs wf itself. CMake writes the same file for a project that embeds
@@ -61,11 +62,12 @@ export default async function (context) {
         build.onResolve({filter: /^crypto$/}, () => ({path: 'crypto', namespace: 'empty'}));
     }};
     // The packages the environment provides to a project that has not locked them (environment/builtins.mjs).
-    const builtins = {};
-    for (const [name, directory] of Object.entries(builtinPackages)) {
-        builtins[name] = {};
-        for (const file of ['package.json', 'index.mjs', 'index.d.ts', 'LICENSE'])
-            builtins[name][file] = await project.readText(`${directory}/${file}`);
+    const builtins = {license: await project.readText('LICENSE'), packages: {}};
+    for (const directory of builtinPackages) {
+        const files = {};
+        for (const file of ['package.json', 'index.mjs', 'index.d.ts'])
+            files[file] = await project.readText(`${directory}/${file}`);
+        builtins.packages[JSON.parse(files['package.json']).name] = files;
     }
     const bundle = async (entry, options = {}) => {
         options = {...options, define: {...options.define, __WEBFRONT_BUILTINS__: JSON.stringify(builtins)}};

@@ -229,6 +229,15 @@ inline Options parse(int argc, char** argv) {
     }
     if (std::ranges::any_of(splitCommands(options.command), &std::vector<std::string>::empty))
         throw UsageError("A wf command is required");
+    if (options.environment == "sources" && !options.integrity) {
+#ifdef WEBFRONT_SOURCES_ENVIRONMENT
+        // Its integrity is in the provision.json written beside it, which run() reads.
+        options.environment = std::filesystem::path(WEBFRONT_SOURCES_ENVIRONMENT) / "environment.tgz";
+        return options;
+#else
+        throw UsageError("This driver was built without the path of the environment of the sources");
+#endif
+    }
     if (options.environment.has_value() != options.integrity.has_value())
         throw UsageError("--environment and --integrity go together");
 #if defined(WEBFRONT_BOOTSTRAP_ARCHIVE) && defined(WEBFRONT_BOOTSTRAP_INTEGRITY)
@@ -240,6 +249,21 @@ inline Options parse(int argc, char** argv) {
     if (!options.environment)
         throw UsageError("Pass --environment and --integrity: no bootstrap archive was provisioned at build time");
     return options;
+}
+
+/// The integrity that the build of an environment wrote beside its archive.
+inline std::string provisionedIntegrity(const std::filesystem::path& archive) {
+    std::ifstream     file(archive.parent_path() / "provision.json", std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(file), {}};
+    std::string       integrity;
+    json::Reader      reader{text};
+    reader.object([&](const std::string& key) {
+        if (key == "integrity")
+            integrity = reader.string();
+        else
+            reader.skipValue();
+    });
+    return integrity;
 }
 
 // Where DriverFS finds what it serves: a filesystem provider is built from the project directory alone, and this process
@@ -560,6 +584,8 @@ int run(const Options& options, Setup&& setup = {}) {
     static_assert(frontend::CanRequestClose<DriverFrontend<Frontend>>, "The driver closes its window with requestClose()");
     if (!std::filesystem::is_regular_file(*options.environment)) {
         std::cerr << "Bootstrap environment archive not found: " << *options.environment << '\n';
+        if (!options.integrity)
+            std::cerr << "Build it from the sources first: ctest --test-dir <build> -R '^SelfBuild$'\n";
         return bootstrapStatus;
     }
     if (!std::filesystem::is_directory(options.project)) {
@@ -569,6 +595,8 @@ int run(const Options& options, Setup&& setup = {}) {
     sources() = {std::filesystem::canonical(*options.environment), options.registryDirectory};
     if (sources().registry)
         sources().registry = std::filesystem::canonical(*sources().registry);
+
+    const auto integrity = options.integrity ? *options.integrity : provisionedIntegrity(*options.environment);
 
     const auto started = std::chrono::steady_clock::now();
     const auto phase   = [&](std::string_view name) {
@@ -616,7 +644,7 @@ int run(const Options& options, Setup&& setup = {}) {
     setup.configure(app);
     app.bootstrap("developer",
                   {.environment       = "/driver/environment.tgz",
-                   .integrity         = *options.integrity,
+                   .integrity         = integrity,
                    .registry          = options.registryDirectory ? std::optional<std::string>{"/driver/registry/"} : std::nullopt,
                    .manifestDirectory = options.manifestDirectory});
 
@@ -714,7 +742,8 @@ int main(int argc, char** argv, std::string_view program, Setup&& setup = {}) {
 #endif
         return run<Frontend>(parse(argc, argv), std::forward<Setup>(setup));
     } catch (const UsageError& error) {
-        std::cerr << program << ": " << error.what() << "\nUsage: " << program << " --project <dir> [--environment <archive> --integrity <sha512-...>] "
+        std::cerr << program << ": " << error.what() << "\nUsage: " << program
+                  << " --project <dir> [--environment <archive> --integrity <sha512-...> | --environment sources] "
                   << "[--registry-dir <dir>] [--report <file>] [--timeout <seconds>] [--command-timeout <seconds>] [--] <wf command> "
                      "[arguments...] [--then <wf command> [arguments...]]...\n";
         return usageStatus;

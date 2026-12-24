@@ -50,7 +50,8 @@ renders a C++ state store without a UI library): `app` is a minimal TypeScript i
 ```text
 wf create app            # writes ui/main.ts and ui/style.css; never replaces an existing ui/
 wf init                  # writes webfront.project.json, the manifest every other command reads
-wf install <package>     # only when the interface imports npm packages (wf create lists the starter's)
+wf install <package>     # only when the interface imports npm packages (wf create lists the starter's), not for the @webfront/*
+                         # packages of WebFront's own features: wf provides them, import them by name
 wf dev ui/main.ts        # builds, shows the interface in the window and rebuilds on every save
 wf check                 # type check (needs tsconfig.json and `wf install typescript`)
 wf test                  # Jasmine specs listed in "test": {"specs": [...]} (needs `wf install jasmine-core`);

@@ -49,8 +49,13 @@ public:
     /// page with setMenu or setTray) of the menu a selection was made in. `source` is "application", "context", "tray" or "global"; `id` is empty for a
     /// dismissed context menu.
     static constexpr const char* eventFunction = "webfrontWindowEvents";
+    /// What the page side is compared with (windowContract of js/services/index.mjs): raised on both sides when a function is added or changed.
+    static constexpr std::int32_t contract = 1;
 
     explicit Window(App& app) : application(app) {
+        application.cppFunction("webfront.services.window.contract", [] {
+            return contract;
+        });
         add<std::vector<std::string>>("features", [](frontend::WindowControl& window) {
             return window.features().names();
         });

@@ -296,9 +296,14 @@ class Preferences {
 
 public:
     using Entry = std::tuple<std::string, std::string>;
+    /// What the page side is compared with (preferencesContract of js/services/index.mjs): raised on both sides when a function is added or changed.
+    static constexpr std::int32_t contract = 1;
 
     Preferences(App& app, PreferencesOptions options)
         : state(std::make_shared<State>(options.everyConnection, PreferenceStore::fileOf(options.name, std::move(options.directory)))) {
+        app.cppFunction("webfront.services.preferences.contract", [] {
+            return contract;
+        });
         // The functions hold the state: the application may still call them after this object is gone.
         app.cppFunction("webfront.services.preferences.all", [state = state](UI caller) {
             state->require(caller);
