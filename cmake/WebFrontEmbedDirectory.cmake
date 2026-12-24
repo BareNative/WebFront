@@ -99,7 +99,7 @@ wchar_t;while;xor;xor_eq;")
         list(SUBLIST components 1 -1 inner)
         # A type, an alias (using NAME =), a concept or an enumeration may not take a name of the namespace or the class;
         # a namespace may only meet the class (reopening webfront::fs is the point).
-        set(names "${ARG_CLASS}|${ARG_CLASS}Contents")
+        set(names "${ARG_CLASS}")
         foreach(component IN LISTS inner)
             string(APPEND names "|${component}")
         endforeach()
