@@ -60,6 +60,19 @@ bool pumpUntil(win32::Window& window, Done&& done, std::chrono::milliseconds wit
     return true;
 }
 
+/// Waits for the page of `view`, longer than the view gives the runtime to make its controller: on a machine that has not started WebView2
+/// yet, its processes alone take up to eight seconds, and the view says itself when they never come (#1115).
+void awaitPage(win32::Window& window, win32::detail::View& view) {
+    const bool loaded = pumpUntil(
+        window,
+        [&] {
+            return (view.created() && !view.loading()) || !view.failure().empty();
+        },
+        win32::detail::View::makeTimeout + 10s);
+    require(view.failure().empty(), "the page never loaded: " + view.failure());
+    require(loaded, view.created() ? "the page never loaded: its controller was made" : "the page never loaded: no controller was made");
+}
+
 /// Shows `window` and gives Windows a moment to call it visible.
 void settle(win32::Window& window) {
     window.show();
@@ -209,11 +222,7 @@ int scene() {
     auto  run  = start();
     auto  html = run.window->mountHtml("<!doctype html><body style='margin:0'>page</body>");
     auto& view = static_cast<win32::detail::View&>(*html);
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the page never loaded: " + view.failure());
+    awaitPage(*run.window, view);
     const auto snapshot = run.session.surface().snapshot();
     require(snapshot.generation != 0, "no surface");
     const auto top   = run.window->nativeWindow();
@@ -273,11 +282,7 @@ int windowControls() {
     auto& window       = *run.window;
     auto  html         = window.mountHtml("<!doctype html><body style='margin:0;background:#e01010'></body>");
     auto& view         = static_cast<win32::detail::View&>(*html);
-    require(pumpUntil(window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the page never loaded: " + view.failure());
+    awaitPage(window, view);
     const auto titled = [&](std::wstring_view wanted) {
         wchar_t text[64]{};
         GetWindowTextW(window.nativeWindow(), text, 64);
@@ -362,11 +367,7 @@ int resize() {
     auto  run  = start();
     auto  page = run.window->mountHtml("<!doctype html><body style='margin:0'><input id='box'><button id='go'>go</button></body>");
     auto& view = static_cast<win32::detail::View&>(*page);
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the page never loaded: " + view.failure());
+    awaitPage(*run.window, view);
     for (const auto [width, height] : {
              std::pair{600, 420}, // each fits a 1024-pixel desktop with the panel beside it: a window is never larger than the screen
              std::pair{540, 380},
@@ -575,11 +576,7 @@ int page() {
         "<!doctype html><body style='margin:0'><button id='go' style='position:absolute;left:10px;top:10px;width:80px;height:40px'>go</button>"
         "<script>window.clicks=0;document.getElementById('go').onclick=()=>{window.clicks++};</script></body>");
     auto& view = static_cast<win32::detail::View&>(*html);
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the page never loaded: " + view.failure());
+    awaitPage(*run.window, view);
     const auto scale = run.session.surface().snapshot().geometry->scale;
     // A click on the button, as the window of the web view receives it: the page counts it.
     click(*run.window, static_cast<int>(50 * scale), static_cast<int>(30 * scale));
@@ -1299,11 +1296,7 @@ int overlayInput() {
                                    "<script>window.clicks=0;window.moves=0;window.wheels=0;document.getElementById('go').onclick=()=>{window.clicks++};"
                                    "addEventListener('mousemove',()=>{window.moves++});addEventListener('wheel',()=>{window.wheels++});</script></body>");
     auto& view = static_cast<win32::detail::View&>(*html);
-    require(pumpUntil(*window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the page never loaded: " + view.failure());
+    awaitPage(*window, view);
     const auto bounds = window->panelRect();
     const auto scene  = window->scenePixels();
     require(bounds.right - bounds.left == scene.first && bounds.bottom - bounds.top == scene.second, "the page does not cover the scene");
@@ -1401,11 +1394,7 @@ HudRun hudRun(bool overlay, bool animated) {
     hud       += "</script></body>";
     auto  html = window->mountHtml(hud);
     auto& view = static_cast<win32::detail::View&>(*html);
-    require(pumpUntil(*window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the HUD never loaded: " + view.failure());
+    awaitPage(*window, view);
     nativerender::Controls           controls{nativerender::Settings{.load = 2}};
     nativerender::Presenter::Options presenting;
     presenting.frameInterval = std::chrono::microseconds{16667};
@@ -1455,11 +1444,7 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
     }
     auto  html = window->mountHtml(inputregression::page(over));
     auto& view = static_cast<win32::detail::View&>(*html);
-    require(pumpUntil(*window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the page never loaded: " + view.failure());
+    awaitPage(*window, view);
     window->pumpFor(500ms);
     if (byHand) {
         inputregression::Desktop hand;
