@@ -1296,14 +1296,18 @@ public:
     /// interface thread: `notOpen` until that window opens, `closed` once it closed. `unsupported` for a frontend without
     /// secondary windows, unless a window that a host made (viewProofs()) showed that page.
     [[nodiscard]] frontend::WindowControlRef windowControl(std::string_view page) const {
-        if (hostedPages->knows(page))
+        if (hostedPages->holderOf(page))
             return hostedPages->control(page);
         if constexpr (requires {
                           { Frontend::windowControl(page) } -> std::same_as<frontend::WindowControlRef>;
-                      })
-            return Frontend::windowControl(page);
-        else
-            return {};
+                      }) {
+            const auto control = Frontend::windowControl(page);
+            const auto now     = control.get();
+            if (now || now.error() != frontend::WindowFailure::notOpen || !hostedPages->knows(page))
+                return control;
+        }
+        // The frontend never showed that page: the window of a host that did, closed since, says so.
+        return hostedPages->knows(page) ? hostedPages->control(page) : frontend::WindowControlRef{};
     }
 
     /// Tells `handler` the page of each secondary window that closes from now on, whoever closed it (its user,
