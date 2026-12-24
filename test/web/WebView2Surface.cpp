@@ -279,8 +279,13 @@ int windowControls() {
     require(titled(L"caf\u00E9"), "the title given at the start is not that of the window");
     window.setTitle("renomm\xC3\xA9");
     require(titled(L"renomm\u00E9"), "the title did not change");
-    const auto dark = view.evaluate("String(matchMedia('(prefers-color-scheme: dark)').matches)", 5s);
-    require(dark && *dark == "true", "the page does not see the dark theme: " + dark.value_or("no answer"));
+    std::optional<std::string> dark;  // the browser process hands the theme to a page that is already there
+    require(pumpUntil(window,
+                      [&] {
+                          dark = view.evaluate("String(matchMedia('(prefers-color-scheme: dark)').matches)", 5s);
+                          return dark == "true";
+                      }),
+            "the page does not see the dark theme: " + dark.value_or("no answer"));
 
     // The scene, which no engine has painted yet, and the page beside it.
     const auto scale   = run.session.surface().snapshot().geometry->scale;
