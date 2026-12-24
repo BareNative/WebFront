@@ -89,8 +89,10 @@ foreach(path IN LISTS paths)
     math(EXPR index "${index} + 1")
 endforeach()
 
-# What the header and the source file both say of the bytes, word for word (the one-definition rule).
-set(shared "namespace ${NAMESPACE}::${CLASS}Contents {
+# What the header and the source file both say of the bytes, word for word (the one-definition rule). Their namespace is
+# outside the application's, so that no class it embeds can bear the name.
+set(home "webfront_embedded::${NAMESPACE}::${CLASS}")
+set(shared "namespace ${home} {
 struct Bytes {
     const ::std::uint64_t* words;
     ::std::size_t          count;
@@ -110,7 +112,7 @@ ${words}}  // namespace
 
 const Bytes files[${index}]{
 ${files}};
-}  // namespace ${NAMESPACE}::${CLASS}Contents
+}  // namespace ${home}
 ")
     return()
 endif()
@@ -119,12 +121,12 @@ set(bytes "")
 set(reader "")
 if(PART STREQUAL "header")
     set(bytes "/// The bytes of the files, in ${CLASS}.cpp beside this header.
-${shared}}  // namespace ${NAMESPACE}::${CLASS}Contents
+${shared}}  // namespace ${home}
 
 ")
     set(reader "
         const auto file = [](::std::size_t index) {
-            const auto& bytes = ${CLASS}Contents::files[index];
+            const auto& bytes = ::${home}::files[index];
             return ::webfront::fs::File{::std::span<const ::std::uint64_t>{bytes.words, bytes.count}, bytes.size};
         };")
 endif()

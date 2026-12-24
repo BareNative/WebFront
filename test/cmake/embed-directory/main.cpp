@@ -17,6 +17,7 @@
 using Embedded = webfront::fs::EmbeddedDirectory;
 #else
     #include <ConsumerUI.hpp>
+    #include <ConsumerUIContents.hpp>
 using Embedded = consumer::ui::ConsumerUI;
 #endif
 
