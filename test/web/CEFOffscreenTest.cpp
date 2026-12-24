@@ -359,14 +359,24 @@ int run() {
     }),
             "the death of the render process was not reported");
     require(!exchange.acquire().has_value(), "an image of a dead page is still offered");
-    require(session->remount(container).has_value(), "the view was not remounted");
-    require(container->hostSurface({.handle = &windowSurface, .geometry = geometry}).has_value(), "the surface was refused after the crash");
-    require(loop.until(
-                [&] {
-                    return count() == 3 && look(exchange).colour == red;
-                },
-                30s),
-            "no image of the remounted view");
+    // Every render process was killed, the one that Chromium keeps in reserve included: the new view may be given that one before its
+    // death is known, and then says so as the first did. The answer of an application is the same each time: mount the view again.
+    const auto remount = [&] {
+        require(session->remount(container).has_value(), "the view was not remounted");
+        require(container->hostSurface({.handle = &windowSurface, .geometry = geometry}).has_value(), "the surface was refused after the crash");
+    };
+    remount();
+    int        again = 0;
+    const bool shown = loop.until(
+        [&] {
+            if (!container->failure().empty() && again < 3) {
+                ++again;
+                remount();
+            }
+            return count() >= 3 && look(exchange).colour == red;
+        },
+        30s);
+    require(shown, "no image of the remounted view, mounted again " + std::to_string(again) + " times: " + container->failure());
 
     // Closing does not wait for a page whose script never returns.
     call("offscreen.block");
