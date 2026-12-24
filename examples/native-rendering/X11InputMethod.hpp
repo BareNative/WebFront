@@ -43,18 +43,27 @@ struct XimKey {
 inline std::wstring wideFromLocale(std::string_view text) {
     std::wstring   wide;
     std::mbstate_t state{};
-    const char*    at  = text.data();
-    const char*    end = at + text.size();
-    while (at < end) {
+    for (const char& byte : text) {
         wchar_t    one   = 0;
-        const auto taken = std::mbrtowc(&one, at, static_cast<std::size_t>(end - at), &state);
-        if (taken == static_cast<std::size_t>(-1) || taken == static_cast<std::size_t>(-2)) {
-            state = {};
-            ++at;  // not in this locale
-            continue;
-        }
-        at += taken == 0 ? 1 : taken;
-        wide.push_back(one);
+        const auto taken = std::mbrtowc(&one, &byte, 1, &state);
+        if (taken == static_cast<std::size_t>(-1))
+            state = {};  // not in this locale
+        else if (taken != static_cast<std::size_t>(-2))
+            wide.push_back(one);
+    }
+    return wide;
+}
+/// The same for a text whose length is given in characters (XIMText): nothing is read after the last one, nor after a NUL.
+inline std::wstring wideFromLocale(const char* text, std::size_t characters) {
+    std::wstring   wide;
+    std::mbstate_t state{};
+    for (; wide.size() < characters && *text != '\0'; ++text) {
+        wchar_t    one   = 0;
+        const auto taken = std::mbrtowc(&one, text, 1, &state);
+        if (taken == static_cast<std::size_t>(-1))
+            break;
+        if (taken != static_cast<std::size_t>(-2))
+            wide.push_back(one);
     }
     return wide;
 }
@@ -106,7 +115,7 @@ class X11InputMethod {
         std::wstring text;
         if (change.text && change.text->string.multi_byte)  // null: only the look of the text changes
             text = change.text->encoding_is_wchar ? std::wstring(change.text->string.wide_char, change.text->length)
-                                                  : wideFromLocale(change.text->string.multi_byte);
+                                                  : wideFromLocale(change.text->string.multi_byte, change.text->length);
         else if (change.text)
             return 0;
         self(data).edit(static_cast<std::size_t>(change.chg_first), static_cast<std::size_t>(change.chg_length), text);
