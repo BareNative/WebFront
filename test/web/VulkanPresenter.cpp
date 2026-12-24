@@ -503,6 +503,28 @@ int sink() {
         }
     }
 
+    // A frame presented by the end of the previous one, with a single frame in flight.
+    {
+        auto  presenter = presenterOf(engine, {.framesInFlight = 1});
+        auto& frame     = engine.frame(VK_FORMAT_B8G8R8A8_UNORM, 64, 48);
+        presenter.presentAs(gfx::Presentation::cpuImageCopy);
+        std::atomic<int>      chained{0};
+        std::function<void()> next = [&] {
+            if (++chained < 4) {
+                frame.draw(false);
+                if (!presenter.present(borrow(), frame.asImage(), next))
+                    chained = -100;
+            }
+        };
+        frame.draw(false);
+        require(presenter.present(borrow(), frame.asImage(), next).has_value(), "the first frame of a chain was refused");
+        require(until(idle,
+                      [&] {
+                          return chained == 4;
+                      }),
+                "the end of a frame cannot present the next one");
+    }
+
     // What the host takes back, and the end.
     {
         auto  presenter = presenterOf(engine);

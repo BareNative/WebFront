@@ -327,7 +327,7 @@ public:
 
     /// Submits a copy of `source` to the surface of `lease`, and keeps the lease as long as something uses that surface. Waits
     /// while `Options::framesInFlight` frames are unfinished, which gives the pace of the display on Windows. `done` runs exactly once, on
-    /// the thread of the presenter, when the engine may write `source` again; never when this fails.
+    /// the thread of the presenter, when the engine may write `source` again; never when this fails. It may present the next frame.
     [[nodiscard]] std::expected<void, NotPresented> present(Lease lease, const VulkanImage& source, std::function<void()> done) {
         if (!source.image || source.layout == VK_IMAGE_LAYOUT_UNDEFINED || source.layout == VK_IMAGE_LAYOUT_PREINITIALIZED)
             return std::unexpected(core->failure("the frame has no image, or an image with no content"));
@@ -811,13 +811,13 @@ private:
 #else
             frame.lease.release();
 #endif
-            if (frame.done)
-                frame.done();
             {
                 const std::scoped_lock lock{state->mutex};
                 --state->inFlight;
             }
             state->changed.notify_all();
+            if (frame.done)  // last: it may present the next frame
+                frame.done();
         }
         /// Destroys what is tied to the window of `kept`, unless a frame of it is on its way, and gives the lease back.
         void retire() {
