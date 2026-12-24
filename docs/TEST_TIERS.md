@@ -113,6 +113,19 @@ runner. A pull request into `develop` runs them only when it changes one of thei
 prepare, compare and assemble the self-build project, `LICENSE` and the workflow itself); a push to `develop` and the advanced
 checks always run them. They are off by default: `-DWEBFRONT_TEST_REPRODUCIBILITY=ON` adds them to a local build.
 
+## Time budgets
+
+`test/tools/case-budgets.json` gives the longest time a case may take: 45 s, except for the cases it lists with the reason
+that makes them long, and a total worker time per system. Each limit is about 1.5 times the longest duration seen in 84
+desktop jobs of December 2026 (32 on Linux, 30 on Windows, 22 on macOS), so that a slow runner passes and a case that grew does
+not. A pull request into `develop` fails when it goes over (`CiTimings.py --budget`). Make the case shorter before raising its
+limit; a new exception says why it cannot be. The summary of each job lists its ten slowest cases.
+
+```sh
+ctest --test-dir build --output-junit "$PWD/build/test-results-1.xml"
+python3 test/tools/CiTimings.py --junit build/test-results-1.xml --budget test/tools/case-budgets.json --platform Linux
+```
+
 ## Configuration checks
 
 The cases that configure a CMake project carry the label `configuration` in addition to their tier: the options, the

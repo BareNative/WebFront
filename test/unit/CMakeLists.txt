@@ -304,7 +304,7 @@ if(UNIX)
                 "${PROJECT_SOURCE_DIR}/.github/scripts/test-no-ai-attribution.sh")
         # The many short Git/grep subprocesses exceeded 60 seconds on hosted macOS
         # with four CTest workers. Allow contention while keeping the test bounded.
-        set_tests_properties(NoAiAttributionRegression PROPERTIES TIMEOUT 180)
+        set_tests_properties(NoAiAttributionRegression PROPERTIES TIMEOUT 180 LABELS repository)
     endif()
 endif()
 

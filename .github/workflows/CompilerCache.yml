@@ -1,0 +1,128 @@
+# The compiler cache that every pull request can read (#966, docs/BUILD_TIME_STUDY.md). GitHub keeps 10 GB for the repository and
+# drops what was read the longest ago; one pull request that touches a central header writes about 800 MiB of its own.
+name: Compiler cache
+
+on:
+  push:
+    branches: [develop]
+  schedule:
+    - cron: '47 3 * * *'
+  pull_request_target:
+    types: [closed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compiler-cache-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+env:
+  CPM_SOURCE_CACHE: ${{ github.workspace }}/.cache/CPM
+  SCCACHE_GHA_ENABLED: 'true'
+
+jobs:
+  # Nothing reads the objects of a pull request once it is closed, and they push those of develop out. No code of the pull
+  # request runs here: the job checks nothing out.
+  forget-closed-pull-request:
+    if: github.event_name == 'pull_request_target'
+    permissions:
+      actions: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Delete the caches of the closed pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100&ref=$REF" --jq '.actions_caches[].id' > caches.txt
+          echo "$(wc -l < caches.txt) caches under $REF"
+          # One that GitHub evicted meanwhile is not an error.
+          while read -r id; do gh api --silent -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || true; done < caches.txt
+
+  # The Windows pull requests compile without optimization (BuildAndTest.yml, desktop-native, Configure), so the push to develop,
+  # which keeps /O2, leaves nothing they can reuse. This build does: same options as theirs, no tests, and no pull request waits
+  # for it (#978). Once a day it also runs when the runner's image is one it has not built with: another compiler makes every
+  # object of the cache useless.
+  windows-pull-requests:
+    if: github.event_name != 'pull_request_target'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: develop
+      - name: Name the image
+        id: image
+        shell: bash
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Look for a build made with this image
+        id: known
+        uses: actions/cache/restore@v4
+        with:
+          path: image-version.txt
+          key: compiler-image-${{ runner.os }}-${{ steps.image.outputs.version }}
+          lookup-only: true
+      - name: Decide whether to build
+        id: decide
+        shell: bash
+        run: |
+          build=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "${{ steps.known.outputs.cache-hit }}" = true ]; then build=false; fi
+          echo "Image ${{ steps.image.outputs.version }}, build: $build" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/remove-node
+        if: steps.decide.outputs.build == 'true'
+      - uses: ./.github/actions/setup-cmake
+        if: steps.decide.outputs.build == 'true'
+        with:
+          version: '4.4.4'
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+        if: steps.decide.outputs.build == 'true'
+      - uses: actions/cache@v4
+        if: steps.decide.outputs.build == 'true'
+        with:
+          path: .cache/CPM
+          key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake', 'test/unit/CMakeLists.txt') }}
+          restore-keys: cpm-${{ runner.os }}-
+      - uses: actions/cache@v4
+        if: steps.decide.outputs.build == 'true'
+        with:
+          path: |
+            build/bootstrap
+            build/registry-archives
+          key: inputs-desktop-${{ runner.os }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json', 'test/web/reference-host-sources.json') }}
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        if: steps.decide.outputs.build == 'true'
+      - name: Configure
+        if: steps.decide.outputs.build == 'true'
+        run: >-
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_ENABLE_TESTING=ON
+          -DENABLE_CACHE=OFF -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          -DWEBFRONT_TEST_UNITY_BATCH=4
+          -DWEBFRONT_TEST_UNIT_SHARDS=4
+          -DWEBFRONT_TEST_REPRODUCIBILITY=OFF
+          -DWEBFRONT_BUILD_EXAMPLES=OFF
+          -DWEBFRONT_MSVC_ANALYZE=OFF
+          "-DCMAKE_CXX_FLAGS_RELEASE=/Od /Ob0 /DNDEBUG /wd4702" -DWEBFRONT_WEBTEST_OPTIMIZE=ON
+          -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2 -DWEBFRONT_VIDEO_NVENC=ON
+      - name: Build
+        if: steps.decide.outputs.build == 'true'
+        run: cmake --build build --config Release --parallel 4
+      - name: Compiler cache statistics
+        if: always() && steps.decide.outputs.build == 'true'
+        run: sccache --show-stats
+      - name: Remember the image
+        if: steps.decide.outputs.build == 'true'
+        shell: bash
+        run: echo "${{ steps.image.outputs.version }}" > image-version.txt
+      - uses: actions/cache/save@v4
+        if: steps.decide.outputs.build == 'true' && steps.known.outputs.cache-hit != 'true'
+        with:
+          path: image-version.txt
+          key: compiler-image-${{ runner.os }}-${{ steps.image.outputs.version }}

@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import pathlib
+import re
 import tempfile
 import unittest
 
@@ -20,9 +21,10 @@ REPORT = """<?xml version="1.0" encoding="UTF-8"?>
 def run(*arguments):
     output = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
     with contextlib.redirect_stdout(output):
-        main(list(arguments))
+        status = main(list(arguments))
     output.flush()
-    return output.buffer.getvalue().decode("utf-8")
+    text = output.buffer.getvalue().decode("utf-8")
+    return (status, text) if "--budget" in arguments else text
 
 
 class CiTimingsTests(unittest.TestCase):
@@ -61,6 +63,27 @@ class CiTimingsTests(unittest.TestCase):
         self.assertIn("No CTest report", text)
         self.assertIn("Build: 8 s.", text)
         self.assertNotIn("Compiler", text)
+
+    def test_the_budget(self):
+        report = self.write("test-results-1.xml", REPORT)
+        limits = {"default": 10, "worker": {"Linux": 100, "macOS": 20}, "cases": [{"name": "Slow.*", "seconds": 80, "reason": "slow"}]}
+        budget = self.write("budget.json", json.dumps(limits))
+        self.assertEqual(run("--junit", report, "--budget", budget, "--platform", "Linux"), (0, "4 executions within their budget\n"))
+        status, text = run("--junit", report, "--budget", budget, "--platform", "macOS")
+        self.assertEqual((status, text), (1, "All the cases: 78 s of worker time, for a budget of 20 s on macOS\n"))
+        # The name is matched whole, and a case that failed is not reported a second time.
+        limits["cases"][0]["name"], limits["default"] = "Slow", 1
+        status, text = run("--junit", report, "--budget", self.write("budget.json", json.dumps(limits)))
+        self.assertEqual((status, text), (1, "Slow | piped: 75.0 s, for a budget of 1 s\n"))
+        self.assertEqual(run("--junit", str(self.root / "none.xml"), "--budget", budget)[0], 1)
+
+    def test_the_budgets_of_the_repository(self):
+        budget = json.loads(pathlib.Path(__file__).with_name("case-budgets.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(budget["worker"]), {"Linux", "Windows", "macOS"})
+        for case in budget["cases"]:
+            re.compile(case["name"])
+            self.assertGreater(case["seconds"], budget["default"], case["name"])
+            self.assertTrue(case["reason"], case["name"])
 
     def test_durations(self):
         self.assertEqual(duration(59.4), "59 s")

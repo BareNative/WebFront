@@ -1,0 +1,91 @@
+{
+  "comment": "Time budgets of the CTest cases, checked by CiTimings.py --budget on every pull request into develop (docs/TEST_TIERS.md). Each is about 1.5 times the longest duration of the case in 84 desktop jobs of December 2026: going over means the case changed, not that the runner was slow. A new exception says why the case cannot be shorter.",
+  "default": 45,
+  "worker": {
+    "Linux": 3800,
+    "Windows": 2700,
+    "macOS": 3400
+  },
+  "cases": [
+    {
+      "name": "(AddSubdirectory|EmbedDirectory|InstalledPackage|Bdd|Graphics).*Consumer",
+      "seconds": 600,
+      "reason": "compiles a consuming project, without the compiler cache on its first run"
+    },
+    {
+      "name": "JourneyEmbeddedBuild",
+      "seconds": 240,
+      "reason": "compiles the embedded application of the developer journey"
+    },
+    {
+      "name": "(NativeAutodetectReconfiguration|WebFrontDistribution)",
+      "seconds": 180,
+      "reason": "configures several CMake projects in turn"
+    },
+    {
+      "name": "(FrontendConsumerConfiguration|CEFTestingState|InstalledPackageLayout|ApplicationPackageConfiguration|FrontendSelection)",
+      "seconds": 60,
+      "reason": "configures several CMake projects in turn"
+    },
+    {
+      "name": "WebFront.*Integration",
+      "seconds": 230,
+      "reason": "the whole shared Jasmine suite; twice as long in the instrumented Debug build of Linux"
+    },
+    {
+      "name": "WebKitGTKDirectView-jasmine",
+      "seconds": 230,
+      "reason": "the shared Jasmine suite again, over the other transport"
+    },
+    {
+      "name": "DeveloperBrowserIntegration(-.*)?",
+      "seconds": 180,
+      "reason": "one part of the developer journey in one window; splitting them further repeats the start (docs/TEST_PERFORMANCE.md)"
+    },
+    {
+      "name": "Automation(McpWindow|ConsumerWindow|McpWatchdog|StableMcp)",
+      "seconds": 150,
+      "reason": "drives a real window from another process through every tool, and waits for real deadlines"
+    },
+    {
+      "name": "CodeSandbox(-hidden)?",
+      "seconds": 90,
+      "reason": "proves that a script that loops or fills the memory is stopped: it waits for the limits"
+    },
+    {
+      "name": "(CodeViewProcessLoss|CodeModeReplay)",
+      "seconds": 60,
+      "reason": "ends web processes and waits until the system has"
+    },
+    {
+      "name": "(SelfBuild.*|WebSuiteInstall|TestRegistry|JourneyInstall|JourneyRestore|StoreStarterInstall|ReactAdapter.*|McpReferenceHost.*|DeveloperSpecs)",
+      "seconds": 75,
+      "reason": "installs or builds in the browser what the next cases use"
+    },
+    {
+      "name": "WfDriverTestStage",
+      "seconds": 75,
+      "reason": "runs the specs of a project at each stage of a launch"
+    },
+    {
+      "name": "UnitTests-[0-9]+",
+      "seconds": 75,
+      "reason": "a quarter of the unit scenarios in one process"
+    },
+    {
+      "name": "NoAiAttributionRegression",
+      "seconds": 80,
+      "reason": "makes a Git repository for each refused commit"
+    },
+    {
+      "name": "WebView2Lifecycle-repeated-show",
+      "seconds": 65,
+      "reason": "opens and closes the window again and again"
+    },
+    {
+      "name": "WebKitGTKNativeRendering-(overlay-fallback|close)",
+      "seconds": 70,
+      "reason": "compiles pipelines with a software Vulkan device"
+    }
+  ]
+}
