@@ -947,7 +947,7 @@ no terminal of the developer environment, in your project as in WebFront's.
 #### In the build of an application
 
 ```cmake
-FetchContent_MakeAvailable(WebFront)                                 # or add_subdirectory, CPM, find_package
+FetchContent_MakeAvailable(WebFront)                                 # or add_subdirectory, CPM
 add_executable(app main.cpp)
 target_link_libraries(app PRIVATE WebFront::WebFront)
 webfront_embed_project(app PROJECT viewer PROVIDER ViewerUI)         # #include <ViewerUI.hpp>, class webfront::fs::ViewerUI
@@ -965,7 +965,8 @@ is generated in the sources, and there is no header to commit.
   whose cache is complete needs no network. A project without a lock runs `wf embed` alone.
 - **The driver** is compiled once per build tree, with the web engine of the system
   (`libwebkitgtk-6.0-dev` on Linux), without WebFront's tests. `-DWEBFRONT_WF_EXECUTABLE=<path>` names one already built
-  instead: a build for another system needs it, since the driver runs on the machine that builds.
+  instead: a build for another system needs it, since the driver runs on the machine that builds. An installed WebFront holds the
+  sources of the driver, and takes the engine as a component: `find_package(WebFront COMPONENTS WebKitGTK)`.
 - **The environment** is the bootstrap environment pinned by the WebFront you take, downloaded and verified by the configure
   (`-DWEBFRONT_BOOTSTRAP_DIR` without network access). The result therefore depends on the version of WebFront and on the
   project only.
@@ -980,7 +981,7 @@ xvfb-run -a build/wf/webfront-wf --project viewer -- restore --then check --then
 ```
 
 `-DWEBFRONT_BUILD_WF_DRIVER=ON` (default `OFF`) adds the target to a WebFront taken as a subdirectory, and builds it with the
-default ones; it does not depend on `WEBFRONT_ENABLE_TESTING`. After `find_package(WebFront)`, call `webfront_add_wf_driver()`.
+default ones; it does not depend on `WEBFRONT_ENABLE_TESTING`. With an installed WebFront, call `webfront_add_wf_driver()`.
 On GitHub, the action of the repository builds it and gives the job a `wf` command, on `ubuntu-26.04`:
 
 ```yaml
