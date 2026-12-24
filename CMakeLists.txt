@@ -197,7 +197,7 @@ include(WebFrontPackage)
 include(WebFrontUpdater)
 # webfront_link_video(): what the optional hardware video encoders need (docs/VIDEO.md).
 include(WebFrontVideo)
-# webfront_link_graphics(): native rendering surfaces, opt in (docs/NATIVE_RENDERING.md).
+# webfront_use_native_rendering(), webfront_link_graphics(): native rendering surfaces, opt in (docs/NATIVE_RENDERING.md).
 include(WebFrontGraphics)
 # webfront_link_uikit(): the iOS frontend, opt in (docs/IOS.md).
 include(WebFrontUIKit)
