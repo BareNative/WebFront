@@ -137,14 +137,14 @@ inline constexpr wchar_t sceneClass[]  = L"WebFrontSurfaceScene";
 inline std::string runtimeVersion(std::string& why) {
     LPWSTR      raw    = nullptr;
     const auto  result = GetAvailableCoreWebView2BrowserVersionString(nullptr, &raw);
-    std::string version;
+    std::string found;
     if (SUCCEEDED(result) && raw) {
-        version = wv2::utf8(raw);
+        found = wv2::utf8(raw);
         CoTaskMemFree(raw);
     } else {
         why = "the WebView2 runtime is not installed on this machine (Evergreen runtime)";
     }
-    return version;
+    return found;
 }
 
 /// Decodes a JSON string literal as ExecuteScript returns it; any other value stays as JSON text.
@@ -1929,10 +1929,10 @@ inline std::optional<std::string> displayAdapters(HMONITOR monitor) {
             return std::nullopt;
         std::string driver = "windows";  // a software adapter comes with the build of Windows
         if (!(about.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
-            LARGE_INTEGER version{};
-            if (FAILED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version)))
+            LARGE_INTEGER umd{};
+            if (FAILED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd)))
                 return std::nullopt;
-            driver = std::format("{}.{}.{}.{}", HIWORD(version.HighPart), LOWORD(version.HighPart), HIWORD(version.LowPart), LOWORD(version.LowPart));
+            driver = std::format("{}.{}.{}.{}", HIWORD(umd.HighPart), LOWORD(umd.HighPart), HIWORD(umd.LowPart), LOWORD(umd.LowPart));
         }
         text += std::format("adapter {:04x}:{:04x}:{:08x}:{:02x} driver {}\n", about.VendorId, about.DeviceId, about.SubSysId, about.Revision, driver);
         ComPtr<IDXGIOutput> output;
