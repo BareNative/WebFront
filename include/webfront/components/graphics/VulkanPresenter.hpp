@@ -1350,8 +1350,8 @@ private:
                 if (!makeBuffer(slot, static_cast<VkDeviceSize>(source.width) * source.height * 4))
                     return std::unexpected(failure("the buffer of a frame copied by the CPU could not be made"));
             } else {
-                if (auto why = exportRefusal(); !why.empty())
-                    return std::unexpected(failure(std::move(why)));
+                if (const auto why = exportRefusal(); !why.empty())
+                    return std::unexpected(failure(why + "; or say with presentAs() that the session was given cpuImageCopy"));
                 const auto* host    = static_cast<const ImageSink*>(frame.lease.native());
                 const auto  formats = host ? exportable(host->dmabufFormats()) : std::vector<DmabufFormat>{};
                 if (formats.empty())
