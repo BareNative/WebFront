@@ -47,8 +47,9 @@ try {
             // A name that matches nothing is a spec that was renamed or removed: it would hide what it no longer describes.
             const stale = Object.keys(skipped).filter(name => !used.has(name));
             if (stale.length) lines.push(`FAIL skipped.mjs names no spec: ${stale.join('; ')}`);
-            // Specs are "incomplete" for Jasmine as soon as one is filtered out: the counts decide.
-            const passed = overallStatus !== 'failed' && counts.passed > 0 && !counts.failed && !stale.length;
+            // Specs are "incomplete" for Jasmine as soon as one is filtered out: the counts decide, and a pending one fails as
+            // it does under `wf test`.
+            const passed = overallStatus !== 'failed' && counts.passed > 0 && !counts.failed && !counts.pending && !stale.length;
             lines.unshift(`${passed ? 'PASSED' : 'FAILED'}: ${counts.passed} passed, ${counts.failed} failed, ${counts.pending} pending, `
                 + `${counts.excluded} not run over a direct view (${totalTime} ms, jasmine-core ${jasmine.version}, ${location.origin})`);
             await call('direct.finished', passed, lines.join('\n'));
