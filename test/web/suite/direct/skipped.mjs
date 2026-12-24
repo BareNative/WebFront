@@ -62,8 +62,7 @@ const everywhere = new Map([
     ]],
 ]);
 
-const webKitGTK = new Map([
-    [media, ['HTTP byte ranges lets a <video> seek into the middle of the resource and resume']],
+const boundReads = new Map([
     [cookie, [
         'binds this browser: the cookie exchange completes',
         'reads a granted URL with the cookie and neutralizing headers',
@@ -76,7 +75,13 @@ const webKitGTK = new Map([
     ].map(name => `Bound HTTP reads ${name}`)],
 ]);
 
+const webKitGTK = new Map([
+    [media, ['HTTP byte ranges lets a <video> seek into the middle of the resource and resume']],
+    ...boundReads,
+]);
+
 const iOS = new Map([
+    ...boundReads,
     [process, ['Native PTY page adapter drives a native shell, rejects an oversized input and replays after reattachment']],
 ]);
 
