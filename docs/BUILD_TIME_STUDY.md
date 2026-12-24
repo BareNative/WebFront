@@ -280,9 +280,29 @@ runs of each on `windows-2025` (runs 49847983016, 49862699073 and 49871638500), 
   that also fails now and then at `/O2`. One `/Od` run everywhere also ended `CodeModeReplay` on an incomplete HTTP answer,
   not seen in the three runs of the adopted setting.
 - At `/Od`, MSVC reports C4702 (unreachable code) 736 times where `/O2` reports none; it is disabled for that build only.
-- The cache of an `/O2` build serves no `/Od` compile. The job `windows-pr-cache` builds the `/Od` set on each push to
-  `develop`; without it an ordinary pull request would compile everything, where it takes about 5 minutes today
+- The cache of an `/O2` build serves no `/Od` compile. The workflow `CompilerCache.yml` builds the `/Od` set on each
+  push to `develop`, and once a day when the image of the runner is one it has not built with; without it an ordinary pull request would compile everything, where it takes about 5 minutes today
   (83 to 96 % of hits).
+
+## Who writes the shared compiler cache
+
+GitHub keeps 10 GB of caches for the repository, and drops what was read the longest ago. A pull request reads its own
+objects and those of `develop` and `master`, never those of another pull request, the one below it in a stack included.
+Measured on 2026-12-24 with eleven pull requests open, eight of which change a central header:
+
+| Who | Objects | Read by its last run |
+|---|---:|---:|
+| Each of these eight pull requests | 800 to 910 MiB | 85 to 95 % |
+| `develop` | 250 MiB, of about 1.1 GB | none of it recently |
+| Whole repository | 10.0 GiB, 3.4 GiB of them distinct | |
+
+- **A pull request keeps writing its cache.** What it wrote is what it compiles again: with a cache it can only read, each
+  push would compile the same units from nothing (2631 s at worst, above). Bounding it per pull request gains little,
+  since its last run read nearly all of it.
+- **A closed pull request leaves nothing.** `CompilerCache.yml` deletes its caches when it closes: nobody can read them, and
+  they pushed the objects of `develop` out.
+- **A run started by hand writes nothing** (`SCCACHE_GHA_RW_MODE`): the CEF and sanitizer jobs of a branch read the cache only.
+- The summary of every desktop job gives the compiler and the share of hits.
 
 ## Run time
 
