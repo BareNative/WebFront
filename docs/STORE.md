@@ -6,7 +6,8 @@ is not an embedded core resource. Its adapters and support policy are in its [RE
 
 `wf create store` (environment 1.3.2 and later) writes an interface
 without a UI library, with the C++ side in the comment at the top of `ui/main.ts`. The starter carries a copy of the
-package's files, so that it also builds in an environment that does not provide it:
+package's files, so that it also builds in an environment that does not provide it (a plain directory embedded from CMake
+takes the package with [`PACKAGES store`](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake)):
 
 ```text
 wf create store

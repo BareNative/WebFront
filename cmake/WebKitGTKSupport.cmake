@@ -115,9 +115,11 @@ function(webfront_add_webkitgtk_tests)
         # The window common to the three systems (ADR-034), over this adapter.
         add_executable(scene_window "${source}/SceneWindow.cpp")
         target_link_libraries(scene_window PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
+        webfront_embed_directory(scene_window "${source}/embedded-packages" CLASS EmbeddedPackagesUI NAMESPACE scene_test
+            PACKAGES regions services store)
         add_dependencies(webtest scene_window)
         if(display_runner)
-            foreach(mode panel overlay services satellites refused conformance)
+            foreach(mode panel overlay services satellites packages refused conformance)
                 add_test(NAME SceneWindow-${mode} COMMAND "${display_runner}" -a $<TARGET_FILE:scene_window> ${mode})
                 webfront_set_browser_test_properties(SceneWindow-${mode} "${source}" 60)
                 webfront_configure_webkitgtk_test(SceneWindow-${mode})

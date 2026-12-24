@@ -655,18 +655,19 @@ With developer environment 1.5.1 or later there is nothing to install: `wf`
 [provides](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides) `@webfront/regions`, in the version that goes with it, to any project
 whose lock has no package of that name. The package is not on npm.
 
-With an earlier environment, or in a page built without `wf`, copy the package into the
-page's sources from the WebFront sources the C++ side is built from (with `add_subdirectory` or `FetchContent`, the source
-directory CMake uses):
+A page that is a plain directory embedded from CMake names it in that call, and a relative path in its module:
 
-```bash
-webfront=path/to/WebFront            # the sources of the version your application links
-mkdir -p ui/regions
-cp "$webfront/js/regions/index.mjs" "$webfront/js/regions/LICENSE" ui/regions/
-cp "$webfront/js/regions/index.d.ts" ui/regions/index.d.mts
+```cmake
+webfront_embed_directory(app ui CLASS AppUI NAMESPACE app PACKAGES regions)
 ```
 
-Then `import {publishRegions} from './regions/index.mjs';` from `ui/`, and copy them again when the library is updated.
+```js
+import {publishRegions} from './@webfront/regions/index.mjs';
+```
+
+The module is the one of the WebFront the application links ([embedding](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake)).
+With an environment before 1.5.1, copy `js/regions/index.mjs`, its declarations and its licence from those same sources, and
+again when the library is updated.
 
 `synchronize()` gives the router the view, surface and suspension of the session, drops the regions of a page that closed
 and tells the page the generation and epoch to measure for. A publication of another view is refused (`Session::defer`,

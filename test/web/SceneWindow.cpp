@@ -5,14 +5,17 @@
 // WebFront — tests/web
 // Role: The common scene window on the real toolkit of each system: opened, used, refused and closed by the same source (ADR-034, #1192).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes panel, overlay, services, satellites, refused, conformance; no system test here: a difference between platforms belongs to SceneWindow.hpp; exit
-// 77 without the web engine or, on macOS, a Metal device
+// LLM: modes panel, overlay, services, satellites, packages, refused, conformance; no system test here: a difference between platforms belongs to
+// SceneWindow.hpp; exit 77 without the web engine or, on macOS, a Metal device
 
 #include "../driver/TestFrontend.hpp"
+#include <EmbeddedPackagesUI.hpp>
 #include <webfront/components/graphics/AdapterConformance.hpp>
+#include <webfront/components/graphics/RegionChannel.hpp>
 #include <webfront/frontend/SceneWindow.hpp>
 #include <webfront/frontend/ServerOnly.hpp>
 #include <webfront/services/window/WindowService.hpp>
+#include <webfront/system/DefaultFS.hpp>
 #include <webfront/WebFront.hpp>
 
 #include <atomic>
@@ -443,6 +446,59 @@ int satellites() {
     return 0;
 }
 
+/// The page is a plain directory embedded with packages of WebFront (#1229): it imports them by their path, and the regions it
+/// publishes with one of them reach the router. Nothing was copied, no JavaScript tool took part.
+int packages() {
+    using Embedded = webfront::BasicWF<webfront::NetProvider,
+                                       webfront::fs::DocumentRootFirstFSWith<scene_test::EmbeddedPackagesUI>,
+                                       webfront::http::DefaultBuffersPolicy,
+                                       webfront::frontend::ServerOnlyFrontend>;
+    std::optional<scene::Window>     window;
+    std::mutex                       opening;
+    gfx::InputRouter                 router{std::make_shared<gfx::SceneInputQueue>()};
+    gfx::RegionChannel<Embedded>     channel{router, [&]() -> std::shared_ptr<gfx::Session> {
+                                             const std::scoped_lock lock{opening};
+                                             return window ? std::shared_ptr<gfx::Session>{std::shared_ptr<void>{}, &window->session()} : nullptr;
+                                             }};
+    Embedded                         app{webfront::WebFrontConfig{.port = "0"}};
+    const webfront::services::Window services{app};
+    channel.install(app);
+    app.start();
+    Served source;
+    auto   options = source.options();
+    options.url    = "http://127.0.0.1:" + std::string(app.port()) + "/";
+    options.proofs = app.viewProofs();
+    {
+        auto                   opened = openOrSkip(std::move(options));
+        const std::scoped_lock lock{opening};
+        window.emplace(std::move(opened));
+    }
+    const auto turn = [&] {
+        window->pump();
+        channel.synchronize();
+    };
+    std::optional<std::string> title;
+    require(until(turn,
+                  [&] {
+                      title = window->evaluate("document.title", 1s);
+                      return title == "@webfront/services function function";
+                  }),
+            "the page did not import the packages of the library: " + title.value_or("no answer"));
+    require(until(turn,
+                  [&] {
+                      return router.regionsState() == gfx::RegionsState::valid;
+                  }),
+            "the regions of the page did not reach the router: " + router.diagnostic());
+    const auto bounds = window->surface().snapshot().geometry->bounds;
+    require(router.recipientAt({bounds.x + bounds.width / 2, bounds.y + bounds.height / 4}) == gfx::Recipient::page
+                && router.recipientAt({bounds.x + bounds.width / 2, bounds.y + bounds.height * 3 / 4}) == gfx::Recipient::scene,
+            "the regions are not those of the page");
+    window->close();
+    require(window->shutdown(5s), "the surface did not come back");
+    app.shutdown();
+    return 0;
+}
+
 /// What cannot be opened says where and why, and the next window opens as if nothing had happened.
 int refused() {
     Served     served;
@@ -591,11 +647,13 @@ int main(int argc, char** argv) {
             return services();
         if (mode == "satellites")
             return satellites();
+        if (mode == "packages")
+            return packages();
         if (mode == "refused")
             return refused();
         if (mode == "conformance")
             return conformance();
-        std::cerr << "usage: scene_window panel|overlay|services|satellites|refused|conformance\n";
+        std::cerr << "usage: scene_window panel|overlay|services|satellites|packages|refused|conformance\n";
         return 2;
     } catch (const Skip& skip) {
         std::cout << "Skipped: " << skip.why << '\n';

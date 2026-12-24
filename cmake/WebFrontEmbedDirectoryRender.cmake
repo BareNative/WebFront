@@ -7,7 +7,8 @@
 # Without PART, the output is a header that holds everything. The two parts keep the bytes away from the units that include
 # the header: `header` names the files and is the same whatever they hold, `contents` is the source file with their bytes,
 # which includes nothing of WebFront (#1227). No output holds the path of DIRECTORY: another checkout renders the same ones.
-# MANIFEST holds one relative path per line, sorted, already validated by webfront_embed_directory().
+# MANIFEST holds one relative path per line, sorted, already validated by webfront_embed_directory(). A line
+# "<path>|<file>" serves the file of a package, relative to PACKAGES, under that path.
 cmake_minimum_required(VERSION 3.31)
 
 foreach(variable DIRECTORY MANIFEST CLASS NAMESPACE OUTPUT)
@@ -61,15 +62,20 @@ foreach(path IN LISTS paths)
     if(path STREQUAL "")
         continue()
     endif()
+    set(source "${DIRECTORY}/${path}")
+    if(path MATCHES "^([^|]+)[|]([^|]+)$")
+        set(path "${CMAKE_MATCH_1}")
+        set(source "${PACKAGES}/${CMAKE_MATCH_2}")
+    endif()
     if(PART STREQUAL "header")
         string(APPEND routes "        if (name == \"${path}\")\n            return file(${index});\n")
         math(EXPR index "${index} + 1")
         continue()
     endif()
-    if(NOT EXISTS "${DIRECTORY}/${path}")
-        message(FATAL_ERROR "${DIRECTORY}/${path} disappeared; configure the project again")
+    if(NOT EXISTS "${source}")
+        message(FATAL_ERROR "${source} disappeared; configure the project again")
     endif()
-    _webfront_render_words("${DIRECTORY}/${path}" size count body)
+    _webfront_render_words("${source}" size count body)
     if(PART STREQUAL "contents")
         if(size GREATER 0)
             string(APPEND words "constexpr ::std::uint64_t asset${index}[]{  // ${path}${body}};\n")
