@@ -64,8 +64,9 @@ resize of the window.
 
 The [services common to the desktop adapters](NATIVE_RENDERING.md#window-services), on the main thread:
 
-- `setFullscreen()` is a request: AppKit moves the window to a Space of its own with an animation, during which another request
-  is ignored, and `isFullscreen()` and the geometry follow.
+- `setFullscreen()` is a request: AppKit moves the window to a Space of its own with an animation, and `isFullscreen()` and the
+  geometry follow. AppKit ignores a request made during that animation: the window keeps the last one and makes it when the
+  animation ends.
 - `Options::darkTheme` is the `NSAppearance` of the window, title bar and views included.
 - `renderContent()` reads the image the window server composites (`CGWindowListCreateImage`, looked up at run time). Apple
   deprecates it for ScreenCaptureKit, which asks the user for permission: a system that no longer gives a process the image of
