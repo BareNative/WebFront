@@ -235,6 +235,35 @@ int firstFramePresentation(bool noFrame) {
     return 0;
 }
 
+// The engine refuses the focus of a view it does not show, as when another window takes the keyboard during the opening: the
+// window goes on, and its page is loaded.
+int refusedFocus() {
+    using namespace webfront::frontend::detail::webview2;
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    std::jthread                                                               worker([&](std::stop_token stop) {
+        std::stop_callback cleanup(stop, [&] {
+            server.stop();
+        });
+        server.run();
+    });
+    Apartment                                                                  apartment;
+    auto                                                                       session = std::make_shared<Session>();
+    session->url                                                                       = L"http://127.0.0.1:9002/no-bridge.html";
+    session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
+    session->createWindow(true);
+    HRESULT refusal    = S_OK;
+    session->viewReady = [&] {
+        check(session->controller->put_IsVisible(FALSE), "hiding the view");
+        refusal = session->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        SendMessageW(session->window, WM_SETFOCUS, 0, 0);
+        check(session->controller->put_IsVisible(TRUE), "showing the view again");
+    };
+    session->start(userDataFolder());
+    session->run();
+    require(FAILED(refusal), "The engine gave the focus to a hidden view: this test no longer shows a refusal");
+    return 0;
+}
+
 // The title the test's file dialog bears, by which its window is found.
 constexpr const wchar_t* fileDialogTitle = L"WebFront file dialog test";
 bool                     sawFileDialog   = false;
@@ -804,20 +833,21 @@ int run(std::string_view mode) {
          SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", L"C:\\WebFront-runtime-does-not-exist");
          return expectOpenFailure("9002", "Evergreen Runtime");
          }},
+        {            "refused-focus",               refusedFocus                          },
         {            "repeated-show",
          [] {
          showTwice("rejected-ready.html", false, false);
          showTwice("encoded path %23.html?x=1#example", false, false);
          return showTwice("no-bridge.html");
-         }                          },
+         }},
         {    "navigation-diagnostic",
          [] {
          return expectOpenFailure("0", "navigation failed");
-         }},
+         }                          },
         {       "native-early-close",
          [] {
          return showTwice("no-bridge.html", true);
-         }                          },
+         }},
     };
     const auto test = cases.find(mode);
     return test == cases.end() ? 1 : test->second();
