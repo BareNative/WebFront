@@ -777,7 +777,8 @@ if(_browser_tests_available)
                 COMMAND ${CMAKE_COMMAND} -DBUILD=${_suite_project}/.webfront/developer/build -DOUTPUT=${_suite_project}/pages/react-example
                 -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareReactExample.cmake)
             set_property(TEST ${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_TEST_NAME} APPEND PROPERTY FIXTURES_REQUIRED WebSuiteInstalled ReactAdapterPages)
-            if(TARGET webkitgtk_direct_view)
+            # webtest is built for one engine: with several enabled, this one must be the engine it drives.
+            if(TARGET webkitgtk_direct_view AND WEBFRONT_WEBTEST_FRONTEND STREQUAL "WebKitGTK")
                 # The same specs and callbacks in the main document of a direct view, with no socket (ADR-017, #1105): the page is
                 # suite/direct, whose skipped.mjs says what does not run there and why.
                 webfront_find_xvfb(_direct_display)
