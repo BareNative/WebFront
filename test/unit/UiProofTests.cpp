@@ -322,6 +322,18 @@ const Scenario replacedDevice{
                 });
             });
         });
+        given("a device that is lost while the test image is in flight", [&] {
+            Machine machine;
+            machine.exchange.setProof(UiProofState::pending);
+            machine.factory->control->failCopies = true;
+            machine.factory->control->lost       = true;
+            const auto proved                    = proveSharedImage(machine.exchange, lent());
+            then("shared images are not refused for it: the next device is proved", [&] {
+                check(!proved.has_value());
+                check(machine.exchange.proofState() == UiProofState::pending);
+                check(machine.exchange.proofCause().empty());
+            });
+        });
         given("an image that belongs to the run of a device that was replaced", [&] {
             Machine machine;
             machine.factory->control->readback = expectedPixels();

@@ -574,6 +574,36 @@ const Scenario deviceLoss{
         });                   }
 };
 
+const Scenario lossDuringPaint{
+    "a paint that meets a lost device waits for the next one",
+    {"graphics", "texture"},
+    [] {
+        given("a page painted once, then a lost device", [&] {
+            Scene scene;
+            auto  view = scene.view();
+            require(view.paint(1).has_value());
+            scene.factory->control->failCopies = true;
+            scene.factory->control->lost       = true;
+            const auto painted                 = view.paint(2);
+            then("the failure is the device's, not the image's, and nothing is asked of the browser meanwhile", [&] {
+                require(!painted.has_value());
+                check(painted.error().error == UiPublishError::deviceLost);
+                check(painted.error().diagnostic.empty());
+                check(scene.exchange->deviceLost());
+                checkEqual(scene.repaints, 0);
+            });
+            when("the engine gives another device", [&] {
+                scene.exchange->replaceFactory(std::make_shared<TestUiFactory>());
+                then("the same view paints on it", [&] {
+                    check(!scene.exchange->deviceLost());
+                    checkEqual(scene.repaints, 1);
+                    require(view.paint(3).has_value());
+                    checkEqual(shown(*scene.exchange->acquire()), 3U);
+                });
+            });
+        });                   }
+};
+
 const Scenario lastHandle{
     "The last handle may go away while a frame is held",
     {"graphics", "texture"},
