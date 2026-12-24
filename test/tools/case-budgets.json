@@ -58,9 +58,14 @@
       "reason": "ends web processes and waits until the system has"
     },
     {
-      "name": "(SelfBuild.*|WebSuiteInstall|TestRegistry|JourneyInstall|JourneyRestore|StoreStarterInstall|ReactAdapter.*|McpReferenceHost.*|DeveloperSpecs)",
+      "name": "(SelfBuild.*|WebSuiteInstall|TestRegistry|(Journey|StoreStarter)(Start|Restore)|StoreStarterBuild|ReactAdapter.*|McpReferenceHost.*|DeveloperSpecs)",
       "seconds": 75,
       "reason": "installs or builds in the browser what the next cases use"
+    },
+    {
+      "name": "JourneyBuild",
+      "seconds": 120,
+      "reason": "five wf commands in one session, which cost less than five sessions"
     },
     {
       "name": "WfDriverTestStage",

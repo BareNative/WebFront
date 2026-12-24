@@ -14,7 +14,8 @@ still get a private display per browser process. Neither mode opens windows on t
 ## One process per wf command
 
 Every `WfDriver*`, `Journey*`, `SelfBuild*`, `WebSuite*`, `ReactAdapter*` and publication case runs `webfront-wf` once:
-one browser, one command, its exit status, output and report checked by `test/cmake/RunWfDriver.cmake`. Filter the
+one browser, its exit status, output and report checked by `test/cmake/RunWfDriver.cmake`. A case runs one command, except
+the steps of a journey that nothing separates (below). Filter the
 familiar names with `ctest --test-dir build -R WfDriverTestFails --output-on-failure`; CTest adds the fixtures the case
 requires. Repetition must repeat the complete fixture graph, rather than `ctest --repeat` on individual stateful commands.
 
@@ -55,6 +56,22 @@ bootstrap/Jasmine waits.
 Mutated test archives use gzip level 1 to reduce fixture-generation CPU cost. The CLI restart checks
 endpoint reuse and Unicode bootstrap error delivery together; successful builds remain covered by
 the functional owned/shared-window scenario.
+
+### The steps of a journey (#966)
+
+`webfront-wf -- check --then test --then embed AppUI` runs its commands one after the other in the same page, as in a terminal,
+and stops at the first that fails, with its status. `JourneyStart`, `JourneyBuild`, `JourneyRestore`, `StoreStarterStart` and
+`StoreStarterBuild` use it: 27 cases become 16, and 20 windows 9. This is not the shared session of #544: nothing is reserved,
+since these commands already waited for each other, and there is neither a suite file nor a reader of reports. A case whose status
+or output is a refusal keeps a process of its own.
+
+Measured on Linux (WebKitGTK, Release, four cores of a Ryzen 9 3900X, four workers, the machine busy with other work), the
+`Journey*` and `StoreStarter*` cases without the compiled application, the two layouts run in turn, three times each:
+
+| Layout | CPU time | Wall time |
+| --- | --- | --- |
+| One process per command | 85.1 s, 92.3 s, 120.6 s | 38.5 s, 43.9 s, 63.7 s |
+| Commands in turn | 72.1 s, 69.1 s, 87.9 s | 32.2 s, 30.2 s, 41.8 s |
 
 ## Visible windows and retained lifecycle contracts
 
