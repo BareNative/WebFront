@@ -12,8 +12,9 @@ id=org.webfront.tests.swiftui
 
 rm -rf "$app"
 mkdir -p "$app"
+architecture=$(xcrun lipo -archs "$build/libwebfront_swiftui_host.a")  # the one the project was configured for
 # What Xcode does for a target with a bridging header, linked with the C++ of the application.
-xcrun --sdk iphonesimulator swiftc -parse-as-library -O -target arm64-apple-ios16.4-simulator \
+xcrun --sdk iphonesimulator swiftc -parse-as-library -O -target "$architecture-apple-ios16.4-simulator" \
     -import-objc-header "$here/swiftui/Host.h" "$here/swiftui/App.swift" "$build/libwebfront_swiftui_host.a" \
     -lc++ -framework UIKit -framework WebKit -framework Foundation -o "$app/WebFrontSwiftUI"
 cp "$here/swiftui/index.html" "$here/swiftui/index.mjs" "$app/"
