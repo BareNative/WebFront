@@ -5,6 +5,22 @@
 With `Composition::uiTexture` or `uiTextureUpload`, a windowless CEF view paints the page and the application's engine
 composes it into its own final image ([the adapter](NATIVE_RENDERING.md#a-windowless-cef-view), epic #903).
 
+## Before you choose CEF
+
+> **CEF is a last resort.** Start with the native window and the web engine of the system, over the scene or beside it
+> ([which layout to choose](NATIVE_RENDERING.md#which-layout-to-choose)). CEF adds a download of 300 to 900 MB, which the
+> application then ships and keeps up to date, and no screen reader reaches a page painted this way. A missing system package
+> is no reason to choose it: install it.
+
+Only these needs justify it:
+
+- the interface must be **inside the image of the engine**: placed in the 3D scene, transformed or lit with it, or captured with
+  it in one pass;
+- the presentation must stay **one image whose pace the engine owns**, with no composition by the desktop.
+
+Write the need in the configuration: `-DWEBFRONT_EMBED_CEF=ON -DWEBFRONT_CEF_REASON="..."`. Without a reason, CMake warns
+before the download.
+
 ## What is supported
 
 | System, API | Shared images (`uiTexture`) | Uploaded pixels (`uiTextureUpload`) |
@@ -23,10 +39,10 @@ both paths.
 
 | You need | Choose |
 |---|---|
-| The interface in the engine's own image (capture, 3D placement, one presentation whose pace the engine owns) | the texture |
-| A screen reader, the system's input method and gestures without a relay of your own | a system web view beside the scene, or a [proven overlay](NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene) |
-| No CEF in the application (size, memory) | the system web view |
-| Shared images on X11, Windows or macOS | not the texture today: uploaded pixels, or the system web view |
+| Nothing below in particular | **the web view of the system**: a [proven overlay](NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene), or the page beside the scene |
+| A screen reader, the system's input method and gestures without a relay of your own | the web view of the system |
+| Windows or macOS | the web view of the system: the texture is not offered there |
+| The interface in the engine's own image (capture, 3D placement, one presentation whose pace the engine owns), on Linux | the texture, [at the cost of CEF](#before-you-choose-cef); on X11, uploaded pixels only |
 
 **The native overlay was not compared here.** On Linux it is the WebKitGTK window, with another engine and no recorder of
 this form; on the day of the campaign the screen was locked, the overlay could not prove itself on that session, and its

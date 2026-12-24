@@ -24,6 +24,9 @@ macro(ADD_LOGICAL_TARGET target)
   endif()
 endmacro()
 
+# Before any download.
+set(WEBFRONT_CEF_REASON "" CACHE STRING "Why this build needs CEF instead of the web engine of the system; silences the last-resort warning")
+webfront_warn_cef_last_resort()
 message(STATUS "WebFront: Embedded CEF window support enabled")
 
 # Configure CEF build options to avoid binary distribution issues

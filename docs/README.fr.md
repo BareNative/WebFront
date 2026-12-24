@@ -97,18 +97,20 @@ L'animation présente le programme C++ et l'interface ; les temps d'attente sont
 
 ## Plateformes et déploiement
 
+> **Commencez par la fenêtre native et le moteur web du système** : WebKitGTK sous Linux, WKWebView sous macOS, WebView2 sous Windows. Aucun navigateur n'est téléchargé ni livré avec l'application. **CEF est un dernier recours** : ne l'activez que si un besoin vérifié exclut le moteur du système, et écrivez lequel. Un paquet système manquant n'en est pas un : installez-le.
+
 | Cible | Interfaces possibles | Périmètre de validation |
 | --- | --- | --- |
-| Windows | Navigateur système, WebView2 natif, CEF optionnel | CI desktop avec MSVC ; WebView2 nécessite le runtime Evergreen |
-| macOS 13.3+ pour la fenêtre native | Navigateur système, WKWebView système, CEF optionnel | CI desktop avec AppleClang |
-| Linux | Navigateur système, WebKitGTK 6.0 natif, CEF optionnel | CI desktop avec GCC ; couverture Clang étendue |
+| Windows | WebView2 natif, navigateur système ; CEF (dernier recours) | CI desktop avec MSVC ; WebView2 nécessite le runtime Evergreen |
+| macOS 13.3+ pour la fenêtre native | WKWebView système, navigateur système ; CEF (dernier recours) | CI desktop avec AppleClang |
+| Linux | WebKitGTK 6.0 natif, navigateur système ; CEF (dernier recours) | CI desktop avec GCC ; couverture Clang étendue |
 | iPhone et iPad (iOS 16.4+) | WKWebView système sous UIKit, sans socket | **Simulateur seulement** (CI `ios-simulator`, niveau S3) ; aucun appareil qualifié ; voir le [guide iOS](IOS.md) |
 | Android (API 28+) | WebView système dans une `Activity`, sans socket ni permission ; AAR de l'hôte et des en-têtes | **Émulateur en CI** (`android-emulator`, `android-direct-view`, `android-life`, niveau S3) et **une tablette qualifiée à la main** (Android 13, arm64) ; aucun autre appareil ; voir [Android](#android) |
-| Linux ARM64 / NVIDIA Jetson | Navigateur système, WebKitGTK ou CEF selon disponibilité | CI ARM64 avec GCC 13 et validation sur **Orin Nano Super 8 Go** ; voir le [guide Jetson](JETSON.md) |
+| Linux ARM64 / NVIDIA Jetson | WebKitGTK selon disponibilité, navigateur système ; CEF (dernier recours) | CI ARM64 avec GCC 13 et validation sur **Orin Nano Super 8 Go** ; voir le [guide Jetson](JETSON.md) |
 
 Conçu pour suivre le C++ standard sur les différentes plateformes, le cœur utilise ses mécanismes et un fournisseur réseau remplaçable. Le chemin navigateur système évite de lier un toolkit graphique ou un moteur de fenêtre web natif. La cible doit fournir un **compilateur et une bibliothèque standard C++23 adaptés, le réseau et les threads du système, ainsi qu'un navigateur**. GCC 13 est le minimum avec support au mieux ; la [politique de support](adr/ADR-022-profils-et-niveaux-de-support.md) précise les chaînes testées et leurs engagements.
 
-**Sans dépendance. Aucun runtime WebFront séparé.** Le cœur suit le modèle du réseau et de l'exécution du C++ standard. En attendant la standardisation et la disponibilité de ces mécanismes dans les bibliothèques standard, CMake fournit des implémentations externes épinglées : la couche réseau `stdnet` maintenue pour cette transition et, si nécessaire, `stdexec` pour les senders. Elles assurent l'intérim à la compilation ; aucun binaire de bibliothèque WebFront n'est à installer. Les fenêtres natives conservent les prérequis de leur plateforme ; CEF est optionnel. L'environnement de développement met ses outils et paquets vérifiés en cache au premier usage ; la version de production embarquée n'a besoin ni de ce cache ni des sources de l'interface.
+**Sans dépendance. Aucun runtime WebFront séparé.** Le cœur suit le modèle du réseau et de l'exécution du C++ standard. En attendant la standardisation et la disponibilité de ces mécanismes dans les bibliothèques standard, CMake fournit des implémentations externes épinglées : la couche réseau `stdnet` maintenue pour cette transition et, si nécessaire, `stdexec` pour les senders. Elles assurent l'intérim à la compilation ; aucun binaire de bibliothèque WebFront n'est à installer. Les fenêtres natives conservent les prérequis de leur plateforme. L'environnement de développement met ses outils et paquets vérifiés en cache au premier usage ; la version de production embarquée n'a besoin ni de ce cache ni des sources de l'interface.
 
 ### Android
 
@@ -182,15 +184,16 @@ L’[exemple fourni](NATIVE_RENDERING_EXAMPLE.md) calcule la Boing Ball par lanc
 
 Ces observations portent sur une machine par système, à la charge légère de l’exemple (une passe sous Windows et macOS, deux sous Linux) ; une scène plus lourde coûte davantage. Entre un changement de caméra posté en C++ et son affichage, la médiane était de 56 à 67 ms sous macOS et de 76 à 91 ms sous Windows. Aucun essai n’a utilisé d’écran au-delà de 60 Hz : aucune cadence d’affichage supérieure n’est donc annoncée. La [matrice](NATIVE_RENDERING_MATRIX.md) donne les conditions et ce qui est refusé ou non testé.
 
-**Choisissez comment la page rencontre la scène :**
+**Choisissez comment la page rencontre la scène.** Commencez par la fenêtre native et le moteur web du système, par-dessus la scène ou à côté :
 
 | Disposition | Windows | macOS | Linux |
 | --- | --- | --- | --- |
 | Page à côté de la scène | [Win32 + WebView2](NATIVE_RENDERING_WINDOWS.md) | [AppKit + WKWebView](NATIVE_RENDERING_MACOS.md) | [GTK 4 + WebKitGTK](NATIVE_RENDERING_LINUX.md) |
 | Page par-dessus la scène | Après une [vérification mesurée](NATIVE_RENDERING_WINDOWS_OVERLAY.md) à l’exécution | [Refusée](NATIVE_RENDERING_MACOS_OVERLAY.md) : l’API publique garde la vue opaque | Après une [vérification mesurée](NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene) à l’exécution |
-| Page en [texture dans l’image de votre moteur](INTERFACE_TEXTURE.md) (CEF) | Non qualifiée | Non qualifiée | Images GPU partagées sous Wayland (AMD), ou pixels envoyés par le CPU |
 
-Dans la disposition en texture, une interface immobile ne coûte **aucune nouvelle copie** : aucune sur 600 images avec les images GPU partagées. Par-dessus une scène, la page peut publier les [régions](NATIVE_RENDERING.md#input-routing) qui reçoivent les entrées, la scène reçoit le reste ; les écrans tactiles et les stylets ne sont pas encore qualifiés.
+Par-dessus une scène, la page peut publier les [régions](NATIVE_RENDERING.md#input-routing) qui reçoivent les entrées, la scène reçoit le reste ; les écrans tactiles et les stylets ne sont pas encore qualifiés.
+
+**Dernier recours : la page en [texture dans l’image de votre moteur](INTERFACE_TEXTURE.md).** Elle exige CEF, soit 300 à 900 Mo à télécharger puis à livrer avec l’application, et ne fonctionne que sous Linux : images GPU partagées sous Wayland (AMD), ou pixels envoyés par le CPU. Ne la prenez que pour [ce qu’une vue du système ne sait pas faire](INTERFACE_TEXTURE.md#before-you-choose-cef), comme une interface placée dans la scène 3D. Une interface immobile n’y coûte aucune nouvelle copie : aucune sur 600 images avec les images GPU partagées.
 
 Pour lancer l’exemple, depuis la racine du dépôt :
 
@@ -352,7 +355,7 @@ L'exemple crée `life-project` dans le répertoire courant s'il manque et réuti
 | macOS 13.3+ | Cocoa / WebKit système | Clang et cible de déploiement d'au moins 13.3 |
 | Linux | WebKitGTK 6.0 | Détection par `pkg-config webkitgtk-6.0` ; [installation](WEBKITGTK.md) |
 
-Si le moteur manque, CMake indique quoi installer et l'exemple ouvre le navigateur système. Installez le prérequis et relancez `cmake ..` pour obtenir la fenêtre native. CEF (`-DWEBFRONT_EMBED_CEF=ON`) rend son frontend disponible, mais les exemples ne le sélectionnent pas.
+Si le moteur manque, CMake indique quoi installer et l'exemple ouvre le navigateur système. Installez le prérequis et relancez `cmake ..` pour obtenir la fenêtre native. Ne remplacez pas un moteur manquant par CEF (`-DWEBFRONT_EMBED_CEF=ON`) : c'est un dernier recours pour vos propres applications, qui télécharge et livre Chromium, et les exemples ne le sélectionnent jamais.
 
 La fenêtre native est construite et affichée sur le thread principal ; le serveur possède son thread. Fermer la fenêtre arrête le serveur. Un échec au démarrage renvoie un statut non nul.
 

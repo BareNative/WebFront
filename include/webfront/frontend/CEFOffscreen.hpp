@@ -5,7 +5,8 @@
 // WebFront — frontend
 // Role: A CEF view without a window, run by the host's own loop, whose images feed a UiTextureExchange (ADR-031, section 11).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: requires WEBFRONT_EMBED_CEF; opt-in, unrelated to CEFFrontend; one CEF per process; inputs come from the host only
+// LLM: LAST RESORT, take a native surface with the web view of the system first (docs/NATIVE_RENDERING.md); requires
+// WEBFRONT_EMBED_CEF; opt-in, unrelated to CEFFrontend; one CEF per process; inputs come from the host only
 
 // An application that composes the interface into its own scene includes this header; no other header of WebFront does.
 // It keeps its loop: `OffscreenRuntime` asks to be pumped, and `OffscreenContainer` is the `graphics::SurfaceContainer`

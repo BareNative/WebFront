@@ -11,6 +11,16 @@ rate was measured on 60 Hz screens only ([matrix](NATIVE_RENDERING_MATRIX.md#dis
 
 The application side, with an engine thread, commands and telemetry, is the [native rendering example](NATIVE_RENDERING_EXAMPLE.md).
 
+## Which layout to choose
+
+**Start with the web view of the system**, in the native window of the platform. CEF is a last resort.
+
+| You need | Choose |
+| --- | --- |
+| A scene with its interface, whatever the engine | **the web view of the system over the scene** on [Windows](NATIVE_RENDERING_WINDOWS_OVERLAY.md) and [Linux](NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene), once the window has proved it at run time |
+| The same on macOS, or where the overlay is refused | **the web view of the system beside the scene** ([Windows](NATIVE_RENDERING_WINDOWS.md), [macOS](NATIVE_RENDERING_MACOS.md), [Linux](NATIVE_RENDERING_LINUX.md)) |
+| An interface inside the image of the engine (placed in the 3D scene, captured with it), on Linux | last resort: [the page as a texture](INTERFACE_TEXTURE.md#before-you-choose-cef), which downloads and ships CEF |
+
 ## Who does what
 
 | Object | Owner | Released by |
@@ -199,6 +209,8 @@ if (auto frame = interface.acquire()) {                              // the engi
 `TestInterface.hpp` simulates the view and the textures.
 
 ### A windowless CEF view
+
+CEF is a last resort: see [before you choose it](INTERFACE_TEXTURE.md#before-you-choose-cef).
 
 `frontend/CEFOffscreen.hpp` (with `WEBFRONT_EMBED_CEF`) mounts such a view in the host's own loop, by one of two paths
 that the application asks for by name, with an exchange of that composition:

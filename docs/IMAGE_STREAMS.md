@@ -262,6 +262,7 @@ cmake --build build-bench --target image_stream_report --parallel   # under xvfb
 test/web/image-stream/host-encoders.sh build-bench/test/web/image_stream_bench "$(mktemp -d)"
 ```
 
-The report is `build-bench/image-streams.json`. For CEF, configure with `-DWEBFRONT_EMBED_CEF=ON` instead of the two
-WebKitGTK options. The benchmark is never part of the default build or of CTest; the example is checked in a real
+The report is `build-bench/image-streams.json`. To measure WebFront's CEF
+frontend (a last resort for an application), configure with `-DWEBFRONT_EMBED_CEF=ON
+-DWEBFRONT_CEF_REASON="image stream bench"` instead of the two WebKitGTK options. The benchmark is never part of the default build or of CTest; the example is checked in a real
 engine by the `ImageStreamExample-jpeg` and `ImageStreamExample-raw` cases.

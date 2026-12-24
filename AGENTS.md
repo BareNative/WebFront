@@ -1,5 +1,17 @@
 # WebFront contributor and agent guide
 
+## First rule for an application: the web engine of the system first
+
+**Start with the native window and the web engine of the system**: WebKitGTK on Linux, WKWebView on macOS, WebView2 on
+Windows. No browser is downloaded nor shipped with the application. **CEF is a last resort**: enable it only when a verified
+need rules out the engine of the system, and write down which. A missing system package is not such a need: install it.
+
+- **Linux:** install `libwebkitgtk-6.0-dev` (Ubuntu, Debian) or `webkitgtk6.0-devel` (Fedora). **macOS 13.3+:** nothing to
+  install beyond Clang. **Windows:** an MSVC-compatible compiler, and the WebView2 Evergreen runtime on the machine.
+- Take the window with `webfront_use_native_window(MyApp)`. A Vulkan or Metal scene takes the native surface of the platform,
+  with the page over it or beside it (`docs/NATIVE_RENDERING.md`), not a page painted by CEF.
+- Do not copy the CEF build below into an application: it tests WebFront's own CEF frontend.
+
 ## Project goal and current maturity
 
 WebFront is a C++23 header-only library for serving a browser UI from a C++ application. It embeds an HTTP/WebSocket server and exposes an asynchronous binary bridge for calls in both directions. The two directions are not symmetric:
@@ -69,10 +81,11 @@ ctest --test-dir build --output-on-failure --parallel 4
 # Run one unit-test scenario directly (`tests --help` lists the filters)
 ./build/test/unit/tests "Scenario: JsFunction"
 
-# Linux real-browser integration test: configure downloads and verifies the pinned bootstrap environment and the packages
+# Tests of WebFront's own CEF frontend, not a model for an application (CEF is a last resort): Linux real-browser
+# integration test. Configure downloads and verifies the pinned bootstrap environment and the packages
 # of the local npm registry; the tests build the rest with wf
 cmake -S . -B build-cef -DCMAKE_BUILD_TYPE=Release \
-  -DWEBFRONT_EMBED_CEF=ON -DWEBFRONT_ENABLE_TESTING=ON
+  -DWEBFRONT_EMBED_CEF=ON -DWEBFRONT_CEF_REASON="tests of the CEF frontend" -DWEBFRONT_ENABLE_TESTING=ON
 cmake --build build-cef --target webtest developer_integration webfront-wf --parallel
 ctest --test-dir build-cef -L web-integration --output-on-failure --parallel 4
 
@@ -97,9 +110,11 @@ against its SHA-512, tried three times and kept once per machine (`WEBFRONT_DOWN
 the user's cache directory), so a new build tree links them instead of downloading them again; `-DWEBFRONT_BOOTSTRAP_DIR`
 and `-DWEBFRONT_REGISTRY_DIR` replace those downloads on a machine without network access.
 
-- `WEBFRONT_EMBED_CEF=OFF` (default): CEF is unavailable; this is the normal unit-test build. `ON` downloads/links CEF and enables the automated browser test; it makes `CEFFrontend` available but does not select it: `webfront::WebFront` always uses the system browser.
+- `WEBFRONT_AUTODETECT_NATIVE` (default `ON`, except in WebFront's own test and fuzzing builds): enables the engine of the platform when its dependencies are found, says what to install otherwise, and never chooses CEF. An explicit `WEBFRONT_EMBED_<ENGINE>` wins.
+- `WEBFRONT_EMBED_WEBKITGTK=OFF` (default without detection): Linux opt-in system WebKitGTK 6.0 frontend, with no engine download (`libwebkitgtk-6.0-dev`). Select `WebFrontWithFrontend<frontend::WebKitGTKFrontend>` on the main thread; `WEBFRONT_WEBTEST_FRONTEND=WebKitGTK` runs Jasmine and lifecycle coverage.
 - `WEBFRONT_EMBED_WEBVIEW2=OFF` (default): Windows-only opt-in SDK and static loader for `WebView2Frontend`; requires the separately installed Evergreen runtime. Select it explicitly with `WebFrontWithFrontend<frontend::WebView2Frontend>`. With tests enabled, `WEBFRONT_WEBTEST_FRONTEND=WebView2` runs the shared Jasmine suite and lifecycle cases.
 - `WEBFRONT_EMBED_WKWEBVIEW=OFF` (default): macOS 13.3+ opt-in Cocoa/WebKit frontend, with no engine download. Select `WebFrontWithFrontend<frontend::WKWebViewFrontend>` on the main thread; `WEBFRONT_WEBTEST_FRONTEND=WKWebView` runs Jasmine and lifecycle coverage.
+- `WEBFRONT_EMBED_CEF=OFF` (default), the last resort: CEF is unavailable; this is the normal unit-test build. `ON` downloads several hundred megabytes, warns unless `WEBFRONT_CEF_REASON` says why, links CEF and enables the automated browser test; it makes `CEFFrontend` available but does not select it: `webfront::WebFront` always uses the system browser.
 
 - `WEBFRONT_ENABLE_TESTING=ON` (default `OFF`): build the C++ unit-test and Jasmine test targets. CI and contributor commands must pass it explicitly. The test, fuzzing, coverage and sanitizer options (`WEBFRONT_ENABLE_SANITIZER_*`) carry the `WEBFRONT_` prefix so that a parent's own `ENABLE_TESTING` or `ENABLE_SANITIZER_ADDRESS` never builds or instruments WebFront's tests; the former unprefixed names no longer configure WebFront (`cmake/WebFrontTestOptions.cmake` documents the options).
 - `WEBFRONT_BUILD_EXAMPLES` (default `ON` only for the top-level project): build the examples. As a subproject (`add_subdirectory`), link `WebFront::WebFront`; no examples, tests or global compiler settings are added.

@@ -17,7 +17,7 @@ if(NOT WEBFRONT_LIFE_NATIVE_WINDOW)
         "Native window: no native engine will be built.\n"
         "  The Life examples will open the default browser instead (frontend DefaultBrowser).\n"
         "  ${_life_advice}\n"
-        "  CEF (-DWEBFRONT_EMBED_CEF=ON) makes CEFFrontend available to your own applications; the examples do not select it.")
+        "  CEF is a last resort, never a substitute for a missing package; the examples do not select it.")
 endif()
 
 add_executable(HelloWorld hello-world/HelloWorld.cpp)
