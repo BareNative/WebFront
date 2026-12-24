@@ -272,7 +272,8 @@ L'application peut ajouter des tags, attributs et événements par les tableaux 
 sans namespace ; `script`, les conteneurs exécutables (`iframe`, `object`, `embed`, etc.), les attributs
 `on*`, `srcdoc`, `is`, `xmlns`, et les attributs multi-URL `srcset`/`ping` restent interdits.
 Les attributs URL simples (`href`, `src`, `action`, etc.) passent par `new URL(valeur, document.baseURI)` ;
-seuls `http:`, `https:` et `mailto:` sont autorisés, même dans une extension. `javascript:` et `data:`
+seuls `http:`, `https:` et `mailto:`, et l'origine même de la page (`webfront://app` dans une vue directe), sont autorisés,
+même dans une extension. `javascript:` et `data:`
 sont donc rejetés après normalisation des caractères de contrôle par le navigateur.
 
 Le modèle de menace est celui de l'[ADR-008](ADR-008-contenu-de-confiance-et-origines.md) : l'application

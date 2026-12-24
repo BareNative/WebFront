@@ -1063,8 +1063,8 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
             const auto    headers         = gtk.headersNew(responseHeaders);
             for (const auto& [name, value] : response->headers) {
                 // The framing of the internal connection is not the engine's business; the type has its own setter.
-                if (http::InternalResponse::sameField(name, "Content-Length") || http::InternalResponse::sameField(name, "Connection")
-                    || http::InternalResponse::sameField(name, "Keep-Alive") || http::InternalResponse::sameField(name, "Transfer-Encoding"))
+                if (http::InternalResponse::sameField(name, "Connection") || http::InternalResponse::sameField(name, "Keep-Alive")
+                    || http::InternalResponse::sameField(name, "Transfer-Encoding"))
                     continue;
                 if (http::InternalResponse::sameField(name, "Content-Type"))
                     gtk.schemeContentType(answer, value.c_str());

@@ -122,6 +122,9 @@ public:
     /// The status of `wf test` (the specs), unless the specs passed and C++ did not observe every call they make.
     int finish(int status);
 
+    /// The same over a direct view (DirectSuite.hpp): the calls of the specs that run there, in both directions.
+    int finishDirect(bool passed);
+
 private:
     TestWF*                           webFront{};
     atomic<bool>                      echoHeld{false};  // heldEcho answers once releaseHeldEcho cleared it

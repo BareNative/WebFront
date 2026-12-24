@@ -11,6 +11,7 @@
 | 1.4 | 2026-12-18 | Proposée | Ambroise Leclerc | Ressources directes (#1104) : `WebFrontConfig::directView` fait charger les pages par le schéma de l'origine directe `webfront://app`, que l'adaptateur sert depuis le serveur de l'application par une connexion interne au processus ; `WebFrontConfig::listen` à faux n'ouvre plus aucune socket d'écoute. Premier adaptateur : WebKitGTK. Une vue directe n'a pas encore de pont. | Branche `1104-direct-resources` |
 | 1.5 | 2026-12-18 | Proposée | Ambroise Leclerc | Premier transport direct (#1105) : le pont d'une vue directe WebKitGTK passe par un gestionnaire de messages avec réponse, dont le nom est un secret du lancement remis au seul document principal de l'origine directe. Mesure du transport complet : il n'est pas plus rapide que le WebSocket sur ce moteur, et plus lent dès 1 Kio. Le chemin HTML reste le défaut de WebKitGTK. La suite Jasmine partagée ne passe pas encore par ce canal. | Branche `1105-webkitgtk-direct-transport` |
 | 1.6 | 2026-12-24 | Proposée | Ambroise Leclerc | Point sur les critères (#1134) : 1 et 4 remplis, 2 et 3 en partie. La décision reste « Proposée » ; la section « Ce qui manque pour l'accepter » le détaille. | Branche `1134-ios-decisions` |
+| 1.7 | 2026-12-24 | Proposée | Ambroise Leclerc | Critère 2 rempli (#1105) : la suite Jasmine partagée passe dans le document principal d'une vue directe WebKitGTK sans socket. Les specs qui supposent une socket, un cadre relié ou une page HTTP sont exclues nommément, chacune avec sa raison. | Branche `1105-direct-jasmine` |
 
 ## État et chronologie
 
@@ -597,11 +598,13 @@ Chacun fera l'objet d'une issue dédiée :
    déconnexion par un canal sans socket, et la suite Jasmine fait de même depuis une page (« Bridge over a channel »).
 2. Un premier transport direct (WebKitGTK ou WKWebView) passe la suite Jasmine partagée par le canal direct, et le
    benchmark mesure ce transport complet (codec et changement de thread compris) face au chemin HTML.
-   **En partie rempli le 2026-12-18 (#1105)** : le transport direct de WebKitGTK existe et il est mesuré complet.
-   `WebKitGTKDirectView-bridge` y fait passer, dans une vraie fenêtre sans aucune socket, le handshake, des appels dans
-   les deux sens, un tableau typé de 70 000 octets, une erreur, l'attestation de la vue et un second pont. La suite
-   Jasmine partagée n'y passe pas encore : elle s'exécute dans un cadre de l'environnement développeur, alors que le
-   canal n'est remis qu'au document principal, et une page attachée par un canal n'appartient à aucun espace.
+   **Rempli le 2026-12-24 (#1105)** : le transport direct de WebKitGTK est mesuré complet depuis le 2026-12-18, et la suite
+   partagée y passe (`WebKitGTKDirectView-jasmine`), avec les mêmes specs, les mêmes attentes et les mêmes fonctions C++. Elle
+   s'exécute dans le document principal, seul à recevoir le canal, et non dans le cadre de l'environnement développeur :
+   186 specs passent. Les 65 autres n'y ont pas de sens et `test/web/suite/direct/skipped.mjs` les nomme avec leur raison :
+   une page dans un cadre n'a pas de pont, une vue reliée par un canal n'ouvre pas de WebSocket et n'appartient à aucun
+   espace, WebKitGTK ne garde pas de cookie pour cette origine et n'y lit pas de média. Une exclusion qui ne désigne plus
+   rien fait échouer le cas.
 3. Les mesures CEF sont ajoutées à cette ADR avec leur configuration (WebKitGTK, WebView2 et WKWebView sont mesurés).
    Sous WKWebView, le coût base64 et les règles du schéma applicatif sont vérifiés sur macOS et iOS ; le défaut de chaque adaptateur est arrêté d'après le transport complet.
    **iOS mesuré le 2026-12-18 (#1091), sur simulateur** : voir « Mesures iOS » ; le transport complet reste à mesurer (#1093).
@@ -613,9 +616,8 @@ Chacun fera l'objet d'une issue dédiée :
 
 ### Ce qui manque pour l'accepter
 
-État au **2026-12-24** (#1134) : les critères 1 et 4 sont remplis. La décision reste « Proposée » jusqu'à ce que soient faits :
+État au **2026-12-24** (#1134, #1105) : les critères 1, 2 et 4 sont remplis. La décision reste « Proposée » jusqu'à ce que soient faits :
 
-- **critère 2** : la suite Jasmine partagée par le canal direct, sans changer ses attentes (#1105 pour WebKitGTK, #1131 pour iOS) ;
 - **critère 3** : les mesures de CEF, et celle du transport complet sous WKWebView sur iOS ; celle de l'iPhone demande un appareil,
   le simulateur ne disant rien de ses temps (#1105, #1132).
 

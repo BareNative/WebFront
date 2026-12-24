@@ -86,6 +86,18 @@ int BrowserIntegrationTest::finish(int status) {
     return result();
 }
 
+int BrowserIntegrationTest::finishDirect(bool passed) {
+    joinHostLoop();
+    joinBitsetFutureChecks();
+    if (!passed)
+        return 1;
+    if (!(state.specsFinished && state.browserReady && browserCallsObserved() && cppCallsObserved())) {
+        log::error("The specs passed but C++ did not observe every call they make over the direct view");
+        return 1;
+    }
+    return 0;
+}
+
 void BrowserIntegrationTest::browserReady() {
     state.browserReady = true;
     webFront->spawn(checkSenderResults(requireUI()));
