@@ -203,8 +203,7 @@ public:
 };
 
 struct BenchmarkFrontend {
-    static constexpr auto action             = webfront::frontend::Action::closeServerAfterOpen;
-    static constexpr bool requiresMainThread = true;
+    static constexpr auto action = webfront::frontend::Action::closeServerAfterOpen;
     static void           initialize() { }  // main() already ran the other processes of CEF
     static void           open(std::string_view port, std::string_view page) {
         open("127.0.0.1", port, page, {});
