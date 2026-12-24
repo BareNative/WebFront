@@ -106,6 +106,26 @@ const Scenario preferencesRefused{
         checkEqual(PreferenceStore(PreferenceStore::fileOf("bench", directory.path())).all().size(), PreferenceStore::maximumEntries);
     }};
 
+const Scenario preferencesText{"what stands for itself and what is escaped in the file of the preferences", {"preferences"}, [] {
+                                   // An escape at the start, at the end, alone, beside another one, and between two runs of ordinary characters.
+                                   for (const auto* value :
+                                        {"", "plain", "\"", "\"start", "end\\", "a\"b", "a\n\tb", "\"\"", "\xC3\xA9\x01\xF0\x9F\x94\xA7", "\x7F/"}) {
+                                       const PreferenceStore::Values kept{
+                                           {"key", value}
+                                       };
+                                       check(PreferenceStore::decode(PreferenceStore::encode(kept)) == kept);
+                                   }
+                                   checkEqual(PreferenceStore::encode({
+                                                  {"key",
+                                                   "a\"b\\\x1F"
+                                                   "c"}
+                                   }),
+                                              std::string("{\n\"key\":\"a\\\"b\\\\\\u001fc\"\n}\n"));
+                                   // A run of ordinary characters that the text ends, or that a control character cuts, is refused.
+                                   check(!PreferenceStore::decode("{\"key\":\"never closed"));
+                                   check(!PreferenceStore::decode("{\"key\":\"cut\nhere\"}"));
+                               }};
+
 const Scenario preferencesFile{
     "the file of the preferences",
     {"preferences"},
