@@ -98,7 +98,7 @@ struct Options {
     /// Bounds each wait of `Window::open()`, not their sum.
     std::chrono::milliseconds within{std::chrono::seconds(10)};
     /// Last word on the options of the adapter of this system, before each window is made: what has no equivalent elsewhere, such
-    /// as the profile folder of WebView2 or the sandbox of WebKitGTK.
+    /// as the profile folder of WebView2 or the sandbox of WebKitGTK. The layout is `layout`, whatever is written there.
     std::function<void(adapter::Options&)> adapt{};
 };
 
@@ -115,7 +115,6 @@ public:
             made.width         = options.width;
             made.height        = options.height;
             made.panelWidth    = options.panelWidth;
-            made.layout        = layout == Layout::panel ? adapter::Layout::panel : adapter::Layout::overlay;
             made.darkTheme     = options.darkTheme;
             made.contentPolicy = options.contentPolicy;
             if (options.background)
@@ -127,7 +126,9 @@ public:
 #endif
             if (options.adapt)
                 options.adapt(made);
-            window = adapter::Window::create(std::move(made));
+            // After `adapt`: the layout is the one `openScene()` proves and reports.
+            made.layout = layout == Layout::panel ? adapter::Layout::panel : adapter::Layout::overlay;
+            window      = adapter::Window::create(std::move(made));
             window->holdSurface(true);  // announced once the presentation is chosen
             window->show();
             return {};

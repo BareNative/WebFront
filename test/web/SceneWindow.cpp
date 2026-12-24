@@ -210,7 +210,12 @@ void use(scene::Window& window, Served& served) {
 
 int panel() {
     Served served;
-    auto   window = openOrSkip(served.options());
+    auto   options = served.options();
+    options.adapt  = [](scene::adapter::Options& native) {
+        forTests(native);
+        native.layout = scene::adapter::Layout::overlay;  // never proved: the layout asked for stays, as the capture shows
+    };
+    auto window = openOrSkip(std::move(options));
     require(window.layout() == scene::Layout::panel && window.configuration().composition == gfx::Composition::adjacentViewport,
             "the default layout is not the panel");
     // Only a window that shows images had to fall back, and says so.
