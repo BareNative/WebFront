@@ -28,6 +28,10 @@ these entries stays in the GitHub releases and the Git history.
 
 - JSON strings are written and read by runs of ordinary characters instead of one temporary string per character: 1.5 to 8 times faster on a text of 1 MiB, for the file of the preferences, the inspectors and MCP (#1189)
 
+### Fixed
+
+- Large files are served about seven times faster, in chunks of 64 KiB instead of 8, and on macOS a response is no longer cut when the system has no network buffer for a moment ([assets](HTTP_ASSETS.md), #1115)
+
 ## [1.7.0] - 2026-12-23
 
 WebFront 1.7.0 comes with developer environment 1.5.1. A page can manage the windows of its application, keep preferences and

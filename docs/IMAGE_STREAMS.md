@@ -221,7 +221,7 @@ back. The WebView2 and WKWebView figures above were recorded with the matching.
   for raw; in the first hosted run 17 and 25 for JPEG). In WebKitGTK, at 30 images a second, a frame arrived about one
   frame period later than over the bridge, as if the end of each frame were held until more data came, and the unpaced
   960 x 720 JPEG case stalled. Both WebKit engines being affected points to WebKit's side of the exchange; the cause was not identified.
-  Raw frames were slower than over the bridge in all four engines (the server sends a route's body in chunks of 8 KiB,
+  Raw frames were slower than over the bridge in all four engines (the server sent a route's body in chunks of 8 KiB then, 64 KiB since,
   each read on a worker thread, which may explain it). One viewer also holds one of the 4 route worker threads for as
   long as it watches ([HTTP_ASSETS](HTTP_ASSETS.md#streaming-and-dynamic-routes-454)).
 - **Shared memory.** By far the fastest, and the only track that holds 1920 x 1080 raw frames comfortably. It was not
