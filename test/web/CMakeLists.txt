@@ -525,9 +525,10 @@ if(WEBFRONT_EMBED_CEF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 set_tests_properties(NativeRenderingInterface${mode} PROPERTIES SKIP_RETURN_CODE 77)
             endforeach()
             # The GPU of the machine, if it has one: the browser's shared images under a private GNOME Shell, their proof, and the
-            # fallback once a device that cannot read them refused the proof, for that cause only. Skipped without a GPU (#1075).
+            # fallback once a device that cannot read them refused the proof, for that cause only. Skipped without a GPU;
+            # on a supported one, shared images that do not work are a failure (#1075).
             add_test(NAME NativeRenderingInterfaceShared COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithGnomeShell.sh" --xwayland
-                $<TARGET_FILE:native_interface> --popup --resize --seconds 2)
+                $<TARGET_FILE:native_interface> --supported RADV --popup --resize --seconds 2)
             add_test(NAME NativeRenderingInterfaceSharedRefused COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithGnomeShell.sh" --xwayland
                 $<TARGET_FILE:native_interface> --device llvmpipe --fallback --expect-refusal "the browser paints on another GPU" --seconds 1)
             foreach(mode Shared SharedRefused)

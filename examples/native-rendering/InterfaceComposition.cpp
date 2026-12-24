@@ -74,6 +74,7 @@ struct Options {
     double      seconds{4};
     bool        cpu{false};
     std::string expectRefusal{};  ///< The words of the cause a refusal of the shared images must hold, or the run proves nothing (77).
+    std::string supported{};      ///< Words of the name of a device on which shared images must work: their absence is then a failure.
     bool        fallback{false};
     bool        block{false};
     bool        animated{false};
@@ -467,6 +468,11 @@ int run(const Options& options) {
             return 1;
         }
         std::cerr << "accelerated painting is unavailable: " << why << '\n';
+        // On a machine with two GPUs the browser may have taken the other one: that refusal is no regression.
+        if (!options.supported.empty() && device->name.contains(options.supported) && !why.contains("another GPU")) {
+            std::cerr << "it is supported on " << device->name << ": this is a failure\n";
+            return 1;
+        }
         if (!options.fallback || !why.contains(options.expectRefusal))
             return unavailable;
         // The application lists the CPU path: it asks for it by name, nothing changes path by itself (ADR-031).
@@ -1067,6 +1073,8 @@ int main(int argc, char** argv) {
             };
             if (argument == "--cpu")
                 options.cpu = true;
+            else if (argument == "--supported")
+                options.supported = value();
             else if (argument == "--expect-refusal")
                 options.expectRefusal = value();
             else if (argument == "--fallback")
@@ -1105,7 +1113,8 @@ int main(int argc, char** argv) {
                 options.capture = value();
             else {
                 std::cerr << "usage: " << argv[0]
-                          << " [--cpu] [--fallback [--expect-refusal words]] [--block] [--animated] [--resize] [--popup] [--lose-device] [--kill-gpu-process] "
+                          << " [--cpu] [--supported words] [--fallback [--expect-refusal words]] [--block] [--animated] [--resize] [--popup] [--lose-device] "
+                             "[--kill-gpu-process] "
                              "[--ime | --ime-inject | "
                              "--ime-check table|compose] [--scale s] "
                              "[--measure dir [--engine-only] "
