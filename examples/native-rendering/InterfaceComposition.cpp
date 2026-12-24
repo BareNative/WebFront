@@ -20,6 +20,7 @@
 #include "Presenter.hpp"
 #include "VulkanInterfaceEngine.hpp"
 #include "X11InputMethod.hpp"
+#include "X11Typist.hpp"
 #include <webfront/components/graphics/NativeInput.hpp>
 
 #include <chrono>
@@ -63,7 +64,7 @@ let pressed = 0;
 addEventListener('keydown', () => { document.getElementById('solid').style.background = ++pressed % 2 ? '#c04010' : '#10c080'; });
 for (const id of ['field', 'other']) {
     const input = document.getElementById(id);
-    input.addEventListener('focus', () => webFront.cppFunction('ui.field')(id));
+    input.addEventListener('focus', () => { const box = input.getBoundingClientRect(); webFront.cppFunction('ui.field')(id, box.left, box.top, box.height); });
     input.addEventListener('input', () => webFront.cppFunction('ui.typed')(id, input.value));
 }
 webFront.ready.then(() => webFront.cppFunction('ui.ready')());
@@ -84,6 +85,8 @@ struct Options {
     bool        inputs{false};          ///< While measuring, a key every quarter of a second.
     bool        ime{false};             ///< Type into the page for `seconds`: the window's keys go through the X input method.
     bool        imeInject{false};       ///< Check the page's side of a composition with events given to the view, no input method.
+    std::string imeCheck{};             ///< `table` or `compose`: type real keys through the system's input method, and check them.
+    double      scale{1};               ///< The scale of the display the window pretends to be on.
     int         width{960};
     int         height{540};
     std::string device;
@@ -203,6 +206,97 @@ bool writePpm(const std::string& path, const ComposedCapture& capture) {
     return static_cast<bool>(file);
 }
 
+/// Types into the page through the input method of the system and checks what arrives, and where its candidates appear. The input
+/// method is the one the environment runs: `table` expects IBus with the Cangjie 5 table, `compose` a layout with dead keys.
+template <typename Container, typename Field, typename Typed, typename Value>
+int checkInputMethod(Loop&                     loop,
+                     Container&                container,
+                     const graphics::Geometry& geometry,
+                     const Options&            options,
+                     ::Window                  window,
+                     const Field&              field,
+                     const Typed&              typed,
+                     const Value&              value) {
+    nativerendering::X11Typist typist{window};
+    int                        status = 0;
+    const auto                 expect = [&](bool good, const std::string& what) {
+        std::printf("%s: %s\n", good ? "seen" : "FAILED", what.c_str());
+        if (!good) {
+            std::printf("    the page has: %s\n", value().c_str());
+            status = 1;
+        }
+    };
+    const auto type = [&](std::initializer_list<KeySym> symbols) {
+        for (const auto symbol : symbols) {
+            if (!typist.press(symbol))
+                expect(false, "no key of the layout gives symbol " + std::to_string(symbol));
+            loop.run(80ms);  // a typist's pace: the input method answers each key through its own process
+        }
+    };
+    typist.focus(true);
+    loop.run(500ms);
+    if (options.imeCheck == "compose") {
+        type({XK_dead_acute, XK_e});
+        expect(typed("field", "\u00e9"), "a dead acute then e gives one e acute");
+        type({XK_dead_circumflex, XK_o, XK_t});
+        expect(typed("field", "\u00e9\u00f4t"), "a dead circumflex then o, then a plain key");
+        return status;
+    }
+    // Cangjie 5: `a` is U+65E5, `ab` U+660E, the first candidate of each, taken with the space bar.
+    std::vector<nativerendering::X11Typist::Box> candidates;
+    const auto                                   shown = [&](bool wanted) {
+        return loop.until(
+            [&] {
+                candidates = typist.popups();
+                return candidates.empty() != wanted;
+            },
+            5s);
+    };
+    const auto near = [&](const std::string& what) {
+        const auto caret = container.caret();
+        expect(caret.has_value(), "the page reports its caret");
+        if (!caret || candidates.empty())
+            return;
+        const auto  spot = graphics::candidateSpot(*caret, geometry.scale);
+        const auto& box  = candidates.front();
+        const int   left = std::abs(box.x - spot.x), below = box.y - spot.y;
+        std::printf("candidates %d x %d at (%d, %d), spot (%d, %d), scale %.1f\n", box.width, box.height, box.x, box.y, spot.x, spot.y, geometry.scale);
+        expect(left <= 40 && below >= -4 && below <= 60, what);
+    };
+    type({XK_a});
+    expect(shown(true), "the input method shows its candidates");
+    near("they are under the caret from the first key");
+    type({XK_b});
+    loop.run(300ms);
+    expect(shown(true), "they stay at the second key");
+    near("they are under the caret after the second key");
+    expect(typed("field", "\u660e"), "the page shows the text being composed");
+    type({XK_space});
+    expect(shown(false), "the candidates go once the choice is made");
+    loop.run(300ms);
+    expect(typed("field", "\u660e"), "the chosen character reaches the field whole");
+
+    type({XK_a, XK_b});
+    field("other");
+    loop.run(500ms);
+    type({XK_a, XK_space});
+    expect(typed("other", "\u65e5"), "another field starts from nothing: what was being composed is dropped");
+
+    type({XK_a, XK_b});
+    typist.focus(false);
+    loop.run(500ms);
+    typist.focus(true);
+    loop.run(500ms);
+    type({XK_a, XK_space});
+    expect(typed("other", "\u65e5\u65e5"), "a window that lost the keyboard starts from nothing too");
+
+    type({XK_a, XK_b, XK_BackSpace, XK_BackSpace});
+    loop.run(300ms);
+    expect(typed("other", "\u65e5\u65e5"), "a composition erased key by key leaves nothing");
+    type({XK_a, XK_b});  // the run then closes the view while composing
+    return status;
+}
+
 int run(const Options& options) {
     struct Folder {
         std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-interface-" + std::to_string(::getpid()));
@@ -259,13 +353,15 @@ int run(const Options& options) {
         ++connections;
         loop.wake();
     });
-    std::string focused;  // the field of the page that has the focus, and what each holds
-    std::string typedField, typedValue;
-    bool        fieldChanged{false};
-    app.cppFunction("ui.field", [&](std::string id) {
+    std::string           focused;  // the field of the page that has the focus, and what each holds
+    std::string           typedField, typedValue;
+    bool                  fieldChanged{false};
+    graphics::LogicalRect fieldBox{};
+    app.cppFunction("ui.field", [&](std::string id, double left, double top, double height) {
         {
             const std::scoped_lock lock{mutex};
             focused      = std::move(id);
+            fieldBox     = {left, top, 1, height};
             fieldChanged = true;
         }
         loop.wake();
@@ -330,7 +426,7 @@ int run(const Options& options) {
     auto               view        = show(composition);
     graphics::Geometry geometry;
     geometry.bounds  = {0, 0, static_cast<double>(options.width), static_cast<double>(options.height)};
-    geometry.scale   = 1;
+    geometry.scale   = options.scale;
     geometry.visible = true;
     const auto lend  = [&](View& shown) {
         engine->compose(shown.exchange);
@@ -452,7 +548,7 @@ int run(const Options& options) {
     };
     loop.run(500ms);  // the first paints of a page follow one another
 
-    if (options.ime || options.imeInject) {
+    if (options.ime || options.imeInject || !options.imeCheck.empty()) {
         int status = 0;
         view->container->focus(true);
         const auto field = [&](const std::string& id) {
@@ -470,6 +566,10 @@ int run(const Options& options) {
                     return typedField == id && typedValue == value;
                 },
                 3s);
+        };
+        const auto value = [&] {
+            const std::scoped_lock lock{mutex};
+            return typedField + " = " + typedValue;
         };
         if (options.imeInject) {
             // Events given to the view, not an input method: what the page does with a composition, and where its candidates go.
@@ -509,9 +609,17 @@ int run(const Options& options) {
             nativerendering::X11InputMethod method;
             const bool                      real = method.open(window.display, window.handle);
             std::printf("input method: %s\n", real ? "a real one answered" : "none answered: plain keys only");
+            method.composed = [&view](const std::string& text) {
+                if (text.empty())
+                    view->container->cancelComposition();
+                else
+                    view->container->compose(text);
+            };
             method.focus(true);
-            bool open = true;
-            loop.turn = [&, follow = loop.turn] {
+            // The page knows its caret while it draws a composition; before the first one, the candidates go under the field.
+            std::optional<graphics::LogicalRect> caret;
+            bool                                 open = true;
+            loop.turn                                 = [&, follow = loop.turn] {
                 follow();
                 while (XPending(window.display) > 0) {
                     XEvent event;
@@ -523,15 +631,13 @@ int run(const Options& options) {
                     } else if (event.type == FocusIn || event.type == FocusOut) {
                         const bool gained = event.type == FocusIn;
                         method.focus(gained);
-                        if (!gained)
-                            method.reset();
                         view->container->focus(gained);
                     } else if (event.type == KeyPress || event.type == KeyRelease) {
                         const bool down = event.type == KeyPress;
                         const auto key  = down ? method.lookup(event.xkey) : nativerendering::X11InputMethod::release(event.xkey);
                         if (key.kind == nativerendering::XimKey::Kind::text) {
                             view->container->commit(key.text);
-                        } else {
+                        } else if (key.kind == nativerendering::XimKey::Kind::key) {
                             const bool     ascii     = key.text.size() == 1 && static_cast<unsigned char>(key.text[0]) >= 0x20
                                                        && static_cast<unsigned char>(key.text[0]) < 0x7f;
                             const char32_t character = ascii ? static_cast<char32_t>(static_cast<unsigned char>(key.text[0])) : U'\0';
@@ -627,15 +733,25 @@ int run(const Options& options) {
                 {
                     const std::scoped_lock lock{mutex};
                     changed = std::exchange(fieldChanged, false);
+                    if (changed)
+                        caret = fieldBox;
                 }
                 if (changed) {  // another field: what was being composed belongs to the one left
                     method.reset();
                     view->container->cancelComposition();
                 }
-                if (const auto caret = view->container->caret())
+                if (const auto now = view->container->caret())
+                    caret = now;
+                if (caret)
                     method.spot(graphics::candidateSpot(*caret, geometry.scale));
             };
             field("field");
+            if (!options.imeCheck.empty()) {
+                status = real ? checkInputMethod(loop, *view->container, geometry, options, window.handle, field, typed, value) : 1;
+                if (!real)
+                    std::cerr << "no input method answered: is one running, and does XMODIFIERS name it?\n";
+                open = false;
+            }
             static_cast<void>(loop.until(
                 [&] {
                     return !open;
@@ -958,6 +1074,10 @@ int main(int argc, char** argv) {
                 options.ime = true;
             else if (argument == "--ime-inject")
                 options.imeInject = true;
+            else if (argument == "--ime-check")
+                options.imeCheck = value();
+            else if (argument == "--scale")
+                options.scale = std::stod(value());
             else if (argument == "--popup")
                 options.popup = true;
             else if (argument == "--resize")
@@ -976,7 +1096,8 @@ int main(int argc, char** argv) {
                 options.capture = value();
             else {
                 std::cerr << "usage: " << argv[0]
-                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--popup] [--lose-device] [--kill-gpu-process] [--ime | --ime-inject] "
+                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--popup] [--lose-device] [--kill-gpu-process] [--ime | --ime-inject | "
+                             "--ime-check table|compose] [--scale s] "
                              "[--measure dir [--engine-only] "
                              "[--inputs]] [--seconds s] "
                              "[--device name] [--capture file.ppm]\n";
@@ -985,6 +1106,14 @@ int main(int argc, char** argv) {
         }
         if (!(options.seconds > 0 && options.seconds <= 600)) {
             std::cerr << "--seconds must be in (0, 600]\n";
+            return 2;
+        }
+        if (!(options.scale >= 0.5 && options.scale <= 4)) {
+            std::cerr << "--scale must be in [0.5, 4]\n";
+            return 2;
+        }
+        if (!options.imeCheck.empty() && options.imeCheck != "table" && options.imeCheck != "compose") {
+            std::cerr << "--ime-check is table (candidates, Cangjie 5) or compose (dead keys)\n";
             return 2;
         }
         if (options.engineOnly && options.measure.empty()) {

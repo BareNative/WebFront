@@ -479,14 +479,23 @@ Limits, by type of input (`inputLimits()`):
 | Touch | page only | routed | events given to the adapter; no real screen |
 | Pen | unverified | unverified | nothing: given as a pen, no test |
 
-- **Input method**: the composition of the page is driven by events given to the view (`CEFOffscreenInput`, `--ime-inject`
-  of the example): the whole committed text reaches the field, a composition is dropped when the focus is lost or the field
-  changes (`OffscreenViewOptions::textInputChanged` reports the focus entering or leaving a text field; a move from one field to the next may go unreported, so the example has its page tell it) and when the view closes, and the candidates go under the caret
-  (`graphics::candidateSpot`, at scale 2 in the test). The example's `--ime` forwards its X11 window's keys through XIM
-  (`X11InputMethod.hpp`, over-the-spot, so the input method draws the text being composed). Seen with: Linux injected
-  events only; **no system input method (ibus, fcitx) was run**, and nothing at all on Windows or macOS, whose hosts must
-  map TSF or NSTextInputClient onto `compose`, `commit` and `caret` themselves.
-- **Not tested**: a real device of any kind, a system input method (see above), gestures of
+- **Input method**: the host gives the text being composed to the view (`compose`), then the choice (`commit`), and shows the
+  candidates at `caret()` (`graphics::candidateSpot` gives the device pixels). The caret is known only while the page shows a
+  composition: before the first key, give the input method the place of the field, or its list opens where the last one did. A
+  composition is dropped when the focus is lost, when the field changes (`OffscreenViewOptions::textInputChanged` reports the
+  focus entering or leaving a text field; a move from one field to the next may go unreported, so the example has its page tell
+  it) and when the view closes. The example's `--ime` does it for an X11 window (`X11InputMethod.hpp`: XIM, on the spot, which
+  the page needs to know its caret; IBus commits a composition that is reset, and that text is dropped).
+
+  | Input method | Seen with |
+  |---|---|
+  | IBus 1.5.34 on Linux, X11 (XIM) | real keys (XTest) through the real input method: a table with candidates (Cangjie 5) at scales 1 and 2, and dead keys (`NativeRenderingInterfaceIbus-*`, skipped where IBus is not installed) |
+  | Any, on Linux | events given to the view: `CEFOffscreenInput`, `--ime-inject` of the example |
+  | fcitx, a Wayland window (`text-input`), an input method for Japanese or Korean | not tested |
+  | Windows (TSF), macOS (`NSTextInputClient`) | not tested: the host maps them onto `compose`, `commit` and `caret` itself |
+
+  IBus moves a list that is already open only at the next key, and puts it above the caret when there is no room below.
+- **Not tested**: a real device of any kind, the input methods named above, gestures of
   a touchpad, a drag from or to another application (not supported), the `Tab` key leaving the last control of the page.
 - **No context menu**, and no clipboard of the system beyond what Chromium does by itself.
 - The host that owns no toolkit translates its own events; the example does not forward its window's inputs.

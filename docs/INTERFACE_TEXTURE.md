@@ -31,7 +31,7 @@ before the download.
 | Windows (D3D11), macOS (IOSurface) | untested, not offered | not built nor run with CEF |
 
 The causes are in [the verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api). Limits of
-[input](NATIVE_RENDERING.md#inputs-of-a-windowless-view) (no real device, no system input method tried) and of
+[input](NATIVE_RENDERING.md#inputs-of-a-windowless-view) (no real device; IBus is the only input method tried) and of
 [accessibility](NATIVE_RENDERING.md#accessibility-of-a-windowless-view) (**no screen reader reaches the page**) apply to
 both paths.
 

@@ -1466,11 +1466,13 @@ jobs:
           echo "CC=clang-23" >> "$GITHUB_ENV"
           echo "CXX=clang++-23" >> "$GITHUB_ENV"
 
-      # What the composition of a windowless view with a Vulkan scene needs, with a software device that presents under Xvfb.
-      - name: Install Vulkan and Xlib
+      # What the composition of a windowless view with a Vulkan scene needs, with a software device that presents under Xvfb, and
+      # the real input method its text goes through.
+      - name: Install Vulkan, Xlib and IBus
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libvulkan-dev libx11-dev mesa-vulkan-drivers
+          sudo apt-get install -y --no-install-recommends libvulkan-dev libx11-dev mesa-vulkan-drivers \
+            ibus ibus-table-cangjie5 x11-xkb-utils libxtst6 dbus-daemon
 
       # The registry packages and the pinned bootstrap environment are downloaded and verified here; wf then builds the rest.
       - name: Configure CEF integration build
