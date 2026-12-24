@@ -15,8 +15,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace webfront::bdd;
 using webfront::services::PreferenceFailure;
@@ -211,3 +214,83 @@ const Scenario preferencesFile{
         // The file, `blocked` and `here`: nothing else is left in the folder.
         checkEqual(std::distance(std::filesystem::directory_iterator(directory.path()), std::filesystem::directory_iterator{}), std::ptrdiff_t{3});
     }};
+
+const Scenario preferencesTold{"every change of the preferences is told to who subscribed", {"preferences"}, [] {
+                                   using webfront::services::PreferenceChange;
+                                   webfront::test::TemporaryDirectory directory;
+                                   PreferenceStore                    store(PreferenceStore::fileOf("bench", directory.path()));
+                                   std::vector<std::string>           told;
+                                   const auto                         record = [&told](const PreferenceChange& change) {
+                                       told.push_back(std::to_string(change.revision) + " " + change.key + "=" + change.value.value_or("(removed)"));
+                                   };
+                                   using Lines = std::vector<std::string>;
+                                   check(store.set("before", "0").value() == 1);
+                                   auto subscription = store.subscribe(record);
+
+                                   then("each change has its number, and what changes nothing says when it last held", [&] {
+                                       check(store.set("theme", "1").value() == 2);
+                                       check(store.set("theme", "1").value() == 2);
+                                       check(store.remove("absent").value() == 2);
+                                       check(store.remove("theme").value() == 3);
+                                       check(store.set("accent", "2").value() == 4);
+                                       check(store.clear().value() == 6);
+                                       check(store.clear().value() == 6);
+                                       check(!store.set("", "1"));
+                                       check(told == Lines{"2 theme=1", "3 theme=(removed)", "4 accent=2", "5 accent=(removed)", "6 before=(removed)"});
+                                   });
+                                   then("a handle that is dropped, or outlives the store, tells nothing", [&] {
+                                       subscription.reset();
+                                       check(store.set("theme", "1").has_value());
+                                       check(told.empty());
+                                       std::optional<PreferenceStore> brief(std::in_place, PreferenceStore::fileOf("brief", directory.path()));
+                                       const auto                     longer = brief->subscribe(record);
+                                       brief.reset();
+                                   });
+                                   then("a change that was not kept is not told, nor numbered", [&] {
+                                       std::filesystem::create_directory(directory.path() / "blocked.preferences.json");
+                                       PreferenceStore stuck(PreferenceStore::fileOf("blocked", directory.path()));
+                                       const auto      watched = stuck.subscribe(record);
+                                       check(stuck.set("theme", "1").error() == PreferenceFailure::failed);
+                                       check(told.empty());
+                                       std::filesystem::remove(directory.path() / "blocked.preferences.json");
+                                       check(stuck.set("theme", "2").value() == 1);
+                                       check(told == Lines{"1 theme=2"});
+                                   });
+                                   then("a handler reads and changes the preferences, and what it changes is told after", [&] {
+                                       const auto answering = store.subscribe([&](const PreferenceChange& change) {
+                                           if (change.key == "language")
+                                               check(store.set("direction", "rtl").has_value());
+                                       });
+                                       const auto last      = store.subscribe([&](const PreferenceChange& change) {
+                                           told.push_back(change.key + " seen, direction " + store.get("direction").value_or("none"));
+                                       });
+                                       check(store.set("language", "ar").has_value());
+                                       check(told
+                                             == Lines{"2 language=ar", "language seen, direction rtl", "3 direction=rtl", "direction seen, direction rtl"});
+                                   });
+                                   then("a handler that throws keeps neither the change nor the others from being told", [&] {
+                                       const auto throwing = store.subscribe([](const PreferenceChange&) {
+                                           throw std::runtime_error("handler");
+                                       });
+                                       const auto last     = store.subscribe(record);
+                                       check(store.set("theme", "1").has_value());
+                                       check(told == Lines{"2 theme=1", "2 theme=1"});
+                                   });
+                                   then("changes of several threads are told one at a time, in their order", [&] {
+                                       std::vector<std::uint64_t> revisions;
+                                       const auto                 watched = store.subscribe([&](const PreferenceChange& change) {
+                                           revisions.push_back(change.revision);  // no lock: a race here is what a sanitizer would report
+                                       });
+                                       const auto                 change  = [&store](const std::string& key) {
+                                           for (int round = 0; round < 50; ++round)
+                                               static_cast<void>(store.set(key, std::to_string(round)));
+                                       };
+                                       {
+                                           std::jthread one(change, "one"), two(change, "two");
+                                           change("three");
+                                       }
+                                       requireEqual(revisions.size(), std::size_t{150});
+                                       for (std::size_t at = 0; at < revisions.size(); ++at)
+                                           requireEqual(revisions[at], std::uint64_t{at + 2});
+                                   });
+                               }};

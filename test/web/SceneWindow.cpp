@@ -9,11 +9,13 @@
 // SceneWindow.hpp; exit 77 without the web engine or, on macOS, a Metal device
 
 #include "../driver/TestFrontend.hpp"
+#include "../unit/TemporaryDirectory.hpp"
 #include <EmbeddedPackagesUI.hpp>
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/components/graphics/RegionChannel.hpp>
 #include <webfront/frontend/SceneWindow.hpp>
 #include <webfront/frontend/ServerOnly.hpp>
+#include <webfront/services/preferences/PreferencesService.hpp>
 #include <webfront/services/window/WindowService.hpp>
 #include <webfront/system/DefaultFS.hpp>
 #include <webfront/WebFront.hpp>
@@ -447,21 +449,27 @@ int satellites() {
 }
 
 /// The page is a plain directory embedded with packages of WebFront (#1229): it imports them by their path, and the regions it
-/// publishes with one of them reach the router. Nothing was copied, no JavaScript tool took part.
+/// publishes with one of them reach the router. Nothing was copied, no JavaScript tool took part. A second window of the
+/// application and C++ then change the preferences the page watches (#1223).
 int packages() {
     using Embedded = webfront::BasicWF<webfront::NetProvider,
                                        webfront::fs::DocumentRootFirstFSWith<scene_test::EmbeddedPackagesUI>,
                                        webfront::http::DefaultBuffersPolicy,
                                        webfront::frontend::ServerOnlyFrontend>;
-    std::optional<scene::Window>     window;
-    std::mutex                       opening;
-    gfx::InputRouter                 router{std::make_shared<gfx::SceneInputQueue>()};
-    gfx::RegionChannel<Embedded>     channel{router, [&]() -> std::shared_ptr<gfx::Session> {
+    std::optional<scene::Window>       window;
+    std::mutex                         opening;
+    gfx::InputRouter                   router{std::make_shared<gfx::SceneInputQueue>()};
+    gfx::RegionChannel<Embedded>       channel{router, [&]() -> std::shared_ptr<gfx::Session> {
                                              const std::scoped_lock lock{opening};
                                              return window ? std::shared_ptr<gfx::Session>{std::shared_ptr<void>{}, &window->session()} : nullptr;
-                                             }};
-    Embedded                         app{webfront::WebFrontConfig{.port = "0"}};
-    const webfront::services::Window services{app};
+                                               }};
+    Embedded                           app{webfront::WebFrontConfig{.port = "0"}};
+    const webfront::services::Window   services{app};
+    webfront::test::TemporaryDirectory directory;
+    webfront::services::Preferences    preferences{
+        app,
+        {.name = "windows", .directory = directory.path()}
+    };
     channel.install(app);
     app.start();
     Served source;
@@ -493,6 +501,29 @@ int packages() {
     require(router.recipientAt({bounds.x + bounds.width / 2, bounds.y + bounds.height / 4}) == gfx::Recipient::page
                 && router.recipientAt({bounds.x + bounds.width / 2, bounds.y + bounds.height * 3 / 4}) == gfx::Recipient::scene,
             "the regions are not those of the page");
+
+    const auto heard = [&](const std::string& expected) {
+        std::string found;
+        require(until(turn,
+                      [&] {
+                          found = window->evaluate("JSON.stringify(heard)", 1s).value_or("no answer");
+                          return found == expected;
+                      }),
+                "the page heard " + found + " instead of " + expected);
+    };
+    app.openSecondaryWindow("?second", {.title = "Second", .width = 320, .height = 220});
+    heard(R"([["second","ready"]])");
+    // What this page changes is told to the other one only, in order; what C++ changes, to both.
+    require(window
+                ->evaluate("heard.length = 0; settings.set('theme', 'dark'); settings.set('layout', {columns: [1, 2]}); settings.remove('theme');"
+                           "settings.set('say', 1); 'ok'")
+                .has_value(),
+            "the page cannot change the preferences");
+    heard(R"([["second heard",[["theme","dark"],["layout",{"columns":[1,2]}],["theme",null],["say",1]]]])");
+    require(window->evaluate("heard.length = 0; 'ok'").has_value(), "the page does not answer");
+    auto& store = preferences.store();
+    require(store.set("language", "\"fr\"") && store.set("say", "2"), "C++ cannot change the preferences");
+    heard(R"([["language","fr"],["say",2],["second heard",[["language","fr"],["say",2]]]])");
     window->close();
     require(window->shutdown(5s), "the surface did not come back");
     app.shutdown();

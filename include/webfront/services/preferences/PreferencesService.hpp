@@ -13,11 +13,15 @@
 #include "../../utils/Json.hpp"
 #include "../../WebFront.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
+#include <deque>
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -58,6 +62,16 @@ enum class PreferenceFailure {
     return "failed";
 }
 
+/// @brief One change of the preferences, as PreferenceStore::subscribe() tells it.
+struct PreferenceChange {
+    std::string                key;
+    std::optional<std::string> value;     ///< What is now kept under the key; nothing once it was removed.
+    std::uint64_t              revision;  ///< Its number since the store was constructed: each change has the next one.
+};
+
+/// Keeps a handler of PreferenceStore::subscribe() while it lives.
+using PreferenceSubscription = UISubscription;
+
 /**
  * @brief Keys and their values, kept in one JSON file that is rewritten whole at each change (written beside, then renamed
  * over the file). The file is read once, when the store is constructed: a file that is absent, or is not an object of
@@ -71,7 +85,8 @@ public:
     static constexpr std::size_t maximumEntries   = 1024;
     static constexpr std::size_t maximumTotalSize = 1024 * 1024;  ///< Of the keys and the values together, in bytes.
 
-    using Status = std::expected<void, PreferenceFailure>;
+    /// The revision at which what was asked holds: that of the last change made, or the current one when nothing changed.
+    using Status = std::expected<std::uint64_t, PreferenceFailure>;
     using Values = std::map<std::string, std::string, std::less<>>;
 
     /// `file` is where the preferences are kept; without one the store is empty and every change answers `unavailable`.
@@ -110,34 +125,66 @@ public:
             return std::unexpected(PreferenceFailure::invalid);
         if (value.size() > maximumValueSize)
             return std::unexpected(PreferenceFailure::full);
-        const std::scoped_lock lock{mutex};
-        const auto             found = values.find(key);
-        if (found != values.end() && found->second == value)
-            return {};
-        if (found == values.end() && values.size() >= maximumEntries)
-            return std::unexpected(PreferenceFailure::full);
-        const auto before = found == values.end() ? 0 : key.size() + found->second.size();
-        if (totalSize() - before + key.size() + value.size() > maximumTotalSize)
-            return std::unexpected(PreferenceFailure::full);
-        auto next = values;
-        next.insert_or_assign(std::string(key), std::string(value));
-        return commit(std::move(next));
+        return changed([&]() -> Status {
+            const auto found = values.find(key);
+            if (found != values.end() && found->second == value)
+                return revision;
+            if (found == values.end() && values.size() >= maximumEntries)
+                return std::unexpected(PreferenceFailure::full);
+            const auto before = found == values.end() ? 0 : key.size() + found->second.size();
+            if (totalSize() - before + key.size() + value.size() > maximumTotalSize)
+                return std::unexpected(PreferenceFailure::full);
+            auto next = values;
+            next.insert_or_assign(std::string(key), std::string(value));
+            std::vector<PreferenceChange> changes;
+            changes.push_back({std::string(key), std::string(value), 0});
+            return commit(std::move(next), std::move(changes));
+        });
     }
     /// Forgets `key`; a key that is not kept writes nothing.
     Status remove(std::string_view key) {
-        const std::scoped_lock lock{mutex};
-        const auto             found = values.find(key);
-        if (found == values.end())
-            return {};
-        auto next = values;
-        next.erase(next.find(key));
-        return commit(std::move(next));
+        return changed([&]() -> Status {
+            const auto found = values.find(key);
+            if (found == values.end())
+                return revision;
+            auto next = values;
+            next.erase(next.find(key));
+            std::vector<PreferenceChange> changes;
+            changes.push_back({std::string(key), std::nullopt, 0});
+            return commit(std::move(next), std::move(changes));
+        });
     }
+    /// Forgets every key: one change for each, in the order of the keys.
     Status clear() {
-        const std::scoped_lock lock{mutex};
-        if (values.empty())
-            return {};
-        return commit({});
+        return changed([&]() -> Status {
+            if (values.empty())
+                return revision;
+            std::vector<PreferenceChange> changes;
+            for (const auto& [key, value] : values)
+                changes.push_back({key, std::nullopt, 0});
+            return commit({}, std::move(changes));
+        });
+    }
+
+    using Handler = std::function<void(const PreferenceChange&)>;
+    /**
+     * Calls `handler` with each change made from now on by set(), remove() and clear(), whoever calls them, in the order
+     * of the changes and one at a time, for as long as the returned handle lives. It runs outside the lock of the store,
+     * on a thread that changes the preferences: usually the one that made this change, before its call returns. It may read
+     * and change them too; what it changes is told after the present change. Dropping the handle does not wait for a call
+     * already under way on another thread.
+     */
+    [[nodiscard]] PreferenceSubscription subscribe(Handler handler) {
+        auto added = std::make_shared<Subscriber>(std::move(handler));
+        subscribers->add(added);
+        return PreferenceSubscription{[known = std::weak_ptr(subscribers), added = std::weak_ptr(added)] {
+            const auto subscriber = added.lock();
+            if (!subscriber)
+                return;
+            subscriber->active = false;
+            if (const auto list = known.lock())
+                list->remove(subscriber);
+        }};
     }
 
     /// The text of the file that keeps `entries`: one JSON object of strings, a key per line.
@@ -170,9 +217,76 @@ public:
     }
 
 private:
+    struct Subscriber {
+        Handler           handler;
+        std::atomic<bool> active{true};
+
+        explicit Subscriber(Handler called) : handler(std::move(called)) { }
+    };
+    using Told = std::vector<std::shared_ptr<Subscriber>>;
+    /// Apart from the store, which a handle may outlive.
+    struct Subscribers {
+        std::mutex mutex;
+        Told       known;
+
+        void add(std::shared_ptr<Subscriber> subscriber) {
+            const std::scoped_lock lock{mutex};
+            known.push_back(std::move(subscriber));
+        }
+        void remove(const std::shared_ptr<Subscriber>& subscriber) {
+            const std::scoped_lock lock{mutex};
+            std::erase(known, subscriber);
+        }
+        Told now() {
+            const std::scoped_lock lock{mutex};
+            return known;
+        }
+    };
+    /// Changes made together, with who was subscribed when they were.
+    struct Untold {
+        std::vector<PreferenceChange> changes;
+        Told                          told;
+    };
+
     std::optional<std::filesystem::path> path;
     mutable std::mutex                   mutex;
     Values                               values;
+    std::uint64_t                        revision{0};
+    std::deque<Untold>                   untold;
+    bool                                 telling{false};  ///< A thread is telling the changes: it takes those made meanwhile.
+    std::shared_ptr<Subscribers>         subscribers = std::make_shared<Subscribers>();
+
+    /// Runs `change` under the lock, then tells what it changed outside of it.
+    template <typename Change>
+    Status changed(Change&& change) {
+        std::unique_lock lock{mutex};
+        const Status     status = change();
+        if (telling)
+            return status;
+        telling = true;
+        while (!untold.empty()) {
+            const auto next = std::move(untold.front());
+            untold.pop_front();
+            lock.unlock();
+            for (const auto& one : next.changes)
+                for (const auto& subscriber : next.told)
+                    if (subscriber->active)
+                        tell(*subscriber, one);
+            lock.lock();
+        }
+        telling = false;
+        return status;
+    }
+    /// The change is made and kept: a handler that throws is reported, and the others are told all the same.
+    static void tell(const Subscriber& subscriber, const PreferenceChange& change) noexcept {
+        try {
+            subscriber.handler(change);
+        } catch (...) {
+            try {
+                log::error("WebFront: a handler of the preferences threw on the change of '{}'", change.key);
+            } catch (...) { }
+        }
+    }
 
     /// Well-formed UTF-8, whatever its characters: what a JavaScript string becomes on the bridge.
     [[nodiscard]] static bool wellFormed(std::string_view text) noexcept {
@@ -238,10 +352,18 @@ private:
         return temporary;
     }
 
-    /// Writes `next`, then keeps it: what is in memory is what the file holds.
-    Status commit(Values next) {
+    /// Writes `next`, then keeps it: what is in memory is what the file holds. `changes` are then to be told.
+    Status commit(Values next, std::vector<PreferenceChange> changes) {
         if (!path)
             return std::unexpected(PreferenceFailure::unavailable);
+        auto last = revision;
+        for (auto& change : changes)
+            change.revision = ++last;
+        // Queued before the file changes: nothing may fail between a change that is kept and its telling.
+        auto       told   = subscribers->now();
+        const bool queued = !told.empty();
+        if (queued)
+            untold.push_back({std::move(changes), std::move(told)});
         std::filesystem::path temporary;
         try {
             // A file named without a folder is kept in the current one, which exists.
@@ -262,10 +384,13 @@ private:
             try {
                 log::warn("WebFront: the preferences were not saved: {}", error.what());
             } catch (...) { }
+            if (queued)
+                untold.pop_back();
             return std::unexpected(PreferenceFailure::failed);
         }
-        values = std::move(next);
-        return {};
+        values   = std::move(next);
+        revision = last;
+        return revision;
     }
 };
 
@@ -288,7 +413,8 @@ struct PreferencesOptions {
  * the application keep the preferences alive, so the object may end before the application does. The page side is `preferences()` of `@webfront/services`.
  *
  * A value is text that C++ does not interpret (the page side writes JSON). Failures are rejected with the code
- * `preferences.<describe(PreferenceFailure)>`. The file is readable by the user's other programs: it is no place for a secret.
+ * `preferences.<describe(PreferenceFailure)>`. A page that asks (`watch()`) is told each change, whoever makes it: another
+ * page, another window or C++ through store(). The file is readable by the user's other programs: it is no place for a secret.
  */
 template <typename App>
 class Preferences {
@@ -297,10 +423,31 @@ class Preferences {
 public:
     using Entry = std::tuple<std::string, std::string>;
     /// What the page side is compared with (preferencesContract of js/services/index.mjs): raised on both sides when a function is added or changed.
-    static constexpr std::int32_t contract = 1;
+    static constexpr std::int32_t contract = 2;
+    /// The function a page that watches defines, called as (key, whether it is kept, value, revision).
+    static constexpr std::string_view eventFunction = "webfrontPreferenceEvents";
 
     Preferences(App& app, PreferencesOptions options)
         : state(std::make_shared<State>(options.everyConnection, PreferenceStore::fileOf(options.name, std::move(options.directory)))) {
+        // The application alone keeps the list, in the function that fills it: a store that outlives it tells no page.
+        const auto watchers = std::make_shared<Watchers>();
+        state->told         = state->kept.subscribe([known = std::weak_ptr(watchers), every = options.everyConnection](const PreferenceChange& change) {
+            const auto told = known.lock();
+            if (!told)
+                return;
+            for (const auto& page : told->now())
+                if (every || page.isEmbeddedView())
+                    page.jsFunction(eventFunction)(change.key, change.value.has_value(), change.value.value_or(std::string{}), numbered(change.revision));
+        });
+        state->closed       = app.subscribeUIClosed([known = std::weak_ptr(watchers)](UI page) {
+            if (const auto told = known.lock())
+                told->remove(page);
+        });
+        // The page is told every change from this call on, its own included: it knows them by the revision its calls answer.
+        app.cppFunction("webfront.services.preferences.watch", [state = state, watchers](UI caller) {
+            state->require(caller);
+            watchers->add(caller);
+        });
         app.cppFunction("webfront.services.preferences.contract", [] {
             return contract;
         });
@@ -320,15 +467,15 @@ public:
         });
         app.cppFunction("webfront.services.preferences.set", [state = state](UI caller, std::string key, std::string value) {
             state->require(caller);
-            check(state->kept.set(key, value));
+            return check(state->kept.set(key, value));
         });
         app.cppFunction("webfront.services.preferences.remove", [state = state](UI caller, std::string key) {
             state->require(caller);
-            check(state->kept.remove(key));
+            return check(state->kept.remove(key));
         });
         app.cppFunction("webfront.services.preferences.clear", [state = state](UI caller) {
             state->require(caller);
-            check(state->kept.clear());
+            return check(state->kept.clear());
         });
     }
 
@@ -342,14 +489,40 @@ private:
         const auto name = std::string(describe(failure));
         throw BridgeError("preferences." + name, "The preferences service failed: " + name);
     }
-    static void check(const PreferenceStore::Status& status) {
+    /// The revision, for the page to know which of the changes it is told came before its own.
+    static double check(const PreferenceStore::Status& status) {
         if (!status)
             fail(status.error());
+        return numbered(*status);
+    }
+    static double numbered(std::uint64_t revision) {
+        return static_cast<double>(revision);
     }
 
+    /// The pages that asked to be told, once each.
+    struct Watchers {
+        std::mutex      mutex;
+        std::vector<UI> pages;
+
+        void add(const UI& page) {
+            const std::scoped_lock lock{mutex};
+            if (std::ranges::find(pages, page) == pages.end())
+                pages.push_back(page);
+        }
+        void remove(const UI& page) {
+            const std::scoped_lock lock{mutex};
+            std::erase(pages, page);
+        }
+        std::vector<UI> now() {
+            const std::scoped_lock lock{mutex};
+            return pages;
+        }
+    };
     struct State {
-        bool            everyConnection;
-        PreferenceStore kept;
+        bool                   everyConnection;
+        PreferenceStore        kept;
+        PreferenceSubscription told{};
+        UISubscription         closed{};
 
         State(bool every, std::optional<std::filesystem::path> file) : everyConnection(every), kept(std::move(file)) { }
         void require(const UI& caller) const {

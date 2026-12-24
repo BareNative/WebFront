@@ -247,7 +247,26 @@ not written: the preferences are as they were). Only the embedded view is answer
 `preferences.notEmbedded` unless the application sets `everyConnection`, which lets a browser that reaches the
 application read and change the same preferences. C++ reads and changes them with `preferences.store()`
 (`get`, `set`, `remove`, `clear`, `all`, from any thread). The user's other programs can read the file: it is no place
-for a secret. A page is not told when another window changes a preference.
+for a secret.
+
+A page that shows what another window, another page or C++ may change watches the preferences:
+
+```js
+const stop = settings.watch((key, value) => apply(key, value));  // value is undefined once the key was removed
+await stop.ready;                                                // from here on, no change is missed
+apply('theme', await settings.get('theme', 'light'));
+```
+
+The handler is called with each change that the page did not make itself, in the order of the changes, whoever made it: `set`,
+`remove`, or `clear`, which is told as the removal of each key. When a page and another change one key at the same time, the
+page is told of the other's change only if it came last: what it shows is then what is kept. A page that is linked again
+after a [lost connection](ASYNC_EXECUTION.md#reconnection) is told the changes from that moment on; it reads
+what it shows again in `webFront.onReconnect`. `stop.ready` rejects for a page the service does not answer.
+
+C++ listens with `preferences.store().subscribe(handler)`, for as long as the handle it returns lives. The handler gets a
+`PreferenceChange` (key, value or nothing, number of the change), every change included, on a thread that changes the
+preferences: often the one of the server, so it hands long work over. `store().set()` from a native menu thus reaches the pages
+that watch, with nothing more to send. What another process writes in the same file is told to nobody.
 
 ## Content policy
 
