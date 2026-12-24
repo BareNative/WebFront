@@ -201,6 +201,11 @@ public:
     [[nodiscard]] virtual std::unique_ptr<MountedView> mountView(const ViewRequest& request) = 0;
     /// Reports the container's notifications to `events`. Throws, or returns nullptr, when it cannot.
     [[nodiscard]] virtual std::unique_ptr<Subscription> watch(std::weak_ptr<ContainerEvents> events) = 0;
+    /// The window the views are in, which the application then controls on behalf of their pages (UI::windowControl(), the
+    /// window service). Null, the default, when the container has no window of its own to lend.
+    [[nodiscard]] virtual std::shared_ptr<frontend::HostedWindow> hostedWindow() {
+        return nullptr;
+    }
 };
 
 }  // namespace webfront::graphics

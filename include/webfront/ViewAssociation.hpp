@@ -39,6 +39,10 @@
 
 namespace webfront {
 
+namespace frontend {
+class HostedWindow;  // frontend/HostedWindow.hpp
+}
+
 /// What a view that loads its pages without HTTP asks the application for (ADR-017): given to the adapter with the launch.
 struct DirectAccess {
     /// A connection to the application's server that crosses no network; the caller owns the descriptor it returns and
@@ -161,8 +165,9 @@ struct ViewGrant {
 /// the launch secret and revoked with the view. Thread-safe.
 class ViewProofs {
     struct Proof {
-        std::uint64_t serial{0};
-        std::string   secret;
+        std::uint64_t                           serial{0};
+        std::string                             secret;
+        std::shared_ptr<frontend::HostedWindow> window{};
     };
     mutable std::mutex             mutex;
     std::string                    origin;
@@ -182,8 +187,31 @@ public:
             throw std::invalid_argument("webfront::ViewProofs: 0 names no view");
         auto            secret = detail::newViewSecret();
         std::lock_guard lock(mutex);
-        proofs[view] = {++serials, secret};
+        proofs[view] = {++serials, secret, {}};
         return {std::move(secret), origin};
+    }
+
+    /// The window the view `view` is in, for the application to control on behalf of its page: said by the container that
+    /// mounts the view, once its proof is issued and before its page can connect. Ignored without a proof.
+    void hostedBy(std::uint64_t view, std::shared_ptr<frontend::HostedWindow> window) {
+        std::lock_guard lock(mutex);
+        if (const auto found = proofs.find(view); found != proofs.end())
+            found->second.window = std::move(window);
+    }
+    /// That window; null for a view without a proof, or whose container says nothing of its window.
+    [[nodiscard]] std::shared_ptr<frontend::HostedWindow> windowOf(std::uint64_t view) const {
+        std::lock_guard lock(mutex);
+        const auto      found = proofs.find(view);
+        return found == proofs.end() ? nullptr : found->second.window;
+    }
+    /// The windows of the views that have a proof, in the order the views were mounted.
+    [[nodiscard]] std::vector<std::shared_ptr<frontend::HostedWindow>> windows() const {
+        std::lock_guard                                      lock(mutex);
+        std::vector<std::shared_ptr<frontend::HostedWindow>> result;
+        for (const auto& [view, proof] : proofs)
+            if (proof.window)
+                result.push_back(proof.window);
+        return result;
     }
 
     void revoke(std::uint64_t view) noexcept {

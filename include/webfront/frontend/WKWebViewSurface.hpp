@@ -33,9 +33,11 @@
 
 #include "../components/graphics/Desktop.hpp"
 #include "../components/graphics/NativeInput.hpp"
+#include "../components/graphics/PageWindows.hpp"
 #include "../components/graphics/WindowCapture.hpp"
 #include "../ContentPolicy.hpp"
 #include "../Platform.hpp"
+#include "HostedWindow.hpp"
 #include "UIExecutor.hpp"
 #include "WKWebViewWindow.hpp"
 
@@ -93,6 +95,7 @@ struct Environment {
 enum class Layout : std::uint8_t {
     panel,    ///< The web view is a column beside the scene (adjacent viewport).
     overlay,  ///< The web view covers the scene, with a transparent page (offered only once `qualifyOverlay()` proved it).
+    page,     ///< The web view alone, with no scene: what a second window of the application's pages is made with. It offers no surface.
 };
 
 /// @brief What the window keeps for a test to see that nothing is left behind.
@@ -266,6 +269,8 @@ public:
         if (qualifying)
             return graphics::Offer::none("the overlay is being qualified: attach again when it has finished");
         graphics::Offer result;
+        if (settings.layout == Layout::page)
+            return graphics::Offer::none("a window of a page alone has no scene");
         if (settings.layout == Layout::overlay) {
             if (!overlayProven)
                 return graphics::Offer::none(overlayWhy);
@@ -297,11 +302,16 @@ public:
 
     /// Shows the window and brings it to the front.
     void show() {
+        if (closedFlag)
+            return;
         if (settings.discreet) {
             cocoa::makeDiscreet(window);
             cocoa::keepUncovered(window);
         }
         msg<void>(window, "makeKeyAndOrderFront:", static_cast<id>(nullptr));
+        // A satellite is a child of the first window, above it (NSWindowAbove). Only once on screen: becoming a child orders a window in.
+        if (const auto owner = ownerWindow.lock(); owner && !owner->closedFlag && msg<BOOL>(owner->window, "isVisible") && !msg(window, "parentWindow"))
+            msg<void>(owner->window, "addChildWindow:ordered:", window, 1L);
         if (!settings.discreet)
             msg<void>(application, "activateIgnoringOtherApps:", static_cast<BOOL>(true));
         layoutPanes();
@@ -426,7 +436,7 @@ public:
     }
     /// Gives the scene this size, in points, and the window the room for it beside the panel.
     void resize(int width, int height) {
-        const CGSize wanted{static_cast<CGFloat>(settings.layout == Layout::overlay ? width : width + settings.panelWidth), static_cast<CGFloat>(height)};
+        const CGSize wanted{static_cast<CGFloat>(settings.layout == Layout::panel ? width + settings.panelWidth : width), static_cast<CGFloat>(height)};
         msg<void, CGSize>(window, "setContentSize:", wanted);
         layoutPanes();
         tickOnce();
@@ -444,6 +454,14 @@ public:
     /// Whether the window is in full screen now, as AppKit says. Main thread.
     [[nodiscard]] bool isFullscreen() const {
         return !closedFlag && (msg<unsigned long>(window, "styleMask") & (1UL << 14)) != 0;
+    }
+    /// The control of this window (position, size, state, title, menus), as `UI::windowControl()` gives it to its page: usable on
+    /// the main thread until the window closes. Its menu needs the application to have a menu bar (`NSApplication.mainMenu`).
+    [[nodiscard]] WindowControlRef windowControl() const {
+        return hosted->control();
+    }
+    [[nodiscard]] std::shared_ptr<HostedWindow> hostedWindow() override {
+        return hosted;
     }
     /// The title of the window, in UTF-8. Main thread; nothing once the window is closed.
     void setTitle(const std::string& title) {
@@ -523,6 +541,78 @@ public:
 
 private:
     friend class View;
+    friend class graphics::PageWindows<Window>;
+
+    /// The control of the frontend's windows, with what this window does of its own.
+    class Control final : public cocoa::CocoaWindowControl {
+        Window& owner;
+
+    public:
+        explicit Control(Window& target) : CocoaWindowControl(target.window, nullptr, target.delegate), owner(target) { }
+        [[nodiscard]] WindowFeatures features() override {
+            auto result = CocoaWindowControl::features();
+            result.menu = msg(owner.application, "mainMenu") != nullptr;  // the application's: this window makes none
+            return result;
+        }
+        WindowStatus setMenu(const Menu& menu, Selected selected) override {
+            if (!menu.empty() && !features().menu)
+                return std::unexpected(WindowFailure::unsupported);
+            return CocoaWindowControl::setMenu(menu, std::move(selected));
+        }
+        /// Through the window, which keeps a request that AppKit ignores during its animation.
+        WindowStatus setFullscreen(bool on) override {
+            if (const auto now = placement(); !now)
+                return std::unexpected(now.error());
+            owner.setFullscreen(on);
+            return {};
+        }
+    };
+
+    // What graphics::PageWindows asks of the window of a page.
+    static std::shared_ptr<Window> besideFirst(Window& first, const WindowOptions& wanted) {
+        Options made      = first.settings;
+        made.layout       = Layout::page;
+        made.title        = wanted.title;
+        made.width        = wanted.width;
+        made.height       = wanted.height;
+        made.background   = graphics::backgroundOf(wanted).or_else([&] {
+            return first.settings.background;
+        });
+        const auto result = create(std::move(made));
+        if (wanted.frameless)
+            result->control->removeTitleBar();
+        if (wanted.satellite)
+            result->ownerWindow = first.weak_from_this();
+        return result;
+    }
+    void present() {
+        show();
+    }
+    [[nodiscard]] WindowControl* controlOf() noexcept {
+        return control.get();
+    }
+    static bool inModalLoop() noexcept {
+        return cocoa::modalDepth > 0;
+    }
+    void settleLater() {
+        auto* context = new std::weak_ptr<Window>(weak_from_this());
+        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 100 * 1000 * 1000), dispatch_get_main_queue(), context, [](void* data) {
+            std::unique_ptr<std::weak_ptr<Window>> owner{static_cast<std::weak_ptr<Window>*>(data)};
+            cocoa::Owned                           pool(msg(classNamed("NSAutoreleasePool"), "new"));
+            if (const auto self = owner->lock(); self && self->pages)
+                self->pages->settle();
+        });
+    }
+    /// The window goes, whoever closes it: its second windows first, then what reaches its page.
+    void leaveApplication() noexcept {
+        if (pages)
+            pages->closeAll();
+        if (const auto told = std::exchange(closing, nullptr))
+            told();
+        hosted->retract();
+        if (const auto parent = window ? msg(window, "parentWindow") : nullptr)
+            msg<void>(parent, "removeChildWindow:", window);
+    }
 
     std::optional<std::string> evaluateIn(id target, const std::string& script, std::chrono::milliseconds within) {
         auto answer  = std::make_shared<std::optional<std::optional<std::string>>>();
@@ -600,6 +690,31 @@ private:
                     target->drain();
             });
         });
+        std::erase_if(loops, [](const auto& loop) {
+            return loop.expired();
+        });
+        loops.push_back(uiHost);
+        control            = std::make_unique<Control>(*this);
+        control->discreet  = settings.discreet;
+        control->modalPump = [] {
+            cocoa::Owned pool(msg(classNamed("NSAutoreleasePool"), "new"));
+            const auto   running = loops;  // a copy: the work may open a window
+            for (const auto& loop : running)
+                if (const auto host = loop.lock())
+                    host->drain();
+        };
+        hosted = std::make_shared<HostedWindow>(uiHost->executor());
+        hosted->publish(*control);
+        if (settings.layout == Layout::page)
+            return;  // a page opens a window beside the first one, never beside this one
+        pages = std::make_unique<graphics::PageWindows<Window>>(*this, hosted);
+        hosted->opensPages(
+            [this](HostedPage wanted) {
+                pages->open(std::move(wanted));
+            },
+            [this](const std::string& page) {
+                return pages->close(page);
+            });
     }
 
     /// Makes the last request that AppKit has not carried out, unless it is still animating another one.
@@ -660,6 +775,14 @@ private:
             };
             for (const char* name : {"windowDidFailToEnterFullScreen:", "windowDidFailToExitFullScreen:"})
                 detail::addMethod(cls, name, refused, "v@:@");
+            detail::addMethod(
+                cls,
+                "webfrontMenu:",
+                +[](id self, SEL, id sender) {
+                    if (auto* target = static_cast<Window*>(detail::ownerOf(self)))
+                        target->control->menuChosen(sender);
+                },
+                "v@:@");
             detail::addMethod(
                 cls,
                 "windowDidResignKey:",
@@ -800,6 +923,8 @@ private:
         try {
             if (closedFlag)
                 return;
+            if (control)
+                control->frameChanged();
             layoutPanes();
             tickOnce();
         } catch (...) {
@@ -808,17 +933,20 @@ private:
     }
     void onWindowClosing() noexcept {
         try {
+            if (!closedFlag)
+                leaveApplication();
             closedFlag = true;
             releaseInputs(graphics::ReleaseCause::detached);
             resetAnnouncement();
             windowClosed();  // the session detaches and destroys the view while the window still exists
+            control->release();
         } catch (...) {
             // Closing goes on: the window is leaving.
         }
     }
 
     void tickOnce() {
-        if (closedFlag || holding || !device)
+        if (closedFlag || holding || !device || settings.layout == Layout::page)
             return;
         const auto where = geometry();
         const bool ready = where.bounds.width >= 1 && where.bounds.height >= 1 && msg<BOOL>(window, "isVisible");
@@ -860,6 +988,8 @@ private:
     }
 
     void destroy() noexcept {
+        leaveApplication();
+        pages.reset();
         input      = {};  // the application's router may already be gone
         *aliveFlag = false;
         if (window) {
@@ -872,6 +1002,7 @@ private:
                     // The session's own teardown is not this window's to report.
                 }
             }
+            control->release();
             detail::setOwner(delegate, nullptr);
             msg<void>(window, "setDelegate:", static_cast<id>(nullptr));
             msg<void>(window, "orderOut:", static_cast<id>(nullptr));
@@ -955,6 +1086,13 @@ private:
     std::string                               overlayWhy{"the overlay layout is not qualified on this machine: call qualifyOverlay()"};
     std::optional<graphics::CreationTicket>   pendingTicket;
     std::optional<graphics::Geometry>         published;
+
+    static inline std::vector<std::weak_ptr<frontend::UIExecutorHost>> loops;  ///< Of the main thread: all run while a menu is open.
+    std::unique_ptr<Control>                                           control;
+    std::shared_ptr<HostedWindow>                                      hosted;
+    std::unique_ptr<graphics::PageWindows<Window>>                     pages;        ///< The second windows; none for one of them.
+    std::weak_ptr<Window>                                              ownerWindow;  ///< Of a satellite: the first window.
+    std::function<void()>                                              closing;      ///< Of a second window: tells the first that it closes.
 };
 
 namespace detail {
@@ -1131,6 +1269,11 @@ public:
         owner.views.push_back(view);
         msg<void>(owner.content, "addSubview:", view);
         owner.webView = view;
+        owner.control->showsView(view);
+        // The colour of a second window behind its page, as in the windows of the frontend (macOS 12).
+        if (owner.settings.layout == Layout::page && owner.settings.background
+            && msg<BOOL>(view, "respondsToSelector:", sel_registerName("setUnderPageBackgroundColor:")))
+            msg<void>(view, "setUnderPageBackgroundColor:", Window::colourOf(*owner.settings.background));
         owner.raiseInput();
         owner.layoutPanes();
         if (ownHtml) {
@@ -1150,6 +1293,7 @@ public:
         if (*alive) {
             std::erase(window->views, view);
             window->webView = window->views.empty() ? nullptr : window->views.back();
+            window->control->showsView(window->webView);
             if (window->webView) {
                 msg<void, BOOL>(window->webView, "setHidden:", false);
                 window->layoutPanes();  // the window may have been resized while the one above covered it
@@ -1441,7 +1585,7 @@ inline void Window::layoutPanes() {
         return;
     const auto   area  = detail::boundsOf(content);
     const double width = area.size.width, height = area.size.height;
-    const bool   over  = settings.layout == Layout::overlay;
+    const bool   over  = settings.layout != Layout::panel;  // the page over the scene, or alone
     const double panel = over ? width : std::min<double>(settings.panelWidth, width);
     const double scene = over ? width : std::max(0.0, width - panel);
     msg<void, CGRect>(sceneView,

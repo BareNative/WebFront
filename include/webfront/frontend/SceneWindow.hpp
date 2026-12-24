@@ -317,6 +317,11 @@ public:
     void setTitle(const std::string& title) {
         window->setTitle(title);
     }
+    /// What the page of this window controls with the window service, for the host: the position, the size, the state, the menus.
+    /// `features()` says what this system can do. Interface thread, until the window closes.
+    [[nodiscard]] frontend::WindowControlRef windowControl() const {
+        return window->windowControl();
+    }
     void setFullscreen(bool on) {
         window->setFullscreen(on);
     }

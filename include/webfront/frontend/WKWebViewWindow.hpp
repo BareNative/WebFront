@@ -591,6 +591,11 @@ public:
         release();
     }
 
+    /// The web view the page's coordinates are those of, null when the window shows none.
+    void showsView(id webView) noexcept {
+        view = webView;
+    }
+
     /// Removes the menus and the status item; the control then answers `closed`.
     void release() noexcept {
         if (!window)
@@ -873,6 +878,8 @@ protected:
     WindowStatus popUp(const Menu& menu, int x, int y, Closed done) override {
         if (!window)
             return closed();
+        if (!view)
+            return std::unexpected(WindowFailure::notOpen);
         // A menu shown from inside another one's tracking loop replaces it until it closes; the outer one is then the
         // menu activate() chooses in again.
         auto        outerIds    = std::exchange(contextIds, {});

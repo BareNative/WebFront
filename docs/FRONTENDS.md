@@ -165,6 +165,12 @@ never a URL, and `window.unsupported` answers where the frontend has one window 
 subscription lives. A page asks for the same with `onWindowClosed(handler)` of the service. The windows that end with the
 first one are told to C++; their pages, which end too, may not hear it.
 
+The page of a [native rendering window](NATIVE_RENDERING.md#what-the-page-asks-of-its-window) is served the same way, with
+the window it is in: a view that a host mounts itself is an embedded view by its proof, and its container says which window
+it lives in. A view whose container says nothing keeps `window.unsupported` everywhere. In C++, `ui.windowControl()`,
+`ui.uiExecutor()`, `ui.canShowSecondaryWindow()` and `ui.openSecondaryWindow(page, options)` follow the window of the
+connection, whoever made it; the functions of `app` name the frontend's, or the first hosted window when the frontend shows none.
+
 | | WebKitGTK | WKWebView | WebView2 | CEF |
 |---|---|---|---|---|
 | position, always on top, screens | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |

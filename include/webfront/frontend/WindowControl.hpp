@@ -539,32 +539,37 @@ protected:
 namespace detail {
 class WindowControlShared {
 public:
-    void publish(WindowControl& value) {
+    /// `owner` is the loop of the window when it is not the one its references were made with.
+    void publish(WindowControl& value, std::optional<UIExecutor> owner = std::nullopt) {
         std::lock_guard lock(mutex);
         control   = &value;
         published = true;
+        loop      = std::move(owner);
     }
     void retract() noexcept {
         std::lock_guard lock(mutex);
         control = nullptr;
     }
     [[nodiscard]] std::expected<WindowControl*, WindowFailure> get(const UIExecutor& executor) const {
-        WindowControl* value = nullptr;
+        WindowControl*            value = nullptr;
+        std::optional<UIExecutor> owner;
         {
             std::lock_guard lock(mutex);
             if (!control)
                 return std::unexpected(published ? WindowFailure::closed : WindowFailure::notOpen);
             value = control;
+            owner = loop;
         }
-        if (!executor.onUIThread())
+        if (!(owner ? *owner : executor).onUIThread())
             return std::unexpected(WindowFailure::wrongThread);
         return value;
     }
 
 private:
-    mutable std::mutex mutex;
-    WindowControl*     control{nullptr};
-    bool               published{false};
+    mutable std::mutex        mutex;
+    WindowControl*            control{nullptr};
+    bool                      published{false};
+    std::optional<UIExecutor> loop;
 };
 }  // namespace detail
 
@@ -675,10 +680,15 @@ public:
         std::lock_guard lock(mutex);
         return WindowControlRef{entry(page), executor};
     }
-    /// The window of `page` was created with `control`.
-    void publish(std::string_view page, WindowControl& control) {
+    /// Whether a window of `page` was opened, or asked for with control().
+    [[nodiscard]] bool knows(std::string_view page) const {
         std::lock_guard lock(mutex);
-        entry(page)->publish(control);
+        return windows.contains(page);
+    }
+    /// The window of `page` was created with `control`; `loop` when its interface loop is not the one of the others.
+    void publish(std::string_view page, WindowControl& control, std::optional<UIExecutor> loop = std::nullopt) {
+        std::lock_guard lock(mutex);
+        entry(page)->publish(control, std::move(loop));
         owners.insert_or_assign(std::string(page), &control);
     }
     /// The window of `page` that had `control` is closing; a newer window of that page, opened meanwhile, stays published.
@@ -728,6 +738,13 @@ public:
         std::lock_guard lock(mutex);
         listeners.push_back(state);
         return WindowClosedSubscription{std::move(state)};
+    }
+    /// Tells the handler of `subscription`, made by another SecondaryWindowControls, of the windows that close here too.
+    void alsoTell(const WindowClosedSubscription& subscription) {
+        if (!subscription.state)
+            return;
+        std::lock_guard lock(mutex);
+        listeners.push_back(subscription.state);
     }
 };
 
