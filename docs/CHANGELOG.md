@@ -13,6 +13,7 @@ these entries stays in the GitHub releases and the Git history.
 ### Added
 
 - The input latency of the three routing paths is measured on Linux too, from an event the compositor makes to the frame GTK paints: 0.4 ms to reach the window, and the engine at once unless the page relays it ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md#on-linux), #1003)
+- The shared Jasmine suite runs on the iOS simulator over the direct view, on every pull request ([iOS tests](IOS.md#tests), #1131)
 - An interface texture survives the loss of the engine's device even when a paint meets it first: `UiTextureFactory::deviceLost()` keeps the view until `replaceFactory()`, and the composition example shows the whole recovery ([losses](NATIVE_RENDERING.md#what-the-engine-composes), #1076)
 - The iOS guide shows how a SwiftUI application holds a WebFront page that survives the removal of its view, run on the simulator in CI ([iOS](IOS.md#in-a-swiftui-application), #1134)
 - CI builds the iOS Game of Life with its embedded interface and checks on the simulator that its page shows the generation `life.step` computed (#1133)
