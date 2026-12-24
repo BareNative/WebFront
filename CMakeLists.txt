@@ -149,6 +149,7 @@ set(WEBFRONT_USAGE_TARGET WebFront)
 webfront_include_frontend_support()
 
 include(ModuleScan)
+include(ApplicationUnit)
 if(NOT WEBFRONT_IS_TOP_LEVEL)
     webfront_check_module_scan()
 endif()

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Application unit benchmark</title><p id="state">Running</p><script src="/WebFront.js"></script>
+<script type="module">
+// Each case takes a known number of operations; its cost is told per operation, in wall time and in processor time of the
+// application's process, as the median of the rounds (#1228).
+const call = name => webFront.cppFunction(`benchmark.${name}`);
+let pageCalled = null;
+window.benchmark = {next: value => value + 1, called: right => pageCalled(right)};
+
+const text = 'x'.repeat(64);
+const names = webFront.list(Array.from({length: 1000}, (_, i) => `the name number ${i}`));
+const numbers = new Float64Array(131072).map((_, i) => i);
+const repeat = async (count, body) => { for (let i = 0; i < count; ++i) await body(i); };
+const read = async (path, count) => repeat(count, async i => { await (await fetch(`${path}?${i}`, {cache: 'no-store'})).arrayBuffer(); });
+
+const cases = {
+    'call C++ with 64 characters': [2000, () => repeat(2000, async () => { if (await call('text')(text) !== text) throw new Error('wrong echo'); })],
+    'call the page from C++': [2000, () => new Promise((resolve, reject) => {
+        pageCalled = right => right ? resolve() : reject(new Error('wrong answer'));
+        call('callPage')(2000).catch(reject);
+    })],
+    'echo 1,000 names': [100, () => repeat(100, async () => { if ((await call('names')(names)).length !== 1000) throw new Error('wrong echo'); })],
+    'echo 1 MiB of numbers': [40, () => repeat(40, async () => { if ((await call('numbers')(numbers)).length !== numbers.length) throw new Error('wrong echo'); })],
+    'read a page of 3 KiB': [500, () => read('application-unit-benchmark.html', 500)],
+    'read a file of 1 MiB': [40, () => read('large.bin', 40)],
+};
+const median = values => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
+
+try {
+    await webFront.ready;
+    const rounds = await call('rounds')(), result = {};
+    for (const run of Object.values(cases)) await run[1]();  // the first run fills the caches of the engine
+    for (let round = 0; round < rounds; ++round)
+        for (const [name, [count, run]] of Object.entries(cases)) {
+            const processor = await call('processor')(), start = performance.now();
+            await run();
+            const wall = performance.now() - start, used = await call('processor')() - processor;
+            (result[name] ??= {wall: [], processor: []}).wall.push(1000 * wall / count);
+            result[name].processor.push(1e6 * used / count);
+        }
+    for (const [name, {wall, processor}] of Object.entries(result))
+        result[name] = {wallMicroseconds: +median(wall).toFixed(2), processorMicroseconds: +median(processor).toFixed(2)};
+    await call('report')(JSON.stringify(result));
+} catch (error) {
+    await call('report')(`failed: ${error}`).catch(() => {});
+}
+window.close();
+</script></html>

@@ -397,6 +397,13 @@ add_test(NAME ModuleScanWarning
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/module-scan
         "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}" -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckModuleScan.cmake)
 set_tests_properties(ModuleScanWarning PROPERTIES TIMEOUT 120 LABELS fast)
+if(CMAKE_GENERATOR MATCHES "Ninja|Makefiles")  # the generators that write compile_commands.json
+    add_test(NAME ApplicationUnitOptions
+        COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/application-unit
+            "-DTEST_GENERATOR=${CMAKE_GENERATOR}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}" -DLEVEL=O1
+            -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckApplicationUnit.cmake)
+    set_tests_properties(ApplicationUnitOptions PROPERTIES TIMEOUT 120 LABELS fast)
+endif()
 add_test(NAME FrontendSelection
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} "-DTEST_GENERATOR=${CMAKE_GENERATOR}"
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckFrontendSelection.cmake)
@@ -607,7 +614,7 @@ endif()
 # The cases that configure a CMake project test the build system, not the C++ of the library: a pull request runs them only
 # when the build system changes (docs/TEST_TIERS.md). None of them compiles library code, which is why
 # AddSubdirectoryNativeConsumer is not among them. `configuration` comes in addition to a tier label.
-foreach(_case IN ITEMS ModuleScanWarning TestOptionsConfiguration NativeAutodetectReconfiguration FrontendSelection
+foreach(_case IN ITEMS ModuleScanWarning ApplicationUnitOptions TestOptionsConfiguration NativeAutodetectReconfiguration FrontendSelection
         FrontendSelectionMultiConfig CEFTestingState CEFCopyDestinations WebView2UnsupportedToolchain WebView2LoaderArchitecture
         WKWebViewConfiguration FrontendConsumerConfiguration TestSuiteRepetition)
     if(TEST ${_case})

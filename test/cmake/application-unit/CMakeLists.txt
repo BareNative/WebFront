@@ -1,0 +1,20 @@
+# Configure-only project exercising cmake/ApplicationUnit.cmake: the flags of its two sources are in compile_commands.json.
+cmake_minimum_required(VERSION 3.31)
+project(ApplicationUnitProbe LANGUAGES CXX)
+
+list(APPEND CMAKE_MODULE_PATH "${WEBFRONT_SOURCE_DIR}/cmake")
+include(ApplicationUnit)
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+add_executable(probe application.cpp computation.cpp)
+target_compile_options(probe PRIVATE -DTARGET_OPTION)
+set_target_properties(probe PROPERTIES UNITY_BUILD ON)
+if(SCENARIO STREQUAL "no-target")
+    webfront_application_unit(absent application.cpp)
+elseif(SCENARIO STREQUAL "no-source")
+    webfront_application_unit(probe)
+elseif(SCENARIO STREQUAL "missing")
+    webfront_application_unit(probe absent.cpp)
+else()
+    webfront_application_unit(probe application.cpp)
+endif()

@@ -54,7 +54,7 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/WebFrontConfigVers
     VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion ARCH_INDEPENDENT)
 set(_webfront_modules
     Frontends.cmake CEFIntegration.cmake CEFSupport.cmake WebKitGTKSupport.cmake WebView2Support.cmake WKWebViewSupport.cmake
-    ModuleScan.cmake WebFrontEmbedDirectory.cmake WebFrontEmbedDirectoryRender.cmake WebFrontSbom.cmake
+    ModuleScan.cmake ApplicationUnit.cmake WebFrontEmbedDirectory.cmake WebFrontEmbedDirectoryRender.cmake WebFrontSbom.cmake
     WebFrontEmbedProject.cmake WebFrontEmbedProjectRun.cmake WebFrontBootstrap.cmake
     WebFrontMcpView.cmake WebFrontMcpViewBundle.cmake
     WebFrontDistribution.cmake WebFrontPackage.cmake WebFrontPackageStage.cmake WebFrontUpdater.cmake WebFrontAgentGuide.cmake
