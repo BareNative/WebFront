@@ -15,6 +15,8 @@ these entries stays in the GitHub releases and the Git history.
 - CEF is presented as what it is, a last resort: the README, the agent guides and the native rendering guides say to start with the native window and the web engine of the system, and `WEBFRONT_EMBED_CEF=ON` warns before its download of 300 to 900 MB, naming the engine of the system or the package to install, unless `WEBFRONT_CEF_REASON` says why CEF is needed ([build options](FRONTENDS.md#build-options), #1193)
 - On macOS, automated tests can run without disturbing the person using the machine: `ViewOptions::discreet` keeps a WKWebView window drawn and its page focused, but transparent and without the keyboard, the mouse or the front ([window visibility](WKWEBVIEW.md#window-visibility))
 
+- `scene::Window` opens a native scene with its page on Windows, Linux and macOS from the same source: it proves what the machine offers, takes only the fallbacks you allow, and says the step and the reason of a failure ([one window for the three systems](NATIVE_RENDERING.md#one-window-for-the-three-systems), ADR-034, #1192)
+- `frontend::ServerOnlyFrontend` serves the pages of an application that shows them in a window of its own (#1192)
 - The native rendering windows of Windows, Linux and macOS take the same services: title, full screen, dark theme, background colour, and a capture of the scene with its page ([window services](NATIVE_RENDERING.md#window-services), ADR-034, #1192)
 
 ### Changed

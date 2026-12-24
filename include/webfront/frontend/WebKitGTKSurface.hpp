@@ -660,11 +660,7 @@ public:
 
     /// What an engine renders to prove the import: an image, the pixel at its centre (B, G, R, A in the first four bytes of a
     /// little-endian word) and what to call when the image is no longer used.
-    struct Probe {
-        graphics::DmabufImage image{};
-        std::uint32_t         centre{0};
-        std::function<void()> released{};
-    };
+    using Probe = graphics::ProbeImage;
     /// The engine's side of the validation: given the formats the display imports, renders a small image of one of them.
     using ProbeFunction = std::function<std::expected<Probe, std::string>(const std::vector<graphics::DmabufFormat>&)>;
 

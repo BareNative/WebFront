@@ -105,6 +105,15 @@ function(webfront_add_webview2_tests)
         # takes it, whatever resource lock that test holds.
         set_tests_properties(WebView2Surface-overlay-input WebView2Surface-input-regression WebView2Surface-input-regression-overlay
             WebView2Surface-input-regression-regions PROPERTIES RUN_SERIAL TRUE)
+        # The window common to the three systems (ADR-034), over this adapter.
+        add_executable(scene_window "${webtest_source_dir}/SceneWindow.cpp")
+        target_link_libraries(scene_window PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
+        add_dependencies(webtest scene_window)
+        foreach(mode panel overlay refused conformance)
+            add_test(NAME SceneWindow-${mode} COMMAND scene_window ${mode})
+            webfront_set_browser_test_properties("SceneWindow-${mode}" "${webtest_source_dir}" 90)
+            set_property(TEST "SceneWindow-${mode}" APPEND PROPERTY SKIP_RETURN_CODE 77)
+        endforeach()
     endif()
     # Short direct-channel correctness checks; no measurement batches or reports.
     add_executable(webview2_transport_contracts "${webtest_source_dir}/WebView2TransportBenchmark.cpp")
