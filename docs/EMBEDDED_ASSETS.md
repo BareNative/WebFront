@@ -112,6 +112,14 @@ int main(int argc, char** argv) {
   a configured document root in front of them, for a `--ui <dir>` option during development; without a root it touches
   no disk. In both, the embedded `WebFront.js` cannot be shadowed, and the embedded interface replaces the fallback
   page.
+- **Packages of WebFront.** `PACKAGES regions services store` embeds the page side of those optional packages, from the
+  sources of the WebFront the project links: `import {publishRegions} from './@webfront/regions/index.mjs';`. A new
+  `GIT_TAG` brings its own version, with nothing to copy, and a document root given for development need not hold them: they
+  then come from the embedded provider. Their licence is served as `@webfront/LICENSE`. A file of the directory at the same
+  path stops the configuration, as does another name: `@webfront/react` and `@webfront/pty` import React and xterm.js by
+  their names, which takes the developer environment (`wf` [provides them](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides)).
+  An installed WebFront (`find_package`) carries the three packages in `share/cmake/WebFront/packages/`, where an editor
+  finds their declarations.
 - **Size.** The bytes are stored uncompressed (identity encoding), as 64-bit words: a few megabytes compile well, a much
   larger interface compiles slowly. An application built with the developer environment uses `wf embed`, which also
   bundles, type-checks and compresses with gzip.

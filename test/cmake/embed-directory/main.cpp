@@ -113,6 +113,20 @@ int main(int argc, char** argv) {
     // The root of the site is its index.html, as from a document root.
     if (std::filesystem::exists(directory / "index.html") && serve(embedded, "/").content != bytesOf(directory / "index.html"))
         fail("/ does not serve index.html");
+#ifdef PACKAGES_SOURCE
+    // The packages of the linked WebFront, also when a document root that lacks them is served in front (#1229).
+    http::RequestHandler<Net, fs::DocumentRootFirstFSWith<Embedded>> developing{directory};
+    for (const std::string name : {"regions", "store"}) {
+        const auto uri      = "/@webfront/" + name + "/index.mjs";
+        const auto expected = bytesOf(std::filesystem::path{PACKAGES_SOURCE} / name / "index.mjs");
+        for (const auto& served : {serve(embedded, uri), serve(developing, uri)})
+            if (served.status != http::Response::ok || served.content != expected || served.type.value_or("").find("javascript") == std::string::npos)
+                fail(uri + ": not the module of the linked WebFront, type " + served.type.value_or("none"));
+    }
+    if (serve(embedded, "/@webfront/LICENSE").status != http::Response::ok
+        || serve(embedded, "/@webfront/services/index.mjs").status != http::Response::notFound)
+        fail("the packages served are not those that were named, with their licence");
+#endif
     for (const auto& path : absent)
         if (serve(embedded, target(path)).status != http::Response::notFound)
             fail(path + ": a removed file is still served");

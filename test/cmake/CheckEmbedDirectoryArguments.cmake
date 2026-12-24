@@ -80,6 +80,22 @@ expect_refusal(keyword "webfront_embed_directory(app \"${ui}\" CLASS)" "keywords
 expect_refusal(twice "webfront_embed_directory(other::app \"${ui}\" EXCLUDE \"(^|/)[.]\" \"[.]md$\")"
     "app already embeds a class named EmbeddedDirectory")
 
+# The packages of WebFront a page imports as they are (#1229): the others need a bundler, and a file of the directory at the
+# path of one would hide it, or be hidden by it.
+expect_refusal(unknown_package "webfront_embed_directory(app \"${ui}\" PACKAGES regions chart)"
+    "PACKAGES cannot take 'chart'.*regions, services, store")
+expect_refusal(bare_import_package "webfront_embed_directory(app \"${ui}\" PACKAGES react)" "PACKAGES cannot take 'react'")
+expect_refusal(no_package "webfront_embed_directory(app \"${ui}\" PACKAGES)" "keywords without a value: PACKAGES")
+file(MAKE_DIRECTORY "${WORK_DIR}/copied/@webfront/store")
+file(WRITE "${WORK_DIR}/copied/@webfront/store/index.mjs" "x")
+file(WRITE "${WORK_DIR}/copied/index.html" "x")
+expect_refusal(copied_package "webfront_embed_directory(app \"${WORK_DIR}/copied\" PACKAGES store)"
+    "serves '@webfront/store/index.mjs' from .*js/store/index.mjs, and .*/copied/@webfront/store/index.mjs is there too")
+add_case("add_library(copied INTERFACE)
+add_library(packaged INTERFACE)")
+expect_success(copied_excluded "webfront_embed_directory(copied \"${WORK_DIR}/copied\" EXCLUDE \"^@webfront/store/\" PACKAGES store)")
+expect_success(packaged "webfront_embed_directory(packaged \"${ui}\" EXCLUDE \"(^|/)[.]\" PACKAGES store regions store)")
+
 # A ';' in a name would split the list of the glob into paths that do not exist, which the build would then miss: each
 # position of the semicolon (inside, at either end, in a folder name) and the directory itself are refused at configure.
 foreach(case "inside|a;b.txt" "end|sub/end;" "start|sub/;start.txt" "folder|x;y/z.txt")
@@ -251,6 +267,26 @@ if(NOT at EQUAL -1)
     message(FATAL_ERROR "The header names the directory by its absolute path:\n${rendered}")
 endif()
 message(STATUS "accepted: manifest and header as expected")
+
+# With packages: their lines name the files of js/, the licence once, and the renderer reads them there.
+file(READ "${build}/webfront_embed/packaged.EmbeddedDirectory.files" listed)
+set(expected "@a@ b+~.svg\n@webfront/LICENSE|store/LICENSE\n@webfront/regions/index.mjs|regions/index.mjs\n@webfront/store/index.mjs|store/index.mjs\nempty.css\n")
+string(FIND "${listed}" "${expected}" at)
+if(NOT at EQUAL 0)
+    message(FATAL_ERROR "packaged: the manifest must list each package once, beside the files:\n${listed}\nexpected first:\n${expected}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DDIRECTORY=${ui}" "-DMANIFEST=${build}/webfront_embed/packaged.EmbeddedDirectory.files"
+    -DCLASS=UI -DNAMESPACE=app "-DPACKAGES=${ROOT}/js" "-DOUTPUT=${WORK_DIR}/packaged.hpp" -P "${ROOT}/cmake/WebFrontEmbedDirectoryRender.cmake"
+    RESULT_VARIABLE result ERROR_VARIABLE error)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "The renderer failed with packages:\n${error}")
+endif()
+file(READ "${WORK_DIR}/packaged.hpp" rendered)
+file(SIZE "${ROOT}/js/regions/index.mjs" size)
+if(NOT rendered MATCHES "name == \"@webfront/regions/index.mjs\"" OR NOT rendered MATCHES "// @webfront/regions/index.mjs\n        static constexpr ::std::size_t dataSize{${size}};" OR rendered MATCHES "[|]")
+    message(FATAL_ERROR "packaged: the header must serve the file of the package")
+endif()
+message(STATUS "packaged: the files of WebFront beside those of the directory")
 
 # The two parts a compiled target takes (#1227): the header names the files and never changes with what they hold; the bytes
 # are in a source file that includes nothing of WebFront; the same directory elsewhere renders the same two files.
