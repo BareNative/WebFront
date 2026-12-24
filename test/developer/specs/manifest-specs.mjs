@@ -92,7 +92,9 @@ describe('The project manifest', () => {
 
     it('wf embed names the generated class after the provider, and refuses a file name that is not a C++ name', () => {
         const manifest = validateManifest({...minimal, entries: {main: 'ui/main.tsx'}, providers: {AppUI: {entry: 'main', output: 'generated/app-ui.hpp'}}});
-        expect(embedTarget(manifest, ['AppUI'])).toEqual({entry: 'ui/main.tsx', output: 'generated/app-ui.hpp', className: 'AppUI'});
+        expect(embedTarget(manifest, ['AppUI'])).toEqual({entry: 'ui/main.tsx', output: 'generated/app-ui.hpp', className: 'AppUI', check: false});
+        expect(embedTarget(manifest, ['AppUI', '--check']).check).toBeTrue();
+        expect(embedTarget(manifest, ['ui/main.tsx', '--output', 'generated/LifeUI.hpp', '--check']).check).toBeTrue();
         expect(embedTarget(manifest, ['ui/main.tsx', '--output', 'generated/LifeUI.hpp']).className).toBe('LifeUI');
         throws(() => embedTarget(manifest, ['ui/main.tsx', '--output', 'generated/life-ui.hpp']), /not a C\+\+ class name/);
         throws(() => embedTarget(manifest, ['ui/main.tsx']), /--output/);
