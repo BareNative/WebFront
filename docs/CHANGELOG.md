@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- `watch()` of the preferences service tells a page what another window, another page or C++ changes, and `PreferenceStore::subscribe()` tells C++; the calls that change a preference answer the number of the change ([preferences](FRONTENDS.md#preferences), #1223)
 - A page embedded with `webfront_embed_directory()` takes the regions, services and store packages of the WebFront it links with `PACKAGES`, without `wf` and with nothing to copy ([embedding](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake), #1229)
 - `webfront_embed_directory()` reads WebFront's headers once for a configuration to refuse a name they declare, instead of at each call: a second directory in the `webfront` namespace costs nothing more (#1229).
 - The page of a native rendering window places it, names it, gives it a menu and opens other pages of the application beside it, satellites included, with the window service and no code of the window system; in C++, `scene::Window::windowControl()` and `UI::openSecondaryWindow()` do the same ([the page and its window](NATIVE_RENDERING.md#what-the-page-asks-of-its-window), #1221)

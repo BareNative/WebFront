@@ -266,7 +266,7 @@ describe('Optional @webfront/services package', () => {
                 if (short === 'get') return [kept.has(values[0]), kept.get(values[0]) ?? ''];
                 if (short === 'remove') return void kept.delete(values[0]);
                 if (short === 'clear') return void kept.clear();
-                if (short === 'contract') return 1;
+                if (short === 'contract') return 2;
                 return [...kept];
             },
         };
@@ -292,6 +292,131 @@ describe('Optional @webfront/services package', () => {
         await settings.clear();
         expect(await settings.all()).toEqual({});
         expect(() => preferences({bridge: null})).toThrowError(TypeError);
+    });
+
+    // The C++ side of the watch: the calls are answered by hand, and the changes told by hand, in the order each spec needs.
+    function numbering() {
+        const target = {}, waiting = [], asked = [], reconnected = [];
+        const bridge = {
+            cppFunction: name => (...values) => {
+                const short = name.replace('webfront.services.preferences.', '');
+                if (short === 'contract') return Promise.resolve(2);
+                asked.push(short);
+                return new Promise((resolve, reject) => waiting.push({short, values, resolve, reject}));
+            },
+            onReconnect: handler => { reconnected.push(handler); return () => {}; },
+        };
+        const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+        return {
+            target, bridge, asked, settle,
+            settings: preferences({bridge, target}),
+            answer: async (short, value) => {
+                await settle();
+                const at = waiting.findIndex(call => call.short === short);
+                const [call] = waiting.splice(at, 1);
+                if (value instanceof Error) call.reject(value);
+                else call.resolve(value);
+                await settle();
+            },
+            tell: (...change) => target.webfrontPreferenceEvents(...change),
+            reconnect: () => reconnected.forEach(handler => handler()),
+        };
+    }
+
+    it('tells a watch the changes of others, in their order, and none of its own', async () => {
+        const {settings, answer, tell, asked} = numbering(), told = [];
+        const stop = settings.watch((key, value) => told.push([key, value]));
+        await answer('watch');
+        await stop.ready;
+        tell('language', true, '"fr"', 1);
+        tell('layout', true, '{"columns":[1]}', 2);
+        tell('language', false, '', 3);
+        tell('foreign', true, 'not json', 4);
+        expect(told).toEqual([['language', 'fr'], ['layout', {columns: [1]}], ['language', undefined], ['foreign', undefined]]);
+
+        told.length = 0;
+        const own = settings.set('theme', 'dark');
+        tell('theme', true, '"dark"', 5);
+        await answer('set', 5);
+        await own;
+        const cleared = settings.clear();
+        tell('layout', false, '', 6);
+        tell('theme', false, '', 7);
+        await answer('clear', 7);
+        await cleared;
+        expect(told).toEqual([]);
+
+        // One registration for the page, however many handlers; each is stopped apart.
+        const other = [];
+        const stopOther = settings.watch(key => other.push(key));
+        await stopOther.ready;
+        expect(asked.filter(name => name === 'watch').length).toBe(1);
+        stop();
+        tell('theme', true, '"light"', 8);
+        expect(told).toEqual([]);
+        expect(other).toEqual(['theme']);
+        stopOther();
+        expect(() => settings.watch()).toThrowError(TypeError);
+    });
+
+    it('ends on the value that is kept when the page and another change one key at once', async () => {
+        const {settings, answer, tell} = numbering(), told = [];
+        settings.watch((key, value) => told.push([key, value]));
+        await answer('watch');
+        // The other's change came first: this page replaced it, and is not told of it. What follows waits, in order.
+        let own = settings.set('theme', 'mine');
+        tell('theme', true, '"theirs"', 1);
+        tell('language', true, '"fr"', 2);
+        expect(told).toEqual([]);
+        await answer('set', 3);
+        await own;
+        expect(told).toEqual([['language', 'fr']]);
+        // The other's change came last.
+        own = settings.set('theme', 'mine again');
+        tell('theme', true, '"mine again"', 4);
+        tell('theme', true, '"theirs"', 5);
+        await answer('set', 4);
+        await own;
+        expect(told).toEqual([['language', 'fr'], ['theme', 'theirs']]);
+        // A change of its own that is refused replaced nothing.
+        own = settings.remove('theme');
+        tell('theme', true, '"kept"', 6);
+        const refused = expectAsync(own).toBeRejectedWithError('failed');
+        await answer('remove', Object.assign(new Error('failed'), {code: 'preferences.failed'}));
+        await refused;
+        expect(told.at(-1)).toEqual(['theme', 'kept']);
+    });
+
+    it('watches again after a reconnection, and says when it is refused', async () => {
+        const {settings, answer, tell, reconnect, asked} = numbering(), told = [];
+        settings.watch(key => told.push(key));
+        await answer('watch');
+        const own = settings.set('theme', 1);
+        await answer('set', 40);
+        await own;
+        reconnect();
+        await answer('watch');
+        expect(asked.filter(name => name === 'watch').length).toBe(2);
+        tell('theme', true, '2', 1);  // another run of the application, which numbers its changes anew
+        expect(told).toEqual(['theme']);
+
+        const refused = numbering(), refusal = Object.assign(new Error('refused'), {code: 'preferences.notEmbedded'});
+        const stop = refused.settings.watch(() => told.push('refused'));
+        refused.answer('watch', refusal);
+        await expectAsync(stop.ready).toBeRejectedWith(refusal);
+        refused.tell('theme', true, '1', 1);
+        expect(told).toEqual(['theme']);
+    });
+
+    it('reports a handler that throws and still tells the others', async () => {
+        const {settings, answer, tell, target} = numbering(), told = [], reported = [];
+        target.reportError = error => reported.push(error.message);
+        settings.watch(() => { throw new Error('handler'); });
+        settings.watch(key => told.push(key));
+        await answer('watch');
+        tell('theme', true, '1', 1);
+        expect(told).toEqual(['theme']);
+        expect(reported).toEqual(['handler']);
     });
 
     it('says once on the console that the page and the library do not go together', async () => {
