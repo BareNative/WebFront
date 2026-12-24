@@ -14,6 +14,10 @@ mkdir -p "$ANDROID_AVD_HOME"
 if ! "$sdk/emulator/emulator" -list-avds | grep -qx "$name"; then
     echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n "$name" -k "system-images;android-35;google_apis;x86_64" -d pixel_6 >&2
     "$sdk/emulator/emulator" -list-avds | grep -qx "$name" || { echo "the virtual device $name was not created in $ANDROID_AVD_HOME" >&2; exit 1; }
+    # Half the width, height and density of the phone: the same layout for a quarter of the pixels, which the processor draws. At the full
+    # size a frame of the scene of RunAndroidScene.sh takes 0.75 s on a hosted runner, against the second an engine has to give a surface back.
+    sed -i -e 's/^hw\.lcd\.width *=.*/hw.lcd.width = 540/' -e 's/^hw\.lcd\.height *=.*/hw.lcd.height = 1200/' \
+        -e 's/^hw\.lcd\.density *=.*/hw.lcd.density = 210/' "$ANDROID_AVD_HOME/$name.avd/config.ini"
 fi
 serial=$("$adb" devices | awk '/^emulator-[0-9]+\tdevice$/ {print $1; exit}')
 if [ -z "$serial" ]; then
