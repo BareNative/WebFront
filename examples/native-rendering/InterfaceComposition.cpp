@@ -299,6 +299,15 @@ int checkInputMethod(Loop&                     loop,
     return status;
 }
 
+/// How many GPUs the kernel gives to render with.
+std::size_t renderNodes() {
+    std::size_t     count = 0;
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator{"/dev/dri", error})
+        count += entry.path().filename().string().starts_with("renderD") ? 1 : 0;
+    return count;
+}
+
 int run(const Options& options) {
     struct Folder {
         std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-interface-" + std::to_string(::getpid()));
@@ -470,8 +479,10 @@ int run(const Options& options) {
             return 1;
         }
         std::cerr << "accelerated painting is unavailable: " << why << '\n';
-        // On a machine with two GPUs the browser may have taken the other one: that refusal is no regression.
-        if (!options.supported.empty() && deviceName.contains(options.supported) && !why.contains("another GPU")) {
+        // On a machine with two GPUs the browser may have taken the other one: that refusal is no regression. With one, the same
+        // words can only mean that this device no longer takes the browser's images.
+        const bool anotherGpu = why.contains("another GPU") && renderNodes() > 1;
+        if (!options.supported.empty() && deviceName.contains(options.supported) && !anotherGpu) {
             std::cerr << "it is supported on " << deviceName << ": this is a failure\n";
             return 1;
         }
