@@ -13,9 +13,11 @@
 
 #include <any>
 #include <atomic>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -263,5 +265,199 @@ const Scenario publication{"The page of the view publishes its regions", {"graph
                                    });
                                });
                            }};
+
+using PublishStyled =
+    std::function<void(PageDouble, double, double, double, double, double, double, double, bool, std::vector<double>, std::vector<std::string>)>;
+
+void publishStyled(Stage& stage, const PageDouble& caller, std::vector<double> values, std::vector<std::string> tags, double version = 2) {
+    const auto [told, epoch] = caller.told->back();
+    const auto bounds        = stage.session->surface().snapshot().geometry.value_or(Geometry{}).bounds;
+    try {
+        std::any_cast<PublishStyled>(stage.app.functions.at("graphics.regions.publishStyled"))(caller,
+                                                                                               version,
+                                                                                               7,
+                                                                                               ++stage.sequence,
+                                                                                               told,
+                                                                                               epoch,
+                                                                                               bounds.width,
+                                                                                               bounds.height,
+                                                                                               false,
+                                                                                               std::move(values),
+                                                                                               std::move(tags));
+    } catch (...) {
+        stage.loop.runUntilIdle();
+        throw;
+    }
+    stage.loop.runUntilIdle();
+}
+
+// A panel sliding in from the left, a button without appearance, and a panel closing that takes no contact any more.
+const std::vector<double>      panels{0,  0,  80, 50, 0, 1, -20, 0,  100, 50, 12, 0.5,  //
+                                      90, 0,  10, 10, 0, 0, 0,   0,  0,   0,  0,  0,    //
+                                      0,  60, 80, 50, 2, 1, 0,   60, 80,  50, 8,  0.25};
+const std::vector<std::string> tags{"glass", "", "shade"};
+
+const Scenario heard{"The application hears the regions in force and their appearance", {"graphics"}, [] {
+                         Stage      stage;
+                         const auto page = stage.page();
+                         stage.attach(page);
+                         std::vector<std::optional<RegionSet>> calls;
+                         Geometry                              measured{};
+                         stage.channel->onRegions([&](const RegionSet* regions, const Geometry& geometry) {
+                             calls.push_back(regions ? std::optional{*regions} : std::nullopt);
+                             measured = geometry;
+                         });
+                         given("a page that published nothing", [&] {
+                             then("nothing is heard, not even that there is none", [&] {
+                                 static_cast<void>(stage.channel->synchronize());
+                                 require(calls.empty());
+                             });
+                         });
+                         when("it publishes panels with their appearance", [&] {
+                             publishStyled(stage, page, panels, tags);
+                             then("each accepted publication is heard once, with the geometry it was measured for", [&] {
+                                 static_cast<void>(stage.channel->synchronize());
+                                 require(calls.size() == 1 && calls[0].has_value());
+                                 const auto& regions = calls[0]->regions;
+                                 require(regions.size() == 3);
+                                 require(regions[0].appearance
+                                         == RegionAppearance{.x = -20, .y = 0, .width = 100, .height = 50, .radius = 12, .opacity = 0.5, .tag = "glass"});
+                                 require(!regions[1].appearance);
+                                 require(regions[2].kind == RegionKind::visual && regions[2].appearance->tag == "shade");
+                                 require(measured == *stage.session->surface().snapshot().geometry);
+                                 publishStyled(stage, page, panels, tags);
+                                 require(calls.size() == 2);
+                             });
+                             then("inputs follow the regions, and go through one that is only drawn", [&] {
+                                 require(stage.at(50, 25) == Recipient::page);
+                                 require(stage.at(50, 80) == Recipient::scene);
+                             });
+                             then("a stale publication is not heard", [&] {
+                                 const auto earlier = page.told->back();
+                                 std::any_cast<Publish>(stage.app.functions.at(
+                                     "graphics.regions.publish"))(page, 1, 7, 1, earlier.first, earlier.second, 400, 300, false, std::vector<double>{});
+                                 stage.loop.runUntilIdle();
+                                 require(calls.size() == 1);
+                             });
+                             then("a refused one is heard as the loss of the regions, once", [&] {
+                                 auto values = panels;
+                                 values[11]  = 1.5;  // an opacity
+                                 require(rejected([&] {
+                                     publishStyled(stage, page, values, tags);
+                                 }));
+                                 require(calls.size() == 2 && !calls[1]);
+                                 require(rejected([&] {
+                                     publishStyled(stage, page, {1, 2, 3}, {});
+                                 }));
+                                 require(calls.size() == 2);
+                                 publishStyled(stage, page, panels, tags);
+                                 require(calls.size() == 3 && calls[2]);
+                             });
+                             then("a page that closed or was replaced loses them", [&] {
+                                 stage.attach(stage.page());
+                                 require(calls.size() == 2 && !calls[1]);
+                             });
+                             then("a lost surface loses them, and a new size alone does not", [&] {
+                                 auto geometry          = *stage.session->surface().snapshot().geometry;
+                                 geometry.bounds.width += 10;
+                                 require(stage.container->reshape(stage.generation, geometry));
+                                 stage.loop.runUntilIdle();
+                                 static_cast<void>(stage.channel->synchronize());
+                                 require(calls.size() == 1);
+                                 require(stage.container->loseSurface(stage.generation));
+                                 stage.loop.runUntilIdle();
+                                 static_cast<void>(stage.channel->synchronize());
+                                 static_cast<void>(stage.channel->synchronize());
+                                 require(calls.size() == 2 && !calls[1]);
+                             });
+                             then("a listener set later hears them at once, and the previous one nothing more", [&] {
+                                 int later = 0;
+                                 stage.channel->onRegions([&](const RegionSet* regions, const Geometry&) {
+                                     later += regions ? 1 : 100;
+                                 });
+                                 require(later == 1);
+                                 publishStyled(stage, page, panels, tags);
+                                 require(later == 2 && calls.size() == 1);
+                                 stage.channel->onRegions({});
+                                 publishStyled(stage, page, panels, tags);
+                                 require(later == 2);
+                             });
+                             then("a listener may end the channel", [&] {
+                                 stage.channel->onRegions([&](const RegionSet*, const Geometry&) {
+                                     stage.channel.reset();
+                                 });
+                                 require(!stage.channel);
+                                 stage.loop.runUntilIdle();
+                             });
+                         });
+                         when("a page tags nothing", [&] {
+                             stage.publish(page);
+                             then("its version 1 publication is heard without appearance", [&] {
+                                 require(calls.size() == 1 && calls[0]->version == regionsVersion && !calls[0]->regions[0].appearance);
+                             });
+                         });
+                     }};
+
+const Scenario bounds{"The appearance of a region has bounds, and needs its version", {"graphics"}, [] {
+                          Stage      stage;
+                          const auto page = stage.page();
+                          stage.attach(page);
+                          const auto refused = [&](std::vector<double> values, std::vector<std::string> given, double version = 2) {
+                              return rejected([&] {
+                                  publishStyled(stage, page, std::move(values), std::move(given), version);
+                              });
+                          };
+                          then("what is not finite, negative, too long or of another count is refused", [&] {
+                              const auto with = [&](std::size_t index, double value) {
+                                  auto values   = panels;
+                                  values[index] = value;
+                                  return values;
+                              };
+                              check(refused(with(6, INFINITY), tags));
+                              check(refused(with(8, -1), tags));
+                              check(refused(with(10, -1), tags));
+                              check(refused(with(11, -0.1), tags));
+                              check(refused(with(5, 2), tags));
+                              check(refused(with(17, 0.5), tags));
+                              check(refused(panels, {"glass"}));
+                              check(refused(panels, {"glass", "", std::string(maxRegionTag + 1, 'x')}));
+                              check(!refused(panels, {"glass", "", std::string(maxRegionTag, 'x')}));
+                          });
+                          then("a region that is only drawn needs an appearance", [&] {
+                              auto values = panels;
+                              values[29]  = 0;
+                              check(refused(values, tags));
+                          });
+                          then("version 1 has neither, and a later version is not supported", [&] {
+                              check(refused({0, 0, 10, 10, 0}, {"glass"}, 1));
+                              check(refused({0, 0, 10, 10, 2}, {}, 1));
+                              check(refused({}, {}, 3));
+                              RegionSet set{.version = 1, .viewportWidth = 10, .viewportHeight = 10, .regions = {{.appearance = RegionAppearance{}}}};
+                              check(!withinBounds(set));
+                              set.version = 2;
+                              check(withinBounds(set));
+                          });
+                      }};
+
+const Scenario converted{"A rectangle of the page is converted to the pixels of the surface", {"graphics"}, [] {
+                             // A page zoomed by two in a view of 400 x 300 logical units, on a display at 1.5.
+                             const RegionSet set{.viewportWidth = 200, .viewportHeight = 150};
+                             Geometry        geometry{
+                                 .bounds = {10, 20, 400, 300},
+                                 .scale  = 1.5
+                             };
+                             then("the zoom, the scale and the position of the view are taken into account", [&] {
+                                 check(sceneRect(set, geometry, 10, 20, 50, 30) == SceneRect{30, 60, 150, 90});
+                                 check(scenePixelsPerCssPixel(set, geometry) == 3);
+                             });
+                             then("a turned display gives the rectangle in its natural orientation", [&] {
+                                 geometry.rotation = Rotation::quarter;
+                                 check(sceneRect(set, geometry, 10, 20, 50, 30) == SceneRect{60, 420, 90, 150});
+                             });
+                             then("a set without a viewport gives an empty one", [&] {
+                                 check(sceneRect({}, geometry, 1, 2, 3, 4) == SceneRect{});
+                                 check(scenePixelsPerCssPixel({}, geometry) == 0);
+                             });
+                         }};
 
 }  // namespace

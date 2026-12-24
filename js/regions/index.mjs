@@ -2,6 +2,8 @@
 // a native scene are its own, so that the host gives every other contact to the scene without asking the page.
 
 const VERSION = 1;
+const STYLED_VERSION = 2;  // regions with an appearance: only for a page that tags one
+const TAG = 'data-webfront-region-tag';
 const MAX_REGIONS = 256;
 const RETRIES = 5;
 const MODAL = 'dialog:modal, [data-webfront-modal], [role="menu"], [popover]:popover-open';
@@ -11,9 +13,10 @@ function visible(view, element) {
         const style = view.getComputedStyle(node);
         if (style.display === 'none') return false;
     }
-    const style = view.getComputedStyle(element);
-    return style.visibility !== 'hidden' && style.pointerEvents !== 'none';
+    return view.getComputedStyle(element).visibility !== 'hidden';
 }
+
+const touchable = (view, element) => view.getComputedStyle(element).pointerEvents !== 'none';
 
 // Whether an element is drawn at all, whether or not it takes the pointer.
 function shown(view, element) {
@@ -47,6 +50,20 @@ function clipped(view, element) {
         position = style.position;
     }
     return {left, top, right, bottom};
+}
+
+// How a tagged element looks, for an engine that draws under it: its whole box, the radius of its top left corner as drawn
+// (percentages, scaling transforms and corners larger than the box included) and its opacity with that of its ancestors.
+function appearance(view, element, offsetX, offsetY) {
+    const box = element.getBoundingClientRect(), style = view.getComputedStyle(element);
+    const [value] = style.borderTopLeftRadius.split(' ');
+    const scale = element.offsetWidth ? box.width / element.offsetWidth : 1;
+    const radius = value.endsWith('%') ? parseFloat(value) / 100 * box.width : parseFloat(value) * scale;
+    let opacity = 1;
+    for (let node = element; node; node = node.parentElement) opacity *= parseFloat(view.getComputedStyle(node).opacity);
+    return {x: box.left - offsetX, y: box.top - offsetY, width: box.width, height: box.height,
+        radius: Math.min(radius || 0, box.width / 2, box.height / 2), opacity: Math.min(Math.max(opacity, 0), 1),
+        tag: element.getAttribute(TAG)};
 }
 
 // Whether a scene hole is painted over a page element: the engine's own hit test, which knows every stacking context, on a
@@ -108,22 +125,34 @@ export function collectRegions(view = globalThis, {selector = '[data-webfront-re
     const covered = [...view.document.querySelectorAll(modal)].some(element => shown(view, element));
     const found = [];
     for (const element of view.document.querySelectorAll(selector)) {
-        if (!visible(view, element)) continue;
+        const tagged = element.hasAttribute(TAG), takes = touchable(view, element);
+        if (!visible(view, element) || !(takes || tagged)) continue;
         const box = clipped(view, element);
         const left = Math.max(box.left - offsetX, 0), top = Math.max(box.top - offsetY, 0);
         const right = Math.min(box.right - offsetX, width), bottom = Math.min(box.bottom - offsetY, height);
         if (right <= left || bottom <= top) continue;
         found.push({element, box: {left: left + offsetX, top: top + offsetY, right: right + offsetX, bottom: bottom + offsetY},
             region: {x: left, y: top, width: right - left, height: bottom - top,
-                kind: element.getAttribute('data-webfront-region') === 'scene' ? 'scene' : 'page'}});
+                kind: !takes ? 'visual' : element.getAttribute('data-webfront-region') === 'scene' ? 'scene' : 'page',
+                ...tagged && {appearance: appearance(view, element, offsetX, offsetY)}}});
     }
     return {viewportWidth: width, viewportHeight: height, modal: covered,
         regions: stacked(view, selector, found).map(entry => entry.region)};
 }
 
+const KINDS = ['page', 'scene', 'visual'];
+
 // A publication beyond the bounds is refused by the host: a page with too many regions takes the whole view instead.
+// A page that tags no element publishes in version 1.
 function encode(description) {
     if (description.regions.length > MAX_REGIONS) return {modal: true, values: new Float64Array(0)};
+    if (description.regions.some(region => region.appearance)) {
+        const values = new Float64Array(description.regions.length * 12);
+        description.regions.forEach(({x, y, width, height, kind, appearance: look}, index) => values.set(
+            [x, y, width, height, KINDS.indexOf(kind), ...look ? [1, look.x, look.y, look.width, look.height, look.radius, look.opacity] : []],
+            index * 12));
+        return {modal: description.modal, values, tags: description.regions.map(region => region.appearance?.tag ?? '')};
+    }
     const values = new Float64Array(description.regions.length * 5);
     description.regions.forEach((region, index) => values.set(
         [region.x, region.y, region.width, region.height, region.kind === 'scene' ? 1 : 0], index * 5));
@@ -133,7 +162,8 @@ function encode(description) {
 /**
  * Publishes the regions of the page to its host, after each change that can move them, at most once per frame.
  * Elements marked `data-webfront-region` are the page's (`data-webfront-region="scene"` makes a hole); an open menu or modal
- * takes the whole view.
+ * takes the whole view. An element that also has `data-webfront-region-tag` is published with its appearance.
+ * `follow: 'animations'` measures at each frame while a CSS transition or animation runs, instead of at its end.
  */
 export function publishRegions(webFront, options = {}) {
     const view = options.target ?? globalThis;
@@ -148,12 +178,14 @@ export function publishRegions(webFront, options = {}) {
         view.clearTimeout(fallback);
         if (disposed || epoch === 0) return;
         const description = collectRegions(view, options);
-        const {modal, values} = encode(description);
-        const key = `${generation}|${epoch}|${description.viewportWidth}|${description.viewportHeight}|${modal}|${values}`;
+        const {modal, values, tags} = encode(description);
+        const key = `${generation}|${epoch}|${description.viewportWidth}|${description.viewportHeight}|${modal}|${values}`
+            + (tags ? JSON.stringify(tags) : '');
         if (key === sent) return;
         sent = key;
-        webFront.cppFunction('graphics.regions.publish')(VERSION, documentId, ++sequence, generation, epoch,
-            description.viewportWidth, description.viewportHeight, modal, values).then(() => { failures = 0; }, error => {
+        const common = [documentId, ++sequence, generation, epoch, description.viewportWidth, description.viewportHeight, modal, values];
+        (tags ? webFront.cppFunction('graphics.regions.publishStyled')(STYLED_VERSION, ...common, webFront.list(tags))
+            : webFront.cppFunction('graphics.regions.publish')(VERSION, ...common)).then(() => { failures = 0; }, error => {
             report(error);
             if (disposed || failures >= RETRIES) return;
             sent = '';
@@ -167,12 +199,29 @@ export function publishRegions(webFront, options = {}) {
         fallback = view.setTimeout(send, 100);  // a page that draws no frame still publishes
     };
 
+    // What runs is asked of the document at each frame: an animation may end, be cancelled or go with its element. One without
+    // an end counts only where it can move a region, not in a spinner.
+    const selector = options.selector ?? '[data-webfront-region]';
+    const moving = () => view.document.getAnimations().some(animation => {
+        if (animation.playState !== 'running') return false;
+        const target = animation.effect?.target;
+        return animation.effect?.getComputedTiming().endTime !== Infinity || !!target && (target.matches(selector) || !!target.querySelector(selector));
+    });
+    let following = false;
+    const step = () => {
+        following = !disposed && moving();
+        if (disposed) return;
+        schedule();
+        if (following) view.requestAnimationFrame(step);
+    };
+    const follow = () => { if (!following) step(); };
+
     const sizes = new view.ResizeObserver(schedule);
     const watch = () => {
         sizes.disconnect();
         sizes.observe(view.document.documentElement);
         // An ancestor that resizes changes what it clips, without the marked element changing size.
-        for (const element of view.document.querySelectorAll(options.selector ?? '[data-webfront-region]'))
+        for (const element of view.document.querySelectorAll(selector))
             for (let node = element; node && node !== view.document.documentElement; node = node.parentElement)
                 sizes.observe(node);
     };
@@ -185,7 +234,9 @@ export function publishRegions(webFront, options = {}) {
     const events = [[view, 'scroll'], [view, 'resize'], [view, 'orientationchange'], [view.document, 'transitionend'],
         [view.document, 'animationend'], [view.document, 'toggle'], [view.visualViewport, 'resize'],
         [view.visualViewport, 'scroll']].filter(([target]) => target);
+    const starts = options.follow === 'animations' ? ['transitionrun', 'animationstart'] : [];
     for (const [target, name] of events) target.addEventListener(name, schedule, {capture: true, passive: true});
+    for (const name of starts) view.document.addEventListener(name, follow, {capture: true, passive: true});
 
     const registry = {
         // Called by the host: the surface or its geometry changed, or it asks for the regions again.
@@ -233,6 +284,7 @@ export function publishRegions(webFront, options = {}) {
             sizes.disconnect();
             changes.disconnect();
             for (const [target, name] of events) target.removeEventListener(name, schedule, {capture: true});
+            for (const name of starts) view.document.removeEventListener(name, follow, {capture: true});
             if (view.webfrontRegions === registry) delete view.webfrontRegions;
         },
     };
