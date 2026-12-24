@@ -14,6 +14,10 @@ these entries stays in the GitHub releases and the Git history.
 
 - On macOS, automated tests can run without disturbing the person using the machine: `ViewOptions::discreet` keeps a WKWebView window drawn and its page focused, but transparent and without the keyboard, the mouse or the front ([window visibility](WKWEBVIEW.md#window-visibility))
 
+### Changed
+
+- JSON strings are written and read by runs of ordinary characters instead of one temporary string per character: 1.5 to 8 times faster on a text of 1 MiB, for the file of the preferences, the inspectors and MCP (#1189)
+
 ## [1.7.0] - 2026-12-23
 
 WebFront 1.7.0 comes with developer environment 1.5.1. A page can manage the windows of its application, keep preferences and

@@ -97,14 +97,42 @@ const Scenario preferencesRefused{
         // A value that takes the place of another counts once.
         check(store.set("large0", largest).has_value());
         check(store.set("large0", std::string(PreferenceStore::maximumValueSize, 'y')).has_value());
-        require(store.clear().has_value());
-        for (std::size_t index = 0; index < PreferenceStore::maximumEntries; ++index)
-            require(store.set("key" + std::to_string(index), "1").has_value());
-        check(store.set("one-more", "1").error() == PreferenceFailure::full);
-        check(store.set("key0", "2").has_value());
+        // The number of keys, from a file that has room for one more: each change rewrites the whole file, so filling it key by
+        // key takes minutes under GCC 13's address sanitizer on arm64.
+        PreferenceStore::Values almostFull;
+        for (std::size_t index = 0; index + 1 < PreferenceStore::maximumEntries; ++index)
+            almostFull.emplace("key" + std::to_string(index), "1");
+        const auto crowdedFile = PreferenceStore::fileOf("crowded", directory.path());
+        require(crowdedFile.has_value());
+        write(*crowdedFile, PreferenceStore::encode(almostFull));
+        PreferenceStore crowded(crowdedFile);
+        requireEqual(crowded.all().size(), PreferenceStore::maximumEntries - 1);
+        check(crowded.set("last", "1").has_value());
+        check(crowded.set("one-more", "1").error() == PreferenceFailure::full);
+        check(crowded.set("key0", "2").has_value());
         // What is refused leaves what was kept.
-        checkEqual(PreferenceStore(PreferenceStore::fileOf("bench", directory.path())).all().size(), PreferenceStore::maximumEntries);
+        checkEqual(PreferenceStore(crowdedFile).all().size(), PreferenceStore::maximumEntries);
     }};
+
+const Scenario preferencesText{"what stands for itself and what is escaped in the file of the preferences", {"preferences"}, [] {
+                                   // An escape at the start, at the end, alone, beside another one, and between two runs of ordinary characters.
+                                   for (const auto* value :
+                                        {"", "plain", "\"", "\"start", "end\\", "a\"b", "a\n\tb", "\"\"", "\xC3\xA9\x01\xF0\x9F\x94\xA7", "\x7F/"}) {
+                                       const PreferenceStore::Values kept{
+                                           {"key", value}
+                                       };
+                                       check(PreferenceStore::decode(PreferenceStore::encode(kept)) == kept);
+                                   }
+                                   checkEqual(PreferenceStore::encode({
+                                                  {"key",
+                                                   "a\"b\\\x1F"
+                                                   "c"}
+                                   }),
+                                              std::string("{\n\"key\":\"a\\\"b\\\\\\u001fc\"\n}\n"));
+                                   // A run of ordinary characters that the text ends, or that a control character cuts, is refused.
+                                   check(!PreferenceStore::decode("{\"key\":\"never closed"));
+                                   check(!PreferenceStore::decode("{\"key\":\"cut\nhere\"}"));
+                               }};
 
 const Scenario preferencesFile{
     "the file of the preferences",
