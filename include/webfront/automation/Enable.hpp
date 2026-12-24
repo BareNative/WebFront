@@ -170,8 +170,10 @@ public:
                         revoke();
                         if (unresponsive)
                             unresponsive();
-                        else
+                        else {
+                            std::cerr << "WebFront automation: the window did not close within the grace; the process ends with status 72\n";
                             std::_Exit(72);
+                        }
                     }
                     return;
                 }
@@ -224,10 +226,11 @@ public:
     /// Revokes the session, closes the listener, withdraws the discovery record, the client configuration and the private
     /// directory. Idempotent; call after `show()` returns.
     void close(const std::string& reason = "Developer window closed") {
+        // First of all: the window is gone, whatever time the listener then takes to end its connections.
+        supervisor.request_stop();
         session->close(reason);
         revoke();
         if (supervisor.joinable()) {
-            supervisor.request_stop();
             if (supervisor.get_id() != std::this_thread::get_id())
                 supervisor.join();
         }
