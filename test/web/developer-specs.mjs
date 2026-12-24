@@ -10,6 +10,16 @@ const eventually = async (predicate, message, {attempts = 200, every = 25} = {})
         await delay(every);
     }
 };
+// Shows a page of the fixtures in `frame` and waits until it is loaded, however long a busy machine takes: the case bounds the
+// run. `session` is a promise of the page (session.mjs), resolved here.
+const openSession = async frame => {
+    const loaded = new Promise(resolve => frame.addEventListener('load', resolve, {once: true}));
+    frame.src = '/fixtures/session.html';
+    document.body.append(frame);
+    await loaded;
+    assert(frame.contentWindow.session, 'The session page did not start');
+    return frame.contentWindow.session;
+};
 const profileNow = performance.now.bind(performance);
 let lastPhase;
 const progress = async message => {
@@ -1855,10 +1865,7 @@ try {
         // The session behind the icon, with a terminal this test can type in: a page that mounts it with a preview frame.
         const sessionFrame = document.createElement('iframe');
         sessionFrame.style.cssText = 'position:fixed;left:0;top:0;width:900px;height:600px;border:0;z-index:2147483647;background:#141821';
-        sessionFrame.src = '/fixtures/session.html';
-        document.body.append(sessionFrame);
-        await until(() => sessionFrame.contentWindow?.session, 'The session page did not load');
-        const other = await sessionFrame.contentWindow.session;
+        const other = await openSession(sessionFrame);
         const otherPage = sessionFrame.contentDocument, otherPreview = otherPage.createElement('iframe');
         otherPreview.id = 'preview';
         otherPreview.hidden = true;
@@ -2024,11 +2031,7 @@ try {
         // Sessions: a second browser has its own commands; a long command there does not delay this one, an interruption
         // here does not stop it, and its disconnection does.
         const sessionFrame = document.createElement('iframe');
-        sessionFrame.src = '/fixtures/session.html';
-        document.body.append(sessionFrame);
-        // The session is a promise: its presence is checked, not its resolution.
-        await eventually(() => Boolean(sessionFrame.contentWindow?.session), 'The second session did not load');
-        const second = await sessionFrame.contentWindow.session;
+        const second = await openSession(sessionFrame);
         const secondWait = failure(second.runtime.runLine('wait second', {bridge: second.bridge, cppCommands: second.cppCommands, signal: new AbortController().signal}));
         await waitState('second', 'running');
         const interruptFirst = interruption();
@@ -2439,10 +2442,7 @@ try {
         otherHost.remove();
         // Two pages, each with its own runtime module, write their histories at the same time: no line is lost.
         const historyFrame = document.createElement('iframe');
-        historyFrame.src = '/fixtures/session.html';
-        document.body.append(historyFrame);
-        await eventually(() => Boolean(historyFrame.contentWindow?.session), 'The second page did not load');
-        const page = await historyFrame.contentWindow.session;
+        const page = await openSession(historyFrame);
         const pageTerminal = await page.runtime.mount({bridge: page.bridge, config, terminal: historyFrame.contentDocument.getElementById('terminal'),
             preview: context.preview, onExit: () => {}, fitToElement: false});
         const lines = page => [1, 2, 3, 4, 5].map(index => `echo ${page}${index}`);
