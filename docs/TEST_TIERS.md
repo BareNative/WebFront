@@ -135,17 +135,35 @@ the library, and take about 75 s of worker time on a hosted runner. A pull reque
 changes `cmake/`, `CMakeLists.txt`, the CMake modules of `js/core/`, `test/cmake/`, `test/unit/CMakeLists.txt`, the actions
 of `.github/actions/` or the workflow itself; a push to `develop`, the weekly run and the full tier always run them.
 `AddSubdirectoryNativeConsumer` is not one of them: it compiles the native frontend from a consuming project, so any change
-of the headers can break it. Locally, `ctest -LE configuration` leaves them out.
+of the headers can break it; it follows the rule of the next section. Locally, `ctest -LE configuration` leaves them out.
 
 The cases that read the repository only (layout, source headers, documentation, versions, pins, embedded assets) carry the
 label `repository` (`ctest -N -L repository`): their verdict does not depend on the system, so a pull request into
 `develop` runs them in the Linux desktop job only. The full tier runs them everywhere, as a local `ctest` does.
 
+## What one system is enough for
+
+The developer environment is the same scripts on Linux, Windows and macOS. The cases that check it, and not the system under it,
+carry the label `one-system` (`ctest -N -L one-system`, which also lists the steps their fixtures need): the `Journey*` and
+`StoreStarter*` cases, the parts `scripts`, `typescript`, `jasmine`, `workspace` and `hot` of the developer journey, the
+packages, the site, the reference host of MCP Apps, the driver's refusals, and `AddSubdirectoryNativeConsumer`. In 26 Windows
+jobs of pull requests they took 440 s of the 1437 s of worker time, and 454 s of 1510 s in 19 macOS jobs (medians).
+
+A pull request into `develop` runs them in the Linux job, and on Windows and macOS only when it changes one of their inputs: the
+scripts and the starters (`js/`, `examples/life/`), their specs and fixtures, the C++ side of the developer environment and of the
+PTY, the build system or the workflow. A push to `develop`, the weekly run and the full tier run them on the three systems, so a
+fault that only Windows shows in a journey, from a change outside these inputs, appears after the merge.
+
+Windows and macOS always keep the unit tests, the shared Jasmine suite in the native engine, the lifecycle and the surfaces of the
+frontend, the first part of the developer journey and its terminal, and the driver cases that end a window.
+
+## Coverage and installer
+
 The coverage capture (`lcov`) runs on a push to `develop` or `master` and in the full tier. A pull request still builds and
 runs the instrumented Linux tests, but nothing reads a pull request's capture.
 
-Every desktop job, after its tests, also packages the embedded Life example (`examples/life/package/`) from the provider the
-developer journey generated, installs the installer, runs `--check` and removes it (#762).
+Every desktop job that ran the developer journey also packages the embedded Life example (`examples/life/package/`) from the
+provider this journey generated, installs the installer, runs `--check` and removes it (#762).
 
 ## Advanced checks
 

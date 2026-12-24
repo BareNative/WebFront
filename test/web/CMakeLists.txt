@@ -939,3 +939,16 @@ if(_browser_tests_available)
         endforeach()
     endif()
 endif()
+
+# One system is enough for a pull request (#966): what these cases check is the developer environment, its packages and its
+# starters, the same scripts on every system. Windows and macOS keep the first part of the developer journey, its
+# terminal, and the driver cases that end a window; CTest still runs the steps that their fixtures need. See docs/TEST_TIERS.md.
+get_property(_web_cases DIRECTORY PROPERTY TESTS)
+foreach(_case IN LISTS _web_cases)
+    if(_case MATCHES "^(Journey|StoreStarter|McpReferenceHost|SelfBuildSite|DeveloperBrowserIntegration-(scripts|typescript|jasmine|workspace|hot)$)"
+        OR _case MATCHES "^(React|Store|Services|Pty)[A-Za-z]*Package(Contents)?$"
+        OR _case MATCHES "^(ReactAdapterCheck|DeveloperSpecs|SelfBuildOutsidePermissions)$"
+        OR _case MATCHES "^WfDriver(RenamedEntry|ManifestDirectory.*|UnknownCommand|ScriptOutput|WrongIntegrity|MissingArchive|Incompatible.*)$")
+        set_property(TEST ${_case} APPEND PROPERTY LABELS one-system)
+    endif()
+endforeach()
