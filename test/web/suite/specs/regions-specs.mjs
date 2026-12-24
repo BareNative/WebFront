@@ -242,7 +242,7 @@ describe('Optional @webfront/regions package', () => {
         const webFront = {ready: Promise.resolve(), cppFunction: name => async (...args) => {
             if (name === 'graphics.regions.publish') published.push(args[8][0]);
         }};
-        root.innerHTML = `<style>@keyframes spin { to { transform: rotate(1turn) } } @keyframes drift { to { transform: translateX(200px) } }</style>
+        root.innerHTML = `<style>@keyframes spin { to { transform: rotate(1turn) } } @keyframes drift { from { transform: translateX(0) } }</style>
             <div id="spinner" style="width:5px;height:5px;animation:spin 1s linear infinite"></div>
             <div id="slider" data-webfront-region style="position:absolute;width:50px;height:20px;transition:transform 300ms linear"></div>`;
         const slider = root.querySelector('#slider');
@@ -264,7 +264,7 @@ describe('Optional @webfront/regions package', () => {
             const last = published.length;
             await new Promise(resolve => setTimeout(resolve, 150));
             expect(published.length).toBe(last);  // the spinner moves no region: nothing is measured for it
-            return {published, during};
+            return {published: [...published], during};  // disposing publishes once more
         } finally {
             frames = -Infinity;
             publisher.dispose();
