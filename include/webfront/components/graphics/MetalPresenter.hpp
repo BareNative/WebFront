@@ -30,6 +30,9 @@
 #if !WEBFRONT_TARGET_MACOS && !WEBFRONT_TARGET_IOS
     #error "webfront/components/graphics/MetalPresenter.hpp presents on macOS and iOS"
 #endif
+#if !defined(__BLOCKS__)  // Clang enables them by itself for the targets of Apple
+    #error "webfront/components/graphics/MetalPresenter.hpp gives Metal its handlers as Blocks: use Clang, without -fno-blocks"
+#endif
 
 #include "../../frontend/ObjCRuntime.hpp"
 

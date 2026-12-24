@@ -148,7 +148,7 @@ if (auto lease = surface.borrow()) {
 ## Presenting from Metal
 
 `components/graphics/MetalPresenter.hpp` does the same on macOS for a Metal engine, which lends its command queue. It uses Metal
-through the Objective-C runtime: no Metal header, no link, and the objects are pointers, as metal-cpp or a `__bridge` cast gives
+through the Objective-C runtime (with Clang, whose Blocks are on by default there): no Metal header, no link, and the objects are pointers, as metal-cpp or a `__bridge` cast gives
 them.
 
 ```cpp
