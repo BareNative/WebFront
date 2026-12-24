@@ -1,19 +1,17 @@
 # The build step of webfront_embed_project(): runs wf on the project, then writes the header and the files it depends on.
 # cmake -DDRIVER=<webfront-wf> -DENVIRONMENT=<archive> -DINTEGRITY=<sri> -DPROJECT=<dir> -DMANIFEST_DIR=<dir or empty>
-#       -DPROVIDER=<name> -DGENERATED=<output of the manifest> -DWORK=<dir> -DHEADER=<file> -DDEPFILE=<file> -P <this file>
+#       -DLOCK=<lock of the project, or empty> -DPROVIDER=<name> -DGENERATED=<output of the manifest> -DWORK=<dir> -DHEADER=<file> -DDEPFILE=<file> -P <this file>
 cmake_minimum_required(VERSION 3.31)
 
-set(manifest_directory "${PROJECT}")
 set(options --project "${PROJECT}" --environment "${ENVIRONMENT}" --integrity "${INTEGRITY}")
 if(MANIFEST_DIR)
-    set(manifest_directory "${PROJECT}/${MANIFEST_DIR}")
     list(APPEND options --manifest-dir "${MANIFEST_DIR}")
 endif()
 file(REMOVE_RECURSE "${WORK}/generated")
 file(REMOVE "${WORK}/inputs.txt")
 file(MAKE_DIRECTORY "${WORK}/generated")
 list(APPEND options --inputs "${WORK}/inputs.txt" --output-dir "${WORK}/generated" --timeout 600 --)
-if(EXISTS "${manifest_directory}/webfront-packages.lock.json")
+if(LOCK)
     list(APPEND options restore --then)
 endif()
 

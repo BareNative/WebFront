@@ -101,6 +101,16 @@ endif()
 file(WRITE "${project}/ui/greeting.ts" "export const greeting: string = 'third greeting';\n")
 require_served("once the module is repaired" "third greeting")
 
+# The first package of a project brings its lock: the build then restores what it names, here nothing yet.
+file(WRITE "${project}/webfront-packages.lock.json" "{\"format\": 1, \"roots\": {}, \"packages\": {}}\n")
+file(TIMESTAMP "${header}" embedded "%s" UTC)
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+require_served("with the first lock of the project" "third greeting")
+file(TIMESTAMP "${header}" again "%s" UTC)
+if(again STREQUAL embedded)
+    message(FATAL_ERROR "The interface was not compiled again when the project got its lock")
+endif()
+
 if(EXISTS "${project}/generated")
     message(FATAL_ERROR "The build wrote the provider in the project of the interface")
 endif()

@@ -77,7 +77,7 @@ endfunction()
 # and need not be kept with the sources.
 #
 # The build runs `wf restore`, when the project has a lock, then `wf embed <name>`, and runs them again when a file they read
-# changes: the manifest, the lock, tsconfig.json, and the modules, styles and images the entry reaches. The packages are
+# changes: the manifest, the lock, and the modules, styles and images the entry reaches. The packages are
 # those of the lock, in the project's own cache (.webfront/, which Git must ignore): a missing one is downloaded from the
 # registry of the manifest and verified, the others need no network.
 #
@@ -100,10 +100,11 @@ function(webfront_embed_project target)
         message(FATAL_ERROR "webfront_embed_project: PROJECT <directory> and PROVIDER <name> are required")
     endif()
     get_filename_component(project "${ARG_PROJECT}" ABSOLUTE)
-    set(manifest "${project}/webfront.project.json")
+    set(manifest_directory "${project}")
     if(ARG_MANIFEST_DIR)
-        set(manifest "${project}/${ARG_MANIFEST_DIR}/webfront.project.json")
+        set(manifest_directory "${project}/${ARG_MANIFEST_DIR}")
     endif()
+    set(manifest "${manifest_directory}/webfront.project.json")
     if(NOT EXISTS "${manifest}")
         message(FATAL_ERROR "webfront_embed_project: ${manifest} does not exist; wf init writes it")
     endif()
@@ -115,6 +116,10 @@ function(webfront_embed_project target)
     endif()
     # The provider may be renamed or given another output: the configuration reads it again.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
+    # A project gets its lock with its first package: a file that appears is no dependency the step could have recorded, so the
+    # build looks for it, and configures again when it comes or goes. The brackets of a path are not those of a pattern.
+    string(REGEX REPLACE "([][*?])" "[\\1]" pattern "${manifest_directory}")
+    file(GLOB lock LIST_DIRECTORIES false CONFIGURE_DEPENDS "${pattern}/webfront-packages.lock.json")
 
     set(WEBFRONT_WF_EXECUTABLE "" CACHE FILEPATH "A webfront-wf already built for this machine, instead of building one")
     if(WEBFRONT_WF_EXECUTABLE)
@@ -132,9 +137,9 @@ function(webfront_embed_project target)
     set(header "${directory}/include/${ARG_PROVIDER}.hpp")
     add_custom_command(OUTPUT "${header}"
         COMMAND "${CMAKE_COMMAND}" "-DDRIVER=${driver}" "-DENVIRONMENT=${archive}" "-DINTEGRITY=${integrity}" "-DPROJECT=${project}"
-            "-DMANIFEST_DIR=${ARG_MANIFEST_DIR}" "-DPROVIDER=${ARG_PROVIDER}" "-DGENERATED=${output}" "-DWORK=${directory}"
+            "-DMANIFEST_DIR=${ARG_MANIFEST_DIR}" "-DLOCK=${lock}" "-DPROVIDER=${ARG_PROVIDER}" "-DGENERATED=${output}" "-DWORK=${directory}"
             "-DHEADER=${header}" "-DDEPFILE=${directory}/inputs.d" -P "${modules}/WebFrontEmbedProjectRun.cmake"
-        DEPENDS "${manifest}" "${driver_dependency}" "${archive}" "${modules}/WebFrontEmbedProjectRun.cmake"
+        DEPENDS "${manifest}" ${lock} "${driver_dependency}" "${archive}" "${modules}/WebFrontEmbedProjectRun.cmake"
         DEPFILE "${directory}/inputs.d"
         COMMENT "Embedding the interface ${ARG_PROVIDER} of ${project}" VERBATIM)
     get_target_property(type "${target}" TYPE)

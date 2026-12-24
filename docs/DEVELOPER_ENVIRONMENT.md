@@ -957,7 +957,7 @@ webfront_embed_project(app PROJECT viewer PROVIDER ViewerUI)         # #include 
 manifest declares the provider, when `app` is built. Its header goes to the build tree, on the include path of `app`: nothing
 is generated in the sources, and there is no header to commit.
 
-- **When it runs.** The first time, then when a file `wf` read changes: the manifest, the lock, `tsconfig.json`, and the modules,
+- **When it runs.** The first time, then when a file `wf` read changes: the manifest, the lock, and the modules,
   styles and images the entry reaches, packages excepted, which the lock names. An unchanged interface costs nothing. An error of
   the compiler fails the build with the message of `wf`.
 - **The packages** are those of the lock, restored by `wf restore` in the cache of the project (`.webfront/`, which Git
