@@ -11,7 +11,6 @@
 
 #include "../../examples/host-loop/HostLoopUI.hpp"
 #include "../../examples/life/react/LifeReact.hpp"
-#include "../driver/WfDriver.hpp"
 #include "../unit/BridgeLightPage.hpp"
 #include "../unit/BridgeStructsFixture.hpp"
 #include "../unit/FormsSettings.hpp"
@@ -20,10 +19,15 @@
 #include "RestartableServer.hpp"
 #include "RouteFixtures.hpp"
 #include <webfront/components/forms/Form.hpp>
-#include <webfront/PtyPage.hpp>
+#include <webfront/Platform.hpp>
 #include <webfront/system/FileSystem.hpp>
 #include <webfront/tooling/Logger.hpp>
 #include <webfront/WebFront.hpp>
+
+#if !WEBFRONT_TARGET_MOBILE
+    #include "../driver/WfDriver.hpp"
+    #include <webfront/PtyPage.hpp>
+#endif
 
 #include <array>
 #include <atomic>
@@ -94,7 +98,12 @@ struct TestState {
 #ifndef WEBFRONT_TEST_FRONTEND
     #define WEBFRONT_TEST_FRONTEND webfront::frontend::CEFFrontend
 #endif
+#if WEBFRONT_TARGET_MOBILE
+// An application of a phone opens no project, runs no `wf` and starts no process: the same specs, over a direct view only.
+using TestWF = BasicWFWithFrontend<NetProvider, fs::Multi<fs::IndexFS, TestPages>, WEBFRONT_TEST_FRONTEND>;
+#else
 using TestWF = BasicDeveloperApp<testdriver::DriverFrontend<WEBFRONT_TEST_FRONTEND>, testdriver::DriverFS, TestPages>;
+#endif
 
 class BrowserIntegrationTest {
 public:

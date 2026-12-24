@@ -13,8 +13,8 @@
 #include <webfront/WebFront.hpp>
 
 #include <chrono>
-#include <iostream>
 #include <mutex>
+#include <ostream>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -53,25 +53,28 @@ public:
         });
     }
 
+    /// Waits until the page reported or the delay elapsed; false when `stop` was requested first.
+    bool wait(std::stop_token stop) {
+        static_cast<void>(deadline.expired(stop));
+        return !stop.stop_requested();
+    }
+
     /// Closes the window of `app` once the page reported or the delay elapsed; stop it once show() returned.
     template <typename App>
     [[nodiscard]] std::jthread closeWhenDone(App& app) {
         return std::jthread([this, &app](std::stop_token shown) {
-            static_cast<void>(deadline.expired(shown));
-            while (!shown.stop_requested()) {
+            for (wait(shown); !shown.stop_requested(); std::this_thread::sleep_for(std::chrono::milliseconds(20)))
                 app.requestClose();
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            }
         });
     }
 
-    /// Prints the report; whether the specs passed. A run without a report names the spec that was running.
-    [[nodiscard]] bool conclude() const {
+    /// Writes the report; whether the specs passed. A run without a report names the spec that was running.
+    [[nodiscard]] bool conclude(std::ostream& output) const {
         const std::scoped_lock lock{mutex};
         if (report.empty())
-            std::cerr << "The specs did not report before the window closed; the last one started: " << (current.empty() ? "none" : current) << '\n';
+            output << "The specs did not report in time; the last one started: " << (current.empty() ? "none" : current) << '\n';
         else
-            std::cout << report << '\n';
+            output << report << '\n';
         return passed;
     }
 

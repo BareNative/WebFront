@@ -7,7 +7,9 @@ const server = 'needs a WebSocket, which a view with a channel never opens';
 const media = 'WebKitGTK plays media from its own list of protocols, which a direct origin is not in (docs/WEBKITGTK.md)';
 const cookie = 'the engine keeps no cookie for the origin of a direct view: bound reads need the HTML path (docs/FRONTENDS.md)';
 
-const reasons = new Map([
+const process = 'an iOS application starts no process';
+
+const everywhere = new Map([
     [framed, [
         ...['unmounts a real island after its bridge disconnects without an unhandled error',
             'receives one snapshot and one React commit for 1000 C++ updates',
@@ -58,6 +60,9 @@ const reasons = new Map([
         'Bridge over a channel uses a WebSocket when it is given no channel',
         'Reconnection of the bridge',
     ]],
+]);
+
+const webKitGTK = new Map([
     [media, ['HTTP byte ranges lets a <video> seek into the middle of the resource and resume']],
     [cookie, [
         'binds this browser: the cookie exchange completes',
@@ -71,4 +76,10 @@ const reasons = new Map([
     ].map(name => `Bound HTTP reads ${name}`)],
 ]);
 
-export const skipped = Object.fromEntries([...reasons].flatMap(([reason, names]) => names.map(name => [name, reason])));
+const iOS = new Map([
+    [process, ['Native PTY page adapter drives a native shell, rejects an oversized input and replays after reattachment']],
+]);
+
+const onIos = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 0);
+export const skipped = Object.fromEntries([everywhere, onIos ? iOS : webKitGTK].flatMap(
+    reasons => [...reasons].flatMap(([reason, names]) => names.map(name => [name, reason]))));

@@ -68,3 +68,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   target_link_libraries(webfront_swiftui_host PRIVATE WebFront WebFront_warnings WebFront_options)
   webfront_link_uikit(webfront_swiftui_host)
 endif()
+
+# The shared Jasmine specs of test/web over the direct view, against the same C++ callbacks (RunUIKitJasmine.sh, #1131).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(_web "${CMAKE_CURRENT_LIST_DIR}/../web")
+  add_executable(webfront_uikit_jasmine app/UIKitJasmine.cpp "${_web}/JasmineCore.cpp" "${_web}/JasmineCallbacks.cpp" "${_web}/JasmineLists.cpp"
+      "${_web}/JasmineBitsets.cpp" "${_web}/JasmineRoutes.cpp" "${_web}/RestartableServer.cpp" "${_unit}/BridgeLightPage.cpp")
+  target_compile_definitions(webfront_uikit_jasmine PRIVATE WEBFRONT_TEST_FRONTEND=webfront::frontend::UIKitWKWebViewFrontend WEBFRONT_TEST_SECONDS=300
+      WEBFRONT_TEST_MEDIA_FILE="${_web}/fixtures/media/seek.webm")
+  target_link_libraries(webfront_uikit_jasmine PRIVATE WebFront WebFront_warnings WebFront_options)
+  webfront_mcp_view(webfront_uikit_jasmine NAME probe ENTRY "${_web}/fixtures/mcp-view/view.html")
+  webfront_link_uikit(webfront_uikit_jasmine)
+  webfront_uikit_bundle(webfront_uikit_jasmine IDENTIFIER org.webfront.tests.uikit-jasmine)
+endif()

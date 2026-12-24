@@ -373,6 +373,15 @@ jobs:
           path: build/jp/generated/LifeUI.hpp
           retention-days: 1
           if-no-files-found: error
+      # The shared Jasmine specs compiled for a direct view, for the iOS simulator (ios-life).
+      - name: Retain the pages of the shared specs
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: direct-suite-pages
+          path: build/test/web/web-suite-project/pages
+          retention-days: 1
+          if-no-files-found: error
       - name: Retain the Life installer
         uses: actions/upload-artifact@v4
         with:
@@ -583,6 +592,16 @@ jobs:
         run: echo "udid=$(test/mobile/BootSimulator.sh)" >> "$GITHUB_OUTPUT"
       - name: Hello World and the Game of Life
         run: LIFE_ASSETS="$RUNNER_TEMP/life/LifeUI.hpp" test/mobile/RunIosExamples.sh "$PWD/build-ios-examples" "${{ steps.simulator.outputs.udid }}"
+      - name: Download the pages of the shared specs
+        uses: actions/download-artifact@v4
+        with:
+          name: direct-suite-pages
+          path: ${{ runner.temp }}/pages
+      - name: Shared Jasmine specs over the direct view
+        run: |
+          cmake -S test/mobile -B build-ios -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/ios.cmake" -DENABLE_CACHE=OFF
+          cmake --build build-ios --target webfront_uikit_jasmine --parallel 3
+          test/mobile/RunUIKitJasmine.sh "$PWD/build-ios/webfront_uikit_jasmine.app" "$RUNNER_TEMP/pages" "${{ steps.simulator.outputs.udid }}"
 
   # The library and its unit scenarios with the Android NDK, run on an x86_64 emulator (API 35) with the library's API 28 floor
   # (ADR-022, docs/CROSS_COMPILING.md). Each scenario runs in a process of its own, as CTest does on a desktop.
