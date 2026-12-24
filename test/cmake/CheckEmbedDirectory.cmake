@@ -114,6 +114,10 @@ build_consumer("changed file" output)
 if(NOT output MATCHES "Embedding ")
     message(FATAL_ERROR "A changed file must regenerate the provider:\n${output}")
 endif()
+# The unit that includes the header, and WebFront with it, is not compiled again (#1227): the bytes have a unit of their own.
+if(output MATCHES "(main|app)[.]cpp" OR NOT output MATCHES "ConsumerUI[.]cpp")
+    message(FATAL_ERROR "A changed file must compile the bytes alone:\n${output}")
+endif()
 serve("changed file" 12)
 
 # An added and a removed file: the glob is checked by the build, which configures again.

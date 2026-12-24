@@ -18,11 +18,12 @@
 | 2.6 | 2026-11-04 | Acceptée | Ambroise Leclerc | `fs::File::seek`, `entityTag()` et `setEntityTag()` : positionnement dans un fichier de taille connue et validateur fort fourni par le fournisseur (jamais déduit d'un chemin, d'une taille ou d'une date), pour les requêtes `Range` et `If-Range` (#455). Le serveur traite les plages ; `fs::Provider` ne voit toujours pas la requête. | Branche `455-range-requests` |
 | 3.0 | 2026-11-05 | Acceptée | Ambroise Leclerc | Stockage modifiable sous des racines déclarées (#460, ADR-020) : concept `fs::Storage` (listage paginé stable, métadonnées, lecture, écriture par fichier temporaire validée par renommage atomique, création de dossier, suppression, renommage sans remplacement), erreurs typées `fs::StorageError` (`storage.*`), `fs::NativeStorage` confiné pendant la résolution par descripteurs (POSIX) ou handles (Windows), contrôle des propriétaires des répertoires et des ancêtres, `rootMoved` et `confinementViolated`, `fs::MemoryStorage` simulé ; `fs::ByteSource`, point d'extension de `fs::File` pour les handles natifs ; `SafePath` refuse les noms réservés de Windows. Les fournisseurs restent en lecture seule. | [509de1a](https://github.com/ambroise-leclerc/WebFront/commit/509de1a), branche `460-writable-storage` (PR #500) |
 | 3.1 | 2026-11-26 | Acceptée | Ambroise Leclerc | Interface d'une application embarquée depuis CMake (#675) : `webfront_embed_directory()` génère un provider header-only pour chaque fichier d'un répertoire, régénéré par le build ; `fs::DocumentRootFirstFSWith<Extra...>` place la racine de développement devant les providers de l'application, `DefaultFSWith` restant l'ordre des composants. | Branche `675-embed-directory` |
+| 3.2 | 2026-12-24 | Acceptée | Ambroise Leclerc | Le provider généré par `webfront_embed_directory()` sépare la déclaration des octets (#1227) : l'en-tête nomme les fichiers, et un fichier source ajouté à la cible porte leurs octets sans inclure WebFront. Retoucher l'interface ne recompile plus l'unité de l'application (1,2 s au lieu de 53,9 s sur `mcp-measure`). La bibliothèque reste faite d'en-têtes (ADR-001) : cet objet appartient à l'application. Une bibliothèque `INTERFACE` garde un en-tête complet. Aucun des deux fichiers ne contient de chemin absolu. | Branche `1227-embed-content-unit` |
 
 ## État et chronologie
 
 **Acceptée.** Décision initiale : **2023-03-16** (version 1.0).
-Dernière révision : **2026-11-26** (version 3.1).
+Dernière révision : **2026-12-24** (version 3.2).
 Le présent texte expose la décision en vigueur ; le tableau retrace ses états antérieurs.
 
 ## Contexte
