@@ -11,6 +11,9 @@
 // application that may add its own pages and C++ callbacks. webfront-wf (WebFrontWf.cpp) is the plain driver; the
 // browser integration test (JasmineTest.cpp) adds the callbacks its specs call and checks what C++ observed.
 //
+// Several commands separated by `--then` run one after the other in the same page, as in a terminal, up to the first that fails:
+// a journey pays for one start of the browser and of the environment (#966). The report is that of the last command run.
+//
 // Exit status: the command's own status; 64 usage; 70 bootstrap failure (archive missing, wrong integrity, incompatible
 // protocol or API); 71 time limit of the driver, with the stage `wf test` reached when it ran; 72 the browser closed without
 // a result; 73 the window did not close when the driver asked (the command's output and report are written first, with where
@@ -28,6 +31,7 @@
 #include <webfront/utils/Json.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <condition_variable>
@@ -159,6 +163,18 @@ inline void requireProject(const Options& options) {
         throw UsageError("Project directory not found: " + options.project.string());
 }
 
+/// The commands of the line: split at each `--then`.
+inline std::vector<std::vector<std::string>> splitCommands(const std::vector<std::string>& words) {
+    std::vector<std::vector<std::string>> commands(1);
+    for (const auto& word : words) {
+        if (word == "--then")
+            commands.emplace_back();
+        else
+            commands.back().push_back(word);
+    }
+    return commands;
+}
+
 inline Options parse(int argc, char** argv) {
     Options                        options;
     const std::vector<std::string> arguments(argv + 1, argv + argc);
@@ -211,7 +227,7 @@ inline Options parse(int argc, char** argv) {
             throw UsageError("--manifest-dir expects a relative '/'-separated directory without '..'");
         }
     }
-    if (options.command.empty())
+    if (std::ranges::any_of(splitCommands(options.command), &std::vector<std::string>::empty))
         throw UsageError("A wf command is required");
     if (options.environment.has_value() != options.integrity.has_value())
         throw UsageError("--environment and --integrity go together");
@@ -390,11 +406,16 @@ inline constexpr auto driverScript = R"JS(
             throw Object.assign(new Error('Bootstrap failed: this developer environment has no non-interactive mode'), {bootstrap: true});
         config.starters = Object.fromEntries(Object.entries(environment.starters ?? {}).map(([name, value]) =>
             [name, {url: new URL(value.archive, new URL(config.environment, location.href)).href, integrity: value.integrity}]));
-        const argv = JSON.parse(await report('wf.arguments'));
-        await report('wf.commandStarted');
-        await runtime.runNonInteractive(argv, {bridge: webFront, config, createFrame, preview: document.getElementById('preview'),
-            signal: new AbortController().signal, write: () => {}, onExit: () => {},
-            reporter: json => report('wf.result', JSON.parse(json).exitCode, json)});
+        const commands = JSON.parse(await report('wf.arguments'));
+        for (const [index, argv] of commands.entries()) {
+            let status, result;
+            await report('wf.commandStarted', argv[0]);
+            await runtime.runNonInteractive(argv, {bridge: webFront, config, createFrame, preview: document.getElementById('preview'),
+                signal: new AbortController().signal, write: () => {}, onExit: () => {},
+                reporter: json => { status = JSON.parse(json).exitCode; result = json; }});
+            if (status !== 0 || index === commands.length - 1) { await report('wf.result', status, result); break; }
+            await report('wf.step', result);
+        }
     } catch (error) {
         await report('wf.bootstrapFailed', String(error?.message ?? error)).catch(() => {});
     } finally { stop(); }
@@ -481,6 +502,13 @@ inline std::string jsonArray(const std::vector<std::string>& items) {
     return json + "]";
 }
 
+inline std::string jsonArrays(const std::vector<std::vector<std::string>>& commands) {
+    std::string json = "[";
+    for (const auto& command : commands)
+        json += (json.size() > 1 ? "," : "") + jsonArray(command);
+    return json + "]";
+}
+
 inline void writeReport(const Options& options, const std::string& json) {
     if (!options.report)
         return;
@@ -551,17 +579,22 @@ int run(const Options& options, Setup&& setup = {}) {
     webfront::WebFrontConfig config{.port = "0", .remoteFileTransport = webfront::RemoteFileTransport::loopbackAttested};
     if constexpr (requires { setup.configureApplication(config); })
         setup.configureApplication(config);
-    App  app{options.project, std::move(config)};
-    bool commandStarted = false;
-    app.cppFunction("wf.commandStarted", [&] {
-        if (std::exchange(commandStarted, true))
-            throw std::runtime_error("Unexpected single-command start");
+    App         app{options.project, std::move(config)};
+    const auto  commands        = splitCommands(options.command);
+    std::size_t commandsStarted = 0;
+    app.cppFunction("wf.commandStarted", [&](std::string name) {
+        if (commandsStarted++ == commands.size())
+            throw std::runtime_error("More commands started than the driver was given");
         if (options.commandTimeout)
             deadlines.beginCase(*options.commandTimeout);
-        phase("begin command");
+        phase("begin command " + name);
     });
-    app.cppFunction("wf.arguments", [arguments = jsonArray(options.command)] {
+    app.cppFunction("wf.arguments", [arguments = jsonArrays(commands)] {
         return arguments;
+    });
+    // The output of a command that another follows; the last one's is printed once the window closed.
+    app.cppFunction("wf.step", [](std::string json) {
+        printOutput(json);
     });
     app.cppFunction("wf.result", [&outcome](double exitCode, std::string json) {
         outcome.result(static_cast<int>(exitCode), std::move(json));
@@ -683,7 +716,7 @@ int main(int argc, char** argv, std::string_view program, Setup&& setup = {}) {
     } catch (const UsageError& error) {
         std::cerr << program << ": " << error.what() << "\nUsage: " << program << " --project <dir> [--environment <archive> --integrity <sha512-...>] "
                   << "[--registry-dir <dir>] [--report <file>] [--timeout <seconds>] [--command-timeout <seconds>] [--] <wf command> "
-                     "[arguments...]\n";
+                     "[arguments...] [--then <wf command> [arguments...]]...\n";
         return usageStatus;
     } catch (const std::exception& error) {
         std::cerr << program << ": " << error.what() << '\n';

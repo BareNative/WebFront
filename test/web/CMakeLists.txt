@@ -580,7 +580,7 @@ if(_browser_tests_available)
         webfront_add_web_step(WfDriverProject PROVIDES WfDriverProject COMMAND ${CMAKE_COMMAND}
             -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/wf-project -DPROJECT=${_wf_project} -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareWfProject.cmake)
 
-        # webfront_add_driver_test(<name> <expected status> <wf command words separated by |>
+        # webfront_add_driver_test(<name> <expected status> <wf command words separated by |, commands of one session by |--then|>
         #     [OUTPUT <regex>] [REPORT <regex>] [EXPECT_FILE <relative path>] [COMMAND_TIMEOUT <seconds>] [FORGE <protocol>:<api>]
         #     [MANIFEST_DIR <dir>] [EXPECT_PRESENT <paths>] [EXPECT_ABSENT <paths>] [ENVIRONMENT <archive> INTEGRITY <sri>]
         #     [FRESH_PROJECT <dir>] [PROJECT_DIR <dir>] [RENAME_ENTRY <module>] [PINNED] [NO_REGISTRY] [SLEEP_ENVIRONMENT]
@@ -688,19 +688,18 @@ if(_browser_tests_available)
         # The developer journey (#316), from the environment built from the sources and the local registry, on one project in an
         # empty directory: wf create, init, install, check, test, build, embed; the embedded application is then compiled
         # and run from an empty directory. wf preview and wf dev need the page of the terminal: DeveloperBrowserIntegration
-        # runs them, on the same engine. Each step is a case of its own, in the order of the fixtures.
+        # runs them, on the same engine. The commands that nothing separates share one session, up to the first that fails
+        # (#966): each start of the browser and of the environment costs more than most commands.
         # Short: on Windows the cache of jasmine-core holds a path of 262 characters under test/web/journey-project, beyond MAX_PATH.
         set(_journey "${CMAKE_BINARY_DIR}/jp")
         function(webfront_add_journey_step name status command)
             webfront_add_driver_test(${name} ${status} "${command}" PROJECT_DIR "${_journey}" ${ARGN})
         endfunction()
-        webfront_add_driver_test(JourneyCreate 0 "create|life" OUTPUT "Created ui\\." FRESH_PROJECT "${_journey}" PROVIDES JourneyCreated)
-        webfront_add_journey_step(JourneyInit 0 "init" OUTPUT "Created webfront.project.json" REQUIRES JourneyCreated PROVIDES JourneyInitialized)
         # The packages of the starter: the application, its types, the type checker and the specs' runner. @types archives are
         # rooted at the package name, not at package/.
-        webfront_add_journey_step(JourneyInstall 0
-            "install|react@19.3.1|react-dom@19.3.1|typescript@5.9.3|@types/react@19.3.0|@types/react-dom@19.3.0|jasmine-core@7.0.2"
-            OUTPUT "Installed 8 packages" REQUIRES JourneyInitialized PROVIDES JourneyInstalled)
+        webfront_add_driver_test(JourneyStart 0
+            "create|life|--then|init|--then|install|react@19.3.1|react-dom@19.3.1|typescript@5.9.3|@types/react@19.3.0|@types/react-dom@19.3.0|jasmine-core@7.0.2"
+            OUTPUT "Created ui\\..*Created webfront.project.json.*Installed 8 packages" FRESH_PROJECT "${_journey}" PROVIDES JourneyInstalled)
         # The files the starter lacks.
         webfront_add_web_step(JourneyFiles REQUIRES JourneyInstalled PROVIDES JourneyConfigured COMMAND ${CMAKE_COMMAND}
             -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/journey -DPROJECT=${_journey} -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareJourney.cmake)
@@ -713,15 +712,12 @@ if(_browser_tests_available)
         # The declarations of the tools of an application's MCP for a script (ADR-032, #945), with the script that uses them.
         webfront_add_web_step(JourneyMcpDeclarations REQUIRES JourneyDeclared PROVIDES JourneyMcpDeclared
             COMMAND $<TARGET_FILE:mcp_declarations> "${_journey}/ui/generated/mcp-tools.d.ts")
-        webfront_add_journey_step(JourneyCheck 0 "check" OUTPUT "No type errors in 5 project files \\(TypeScript 5\\.9\\.3\\)"
-            REQUIRES JourneyMcpDeclared PROVIDES JourneyChecked)
-        webfront_add_journey_step(JourneyTest 0 "test" OUTPUT "PASSED: 2 specs" REQUIRES JourneyChecked PROVIDES JourneyTested)
-        webfront_add_journey_step(JourneyBuild 0 "build" OUTPUT "Build ready" REQUIRES JourneyTested PROVIDES JourneyBuilt)
-        webfront_add_journey_step(JourneyEmbed 0 "embed|LifeUI" OUTPUT "Generated generated/LifeUI.hpp" REQUIRES JourneyBuilt PROVIDES JourneyEmbedded)
-        # The declarations of the C++ functions (#755), here the driver's own: written by wf bindings, used by wf check,
+        # The last command writes the declarations of the C++ functions (#755), here the driver's own: used by the next wf check,
         # and refused once they no longer match the application.
-        webfront_add_journey_step(JourneyBindings 0 "bindings" OUTPUT "Generated ui/webfront-bindings\\.d\\.ts" REQUIRES JourneyEmbedded PROVIDES JourneyBound)
-        webfront_add_web_step(JourneyBindingsUsage REQUIRES JourneyBound PROVIDES JourneyBindingsUsed LOCK "${_journey}"
+        webfront_add_journey_step(JourneyBuild 0 "check|--then|test|--then|build|--then|embed|LifeUI|--then|bindings"
+            OUTPUT "No type errors in 5 project files \\(TypeScript 5\\.9\\.3\\).*PASSED: 2 specs.*Build ready.*Generated generated/LifeUI.hpp.*Generated ui/webfront-bindings\\.d\\.ts"
+            TIMEOUT 240 REQUIRES JourneyMcpDeclared PROVIDES JourneyEmbedded)
+        webfront_add_web_step(JourneyBindingsUsage REQUIRES JourneyEmbedded PROVIDES JourneyBindingsUsed LOCK "${_journey}"
             COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/test/fixtures/journey-bindings "${_journey}")
         webfront_add_journey_step(JourneyBindingsCheck 0 "check" OUTPUT "No type errors" REQUIRES JourneyBindingsUsed PROVIDES JourneyBindingsChecked)
         webfront_add_web_step(JourneyBindingsAge REQUIRES JourneyBindingsChecked PROVIDES JourneyBindingsAged LOCK "${_journey}"
@@ -734,27 +730,22 @@ if(_browser_tests_available)
         webfront_add_web_step(JourneyEmptyCache REQUIRES JourneyEmbedded JourneyBindingsDone PROVIDES JourneyCacheEmptied
             COMMAND ${CMAKE_COMMAND} -E remove_directory "${_journey}/.webfront/developer/packages")
         webfront_add_journey_step(JourneyOfflineMissing 1 "restore|--offline" OUTPUT "react@19\\.3\\.1 \\(missing\\)" REQUIRES JourneyCacheEmptied PROVIDES JourneyCacheChecked)
-        webfront_add_journey_step(JourneyRestore 0 "restore" OUTPUT "Restored 8 of 8 packages" REQUIRES JourneyCacheChecked PROVIDES JourneyRestored)
-        webfront_add_journey_step(JourneyOfflineVerified 0 "restore|--offline" OUTPUT "Cache verified offline: 8 packages" REQUIRES JourneyRestored)
+        webfront_add_journey_step(JourneyRestore 0 "restore|--then|restore|--offline"
+            OUTPUT "Restored 8 of 8 packages.*Cache verified offline: 8 packages" REQUIRES JourneyCacheChecked)
 
         # The store starter (#767), without a UI library or any dependency of its own: created, type-checked, tested and
         # embedded as `wf create store` wrote it.
         set(_store_starter "${CMAKE_BINARY_DIR}/jps")
-        webfront_add_driver_test(StoreStarterCreate 0 "create|store" OUTPUT "Created ui\\." FRESH_PROJECT "${_store_starter}"
-            PROVIDES StoreStarterCreated)
-        webfront_add_driver_test(StoreStarterInit 0 "init" OUTPUT "Created webfront.project.json" PROJECT_DIR "${_store_starter}"
-            REQUIRES StoreStarterCreated PROVIDES StoreStarterInitialized)
-        webfront_add_driver_test(StoreStarterInstall 0 "install|typescript@5.9.3|jasmine-core@7.0.2|axe-core@4.10.3" OUTPUT "Installed 3 packages"
-            PROJECT_DIR "${_store_starter}" REQUIRES StoreStarterInitialized PROVIDES StoreStarterInstalled)
+        webfront_add_driver_test(StoreStarterStart 0
+            "create|store|--then|init|--then|install|typescript@5.9.3|jasmine-core@7.0.2|axe-core@4.10.3"
+            OUTPUT "Created ui\\..*Created webfront.project.json.*Installed 3 packages" FRESH_PROJECT "${_store_starter}"
+            PROVIDES StoreStarterInstalled)
         webfront_add_web_step(StoreStarterFiles REQUIRES StoreStarterInstalled PROVIDES StoreStarterConfigured LOCK "${_store_starter}"
             COMMAND ${CMAKE_COMMAND} -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/journey-store -DPROJECT=${_store_starter}
                 -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareStoreStarter.cmake)
-        webfront_add_driver_test(StoreStarterCheck 0 "check" OUTPUT "No type errors" PROJECT_DIR "${_store_starter}"
-            REQUIRES StoreStarterConfigured PROVIDES StoreStarterChecked)
-        webfront_add_driver_test(StoreStarterTest 0 "test" OUTPUT "PASSED: 3 specs" PROJECT_DIR "${_store_starter}"
-            REQUIRES StoreStarterChecked PROVIDES StoreStarterTested)
-        webfront_add_driver_test(StoreStarterEmbed 0 "embed|AppUI" OUTPUT "Generated generated/AppUI.hpp" PROJECT_DIR "${_store_starter}"
-            REQUIRES StoreStarterTested)
+        webfront_add_driver_test(StoreStarterBuild 0 "check|--then|test|--then|embed|AppUI"
+            OUTPUT "No type errors.*PASSED: 3 specs.*Generated generated/AppUI.hpp" PROJECT_DIR "${_store_starter}"
+            REQUIRES StoreStarterConfigured)
 
         # The application of the journey, from the header its wf embed generated.
         # The maintained Life application compiled with that header, then run from an empty directory, without a project root,
