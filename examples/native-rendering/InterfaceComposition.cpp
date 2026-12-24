@@ -304,7 +304,8 @@ std::size_t renderNodes() {
     std::size_t     count = 0;
     std::error_code error;
     for (const auto& entry : std::filesystem::directory_iterator{"/dev/dri", error})
-        count += entry.path().filename().string().starts_with("renderD") ? 1 : 0;
+        if (entry.path().filename().string().starts_with("renderD"))
+            ++count;
     return count;
 }
 
