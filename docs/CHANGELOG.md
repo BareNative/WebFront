@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- CI builds the iOS Game of Life with its embedded interface and checks on the simulator that its page shows the generation `life.step` computed (#1133)
 - CEF is presented as what it is, a last resort: the README, the agent guides and the native rendering guides say to start with the native window and the web engine of the system, and `WEBFRONT_EMBED_CEF=ON` warns before its download of 300 to 900 MB, naming the engine of the system or the package to install, unless `WEBFRONT_CEF_REASON` says why CEF is needed ([build options](FRONTENDS.md#build-options), #1193)
 - On macOS, automated tests can run without disturbing the person using the machine: `ViewOptions::discreet` keeps a WKWebView window drawn and its page focused, but transparent and without the keyboard, the mouse or the front ([window visibility](WKWEBVIEW.md#window-visibility))
 - The native rendering example opens its window from one source on Windows, Linux and macOS, over `scene::Window` and the presenters: the code to copy into an application ([the example](NATIVE_RENDERING_EXAMPLE.md#the-window), #1192)
