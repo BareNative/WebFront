@@ -79,7 +79,8 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   and the state of the bridge in the page. A panel opens in a floating window of the page and detaches to a native
   secondary window with WebKitGTK, WKWebView and WebView2, or to a tab of the system browser with `trustLoopbackClients`.
   See [the inspectors](DEVELOPER_ENVIRONMENT.md#the-page-interface-and-floating-terminal).
-- **Distribution.** `wf embed` generates the application's compressed C++ provider. An interface kept as a plain
+- **Distribution.** `wf embed` generates the application's compressed C++ provider, which `webfront_embed_project()` runs in the
+  [build of the application](DEVELOPER_ENVIRONMENT.md#in-the-build-of-an-application). An interface kept as a plain
   directory, with no build step, is embedded from CMake alone by `webfront_embed_directory()` (identity encoded; see
   [embedded assets](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake)).
   `NativeAppWithAssets<Provider>` runs without project files, developer callbacks or tool cache.

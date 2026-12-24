@@ -180,6 +180,8 @@ include(WebFrontJasmine)
 # webfront_embed_directory(): an application's interface directory embedded as a provider, in pure CMake.
 include(WebFrontEmbedDirectory)
 include(WebFrontMcpView)
+# webfront_embed_project(), webfront_add_wf_driver(): an interface developed with wf, compiled by the build of the application.
+include(WebFrontEmbedProject)
 
 # The webfront-agent launcher is gone (ADR-025): an application that enables automation serves MCP itself.
 if(DEFINED WEBFRONT_BUILD_AUTOMATION OR DEFINED WEBFRONT_AUTOMATION_FRONTEND)
@@ -227,6 +229,14 @@ endif()
 
 if(WEBFRONT_BUILD_EXAMPLES)
   add_subdirectory(examples)
+endif()
+
+# webfront-wf, which runs wf commands without interaction, for a project that uses the developer environment
+# (docs/DEVELOPER_ENVIRONMENT.md). WebFront's tests already build theirs.
+option(WEBFRONT_BUILD_WF_DRIVER "Build webfront-wf, the non-interactive driver of the developer environment" OFF)
+if(WEBFRONT_BUILD_WF_DRIVER)
+    webfront_add_wf_driver()
+    set_target_properties(webfront-wf PROPERTIES EXCLUDE_FROM_ALL OFF)
 endif()
 
 # install() and find_package(WebFront): an embedding project owns its own installation (docs/DISTRIBUTION.md).

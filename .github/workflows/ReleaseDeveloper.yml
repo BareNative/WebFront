@@ -62,6 +62,11 @@ jobs:
           bash js/developer/tools/check-release-version.sh "$VERSION" "$sources" "$pinned"
       - uses: ./.github/actions/remove-node
       - uses: ./.github/actions/wf-driver
+        with:
+          manifest-dir: js/developer
+          # The rehearsal below builds and runs the browser tests in this tree.
+          testing: true
+          build-directory: build-driver
       - name: Set the version and close a migration
         run: |
           # The header generated below pins this version under baseUrl: a migration waiver (previousBase and baseSince)
@@ -225,6 +230,8 @@ jobs:
           ref: ${{ needs.prepare.outputs.commit }}
       - uses: ./.github/actions/remove-node
       - uses: ./.github/actions/wf-driver
+        with:
+          manifest-dir: js/developer
       - name: Restore the locked build dependencies
         run: wf restore
       - uses: actions/download-artifact@v4
@@ -279,6 +286,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/remove-node
       - uses: ./.github/actions/wf-driver
+        with:
+          manifest-dir: js/developer
       - name: Restore the locked build dependencies
         run: wf restore
       - name: Check the deployed bytes and the pinned URL

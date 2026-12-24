@@ -1,7 +1,7 @@
 {
   "LICENSE": "0b96b3ed27eb64ba777eaa049093d0047c7f9a4e690b6e68b52fde2844226ccd",
   "js/developer/environment/manifest.mjs": "b5b1d812468667e1d89c15af4891e6114991ff74c74601e4ec3dce06001a8043",
-  "js/developer/environment/project.mjs": "8753429857ec21c751875bbb6b67082f377a694f304aa8e2280ec318066c0e67",
+  "js/developer/environment/project.mjs": "9220f5e5587618336f2387f3f3a89953b80b5de015d6b3eb44a1e7676e88f8ed",
   "js/developer/environment/installer.mjs": "1159404b151dc8c580d9a155a9ec0dfa3fcb6a8e073d8586d29b329ce91b741b",
   "js/developer/environment/restore.mjs": "cdd22eebd55d68bd705685cd5ee3059e228a35053eaad116ab99c4c05b908098",
   "js/developer/environment/cache.mjs": "6fd0e3b760dfc1070a28e2e2eb3c86621c970c775045e7a9ae665da4f6845922",
@@ -17,7 +17,7 @@
   "js/developer/environment/packages.mjs": "37fe2a410e211264cfeaedbff3df50f7e62b02f8088130127d94f92081e2a5ad",
   "js/developer/environment/starter.mjs": "fd43db1861121577c48a0327436ce39cb9076d7cad0e9e273d40955747cc6a48",
   "js/developer/environment/paths.mjs": "3b6114df78eb193161c5c84499dda084cb7ff91c56a4496371c30295d00880e3",
-  "js/developer/environment/runtime.mjs": "7146498bdda51a2c98fd4e558ab7e7eb421519514b8902f8dd7c29fc001dc2dd",
+  "js/developer/environment/runtime.mjs": "2893b50050073515b71830d39a7571b81b31a95b95d74deb0acef90764466d26",
   "js/developer/environment/automation.mjs": "708a6a72925c8f667160e3b76e9da9e96139b281e37844a3467b064ccee2586a",
   "js/developer/environment/accessibility-tree.mjs": "d3d36f5651ac8c920a77d3d0ae9e989a11a8d3e0fd4a86306be0b9a46854ba3c",
   "js/developer/environment/bindings.mjs": "10e6f3958b84f0efbad23a7da5a751d8654e8c46922da3eb5dc44081ef392677",

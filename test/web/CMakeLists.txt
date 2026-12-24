@@ -768,8 +768,8 @@ if(_browser_tests_available)
         webfront_add_web_step(StoreStarterFiles REQUIRES StoreStarterInstalled PROVIDES StoreStarterConfigured LOCK "${_store_starter}"
             COMMAND ${CMAKE_COMMAND} -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/journey-store -DPROJECT=${_store_starter}
                 -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareStoreStarter.cmake)
-        webfront_add_driver_test(StoreStarterBuild 0 "check|--then|test|--then|embed|AppUI"
-            OUTPUT "No type errors.*PASSED: 3 specs.*Generated generated/AppUI.hpp" PROJECT_DIR "${_store_starter}"
+        webfront_add_driver_test(StoreStarterBuild 0 "check|--then|test|--then|embed|AppUI|--then|embed|AppUI|--check"
+            OUTPUT "No type errors.*PASSED: 3 specs.*Generated generated/AppUI.hpp.*generated/AppUI.hpp is up to date" PROJECT_DIR "${_store_starter}"
             REQUIRES StoreStarterConfigured)
 
         # The application of the journey, from the header its wf embed generated.
