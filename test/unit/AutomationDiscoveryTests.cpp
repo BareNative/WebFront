@@ -381,6 +381,28 @@ void awaitCloseGrace(const auto& automation) {
         return SupervisorClock::samples >= before + 4;
     });
 }
+
+// Closes the automation while a client whose request is not complete delays the end of the listener, and lets an hour of the
+// supervisor pass meanwhile.
+void closeDuringAnHour(const auto& automation) {
+    [[maybe_unused]] channel::Runtime runtime;
+    channel::Socket                   peer{channel::createSocket()};
+    const auto                        url     = automation->mcpUrl();
+    const auto                        address = channel::address(static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1))));
+    require(::connect(peer.value, reinterpret_cast<const sockaddr*>(&address), sizeof address) == 0);
+    channel::send(peer.value, "POST /mcp");
+    std::jthread hour([&] {
+        // As in awaitCloseGrace(), without failing when the supervisor has ended instead.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds{300};
+        while (!automation->controller()->isClosed() && std::chrono::steady_clock::now() < until)
+            std::this_thread::yield();
+        const auto before = SupervisorClock::samples.load();
+        while (SupervisorClock::samples < before + 4 && std::chrono::steady_clock::now() < until)
+            std::this_thread::yield();
+        SupervisorClock::ticks += std::chrono::duration_cast<SupervisorClock::Clock::duration>(std::chrono::hours{1}).count();
+    });
+    automation->close();
+}
 }  // namespace
 
 const Scenario windowIgnores{"A window that ignores the deadline's close request is declared unresponsive by the consumer's automation", [] {
@@ -437,6 +459,13 @@ const Scenario windowIgnores{"A window that ignores the deadline's close request
                                              // close() joined the supervisor: a later callback is impossible, without a timed observation.
                                              require(unresponsive.load() == 0);
                                          });
+                                     });
+                                 });
+                                 given("an application that closes while the grace passes, its listener waiting for a client", [&] {
+                                     auto automation = enable(std::chrono::milliseconds{100});
+                                     closeDuringAnHour(automation);
+                                     then("its window, which is gone, is not declared unresponsive", [&] {
+                                         require(unresponsive.load() == 0);
                                      });
                                  });
                                  given("an attached client's explicit shutdown that a stuck renderer ignores", [&] {
