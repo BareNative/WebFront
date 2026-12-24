@@ -64,48 +64,6 @@ struct Options {
     std::string output{};
 };
 
-/// Added to the page of the commands when it is drawn over the scene: nothing opaque but the controls themselves.
-inline const std::string hudPage = R"js(
-(() => {
-    for (const element of [document.documentElement, document.body]) element.style.background = "transparent";
-    document.documentElement.style.colorScheme = "normal";
-    for (const child of document.body.children)
-        if (child.id !== "native-scene" && child.tagName !== "SCRIPT") child.style.display = "none";
-})();
-)js";
-
-/// The animated HUD: an element that moves at every frame of the page.
-inline const std::string animatedHudPage = R"js(
-(() => {
-    const mark = document.body.appendChild(document.createElement("div"));
-    mark.id = "hud-mark";
-    mark.style.cssText = "position:fixed;right:24px;top:24px;width:56px;height:56px;border-radius:50%;background:rgba(255,190,40,.8);pointer-events:none";
-    window.hudTicks = 0;
-    (function tick() {
-        mark.style.transform = `translateX(${-(++window.hudTicks % 120)}px)`;
-        requestAnimationFrame(tick);
-    })();
-})();
-)js";
-
-/// Added to the page of this stage: a button and F11 that put the window in full screen and back (#1051).
-inline const std::string fullscreenPage = R"js(
-(() => {
-    const box = document.querySelector("#native-scene .box");
-    const button = Object.assign(document.createElement("button"), {type: "button", name: "fullscreen", textContent: "Full screen (F11)"});
-    const toggle = () => webFront.cppFunction("window.fullscreen")().catch((error) => {
-        document.querySelector("#native-scene [name=error]").textContent = String(error && error.message || error);
-    });
-    button.onclick = toggle;
-    addEventListener("keydown", (event) => {
-        if (event.key !== "F11") return;
-        event.preventDefault();
-        if (!event.repeat) toggle();
-    });
-    box.append(button);
-})();
-)js";
-
 /// The command of that button. The window is the interface thread's: the call completes there.
 inline webfront::ResultTask<void> toggleFullscreen(webfront::frontend::UIExecutor loop, std::weak_ptr<webfront::frontend::gtksurface::Window> target) {
     co_await loop.schedule();
@@ -378,15 +336,7 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
                             throw std::runtime_error("only the view of the window can change it");
                         return gtkstage::toggleFullscreen(loop, target);
                     });
-    const auto page = [mode = run.mode] {
-        auto script = scenePage + "document.querySelector('#native-scene [name=mode]').selectedIndex = " + std::to_string(static_cast<int>(mode)) + ";";
-        if (mode != Mode::panel)
-            script += gtkstage::hudPage;
-        if (mode == Mode::animatedHud)
-            script += gtkstage::animatedHudPage;
-        script += gtkstage::fullscreenPage;
-        return script;
-    }();
+    const auto page = stagePage(run.mode);
     app.onUIStarted([page](App::UI ui) {  // a copy: the server outlives this scope's later objects
         ui.addScript(page);
     });

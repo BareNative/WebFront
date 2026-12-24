@@ -84,14 +84,14 @@ For what the adapter does not offer, `nativeHandle()` gives the `GtkWindow*` (#1
 interface thread only, never keep it (it is null once the window has closed), and do not destroy the window, replace its
 child or disconnect the adapter's handlers.
 
-The methods take the names of the frontends' `WindowControl` where it has one. The Win32 and Cocoa surface windows offer
-none of these today.
+The methods take the names of the frontends' `WindowControl` where it has one.
 
 ## The example's engine and window
 
-`WebFrontNativeRendering --window` is the Linux stage of the [example](NATIVE_RENDERING_EXAMPLE.md): a window of this adapter,
-the page of the commands served to its WebKitGTK view beside the scene, and `VulkanDmabufEngine`
-(`examples/native-rendering/VulkanDmabufEngine.hpp`).
+`WebFrontNativeRendering --window` opens the [stage common to the three systems](NATIVE_RENDERING_EXAMPLE.md#the-window), over this
+adapter. With `--report` or `--size` it runs the Linux stage of the measures (`GtkWindow.hpp`): a window of this adapter, the page of
+the commands served to its WebKitGTK view beside the scene, and `VulkanDmabufEngine`
+(`examples/native-rendering/VulkanDmabufEngine.hpp`), which exports its images itself. The table below is about that engine.
 
 ```bash
 cmake -S . -B build-gtk -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON

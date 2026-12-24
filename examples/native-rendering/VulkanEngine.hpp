@@ -170,7 +170,7 @@ inline std::string unavailableReason();
 }  // namespace vulkan
 
 /// @brief Presents the scene into a swapchain made on the HWND it is lent (`SurfaceKind::win32Window`): the `target` of `submit()`.
-class VulkanEngine final : public Engine {
+class VulkanEngine final : public TargetEngine {
 public:
     /// Where the pixels of a frame are ray traced.
     enum class Shading : std::uint8_t { gpu, cpu };

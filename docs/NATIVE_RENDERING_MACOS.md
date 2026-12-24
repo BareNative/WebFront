@@ -87,8 +87,9 @@ cmake --build build --target WebFrontNativeRendering
 ./build/examples/WebFrontNativeRendering --window --seconds 10      # --seconds 0: until the window is closed
 ```
 
-`--window` opens the window, serves the page of the commands with a WebFront application that has no frontend of its own (the
-window is the example's), mounts it in the panel, and presents the Boing Ball with `MetalEngine`
+`--window` opens the [stage common to the three systems](NATIVE_RENDERING_EXAMPLE.md#the-window), whose engine gives its images to
+[`MetalPresenter`](NATIVE_RENDERING.md#presenting-from-metal). With `--report` or `--cpu` it runs the macOS stage of the measures
+(`MacWindow.hpp`): the same page beside the scene, and the Boing Ball presented by `MetalEngine` itself
 (`examples/native-rendering/MetalEngine.hpp`). A compute shader (`MetalShader.hpp`, the Metal port of `BoingScene.comp`, compiled
 by the engine at run time) ray traces the frame at the drawable size into a private buffer of the GPU, and a blit command of the
 same command buffer copies it into the drawable, which that buffer presents: no pixel is read or written by the CPU. `--cpu` ray

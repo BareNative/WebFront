@@ -10,6 +10,7 @@
 #pragma once
 
 #include "SceneControls.hpp"
+#include <webfront/components/graphics/Surface.hpp>
 
 #include <chrono>
 #include <condition_variable>
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -24,7 +26,7 @@
 
 namespace nativerender {
 
-/// @brief An engine draws a frame into a surface it was lent and says when the GPU no longer uses it.
+/// @brief An engine draws a frame, shows it in the surface it was lent and says when the frame is finished.
 class Engine {
 public:
     Engine()                         = default;
@@ -34,18 +36,34 @@ public:
     Engine& operator=(Engine&&)      = delete;
     virtual ~Engine()                = default;
 
-    /// Starts drawing `frame` into `target`, which stays valid until `done` runs. `done` is called exactly once, on any thread,
-    /// when the GPU (and the presentation) no longer use `target`: not when this function returns. May block, as a swapchain does.
-    virtual void submit(const Frame& frame, void* target, std::function<void()> done) = 0;
-    /// Makes a `submit()` that blocks, and the next ones, return soon: called when the presenter stops, from another thread, so
+    /// Starts drawing `frame` and shows it in the surface of `lease`, which the engine, or the presenter of the library it uses, keeps as
+    /// long as something uses that surface. `done` is called exactly once, on any thread, when the frame is finished, shown or not: not
+    /// when this function returns. May block, as a swapchain does.
+    virtual void submitTo(const Frame& frame, webfront::graphics::Lease lease, std::function<void()> done) = 0;
+    /// Makes a `submitTo()` that blocks, and the next ones, return soon: called when the presenter stops, from another thread, so
     /// that closing a window never waits for a swapchain. A frame already submitted still calls `done` when the GPU is done with it.
-    /// Required: an engine whose `submit` can block must unblock the one in progress and those that race with the stop, or the
+    /// Required: an engine whose `submitTo` can block must unblock the one in progress and those that race with the stop, or the
     /// presenter waits for its swapchain. An engine that never blocks implements it as a no-op.
     virtual void interrupt() noexcept = 0;
 };
 
+/// @brief An engine that presents by itself, into the native target of the surface: the lease goes back when the frame is finished.
+class TargetEngine : public Engine {
+public:
+    /// Starts drawing `frame` into `target`, which stays valid until `done` runs: when the GPU (and the presentation) no longer use it.
+    virtual void submit(const Frame& frame, void* target, std::function<void()> done) = 0;
+
+    void submitTo(const Frame& frame, webfront::graphics::Lease lease, std::function<void()> done) final {
+        const auto held = std::make_shared<webfront::graphics::Lease>(std::move(lease));
+        submit(frame, held->native(), [held, done = std::move(done)] {
+            held->release();
+            done();
+        });
+    }
+};
+
 /// @brief An engine with no GPU: it records what it was asked and finishes each frame when told, or at once.
-class SimulatedEngine final : public Engine {
+class SimulatedEngine final : public TargetEngine {
 public:
     struct Submission {
         std::uint64_t sequence{};

@@ -640,7 +640,7 @@ struct ComposedCapture {
 
 /// The engine of the example: scene and interface in one GPU frame. The `target` of submit() is the X11 window it was opened
 /// on, which the engine presents into itself (`Presentation::nativeTarget`).
-class VulkanInterfaceEngine final : public Engine {
+class VulkanInterfaceEngine final : public TargetEngine {
 public:
     explicit VulkanInterfaceEngine(std::shared_ptr<VulkanInterfaceDevice> shared) : device(std::move(shared)) { }
     VulkanInterfaceEngine(const VulkanInterfaceEngine&)            = delete;
