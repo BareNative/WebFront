@@ -12,6 +12,7 @@
 | 1.5 | 2026-12-18 | Proposée | Ambroise Leclerc | Premier transport direct (#1105) : le pont d'une vue directe WebKitGTK passe par un gestionnaire de messages avec réponse, dont le nom est un secret du lancement remis au seul document principal de l'origine directe. Mesure du transport complet : il n'est pas plus rapide que le WebSocket sur ce moteur, et plus lent dès 1 Kio. Le chemin HTML reste le défaut de WebKitGTK. La suite Jasmine partagée ne passe pas encore par ce canal. | Branche `1105-webkitgtk-direct-transport` |
 | 1.6 | 2026-12-24 | Proposée | Ambroise Leclerc | Point sur les critères (#1134) : 1 et 4 remplis, 2 et 3 en partie. La décision reste « Proposée » ; la section « Ce qui manque pour l'accepter » le détaille. | Branche `1134-ios-decisions` |
 | 1.7 | 2026-12-24 | Proposée | Ambroise Leclerc | Critère 2 rempli (#1105) : la suite Jasmine partagée passe dans le document principal d'une vue directe WebKitGTK sans socket. Les specs qui supposent une socket, un cadre relié ou une page HTTP sont exclues nommément, chacune avec sa raison. | Branche `1105-direct-jasmine` |
+| 1.8 | 2026-12-24 | Proposée | Ambroise Leclerc | Mesures CEF (#1105) : le canal de messages entre processus porte des chaînes ou des octets, 1,3 à 2,6 fois plus vite que le chemin HTML avant codec et changement de thread. Le défaut de CEF reste HTML. | Branche `1105-cef-transport` |
 
 ## État et chronologie
 
@@ -112,9 +113,8 @@ Lecture :
   hexadécimal de chaque tampon envoyé avant que `log::debug()` ne teste le niveau (21,7 Mo alloués pour un tampon de
   1 Mio). Lors des mesures initiales du 2026-10-24, avant correction, l'écho de 32 Kio coûtait 2380 µs (JS → C++) et 2528 µs (C++ → JS) par le chemin HTML,
   soit 6 fois le chemin direct.
-- Non mesurés dans ce tableau : CEF, WKWebView, Android et iOS. Aucune extrapolation n'est faite ; les mesures WKWebView
-  sont présentées séparément ci-dessous, les autres font partie des
-  critères d'acceptation. Les mesures WebView2 ci-dessous montrent qu'on ne peut pas extrapoler d'un moteur à l'autre.
+- Non mesurés dans ce tableau : CEF, WKWebView, Android et iOS. Aucune extrapolation n'est faite ; leurs mesures sont
+  présentées séparément ci-dessous. Les mesures WebView2 ci-dessous montrent qu'on ne peut pas extrapoler d'un moteur à l'autre.
 
 ### Mesures WebView2 (Windows)
 
@@ -243,6 +243,38 @@ pas encore une implémentation du transport de l'ADR-003. L'examen des API Apple
 Ces API sont disponibles dès macOS 11/iOS 14 pour les messages avec réponse et `callAsyncJavaScript` ; elles ne relèvent
 pas le minimum macOS 13.3 du frontend. Elles ne prouvent pas le fonctionnement sur iOS, qui reste à prototyper. Le défaut
 macOS reste HTTP tant que le transport complet et les ressources directes ne passent pas les critères d'acceptation.
+
+### Mesures CEF (Linux, 2026-12-24)
+
+`test/web/CEFTransportBenchmark.cpp`, cible manuelle `cef_transport_benchmark`, compare dans une seule fenêtre CEF le bridge
+WebSocket et le canal du moteur : une fonction V8 posée dans le processus de rendu, qui répond par une Promise, et un
+`CefProcessMessage` dans chaque sens. Le canal porte une chaîne (« chaînes ») ou les octets d'un `ArrayBuffer`
+(`CefBinaryValue`, « octets »), ce que les messages de WebKit ne savent pas faire. Même page, mêmes lots et même calcul que
+pour WebKitGTK : médiane de cinq exécutions après échauffement, puis médiane de trois lancements. Machine : AMD Ryzen 9 3900X,
+Linux 7.0.0-48-generic, GCC 16.1 en Release, CEF 156.0.28 (Chromium 156.0.8078.88), Xvfb. Le lot le plus court a duré de 65 à
+74 ms. Les [trois rapports et leur médiane](../benchmarks/linux-cef-2026-12-24.json) sont conservés.
+
+| Sens | Mode | Octets | HTML (µs/appel) | Chaînes (µs/appel) | Octets (µs/appel) | HTML/chaînes | HTML/octets |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| JS → C++ | séquentiel | 16 | 114,5 | 76,1 | 81,0 | 1,5 | 1,4 |
+| JS → C++ | concurrent | 16 | 32,0 | 23,1 | 27,0 | 1,4 | 1,2 |
+| C++ → JS | séquentiel | 16 | 118,3 | 70,9 | 83,8 | 1,7 | 1,4 |
+| JS → C++ | séquentiel | 1024 | 129,7 | 79,1 | 80,1 | 1,6 | 1,6 |
+| JS → C++ | concurrent | 1024 | 42,5 | 29,2 | 35,1 | 1,5 | 1,2 |
+| C++ → JS | séquentiel | 1024 | 126,0 | 81,1 | 87,8 | 1,6 | 1,4 |
+| JS → C++ | séquentiel | 32768 | 422,6 | 235,1 | 176,9 | 1,8 | 2,4 |
+| JS → C++ | concurrent | 32768 | 205,1 | 110,4 | 117,1 | 1,9 | 1,8 |
+| C++ → JS | séquentiel | 32768 | 385,7 | 261,1 | 147,0 | 1,5 | 2,6 |
+
+Lecture :
+
+- L'écart est du même ordre que sous WebKitGTK : de 38 à 51 µs par aller-retour séquentiel jusqu'à 1 Kio avec des chaînes, et un rapport de 1,4 à 1,9.
+- Les octets coûtent un peu plus que les chaînes jusqu'à 1 Kio, et nettement moins à 32 Kio en séquentiel. Un transport CEF porterait donc
+  les trames de l'ADR-003 telles quelles, sans l'enveloppe en base64 qu'impose WebKit.
+- Le canal répond sur le fil de l'interface, sans le codec ni le passage au contexte du serveur : ces chiffres **majorent** le gain
+  d'un transport complet, qui n'existe pas sous CEF et n'a pas été mesuré. Sous WebKitGTK, ces coûts ont annulé l'avantage. Le défaut
+  de CEF reste donc le chemin HTML.
+- `CEFTransportContracts` vérifie dans CTest les échos, les réponses fausses et les exceptions, sans rien chronométrer.
 
 ### Mesures Android : prototype sans serveur local (#1081)
 
@@ -606,6 +638,7 @@ Chacun fera l'objet d'une issue dédiée :
    espace, WebKitGTK ne garde pas de cookie pour cette origine et n'y lit pas de média. Une exclusion qui ne désigne plus
    rien fait échouer le cas.
 3. Les mesures CEF sont ajoutées à cette ADR avec leur configuration (WebKitGTK, WebView2 et WKWebView sont mesurés).
+   **CEF mesuré le 2026-12-24 (#1105)** : voir « Mesures CEF ».
    Sous WKWebView, le coût base64 et les règles du schéma applicatif sont vérifiés sur macOS et iOS ; le défaut de chaque adaptateur est arrêté d'après le transport complet.
    **iOS mesuré le 2026-12-18 (#1091), sur simulateur** : voir « Mesures iOS » ; le transport complet reste à mesurer (#1093).
 4. Un prototype Android ou iOS charge ses ressources et échange ses messages sans serveur local.
@@ -618,8 +651,8 @@ Chacun fera l'objet d'une issue dédiée :
 
 État au **2026-12-24** (#1134, #1105) : les critères 1, 2 et 4 sont remplis. La décision reste « Proposée » jusqu'à ce que soient faits :
 
-- **critère 3** : les mesures de CEF, et celle du transport complet sous WKWebView sur iOS ; celle de l'iPhone demande un appareil,
-  le simulateur ne disant rien de ses temps (#1105, #1132).
+- **critère 3** : la mesure du transport complet sous WKWebView sur iOS ; celle de l'iPhone demande un appareil,
+  le simulateur ne disant rien de ses temps (#1132).
 
 ## Options écartées et motifs
 

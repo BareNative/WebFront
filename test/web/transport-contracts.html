@@ -35,6 +35,8 @@
                 pending.set(id, resolve);
                 webview.postMessage(`${id}\n${name}\n${value}`);
             });
+        } else if (window.wfcef) {
+            call = window.wfcef;
         } else {
             call = (name, value) => window.webkit.messageHandlers[name].postMessage(value);
         }
@@ -44,6 +46,13 @@
         for (const size of [0, 16, 32768]) {
             require(await call("wfecho", "x".repeat(size)) === "x".repeat(size), "native echo changed");
             require(Number(await call("wfrun", `${size} 2`)) >= 0, "native evaluation echo failed");
+        }
+        if (window.wfcef) {
+            for (const size of [16, 32768]) {
+                const bytes = new Uint8Array(await call("wfbytes", new Uint8Array(size).fill(120).buffer));
+                require(bytes.length === size && bytes.every(byte => byte === 120), "native bytes changed");
+                require(Number(await call("wfbytesrun", `${size} 2`)) >= 0, "native bytes evaluation failed");
+            }
         }
         window.benchmark.echo = () => "wrong";
         require(Number(await call("wfrun", "16 1")) === -1, "wrong echo accepted");
