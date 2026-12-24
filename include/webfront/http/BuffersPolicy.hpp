@@ -40,8 +40,10 @@ inline constexpr size_t defaultMaxDecodedAssetCacheSize = 8 * 1024 * 1024;
 
 /// Default buffer sizes as specified in issue #40
 struct DefaultBuffersPolicy {
-    static constexpr size_t receptionBufferSize      = 8192;
-    static constexpr size_t emissionBufferSize       = 8192;
+    static constexpr size_t receptionBufferSize = 8192;
+    /// Each chunk of a streamed body is read on another thread: with 8 KiB, a file of 14 MiB took 3,400 changes of thread, and a
+    /// loaded machine needed seconds to send it (#1115).
+    static constexpr size_t emissionBufferSize       = 65536;
     static constexpr size_t functionCallBufferSize   = 32768;
     static constexpr size_t maxMessageSize           = defaultMaxMessageSize;
     static constexpr size_t maxDecodedAssetSize      = defaultMaxDecodedAssetSize;
@@ -55,7 +57,7 @@ struct DefaultBuffersPolicy {
 
 /// Custom policy template for user-defined buffer sizes
 template <size_t ReceptionSize            = 8192,
-          size_t EmissionSize             = 8192,
+          size_t EmissionSize             = 65536,
           size_t FunctionCallSize         = 32768,
           size_t MaxMessageSize           = defaultMaxMessageSize,
           size_t MaxDecodedAssetSize      = defaultMaxDecodedAssetSize,

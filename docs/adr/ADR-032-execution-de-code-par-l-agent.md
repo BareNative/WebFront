@@ -177,7 +177,8 @@ réponse, `'unsafe-eval'` pour le seul Worker, `worker-src blob:`, `connect-src 
 la page appelle : `webfront.code.call`, `.log` et `.done`. Les scripts de la page (`scripts::runner`), du document
 (`scripts::sandbox`) et du Worker (`scripts::workerMain`) sont des littéraux de cet en-tête : une application qui ne
 l'inclut pas ne les sert pas, et les ressources du cœur (ADR-016) ne changent pas. La page injecte son script avec
-`UI::addScript` au démarrage d'une exécution ; elle crée un `<iframe sandbox="allow-scripts" hidden>` neuf, n'accepte un
+`UI::addScript` au démarrage d'une exécution ; elle crée un `<iframe sandbox="allow-scripts">` neuf, invisible mais mis en page (un pixel transparent : un cadre
+`hidden` est seul dans un processus que Chromium met à la priorité la plus basse sous Windows, #1115), n'accepte un
 message que de la fenêtre de ce cadre et que s'il porte la clé de l'exécution, borne ce qu'elle relaie et supprime le cadre
 à la fin, ce qui termine son Worker. Le texte du script n'entre jamais dans le source du Worker : il lui est envoyé une fois ses protections en place et compilé comme corps d'une fonction asynchrone, si bien qu'un script qui ferme son enveloppe ne s'exécute qu'après elles. Ce que la page relaie au-delà de sa borne est refusé (`webfront.code.limit`), jamais coupé, sauf une ligne de journal, coupée avec sa marque. Le script reçoit `tools` (une fonction asynchrone par outil, qui rejette avec une
 `ToolError` portant le `code`) et `console` (un journal borné). Le script est le corps d'une fonction `async` : `return`
