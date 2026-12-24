@@ -663,7 +663,9 @@ int windowControls() {
         const auto before = window.sceneSize();
         window.setFullscreen(true);
         const bool entered = pumpUntil(window, [&] {
-            return window.isFullscreen() && window.sceneSize().first > before.first;
+            // On a small screen the window already had the whole width.
+            const auto now = window.sceneSize();
+            return window.isFullscreen() && (now.first > before.first || now.second > before.second);
         });
         if (!entered) {
             // The window server of a session nobody sees may leave the request without an answer.
