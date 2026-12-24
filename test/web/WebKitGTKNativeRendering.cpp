@@ -10,6 +10,7 @@
 // so runs only on a private X server
 
 #include "../../examples/native-rendering/GtkWindow.hpp"
+#include "WebKitGTKInputLatency.hpp"
 #include "XTestPointer.hpp"
 
 #include <algorithm>
@@ -640,8 +641,10 @@ int frame() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::string_view mode = argc == 2 ? argv[1] : "";
+    const std::string_view mode = argc >= 2 ? argv[1] : "";
     try {
+        if (mode == "input-latency")  // a measure run by hand: docs/INPUT_ROUTING_MEASURE.md
+            return inputlatency::run(argc == 3 ? std::max(std::atoi(argv[2]), 1) : 100);
         if (vulkanRequired() && mode != "no-vulkan" && mode != "no-display") {
             VulkanDmabufEngine engine;
             if (const auto why = engine.probe(); !why.empty()) {
@@ -682,7 +685,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         std::cerr << "usage: webkitgtk_native_rendering frame|command|scene|scene-copy|fullscreen|loss|close|no-vulkan|no-display|input|static-hud|"
-                     "animated-hud|overlay-refused|overlay-fallback\n";
+                     "animated-hud|overlay-refused|overlay-fallback|input-latency [samples]\n";
         return 2;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

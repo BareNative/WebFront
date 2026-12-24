@@ -638,7 +638,7 @@ The page publishes again after a scroll, a resize, a zoom or a change of the doc
 or modal takes the whole view. A change that no event announces needs `refresh()`. A page that does not use the package
 behaves as before.
 
-What the toolkit, page and region paths cost, on one machine: [latency of the input routing paths](INPUT_ROUTING_MEASURE.md).
+What the toolkit, page and region paths cost, on one macOS and one Linux machine: [latency of the input routing paths](INPUT_ROUTING_MEASURE.md).
 
 ## The input regression page
 
