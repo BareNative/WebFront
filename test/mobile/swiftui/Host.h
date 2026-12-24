@@ -15,6 +15,7 @@ extern "C" {
 
 /// Shows the page in this `UIViewController*`. `toggle` hides or shows the view of SwiftUI, from any thread.
 void webfront_start(void* viewController, void (*toggle)(void));
+void webfront_view_appeared(void);
 void webfront_view_removed(void);
 
 #ifdef __cplusplus

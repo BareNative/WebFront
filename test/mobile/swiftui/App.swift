@@ -3,11 +3,19 @@
 import SwiftUI
 import UIKit
 
+/// Tells the test when the view is really on screen, the first time and once SwiftUI put it back.
+final class PageController: UIViewController {
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        webfront_view_appeared()
+    }
+}
+
 /// The controller of the page, one for the life of the application: SwiftUI takes its view away and puts it back, the page stays.
 @MainActor
 final class WebFrontPage: ObservableObject {
     static let shared = WebFrontPage()
-    let controller = UIViewController()
+    let controller: UIViewController = PageController()
     @Published var shown = true
 
     private init() {

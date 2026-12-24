@@ -28,14 +28,21 @@ namespace {
 using namespace std::chrono_literals;
 using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::DefaultFS, webfront::frontend::UIKitWKWebViewFrontend>;
 std::unique_ptr<App> application;
-std::atomic<int>     pages{0}, removed{0};
+std::atomic<int>     pages{0}, appeared{0}, removed{0};
+
+/// Waits for SwiftUI, which changes the screen after the call that asks for it. The report says what did not come.
+void await(const std::atomic<int>& count, int expected) {
+    for (const auto limit = std::chrono::steady_clock::now() + 10s; count < expected && std::chrono::steady_clock::now() < limit;)
+        std::this_thread::sleep_for(20ms);
+}
 
 /// Hides the view of SwiftUI and shows it again, then asks the page what it kept.
 void hideAndShow(App::UI ui, std::string first, void (*toggle)()) {
+    await(appeared, 1);
     toggle();
-    for (const auto limit = std::chrono::steady_clock::now() + 10s; removed == 0 && std::chrono::steady_clock::now() < limit;)
-        std::this_thread::sleep_for(20ms);
+    await(removed, 1);
     toggle();
+    await(appeared, 2);  // back on screen: only then does the answer say something of the page that came back
     std::string again;
     try {
         auto answer = ui.jsFunction<int>("again")();
@@ -45,11 +52,15 @@ void hideAndShow(App::UI ui, std::string first, void (*toggle)()) {
     }
     if (const char* out = std::getenv("WEBFRONT_TEST_OUT")) {
         std::ofstream(std::string(out) + "/swiftui.txt")
-            << "twice=" << first << " again=" << again << " pages=" << pages << " removed=" << removed << std::flush;
+            << "twice=" << first << " again=" << again << " pages=" << pages << " appeared=" << appeared << " removed=" << removed << std::flush;
         _exit(0);
     }
 }
 }  // namespace
+
+extern "C" void webfront_view_appeared(void) {
+    ++appeared;
+}
 
 extern "C" void webfront_view_removed(void) {
     ++removed;

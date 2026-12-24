@@ -41,5 +41,5 @@ SIMCTL_CHILD_WEBFRONT_TEST_OUT=$out xcrun simctl launch "$device" "$id" >/dev/nu
 for _ in $(seq 1 60); do [ -s "$out/swiftui.txt" ] && break; sleep 1; done
 xcrun simctl terminate "$device" "$id" 2>/dev/null || true
 result=$(cat "$out/swiftui.txt" 2>/dev/null || true)
-[ "$result" = "twice=42 again=1 pages=1 removed=1" ] || { echo "the SwiftUI application reported '$result'"; exit 1; }
+[ "$result" = "twice=42 again=1 pages=1 appeared=2 removed=1" ] || { echo "the SwiftUI application reported '$result'"; exit 1; }
 echo "SwiftUI: the page answered, and stayed the same one while SwiftUI removed its view and put it back"
