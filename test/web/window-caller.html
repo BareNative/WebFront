@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Window caller</title>
+<script src="WebFront.js"></script>
+<script>
+    // The page of a secondary window uses the window service on its own window (ADR-020): the second window renames
+    // itself, and the first one checks that its own title did not move. The host checks the report.
+    const name = new URLSearchParams(location.search).get("name") || "main";
+    const call = (name, ...values) => webFront.cppFunction("webfront.services.window." + name)(...values);
+    const host = (name, ...values) => webFront.cppFunction(name)(...values);
+    const events = [];
+    window.webfrontWindowEvents = (source, id, number) => events.push(source + ":" + id + ":" + number);
+    const rejects = async (code, promise) => {
+        try { await promise; } catch (error) {
+            if (error.code === code) return;
+            throw new Error("expected " + code + ", got " + error.code + " " + error.message);
+        }
+        throw new Error("expected " + code + ", but the call succeeded");
+    };
+
+    async function opened() {
+        await host("openedDone", await call("title"));
+    }
+
+    async function second() {
+        await call("setTitle", "Second window");
+        await host("secondDone", await call("title") + "|" + await host("whoAmI"));
+    }
+
+    async function main() {
+        const before = await call("title");
+        if (await host("whoAmI") !== "(first)") throw new Error("the first window is named as a secondary one");
+        await host("openSecond");
+        let answer = "";
+        for (let i = 0; i < 800 && answer === ""; ++i) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+            answer = await host("secondResult");
+        }
+        if (answer === "") throw new Error("the second window did not answer");
+        const after = await call("title");
+        if (after !== before) throw new Error("the second window renamed the first: " + after);
+
+        // The page opens a window itself: a page of the application, never a URL of its choosing.
+        const page = "window-caller.html?name=opened";
+        await rejects("window.invalid", call("openWindow", "a\nb", "", 0, 0, ""));
+        await rejects("window.invalid", call("openWindow", page, "two\nlines", 0, 0, ""));
+        await rejects("window.invalid", call("openSatellite", "a\nb", "", 0, 0, ""));
+        await call("watchWindows");
+        // A satellite of the first window, whose menu has a shortcut for it to answer.
+        await call("setMenu", [[0, "", "Run", "", 0], [1, "step", "Step", "Ctrl+Alt+Shift+F8", 0]], 1);
+        await call("openSatellite", page, "Opened by the page", 480, 320, "");
+        let title = "";
+        for (let i = 0; i < 800 && title === ""; ++i) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+            title = await host("openedResult");
+        }
+        if (title === "") throw new Error("the window the page opened did not answer");
+        // What the system says of the two windows: the one the page opened belongs to the first window, the other does not.
+        await host("readOwners");
+        let owners = "";
+        for (let i = 0; i < 800 && owners === ""; ++i) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+            owners = await host("ownersResult");
+        }
+        if (owners === "") throw new Error("the owners of the windows were not read");
+        const closed = await call("closeWindow", page);
+        for (let i = 0; i < 800 && !events.includes("window:" + page + ":0"); ++i)
+            await new Promise(resolve => setTimeout(resolve, 25));
+        const again = await call("closeWindow", page);
+        return answer + "|" + title + "|" + owners + "|closed:" + closed + "|again:" + again + "|" + events.join(",");
+    }
+
+    webFront.ready
+        .then(() => name === "opened" ? opened() : name === "second" ? second() : main().then(answer => host("windowReport", "ok:" + answer)))
+        .catch(error => host(name === "second" ? "secondDone" : "windowReport", "failed: " + error.message).catch(() => {}));
+</script>

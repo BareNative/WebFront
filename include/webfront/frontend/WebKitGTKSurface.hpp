@@ -25,6 +25,7 @@
 #include "../components/graphics/ImageSink.hpp"
 #include "../components/graphics/NativeInput.hpp"
 #include "../ContentPolicy.hpp"
+#include "../Platform.hpp"
 #include "../ViewAssociation.hpp"
 #include "UIExecutor.hpp"
 #include "WebKitGTK.hpp"
@@ -44,7 +45,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
+#if defined(WEBFRONT_EMBED_WEBKITGTK) && WEBFRONT_TARGET_LINUX
 
     #include <cstdlib>
     #include <cstring>
@@ -168,11 +169,19 @@ public:
     void (*overlayAdd)(Object, Object)                        = symbol<decltype(overlayAdd)>("gtk_overlay_add_overlay");
     void (*overlayRemove)(Object, Object)                     = symbol<decltype(overlayRemove)>("gtk_overlay_remove_overlay");
     Object (*widgetPick)(Object, double, double, int)         = symbol<decltype(widgetPick)>("gtk_widget_pick");
-    int (*isAncestor)(Object, Object)                         = symbol<decltype(isAncestor)>("gtk_widget_is_ancestor");
-    void (*loadHtml)(Object, const char*, const char*)        = symbol<decltype(loadHtml)>("webkit_web_view_load_html");
-    int (*isLoading)(Object)                                  = symbol<decltype(isLoading)>("webkit_web_view_is_loading");
-    int (*mainIteration)(Object, int)                         = symbol<decltype(mainIteration)>("g_main_context_iteration");
-    void (*formatsUnref)(Object)                              = optionalSymbol<decltype(formatsUnref)>("gdk_dmabuf_formats_unref");
+    // Telling the web view its pointer is gone (#1049): GTK makes no event of its own for it, its controllers take the signal.
+    Object (*observeControllers)(Object)               = symbol<decltype(observeControllers)>("gtk_widget_observe_controllers");
+    unsigned (*itemCount)(Object)                      = symbol<decltype(itemCount)>("g_list_model_get_n_items");
+    Object (*itemAt)(Object, unsigned)                 = symbol<decltype(itemAt)>("g_list_model_get_item");  ///< A reference of the caller's.
+    std::uintptr_t (*motionControllerType)()           = symbol<decltype(motionControllerType)>("gtk_event_controller_motion_get_type");
+    double (*widgetGetOpacity)(Object)                 = symbol<decltype(widgetGetOpacity)>("gtk_widget_get_opacity");
+    void (*unfullscreen)(Object)                       = symbol<decltype(unfullscreen)>("gtk_window_unfullscreen");
+    int (*isFullscreen)(Object)                        = symbol<decltype(isFullscreen)>("gtk_window_is_fullscreen");
+    int (*isAncestor)(Object, Object)                  = symbol<decltype(isAncestor)>("gtk_widget_is_ancestor");
+    void (*loadHtml)(Object, const char*, const char*) = symbol<decltype(loadHtml)>("webkit_web_view_load_html");
+    int (*isLoading)(Object)                           = symbol<decltype(isLoading)>("webkit_web_view_is_loading");
+    int (*mainIteration)(Object, int)                  = symbol<decltype(mainIteration)>("g_main_context_iteration");
+    void (*formatsUnref)(Object)                       = optionalSymbol<decltype(formatsUnref)>("gdk_dmabuf_formats_unref");
     // Routing by regions: a controller that sees every event of the overlay before the web view does.
     struct Point2f {
         float x{0}, y{0};
@@ -189,6 +198,7 @@ public:
     int (*eventEmulated)(Object)                                      = symbol<decltype(eventEmulated)>("gdk_event_get_pointer_emulated");
     void* (*eventSequence)(Object)                                    = symbol<decltype(eventSequence)>("gdk_event_get_event_sequence");
     Object (*eventTool)(Object)                                       = symbol<decltype(eventTool)>("gdk_event_get_device_tool");
+    unsigned (*eventState)(Object)                                    = symbol<decltype(eventState)>("gdk_event_get_modifier_state");
     int (*eventAxis)(Object, int, double*)                            = symbol<decltype(eventAxis)>("gdk_event_get_axis");
     unsigned (*eventButton)(Object)                                   = symbol<decltype(eventButton)>("gdk_button_event_get_button");
     int (*scrollDirection)(Object)                                    = symbol<decltype(scrollDirection)>("gdk_scroll_event_get_direction");
@@ -622,6 +632,10 @@ struct Options {
     /// Not empty: the window offers no surface and says this, as a toolkit that cannot present (a conformance fixture, or a policy).
     std::string refuseImages{};
     Layout      layout{Layout::panel};
+    /// Set: ask GTK for its dark (true) or light (false) theme, title bar included, and the views report it as
+    /// `prefers-color-scheme`. Empty: the session decides. It is a setting of the display, so it applies to every window of
+    /// the process.
+    std::optional<bool> darkTheme{};
     /// The rules every navigation of the view obeys; the application's own origin is the one of the view's URL.
     ContentPolicy contentPolicy{};
 };
@@ -727,13 +741,19 @@ public:
         std::uint32_t control{0};  ///< Under the page's opaque control: must be the control's colour.
         bool          sceneThrough{false};
         bool          controlOver{false};
-        bool          pageOwnsInput{false};  ///< The toolkit gives the page, not the scene, a point over a transparent area.
+        bool          pageOwnsInput{false};    ///< The toolkit gives the page, not the scene, a point over a transparent area.
+        bool          pageHasViewport{false};  ///< The page was laid out with a size: `innerWidth`, `innerHeight` and `devicePixelRatio`.
         std::string   diagnostic{};
     };
+    /// The opacity of the window while it is being qualified: one step of the 255 GTK keeps.
+    static constexpr double probeOpacity = 0.004;
     /// Qualifies the overlay layout on this window and display: loads a probe page with a transparent background and an opaque
     /// control over a scene of a known colour, renders the widget tree and reads the pixels back. `overlay` is offered only if the
     /// scene shows through the page, the control is drawn over the scene, and the page receives the inputs. On the interface
     /// thread, with the window shown. The outcome stays in `overlayProof()`; a refusal has its reason there and in `offer()`.
+    ///
+    /// The proof takes more than a second and paints test colours: the window is all but transparent meanwhile, and gets its
+    /// opacity back before this returns. A window shown before the call therefore appears once the display is judged.
     ///
     /// `probePage` replaces the page of the proof: for a test that must see a page which hides the scene refused.
     std::expected<OverlayProof, std::string>         qualifyOverlay(std::string probePage = {});
@@ -921,6 +941,28 @@ public:
         api().widgetSizeRequest(picture, width, height);
         api().windowSize(window, width + (settings.layout == Layout::overlay ? 0 : settings.panelWidth), height);
     }
+    /// Asks the compositor to make the window cover its monitor, or to give it back its size. It is a request: it takes effect
+    /// after some turns of the loop, when the geometry published to the session follows, and a display without a window
+    /// manager (a bare X server) ignores it. Interface thread; nothing once the window is closed.
+    void setFullscreen(bool on) {
+        if (window)
+            on ? api().windowFullscreen(window) : detail::gtk().unfullscreen(window);
+    }
+    /// Whether the window covers its monitor now, as the compositor says. Interface thread.
+    [[nodiscard]] bool isFullscreen() {
+        return window && detail::gtk().isFullscreen(window) != 0;
+    }
+    /// The title of the window. Interface thread; nothing once the window is closed.
+    void setTitle(const std::string& title) {
+        if (window)
+            api().windowTitle(window, title.c_str());
+    }
+    /// The `GtkWindow*` of this window, for what the adapter does not offer. Null once the window is closed. Use it on the
+    /// interface thread only, and do not keep it: GTK destroys it when the window closes. It stays the adapter's: do not
+    /// destroy it, change its child or disconnect its handlers.
+    [[nodiscard]] void* nativeHandle() const noexcept {
+        return window;
+    }
     /// The size of the picture, in logical units, as GTK allocated it.
     [[nodiscard]] std::pair<int, int> pictureSize() {
         return picture ? std::pair{detail::gtk().widgetWidth(picture), detail::gtk().widgetHeight(picture)} : std::pair{0, 0};
@@ -950,7 +992,10 @@ private:
         webkitgtk::initialize(settings.sandbox);
         auto& a = api();
         auto& g = detail::gtk();
-        window  = a.windowNew();
+        if (settings.darkTheme)
+            if (const auto preferences = a.settingsDefault())
+                a.objectSet(preferences, "gtk-application-prefer-dark-theme", *settings.darkTheme ? 1 : 0, nullptr);
+        window = a.windowNew();
         a.windowTitle(window, settings.title.c_str());
         a.windowSize(window, settings.width, settings.height);
         const bool overlay = settings.layout == Layout::overlay;
@@ -1195,6 +1240,26 @@ private:
     }
     /// True when the event stops here.
     bool routeEvent(Object event);
+    /// The pointer passed from the page to the scene: the web view is told it left, as it is when the pointer leaves the
+    /// widget, so that the page's hover ends, `:hover` included (#1049).
+    void leavePage() {
+        if (views.empty())
+            return;
+        auto&      g           = detail::gtk();
+        auto&      a           = api();
+        const auto controllers = g.observeControllers(views.back());
+        for (unsigned index = 0, count = g.itemCount(controllers); index < count; ++index)
+            if (const auto controller = g.itemAt(controllers, index)) {
+                if (g.isA(controller, g.motionControllerType()))
+                    a.emitByName(controller, "leave");
+                a.unref(controller);
+            }
+        a.unref(controllers);
+    }
+    void follow(const graphics::Route& route) {
+        if (route.leavePage)
+            leavePage();
+    }
     void releaseInputs(graphics::ReleaseCause cause) {
         if (!input)
             return;
@@ -1381,6 +1446,11 @@ inline bool Window::routeEvent(Object event) {
     static_cast<void>(input.update());
     const auto position = positionOf(event);
     const auto type     = g.eventType(event);  // GdkEventType
+    // GdkModifierType: shift 0, control 2, alt 3, super 26, meta 28.
+    const auto         state = g.eventState(event);
+    const std::uint8_t keys  = static_cast<std::uint8_t>(
+        ((state & (1U << 0)) ? graphics::modifier::shift : 0U) | ((state & (1U << 2)) ? graphics::modifier::control : 0U)
+        | ((state & (1U << 3)) ? graphics::modifier::alt : 0U) | ((state & ((1U << 26) | (1U << 28))) ? graphics::modifier::meta : 0U));
     // The pointer events GTK makes of a touch follow what the touch did.
     // A release goes where its press went, even once the touch itself has ended.
     if (type >= 1 && type <= 3 && g.eventEmulated(event)) {
@@ -1398,7 +1468,8 @@ inline bool Window::routeEvent(Object event) {
             if (!position)
                 return false;
             lastPointer      = *position;
-            const auto route = input.router->pointer(mouse.move(lastPointer, now()));
+            const auto route = input.router->pointer(mouse.move(lastPointer, now(), keys));
+            follow(route);
             return mouse.buttons() != 0 ? mouseOwner != Recipient::page : route.to != Recipient::page;
         }
         case 2:    // button press
@@ -1412,12 +1483,13 @@ inline bool Window::routeEvent(Object event) {
                 return false;  // a button the router has no bit for is the page's
             if (type == 2) {
                 const bool first = mouse.buttons() == 0;
-                const auto route = input.router->pointer(mouse.down(button, lastPointer, now()));
+                const auto route = input.router->pointer(mouse.down(button, lastPointer, now(), keys));
+                follow(route);
                 if (first)
                     mouseOwner = route.to;
                 return mouseOwner != Recipient::page;
             }
-            if (const auto up = mouse.up(button, lastPointer, now()))
+            if (const auto up = mouse.up(button, lastPointer, now(), keys))
                 static_cast<void>(input.router->pointer(*up));
             // A release whose press was not seen goes to the page, which may have had it before the routing.
             const bool stops = mouseOwner && *mouseOwner != Recipient::page;
@@ -1427,7 +1499,7 @@ inline bool Window::routeEvent(Object event) {
         }
         case 7:  // the pointer left the window
             if (mouse.buttons() == 0)
-                static_cast<void>(input.router->pointer(mouse.leave(lastPointer, now())));
+                static_cast<void>(input.router->pointer(mouse.leave(lastPointer, now(), keys)));
             return false;
         case 15: {  // scroll: an event that says no position is where the pointer was last seen
             if (position)
@@ -1443,7 +1515,7 @@ inline bool Window::routeEvent(Object event) {
                 dy = direction == 0 ? -1.0 : direction == 1 ? 1.0 : 0.0;
                 dx = direction == 2 ? -1.0 : direction == 3 ? 1.0 : 0.0;
             }
-            const auto route = input.router->wheel({.position = lastPointer, .deltaX = dx * unit, .deltaY = dy * unit, .time = now()});
+            const auto route = input.router->wheel({.position = lastPointer, .deltaX = dx * unit, .deltaY = dy * unit, .time = now(), .modifiers = keys});
             return route.to != Recipient::page;
         }
         case 16:  // the grab is taken away: every gesture in progress ends
@@ -1456,18 +1528,20 @@ inline bool Window::routeEvent(Object event) {
             if (!position)
                 return false;
             const auto contact = (graphics::ContactId{1} << 63) | static_cast<graphics::ContactId>(reinterpret_cast<std::uintptr_t>(g.eventSequence(event)));
-            graphics::PointerEvent touch{.contact  = contact,
-                                         .type     = g.eventTool(event) ? graphics::PointerType::pen : graphics::PointerType::touch,
-                                         .phase    = type == 17   ? PointerPhase::began
-                                                     : type == 18 ? PointerPhase::moved
-                                                     : type == 19 ? PointerPhase::ended
-                                                                  : PointerPhase::cancelled,
-                                         .position = *position,
-                                         .buttons  = type < 19 ? 1U : 0U,
-                                         .time     = now()};
+            graphics::PointerEvent touch{.contact   = contact,
+                                         .type      = g.eventTool(event) ? graphics::PointerType::pen : graphics::PointerType::touch,
+                                         .phase     = type == 17   ? PointerPhase::began
+                                                      : type == 18 ? PointerPhase::moved
+                                                      : type == 19 ? PointerPhase::ended
+                                                                   : PointerPhase::cancelled,
+                                         .position  = *position,
+                                         .buttons   = type < 19 ? 1U : 0U,
+                                         .time      = now(),
+                                         .modifiers = keys};
             if (double pressure = 0; g.eventAxis(event, 5 /*GDK_AXIS_PRESSURE*/, &pressure))
                 touch.pressure = pressure;
             const auto route = input.router->pointer(touch);
+            follow(route);  // a touch of the scene ends a hover of the mouse in the page
             if (type == 17)
                 touches[contact] = route.to;
             const auto found = touches.find(contact);
@@ -1488,10 +1562,10 @@ inline bool Window::routeEvent(Object event) {
             const double grown = phase == 0 || pinchedTo <= 0 ? 0.0 : scale / pinchedTo - 1.0;
             pinchedTo          = scale;
             const auto route   = input.router->gesture(
-                {.kind = graphics::GestureKind::magnify, .phase = read, .position = lastPointer, .delta = grown, .time = now()});
+                {.kind = graphics::GestureKind::magnify, .phase = read, .position = lastPointer, .delta = grown, .time = now(), .modifiers = keys});
             if (const double turned = g.pinchAngle(event); turned != 0.0 || read != graphics::GesturePhase::changed)
-                static_cast<void>(
-                    input.router->gesture({.kind = graphics::GestureKind::rotate, .phase = read, .position = lastPointer, .delta = turned, .time = now()}));
+                static_cast<void>(input.router->gesture(
+                    {.kind = graphics::GestureKind::rotate, .phase = read, .position = lastPointer, .delta = turned, .time = now(), .modifiers = keys}));
             if (phase == 0)
                 pinchOwner = route.to;
             return pinchOwner != Recipient::page;
@@ -1619,6 +1693,24 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
             flag = false;
         }
     } qualifyingNow{qualifying};
+    // The probe paints flat test colours in the window (#1050): it does so at an opacity nobody sees, and the window gets
+    // back the opacity it had, on every way out. Not 0: GTK then draws nothing, and WebKit would wait for a frame for ever.
+    // What the renderer composites is read from the content, which the window's opacity does not reach.
+    struct Unseen {
+        std::shared_ptr<bool> alive;
+        const Object&         toplevel;
+        const double          before;
+        Unseen(std::shared_ptr<bool> windowAlive, const Object& target)
+            : alive(std::move(windowAlive)), toplevel(target), before(detail::gtk().widgetGetOpacity(target)) {
+            api().widgetOpacity(target, std::min(before > 0 ? before : 1.0, probeOpacity));
+        }
+        ~Unseen() {
+            if (*alive && toplevel)  // the user may have closed the window during the probe
+                api().widgetOpacity(toplevel, before);
+        }
+        Unseen(const Unseen&)            = delete;
+        Unseen& operator=(const Unseen&) = delete;
+    } unseen{aliveFlag, window};
     // The upload is B, G, R, A in memory whatever the byte order of the machine.
     const auto putBgra = [](std::uint8_t* where, std::uint32_t argb) {
         where[0] = static_cast<std::uint8_t>(argb);
@@ -1639,7 +1731,7 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
                                                   "background:#e01010'></button></body></html>";
     webfront::detail::BoundContentPolicy rules{"http://127.0.0.1:9002/"};
     OverlayProof                         proof;
-    std::string                          why;
+    std::string                          why, viewportReport;
     {
         View probe{
             *this,
@@ -1654,6 +1746,14 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
         };
         while (g.isLoading(probe.widget()) && std::chrono::steady_clock::now() < limit)
             turn();
+        // A view laid out on a 0 x 0 viewport draws the probe's absolutely placed control all the same (#1048): the page
+        // itself says whether it was given a size.
+        const auto viewport   = evaluate("(()=>{const v=[innerWidth,innerHeight,devicePixelRatio];"
+                                         "return (v.every(n=>Number.isFinite(n)&&n>0)?'ok ':'no ')+v.join()})()",
+                                         std::chrono::seconds(5));
+        proof.pageHasViewport = viewport && viewport->starts_with("ok ");
+        viewportReport        = viewport ? "innerWidth, innerHeight, devicePixelRatio: " + viewport->substr(std::min<std::size_t>(3, viewport->size()))
+                                         : "it did not say";
         // WebKit paints a frame or two after the load: draw again until what the renderer shows is the expected composition, or the
         // time is out. A sample point that is on neither the control nor its margin: the scene shows there, at every accepted size.
         const double sceneX = size.first - 20.0, sceneY = size.second - 20.0;
@@ -1708,6 +1808,8 @@ inline std::expected<Window::OverlayProof, std::string> Window::qualifyOverlay(s
             why += "the control is not drawn over the scene (read " + std::to_string(proof.control) + "); ";
         if (!proof.pageOwnsInput)
             why += "the page does not receive the inputs over it; ";
+        if (!proof.pageHasViewport)
+            why += "the page was given no viewport (" + viewportReport + "); ";
     }
     proof.diagnostic = why;
     overlayResult    = proof;

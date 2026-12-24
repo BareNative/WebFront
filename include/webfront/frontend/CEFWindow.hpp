@@ -15,9 +15,11 @@
 
 #if defined(WEBFRONT_EMBED_CEF)
 
+    #include "cef_browser.h"
     #include "cef_menu_model.h"
     #include "cef_menu_model_delegate.h"
     #include "cef_task.h"
+    #include "views/cef_browser_view.h"
     #include "views/cef_display.h"
     #include "views/cef_label_button.h"
     #include "views/cef_menu_button.h"
@@ -30,6 +32,7 @@
     #endif
 
     #include <cstdlib>
+    #include <filesystem>
     #include <map>
     #include <memory>
     #include <string>
@@ -450,11 +453,14 @@ public:
                 .contextMenu = true,
     #if defined(__linux__)
                 .tray            = frontend::detail::sni::StatusNotifierItem::available(),
-                .globalShortcuts = frontend::detail::x11::GlobalShortcuts::available()};
+                .globalShortcuts = frontend::detail::x11::GlobalShortcuts::available(),
     #else
                 .tray            = false,
-                .globalShortcuts = false};
+                .globalShortcuts = false,
     #endif
+                .title       = true,
+                .screens     = placed,
+                .fileDialogs = true};
     }
     [[nodiscard]] std::expected<WindowPlacement, frontend::WindowFailure> placement() override {
         if (!window)
@@ -526,6 +532,24 @@ public:
         if (minimumSizeChanged)
             minimumSizeChanged(width, height);
         window->InvalidateLayout();
+        return {};
+    }
+    [[nodiscard]] std::expected<std::vector<frontend::ScreenArea>, frontend::WindowFailure> screenAreas() override {
+        if (!positionable())
+            return std::unexpected(frontend::WindowFailure::unsupported);
+        return screens();
+    }
+    [[nodiscard]] std::expected<std::string, frontend::WindowFailure> title() override {
+        if (!window)
+            return std::unexpected(frontend::WindowFailure::closed);
+        return window->GetTitle().ToString();
+    }
+    frontend::WindowStatus setTitle(std::string_view title) override {
+        if (!frontend::validTitle(title))
+            return std::unexpected(frontend::WindowFailure::invalid);
+        if (!window)
+            return closed();
+        window->SetTitle(CefString(std::string(title)));
         return {};
     }
     frontend::WindowStatus setMenu(const Menu& menu, Selected selected) override {
@@ -648,7 +672,62 @@ protected:
         return {};
     }
 
+    frontend::WindowStatus runFileDialog(const frontend::FileDialog& dialog, FilesChosen chosen) override {
+        using Kind = frontend::FileDialog::Kind;
+        if (!window || !view)
+            return closed();
+        const auto page    = view->AsBrowserView();
+        const auto browser = page ? page->GetBrowser() : nullptr;
+        if (!browser)
+            return closed();
+        const auto mode = dialog.kind == Kind::save       ? FILE_DIALOG_SAVE
+                          : dialog.kind == Kind::folder   ? FILE_DIALOG_OPEN_FOLDER
+                          : dialog.kind == Kind::openMany ? FILE_DIALOG_OPEN_MULTIPLE
+                                                          : FILE_DIALOG_OPEN;
+        // One entry per kind of file: "name|.ext;.ext".
+        std::vector<CefString> filters;
+        for (const auto& kind : dialog.filters) {
+            std::string entry = kind.name + "|";
+            for (const auto& extension : kind.extensions)
+                entry += (entry.back() == '|' ? "." : ";.") + extension;
+            filters.emplace_back(entry);
+        }
+        // The folder shown first and the name proposed travel as one path; a folder alone ends with a separator.
+        // A path is wide on Windows, where its narrow form is not UTF-8.
+        const auto proposed = std::filesystem::path(std::u8string(dialog.suggestedName.begin(), dialog.suggestedName.end()));
+        const auto initial  = dialog.directory.empty() ? proposed : dialog.directory / proposed;
+        browser->GetHost()->RunFileDialog(mode, dialog.title, CefString(initial.native()), filters, new FileAnswer(std::move(chosen)));
+        return {};
+    }
+
 private:
+    /// Receives what a file dialog answers, on the interface thread.
+    class FileAnswer : public CefRunFileDialogCallback {
+    public:
+        explicit FileAnswer(FilesChosen handler) : chosen(std::move(handler)) { }
+        void OnFileDialogDismissed(const std::vector<CefString>& files) override {
+            try {
+                std::vector<std::filesystem::path> paths;
+                for (const auto& file : files)
+    #if defined(_WIN32)
+                    paths.emplace_back(file.ToWString());
+    #else
+                    paths.emplace_back(file.ToString());
+    #endif
+                if (const auto handler = std::exchange(chosen, {}))
+                    handler(std::move(paths));
+            } catch (...) {
+                try {
+                    log::error("CEF: a file dialog handler failed");
+                } catch (...) { }
+            }
+        }
+
+    private:
+        FilesChosen chosen;
+        IMPLEMENT_REFCOUNTING(FileAnswer);
+    };
+
     class Dismiss : public CefTask {
     public:
         explicit Dismiss(CefRefPtr<CefContextMenu> dismissed) : menu(std::move(dismissed)) { }

@@ -17,12 +17,24 @@ on:
         description: 'Also run GCC 13 ARM64 and its ASan/UBSan fast tests'
         type: boolean
         default: false
+      msvc_2022:
+        description: 'Also build with MSVC 14.44 (Visual Studio 2022) and run the fast tests'
+        type: boolean
+        default: false
       cef_arm64:
         description: 'Also run the CEF linuxarm64 browser integration (GCC 13)'
         type: boolean
         default: false
       webkitgtk_arm64:
         description: 'Also run the WebKitGTK aarch64 browser integration (GCC 13)'
+        type: boolean
+        default: false
+      footprint:
+        description: 'Also record the binary size and memory of the smallest WebKitGTK application'
+        type: boolean
+        default: false
+      riscv64:
+        description: 'Also run the unit scenarios built for riscv64 under QEMU'
         type: boolean
         default: false
       jetson_orin_measure_only:
@@ -53,6 +65,9 @@ concurrency:
 env:
   CPM_SOURCE_CACHE: ${{ github.workspace }}/.cache/CPM
   SCCACHE_GHA_ENABLED: 'true'
+  # A dispatched run reads the compiler cache and writes nothing to it: under its branch's reference no other run would read
+  # its objects, and they evicted those of develop from a cache of 10 GB (#966).
+  SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'workflow_dispatch' && 'READ_ONLY' || 'READ_WRITE' }}
   # The full tier of the desktop jobs (weekly, pull requests into and pushes to master, manual dispatch with repeat_desktop_tests)
   # also runs the MSVC code analysis and compiles the examples; a pull request into develop does neither (#435, docs/BUILD_TIME_STUDY.md).
   FULL_TIER: ${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)) && 'true' || 'false' }}
@@ -221,7 +236,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       # GCC 16, WebKitGTK, lcov, Ninja and Xvfb come from the container image (.github/docker/linux-ci.Dockerfile).
       - name: Setup Xcode
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: latest
@@ -249,10 +264,18 @@ jobs:
           -DWEBFRONT_MSVC_ANALYZE=${{ env.WEBFRONT_MSVC_ANALYSIS == 'true' && 'ON' || 'OFF' }}
           ${{ runner.os == 'Windows' && github.event_name == 'pull_request' && env.FULL_TIER != 'true' && '"-DCMAKE_CXX_FLAGS_RELEASE=/Od /Ob0 /DNDEBUG /wd4702" -DWEBFRONT_WEBTEST_OPTIMIZE=ON' || '' }}
           ${{ matrix.options }}
+      # The phase durations of the job summary (#966): separate steps, so that the commands they time are unchanged.
+      - name: Start the build timer
+        shell: bash
+        run: echo "WEBFRONT_BUILD_START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Build
         # A pull request stops at the first failed unit (Ninja's default): 21 Windows builds went on to the end after a few
         # MSVC-only errors (#966). Pushes and the full tier keep going, to list every error.
         run: cmake --build build --config ${{ matrix.build_type }} --parallel 4 ${{ runner.os == 'Windows' && (github.event_name != 'pull_request' || env.FULL_TIER == 'true') && '-- -k 0' || '' }}
+      - name: Stop the build timer
+        if: ${{ !cancelled() && env.WEBFRONT_BUILD_START != '' }}
+        shell: bash
+        run: echo "WEBFRONT_BUILD_SECONDS=$(( $(date +%s) - WEBFRONT_BUILD_START ))" >> "$GITHUB_ENV"
       - name: Ensure WebView2 Evergreen runtime
         if: runner.os == 'Windows'
         shell: pwsh
@@ -281,10 +304,13 @@ jobs:
             Write-Host "WebView2 runtime $version at $($executable.FullName)"
           }
       # The fast tier (docs/TEST_TIERS.md): unit tests only, so a plain regression is reported before the browser suite starts.
+      - name: Start the test timer
+        shell: bash
+        run: echo "WEBFRONT_TEST_START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Fast tests
         shell: bash
         run: >-
-          ctest --test-dir build -C ${{ matrix.build_type }} -L fast ${{ env.WEBFRONT_CONFIGURATION != 'true' && '-LE configuration' || '' }}
+          ctest --test-dir build -C ${{ matrix.build_type }} -L fast -LE '${{ runner.os == 'Linux' && (env.WEBFRONT_CONFIGURATION == 'true' && '^$' || '^configuration$') || (env.WEBFRONT_CONFIGURATION == 'true' && '^repository$' || '^(configuration|repository)$') }}'
           --parallel 4 --output-on-failure --no-tests=error --output-junit "$PWD/build/fast-results.xml"
       - name: Test C++ and native browser integration
         id: desktop_suite
@@ -294,8 +320,12 @@ jobs:
         run: >-
           cmake -DBUILD_DIR=build -DCONFIG=${{ matrix.build_type }}
           -DREPEAT=${{ (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests) && inputs.desktop_passes || ((github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master')) && '3' || '1') }}
-          '-DLABEL_EXCLUDE=${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)) && 'none' || (env.WEBFRONT_CONFIGURATION == 'true' && '^(portability|fast)$' || '^(portability|fast|configuration)$') }}'
+          '-DLABEL_EXCLUDE=${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)) && 'none' || (runner.os == 'Linux' && (env.WEBFRONT_CONFIGURATION == 'true' && '^(portability|fast)$' || '^(portability|fast|configuration)$') || (env.WEBFRONT_CONFIGURATION == 'true' && '^(portability|fast|repository)$' || '^(portability|fast|configuration|repository)$')) }}'
           -P test/cmake/RunTestSuite.cmake
+      - name: Stop the test timer
+        if: ${{ !cancelled() && env.WEBFRONT_TEST_START != '' }}
+        shell: bash
+        run: echo "WEBFRONT_TEST_SECONDS=$(( $(date +%s) - WEBFRONT_TEST_START ))" >> "$GITHUB_ENV"
       # The installer of the embedded Life example (docs/DISTRIBUTION.md), from the provider that the developer journey of the
       # tests above wrote with wf embed: built, installed, checked and removed on this runner.
       - name: Ensure NSIS
@@ -316,6 +346,15 @@ jobs:
           cmake --build build-life --parallel 4
           cmake --build build-life --target package
           cmake -DPACKAGE_DIR="$workspace/build-life" -P test/cmake/CheckLifeInstaller.cmake
+      # The interface of the Game of Life that wf embed generated, for the Android example (android-life).
+      - name: Retain the Life interface
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: life-ui-header
+          path: build/jp/generated/LifeUI.hpp
+          retention-days: 1
+          if-no-files-found: error
       - name: Retain the Life installer
         uses: actions/upload-artifact@v4
         with:
@@ -334,10 +373,11 @@ jobs:
         working-directory: build
         run: |
           set -euo pipefail
-          # lcov 2 on Ubuntu 26.04 rejects the benign line/function hit inconsistencies GCC emits for templates.
+          # lcov 2 on Ubuntu 26.04 rejects the benign line/function hit inconsistencies GCC emits for templates,
+          # and checks them again each time it reads the trace: every command says to ignore them, the listing included.
           lcov --rc lcov_json_module=JSON::XS --ignore-errors inconsistent,inconsistent --gcov-tool gcov-16 --capture --directory . --output-file coverage.info
           lcov --ignore-errors inconsistent,inconsistent --remove coverage.info '/usr/*' '*/examples/*' --output-file coverage.info
-          lcov --list coverage.info
+          lcov --ignore-errors inconsistent,inconsistent --list coverage.info
       - name: Collect macOS browser crash diagnostics
         if: failure() && runner.os == 'macOS'
         timeout-minutes: 1
@@ -357,6 +397,19 @@ jobs:
         if: always()
         shell: bash
         run: sccache --show-stats
+      # Durations, the ten slowest cases, the compiler and the cache hits, on the run's summary page (#966). The image
+      # without Python would only lose the summary: the step never fails the job.
+      - name: Summarize timings
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          python="$(command -v python3 || command -v python)"
+          sccache --show-stats --stats-format=json > sccache-stats.json || true
+          "$python" test/tools/CiTimings.py --title "Desktop job on ${{ runner.os }}" --build-dir build \
+            --junit 'build/fast-results.xml' 'build/test-results-*.xml' --sccache-stats sccache-stats.json \
+            --phase "Build=${WEBFRONT_BUILD_SECONDS:-}" --phase "Test steps=${WEBFRONT_TEST_SECONDS:-}" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Retain test timings and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -398,7 +451,7 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       - name: Setup Xcode
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: latest
@@ -437,8 +490,105 @@ jobs:
             build_type: Release
             test_env: {WEBFRONT_CODE_MEMORY_MIB: '1024'}
             options: -DWEBFRONT_EMBED_WKWEBVIEW=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WKWebView
-    runs-on: ${{ matrix.os }}
+    # A Mac of the maintainer takes the macOS jobs when GitHub gives them no runner: it then names itself in this variable,
+    # for one run (.github/macos-runner, .github/CONTRIBUTING.md). Without it, every job goes to the hosted runners.
+    runs-on: ${{ matrix.os == 'macos-26' && fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || matrix.os }}
     steps: *desktop-steps
+
+  # iOS and iPadOS on the simulator (#1098, docs/IOS.md): the unit scenarios that need nothing of a desktop, and real applications
+  # that load their page and bridge without any socket, lose their web content process and go to the background. Standard tier.
+  # Nothing here runs on a device; docs/PROJECT_STATUS.md says what that leaves unqualified.
+  ios-simulator:
+    if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
+    permissions:
+      contents: read
+    runs-on: ${{ fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || 'macos-26' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-ios-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-ios-${{ runner.os }}-
+      - name: Report the toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes available
+      - name: Boot a simulator
+        id: simulator
+        run: echo "udid=$(test/mobile/BootSimulator.sh)" >> "$GITHUB_OUTPUT"
+      - name: Configure
+        run: cmake -S test/mobile -B build-ios -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/ios.cmake" -DENABLE_CACHE=OFF
+      - name: Build
+        run: cmake --build build-ios --parallel
+      - name: Unit scenarios on the simulator
+        run: test/mobile/RunUnitScenarios.sh "$PWD/build-ios/webfront_mobile_tests" "${{ steps.simulator.outputs.udid }}"
+      - name: Page, resources and bridge without a socket
+        run: test/mobile/RunUIKitDirectView.sh "$PWD/build-ios/webfront_uikit_direct_view.app" "${{ steps.simulator.outputs.udid }}"
+      - name: Lost web process, background and foreground
+        run: test/mobile/RunUIKitLifecycle.sh "$PWD/build-ios/webfront_uikit_lifecycle.app" "${{ steps.simulator.outputs.udid }}"
+      - name: Hello World example
+        run: test/mobile/RunIosExamples.sh "$PWD/build-ios-examples" "${{ steps.simulator.outputs.udid }}"
+
+  # The library and its unit scenarios with the Android NDK, run on an x86_64 emulator (API 35) with the library's API 28 floor
+  # (ADR-022, docs/CROSS_COMPILING.md). Each scenario runs in a process of its own, as CTest does on a desktop.
+  android-emulator:
+    if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_NDK_VERSION: 30.0.14904198
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-android-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-android-${{ runner.os }}-
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the NDK, the emulator and its system image
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION" platform-tools emulator "system-images;android-35;google_apis;x86_64" >/dev/null
+      - name: Configure
+        run: >-
+          cmake -S test/mobile -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION/build/cmake/android.toolchain.cmake"
+          -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-28 -DENABLE_CACHE=OFF
+          -DWEBFRONT_MOBILE_SOURCE_DIR=/data/local/tmp/webfront-src
+      - name: Build
+        run: cmake --build build-android --parallel
+      - name: Build for arm64-v8a
+        run: >-
+          cmake -S test/mobile -B build-android-arm64 -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION/build/cmake/android.toolchain.cmake"
+          -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DENABLE_CACHE=OFF
+          -DWEBFRONT_MOBILE_SOURCE_DIR=/data/local/tmp/webfront-src
+          && cmake --build build-android-arm64 --parallel
+      - name: Boot an emulator
+        id: emulator
+        run: |
+          serial=$(test/mobile/BootEmulator.sh)
+          echo "serial=$serial" >> "$GITHUB_OUTPUT"
+      - name: Unit scenarios on the emulator
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          test/mobile/RunAndroidUnitScenarios.sh "$PWD/build-android/webfront_mobile_tests" "${{ steps.emulator.outputs.serial }}"
 
   # The Windows pull requests compile without optimization (desktop-native, Configure), so the push to develop, which keeps
   # /O2, leaves nothing they can reuse in the compiler cache. This build does: same options as theirs, no tests, and no pull
@@ -487,12 +637,90 @@ jobs:
         if: always()
         run: sccache --show-stats
 
+  # The footprint of the smallest embedded window on Linux x86-64 (#498, docs/PERFORMANCE.md): binary size and memory of
+  # its process tree, built as distributed. Figures to compare from one week to the next, never a check: under Xvfb the
+  # page is rendered in software, so the start-up times are not those of a desktop.
+  footprint:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.footprint)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-sandbox-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-sandbox-${{ runner.os }}-
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - name: Install WebKitGTK, its sandbox and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ ninja-build pkg-config xvfb xauth libwebkitgtk-6.0-dev bubblewrap xdg-dbus-proxy
+      # As the job webkitgtk-sandbox does: an application ships an AppArmor profile, this disposable runner lifts the restriction.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build the baseline as distributed
+        run: |
+          cmake -S test/tools/startup-baseline -B build-baseline -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
+            -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_DISTRIBUTION=ON -DENABLE_CACHE=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          cmake --build build-baseline --parallel 4
+          strip -s build-baseline/WebFrontStartupBaseline
+      - name: Measure it
+        shell: bash
+        run: |
+          set -euo pipefail
+          xvfb-run -a python3 test/tools/StartupBenchmark.py --program build-baseline/WebFrontStartupBaseline \
+            --runs 5 --temperature cold --json footprint.json | tee footprint.txt
+          { echo '### Footprint of the smallest window (Linux x86-64, Xvfb)'; echo; echo '```'; cat footprint.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain the figures
+        uses: actions/upload-artifact@v4
+        with:
+          name: footprint-linux-x86_64
+          path: footprint.json
+          retention-days: 90
+          if-no-files-found: error
+
+  # The unit scenarios of test/mobile/, cross-compiled for riscv64 and run under QEMU (#498, docs/CROSS_COMPILING.md): a
+  # strict-alignment target that no other job builds for. A portability check: weekly, into master, or on dispatch.
+  riscv64-qemu:
+    if: >-
+      github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') ||
+      (github.event_name == 'workflow_dispatch' && inputs.riscv64)
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 60
+    steps:
+      # Before the checkout: without git in the container it would download an archive instead of the repository.
+      - name: Install the cross compiler and the emulator
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            g++-riscv64-linux-gnu qemu-user cmake ninja-build git ca-certificates
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the unit scenarios for riscv64
+        shell: bash
+        run: |
+          cmake -S test/mobile -B build-riscv64 -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/linux-riscv64.cmake" \
+            -DCMAKE_BUILD_TYPE=Release -DENABLE_CACHE=OFF -DWEBFRONT_MOBILE_SOURCE_DIR="$PWD"
+          cmake --build build-riscv64 --parallel 4
+      - name: Run each scenario under QEMU
+        shell: bash
+        env:
+          JOBS: '4'
+          WEBFRONT_TEST_TIMEOUT_FACTOR: '5'
+        run: test/mobile/RunEmulatedUnitScenarios.sh build-riscv64/webfront_mobile_tests qemu-riscv64 -L /usr/riscv64-linux-gnu
+
   # Portability tier: the library consumed from another project, across generators and compilers, with a cold compiler cache.
   # It runs weekly and on pull requests into master, where it is a required check (docs/TEST_TIERS.md).
   portability:
     if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)
     name: portability (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-26' && fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || matrix.os }}
     timeout-minutes: 30
     continue-on-error: ${{ matrix.experimental || false }}
     strategy:
@@ -539,6 +767,178 @@ jobs:
       - name: Portability tests
         shell: bash
         run: ctest --test-dir build -C Release -L portability --output-on-failure --no-tests=error
+
+  # The iOS consumer (#1097, #1098): a project built outside the repository from an installed WebFront and from the generated Swift
+  # Package, then run on the simulator. Part of the portability tier.
+  ios-consumer:
+    if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)
+    runs-on: ${{ fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || 'macos-26' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-ios-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-ios-${{ runner.os }}-
+      - name: Boot a simulator
+        id: simulator
+        run: echo "udid=$(test/mobile/BootSimulator.sh)" >> "$GITHUB_OUTPUT"
+      - name: Consumer from the installed package and the Swift Package
+        run: test/mobile/RunIosConsumer.sh "${{ steps.simulator.outputs.udid }}"
+
+  # The Android consumer (#1087): the AAR is built from an installation and published to a Maven directory, a project built outside the
+  # repository from that directory alone uses its headers, and runs on an emulator. Part of the portability tier.
+  android-consumer:
+    if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_NDK_VERSION: 30.0.14904198
+      GRADLE_VERSION: 9.9.4
+      GRADLE_SHA256: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-android-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-android-${{ runner.os }}-
+      - uses: ./.github/actions/gradle-android
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install Gradle, the NDK, CMake, the emulator and its system image
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+          echo "$GRADLE_SHA256  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION" "cmake;3.31.6" platform-tools emulator "system-images;android-35;google_apis;x86_64" >/dev/null
+      - name: Boot an emulator
+        id: emulator
+        run: |
+          serial=$(test/mobile/BootEmulator.sh)
+          echo "serial=$serial" >> "$GITHUB_OUTPUT"
+      - name: AAR and consumer
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export GRADLE="$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "sdk.dir=$ANDROID_HOME" > platform/android/local.properties
+          test/mobile/RunAndroidConsumer.sh "${{ steps.emulator.outputs.serial }}"
+
+  # The page, resources and bridge of AndroidWebViewFrontend in a real application on the emulator, with no socket and no permission
+  # (ADR-017): the counterpart of the iOS simulator's direct view, on every pull request.
+  android-direct-view:
+    if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_NDK_VERSION: 30.0.14904198
+      GRADLE_VERSION: 9.9.4
+      GRADLE_SHA256: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-android-view-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-android-view-${{ runner.os }}-
+      - uses: ./.github/actions/gradle-android
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install Gradle, the NDK, CMake, the emulator and its system image
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+          echo "$GRADLE_SHA256  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION" "cmake;3.31.6" platform-tools emulator "system-images;android-35;google_apis;x86_64" >/dev/null
+      - name: Boot an emulator
+        id: emulator
+        run: |
+          serial=$(test/mobile/BootEmulator.sh)
+          echo "serial=$serial" >> "$GITHUB_OUTPUT"
+      - name: AAR and direct view application
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export GRADLE="$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "sdk.dir=$ANDROID_HOME" > platform/android/local.properties
+          test/mobile/RunAndroidDirectView.sh "${{ steps.emulator.outputs.serial }}"
+      - name: Hello World example
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export GRADLE="$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" PATH="$ANDROID_HOME/platform-tools:$PATH"
+          test/mobile/RunAndroidExamples.sh "${{ steps.emulator.outputs.serial }}"
+
+  # The Game of Life of examples/android, with the interface that the developer journey of the desktop job embedded: built from the
+  # published AAR and started on the emulator (docs/ANDROID.md).
+  android-life:
+    needs: desktop
+    if: ${{ !cancelled() && needs.desktop.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_NDK_VERSION: 30.0.14904198
+      GRADLE_VERSION: 9.9.4
+      GRADLE_SHA256: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-android-life-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-android-life-${{ runner.os }}-
+      - uses: ./.github/actions/gradle-android
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install Gradle, the NDK, CMake, the emulator and its system image
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+          echo "$GRADLE_SHA256  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION" "cmake;3.31.6" platform-tools emulator "system-images;android-35;google_apis;x86_64" >/dev/null
+      - name: Boot an emulator
+        id: emulator
+        run: |
+          serial=$(test/mobile/BootEmulator.sh)
+          echo "serial=$serial" >> "$GITHUB_OUTPUT"
+      - name: Download the interface of the Game of Life
+        uses: actions/download-artifact@v4
+        with:
+          name: life-ui-header
+          path: ${{ runner.temp }}/life
+      - name: Hello World and the Game of Life
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export GRADLE="$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "sdk.dir=$ANDROID_HOME" > platform/android/local.properties
+          LIFE_ASSETS="$RUNNER_TEMP/life/LifeUI.hpp" test/mobile/RunAndroidExamples.sh "${{ steps.emulator.outputs.serial }}"
 
   # find_package(WebFront) from the vcpkg overlay port and from the Conan recipe (docs/DISTRIBUTION.md): each installs the
   # package, with the network it needs for the pinned archives, then a consumer configures and builds Hello World with the
@@ -664,6 +1064,53 @@ jobs:
           path: |
             build/Testing/Temporary/LastTest.log
             build-sanitizers/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
+
+  # MSVC 14.44 (#1168), the last toolset of Visual Studio 2022: the desktop jobs compile with Visual Studio 2026, which reports
+  # neither the same warnings nor the same errors. It builds the library, the examples, the WebView2 frontend and every test
+  # with warnings as errors, then runs the fast tier; the browser suites stay with the desktop jobs.
+  msvc-2022:
+    if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && (inputs.repeat_desktop_tests || inputs.msvc_2022))
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-extended-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-extended-${{ runner.os }}-
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        with:
+          vsversion: '2022'
+          toolset: '14.44'
+      # An image change must not move the compiler silently: fail unless this really is MSVC 14.44 (cl 19.44).
+      - name: Verify the compiler
+        shell: pwsh
+        run: |
+          Write-Host "Toolset $env:VCToolsVersion"
+          if ($env:VCToolsVersion -notlike '14.44.*') { Write-Host "::error::Expected MSVC 14.44, got $env:VCToolsVersion"; exit 1 }
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_ENABLE_TESTING=ON
+          -DENABLE_CACHE=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          -DWEBFRONT_TEST_UNITY_BATCH=4 -DWEBFRONT_MSVC_ANALYZE=OFF -DWEBFRONT_TEST_REPRODUCIBILITY=OFF
+      # Keeps going, to list every error.
+      - name: Build
+        run: cmake --build build --parallel 4 -- -k 0
+      - name: Fast tests
+        run: ctest --test-dir build -L fast --output-on-failure --no-tests=error --parallel 4
+      - name: Retain test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log-msvc-2022
+          path: build/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
 
   # CEF on Linux aarch64 (#524): the pinned CEF picks its linuxarm64 archive from the target, so the browser integration suite runs
@@ -828,7 +1275,7 @@ jobs:
   sanitizers:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'master')
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60  # a build with an empty compiler cache alone takes 43 minutes
     strategy:
       fail-fast: false
       matrix:

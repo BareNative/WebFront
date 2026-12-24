@@ -74,7 +74,7 @@ function(webfront_add_webview2_tests)
     target_link_libraries(webview2_lifecycle PRIVATE WebFront WebFront_warnings WebFront_options)
     foreach(mode repeated-show native-early-close navigation-diagnostic mta missing-runtime
                  closed-startup-timeout failed-startup-timeout late-navigation-failure runtime-ready
-                 file-choose file-cancel file-download script-dialogs first-frame present-timeout
+                 file-choose file-cancel file-download file-dialog-open file-dialog-save file-dialog-folder script-dialogs first-frame present-timeout
                  secondary-startup-timeout)
         add_test(NAME WebView2Lifecycle-${mode} COMMAND webview2_lifecycle ${mode})
         webfront_set_browser_test_properties("WebView2Lifecycle-${mode}" "${webtest_source_dir}" 45)
@@ -87,7 +87,7 @@ function(webfront_add_webview2_tests)
         add_executable(webview2_surface "${webtest_source_dir}/WebView2Surface.cpp")
         target_link_libraries(webview2_surface PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
         set(_webview2_surface_modes conformance scene resize zero-size hide scale page controller-failure replaced-session absent
-                                    overlay-qualify overlay-refused overlay-control overlay-input
+                                    overlay-qualify overlay-refused overlay-control overlay-remembered overlay-input
                                     input-regression input-regression-overlay
                                     input-regression-regions)
         if(_webview2_vulkan_include)

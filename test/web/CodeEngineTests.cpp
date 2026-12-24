@@ -7,6 +7,7 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: compiled as one unit with the case files, which instantiate the same application (CMakeLists.txt); keep one process per case
 
+#include "../driver/TerminationReport.hpp"  // an exception that ends the program is named on standard error, not left as 0xC0000409 (#1067)
 #include <webfront/WebFront.hpp>
 
 #include <iostream>
@@ -14,6 +15,7 @@
 
 int runCodeSandbox(int argc, char** argv);  // CodeSandboxTest.cpp: argv[1] may be --hidden
 int runCodeModeReplay();                    // CodeModeReplay.cpp
+int runWebProcessLoss();                    // WebProcessLossTest.cpp
 
 int main(int argc, char** argv) {
 #ifdef WEBFRONT_EMBED_CEF
@@ -25,6 +27,8 @@ int main(int argc, char** argv) {
         return runCodeSandbox(argc - 1, argv + 1);
     if (command == "replay")
         return runCodeModeReplay();
-    std::cerr << "usage: code_engine_tests sandbox [--hidden]|replay\n";
+    if (command == "process-loss")
+        return runWebProcessLoss();
+    std::cerr << "usage: code_engine_tests sandbox [--hidden]|replay|process-loss\n";
     return 2;
 }

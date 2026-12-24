@@ -1,26 +1,88 @@
+<div align="center">
+
 # <img src="images/webfront-icon.svg" width="24" height="24" alt=""> WebFront
 
+**La vitesse native du GPU. Une interface TypeScript moderne. Une bibliothèque C++23 header-only.**
 
-[![CI](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml/badge.svg?branch=develop)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Windows · MSVC](https://img.shields.io/badge/CI-Windows%20%C2%B7%20MSVC-0078D4)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![macOS · Apple Clang](https://img.shields.io/badge/CI-macOS%20%C2%B7%20Apple%20Clang-555555)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Linux · GCC](https://img.shields.io/badge/CI-Linux%20%C2%B7%20GCC-E95420)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Linux · aarch64](https://img.shields.io/badge/CI-Linux%20%C2%B7%20aarch64%20%C2%B7%20GCC%2013-E95420)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Jetson Orin](https://img.shields.io/badge/CI-Jetson%20Orin-76B900)](JETSON.md)
-[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C)](../CMakeLists.txt)
-[![Header-only](https://img.shields.io/badge/library-header--only-2EA043)](../include/)
+Votre moteur dessine dans une fenêtre native, à sa propre cadence. Par-dessus, une interface transparente et animée en TypeScript,<br>avec React ou les paquets navigateur de votre choix. Sans dépendance ni environnement de développement à installer : WebFront n’utilise ni Node.js ni npm.
 
 [English](../README.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
 
+[En images](#en-images) · [Fonctionnement](#comment-ça-marche) · [Construire avec un agent](#décrivez-linterface-votre-agent-la-construit) · [Hello World](#hello-world) · [Plateformes](#plateformes-et-déploiement) · [Site et livre](https://webfront.fr/fr/)
+
+<a href="https://github.com/ambroise-leclerc/ScanForge"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/hero.webp" width="100%" alt="ScanForge, une application WebFront : une galerie de cartes flotte sur une galaxie de points, le Mont-Saint-Michel s'assemble à partir de son nuage de points, puis ses couleurs changent en une onde partie du centre"></a>
+
+<sub><a href="https://github.com/ambroise-leclerc/ScanForge">ScanForge</a>, une application WebFront, enregistrée par le programme lui-même en temps réel. Vulkan dessine le relevé de 226 millions de points ; les cartes, le dock et les panneaux sont une page React. Données : LiDAR HD et orthophotos de l’IGN.</sub>
+
+[![CI](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml/badge.svg?branch=develop)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Windows · MSVC](https://img.shields.io/badge/CI-Windows%20%C2%B7%20MSVC-0078D4)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![macOS · Apple Clang](https://img.shields.io/badge/CI-macOS%20%C2%B7%20Apple%20Clang-555555)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Linux · GCC](https://img.shields.io/badge/CI-Linux%20%C2%B7%20GCC-E95420)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Linux · aarch64](https://img.shields.io/badge/CI-Linux%20%C2%B7%20aarch64%20%C2%B7%20GCC%2013-E95420)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Jetson Orin](https://img.shields.io/badge/CI-Jetson%20Orin-76B900)](JETSON.md)
+[![Android · API 28+](https://img.shields.io/badge/CI-Android%20%C2%B7%20API%2028%2B%20%C2%B7%20emulator-3DDC84)](ANDROID.md)
+[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C)](../CMakeLists.txt)
+[![Header-only](https://img.shields.io/badge/library-header--only-2EA043)](../include/)
+
+</div>
+
+## En images
+
+<table>
+<tr>
+<td width="50%"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/glass.webp" width="100%" alt="Le dock grossit sous le pointeur et les panneaux changent de forme au-dessus de la tour Eiffel"><br><b>Des panneaux transparents, un verre natif.</b> Le dock et les panneaux sont du HTML animé avec React et Motion. La page envoie leur contour au moteur, et une passe Vulkan courbe et floute la scène derrière eux.</td>
+<td width="50%"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/reveal.webp" width="100%" alt="Le nuage de points de San Francisco s'assemble depuis son centre"><br><b>13 milliards de points, lus à la demande.</b> La vue décide quelles parties de San Francisco lire. La page ne reçoit jamais un point : elle envoie des commandes et affiche la télémétrie. Données : USGS 3DEP.</td>
+</tr>
+</table>
+
+Pendant que la vue de San Francisco tourne, ScanForge dessine **25 millions de points en 9,5 ms de temps GPU par image, à 60 images par seconde**, dans une fenêtre de 1600 × 1000. C'est [sa propre mesure](https://github.com/ambroise-leclerc/ScanForge/blob/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/README.fr.md#comment-ça-marche), sous Linux avec une Radeon AI PRO R9700 et un écran virtuel à 60 Hz : 60 est donc le plafond. Les [mesures de WebFront](#rendu-gpu-natif) couvrent Windows, macOS et Linux.
+
+## Comment ça marche
+
+```mermaid
+flowchart LR
+    subgraph window ["Une fenêtre native"]
+        P["Page : TypeScript, React, transparente"]
+        S["Surface prêtée par WebFront"]
+    end
+    E["Votre moteur : Vulkan ou Metal, son propre thread"]
+    E -- "images, jamais par le pont" --> S
+    P -- "commandes typées" --> E
+    E -- "télémétrie typée" --> P
+```
+
+- **Natif là où cela compte.** Le moteur garde son GPU, son thread et sa cadence. Aucune image n'est encodée ni envoyée à la page, et une page bloquée pendant une seconde n'a pas arrêté la scène placée à côté dans nos [essais sous Windows et macOS](NATIVE_RENDERING_MATRIX.md).
+- **Moderne là où cela se voit.** Transparence et animations CSS, React, Motion, polices web : `wf` installe les paquets qui fonctionnent dans un navigateur et verrouille leurs versions.
+- **Header-only.** Incluez `<webfront/WebFront.hpp>`, liez `WebFront::WebFront` et embarquez l'interface terminée dans votre exécutable.
+
+**Où la page peut recouvrir la scène :** sous Windows et Linux, après un [contrôle](NATIVE_RENDERING_MATRIX.md) que l'application effectue sur l'écran utilisé. Sous macOS, WebFront place la page à côté de la scène, car l'API publique garde la vue web opaque. Sans moteur GPU, la même interface fonctionne sur toutes les [plateformes prises en charge](#plateformes-et-déploiement), dans une fenêtre native ou un navigateur.
+
+## Décrivez l'interface, votre agent la construit
+
+Les agents de programmation connaissent déjà TypeScript, CSS et React. WebFront leur donne le reste du cycle via MCP : créer, prévisualiser dans la fenêtre de votre application, vérifier les types par rapport à vos fonctions C++, tester et embarquer. Une demande peut être aussi courte que celle-ci :
+
+```text
+Ajoute en bas de la fenêtre un dock flottant qui grossit sous le pointeur, et un panneau
+translucide qui glisse pour choisir la palette et la taille des points. Utilise React et Motion,
+appelle la fonction C++ « viewer.set », garde le reste de la page transparent, puis vérifie,
+teste et affiche l'aperçu.
+```
+
+Vous changez une phrase et voyez le résultat dans l'aperçu ; les fonctions C++ et le moteur restent les vôtres. Toute la page de ScanForge (galerie, dock, panneaux, anglais et français) tient en **1 077 lignes** de TypeScript et de CSS. [Configurer votre agent →](#développer-avec-un-agent)
+
+## De la première fenêtre à l'exécutable
+
 WebFront est un framework d’interface utilisateur C++ qui produit des interfaces modernes et réactives. C’est une bibliothèque C++23 distribuée sous forme d’en-têtes : la logique de votre application reste en C++, l’interface se construit avec TypeScript, React et les paquets compatibles avec les navigateurs, et l’application terminée se distribue dans un seul exécutable.
 
-Avec `app.bootstrap("developer")`, l’application ouvre son propre environnement de développement. Dans cette fenêtre, `wf` compile l’interface, affiche un aperçu, vérifie les types et lance les tests Jasmine. Vous pouvez utiliser le terminal ou confier les mêmes opérations à un agent de programmation via MCP. Tout cela fonctionne sans Node.js ni npm.
+Avec `app.bootstrap("developer")`, l’application ouvre son propre environnement de développement. Dans cette fenêtre, `wf` compile l’interface, affiche un aperçu, vérifie les types et lance les tests Jasmine. Vous pouvez utiliser le terminal ou confier les mêmes opérations à un agent de programmation via MCP. Il n’y a ni dépendance ni environnement de développement à installer. WebFront compile, verrouille les versions et intègre dans l’exécutable de l’application les frameworks d’interface TypeScript comme React, Preact, Solid ou Lit, sans recourir à Node.js ni à npm.
 
 Une fois l’interface prête, embarquez ses ressources dans l’exécutable. Vous obtenez une application compacte et autonome qui fonctionne hors ligne, dans une fenêtre native ou, sur les systèmes embarqués et sans écran, via un navigateur web.
 
 <a href="#jeu-de-la-vie--du-calcul-c-à-lapplication-native"><img src="images/life-bootstrap.gif" width="100%" alt="Parcours du jeu de la vie : application C++, terminal wf, installation des dépendances et aperçu React"></a>
 
 L'animation présente le programme C++ et l'interface ; les temps d'attente sont condensés et l'aperçu agrandi pour la lisibilité. Le [parcours ci-dessous](#jeu-de-la-vie--du-calcul-c-à-lapplication-native) utilise les sources compilées du dépôt.
+
+## Ce que vous obtenez
 
 - **Développez avec un agent.** Via MCP, il peut créer l’interface, installer les paquets, afficher un aperçu, lancer les tests et embarquer les ressources. Selon les droits que vous lui accordez, il peut aussi inspecter l’application en cours d’exécution, interagir avec son interface et appeler les fonctions C++ de votre choix. [Développer avec un agent →](#développer-avec-un-agent) · [Automatisation →](#laisser-un-agent-piloter-votre-application)
 - **Voyez votre état C++ en direct.** Dans l’environnement de développement, des inspecteurs montrent les fonctions C++ enregistrées et leurs appels, les navigateurs connectés, les paquets verrouillés, la passerelle et les objets que vous déclarez avec `app.watch`, rafraîchis pendant que l’interface tourne. [Essayer avec le jeu de la vie →](#5-essayer-le-résultat) · [Watches →](WATCHES.md)
@@ -40,11 +102,44 @@ L'animation présente le programme C++ et l'interface ; les temps d'attente sont
 | Windows | Navigateur système, WebView2 natif, CEF optionnel | CI desktop avec MSVC ; WebView2 nécessite le runtime Evergreen |
 | macOS 13.3+ pour la fenêtre native | Navigateur système, WKWebView système, CEF optionnel | CI desktop avec AppleClang |
 | Linux | Navigateur système, WebKitGTK 6.0 natif, CEF optionnel | CI desktop avec GCC ; couverture Clang étendue |
+| iPhone et iPad (iOS 16.4+) | WKWebView système sous UIKit, sans socket | **Simulateur seulement** (CI `ios-simulator`, niveau S3) ; aucun appareil qualifié ; voir le [guide iOS](IOS.md) |
+| Android (API 28+) | WebView système dans une `Activity`, sans socket ni permission ; AAR de l'hôte et des en-têtes | **Émulateur en CI** (`android-emulator`, `android-direct-view`, `android-life`, niveau S3) et **une tablette qualifiée à la main** (Android 13, arm64) ; aucun autre appareil ; voir [Android](#android) |
 | Linux ARM64 / NVIDIA Jetson | Navigateur système, WebKitGTK ou CEF selon disponibilité | CI ARM64 avec GCC 13 et validation sur **Orin Nano Super 8 Go** ; voir le [guide Jetson](JETSON.md) |
 
 Conçu pour suivre le C++ standard sur les différentes plateformes, le cœur utilise ses mécanismes et un fournisseur réseau remplaçable. Le chemin navigateur système évite de lier un toolkit graphique ou un moteur de fenêtre web natif. La cible doit fournir un **compilateur et une bibliothèque standard C++23 adaptés, le réseau et les threads du système, ainsi qu'un navigateur**. GCC 13 est le minimum avec support au mieux ; la [politique de support](adr/ADR-022-profils-et-niveaux-de-support.md) précise les chaînes testées et leurs engagements.
 
 **Sans dépendance. Aucun runtime WebFront séparé.** Le cœur suit le modèle du réseau et de l'exécution du C++ standard. En attendant la standardisation et la disponibilité de ces mécanismes dans les bibliothèques standard, CMake fournit des implémentations externes épinglées : la couche réseau `stdnet` maintenue pour cette transition et, si nécessaire, `stdexec` pour les senders. Elles assurent l'intérim à la compilation ; aucun binaire de bibliothèque WebFront n'est à installer. Les fenêtres natives conservent les prérequis de leur plateforme ; CEF est optionnel. L'environnement de développement met ses outils et paquets vérifiés en cache au premier usage ; la version de production embarquée n'a besoin ni de ce cache ni des sources de l'interface.
+
+### Android
+
+WebFront s'exécute dans la WebView système d'une `Activity`, sans socket en écoute et sans permission `INTERNET` : les ressources de la page viennent du
+serveur de votre application par une connexion qui ne traverse aucun réseau, et le pont passe par un seul port de messages de la WebView (messages
+ArrayBuffer là où la WebView les porte, chaînes ailleurs). Votre C++ est compilé par votre propre construction NDK avec les en-têtes ; le seul code
+qui ne peut pas être un en-tête est un petit hôte Java, livré dans un **AAR** qui porte aussi les en-têtes sous forme de paquet Prefab sans binaire
+(aucune bibliothèque compilée, aucune permission).
+
+**Niveau de support.** Android est optionnel et **n'est pas encore un niveau supporté**. La CI le construit avec le NDK r30 (plancher API 28) et l'exécute sur un
+émulateur API 35 : les scénarios unitaires, puis une application réelle (ressources, pont, cycle de vie, boîtes de dialogue, sélecteur de fichiers, téléchargements,
+retour, clavier), Hello World et le jeu de la vie, construits depuis l'AAR seul. Une tablette (CUBOT Tab S9, Android 13, arm64-v8a, WebView 159) a été qualifiée à la
+main. Aucun autre appareil ne l'a été, et le temps que le système accorde avant de suspendre votre processus n'a pas été observé. Une page par application ; le MCP de
+l'application et le mode code ne sont pas proposés ; la suite Jasmine partagée ne s'exécute pas sur la vue directe. [PROJECT_STATUS.md](PROJECT_STATUS.md) donne le périmètre exact.
+
+**Essayer.** Depuis un dépôt cloné, avec le SDK Android, le NDK r30, JDK 17, Gradle 9, CMake 4 et un émulateur ou un appareil sur `adb` :
+
+```bash
+test/mobile/RunAndroidExamples.sh                       # construit l'AAR et Hello World, l'exécute, vérifie le pont
+WEBFRONT_EXAMPLES_VARIANT=release test/mobile/RunAndroidExamples.sh   # les constructions de production, qui doivent démarrer
+```
+
+**Dans votre application**, ajoutez l'AAR et activez Prefab, puis liez les en-têtes depuis votre projet CMake :
+
+```kotlin
+android { buildFeatures { prefab = true } }
+dependencies { implementation("org.webfront:webfront:<version>") }
+```
+
+Le [guide Android](ANDROID.md) part d'une machine vierge et construit Hello World et le jeu de la vie ; la [distribution](DISTRIBUTION.md) dit comment l'AAR est fabriqué et
+consommé. Une construction de production du jeu de la vie, avec son interface React embarquée, pèse environ 3,2 Mo pour arm64. L'AAR n'est sur aucun registre public : Maven Central est prévu quand le projet sera stable.
 
 ### CUDA et applications embarquées
 
@@ -206,7 +301,7 @@ L'exemple part d'une simulation C++, ajoute une interface React puis l'embarque 
 La première configuration CMake, le premier bootstrap et les premières installations de paquets nécessitent Internet. Les ressources téléchargées sont ensuite mises en cache et vérifiables hors ligne.
 
 ```bash
-git clone https://github.com/ambroise-leclerc/WebFront.git
+git clone https://github.com/BareNative/WebFront.git
 cd WebFront
 mkdir build
 cd build

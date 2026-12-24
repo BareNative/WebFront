@@ -10,8 +10,10 @@
 #pragma once
 
 #include "../ContentPolicy.hpp"
+#include "../Platform.hpp"
 #include "../ViewAssociation.hpp"
 #include "Action.hpp"
+#include "AndroidWebView.hpp"
 #include "CEF.hpp"
 #include "CloseRequest.hpp"
 #include "DefaultBrowser.hpp"
@@ -19,6 +21,7 @@
 #include "NativeWebView.hpp"
 #include "NativeWindow.hpp"
 #include "UIExecutor.hpp"
+#include "UIKitWKWebView.hpp"
 #include "UILoop.hpp"
 #include "WebKitGTK.hpp"
 #include "WebView2.hpp"
@@ -85,6 +88,11 @@ concept FrontendType = requires(std::string_view port, std::string_view file) {
     { Frontend::initialize() } -> std::same_as<void>;
     { Frontend::open(port, file) } -> std::same_as<void>;
 } && std::same_as<std::remove_cvref_t<decltype(Frontend::action)>, Action>;
+
+/// Whether a frontend can show a direct view: one that loads its pages through its engine's own resource scheme, from
+/// ViewLaunch::direct, instead of HTTP (ADR-017). It says so with `static constexpr bool directViews = true`.
+template <typename Frontend>
+inline constexpr bool supportsDirectViews = requires { requires Frontend::directViews; };
 
 namespace detail {
 /// A frontend whose open() receives the ViewLaunch proof, which it may give to its view.
@@ -176,7 +184,7 @@ struct BrowserWithUILoopFrontend {
         return false;
     }
     // AppKit's run loop belongs to the main thread; the Windows message pump and the GLib loop run where open() is called.
-#if defined(__APPLE__)
+#if WEBFRONT_TARGET_MACOS
     static constexpr bool requiresMainThread = true;
 #else
     static constexpr bool requiresMainThread = false;
@@ -238,13 +246,14 @@ private:
     }
 };
 
-struct CEFFrontend : EmbeddedFrontend<CEFFrontend> {
+/** @brief What CEFFrontend and CEFFrontendWithOptions share: the CEF calls the facade needs. */
+struct CEFNative {
     // CEF is initialized and run on the process main thread; another thread is not a qualified configuration.
     static constexpr bool             requiresMainThread = true;
-    static constexpr bool             secondaryWindows   = false;  // (#616)
-    static constexpr bool             compiled           = true;   // without CEF the functions of cef:: throw their own diagnostic
+    static constexpr bool             secondaryWindows   = false;        // (#616)
+    static constexpr bool             compiled           = true;         // without CEF the functions of cef:: throw their own diagnostic
     static constexpr std::string_view name               = "CEFFrontend";
-    using Host                                           = CEFFrontend;
+    using Host                                           = CEFFrontend;  // one host, whatever the options
     using Options                                        = ViewOptions;
 
     static void initialize() {
@@ -255,7 +264,15 @@ struct CEFFrontend : EmbeddedFrontend<CEFFrontend> {
         }
     }
     static void openNative(std::string_view address, std::string_view port, std::string_view file, const Options& options) {
-        cef::open(address, port, file, options.contentPolicy, options.window, options.launch, options.answerContextMenu);
+        cef::open(address,
+                  port,
+                  file,
+                  options.contentPolicy,
+                  options.window,
+                  options.launch,
+                  options.answerContextMenu,
+                  options.webProcessLost,
+                  options.answerFileDialog);
     }
     static void closeNative([[maybe_unused]] const NativeWindowHandle& window) {
 #ifdef WEBFRONT_EMBED_CEF
@@ -264,23 +281,24 @@ struct CEFFrontend : EmbeddedFrontend<CEFFrontend> {
     }
 };
 
-namespace detail {
+struct CEFFrontend : CEFNative, EmbeddedFrontend<CEFFrontend> {
+    // Both bases name initialize(): the toolkit's own is the one to call.
+    using CEFNative::initialize;
+};
 
-#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
-using PlatformNativeFrontend = NativeWebViewFrontend;
-#else
-// No native engine exists on this platform: the fallback always takes the browser.
-struct PlatformNativeFrontend {
-    static constexpr Action action{Action::closeServerAfterOpen};
-
-    static void initialize() {
-        throw std::runtime_error("no native web view exists for this platform");
-    }
-    static void open(std::string_view, std::string_view) {
-        initialize();
+/** @brief CEFFrontend with the application's options: OptionsProvider::get() returns the ViewOptions of each opening. */
+template <typename OptionsProvider>
+struct CEFFrontendWithOptions : CEFNative, EmbeddedFrontend<CEFFrontendWithOptions<OptionsProvider>> {
+    using CEFNative::initialize;
+    static ViewOptions defaultOptions() {
+        return OptionsProvider::get();
     }
 };
-#endif
+
+namespace detail {
+
+// Declared on every platform: where no desktop adapter exists it throws its diagnostic, and the fallback takes the browser.
+using PlatformNativeFrontend = NativeWebViewFrontend;
 
 // Calls the richest open() the frontend offers, as BasicWF does.
 template <typename Frontend>
@@ -410,6 +428,17 @@ struct NativeOrBrowserFrontendFor {
     {
         if (usesNativeWindow())
             return Native::windowControl(page);
+        return {};
+    }
+
+    /// The closed secondary windows of the native frontend; the system browser has none to tell.
+    [[nodiscard]] static WindowClosedSubscription whenSecondaryWindowClosed(std::function<void(const std::string&)> handler)
+        requires requires {
+            { Native::whenSecondaryWindowClosed(handler) } -> std::same_as<WindowClosedSubscription>;
+        }
+    {
+        if (usesNativeWindow())
+            return Native::whenSecondaryWindowClosed(std::move(handler));
         return {};
     }
 

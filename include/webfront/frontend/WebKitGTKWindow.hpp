@@ -9,11 +9,12 @@
 
 #pragma once
 
+#include "../Platform.hpp"
 #include "StatusNotifier.hpp"
 #include "WindowControl.hpp"
 #include "X11Shortcuts.hpp"
 
-#if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
+#if defined(WEBFRONT_EMBED_WEBKITGTK) && WEBFRONT_TARGET_LINUX
 
     #include <cstdint>
     #include <cstring>
@@ -65,6 +66,10 @@ public:
     void (*unfullscreen)(Object)               = symbol<decltype(unfullscreen)>("gtk_window_unfullscreen");
     void (*minimize)(Object)                   = symbol<decltype(minimize)>("gtk_window_minimize");
     void (*sizeRequest)(Object, int, int)      = symbol<decltype(sizeRequest)>("gtk_widget_set_size_request");
+    void (*windowTitle)(Object, const char*)   = symbol<decltype(windowTitle)>("gtk_window_set_title");
+    const char* (*windowGetTitle)(Object)      = symbol<decltype(windowGetTitle)>("gtk_window_get_title");
+    void (*transientFor)(Object, Object)       = symbol<decltype(transientFor)>("gtk_window_set_transient_for");
+    Object (*transientOf)(Object)              = symbol<decltype(transientOf)>("gtk_window_get_transient_for");
     int (*width)(Object)                       = symbol<decltype(width)>("gtk_widget_get_width");
     int (*height)(Object)                      = symbol<decltype(height)>("gtk_widget_get_height");
     Object (*nativeSurface)(Object)            = symbol<decltype(nativeSurface)>("gtk_native_get_surface");
@@ -120,6 +125,31 @@ public:
     Object (*itemAt)(Object, unsigned)          = symbol<decltype(itemAt)>("g_list_model_get_item");
     void (*monitorGeometry)(Object, Rectangle*) = symbol<decltype(monitorGeometry)>("gdk_monitor_get_geometry");
     int (*monitorScale)(Object)                 = symbol<decltype(monitorScale)>("gdk_monitor_get_scale_factor");
+
+    // The file dialog of the system (a portal where the session has one). Optional: without them, no file dialog.
+    Object (*chooserNew)(const char*, Object, int, const char*, const char*) = optionalSymbol<decltype(chooserNew)>("gtk_file_chooser_native_new");
+    void (*dialogModal)(Object, int)                                         = optionalSymbol<decltype(dialogModal)>("gtk_native_dialog_set_modal");
+    void (*dialogShow)(Object)                                               = optionalSymbol<decltype(dialogShow)>("gtk_native_dialog_show");
+    void (*dialogDestroy)(Object)                                            = optionalSymbol<decltype(dialogDestroy)>("gtk_native_dialog_destroy");
+    void (*chooserMultiple)(Object, int)         = optionalSymbol<decltype(chooserMultiple)>("gtk_file_chooser_set_select_multiple");
+    void (*chooserAddFilter)(Object, Object)     = optionalSymbol<decltype(chooserAddFilter)>("gtk_file_chooser_add_filter");
+    void (*chooserName)(Object, const char*)     = optionalSymbol<decltype(chooserName)>("gtk_file_chooser_set_current_name");
+    int (*chooserFolder)(Object, Object, void**) = optionalSymbol<decltype(chooserFolder)>("gtk_file_chooser_set_current_folder");
+    Object (*chooserFiles)(Object)               = optionalSymbol<decltype(chooserFiles)>("gtk_file_chooser_get_files");
+    Object (*filterNew)()                        = optionalSymbol<decltype(filterNew)>("gtk_file_filter_new");
+    void (*filterName)(Object, const char*)      = optionalSymbol<decltype(filterName)>("gtk_file_filter_set_name");
+    void (*filterPattern)(Object, const char*)   = optionalSymbol<decltype(filterPattern)>("gtk_file_filter_add_pattern");
+    Object (*fileForPath)(const char*)           = optionalSymbol<decltype(fileForPath)>("g_file_new_for_path");
+    char* (*filePath)(Object)                    = optionalSymbol<decltype(filePath)>("g_file_get_path");
+    void (*gFree)(void*)                         = optionalSymbol<decltype(gFree)>("g_free");
+    void (*errorFree)(void*)                     = optionalSymbol<decltype(errorFree)>("g_error_free");
+    int (*isFloating)(Object)                    = optionalSymbol<decltype(isFloating)>("g_object_is_floating");
+    Object (*refSink)(Object)                    = optionalSymbol<decltype(refSink)>("g_object_ref_sink");
+
+    [[nodiscard]] bool fileDialogs() const {
+        return chooserNew && dialogModal && dialogShow && dialogDestroy && chooserMultiple && chooserAddFilter && chooserName && chooserFolder && chooserFiles
+               && filterNew && filterName && filterPattern && fileForPath && filePath && gFree && errorFree && isFloating && refSink;
+    }
     // Xlib, absent on a Wayland-only system.
     int (*xMove)(Object, unsigned long, int, int)                                                 = xSymbol<decltype(xMove)>("XMoveWindow");
     int (*xFlush)(Object)                                                                         = xSymbol<decltype(xFlush)>("XFlush");
@@ -239,6 +269,56 @@ class GtkWindowControl : public WindowControl {
     std::vector<std::string> menuIds;
     Selected                 menuSelected;
     std::unique_ptr<Popup>   popup;
+    // The shortcuts of the menu, kept for the satellites: each one has a controller of its own for them, and the group of
+    // the menu's actions. `self` tells a satellite whether this control still lives.
+    struct Satellite {
+        Object window;
+        Object shortcuts = nullptr;
+    };
+    std::vector<std::pair<std::string, std::string>> menuAccelerators;
+    std::vector<Satellite>                           satellites;
+    std::shared_ptr<GtkWindowControl*>               self = std::make_shared<GtkWindowControl*>(this);
+
+    // The name of the menu's action group in this window, and in a satellite: a satellite may have a menu of its own,
+    // whose group bears the first name in its window.
+    static constexpr const char* menuGroup      = "wf";
+    static constexpr const char* satelliteGroup = "wfs";
+
+    /// A controller of the menu's shortcuts for `target`, which then holds it; their actions are those of `groupName` there.
+    Object addShortcuts(Object target, std::string_view groupName) {
+        const auto controller = a.shortcutControllerNew();
+        a.propagationPhase(controller, 1);  // GTK_PHASE_CAPTURE: before the page sees the key
+        for (const auto& [accelerator, action] : menuAccelerators) {
+            // An action is named "<group>.<name>" where it is used.
+            const auto dot = action.find('.');
+            if (dot == std::string::npos)
+                continue;
+            const auto named = std::string(groupName) + action.substr(dot);
+            if (const auto trigger = a.triggerParse(accelerator.c_str()))
+                a.addShortcut(controller, a.shortcutNew(trigger, a.namedAction(named.c_str())));
+        }
+        a.addController(target, controller);
+        return controller;
+    }
+    void equip(Satellite& satellite) {
+        if (!group || satellite.shortcuts)
+            return;
+        a.insertGroup(satellite.window, satelliteGroup, group);
+        satellite.shortcuts = addShortcuts(satellite.window, satelliteGroup);
+    }
+    void strip(Satellite& satellite) {
+        if (!satellite.shortcuts)
+            return;
+        a.removeController(satellite.window, std::exchange(satellite.shortcuts, nullptr));
+        a.insertGroup(satellite.window, satelliteGroup, nullptr);
+    }
+    // A file dialog being shown: it answers by its "response" signal, or when this control ends.
+    struct FileRequest {
+        GtkWindowControl* owner;
+        Object            dialog = nullptr;
+        FilesChosen       chosen;
+    };
+    std::vector<std::unique_ptr<FileRequest>> fileRequests;
     // Where the window was when last neither maximized nor full screen. GTK 4 tells of no move, so it is sampled; a sample
     // counts once the next one agrees, as a window manager may move a window before it says that it is maximized.
     std::optional<std::pair<int, int>>    normalPosition;
@@ -384,6 +464,9 @@ class GtkWindowControl : public WindowControl {
     }
 
     void removeMenu() {
+        for (auto& satellite : satellites)
+            strip(satellite);
+        menuAccelerators.clear();
         if (shortcuts)
             a.removeController(window, std::exchange(shortcuts, nullptr));
         if (menuBar)
@@ -421,6 +504,54 @@ class GtkWindowControl : public WindowControl {
         self->finishPopup();
         return 0;
     }
+    /// Closes a file dialog and gives its answer; what the handler throws stays here (GTK calls this).
+    void finishFileRequest(FileRequest* request, bool accepted) noexcept {
+        const auto at = std::ranges::find_if(fileRequests, [&](const auto& held) {
+            return held.get() == request;
+        });
+        if (at == fileRequests.end())
+            return;
+        const auto done = std::move(*at);
+        fileRequests.erase(at);
+        try {
+            std::vector<std::filesystem::path> paths;
+            if (accepted)
+                if (const auto files = a.chooserFiles(done->dialog)) {
+                    for (unsigned index = 0, count = a.itemCount(files); index < count; ++index) {
+                        const auto file = a.itemAt(files, index);
+                        if (const auto path = file ? a.filePath(file) : nullptr) {
+                            try {
+                                paths.emplace_back(path);
+                            } catch (...) {
+                                a.gFree(path);
+                                a.unref(file);
+                                a.unref(files);
+                                throw;
+                            }
+                            a.gFree(path);
+                        }
+                        if (file)
+                            a.unref(file);
+                    }
+                    a.unref(files);
+                }
+            a.dialogDestroy(done->dialog);
+            a.unref(std::exchange(done->dialog, nullptr));
+            done->chosen(std::move(paths));
+        } catch (...) {
+            if (done->dialog) {
+                a.dialogDestroy(done->dialog);
+                a.unref(done->dialog);
+            }
+            try {
+                log::error("WebKitGTK: a file dialog handler failed");
+            } catch (...) { }
+        }
+    }
+    static void onFileResponse(Object, int response, FileRequest* request) noexcept {
+        request->owner->finishFileRequest(request, response == -3);  // GTK_RESPONSE_ACCEPT
+    }
+
     // "closed" can come before the action of the chosen item: the answer is given from an idle callback.
     static void onPopupClosed(Object, GtkWindowControl* self) noexcept {
         if (self->popup && !self->popup->source)
@@ -430,12 +561,40 @@ class GtkWindowControl : public WindowControl {
 public:
     GtkWindowControl(Object gtkWindow, Object gtkBox, Object webView) : window(gtkWindow), box(gtkBox), view(webView) { }
     ~GtkWindowControl() override {
+        *self = nullptr;
         grabber.reset();
         trayIcon.clear();
         if (tracker)
             a.sourceRemove(tracker);
         finishPopup();
+        while (!fileRequests.empty())
+            finishFileRequest(fileRequests.back().get(), false);
         removeMenu();
+    }
+
+    /// Whether this control still lives, for the satellites of its window: they outlive it when the first window ends first.
+    [[nodiscard]] std::shared_ptr<GtkWindowControl*> liveness() const {
+        return self;
+    }
+    /// `other` becomes a satellite of this window: it stays above it, and the shortcuts of the menu answer in it too.
+    void addSatellite(Object other) {
+        a.transientFor(other, window);
+        equip(satellites.emplace_back(Satellite{other}));
+    }
+    /// Before `other` is destroyed.
+    void removeSatellite(Object other) {
+        const auto found = std::ranges::find(satellites, other, &Satellite::window);
+        if (found == satellites.end())
+            return;
+        strip(*found);
+        a.transientFor(other, nullptr);
+        satellites.erase(found);
+    }
+    /// For tests: the satellites of this window, and those the shortcuts of the menu answer in.
+    [[nodiscard]] std::pair<std::size_t, std::size_t> satelliteCounts() const {
+        return {satellites.size(), static_cast<std::size_t>(std::ranges::count_if(satellites, [](const Satellite& satellite) {
+                    return satellite.shortcuts != nullptr;
+                }))};
     }
 
     /// Once the window is mapped: follows its normal position. `known` is where it was put, should it open maximized.
@@ -469,7 +628,10 @@ public:
                 .menu            = true,
                 .contextMenu     = true,
                 .tray            = sni::StatusNotifierItem::available(),
-                .globalShortcuts = onX11 && x11::GlobalShortcuts::available()};
+                .globalShortcuts = onX11 && x11::GlobalShortcuts::available(),
+                .title           = true,
+                .screens         = onX11,
+                .fileDialogs     = a.fileDialogs()};
     }
 
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
@@ -607,6 +769,21 @@ public:
         a.sizeRequest(window, minimumWidth > 0 ? minimumWidth : -1, minimumHeight > 0 ? minimumHeight : -1);
         return {};
     }
+    [[nodiscard]] std::expected<std::vector<ScreenArea>, WindowFailure> screenAreas() override {
+        if (!x11())
+            return std::unexpected(WindowFailure::unsupported);
+        return screens();
+    }
+    [[nodiscard]] std::expected<std::string, WindowFailure> title() override {
+        const auto* text = a.windowGetTitle(window);
+        return std::string(text ? text : "");
+    }
+    WindowStatus setTitle(std::string_view title) override {
+        if (!validTitle(title))
+            return std::unexpected(WindowFailure::invalid);
+        a.windowTitle(window, std::string(title).c_str());
+        return {};
+    }
 
     WindowStatus setMenu(const Menu& menu, Selected selected) override {
         if (!validMenu(menu))
@@ -643,12 +820,10 @@ public:
             a.setSensitive(title, item.enabled ? 1 : 0);
             title = a.nextSibling(title);
         }
-        shortcuts = a.shortcutControllerNew();
-        a.propagationPhase(shortcuts, 1);  // GTK_PHASE_CAPTURE: before the page sees the key
-        for (const auto& [accelerator, action] : accelerators)
-            if (const auto trigger = a.triggerParse(accelerator.c_str()))
-                a.addShortcut(shortcuts, a.shortcutNew(trigger, a.namedAction(action.c_str())));
-        a.addController(window, shortcuts);
+        menuAccelerators = std::move(accelerators);
+        shortcuts        = addShortcuts(window, menuGroup);
+        for (auto& satellite : satellites)
+            equip(satellite);
         return {};
     }
 
@@ -730,6 +905,56 @@ protected:
         a.popoverPointing(popup->popover, &at);
         a.connect(popup->popover, "closed", reinterpret_cast<WindowApi::Callback>(onPopupClosed), this, nullptr, 0);
         a.popoverPopup(popup->popover);
+        return {};
+    }
+
+    WindowStatus runFileDialog(const FileDialog& dialog, FilesChosen chosen) override {
+        if (!a.fileDialogs())
+            return unsupported();
+        // GTK_FILE_CHOOSER_ACTION_OPEN, _SAVE and _SELECT_FOLDER. No labels: the system's own.
+        const int  action = dialog.kind == FileDialog::Kind::save ? 1 : dialog.kind == FileDialog::Kind::folder ? 2 : 0;
+        const auto native = a.chooserNew(dialog.title.empty() ? nullptr : dialog.title.c_str(), window, action, nullptr, nullptr);
+        if (!native)
+            return std::unexpected(WindowFailure::failed);
+        try {
+            a.dialogModal(native, 1);
+            a.chooserMultiple(native, dialog.kind == FileDialog::Kind::openMany ? 1 : 0);
+            for (const auto& kind : dialog.filters) {
+                const auto filter = a.filterNew();
+                if (!filter)
+                    continue;
+                // GTK 4 gives a reference of the filter; were it a floating one, as in GTK 3, it is made ours first.
+                if (a.isFloating(filter))
+                    a.refSink(filter);
+                a.filterName(filter, kind.name.c_str());
+                for (const auto& extension : kind.extensions)
+                    a.filterPattern(filter, ("*." + extension).c_str());
+                a.chooserAddFilter(native, filter);
+                a.unref(filter);  // ours; the chooser holds its own
+            }
+            if (!dialog.directory.empty())
+                if (const auto folder = a.fileForPath(dialog.directory.c_str())) {
+                    // A folder that cannot be shown leaves the system's choice.
+                    void* error = nullptr;
+                    a.chooserFolder(native, folder, &error);
+                    if (error)
+                        a.errorFree(error);
+                    a.unref(folder);
+                }
+            if (!dialog.suggestedName.empty())
+                a.chooserName(native, dialog.suggestedName.c_str());
+            auto request    = std::make_unique<FileRequest>();
+            request->owner  = this;
+            request->dialog = native;
+            request->chosen = std::move(chosen);
+            fileRequests.push_back(std::move(request));
+        } catch (...) {
+            a.dialogDestroy(native);
+            a.unref(native);
+            throw;
+        }
+        a.connect(native, "response", reinterpret_cast<WindowApi::Callback>(onFileResponse), fileRequests.back().get(), nullptr, 0);
+        a.dialogShow(native);
         return {};
     }
 };

@@ -6,7 +6,8 @@ above the scene `HWND`, with a transparent background. The window offers `{overl
 `qualifyOverlay()` measured on this machine that the scene shows through the page and that a control of the page is drawn over
 it. Before the proof, and after a refused one, the offer is empty and carries the reason; the panel (`Layout::panel`, the
 windowed WebView2 of [NATIVE_RENDERING_WINDOWS](NATIVE_RENDERING_WINDOWS.md)) is the explicit fallback an application chooses by
-creating a panel window instead. WebFront never declares the overlay available without the measure.
+creating a panel window instead. WebFront never declares the overlay available without a measure, made now or at an earlier start
+[on the same configuration](#one-measure-for-several-starts).
 
 ## The two paths compared
 
@@ -23,12 +24,37 @@ creating a panel window instead. WebFront never declares the overlay available w
 `Window::qualifyOverlay()` runs before any session, on the interface thread, with the window shown (it makes the window topmost
 for the measure, then restores it):
 
-1. The scene window paints a colour A1 and a transparent page with one opaque control at (10, 10) is mounted over it.
+1. The scene window paints a colour A1 in a small square around each of the two points read, and a transparent page with one
+   small opaque control at (30, 30) is mounted over it. The rest of the window keeps `Options::background`: an application
+   that gives the background of its page shows its user, during the measure, that colour and three dots of a few pixels.
 2. The desktop is read at two points (`BitBlt` with `CAPTUREBLT` from the screen, in this process, no permission) with the web
    view **hidden, then shown**: the scene point must read the same in both, the control point must read the control's colour.
 3. The scene changes to A2 and the measure is made again: what shows through must follow, and the control must not move. An
    opaque page painted with the scene's colour passes a colour check and fails here.
 4. `WM_NCHITTEST` of the scene window gives the pointer to the page for a transparent point and for the control.
+
+Each reading of steps 2 and 3 waits until the two points show what a good overlay shows, and still show it 60 ms later; there is
+no fixed wait. A machine that qualifies takes a few frames for each (`OverlayProof::reading` is the total), and a refusal waits
+for up to two seconds, so that a slow machine is not refused for its slowness.
+
+### One measure for several starts
+
+What is proven depends on the machine, not on the run. An application that gives `Options::profileFolder` a folder of its own
+measures once: the accepted proof is kept there (`webfront-overlay-proof.txt`), and the next `qualifyOverlay()` takes it back
+without showing nor reading anything (`OverlayProof::remembered`). Without that option the profile is a temporary folder, removed
+with the window, and each start measures.
+
+The proof is kept with a readable key, and any difference means a new measure: the version of the WebView2 runtime and
+the `WEBVIEW2_*` variables and the policies that choose it or add to its command line, the build of Windows with its cumulative update, every display adapter with its driver,
+the window's monitor, its scale, colour space and depth, a remote session, the high contrast, `Options::opaquePage` and
+the page of the proof. When the system, an adapter or the monitor cannot be identified, nothing is kept (`Window::overlayKey()` is then
+empty). A refusal is never kept, and a damaged file counts as none.
+
+The key does not see everything, such as a program that changes how windows are composed. Only the last proof is kept: a window
+that opens on another monitor measures again. An
+application whose user reports a page that hides the scene calls `Window::forgetOverlayProof()`, then qualifies again. The
+proof is as trustworthy as the profile folder: a program that can write there can declare the overlay proven, on a machine where
+the page would then hide the scene; it gains nothing else.
 
 A machine whose desktop cannot be read from the process (a locked screen, no display, a window covered by another) does not get
 a verdict: the call returns the sentence "the overlay cannot be measured: ..." and the tests skip. The outcome is in
@@ -85,6 +111,7 @@ Modes of `ctest -R WebView2Surface`:
 | `overlay-refused` | opaque default: refused with the measure, `negotiate()` carries it, the panel fallback is negotiated, a page of the scene's colour is refused for transparency, a refused window attaches nothing |
 | `overlay-control` | an opaque page and a page with no control are refused; the overlay qualifies again; under an attached session it is not measured again and stays offered |
 | `input-regression`, `-overlay`, `-regions` | the [common input page](NATIVE_RENDERING.md#the-input-regression-page), beside the scene, over it, and routed by regions |
+| `overlay-remembered` | with a profile folder, the next window takes the proof back without a measure and attaches; another page, an opaque page, a damaged file and a forgotten proof are measured |
 | `overlay-input` | the pointer over a transparent area, a click on the control and a wheel turn reach the page; the page covers the scene; typing is reported (Windows decides the foreground), not asserted |
 | `static-hud`, `animated-hud` | the real Vulkan engine under a transparent HUD: a click reaches the control, the scene is on the screen behind the page, frames keep completing while the page's script blocks; the panel layout is the reference |
 

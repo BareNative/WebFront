@@ -70,6 +70,21 @@ publishes comes from the picture widget: its size in logical units, the scale of
 zero-sized) and the refresh rate of the monitor the surface is on, republished at each frame tick when it changed. A resize
 republishes a new revision of the same generation; closing the window (`close-request`) ends the session before the widgets go.
 
+## Window controls
+
+`setFullscreen(bool)`, `isFullscreen()` and `setTitle()` act on the window after its creation, and `Options::darkTheme`
+asks GTK for its dark or light theme, title bar and `prefers-color-scheme` of the views included. The theme is a setting of
+the display, so it applies to every window of the process; left empty, the session decides. Full screen is a request to
+the compositor: it takes effect after some turns of the loop, the published geometry follows as for any resize, and a
+display without a window manager (a bare X server) ignores it.
+
+For what the adapter does not offer, `nativeHandle()` gives the `GtkWindow*` (#1051). It is an escape hatch: use it on the
+interface thread only, never keep it (it is null once the window has closed), and do not destroy the window, replace its
+child or disconnect the adapter's handlers.
+
+The methods take the names of the frontends' `WindowControl` where it has one. The Win32 and Cocoa surface windows offer
+none of these today.
+
 ## The example's engine and window
 
 `WebFrontNativeRendering --window` is the Linux stage of the [example](NATIVE_RENDERING_EXAMPLE.md): a window of this adapter,
@@ -136,8 +151,9 @@ offers nothing (`offer().unavailable` says why) until `qualifyOverlay()` ran on 
 with the window's renderer, reads the pixels back, and offers `Composition::overlay` only if
 
 1. the pixel where the page is transparent is the scene's colour,
-2. the pixel under the control is the control's colour (the page is over the scene), and
-3. `gtk_widget_pick` gives the page, not the picture, the point over both a transparent area and the control.
+2. the pixel under the control is the control's colour (the page is over the scene),
+3. `gtk_widget_pick` gives the page, not the picture, the point over both a transparent area and the control, and
+4. the probe page says it was given a viewport: `innerWidth`, `innerHeight` and `devicePixelRatio` finite and positive.
 
 The offered configurations are `overlay` with `imageImport` or `cpuImageCopy` and `InputRouting::page`; never `toolkit`.
 The page covers the whole scene, so GTK delivers every pointer and key event to it, transparent areas included, and the
@@ -145,6 +161,17 @@ scene receives none: the page relays the actions that concern the scene through 
 let events through to the picture, and this layout does not try to make it. An application that needs the scene to receive
 the pointer directly lists the adjacent layout as its fallback; a window that failed qualification offers nothing, and the
 adjacent window of the same display still offers its own configuration.
+
+**What the user sees.** The proof paints flat test colours and lasts more than a second (#1050). The window is at an opacity
+of 0.004 meanwhile and gets the opacity it had back before `qualifyOverlay()` returns, so an application that shows its
+window and then qualifies it appears once the display is judged; under a compositor nothing of the proof is seen (a bare
+X server without a compositing manager ignores the opacity and shows a dark window). The renderer is read below the
+window's opacity, so a display that does not qualify is refused as before.
+
+**The proof is not retained between launches.** What it measures depends on the compositor, the GSK renderer, the GPU and
+its driver, the WebKit and GTK builds, and on the state of the session (a locked or blanked screen paints nothing). No key
+read at start-up covers all of them, and a stale acceptance would offer an overlay that hides the scene. Since the proof is
+no longer visible, its cost is a little over a second of start-up.
 
 The proof runs before a session attaches: it shows its own scene in the picture and refuses to run once a session has, or is
 making, the surface of the window (it would otherwise disturb the engine's sink), and it needs a window of at least 128
@@ -160,6 +187,10 @@ fixture of the desktop adapters passes on an overlay window (`conformance-overla
 | Wayland, Vulkan renderer | qualified |
 | Xvfb, GL renderer | qualified; conformance passes |
 | Xvfb, software Cairo renderer | qualified; conformance passes |
+
+A session without a settings service (no settings portal, no XSETTINGS daemon) leaves GTK's `gtk-xft-dpi` at -1, and on
+some machines a WebKitGTK view then lays its page out on a 0 x 0 viewport (#1048). Both the window and `WebKitGTKFrontend`
+give GTK 96 DPI in that case, before the first view; a resolution the session provides is kept.
 
 A session that is locked, or a screen that is blanked, paints nothing: the proof then fails ("the control is not drawn over the
 scene") and the overlay is not offered.
@@ -247,7 +278,8 @@ the cadence is not measured. The campaign tool itself checks a GNOME session and
 Not measured: a real X11 (Xorg) session; input-to-image latency; photons on the panel (no external capture); CPU and GPU use
 per layout (the recorded process CPU time includes start-up and, on Wayland, the protocol log, and the GPU figure is the whole
 device's); refresh rates other than 60 Hz; other GPUs and compositors. Not verified: real pointer and key events under
-Wayland (the event test injects into X); touch, input methods and drag and drop.
+a real device under Wayland (the events are made by the X server, or by a headless GNOME Shell for the input pages); touch,
+input methods and drag and drop.
 
 ## Routing by regions
 
@@ -265,15 +297,18 @@ A gesture stays with whoever got its start. The scene loses its gesture when the
 closes; the page's popups have surfaces of their own and are left alone. The keyboard stays the page's. A busy page does not
 delay the scene.
 
-Limits: the page is not told that the pointer went from it into a scene area (its hover style may remain), and the cursor
-there stays the last one the page asked for. A gesture the router takes back from the page (a new view or surface) is not
+When the pointer passes from the page to a scene area, the web view is told it left, as when it leaves the widget: the
+page's `pointerleave` handlers run and `:hover` ends (#1049). The adapter does it by emitting `leave` on the motion
+controllers of the web view, since GTK makes no event of its own there.
+
+Limits: in a scene area the cursor stays the last one the page asked for. A gesture the router takes back from the page (a new view or surface) is not
 cancelled in the page, which receives its end from GTK.
 
-| Input | X11 (private Xvfb, XTest, `cpuImageCopy`) | Wayland, Xwayland |
-| --- | --- | --- |
-| Pointer press, drag, wheel; busy page; loss of focus and closing during a gesture | checked in CI (`input-regression-regions`) | **not run** |
-| Touch sequences, stylus and pressure, touchpad pinch and rotation, grab taken by the compositor | implemented, **not run** | **not run** |
-| Input method, drag and drop, menus, AT-SPI | **not run** | **not run** |
+| Input | X11 (private Xvfb, XTest, `cpuImageCopy`) | Wayland (headless GNOME Shell) | Xwayland |
+| --- | --- | --- | --- |
+| Pointer press, drag, wheel; busy page; loss of focus and closing during a gesture | checked in CI (`input-regression-regions`) | checked in CI (`WebKitGTKSurfaceShell-input-regression-regions`) | **not run** |
+| Touch sequences, stylus and pressure, touchpad pinch and rotation, grab taken by the compositor | implemented, **not run** | **not run** | **not run** |
+| Input method, drag and drop, menus, AT-SPI | **not run** | **not run** | **not run** |
 
 On a window that is not offered an overlay, `routeInputs()` does nothing and the panel is the fallback.
 
@@ -315,6 +350,21 @@ cmake -S . -B build-gtk -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_ENABLE_TESTING=
 cmake --build build-gtk --target webkitgtk_surface webkitgtk_native_rendering
 ctest --test-dir build-gtk -R "WebKitGTKSurface|WebKitGTKNativeRendering" --output-on-failure
 ```
+
+`window-controls` also runs as a Wayland client of a headless weston (`WebKitGTKSurfaceWayland-window-controls`), where the
+window really covers its output; `WebKitGTKNativeRenderingWayland-fullscreen` does the same with the example's button. Both
+are registered where weston is installed.
+
+The same three pages run under Wayland with the events of the compositor (`WebKitGTKSurfaceShell-input-regression`,
+`-overlay`, `-regions`, #1053): `test/tools/WithGnomeShell.sh` starts a headless GNOME Shell of its own, with a private bus
+and home, and `test/web/ShellPointer.hpp` asks it for Clutter virtual pointer and keyboard events. They need no screen and
+skip (code 77) where `gnome-shell`, `gdbus` or `dbus-run-session` is missing. By hand:
+
+```bash
+test/tools/WithGnomeShell.sh build-gtk/test/web/webkitgtk_surface input-regression-regions
+```
+
+`--unsafe-mode`, which lets the test ask for events, is only ever given to that private shell: never run a desktop with it.
 
 `input-regression`, `-overlay` and `-regions` play the [common input page](NATIVE_RENDERING.md#the-input-regression-page) with
 XTest events on a private Xvfb. `conformance`, `conformance-overlay`, `overlay`, `overlay-live`, `close`, `cpu-copy`, `import-refused` and `absent` run everywhere

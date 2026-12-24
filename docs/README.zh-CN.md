@@ -1,25 +1,86 @@
+<div align="center">
+
 # <img src="images/webfront-icon.svg" width="24" height="24" alt=""> WebFront
 
-[![CI](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml/badge.svg?branch=develop)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Windows · MSVC](https://img.shields.io/badge/CI-Windows%20%C2%B7%20MSVC-0078D4)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![macOS · Apple Clang](https://img.shields.io/badge/CI-macOS%20%C2%B7%20Apple%20Clang-555555)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Linux · GCC](https://img.shields.io/badge/CI-Linux%20%C2%B7%20GCC-E95420)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Linux · aarch64](https://img.shields.io/badge/CI-Linux%20%C2%B7%20aarch64%20%C2%B7%20GCC%2013-E95420)](https://github.com/ambroise-leclerc/WebFront/actions/workflows/BuildAndTest.yml)
-[![Jetson Orin](https://img.shields.io/badge/CI-Jetson%20Orin-76B900)](JETSON.md)
-[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C)](../CMakeLists.txt)
-[![Header-only](https://img.shields.io/badge/library-header--only-2EA043)](../include/)
+**原生 GPU 速度，现代 TypeScript 界面，一个纯头文件的 C++23 库。**
+
+你的引擎按自己的节奏在原生窗口中绘制。上层是透明、带动画的 TypeScript 界面，<br>可使用 React 或你选择的浏览器软件包。无需安装任何依赖或开发环境：WebFront 不使用 Node.js，也不使用 npm。
 
 [English](../README.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
 
+[效果展示](#效果展示) · [工作原理](#工作原理) · [用智能体构建](#描述界面让智能体来构建) · [Hello World](#hello-world) · [平台](#平台与部署) · [网站与书籍](https://webfront.fr/zh/)
+
+<a href="https://github.com/ambroise-leclerc/ScanForge"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/hero.webp" width="100%" alt="WebFront 应用 ScanForge：卡片画廊悬浮在点云星系之上，圣米歇尔山由点云逐渐组成，随后颜色从中心向外波浪式变化"></a>
+
+<sub>WebFront 应用 <a href="https://github.com/ambroise-leclerc/ScanForge">ScanForge</a>，由程序自身实时录制。Vulkan 绘制 2.26 亿个点的测量数据，卡片、程序坞和面板是一个 React 页面。数据来源：IGN LiDAR HD 与正射影像。</sub>
+
+[![CI](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml/badge.svg?branch=develop)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Windows · MSVC](https://img.shields.io/badge/CI-Windows%20%C2%B7%20MSVC-0078D4)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![macOS · Apple Clang](https://img.shields.io/badge/CI-macOS%20%C2%B7%20Apple%20Clang-555555)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Linux · GCC](https://img.shields.io/badge/CI-Linux%20%C2%B7%20GCC-E95420)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Linux · aarch64](https://img.shields.io/badge/CI-Linux%20%C2%B7%20aarch64%20%C2%B7%20GCC%2013-E95420)](https://github.com/BareNative/WebFront/actions/workflows/BuildAndTest.yml)
+[![Jetson Orin](https://img.shields.io/badge/CI-Jetson%20Orin-76B900)](JETSON.md)
+[![Android · API 28+](https://img.shields.io/badge/CI-Android%20%C2%B7%20API%2028%2B%20%C2%B7%20emulator-3DDC84)](ANDROID.md)
+[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C)](../CMakeLists.txt)
+[![Header-only](https://img.shields.io/badge/library-header--only-2EA043)](../include/)
+
+</div>
+
+## 效果展示
+
+<table>
+<tr>
+<td width="50%"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/glass.webp" width="100%" alt="程序坞在指针下放大，面板在埃菲尔铁塔上方改变形状"><br><b>透明面板，原生玻璃效果。</b>程序坞和面板是用 React 与 Motion 制作动画的 HTML。页面把面板轮廓发送给引擎，由 Vulkan 对其后方的场景进行折射和模糊。</td>
+<td width="50%"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/reveal.webp" width="100%" alt="旧金山的点云从中心开始逐渐组成"><br><b>130 亿个点，按需读取。</b>视图决定读取旧金山的哪些部分。页面不会收到任何点，只发送命令并显示遥测数据。数据来源：USGS 3DEP。</td>
+</tr>
+</table>
+
+在 1600 × 1000 的窗口中旋转旧金山视图时，ScanForge **每帧绘制 2500 万个点，GPU 用时 9.5 毫秒，帧率为每秒 60 帧**。这是 [ScanForge 自己的测量结果](https://github.com/ambroise-leclerc/ScanForge/blob/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/README.md#how-it-works)，环境为 Linux、Radeon AI PRO R9700 和 60 Hz 虚拟屏幕，因此 60 帧就是上限。WebFront 自身的[实测结果](#原生-gpu-渲染)涵盖 Windows、macOS 和 Linux。
+
+## 工作原理
+
+```mermaid
+flowchart LR
+    subgraph window ["一个原生窗口"]
+        P["页面：TypeScript、React、透明"]
+        S["WebFront 借出的表面"]
+    end
+    E["你的引擎：Vulkan 或 Metal，独立线程"]
+    E -- "图像，不经过桥接" --> S
+    P -- "带类型的命令" --> E
+    E -- "带类型的遥测数据" --> P
+```
+
+- **原生性能。** 引擎保留自己的 GPU 设备、线程和节奏。图像不会被编码，也不会发送到页面。在 [Windows 和 macOS 的测试](NATIVE_RENDERING_MATRIX.md)中，页面阻塞一秒时，旁边的场景没有停止。
+- **现代界面。** CSS 透明与动画、React、Motion、Web 字体：`wf` 安装可在浏览器中运行的软件包，并锁定版本。
+- **纯头文件。** 包含 `<webfront/WebFront.hpp>`，链接 `WebFront::WebFront`，再把完成的界面嵌入可执行文件。
+
+**页面可以覆盖场景的平台：** 在 Windows 和 Linux 上，需先由应用在当前显示器上通过[检查](NATIVE_RENDERING_MATRIX.md)。在 macOS 上，公开 API 使 Web 视图保持不透明，因此 WebFront 把页面放在场景旁边。不使用 GPU 引擎时，同一界面可在所有[受支持的平台](#平台与部署)上以原生窗口或浏览器运行。
+
+## 描述界面，让智能体来构建
+
+编程智能体已经熟悉 TypeScript、CSS 和 React。WebFront 通过 MCP 提供其余环节：创建、在应用窗口中预览、按你的 C++ 函数检查类型、测试和嵌入。一个请求可以这样简短：
+
+```text
+在窗口底部添加一个悬浮程序坞，指针经过时放大；再添加一个滑入的半透明面板，用来选择调色板和点的大小。
+使用 React 和 Motion，调用 C++ 函数 "viewer.set"，页面其余部分保持透明，然后检查、测试并预览。
+```
+
+修改一句话，就能在预览中看到结果。C++ 函数和引擎始终由你掌控。ScanForge 的整个页面（画廊、程序坞、面板、英语和法语）只有 **1077 行** TypeScript 和 CSS。[配置你的智能体 →](#与编程智能体协作)
+
+## 从第一个窗口到可执行文件
+
 WebFront 是一个 C++ UI 框架，用来构建现代、响应式的界面。它是纯头文件的 C++23 库：应用逻辑留在 C++ 中，界面使用 TypeScript、React 和兼容浏览器的第三方包构建，完成后的应用可以打包成一个可执行文件。
 
-调用 `app.bootstrap("developer")`，应用就能打开自己的开发环境。在应用窗口中，`wf` 可以编译和预览界面、检查类型，并运行 Jasmine 测试。你可以在终端里操作，也可以让编程智能体通过 MCP 执行同样的流程。无需安装 Node.js 或 npm。
+调用 `app.bootstrap("developer")`，应用就能打开自己的开发环境。在应用窗口中，`wf` 可以编译和预览界面、检查类型，并运行 Jasmine 测试。你可以在终端里操作，也可以让编程智能体通过 MCP 执行同样的流程。无需安装任何依赖或开发环境。WebFront 负责编译 React、Preact、Solid、Lit 等 TypeScript 界面框架，锁定其版本，并将它们嵌入应用的可执行文件，全程不使用 Node.js 或 npm。
 
 界面准备就绪后，将资源嵌入可执行文件。这样就能得到一个紧凑、自包含的应用，可在原生窗口中离线运行，也可在嵌入式系统和无图形会话的系统上通过 Web 浏览器离线使用。
 
 [![生命游戏演示：在应用窗口里创建项目、安装依赖并预览 React 界面](images/life-bootstrap.gif)](#从-c-模拟到可分发的生命游戏)
 
 动画展示 C++ 应用和生命游戏示例。为了便于阅读，终端输出和等待时间有所压缩，预览画面有所放大。[查看下方教程](#从-c-模拟到可分发的生命游戏)。
+
+## 主要功能
 
 - **让编程智能体参与开发。** 智能体可通过 MCP 创建界面、安装依赖、预览、测试并嵌入资源。在你授予的权限范围内，它还可以检查正在运行的应用、操作界面并调用指定的 C++ 函数。
 - **实时查看 C++ 状态。** 在开发环境中，检查器显示已注册的 C++ 函数及其调用、已连接的浏览器、锁定的依赖包、桥接状态，以及用 `app.watch` 声明的对象，并在界面运行时持续刷新。见[用生命游戏体验](#5-体验界面)和 [Watches](WATCHES.md)。
@@ -39,11 +100,40 @@ WebFront 是一个 C++ UI 框架，用来构建现代、响应式的界面。它
 | Windows | 系统浏览器、原生 WebView2、可选 CEF | MSVC 桌面 CI。WebView2 需要 Evergreen 运行时 |
 | macOS 13.3 及以上（原生窗口） | 系统浏览器、系统 WKWebView、可选 CEF | AppleClang 桌面 CI |
 | Linux | 系统浏览器、原生 WebKitGTK 6.0、可选 CEF | GCC 桌面 CI，另有 Clang 扩展验证 |
+| iPhone 与 iPad（iOS 16.4+） | UIKit 下的系统 WKWebView，不使用套接字 | **仅模拟器**（CI `ios-simulator`，S3 级）；尚无真机通过验证；见 [iOS 指南](IOS.md) |
+| Android（API 28+） | `Activity` 中的系统 WebView，不使用套接字，不需要权限；提供宿主与头文件的 AAR | **CI 中的模拟器**（`android-emulator`、`android-direct-view`、`android-life`，S3 级）以及**一台手动验证的平板**（Android 13，arm64）；没有其他设备；见 [Android](#android) |
 | Linux ARM64 / NVIDIA Jetson | 系统浏览器，以及平台支持的 WebKitGTK 或 CEF | GCC 13 ARM64 CI，并在 **Orin Nano Super 8 GB** 真机上验证。见 [Jetson 指南](JETSON.md) |
 
 核心采用标准 C++ 设施和可替换的网络实现。使用默认的系统浏览器时，无需链接原生 GUI 工具包或 WebView 引擎。目标平台需要合适的 **C++23 编译器和标准库、操作系统提供的网络与线程支持，以及浏览器**。GCC 13 是尽力支持的最低版本。已验证的工具链和支持级别见[支持策略](adr/ADR-022-profils-et-niveaux-de-support.md)。
 
 **无需单独安装 WebFront 运行时。** 核心遵循标准 C++ 的网络与执行模型。在相关设施逐步标准化并由标准库实现的过程中，CMake 在构建时提供固定版本的替代实现，包括持续维护的网络层 `stdnet`，以及按需提供 sender 支持的 `stdexec`。WebFront 本身以头文件形式提供。原生 WebView 仍需满足各平台的要求，CEF 可选。开发工具和软件包首次使用时经验证后存入缓存，嵌入了界面的发行版无需该缓存和界面源码。
+
+### Android
+
+WebFront 运行在 `Activity` 的系统 WebView 中，不监听任何套接字，也不需要 `INTERNET` 权限：页面资源由应用自己的服务器通过一条不经过网络的连接提供，桥接经由 WebView 的一个消息端口
+（WebView 支持时使用 ArrayBuffer 消息，否则使用字符串）。C++ 由您自己的 NDK 构建配合头文件编译；唯一不能写成头文件的是一个很小的 Java 宿主，它随 **AAR** 一起交付，AAR 同时以无二进制的
+Prefab 包提供头文件（没有编译好的库，也不需要权限）。
+
+**支持级别。** Android 是可选的，**目前还不是受支持的级别**。CI 使用 NDK r30（API 28 为下限）构建，并在 API 35 模拟器上运行：单元场景，随后是一个真实应用（资源、桥接、生命周期、对话框、
+文件选择器、下载、返回键、键盘）、Hello World 和生命游戏，均只从 AAR 构建。一台平板（CUBOT Tab S9，Android 13，arm64-v8a，WebView 159）经手动验证。没有其他设备经过验证，系统在挂起您的进程之前
+给予的时间也未被观察。每个应用一个页面；不提供应用 MCP 和代码模式；共享的 Jasmine 套件不在直连视图上运行。确切范围见 [PROJECT_STATUS.md](PROJECT_STATUS.md)。
+
+**试一试。** 在克隆的仓库中，准备好 Android SDK、NDK r30、JDK 17、Gradle 9、CMake 4，以及通过 `adb` 连接的模拟器或设备：
+
+```bash
+test/mobile/RunAndroidExamples.sh                       # 构建 AAR 与 Hello World，运行并检查桥接
+WEBFRONT_EXAMPLES_VARIANT=release test/mobile/RunAndroidExamples.sh   # 生产构建，必须能够启动
+```
+
+**在您的应用中**，添加 AAR 并启用 Prefab，然后从 CMake 项目链接头文件：
+
+```kotlin
+android { buildFeatures { prefab = true } }
+dependencies { implementation("org.webfront:webfront:<version>") }
+```
+
+[Android 指南](ANDROID.md)从一台干净的机器开始，构建 Hello World 和生命游戏；[分发文档](DISTRIBUTION.md)说明 AAR 如何制作与使用。内嵌 React 界面的生命游戏生产构建在 arm64 上约为 3.2 MB。
+AAR 尚未发布到任何公共仓库：项目稳定后计划使用 Maven Central。
 
 ### CUDA 与嵌入式应用
 
@@ -246,7 +336,7 @@ int main() {
 生命游戏示例先用 C++ 计算，再添加 React 界面，最后将界面嵌入可执行文件。以下命令从上一步的 `build` 目录运行。
 
 ```bash
-git clone https://github.com/ambroise-leclerc/WebFront.git
+git clone https://github.com/BareNative/WebFront.git
 cd WebFront
 mkdir build
 cd build

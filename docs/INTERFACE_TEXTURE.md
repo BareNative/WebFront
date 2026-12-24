@@ -11,7 +11,7 @@ composes it into its own final image ([the adapter](NATIVE_RENDERING.md#a-window
 |---|---|---|
 | Linux, Wayland session, DMA-BUF to Vulkan, AMD RADV | **supported** | **supported** |
 | Linux, X11 (Xvfb included) | refused, not offered | **supported** (run under Xvfb) |
-| Linux, NVIDIA or Intel drivers, two GPUs | untested | untested |
+| Linux, NVIDIA or Intel drivers, two GPUs | untested; offered only after [the proof](NATIVE_RENDERING.md#shared-images-by-system-and-api) | untested |
 | Windows (D3D11), macOS (IOSurface) | untested, not offered | not built nor run with CEF |
 
 The causes are in [the verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api). Limits of

@@ -9,15 +9,18 @@
 
 #pragma once
 
+#include "../Platform.hpp"
 #include "WindowControl.hpp"
 
-#if defined(__APPLE__)
+#if WEBFRONT_TARGET_MACOS
 
     #include <algorithm>
     #include <cctype>
     #include <cmath>
     #include <cstdint>
     #include <cstdlib>
+    #include <filesystem>
+    #include <memory>
     #include <string>
     #include <string_view>
     #include <utility>
@@ -293,6 +296,77 @@ class CocoaWindowControl : public WindowControl {
     id              statusItem   = nullptr;
     WindowPlacement normal{};  // the geometry when neither zoomed, full screen nor miniaturized
 
+    // A file dialog shown as a sheet of the window. Its panel answers later, on the main thread, perhaps after the control
+    // is gone: the block that receives the answer holds this state and the list, not the control.
+    struct FileSheet {
+        id          panel = nullptr;  // retained until its answer
+        FilesChosen chosen;
+        bool        save     = false;
+        bool        answered = false;
+
+        /// Answers once; what the handler throws stays there (AppKit calls this).
+        void answer(std::vector<std::filesystem::path> paths) noexcept {
+            if (std::exchange(answered, true))
+                return;
+            try {
+                const auto handler = std::move(chosen);
+                handler(std::move(paths));
+            } catch (...) { }
+        }
+    };
+    using FileSheets                       = std::vector<std::shared_ptr<FileSheet>>;
+    std::shared_ptr<FileSheets> fileSheets = std::make_shared<FileSheets>();
+
+    /// The types of these extensions as the panel takes them: UTType objects where the system has them (macOS 11).
+    static void allowExtensions(id panel, const std::vector<FileFilter>& filters) {
+        static const bool loaded    = dlopen("/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers", RTLD_LAZY | RTLD_GLOBAL)
+                                      != nullptr;
+        const auto        typeClass = loaded ? classNamed("UTType") : nullptr;
+        const bool        byType    = typeClass && msg<BOOL>(panel, "respondsToSelector:", sel_registerName("setAllowedContentTypes:"));
+        const auto        allowed   = msg(classNamed("NSMutableArray"), "array");
+        for (const auto& filter : filters)
+            for (const auto& extension : filter.extensions) {
+                const Owned text(string(extension));
+                // An extension the system knows no type for gets a type made for it, which still matches the files that bear it.
+                const auto entry = byType ? msg(typeClass, "typeWithFilenameExtension:", text.value) : text.value;
+                if (entry)
+                    msg<void>(allowed, "addObject:", entry);
+            }
+        if (msg<unsigned long>(allowed, "count") == 0)
+            return;
+        if (byType)
+            msg<void>(panel, "setAllowedContentTypes:", allowed);
+        else if (msg<BOOL>(panel, "respondsToSelector:", sel_registerName("setAllowedFileTypes:")))
+            msg<void>(panel, "setAllowedFileTypes:", allowed);
+    }
+    /// The paths a panel answered with.
+    static std::vector<std::filesystem::path> chosenPaths(id panel, bool save) {
+        std::vector<std::filesystem::path> paths;
+        const auto                         add = [&](id url) {
+            const auto* path = url ? msg<const char*>(msg(url, "path"), "UTF8String") : nullptr;
+            if (path && *path)
+                paths.emplace_back(path);
+        };
+        if (save) {
+            add(msg(panel, "URL"));
+            return paths;
+        }
+        const auto urls = msg(panel, "URLs");
+        for (unsigned long at = 0, count = msg<unsigned long>(urls, "count"); at < count; ++at)
+            add(msg(urls, "objectAtIndex:", at));
+        return paths;
+    }
+    /// Dismisses the file dialogs still shown: each answers that nothing was chosen.
+    void dismissFileSheets() noexcept {
+        const auto shown = *fileSheets;  // a copy: an answer takes its sheet out of the list
+        for (const auto& sheet : shown) {
+            sheet->answer({});
+            try {
+                msg<void>(sheet->panel, "cancel:", static_cast<id>(nullptr));
+            } catch (...) { }
+        }
+    }
+
     static WindowStatus closed() {
         return std::unexpected(WindowFailure::closed);
     }
@@ -482,6 +556,7 @@ public:
     void release() noexcept {
         if (!window)
             return;
+        dismissFileSheets();
         try {
             removeTray();
             removeMenu();
@@ -545,7 +620,10 @@ public:
                 .menu            = true,
                 .contextMenu     = true,
                 .tray            = true,
-                .globalShortcuts = Carbon::instance().loaded()};
+                .globalShortcuts = Carbon::instance().loaded(),
+                .title           = true,
+                .screens         = true,
+                .fileDialogs     = true};
     }
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
         if (!window)
@@ -618,6 +696,24 @@ public:
         if (!window)
             return closed();
         msg<void>(window, "setMinSize:", CGSize{static_cast<CGFloat>(width), static_cast<CGFloat>(height)});
+        return {};
+    }
+    [[nodiscard]] std::expected<std::vector<ScreenArea>, WindowFailure> screenAreas() override {
+        return screens();
+    }
+    [[nodiscard]] std::expected<std::string, WindowFailure> title() override {
+        if (!window)
+            return std::unexpected(WindowFailure::closed);
+        const auto* text = msg<const char*>(msg(window, "title"), "UTF8String");
+        return std::string(text ? text : "");
+    }
+    WindowStatus setTitle(std::string_view title) override {
+        if (!validTitle(title))
+            return std::unexpected(WindowFailure::invalid);
+        if (!window)
+            return closed();
+        const Owned text(string(title));
+        msg<void>(window, "setTitle:", text.value);
         return {};
     }
 
@@ -766,6 +862,54 @@ protected:
         contextLeaves = std::move(outerLeaves);
         shownContext  = outerShown;
         done(std::move(chosen));
+        return {};
+    }
+
+    WindowStatus runFileDialog(const FileDialog& dialog, FilesChosen chosen) override {
+        if (!window)
+            return closed();
+        const bool save  = dialog.kind == FileDialog::Kind::save;
+        const auto panel = save ? msg(classNamed("NSSavePanel"), "savePanel") : msg(classNamed("NSOpenPanel"), "openPanel");
+        if (!panel)
+            return std::unexpected(WindowFailure::failed);
+        if (!dialog.title.empty()) {
+            // A sheet has no title bar: the text shows as the panel's message.
+            const Owned text(string(dialog.title));
+            msg<void>(panel, "setMessage:", text.value);
+        }
+        if (!save) {
+            const bool folder = dialog.kind == FileDialog::Kind::folder;
+            msg<void>(panel, "setCanChooseFiles:", static_cast<BOOL>(!folder));
+            msg<void>(panel, "setCanChooseDirectories:", static_cast<BOOL>(folder));
+            msg<void>(panel, "setAllowsMultipleSelection:", static_cast<BOOL>(dialog.kind == FileDialog::Kind::openMany));
+        }
+        msg<void>(panel, "setCanCreateDirectories:", static_cast<BOOL>(save || dialog.kind == FileDialog::Kind::folder));
+        allowExtensions(panel, dialog.filters);
+        if (!dialog.directory.empty()) {
+            const Owned path(string(dialog.directory.string()));
+            msg<void>(panel, "setDirectoryURL:", msg(classNamed("NSURL"), "fileURLWithPath:isDirectory:", path.value, static_cast<BOOL>(true)));
+        }
+        if (!dialog.suggestedName.empty()) {
+            const Owned name(string(dialog.suggestedName));
+            msg<void>(panel, "setNameFieldStringValue:", name.value);
+        }
+        auto sheet    = std::make_shared<FileSheet>();
+        sheet->panel  = msg(panel, "retain");
+        sheet->chosen = std::move(chosen);
+        sheet->save   = save;
+        fileSheets->push_back(sheet);
+        const auto sheets      = fileSheets;
+        void (^finished)(long) = ^(long response) {
+            std::erase(*sheets, sheet);
+            std::vector<std::filesystem::path> paths;
+            try {
+                if (response == 1 && !sheet->answered)  // NSModalResponseOK
+                    paths = chosenPaths(sheet->panel, sheet->save);
+            } catch (...) { }
+            sheet->answer(std::move(paths));
+            msg<void>(sheet->panel, "release");
+        };
+        msg<void>(panel, "beginSheetModalForWindow:completionHandler:", window, finished);
         return {};
     }
 };

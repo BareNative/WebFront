@@ -375,7 +375,9 @@ the application is visible, and a headless application refuses. A window that We
 allocated: with WKWebView, WebKitGTK and WebView2, a script that allocates without end got the web process killed, and the
 application's window with it, or left its page unresponsive ([observed by engine](PROJECT_STATUS.md#scripts-of-an-agent-isolation-by-engine)). Since a
 script is written by a model, hence by whatever the model read, offer the tools only where losing the window is acceptable.
-Surviving that loss is followed in [#994](https://github.com/BareNative/WebFront/issues/994).
+An
+application can have the window load its page again, the running script then ending with `webfront.code.viewlost` and the
+next one running in the new page ([lost web process](FRONTENDS.md#lost-web-process)).
 
 ## The tools that run scripts
 

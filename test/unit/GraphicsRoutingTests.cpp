@@ -613,4 +613,78 @@ const Scenario mouseStream{"The mouse is one contact from its first button down 
                                });
                            }};
 
+const Scenario heldKeys{"The keys held with an input reach the scene with it", {"graphics"}, [] {
+                            given("a scene beside a button of the page", [] {
+                                Stage stage;
+                                stage.publishButton();
+                                MouseStream mouse;
+                                const auto  keys = static_cast<std::uint8_t>(modifier::shift | modifier::control);
+                                stage.router.pointer(mouse.down(1, {400, 300}, {}, keys));
+                                stage.router.pointer(mouse.move({410, 300}, {}, keys));
+                                stage.router.pointer(mouse.move({420, 300}, {}, modifier::control));
+                                stage.router.pointer(mouse.move({430, 300}, {}, modifier::control));
+                                stage.router.pointer(*mouse.up(1, {430, 300}, {}, modifier::alt));
+                                stage.router.wheel({
+                                    .position  = {400, 300},
+                                    .deltaY    = 1,
+                                    .modifiers = modifier::control
+                                });
+                                stage.router.wheel({
+                                    .position  = {400, 300},
+                                    .deltaY    = 2,
+                                    .modifiers = modifier::control
+                                });
+                                stage.router.wheel({
+                                    .position = {400, 300},
+                                    .deltaY   = 4
+                                });
+                                stage.router.gesture({
+                                    .phase     = GesturePhase::began,
+                                    .position  = {400, 300},
+                                    .modifiers = modifier::meta
+                                });
+                                const auto inputs = stage.queue->drain();
+                                then("each says its own, and a change of them is not merged away", [&] {
+                                    std::vector<std::pair<int, double>> pointers;
+                                    std::vector<std::pair<int, double>> wheels;
+                                    std::vector<int>                    gestures;
+                                    for (const auto& input : inputs) {
+                                        if (const auto* pointer = std::get_if<ScenePointer>(&input))
+                                            pointers.emplace_back(pointer->event.modifiers, pointer->event.position.x);
+                                        else if (const auto* wheel = std::get_if<SceneWheel>(&input))
+                                            wheels.emplace_back(wheel->event.modifiers, wheel->event.deltaY);
+                                        else
+                                            gestures.push_back(std::get<SceneGesture>(input).event.modifiers);
+                                    }
+                                    const int both = modifier::shift | modifier::control;
+                                    require(pointers
+                                            == std::vector<std::pair<int, double>>{
+                                                {             both, 400},
+                                                {             both, 410},
+                                                {modifier::control, 430},
+                                                {    modifier::alt, 430}
+                                    });
+                                    require(wheels
+                                            == std::vector<std::pair<int, double>>{
+                                                {modifier::control, 3},
+                                                {                0, 4}
+                                    });
+                                    require(gestures == std::vector<int>{modifier::meta});
+                                });
+                            });
+                            given("a full queue with a step of a wheel under Control", [] {
+                                SceneInputQueue queue{1};
+                                queue.post(SceneWheel{
+                                    .event = {.deltaY = 1, .modifiers = modifier::control},
+                                    .at    = {}
+                                });
+                                queue.post(SceneWheel{.event = {.deltaY = 5}, .at = {}});
+                                const auto inputs = queue.drain();
+                                then("a step under other keys is given up and counted, not added to it", [&] {
+                                    require(inputs.size() == 1 && std::get<SceneWheel>(inputs.front()).event.deltaY == 1);
+                                    require(queue.dropped() == 1);
+                                });
+                            });
+                        }};
+
 }  // namespace

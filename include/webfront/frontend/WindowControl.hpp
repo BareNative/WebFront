@@ -86,6 +86,50 @@ struct WindowPlacement {
     [[nodiscard]] bool operator==(const WindowPlacement&) const = default;
 };
 
+/// The longest title a window takes, in bytes of UTF-8.
+inline constexpr std::size_t maximumTitleSize = 1024;
+
+/// @brief Whether a window can take this title: well-formed UTF-8 of at most maximumTitleSize bytes with no control
+/// character (a title is one line, and the toolkits read it up to its first NUL).
+[[nodiscard]] constexpr bool validTitle(std::string_view title) noexcept {
+    if (title.size() > maximumTitleSize)
+        return false;
+    for (std::size_t at = 0; at < title.size();) {
+        const auto lead = static_cast<unsigned char>(title[at]);
+        if (lead < 0x80) {
+            if (lead < 0x20 || lead == 0x7F)
+                return false;
+            ++at;
+            continue;
+        }
+        const std::size_t length = lead >= 0xC2 && lead <= 0xDF ? 2 : lead >= 0xE0 && lead <= 0xEF ? 3 : lead >= 0xF0 && lead <= 0xF4 ? 4 : 0;
+        if (length == 0 || title.size() - at < length)
+            return false;
+        char32_t point = lead & (0xFFU >> (length + 1));
+        for (std::size_t next = 1; next < length; ++next) {
+            const auto byte = static_cast<unsigned char>(title[at + next]);
+            if ((byte & 0xC0U) != 0x80U)
+                return false;
+            point = (point << 6) | (byte & 0x3FU);
+        }
+        // Overlong forms, surrogates, what is beyond Unicode, and the C1 controls.
+        if (point < (length == 3 ? 0x800U : length == 4 ? 0x10000U : 0x80U) || (point >= 0xD800 && point <= 0xDFFF) || point > 0x10FFFF || point < 0xA0)
+            return false;
+        at += length;
+    }
+    return true;
+}
+
+/// A screen, or the part of it windows may use, in the units of WindowPlacement.
+struct ScreenArea {
+    int x{0};
+    int y{0};
+    int width{0};
+    int height{0};
+
+    [[nodiscard]] bool operator==(const ScreenArea&) const = default;
+};
+
 /// @brief What this window can do; an operation whose flag is false answers `unsupported`.
 struct WindowFeatures {
     bool position{false};
@@ -99,6 +143,9 @@ struct WindowFeatures {
     bool contextMenu{false};
     bool tray{false};
     bool globalShortcuts{false};
+    bool title{false};
+    bool screens{false};
+    bool fileDialogs{false};
 
     [[nodiscard]] std::vector<std::string> names() const {
         std::vector<std::string> result;
@@ -117,6 +164,9 @@ struct WindowFeatures {
         add(contextMenu, "contextMenu");
         add(tray, "tray");
         add(globalShortcuts, "globalShortcuts");
+        add(title, "title");
+        add(screens, "screens");
+        add(fileDialogs, "fileDialogs");
         return result;
     }
 };
@@ -142,6 +192,58 @@ struct GlobalShortcut {
     std::string id{};
     std::string shortcut{};
 };
+
+/// @brief A kind of file that a file dialog offers: a name the user reads and the extensions it covers, without their dot
+/// ("png").
+struct FileFilter {
+    std::string              name{};
+    std::vector<std::string> extensions{};
+};
+
+/// @brief A file dialog of the system, asked by C++ only: a page never asks for one through this, and never reads the paths.
+struct FileDialog {
+    /// `open` chooses one existing file, `openMany` one or more, `folder` one existing folder, `save` the file to write
+    /// (the system asks before it lets an existing one be replaced).
+    enum class Kind { open, openMany, folder, save };
+
+    Kind                    kind{Kind::open};
+    std::string             title{};          ///< Empty keeps the system's title. Some systems show none.
+    std::vector<FileFilter> filters{};        ///< The kinds of files offered, the first one selected; none offers every file. Not for `folder`.
+    std::filesystem::path   directory{};      ///< The absolute folder shown first; empty lets the system choose (often the last one used).
+    std::string             suggestedName{};  ///< The file name proposed by `save`; no other kind takes one.
+};
+
+inline constexpr std::size_t maximumFileFilters      = 32;
+inline constexpr std::size_t maximumFilterExtensions = 32;
+inline constexpr std::size_t maximumExtensionSize    = 16;
+inline constexpr std::size_t maximumSuggestedName    = 255;
+
+/// @brief Whether a file dialog can be shown as described: one line of text for the title and the names, extensions of
+/// ASCII letters and digits, an absolute folder, and a suggested name that is a file name and not a path.
+[[nodiscard]] inline bool validFileDialog(const FileDialog& dialog) {
+    if (!validTitle(dialog.title) || dialog.filters.size() > maximumFileFilters)
+        return false;
+    if (dialog.kind == FileDialog::Kind::folder && !dialog.filters.empty())
+        return false;
+    for (const auto& filter : dialog.filters) {
+        if (filter.name.empty() || !validTitle(filter.name) || filter.name.contains('|'))
+            return false;
+        if (filter.extensions.empty() || filter.extensions.size() > maximumFilterExtensions)
+            return false;
+        for (const auto& extension : filter.extensions)
+            if (extension.empty() || extension.size() > maximumExtensionSize || !std::ranges::all_of(extension, [](unsigned char letter) {
+                    return std::isalnum(letter) != 0;
+                }))
+                return false;
+    }
+    if (!dialog.directory.empty() && !dialog.directory.is_absolute())
+        return false;
+    const auto& name = dialog.suggestedName;
+    if (name.empty())
+        return true;
+    return dialog.kind == FileDialog::Kind::save && name.size() <= maximumSuggestedName && validTitle(name) && name.find_first_of("/\\:") == std::string::npos
+           && name != "." && name != "..";
+}
 
 /// @brief A keyboard shortcut of a menu item, e.g. "Ctrl+Shift+S", "CmdOrCtrl+Q" or "F5".
 struct Shortcut {
@@ -280,6 +382,8 @@ class WindowControl {
 public:
     using Selected = std::function<void(const std::string&)>;
     using Closed   = std::function<void(std::optional<std::string>)>;
+    /// What a file dialog answers: the absolute paths chosen, none when it was dismissed.
+    using FilesChosen = std::function<void(std::vector<std::filesystem::path>)>;
 
     WindowControl()                                = default;
     WindowControl(const WindowControl&)            = delete;
@@ -315,6 +419,20 @@ public:
     virtual WindowStatus setMinimumSize(int, int) {
         return unsupported();
     }
+    /// The title of the window as the system holds it.
+    [[nodiscard]] virtual std::expected<std::string, WindowFailure> title() {
+        return std::unexpected(WindowFailure::unsupported);
+    }
+    /// Replaces the title of the window; `invalid` for a title that validTitle() refuses.
+    virtual WindowStatus setTitle(std::string_view) {
+        return unsupported();
+    }
+    /// The part of each screen windows may use (without the system's bars where the toolkit tells it), in the units of
+    /// placement() and move(): a window is placed on a screen with a position inside its area. `unsupported` where the system
+    /// does not tell where a window is (Wayland).
+    [[nodiscard]] virtual std::expected<std::vector<ScreenArea>, WindowFailure> screenAreas() {
+        return std::unexpected(WindowFailure::unsupported);
+    }
     /// Replaces the application menu; an empty menu removes it. `selected` runs on the interface thread.
     virtual WindowStatus setMenu(const Menu&, Selected) {
         return unsupported();
@@ -347,8 +465,27 @@ public:
     /// Test injection (ViewOptions::answerContextMenu): chooses in a context menu instead of showing it.
     std::function<std::optional<std::string>(const Menu&)> answerContextMenu{};
 
+    /// Shows a file dialog of the system over this window. `chosen` runs once on the interface thread with the paths, or
+    /// with none when the dialog was dismissed or its window closed first; it may run before this returns. The paths go to
+    /// C++ only: what the page learns of them is the application's decision.
+    WindowStatus showFileDialog(const FileDialog& dialog, FilesChosen chosen) {
+        if (!chosen || !validFileDialog(dialog))
+            return std::unexpected(WindowFailure::invalid);
+        if (answerFileDialog) {
+            chosen(answerFileDialog(dialog));
+            return {};
+        }
+        return runFileDialog(dialog, std::move(chosen));
+    }
+
+    /// Test injection (ViewOptions::answerFileDialog): chooses in a file dialog instead of showing it.
+    std::function<std::vector<std::filesystem::path>(const FileDialog&)> answerFileDialog{};
+
 protected:
     virtual WindowStatus popUp(const Menu&, int, int, Closed) {
+        return unsupported();
+    }
+    virtual WindowStatus runFileDialog(const FileDialog&, FilesChosen) {
         return unsupported();
     }
     static WindowStatus unsupported() {
@@ -474,6 +611,46 @@ template <typename Tag>
     return host;
 }
 
+/// @brief Keeps a handler of closed secondary windows registered for as long as it lives (SecondaryWindowControls::whenClosed).
+/// Destroying it removes the handler and waits for a call of it that is running on another thread; destroyed inside that
+/// call, it only removes it. A default-constructed one holds nothing.
+class WindowClosedSubscription {
+    struct State {
+        std::recursive_mutex mutex;  // held while the handler runs
+        // Shared with the call that runs it: a handler that ends its own subscription stays alive until it returns.
+        std::shared_ptr<const std::function<void(const std::string&)>> handler;
+    };
+    std::shared_ptr<State> state;
+    friend class SecondaryWindowControls;
+    explicit WindowClosedSubscription(std::shared_ptr<State> value) : state(std::move(value)) { }
+
+public:
+    WindowClosedSubscription()                                    = default;
+    WindowClosedSubscription(WindowClosedSubscription&&) noexcept = default;
+    WindowClosedSubscription& operator=(WindowClosedSubscription&& other) noexcept {
+        if (this != &other) {
+            reset();
+            state = std::move(other.state);
+        }
+        return *this;
+    }
+    ~WindowClosedSubscription() {
+        reset();
+    }
+    void reset() noexcept {
+        if (!state)
+            return;
+        {
+            std::lock_guard lock(state->mutex);
+            state->handler = nullptr;
+        }
+        state.reset();
+    }
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return static_cast<bool>(state);
+    }
+};
+
 /// @brief The controls of the secondary windows of a frontend, by the page they show (the string given to
 /// openSecondaryWindow()). A reference follows the page: it answers `notOpen` before its window first opens, `closed` once it
 /// closed, and the next window of that page again.
@@ -481,6 +658,7 @@ class SecondaryWindowControls {
     mutable std::mutex                                                               mutex;
     std::map<std::string, std::shared_ptr<detail::WindowControlShared>, std::less<>> windows;
     std::map<std::string, const WindowControl*, std::less<>>                         owners;
+    std::vector<std::weak_ptr<WindowClosedSubscription::State>>                      listeners;
     UIExecutor                                                                       executor;
 
     std::shared_ptr<detail::WindowControlShared> entry(std::string_view page) {
@@ -504,14 +682,52 @@ public:
         owners.insert_or_assign(std::string(page), &control);
     }
     /// The window of `page` that had `control` is closing; a newer window of that page, opened meanwhile, stays published.
+    /// The handlers of whenClosed() are told once per window, on the calling (interface) thread.
     void retract(std::string_view page, const WindowControl& control) noexcept {
+        std::vector<std::shared_ptr<WindowClosedSubscription::State>> told;
+        {
+            std::lock_guard lock(mutex);
+            const auto      owner = owners.find(page);
+            if (owner == owners.end() || owner->second != &control)
+                return;
+            owners.erase(owner);
+            if (const auto found = windows.find(page); found != windows.end())
+                found->second->retract();
+            try {
+                // The subscriptions that ended are forgotten here.
+                std::erase_if(listeners, [&](const auto& listener) {
+                    auto state = listener.lock();
+                    if (!state)
+                        return true;
+                    told.push_back(std::move(state));
+                    return false;
+                });
+            } catch (...) {  // out of memory: nobody is told, the window is retracted all the same
+                told.clear();
+            }
+        }
+        // Each handler apart: one that throws does not keep the others from being told.
+        for (const auto& state : told) {
+            try {
+                std::lock_guard running(state->mutex);
+                if (const auto handler = state->handler)
+                    (*handler)(std::string(page));
+            } catch (const std::exception& error) {
+                log::error("A handler of closed windows failed: {}", error.what());
+            } catch (...) {
+                log::error("A handler of closed windows failed");
+            }
+        }
+    }
+
+    /// Calls `handler` with the page of each secondary window that closes from now on (by its user, by requestClose(page) or
+    /// with the first window), on the interface thread, for as long as the returned subscription lives.
+    [[nodiscard]] WindowClosedSubscription whenClosed(std::function<void(const std::string&)> handler) {
+        auto state     = std::make_shared<WindowClosedSubscription::State>();
+        state->handler = std::make_shared<const std::function<void(const std::string&)>>(std::move(handler));
         std::lock_guard lock(mutex);
-        const auto      owner = owners.find(page);
-        if (owner == owners.end() || owner->second != &control)
-            return;
-        owners.erase(owner);
-        if (const auto found = windows.find(page); found != windows.end())
-            found->second->retract();
+        listeners.push_back(state);
+        return WindowClosedSubscription{std::move(state)};
     }
 };
 
@@ -538,15 +754,18 @@ public:
 
 // --- Persisted placement -----------------------------------------------------------------------------------------------
 
-/// @brief Where the placement of a window with `WindowOptions::rememberAs` is kept; nothing without that name, with a name
-/// that is not made of letters, digits, `.`, `_` and `-` (or starts with a dot), or without a folder to keep it in.
-[[nodiscard]] inline std::optional<std::filesystem::path> placementFile(const WindowOptions& options) {
-    const auto& name = options.rememberAs;
-    if (name.empty() || name.size() > 128 || name.front() == '.' || !std::ranges::all_of(name, [](unsigned char c) {
-            return std::isalnum(c) || c == '.' || c == '_' || c == '-';
-        }))
-        return std::nullopt;
-    auto directory = options.stateDirectory;
+/// @brief Whether `name` may name what an application keeps in its state folder: letters, digits, `.`, `_` and `-`, at
+/// most 128 of them, not starting with a dot.
+[[nodiscard]] inline bool validStateName(std::string_view name) {
+    return !name.empty() && name.size() <= 128 && name.front() != '.' && std::ranges::all_of(name, [](unsigned char c) {
+        return std::isalnum(c) || c == '.' || c == '_' || c == '-';
+    });
+}
+
+/// @brief The folder where an application keeps its state between sessions: `chosen`, or the user's state folder of the
+/// platform when it is empty. Empty when the platform names none.
+[[nodiscard]] inline std::filesystem::path stateDirectory(std::filesystem::path chosen = {}) {
+    auto directory = std::move(chosen);
     if (directory.empty()) {
 #if defined(_WIN32)
         std::wstring buffer(32768, L'\0');  // the longest value Windows keeps; too large for the stack
@@ -565,6 +784,16 @@ public:
             directory = std::filesystem::path(home) / ".local" / "state" / "webfront";
 #endif
     }
+    return directory;
+}
+
+/// @brief Where the placement of a window with `WindowOptions::rememberAs` is kept; nothing without that name, with a name
+/// that is not made of letters, digits, `.`, `_` and `-` (or starts with a dot), or without a folder to keep it in.
+[[nodiscard]] inline std::optional<std::filesystem::path> placementFile(const WindowOptions& options) {
+    const auto& name = options.rememberAs;
+    if (!validStateName(name))
+        return std::nullopt;
+    const auto directory = stateDirectory(options.stateDirectory);
     if (directory.empty())
         return std::nullopt;
     return directory / (name + ".window.json");
@@ -686,14 +915,6 @@ inline void savePlacement(const WindowOptions& options, const WindowPlacement& p
 [[nodiscard]] inline bool waylandSession(std::string_view sessionType) noexcept {
     return sessionType == "wayland";
 }
-
-/// A screen, or the part of it windows may use.
-struct ScreenArea {
-    int x{0};
-    int y{0};
-    int width{0};
-    int height{0};
-};
 
 /// Whether enough of a window at that position would be on one of the screens for the user to take hold of its title:
 /// a placement saved with a screen that is gone is not applied.

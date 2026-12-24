@@ -72,15 +72,15 @@ on a command line or in a URL.
 `maximized`, `fullscreen`, `frameless`, `alwaysOnTop`, `minimumWidth` and `minimumHeight` set the initial state,
 decoration and smallest size of the window. Every embedded frontend applies them; a window manager or compositor may not
 honour them, and always-on-top is not available under Wayland. A frameless window has no close button: the page offers
-one (under WKWebView the title bar becomes transparent and its buttons are hidden). The system browser ignores all of
-this.
+one (under WKWebView the title bar becomes transparent and its buttons are hidden). `satellite` makes a secondary
+window a [satellite](#satellite-windows) of the first one. The system browser ignores all of this.
 
 `WebFrontConfig::window` (`webfront::WindowOptions`: `title`, `width`, `height`) sets the initial window of the
 embedded frontends (WebKitGTK, CEF, WebView2, WKWebView); the system browser ignores it. An empty title selects the
 executable's name ("WebFront" if it cannot be determined), and a non-positive size selects 1200 x 800. `BasicWF` passes the
 options to a frontend that provides `open(address, port, file, policy, window)`; WebView2 and WKWebView also accept
-them in `WebView2Options::window` and `WKWebViewOptions::window`. The title is fixed at creation: following
-`document.title` is not implemented. `background` colours the view under the page and the window, and every embedded
+them in `WebView2Options::window` and `WKWebViewOptions::window`. The title does not follow
+`document.title`: an application changes it with [`setTitle`](#window-control-persistence-and-menus). `background` colours the view under the page and the window, and every embedded
 frontend shows its window when the first document has loaded or after one second (CEF and WKWebView at the document's load, WebKitGTK
 and WebView2 at their first frame), so that the window does not appear blank; CEF applies the colour to the browser
 and to its window, as an opaque colour whatever non-zero alpha is given (CEF accepts only 0x00 or 0xFF; `#rrggbb00` leaves its default), and `media`, `hardwareBuffers` and [`sharedImages`](WEBKITGTK.md#shared-images) concern WebKitGTK only.
@@ -94,12 +94,52 @@ and full screen state to `<name>.window.json`, and the next window of that name 
 window is remembered too when the `WindowOptions` given to `openSecondaryWindow()` name it: give each window its own name.
 
 `app.windowControl()` gives C++ the window of the embedded view, on its [interface thread](#interface-thread-executor):
-`placement`, `move`, `resize`, `setMaximized`, `setFullscreen`, `minimize`, `setAlwaysOnTop`, `setMinimumSize`, the
+`placement`, `move`, `resize`, `setMaximized`, `setFullscreen`, `minimize`, `setAlwaysOnTop`, `setMinimumSize`, the title
+(`title`, `setTitle`: one line of well-formed UTF-8, at most 1024 bytes, `invalid` otherwise), the screens
+(`screenAreas`: the part of each screen windows may use, in the units of the placement, so that `move` puts a window on a
+chosen screen), the
 application menu (`setMenu`, with shortcuts such as `CmdOrCtrl+S`), a context menu (`showContextMenu`), a notification
 icon (`setTray`), global shortcuts that the system delivers whichever program has the keyboard (`setGlobalShortcuts`,
 `failed` when another program holds one) and `features()`, which tells beforehand what answers `unsupported`. `app.windowControl(page)` is
 the control of the secondary window showing `page` (the string given to `openSecondaryWindow()`): `notOpen` until it
-opens, `closed` once it closed, then the next window of that page. The page service controls the first window only.
+opens, `closed` once it closed, then the next window of that page.
+
+`showFileDialog(dialog, chosen)` shows a file dialog of the system over the window, asked by C++ and for C++: a menu
+entry such as "Open…" or "Save as…" needs no gesture in the page, and the paths never reach the page unless the
+application sends them. `dialog.kind` is `open` (one existing file), `openMany`, `folder` or `save` (the system asks
+before an existing file is replaced); `title`, `filters` (a name and extensions without their dot, e.g.
+`{"Firmware", {"hex", "elf"}}`; none offers every file), `directory` (absolute, shown first) and `suggestedName`
+(`save` only, a file name and not a path) are optional, and a request that cannot be shown as described answers
+`invalid`. `chosen` runs once on the interface thread with the absolute paths, or with none when the dialog was
+dismissed or its window closed first; it may run before `showFileDialog` returns (Windows runs the dialog in a modal
+loop, during which the interface thread's work still runs).
+
+```cpp
+// The page asks for it from a menu entry; the dialog and its answer stay on the C++ side.
+app.cppFunction("openFirmware", [&](App::UI ui) -> webfront::ResultTask<void> {
+    co_await (app.uiExecutor().schedule() | ex::then([&, ui] {
+        if (const auto window = ui.windowControl().get())
+            static_cast<void>((*window)->showFileDialog(
+                {.kind = FileDialog::Kind::open, .title = "Load firmware", .filters = {{"Firmware", {"hex", "elf"}}}},
+                [&](std::vector<std::filesystem::path> paths) {
+                    if (!paths.empty())
+                        load(paths.front());
+                }));
+    }));
+});
+```
+
+| Frontend | Dialog | Notes |
+| --- | --- | --- |
+| WKWebView | `NSOpenPanel` / `NSSavePanel` as a sheet of the window | the title shows as the panel's message; the extensions of all the filters are accepted together (AppKit has no list of kinds) |
+| WebView2 | `IFileOpenDialog` / `IFileSaveDialog` owned by the window | file system paths only; `save` adds the extension of the first filter to a name typed without one |
+| WebKitGTK | `GtkFileChooserNative` (the portal's dialog where the session has one) | feature `fileDialogs` absent when the GTK in use lacks it |
+| CEF (Chrome runtime) | the runtime's dialog (`CefBrowserHost::RunFileDialog`) | |
+
+`ViewOptions::answerFileDialog` is the test injection: it answers in place of the system, after the request was validated.
+
+`ui.windowPage()` names the secondary window a connection comes from (nothing for the first window): each secondary window
+proves itself with a secret of its own, so the page does not choose it. `ui.windowControl()` is the control of that window.
 
 The page reaches the same operations when the application constructs the optional service before `show()`:
 
@@ -111,12 +151,23 @@ webfront::services::Window<decltype(app)> windowService(app);
 
 The page side is `windowService()` of `@webfront/services`. Only the connection of the embedded view is served: any other
 one is rejected with `window.notEmbedded` ([ADR-020](adr/ADR-020-services-systeme.md)). Every script the view admits can
-use the service.
+use the service. A page acts on the window it lives in: the page of a secondary window moves, resizes and renames that
+window, and its context menu opens there. The application menu of macOS, the notification icon and the global shortcuts
+belong to the application whichever window sets them: the last call wins, and its selections go to the page that made it.
+
+`openWindow(page, {title, width, height, rememberAs, satellite})` opens a page of the application in a window of its own, as
+`openSecondaryWindow()` does, and `closeWindow(page)` closes it. The page is a reference under the application's origin,
+never a URL, and `window.unsupported` answers where the frontend has one window only (CEF).
+
+`app.subscribeWindowClosed(handler)` tells C++ the page of each secondary window that closes, whoever closed it (its user,
+`requestClose(page)`, or the end of the first window), on the interface thread and for as long as the returned
+subscription lives. A page asks for the same with `onWindowClosed(handler)` of the service. The windows that end with the
+first one are told to C++; their pages, which end too, may not hear it.
 
 | | WebKitGTK | WKWebView | WebView2 | CEF |
 |---|---|---|---|---|
-| position, always on top | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |
-| size, maximize, full screen, minimize, minimum size | yes | yes | yes | yes |
+| position, always on top, screens | X11 only; `unsupported` under Wayland | yes | yes | not under Wayland |
+| size, maximize, full screen, minimize, minimum size, title | yes | yes | yes | yes |
 | application menu and shortcuts | menu bar in the window | the macOS menu bar | menu bar; shortcuts while the page has the keyboard | a bar of buttons above the page; shortcuts are accelerators of the window (none with Meta) |
 | context menu | yes | yes | yes | yes |
 | notification icon | StatusNotifierItem on the session bus (GTK 4 has no status icon); `failed` without a notification area | status item | notification area | Linux: as WebKitGTK; elsewhere `unsupported` |
@@ -137,6 +188,59 @@ manager maximized or full-screened it; a sample counts once the next one agrees.
 about 200 ms of that move therefore reopens at its previous normal position, never at a wrong one. CEF reports the
 position as unsupported in a Wayland session (`XDG_SESSION_TYPE=wayland`), even though an X server may be reachable.
 
+### Satellite windows
+
+A secondary window opened with `WindowOptions::satellite` (or `satellite: true` from the page) is a tool window of the
+first one, such as an instrument beside a workbench: it stays above the first window, without rising above the windows of
+other programs, and the shortcuts of the application menu answer while it has the keyboard, so that a shortcut set with
+`setMenu` on the first window does not stop working when the user clicks in the satellite. The first window ignores the
+option, and a window keeps what it was opened as.
+
+| Frontend | Mechanism | What the system adds |
+| --- | --- | --- |
+| WKWebView | a child window of the first one (`addChildWindow:ordered:`); the menu bar is the application's | it moves with the first window; a hidden application's satellite is not attached |
+| WebView2 | a window owned by the first one; keys the page does not take are matched against the first window's menu | no taskbar button; it leaves the screen while the first window is minimized and is destroyed with it |
+| WebKitGTK | `gtk_window_set_transient_for`; a shortcut controller of its own for the menu's shortcuts | the window manager decides the stacking: the automated tests, which run without one, check the relation and not its effect |
+
+The selections reach the handler given with the menu, in the first window's page when the page set it. A context menu, the
+tray and the global shortcuts are unchanged.
+
+## Preferences
+
+A page that keeps a theme or a layout in `localStorage` loses it when the port of the address changes (the storage
+belongs to the origin, see [several instances](HOST_INTEGRATION.md#several-instances-at-once)), and each frontend keeps it
+in a profile of its own: the application shown in WKWebView does not find what it kept in the browser. The optional
+preferences service keeps these values on the C++ side, in one file that every frontend and every port reads:
+
+```cpp
+#include <webfront/services/preferences/PreferencesService.hpp>
+
+webfront::services::Preferences preferences(app, {.name = "bench"});
+```
+
+```js
+import {preferences} from '@webfront/services';
+
+const settings = preferences();
+const layout = await settings.get('layout', {columns: [240, 0.6]});
+await settings.set('theme', 'dark');
+```
+
+The file is `<name>.preferences.json` in `PreferencesOptions::directory`, or in the user's state folder of the platform
+when it is empty: the folder of the [window placements](#window-control-persistence-and-menus). It is one JSON object of
+strings, rewritten whole at each change (written beside under a name of its own, then renamed over the file) and read once, when the service is
+constructed. A file that is absent or unreadable gives no preference, and the first change replaces it. Two processes that
+share a name each keep what they read when they started: the last one to write wins.
+
+A key is one line of 1 to 128 bytes; a value is text that C++ does not interpret (the page side writes JSON) of at most
+64 KiB, with at most 1024 keys and 1 MiB in all. Calls are rejected with the codes `preferences.invalid`,
+`preferences.full`, `preferences.unavailable` (an invalid name, or no state folder) and `preferences.failed` (the file was
+not written: the preferences are as they were). Only the embedded view is answered; another connection is rejected with
+`preferences.notEmbedded` unless the application sets `everyConnection`, which lets a browser that reaches the
+application read and change the same preferences. C++ reads and changes them with `preferences.store()`
+(`get`, `set`, `remove`, `clear`, `all`, from any thread). The user's other programs can read the file: it is no place
+for a secret. A page is not told when another window changes a preference.
+
 ## Content policy
 
 The [shared content policy](CONTENT_POLICY.md) defines bridge-origin authorization, embedded navigation, popup handling, DevTools and context-menu settings, including defaults and opt-outs. The system browser cannot expose embedded navigation/UI hooks; its bridge is protected by the same server check.
@@ -150,6 +254,43 @@ completion before `show()` returns or propagates an exception, and continued ser
 startup failures before any window is created. Coordination waits have a 30-second upper bound.
 `test/unit/WebFrontTests.cpp` also checks initialization once per frontend type, retry after failed
 initialization, frontend selection and unavailable-engine diagnostics. These tests need no GUI.
+
+## Lost web process
+
+A view's page runs in a process of the engine that can be lost: a crash, or a memory limit, for instance under an agent's
+script (ADR-032). WKWebView, WebKitGTK, WebView2 and CEF tell the application through `ViewOptions::webProcessLost`, on the
+interface thread, with the reason in words, and do what it answers:
+
+```cpp
+struct Recovering {
+    static webfront::frontend::ViewOptions get() {
+        webfront::frontend::ViewOptions options;
+        options.webProcessLost = [losses = 0](std::string_view reason) mutable {
+            webfront::log::warn("web process lost: {}", reason);
+            return ++losses <= 3 ? webfront::frontend::WebProcessRecovery::reload : webfront::frontend::WebProcessRecovery::fail;
+        };
+        return options;
+    }
+};
+// or WebKitGTKFrontendWithOptions, WebView2FrontendWithOptions, CEFFrontendWithOptions
+using Frontend = webfront::frontend::WKWebViewFrontendWithOptions<Recovering>;
+```
+
+- `reload` loads the window's page again in a new process. The pages of the lost process are gone with their bridge
+  connections: a pending call fails, a running agent's script ends with `webfront.code.viewlost`, and the page that
+  connects is a new `UI`. The application attaches its state again as after a reconnection (`onUIStarted`, `ui.pageId()`);
+  the next script runs in the new page.
+- `fail` ends the window: `show()` throws with the reason. Without a handler the same happens, except with CEF, which
+  keeps its window as before, dead page and all.
+- With WebView2, only a lost renderer can load again: a lost browser process is told, then ends the window whatever the
+  answer. A windowed CEF application has no secondary windows.
+- A process lost again asks again. Bound the retries, as above: a page that always exhausts its memory would otherwise be
+  reloaded without end.
+
+Secondary windows use the first window's handler. Each window that lost its process asks for itself, so engines that share
+one process between windows ask once per window. The handler's state is copied with the options at each opening. The
+surfaces of native rendering (`WKWebViewSurface`, `WebKitGTKSurface`, `WebView2Surface`) and the CEF off-screen view have
+their own path and do not use this option.
 
 ## File chooser and downloads
 
@@ -435,8 +576,71 @@ optional `closeServerAfterOpen()` hook, which `show()` consults after `open()` r
 ## Direct engine access
 
 Every frontend currently loads its page over HTTP and exchanges bridge messages over a WebSocket. [ADR-017](adr/ADR-017-acces-direct-aux-frontends.md)
-(proposed) describes how an adapter may later add its engine's native resource scheme and message channel without replacing that
-path. Transport benchmarks are **manual measurement tools**, excluded from the default build,
+(proposed) describes how an adapter may add its engine's native resource scheme and message channel without replacing that
+path.
+
+The bridge side of it exists, and the direct view of WebKitGTK uses it. A `WebLink` only knows `weblink::Transport`; the WebSocket of
+the embedded server is one implementation, `weblink::ChannelTransport` another. An adapter that carries the bridge over
+its engine's message channel:
+
+1. calls `app.makeChannelTransport(send, stopped)`: `send(message, done)` receives each message for the page on the server
+   context, one at a time, and calls `done` once the view took it, from any thread;
+2. gives every message of the page to the transport's `receive()` and tells it `closed()` when the page or the view goes
+   away, from its toolkit's thread: both are handed to the server context before anything is decoded, so no callback of
+   the application runs on the interface thread;
+3. calls `app.attachTransport(transport)`, after checking what a WebSocket upgrade checks on the HTML path: that the
+   channel belongs to the main frame of a document of the application's origin;
+4. defines `__webfrontChannel` at the start of the document, before any script of the page. `WebFront.js` takes it,
+   removes it from the window and calls its `connect(address)`, which returns the part of a WebSocket the bridge uses:
+   `send(buffer)`, `close()`, `readyState` and the `onopen`, `onmessage`, `onclose` and `onerror` handlers.
+
+Handshake, `webFront.ready`, calls, cancellation and disconnection are those of a WebSocket (`ChannelTransportTests.cpp`,
+the "Bridge over a channel" specs). A page attached this way is outside every [space](SPACES.md), and the HTTP server
+still serves the resources.
+
+### Direct view
+
+`WebFrontConfig::directView` makes the view of a frontend load its pages from the origin `webfront://app`, through the
+engine's own resource scheme, instead of HTTP. Only a frontend that declares `static constexpr bool directViews = true`
+can (`frontend::supportsDirectViews`): `WebKitGTKFrontend` so far; `show()` throws `std::logic_error` with another one. Not
+available on Windows.
+
+```cpp
+webfront::WebFrontWithFrontend<webfront::frontend::WebKitGTKFrontend> app{
+    webfront::WebFrontConfig{.directView = true, .listen = false}};
+app.show();  // webfront://app/index.html; no socket listens, app.port() is empty
+```
+
+- The adapter serves nothing itself. It gives each request of the scheme to the application's server over a connection
+  made inside the process, a socket pair that has no address (`http::Server::openInternalConnection`,
+  `http/InternalExchange.hpp`, `frontend/DirectResources.hpp`). The pipeline is the one a browser reaches: routes, file
+  providers in their order, ranges, the decoded content of a compressed asset, the headers of the content policy.
+- `listen = false` binds no socket: the application has no port and no address. Leave it `true` to keep serving browsers
+  beside the direct view. The system browser and the developer environment need a listener.
+- The scheme is registered as a secure context and follows CORS. The [content policy](CONTENT_POLICY.md) reads its URLs as
+  the application's own for that view only.
+- The bridge of a direct view goes through the view's own channel, not a WebSocket: `WebFront.js` takes the channel the
+  adapter defined before the page's scripts. With `listen = false` the page and its bridge use no socket at all. Each
+  `WebFrontBridge` of the page is a connection of its own; a document that replaces another closes the former one's.
+  `ui.isEmbeddedView()` holds as for any embedded view.
+- **It is not faster.** Measured on WebKitGTK 2.52.6, the bridge over the channel equals the WebSocket for a small
+  isolated call and is slower everywhere else (1.9 times at 32 KiB, 2.7 times at 1 MiB, 4 to 6 times with many calls in
+  flight): the engine's messages carry strings, not bytes, and the page takes one message per connection at a time. Choose a direct view for an application that must not listen, not for speed
+  ([ADR-017](adr/ADR-017-acces-direct-aux-frontends.md) has the figures).
+- The channel is given to the main document of the direct origin only: a framed page has no bridge in a direct view, and
+  a page connected this way belongs to no [space](SPACES.md). The developer environment, whose pages are framed, needs
+  the HTML path.
+- An answer is read whole before the engine gets it: a large or endless body is not streamed.
+
+A new adapter registers the scheme of `detail::directScheme` when `ViewLaunch::direct` is set, reads each request on its
+interface thread, asks `DirectResources`, and finishes the request with the answer it is given back on that thread.
+`WebKitGTKDirectView` loads a page, a module, a range, a missing file and a route this way in a real window, and its
+`bridge` mode carries calls in both directions, a typed array and a second bridge with no socket anywhere. An adapter
+whose engine exchanges strings carries the bridge with `frontend/DirectBridge.hpp`: it gives the handler's name to the
+main document only (`DirectBridge::channelScript`), passes each posted string to `posted()` and tells `documentGone()`
+and `close()`. `webkitgtk_direct_view measure-direct` and `measure-html` are the manual measure of both carriers.
+
+Transport benchmarks are **manual measurement tools**, excluded from the default build,
 CTest and every CI workflow. The targets are `webkitgtk_transport_benchmark`,
 `webview2_transport_benchmark` and `wkwebview_transport_benchmark` for their respective engines.
 Build one explicitly, then launch its executable (the macOS executable is inside its `.app` bundle).
@@ -469,6 +673,13 @@ documents Foundation values rather than a shared binary buffer. `WKWebViewTransp
 Promises, incorrect echoes, base64 bytes and subframe rejection separately from timings. These test-only native channels
 do not change the production HTTP/WebSocket transport.
 
+### iOS and iPadOS
+
+`UIKitWKWebViewFrontend` is the direct view of WKWebView under UIKit: it needs `WebFrontConfig::directView`, returns from `show()` once its
+view is attached (the system owns the main loop) and holds no secondary window. Its lifecycle cases (lost web process, pending call, background and foreground) run on the simulator with `test/mobile/RunUIKitLifecycle.sh`; the shared `FrontendLifecycle` cases need a desktop window and a socket, and `RunUIKitDirectView.sh` is their socket-free counterpart. [docs/IOS.md](IOS.md) describes it and lists what is supported (script dialogs, external links, back gestures, the window service refused with `window.notOpen`) and what is not (downloads, secondary windows, menus).
+
+`AndroidWebViewFrontend` is the direct view of the system WebView in an `Activity`: it needs `WebFrontConfig::directView`, returns from `show()` once the page is loading (the system owns the main loop) and holds no secondary window. Its resources come from `shouldInterceptRequest` on `https://appassets.androidplatform.net` and its bridge from one message port given to the main frame of that origin; the page of a view is `AndroidSession.hpp`, with no JNI and tested over a double of the Java host, and JNI is in `AndroidJni.hpp` only. `RunAndroidDirectView.sh` runs a real application on the emulator, the socket-free counterpart of the shared lifecycle cases, and `RunAndroidLifecycle.sh` its lifecycle cases (a render process that ends, a pending call, background, memory trim and foreground, a rotation that recreates the activity, a process that dies and a restored task), and `RunAndroidBehaviours.sh` its web behaviours (dialogs, back, file chooser, download, refused permissions, keyboard, `beforeunload`). [docs/ANDROID.md](ANDROID.md) describes it, builds Hello World from a clean machine (`examples/android/`, `RunAndroidExamples.sh`) and lists its limits (messages as ArrayBuffers where the WebView carries them and strings elsewhere, no request body; dialogs, the file chooser, downloads of the application's resources, the way back and the system bars are handled, the window service is absent).
+
 ## Build options
 
 Enabling an engine makes its adapter available; select it explicitly in your application.
@@ -481,7 +692,10 @@ An explicit normal or cached option is never replaced, even if it equals the las
 `-UWEBFRONT_EMBED_WKWEBVIEW` (or the corresponding platform option) to resume automatic detection.
 A missing engine only prints a status; the Life examples then use the default browser and CMake explains what to install.
 Platforms without a registered native engine use the default browser as well. `-DWEBFRONT_AUTODETECT_NATIVE=OFF`
-turns the detection off. CEF is never detected.
+turns the detection off. CEF is never detected. When cross-compiling, WebKitGTK is detected only if pkg-config
+searches the target's packages, and no desktop engine is probed or can be enabled for Android or iOS, where
+`NativeWebViewFrontend` and `DefaultBrowserFrontend` throw a diagnostic naming the platform
+([cross-compiling](CROSS_COMPILING.md)).
 `WEBFRONT_ENABLE_TESTING` and `WEBFRONT_ENABLE_FUZZING` disable the detection. A parent project's own `ENABLE_TESTING` or
 `ENABLE_FUZZING` changes neither the detection nor WebFront's tests: only the prefixed options do.
 

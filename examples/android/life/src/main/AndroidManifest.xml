@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No permission at all, INTERNET included: the interface is embedded in the library and served over the view's own channel. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="WebFront Life">
+        <activity android:name=".LifeActivity" android:exported="true"
+                  android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

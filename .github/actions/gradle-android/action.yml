@@ -1,0 +1,23 @@
+name: Gradle for the Android jobs
+description: >-
+  Keeps the Gradle dependency cache of the Android jobs between runs and makes Gradle more patient with a repository that answers
+  "Too Many Requests". Several Android jobs start together after a merge on the same addresses, and Maven Central and Google's
+  repository then refuse some downloads with a 429 that fails the build (#1088).
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      with:
+        # Only the downloaded modules, not the daemon's state or the build outputs.
+        path: ~/.gradle/caches/modules-2
+        key: gradle-android-${{ runner.os }}-${{ hashFiles('platform/android/**/*.gradle.kts', 'platform/android/gradle.properties', 'test/mobile/android-*/**/*.gradle.kts', 'test/mobile/android-*/gradle.properties', 'examples/android/**/*.gradle.kts', 'examples/android/gradle.properties') }}
+        restore-keys: gradle-android-${{ runner.os }}-
+    - name: Retry the downloads of a repository that refuses some
+      shell: bash
+      run: |
+        # Gradle's own settings for the retries of its repository downloads (3 attempts and 125 ms of initial backoff by default; the names are those of Gradle 9.9.4).
+        mkdir -p ~/.gradle
+        {
+          echo "systemProp.org.gradle.internal.repository.max.tentatives=8"
+          echo "systemProp.org.gradle.internal.repository.initial.backoff=2000"
+        } >> ~/.gradle/gradle.properties

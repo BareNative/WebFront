@@ -7,12 +7,16 @@
 | 1.0 | 2026-10-25 | Proposée | Ambroise Leclerc | Décision initiale (#363) : transport direct facultatif par adaptateur, format de l'ADR-003 inchangé, HTML normatif ; mesures WebKitGTK, WebView2 (tampon partagé) et WKWebView, contraintes des API publiques Cocoa, évaluation du défaut par plateforme et correction de deux coûts du chemin chaud du bridge. | À renseigner après intégration. |
 | 1.1 | 2026-10-25 | Proposée | Ambroise Leclerc | Distingue disponibilité du chemin HTML et défaut par plateforme, précise les règles réseau mobiles par version et renouvelle les mesures Linux avec la passe CI Release dédiée. | À renseigner après intégration. |
 | 1.2 | 2026-12-08 | Proposée | Ambroise Leclerc | Capacité facultative d'images partagées sous WebKitGTK (#827) : mémoire anonyme scellée écrite par l'hôte, lue par une extension du processus web ; le bridge reste le porteur des messages et le repli. | À renseigner après intégration. |
+| 1.3 | 2026-12-18 | Proposée | Ambroise Leclerc | Critère 1 réalisé (#1103) : `WebLink` ne connaît plus qu'une interface de transport (`weblink::Transport`), dont le WebSocket est une implémentation et le canal de messages d'une vue (`weblink::ChannelTransport`) une autre ; `BasicWF::attachTransport` relie une page par un tel canal ; `WebFront.js` prend le canal que l'adaptateur a défini avant tout script, sinon ouvre un WebSocket. Aucun frontend n'emploie encore ce chemin. | Branche `1103-transport-interface` |
+| 1.4 | 2026-12-18 | Proposée | Ambroise Leclerc | Ressources directes (#1104) : `WebFrontConfig::directView` fait charger les pages par le schéma de l'origine directe `webfront://app`, que l'adaptateur sert depuis le serveur de l'application par une connexion interne au processus ; `WebFrontConfig::listen` à faux n'ouvre plus aucune socket d'écoute. Premier adaptateur : WebKitGTK. Une vue directe n'a pas encore de pont. | Branche `1104-direct-resources` |
+| 1.5 | 2026-12-18 | Proposée | Ambroise Leclerc | Premier transport direct (#1105) : le pont d'une vue directe WebKitGTK passe par un gestionnaire de messages avec réponse, dont le nom est un secret du lancement remis au seul document principal de l'origine directe. Mesure du transport complet : il n'est pas plus rapide que le WebSocket sur ce moteur, et plus lent dès 1 Kio. Le chemin HTML reste le défaut de WebKitGTK. La suite Jasmine partagée ne passe pas encore par ce canal. | Branche `1105-webkitgtk-direct-transport` |
 
 ## État et chronologie
 
-**Proposée** le **2026-10-24**, mise à jour le **2026-10-25** (issue #363). Cette décision prépare l'ajout de nouveaux frontends, notamment Android,
+**Proposée** le **2026-10-24**, mise à jour le **2026-10-25** (issue #363) ; critère 1 rempli le **2026-12-18** (#1103). Cette décision prépare l'ajout de nouveaux frontends, notamment Android,
 iOS et d'autres plateformes mobiles. Elle ne modifie ni l'API publique ni le format binaire : le seul code livré est
-un benchmark et la correction de deux coûts qu'il a révélés dans le chemin HTML. Elle passera à « Acceptée » quand
+un benchmark, la correction de deux coûts qu'il a révélés dans le chemin HTML et, depuis la version 1.3, l'interface de
+transport qu'aucun frontend n'emploie encore. Elle passera à « Acceptée » quand
 les critères de la section dédiée seront démontrés.
 
 ## Contexte
@@ -238,6 +242,140 @@ Ces API sont disponibles dès macOS 11/iOS 14 pour les messages avec réponse et
 pas le minimum macOS 13.3 du frontend. Elles ne prouvent pas le fonctionnement sur iOS, qui reste à prototyper. Le défaut
 macOS reste HTTP tant que le transport complet et les ressources directes ne passent pas les critères d'acceptation.
 
+### Mesures Android : prototype sans serveur local (#1081)
+
+Prototype : `test/tools/android-spike/` (un projet Gradle : une `Activity` Java, `libspike.so` pour JNI et pour le serveur de la
+bibliothèque, `run.sh`). Le mode `direct` charge `https://appassets.androidplatform.net/app/spike.html` par
+`WebViewClient.shouldInterceptRequest` et échange ses messages par `WebViewCompat.addWebMessageListener` (androidx.webkit 1.18.0) et
+`JavaScriptReplyProxy.postMessage` ; chaque message passe par JNI (`GetByteArrayElements`, `NewString`). Le mode `loopback` charge la
+même page de `http://127.0.0.1:9002` servie par le serveur de la bibliothèque (`android.permission.INTERNET`,
+`usesCleartextTraffic`), les appels passant par `webFront.cppFunction`.
+
+Configuration : le 2026-12-18, émulateur Android 15 (API 35) `x86_64` accéléré par KVM sur un poste Linux, WebView système
+`com.google.android.webview` 124.0.6367.219, application Release (optimisée, `debuggable` pour `run-as`), NDK r30, trois exécutions de
+chaque mode ; chaque cellule est la moyenne d'une série séquentielle après un appel d'échauffement (`performance.now()` est arrondi hors
+isolation inter-origines). Aller-retour JavaScript → C++ → JavaScript, en ms par appel :
+
+| Charge | chaîne | base64 | octets en caractères | `ArrayBuffer` | `fetch` GET | boucle locale, octets | boucle locale, chaîne |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 16 o | 0,31–0,59 | 0,31–0,38 | 0,34–0,70 | 0,38–0,44 | 1,30–1,36 | 0,30–0,59 | 0,28–0,44 |
+| 1 Kio | 0,23–0,27 | 0,23–0,27 | 0,20–0,22 | 0,21–0,23 | 0,90–0,97 | 0,42–0,45 | 0,28–0,38 |
+| 32 Kio | 0,68–0,78 | 1,32–3,90 | 0,87–3,53 | 0,94–0,98 | 1,00–1,04 | 0,57–0,76 | 0,53–0,67 |
+| 256 Kio | 4,99–5,48 | 10,6–12,0 | 6,3–7,1 | 1,24–1,39 | 1,66–1,68 | 3,1–3,7 | 3,5–4,0 |
+| 1 Mio | 24,8–25,1 | 48,8–49,9 | 31–34 | 3,7–3,8 | 3,7–4,1 | 9,3–10,5 | 11,2–12,5 |
+
+C++ → JavaScript par `evaluateJavascript` (chaîne reçue et renvoyée) : 0,12 à 0,15 ms à 16 o et 1 Kio, 0,8 ms à 32 Kio, 5,1 à 5,4 ms à
+256 Kio, 21 à 23 ms à 1 Mio. Page prête (`webFront.ready` ou événement `load`) : 324 à 362 ms après le début de la navigation en direct,
+364 à 382 ms en boucle locale. Après la série : PSS de l'application 84 à 88 Mo, RSS 222 à 226 Mo en direct, 80 Mo et 217 Mo en boucle locale ;
+le moteur de la vue tourne dans un processus à part et n'est pas compté. Taille de l'APK (`x86_64` seul) : 6,8 Mo, dont
+`libspike.so` 1,77 Mo compressés (19,9 Mo avec les symboles) et `libc++_shared.so` 1,39 Mo. Processus : 52 à 87 ms entre le démarrage du processus et
+`onCreate`.
+
+Contrats observés :
+
+- **Aucune écoute.** `/proc/net/tcp` et `tcp6`, lus par le shell, ne contiennent aucun socket à l'état LISTEN du uid de l'application en
+  mode direct (un seul en boucle locale). L'application elle-même ne peut pas lire ces fichiers depuis l'API 29 : la preuve se fait
+  depuis l'extérieur (`run.sh`).
+- **Messages `ArrayBuffer`.** `WEB_MESSAGE_ARRAY_BUFFER` est pris en charge par ce WebView 124 : un `ArrayBuffer` posté par la page
+  arrive en `byte[]`, la réponse revient en `ArrayBuffer`. Les autres versions du WebView système n'ont pas été mesurées : la
+  disponibilité se teste à l'exécution (`WebViewFeature.isFeatureSupported`) et le repli est l'octet-en-caractère, sans base64.
+- **Contexte sécurisé.** `isSecureContext` est vrai pour `https://appassets.androidplatform.net`, `crypto.subtle` et `localStorage`
+  existent, les modules ES se chargent avec `text/javascript` ; en boucle locale, `http://127.0.0.1` est aussi un contexte sécurisé.
+- **gzip.** Le moteur **ne décode pas** `Content-Encoding: gzip` d'une réponse de `shouldInterceptRequest` : la page reçoit les octets
+  compressés. Les ressources sont donc servies décompressées.
+- **`Range`.** Une réponse `206` construite dans `shouldInterceptRequest` est refusée par le moteur (`fetch` et `XMLHttpRequest` échouent) ;
+  une réponse `200` de la ressource complète est acceptée. Les médias qui demandent des intervalles n'ont pas été essayés.
+- **Corps de requête.** `shouldInterceptRequest` ne reçoit pas le corps d'un POST : une ressource du schéma n'est pas une voie binaire
+  montante (contrairement à WKWebView, où `HTTPBody` est disponible). La voie montante est le message.
+- **Origines.** La liste d'origines de `addWebMessageListener` limite le canal à `https://appassets.androidplatform.net`. Un `fetch` de la
+  page vers `http://127.0.0.1:1/` échoue, mais ce n'est **pas** une preuve d'isolation du réseau : aucun serveur n'écoutait ce port,
+  le contenu mixte et CORS auraient aussi fait échouer la requête, et le prototype déclare `INTERNET`. La politique de contenu (ADR-008)
+  reste donc à appliquer par le frontend ; son test appartient à #1083.
+
+Lecture et limites :
+
+- Le canal direct en `ArrayBuffer` est plus rapide que la boucle locale à partir de 256 Kio (1,3 contre 3,1 à 3,7 ms ; 3,8 contre 9,3 à 10,5 ms
+  à 1 Mio), équivalent à 16 o et 1 Kio, et plus lent à 32 Kio (0,94 à 0,98 contre 0,57 à 0,76 ms). **Sans `ArrayBuffer`** les messages sont des chaînes : les charges de 256 Kio et plus sont alors
+  plus lentes que la boucle locale (1 Mio : 25 ms en chaîne, 31 à 34 ms en octets-caractères, 49 ms en base64, contre 9 à 10 ms) ; le
+  base64 et octets-caractères ne sont pas moins chers que la chaîne native, contrairement à iOS ; la cause n'a pas été cherchée.
+- Ces mesures sont celles d'un **émulateur** sur un poste, avec un seul WebView (124) : aucun appareil physique n'était disponible, et
+  la mise en arrière-plan du serveur loopback n'a pas été observée. Le critère « au moins un appareil physique » de l'épique reste ouvert.
+- Le transport complet (codec, changement de fil, remise au contexte du serveur) n'est pas mesuré ici : #1083 le mesurera.
+
+**Décision (révisable par #1083, #1084 et #1088)** :
+
+1. Le chemin par défaut d'Android est **direct** : `shouldInterceptRequest` et `addWebMessageListener`, aucune écoute, ni
+   `android.permission.INTERNET` ni exception de HTTP en clair. Le serveur de la bibliothèque reste sur option explicite pour le
+   débogage ; **#1090 (repli loopback) n'est pas justifié par ces mesures** et reste conditionné à une observation sur appareil
+   (WebView plus ancien sans `WEB_MESSAGE_LISTENER`, mise en arrière-plan).
+2. Le porteur est le message `ArrayBuffer` quand `WEB_MESSAGE_ARRAY_BUFFER` est pris en charge, sans nouveau code de fil ; sinon
+   les octets en caractères (comme `DirectBridge`).
+3. Le niveau d'API minimal proposé est **28**, celui où la bibliothèque compile (`getentropy`, voir `docs/CROSS_COMPILING.md`), sous
+   réserve de la qualification des WebView des appareils de #1088 : `WEB_MESSAGE_LISTENER` dépend du WebView, pas du niveau d'API.
+4. Les ressources du schéma sont servies sans compression ni `Range`.
+
+### Mesures iOS : prototype sans serveur local (#1091)
+
+Prototype : `test/tools/ios-spike/` (une application UIKit en C++ par le runtime Objective-C, sans fichier `.mm`, `run.sh`). Le
+mode `direct` charge `webfront://app/spike.html` par un `WKURLSchemeHandler` et échange ses messages par
+`WKScriptMessageHandlerWithReply` ; le mode `loopback` charge la même page de `http://127.0.0.1:9002` servie par le serveur de la
+bibliothèque (`NSAllowsLocalNetworking`), les appels passant par `webFront.cppFunction`. Le processus du mode direct n'écoute sur aucun
+socket.
+
+Configuration : le 2026-12-18, Mac Apple silicon, Xcode 27.3, **simulateur** iPhone 11 sous iOS 27.3 (l'agent utilisateur du moteur
+annonce « iPhone OS 18_7 »), application compilée en Release avec une cible de déploiement 16.4, trois exécutions de chaque mode,
+chaque cellule étant la moyenne d'une série séquentielle après un appel d'échauffement (`performance.now()` est arrondi à 1 ms hors
+isolation inter-origines). Aller-retour JavaScript → C++ → JavaScript, en ms par appel :
+
+| Charge | chaîne native | base64 | octets en caractères (`DirectBridge`) | `fetch` POST | `fetch` GET | boucle locale, octets | boucle locale, chaîne |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 16 o | 0,06 | 0,05–0,08 | 0,06–0,09 | 0,22 | 0,15 | 0,22–0,34 | 0,15–0,21 |
+| 1 Kio | 0,08 | 0,08–0,09 | 0,08 | 0,18–0,21 | 0,16–0,18 | 0,17–0,18 | 0,15–0,17 |
+| 32 Kio | 0,09–0,12 | 0,28–0,32 | 0,22–0,23 | 0,26–0,31 | 0,18–0,23 | 0,46–0,51 | 0,35–0,37 |
+| 256 Kio | 0,20 | 1,57–1,73 | 1,10–1,20 | 0,53–0,57 | 0,27–0,30 | 2,13 | 1,47–1,70 |
+| 1 Mio | 0,7–0,8 | 6,2 | 4,2–4,3 | 1,6–1,8 | 0,5–0,7 | 7,9–8,6 | 5,3–5,4 |
+
+C++ → JavaScript par `evaluateJavaScript` (chaîne reçue et renvoyée) : 0,11 ms à 16 o et 1 Kio, 0,17 ms à 32 Kio, 0,39 ms à 256 Kio,
+1,24 ms à 1 Mio. Page prête : 8 à 13 ms après le début de la navigation en direct, 28 à 52 ms en boucle locale (qui inclut la
+poignée de main WebSocket). Empreinte physique après la série : 30,3 à 31,1 Mo en direct, 19,3 Mo en boucle locale ; la différence
+n'a pas été expliquée (le moteur de la vue est dans un autre processus dans les deux cas), elle n'est pas une mesure de l'appareil.
+
+Contrats observés dans le mode direct :
+
+- **Contexte sécurisé.** `isSecureContext` est vrai pour `webfront://app`, `crypto.subtle` et `localStorage` existent, les modules
+  ES (`import()`) se chargent avec `text/javascript`, `Range` renvoie un 206 avec `Content-Range` ; `origin` vaut `webfront://app`.
+- **Corps de requête.** Un `fetch` POST arrive dans `HTTPBody` (mille octets, écho identique) : une ressource du schéma applicatif est
+  une voie binaire sans base64 dans les deux sens.
+- **gzip.** WebKit **ne décode pas** `Content-Encoding: gzip` d'une réponse d'un schéma applicatif : la page reçoit les octets
+  compressés. Le fournisseur de ressources doit donc servir le contenu décompressé (la compression n'a pas de sens sans réseau).
+- **WebSocket et origines.** `WebSocket` existe dans la page directe, mais un `fetch` vers `http://127.0.0.1` échoue : le schéma
+  applicatif ne parle pas au réseau sans configuration.
+- **Scènes.** Avec le SDK d'iOS 26 et suivants, une application sans manifeste de scène (`UIApplicationSceneManifest`) et sans
+  délégué de scène est interrompue au démarrage de sa première scène (`EXC_BREAKPOINT` dans UIKit) : la fenêtre appartient à la scène
+  (`initWithWindowScene:`), pas à l'application. L'hôte de #1094 la prévoit.
+
+Lecture et limites :
+
+- Sur ce simulateur, le canal direct n'est plus lent que la boucle locale à aucune taille, base64 comprise (1 Mio : 6,2 ms
+  contre 7,9 à 8,6 ms). Contrairement à macOS, où le HTML l'emportait dès 32 Kio, le coût de la base64 n'efface donc pas le gain
+  ici. Les octets en caractères coûtent environ 30 % de moins que la base64 à 256 Kio et à 1 Mio, sans l'étape de codage ni
+  l'excédent de 4/3.
+- Ces mesures sont celles d'un **simulateur** : la boucle locale n'y traverse pas un vrai réseau ni la politique d'énergie d'un
+  appareil, et le processus de contenu web y tourne sur les cœurs du poste. Aucun iPhone ni iPad physique n'était disponible : le
+  critère « au moins un iPhone et un iPad physiques » de l'épique reste ouvert, comme la suspension (sockets d'un processus en
+  arrière-plan), qui n'a pas pu être observée.
+- Le transport complet (codec, changement de thread, `DirectBridge` en interrogation longue) n'est pas mesuré ici : #1093 le mesurera.
+
+**Décision (révisable par #1093, #1095 et #1098)** :
+
+1. Le chemin par défaut d'iOS est **direct** : schéma applicatif et messages avec réponse, aucune écoute, aucune exception ATS.
+   Le serveur de la bibliothèque reste sur option explicite pour le débogage ; **#1100 (repli loopback) n'est pas justifié par ces
+   mesures** et reste conditionné à une observation sur appareil.
+2. Le premier transport reprend le porteur de `DirectBridge` (octets en caractères, comme WebKitGTK) : plus rapide que la base64,
+   sans nouveau code de fil. Une voie `fetch` du schéma applicatif est réservée à un besoin de gros transferts, à mesurer alors.
+3. La version minimale proposée est **iOS et iPadOS 16.4** (voir l'ADR-022), sous réserve de la qualification de #1098.
+4. Les ressources du schéma sont servies sans compression.
+
 ## Autres possibilités des API natives
 
 Hors des canaux de messages mesurés ci-dessus, les API des moteurs offrent des possibilités que le HTML sur boucle
@@ -309,20 +447,98 @@ ce temps n'a pas été isolée.
 
 ### Une interface de transport sous `WebLink` et dans `WebFront.js`
 
-Côté C++, `WebLink` ne dépendra que d'une interface de transport (envoyer des octets, recevoir un message, fermer,
-signaler une déconnexion), dont le WebSocket actuel devient une implémentation. Côté JavaScript, `WebFront.js`
-choisira le transport direct lorsqu'un objet de canal, injecté par l'adaptateur au début du document et avant tout
-script de la page, est présent ; sinon le WebSocket. Le handshake et `webFront.ready` gardent leur sémantique.
+Côté C++, `WebLink` ne dépend que d'une interface de transport, `weblink::Transport` : envoyer un message, en recevoir
+un entier, fermer, signaler une déconnexion, et borner sa file d'écriture comme le font déjà les flux et les journaux. Le
+WebSocket du serveur embarqué en est une implémentation (`weblink::WebSocketTransport`). `weblink::ChannelTransport` en
+est une autre, pour le canal de messages d'une vue : l'adaptateur lui remet chaque message de la page depuis le thread de
+son toolkit et reçoit ceux à envoyer, un à la fois. `BasicWF::attachTransport` relie une page par un tel transport ; elle
+est ensuite traitée comme toute autre. L'appelant répond de ce que la mise à niveau WebSocket vérifie sur le chemin HTML :
+que le canal appartient au cadre principal d'un document de l'origine de l'application.
+
+Côté JavaScript, `WebFront.js` prend l'objet de canal `__webfrontChannel` que l'adaptateur a défini au début du document,
+avant tout script de la page, et le retire de la fenêtre ; sans lui, il ouvre un WebSocket. Le `connect(adresse)` de cet
+objet rend ce qui porte les messages, avec la partie de l'interface d'un WebSocket que le pont emploie (`send`, `close`,
+`readyState`, `onopen`, `onmessage`, `onclose`, `onerror`). Le handshake et `webFront.ready` gardent leur sémantique.
 
 Les contrats ne changent pas avec le transport : Promise systématique côté JavaScript, appel non typé sans retour et
 `std::future`/sender typés côté C++, échec en cas de déconnexion ([ADR-004](ADR-004-appels-asynchrones-et-erreurs.md)) ;
 tâches possédées, annulées et jointes ([ADR-006](ADR-006-taches-structurees-et-arret.md)) ; cycle de vie et action
 de fin de session de l'ADR-007.
 
+### Ressources directes
+
+Une vue directe (`WebFrontConfig::directView`) charge ses pages depuis une origine fixe, `webfront://app`, par le schéma de
+ressources de son moteur. L'adaptateur ne sert rien lui-même : il remet chaque requête au serveur de l'application par une
+**connexion interne au processus**, une paire de sockets sans adresse (`http::Server::openInternalConnection`), et rend la
+réponse au moteur. Le pipeline est celui d'une connexion acceptée : routes, espaces, fournisseurs de fichiers dans l'ordre de
+l'ADR-002, plages, contenu décodé d'une ressource compressée puisque le moteur ne négocie pas (ADR-009), en-têtes de la
+politique de contenu. Les mêmes ressources donnent donc les mêmes octets, types et statuts que par HTTP, par construction
+et non par une seconde implémentation.
+
+`WebFrontConfig::listen` à faux ne lie alors aucune socket : l'application n'a ni port ni adresse, et son origine est
+l'origine directe. Une application peut aussi garder son écoute à côté d'une vue directe.
+
+La politique de contenu ne lit une URL de l'origine directe comme celle de l'application que si sa propre URL en est une
+([ADR-008](ADR-008-contenu-de-confiance-et-origines.md)) ; ce qui transmet une URL hors de l'application (fenêtres
+surgissantes, navigateur système) reste limité à HTTP(S). Le schéma est enregistré comme contexte sécurisé, au même titre
+que la boucle locale, et soumis à CORS comme une origine HTTP.
+
+Limites : la connexion interne demande une paire de sockets (elle n'existe pas sous Windows) ; l'échange est bloquant et
+tient donc sur quelques threads de l'adaptateur, jamais sur le thread d'interface ; une réponse est lue entière avant d'être
+rendue au moteur, sans flux.
+
+### Premier transport direct : WebKitGTK
+
+Le pont d'une vue directe WebKitGTK passe par un gestionnaire de messages avec réponse
+(`webkit_user_content_manager_register_script_message_handler_with_reply`). Trois faits du moteur, vérifiés sur
+WebKitGTK 2.52.6, ont fixé sa forme :
+
+- un message ne porte pas d'octets : un `Uint8Array` ou un `ArrayBuffer` posté arrive comme un objet générique, à 9 ms
+  pour 1 Kio. Les messages du pont voyagent donc en chaînes, un caractère par octet ;
+- le signal ne dit ni le cadre ni l'origine de l'émetteur, et un sous-cadre qui connaît le nom d'un gestionnaire peut
+  l'appeler. Mais une page ne peut pas énumérer les gestionnaires de sa fenêtre : le nom du gestionnaire est donc un
+  secret du lancement, remis par un script injecté au début du seul document principal de l'origine directe, qui le
+  garde dans sa fermeture. C'est le filtrage par cadre et par origine que le moteur permet, et ce n'est pas un bac à
+  sable ;
+- rien ne pousse un message vers la page sans évaluer du JavaScript : la page garde une requête en attente, à laquelle
+  l'application répond par tous les messages en instance.
+
+`frontend/DirectBridge.hpp` porte ce protocole indépendamment du toolkit et multiplexe les connexions d'une page (une par
+`WebFrontBridge`) ; chacune est un transport attaché par `BasicWF` (`DirectAccess::openBridge`). Un document qui en
+remplace un autre ferme les connexions du précédent. Avec `WebFrontConfig::listen` à faux, la page et son pont n'emploient
+aucune socket.
+
+**Mesure du transport complet** (codec de l'ADR-003, passage au contexte du serveur et retour compris), le 2026-12-18 :
+mêmes échos par le pont, portés par le canal d'une vue directe ou par le WebSocket (`webkitgtk_direct_view measure-direct`
+et `measure-html`, page `test/web/direct-measure.mjs`). Médiane de 5 lots après échauffement du temps moyen par appel, un
+seul lancement de chaque, même machine et mêmes réglages que le tableau ci-dessus (Release, Xvfb, `GSK_RENDERER=cairo`).
+
+| Charge | Octets | Mode | WebSocket (µs/appel) | Canal direct (µs/appel) | Direct/WebSocket |
+| --- | ---: | --- | ---: | ---: | ---: |
+| chaîne | 16 | séquentiel | 128 | 130 | 1,0 |
+| chaîne | 16 | 64 en vol | 20 | 114 | 5,7 |
+| tableau typé | 1024 | séquentiel | 138 | 148 | 1,1 |
+| tableau typé | 1024 | 64 en vol | 27 | 112 | 4,1 |
+| tableau typé | 32768 | séquentiel | 583 | 1088 | 1,9 |
+| tableau typé | 32768 | 64 en vol | 130 | 775 | 6,0 |
+| tableau typé | 1048576 | séquentiel | 9550 | 25900 | 2,7 |
+
+Lecture : le gain que le benchmark initial laissait espérer (un écho sans codec ni changement de thread) ne survit pas
+au transport complet. Le canal direct est à égalité pour un petit appel isolé et **plus lent partout ailleurs** : la
+conversion des octets en chaîne coûte dès 1 Kio, et la page ne prend qu'un message par connexion à chaque requête en
+attente, ce qui divise le débit de 4 à 6 quand plusieurs appels sont en vol. C'est le prix d'une contre-pression exacte :
+une écriture n'est acquittée que lorsque la page l'a reçue, de sorte qu'une page qui cesse de demander retient
+l'application au lieu de remplir un tampon. Sur ce
+moteur, le transport direct ne se justifie que par les contraintes de plateforme et d'exposition, jamais par la
+performance. Une voie binaire existe et a été mesurée à part, hors du pont : une requête `POST` au schéma de ressources
+porte les octets tels quels (écho brut de 32 Kio en 440 µs contre 950 µs par chaîne, de 1 Mio en 6,5 ms contre 22 ms),
+mais coûte plus pour un petit message (163 µs contre 84 µs). L'employer pour les grands messages demande de préserver
+l'ordre entre deux voies : ce n'est pas fait.
+
 ### Fils d'exécution
 
 Les messages directs arrivent sur le thread du toolkit, en général le thread principal. Le transport les remet au
-contexte d'exécution du serveur avant tout décodage applicatif ; les callbacks applicatifs ne s'exécutent jamais sur
+contexte d'exécution du serveur (`BasicWF::post`) avant tout décodage applicatif ; les callbacks applicatifs ne s'exécutent jamais sur
 le thread de l'interface sans décision explicite. Inversement, les envois C++ → JavaScript repassent par le thread
 du toolkit lorsque le moteur l'exige (WebKitGTK, WKWebView, WebView2). Les règles de complétion de
 [ASYNC_EXECUTION](../ASYNC_EXECUTION.md) restent celles du chemin HTML.
@@ -363,7 +579,8 @@ Recommandation, sans modifier l'état « Proposée » :
 | Cible | Défaut recommandé | Condition |
 | --- | --- | --- |
 | Android, iOS | direct | Cycle de vie et exposition du port ; règles réseau à qualifier selon les versions prises en charge, sans présumer d'une exception obligatoire partout. |
-| WebView2, WKWebView, WebKitGTK, CEF (distribution embarquée) | HTML jusqu'à preuve, puis direct | Critères 1 à 3 ci-dessous remplis, mesures codec et changement de thread comprises, sans régression de la suite Jasmine ; sous WebView2 seulement avec le tampon partagé. |
+| WebKitGTK | HTML | Mesuré le 2026-12-18 : le transport direct complet y est plus lent que le WebSocket. Direct sur option seulement, pour une application sans écoute. |
+| WebView2, WKWebView, CEF (distribution embarquée) | HTML jusqu'à preuve, puis direct | Critères 1 à 3 ci-dessous remplis, mesures codec et changement de thread comprises, sans régression de la suite Jasmine ; sous WebView2 seulement avec le tampon partagé. |
 | Navigateur système, clients distants, micro-contrôleurs | HTML | Seul chemin existant. |
 
 Dans tous les cas, le chemin HTML reste disponible par une option explicite, et le choix du défaut est une décision
@@ -375,11 +592,21 @@ Chacun fera l'objet d'une issue dédiée :
 
 1. L'interface de transport existe dans `WebLink` et `WebFront.js` ; le WebSocket en est une implémentation et toutes
    les suites existantes passent sans modification de leurs attentes.
+   **Rempli le 2026-12-18 (#1103)** : `ChannelTransportTests.cpp` porte un handshake, des appels dans les deux sens et une
+   déconnexion par un canal sans socket, et la suite Jasmine fait de même depuis une page (« Bridge over a channel »).
 2. Un premier transport direct (WebKitGTK ou WKWebView) passe la suite Jasmine partagée par le canal direct, et le
    benchmark mesure ce transport complet (codec et changement de thread compris) face au chemin HTML.
+   **En partie rempli le 2026-12-18 (#1105)** : le transport direct de WebKitGTK existe et il est mesuré complet.
+   `WebKitGTKDirectView-bridge` y fait passer, dans une vraie fenêtre sans aucune socket, le handshake, des appels dans
+   les deux sens, un tableau typé de 70 000 octets, une erreur, l'attestation de la vue et un second pont. La suite
+   Jasmine partagée n'y passe pas encore : elle s'exécute dans un cadre de l'environnement développeur, alors que le
+   canal n'est remis qu'au document principal, et une page attachée par un canal n'appartient à aucun espace.
 3. Les mesures CEF sont ajoutées à cette ADR avec leur configuration (WebKitGTK, WebView2 et WKWebView sont mesurés).
    Sous WKWebView, le coût base64 et les règles du schéma applicatif sont vérifiés sur macOS et iOS ; le défaut de chaque adaptateur est arrêté d'après le transport complet.
+   **iOS mesuré le 2026-12-18 (#1091), sur simulateur** : voir « Mesures iOS » ; le transport complet reste à mesurer (#1093).
 4. Un prototype Android ou iOS charge ses ressources et échange ses messages sans serveur local.
+   **Android rempli sur émulateur le 2026-12-18 (#1081)** : `test/tools/android-spike/` ; pas encore sur appareil.
+   **iOS rempli sur simulateur le 2026-12-18 (#1091)** : `test/tools/ios-spike/` ; pas encore sur appareil.
 
 ## Options écartées et motifs
 
@@ -391,6 +618,9 @@ Chacun fera l'objet d'une issue dédiée :
   et perd les tableaux typés et les bitsets compacts ; les mesures ne montrent aucun besoin qui le justifie.
 - **Exposer à l'application les API natives des moteurs.** Rompt la portabilité du code applicatif et le contrat
   `FrontendType` ; l'accès direct reste interne à l'adaptateur.
+- **Une seconde implémentation du service des ressources, sans connexion.** Le pipeline HTTP entrelace ses étapes avec
+  les lectures et écritures de la socket ; en extraire les règles (routes, plages, décodage, en-têtes) aurait dupliqué un
+  chemin chaud très testé et laissé diverger les deux. La connexion interne réutilise ce chemin tel quel.
 - **Un canal synchrone (interfaces JavaScript bloquantes).** Contredit l'asynchronisme de l'ADR-004 et bloquerait le
   thread de rendu.
 

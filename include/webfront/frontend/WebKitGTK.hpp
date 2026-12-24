@@ -10,12 +10,15 @@
 #pragma once
 
 #include "../ContentPolicy.hpp"
+#include "../Platform.hpp"
 #include "../tooling/Logger.hpp"
 #include "../ViewAssociation.hpp"
 #include "Action.hpp"
 #include "Capture.hpp"
 #include "CloseRequest.hpp"
 #include "DefaultBrowser.hpp"
+#include "DirectBridge.hpp"
+#include "DirectResources.hpp"
 #include "Downloads.hpp"
 #include "EmbeddedFrontend.hpp"
 #include "NativeWindow.hpp"
@@ -46,7 +49,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
+#if defined(WEBFRONT_EMBED_WEBKITGTK) && WEBFRONT_TARGET_LINUX
     #include <cstdint>
     #include <cstdio>
     #include <cstdlib>
@@ -121,6 +124,8 @@ public:
     Object (*refSink)(Object)                                                     = symbol<decltype(refSink)>("g_object_ref_sink");
     Object (*objectNew)(std::uintptr_t, const char*, ...)                         = symbol<decltype(objectNew)>("g_object_new");
     void (*objectSet)(Object, const char*, ...)                                   = symbol<decltype(objectSet)>("g_object_set");
+    void (*objectGet)(Object, const char*, ...)                                   = symbol<decltype(objectGet)>("g_object_get");
+    Object (*settingsDefault)()                                                   = symbol<decltype(settingsDefault)>("gtk_settings_get_default");
     std::uintptr_t (*viewType)()                                                  = symbol<decltype(viewType)>("webkit_web_view_get_type");
     Object (*networkNew)(const char*, const char*)                                = symbol<decltype(networkNew)>("webkit_network_session_new");
     Object (*settings)(Object)                                                    = symbol<decltype(settings)>("webkit_web_view_get_settings");
@@ -187,6 +192,51 @@ public:
     void (*messageReply)(Object, Object)                          = symbol<decltype(messageReply)>("webkit_user_message_send_reply");
     Object (*descriptorsNew)()                                    = symbol<decltype(descriptorsNew)>("g_unix_fd_list_new");
     int (*descriptorsAppend)(Object, int, Error**)                = symbol<decltype(descriptorsAppend)>("g_unix_fd_list_append");
+    // The resource scheme of a direct view (ADR-017): optional, so that an older library only refuses a direct view.
+    void (*registerScheme)(Object, const char*, void (*)(Object, void*), void*, void (*)(void*)) =
+        optionalSymbol<decltype(registerScheme)>("webkit_web_context_register_uri_scheme");
+    Object (*securityManager)(Object)                   = optionalSymbol<decltype(securityManager)>("webkit_web_context_get_security_manager");
+    void (*schemeSecure)(Object, const char*)           = optionalSymbol<decltype(schemeSecure)>("webkit_security_manager_register_uri_scheme_as_secure");
+    void (*schemeCors)(Object, const char*)             = optionalSymbol<decltype(schemeCors)>("webkit_security_manager_register_uri_scheme_as_cors_enabled");
+    const char* (*schemeUri)(Object)                    = optionalSymbol<decltype(schemeUri)>("webkit_uri_scheme_request_get_uri");
+    const char* (*schemeMethod)(Object)                 = optionalSymbol<decltype(schemeMethod)>("webkit_uri_scheme_request_get_http_method");
+    Object (*schemeHeaders)(Object)                     = optionalSymbol<decltype(schemeHeaders)>("webkit_uri_scheme_request_get_http_headers");
+    Object (*schemeBody)(Object)                        = optionalSymbol<decltype(schemeBody)>("webkit_uri_scheme_request_get_http_body");
+    Object (*schemeResponseNew)(Object, std::int64_t)   = optionalSymbol<decltype(schemeResponseNew)>("webkit_uri_scheme_response_new");
+    void (*schemeStatus)(Object, unsigned, const char*) = optionalSymbol<decltype(schemeStatus)>("webkit_uri_scheme_response_set_status");
+    void (*schemeContentType)(Object, const char*)      = optionalSymbol<decltype(schemeContentType)>("webkit_uri_scheme_response_set_content_type");
+    void (*schemeResponseHeaders)(Object, Object)       = optionalSymbol<decltype(schemeResponseHeaders)>("webkit_uri_scheme_response_set_http_headers");
+    void (*schemeFinish)(Object, Object)                = optionalSymbol<decltype(schemeFinish)>("webkit_uri_scheme_request_finish_with_response");
+    void (*schemeFail)(Object, Error*)                  = optionalSymbol<decltype(schemeFail)>("webkit_uri_scheme_request_finish_error");
+    Object (*headersNew)(int)                           = optionalSymbol<decltype(headersNew)>("soup_message_headers_new");
+    void (*headersAppend)(Object, const char*, const char*)                          = optionalSymbol<decltype(headersAppend)>("soup_message_headers_append");
+    void (*headersForEach)(Object, void (*)(const char*, const char*, void*), void*) = optionalSymbol<decltype(headersForEach)>("soup_message_headers_foreach");
+    Object (*bytesNew)(const void*, std::size_t)                                     = optionalSymbol<decltype(bytesNew)>("g_bytes_new");
+    Object (*streamFromBytes)(Object)                               = optionalSymbol<decltype(streamFromBytes)>("g_memory_input_stream_new_from_bytes");
+    long (*streamRead)(Object, void*, std::size_t, Object, Error**) = optionalSymbol<decltype(streamRead)>("g_input_stream_read");
+    Object (*objectRef)(Object)                                     = optionalSymbol<decltype(objectRef)>("g_object_ref");
+    Error* (*errorNew)(std::uint32_t, int, const char*)             = optionalSymbol<decltype(errorNew)>("g_error_new_literal");
+    std::uint32_t (*quark)(const char*)                             = optionalSymbol<decltype(quark)>("g_quark_from_static_string");
+
+    // The message handler that carries the bridge of a direct view: strings in, a string back.
+    int (*registerWithReply)(Object, const char*, const char*) =
+        optionalSymbol<decltype(registerWithReply)>("webkit_user_content_manager_register_script_message_handler_with_reply");
+    void (*replyValue)(Object, Object)          = optionalSymbol<decltype(replyValue)>("webkit_script_message_reply_return_value");
+    Object (*replyRef)(Object)                  = optionalSymbol<decltype(replyRef)>("webkit_script_message_reply_ref");
+    void (*replyUnref)(Object)                  = optionalSymbol<decltype(replyUnref)>("webkit_script_message_reply_unref");
+    Object (*jsContext)(Object)                 = optionalSymbol<decltype(jsContext)>("jsc_value_get_context");
+    int (*jsIsString)(Object)                   = optionalSymbol<decltype(jsIsString)>("jsc_value_is_string");
+    Object (*jsStringBytes)(Object)             = optionalSymbol<decltype(jsStringBytes)>("jsc_value_to_string_as_bytes");
+    Object (*jsStringFromBytes)(Object, Object) = optionalSymbol<decltype(jsStringFromBytes)>("jsc_value_new_string_from_bytes");
+
+    /// Whether this WebKitGTK and its libraries offer what a direct view needs.
+    [[nodiscard]] bool servesDirectViews() const {
+        return registerScheme && securityManager && schemeSecure && schemeCors && schemeUri && schemeMethod && schemeHeaders && schemeBody && schemeResponseNew
+               && schemeStatus && schemeContentType && schemeResponseHeaders && schemeFinish && schemeFail && headersNew && headersAppend && headersForEach
+               && bytesNew && streamFromBytes && streamRead && objectRef && errorNew && quark && registerWithReply && replyValue && replyRef && replyUnref
+               && jsContext && jsIsString && jsStringBytes && jsStringFromBytes;
+    }
+
     // Portal identifier of the window (ADR-020): the backend's own symbols exist only when GTK was built with it, so each is
     // optional and a missing one leaves the identifier empty.
     Object (*nativeSurface)(Object)            = optionalSymbol<decltype(nativeSurface)>("gtk_native_get_surface");
@@ -208,6 +258,19 @@ inline Api& api() {
 inline void requireMainThread() {
     if (syscall(SYS_gettid) != getpid())
         throw std::runtime_error("WebKitGTK: construct the application and call show()/open() on the process main thread");
+}
+
+/// GTK leaves `gtk-xft-dpi` at -1 in a session without a settings service (no portal, no XSETTINGS daemon: a compositor
+/// without a desktop, `gnome-shell --headless`), and a WebKitGTK view then lays its page out on a 0 x 0 viewport (#1048).
+/// Supplies the usual 96 DPI (in 1024ths) only then, before the first view exists; a resolution the session gives is kept.
+inline void defaultResolution() {
+    auto& a = api();
+    if (const auto settings = a.settingsDefault()) {
+        int dpi = 0;
+        a.objectGet(settings, "gtk-xft-dpi", &dpi, nullptr);
+        if (dpi <= 0)
+            a.objectSet(settings, "gtk-xft-dpi", 96 * 1024, nullptr);
+    }
 }
 
 inline void initialize(SandboxMode mode = SandboxMode::development) {
@@ -267,6 +330,7 @@ inline void initialize(SandboxMode mode = SandboxMode::development) {
     acceptSandbox();
     if (!displayOpened)
         throw std::runtime_error("WebKitGTK: cannot open a display; set DISPLAY or WAYLAND_DISPLAY for a working desktop, or run under xvfb-run -a");
+    defaultResolution();
 }
 
 inline std::filesystem::path xdgRoot(const char* variable, const char* fallback) {
@@ -418,14 +482,20 @@ struct Session : FailureState {
     WindowOptions                        windowOptions;
     std::function<void()>                navigationCancelled;
     /// Per-launch proof of this view (ADR-020), given at the start of the top-level documents of the application's origin.
-    ViewLaunch                launch;
-    std::chrono::milliseconds startupTimeout{30000};  // the initial document must load within this interval
+    ViewLaunch                       launch;
+    std::shared_ptr<DirectResources> resources;              // the answers of a direct view's scheme (ADR-017)
+    std::shared_ptr<DirectBridge>    bridge;                 // the bridge of a direct view, over a message handler
+    std::chrono::milliseconds        startupTimeout{30000};  // the initial document must load within this interval
     /// A window opened beside the application's own (#616): it shares the network session (cookies, storage and downloads)
     /// of the first one, runs no loop of its own and reports its closing to `closedHook` instead of ending the loop.
-    Api::Object           sharedNetwork = nullptr;
-    bool                  secondary     = false;
-    std::string           page;  // the page of a secondary window: its control is published under it
-    std::function<void()> closedHook;
+    Api::Object sharedNetwork = nullptr;
+    bool        secondary     = false;
+    // A satellite (WindowOptions::satellite): the control of the first window, null once that one is gone.
+    std::shared_ptr<GtkWindowControl*> ownerControl;
+    std::string                        page;    // the page of a secondary window: its control is published under it
+    WebProcessHandler                  webProcessLost{};
+    std::string                        appUrl;  // what the window loaded, loaded again after a lost web process
+    std::function<void()>              closedHook;
     /// Download folder; empty selects the user's XDG download folder, else the home folder.
     std::filesystem::path downloadDirectory;
     /// Test injection: answers <input type="file"> without a dialog (an empty list cancels). Unset shows the system dialog.
@@ -482,7 +552,11 @@ struct Session : FailureState {
             keepPlacement();
         if (secondary && control)
             secondaryWindowControlsOf<WebKitGTKHost>().retract(page, *control);
-        control.reset();  // before the widgets it uses
+        control.reset();         // before the widgets it uses
+        if (bridge)
+            bridge->close();     // its pages are disconnected from the application
+        if (resources)
+            resources->close();  // no answer reaches a view that is going away
         if (portalTimer)
             a.sourceRemove(std::exchange(portalTimer, 0));
         stopNavigationTimer();
@@ -531,9 +605,15 @@ struct Session : FailureState {
         }
         downloads.clear();
     }
+    /// A satellite leaves the first window, if that one still lives, before its own window is destroyed.
+    void leaveOwner() {
+        if (const auto owner = std::exchange(ownerControl, nullptr); owner && *owner && window)
+            (*owner)->removeSatellite(window);
+    }
     void destroyWindow() {
         if (!window)
             return;
+        leaveOwner();
         if (windowHandler)
             a.disconnect(window, windowHandler);
         a.windowDestroy(std::exchange(window, nullptr));
@@ -572,8 +652,10 @@ struct Session : FailureState {
         a.loopQuit(loop);
         // A secondary window is destroyed later, from an idle callback: it disappears now, so that the close request that
         // reported it closed is not answered while the window is still on screen.
-        if (first && secondary && window)
+        if (first && secondary && window) {
+            leaveOwner();  // a closed satellite no longer answers the shortcuts of the first window's menu
             a.widgetVisible(window, 0);
+        }
         if (first && closedHook) {
             try {
                 closedHook();
@@ -640,6 +722,8 @@ struct Session : FailureState {
         const std::unique_ptr<void, void (*)(Api::Object)> contextOwner(context, a.unref);  // the view takes its own reference
         if (windowOptions.sharedImages && !secondary)
             offerSharedImages(context, mode);
+        if (launch.direct)
+            serveDirectly(context);
         view           = a.refSink(a.objectNew(a.viewType(), "web-context", context, "network-session", network, nullptr));
         savedPlacement = loadPlacement(windowOptions);
         windowOptions  = restoredOptions(std::move(windowOptions), savedPlacement);
@@ -664,6 +748,7 @@ struct Session : FailureState {
         configureSettings();
         applyBackground();
         installViewAssociation();
+        installDirectChannel();
         installFirstFrameProbe();
         installStartupProbe();
         registerHandlers();
@@ -826,6 +911,174 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
                                    0);
     }
 
+    /// A direct view (ADR-017): the pages of the application come from the scheme of the direct origin, which this context
+    /// serves from the application's server without HTTP. The scheme is a secure context, as the loopback is, and follows
+    /// CORS as an HTTP origin does.
+    void serveDirectly(Api::Object context) {
+        if (!a.servesDirectViews())
+            throw std::runtime_error("WebKitGTK: this library cannot show a direct view (its resource scheme is missing)");
+        // What an answer or a message of the application takes to come back to this thread, from any other.
+        const auto toInterfaceThread = [this_api = &a](std::function<void()> work) {
+            constexpr int defaultPriority = 0;  // G_PRIORITY_DEFAULT
+            this_api->idleAddFull(
+                defaultPriority,
+                +[](void* data) -> int {
+                    (*static_cast<std::function<void()>*>(data))();
+                    return 0;  // G_SOURCE_REMOVE
+                },
+                new std::function<void()>(std::move(work)),
+                +[](void* data) {
+                    delete static_cast<std::function<void()>*>(data);
+                });
+        };
+        resources = std::make_shared<DirectResources>(launch.direct, toInterfaceThread);
+        if (launch.direct->openBridge)
+            bridge = DirectBridge::create(launch.direct, toInterfaceThread);
+        const std::string scheme(webfront::detail::directScheme);
+        // The context keeps this copy of the pointer as long as the scheme is registered, which may be longer than the session.
+        a.registerScheme(
+            context,
+            scheme.c_str(),
+            &Session::onDirectRequest,
+            new std::shared_ptr<DirectResources>(resources),
+            +[](void* data) {
+                delete static_cast<std::shared_ptr<DirectResources>*>(data);
+            });
+        const auto security = a.securityManager(context);
+        a.schemeSecure(security, scheme.c_str());
+        a.schemeCors(security, scheme.c_str());
+    }
+
+    /// The bridge of a direct view (ADR-017): the page reaches the application through a message handler whose name only
+    /// the main document of the direct origin is given, by a script that runs before any of its own.
+    void installDirectChannel() {
+        if (!bridge)
+            return;
+        // WebKit keeps no list of its handlers for a page to read: the name is the proof that the script gave it.
+        const auto name    = "wf" + webfront::detail::newViewSecret().substr(0, 32);
+        const auto manager = a.contentManager(view);
+        const auto signal  = "script-message-with-reply-received::" + name;
+        a.connect(
+            manager,
+            signal.c_str(),
+            reinterpret_cast<Api::Callback>(&Session::onBridgeMessage),
+            new std::shared_ptr<DirectBridge>(bridge),
+            +[](void* data, void*) {
+                delete static_cast<std::shared_ptr<DirectBridge>*>(data);
+            },
+            0);
+        a.registerWithReply(manager, name.c_str(), nullptr);
+        const auto source = DirectBridge::channelScript(name, webfront::detail::directOrigin);
+        const auto script = a.scriptNew(source.c_str(), 1 /*top frame*/, 0 /*document start*/, nullptr, nullptr);
+        a.scriptAdd(manager, script);
+        a.scriptUnref(script);
+    }
+
+    /// On the interface thread: a message the page posted to the bridge's handler; it is answered now or when the
+    /// application has something for the page.
+    static int onBridgeMessage(Api::Object, Api::Object value, Api::Object reply, void* data) noexcept {
+        auto&       gtk    = api();
+        const auto& bridge = *static_cast<std::shared_ptr<DirectBridge>*>(data);
+        gtk.replyRef(reply);
+        gtk.objectRef(value);  // its context makes the answer
+        auto answer = [value, reply](std::string text) {
+            auto&      library = api();
+            const auto bytes   = library.bytesNew(text.data(), text.size());
+            const auto result  = library.jsStringFromBytes(library.jsContext(value), bytes);
+            library.replyValue(reply, result);
+            library.unref(result);
+            library.bytesUnref(bytes);
+            library.replyUnref(reply);
+            library.unref(value);
+        };
+        try {
+            if (!gtk.jsIsString(value)) {
+                answer({});
+                return 1;
+            }
+            const auto        bytes = gtk.jsStringBytes(value);
+            std::size_t       size  = 0;
+            const auto*       text  = static_cast<const char*>(gtk.bytesData(bytes, &size));
+            const std::string message(text ? text : "", size);
+            gtk.bytesUnref(bytes);
+            bridge->posted(message, std::move(answer));
+        } catch (...) {
+            // A message that cannot be read is dropped: the page sees no answer for it and its connection closes.
+        }
+        return 1;
+    }
+
+    /// On the interface thread: a request of the direct scheme. It is read here, answered by the application's server on
+    /// a worker thread, and finished back here.
+    static void onDirectRequest(Api::Object request, void* data) {
+        auto&       a         = api();
+        const auto& resources = *static_cast<std::shared_ptr<DirectResources>*>(data);
+        const auto  fail      = [&a](Api::Object failed, const char* reason) {
+            auto* error = a.errorNew(a.quark("webfront-direct"), 1, reason);
+            a.schemeFail(failed, error);
+            a.errorFree(error);
+        };
+        const char* uri    = a.schemeUri(request);
+        const auto  target = uri ? DirectResources::targetOf(uri) : std::nullopt;
+        if (!target)
+            return fail(request, "Not a resource of this application");
+        http::InternalRequest asked;
+        if (const char* method = a.schemeMethod(request); method && *method)
+            asked.method = method;
+        asked.target = *target;
+        asked.host   = resources->host();
+        if (const auto headers = a.schemeHeaders(request))
+            a.headersForEach(
+                headers,
+                +[](const char* name, const char* value, void* into) {
+                    static_cast<http::InternalRequest*>(into)->headers.emplace_back(name, value);
+                },
+                &asked);
+        if (const auto body = a.schemeBody(request)) {
+            // A body is in memory when the engine gives it: read here, bounded as a message of the bridge is.
+            constexpr std::size_t limit = 64 * 1024 * 1024;
+            char                  buffer[16384];
+            for (;;) {
+                const auto count = a.streamRead(body, buffer, sizeof buffer, nullptr, nullptr);
+                if (count <= 0)
+                    break;
+                asked.body.append(buffer, static_cast<std::size_t>(count));
+                if (asked.body.size() > limit)
+                    return fail(request, "Request body too large");
+            }
+        }
+        a.objectRef(request);
+        resources->ask(std::move(asked), [request, fail](std::optional<http::InternalResponse> response) {
+            auto& gtk = api();
+            if (!response) {
+                fail(request, "The application did not answer");
+                gtk.unref(request);
+                return;
+            }
+            const auto bytes  = gtk.bytesNew(response->body.data(), response->body.size());
+            const auto stream = gtk.streamFromBytes(bytes);
+            const auto answer = gtk.schemeResponseNew(stream, static_cast<std::int64_t>(response->body.size()));
+            gtk.schemeStatus(answer, static_cast<unsigned>(response->status), nullptr);
+            constexpr int responseHeaders = 1;  // SOUP_MESSAGE_HEADERS_RESPONSE
+            const auto    headers         = gtk.headersNew(responseHeaders);
+            for (const auto& [name, value] : response->headers) {
+                // The framing of the internal connection is not the engine's business; the type has its own setter.
+                if (http::InternalResponse::sameField(name, "Content-Length") || http::InternalResponse::sameField(name, "Connection")
+                    || http::InternalResponse::sameField(name, "Keep-Alive") || http::InternalResponse::sameField(name, "Transfer-Encoding"))
+                    continue;
+                if (http::InternalResponse::sameField(name, "Content-Type"))
+                    gtk.schemeContentType(answer, value.c_str());
+                gtk.headersAppend(headers, name.c_str(), value.c_str());
+            }
+            gtk.schemeResponseHeaders(answer, headers);  // takes the headers
+            gtk.schemeFinish(request, answer);
+            gtk.unref(answer);
+            gtk.unref(stream);
+            gtk.bytesUnref(bytes);
+            gtk.unref(request);
+        });
+    }
+
     void installViewAssociation() {
         const auto source = webfront::detail::viewSecretScript(launch.secret, launch.origin);
         if (source.empty())
@@ -923,6 +1176,11 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
         initialNavigation = false;
         stopNavigationTimer();
     }
+    /// Another document took the view: the connections of the former one are over.
+    void documentReplaced() {
+        if (bridge)
+            bridge->documentGone();
+    }
     void loadFailed(Api::Error* error) {
         if (initialNavigation && !closed)
             failAndClose(initialNavigationError(error ? error->message : nullptr));
@@ -990,6 +1248,7 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
         self->traceLoad(event);
         if (event == 2)             // WEBKIT_LOAD_COMMITTED: slow subresources are not a startup failure.
             self->guard([self] {
+                self->documentReplaced();
                 self->navigationCommitted();
             });
     }
@@ -999,9 +1258,29 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
         });
         return 1;
     }
-    static void onProcessTerminated(Api::Object, int, Session* self) noexcept {
-        if (!self->closed)
-            self->failAndClose("web process terminated; check the WebKitGTK runtime and sandbox configuration");
+    static std::string_view terminationReason(int reason) noexcept {
+        switch (reason) {
+            case 0:
+                return "it crashed";
+            case 1:
+                return "it exceeded its memory limit";
+            case 2:
+                return "at the request of the application";
+            default:
+                return "unknown reason";
+        }
+    }
+    static void onProcessTerminated(Api::Object, int reason, Session* self) noexcept {
+        if (self->closed)
+            return;
+        const auto why = terminationReason(reason);
+        if (frontend::detail::reloadsAfterWebProcessLoss(self->webProcessLost, why) && !self->closed) {
+            log::warn("WebKitGTK: web process terminated ({}); loading the page again", why);
+            self->guard([self] {
+                self->a.load(self->view, self->appUrl.c_str());
+            });
+        } else if (!self->closed)
+            self->failAndClose("web process terminated (" + std::string(why) + "); check the WebKitGTK runtime and sandbox configuration");
     }
     static int onDecidePolicy(Api::Object, Api::Object decision, int type, Session* self) noexcept {
         try {
@@ -1170,6 +1449,7 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
         presentTimer    = a.timeoutAdd(presentation.delayMs, onPresentTimeout, this);
         presentHidden();
         trace("load started");
+        appUrl = url;
         a.load(view, url.c_str());
         if (!closed)
             a.loopRun(loop);
@@ -1181,6 +1461,7 @@ if(v&&v.ready)v.ready.then(function(){post("bridge ready",performance.now());},f
         navigationTimer = a.timeoutAdd(frontend::detail::timerMilliseconds(startupTimeout, "WebKitGTKFrontend"), onNavigationTimeout, this);
         presentTimer    = a.timeoutAdd(presentation.delayMs, onPresentTimeout, this);
         presentHidden();
+        appUrl = url;
         a.load(view, url.c_str());
     }
 };
@@ -1192,11 +1473,13 @@ struct OpenOptions {
     ViewLaunch                    launch{};
     std::chrono::milliseconds     startupTimeout{30000};  // the initial document must load within this interval
     // The test injections of ViewOptions, for the first window and for the secondary ones.
-    std::function<std::vector<std::string>()>              chooseFiles{};
-    std::filesystem::path                                  downloadDirectory{};
-    std::function<void(const std::string&)>                downloadFinished{};
-    ScriptDialogHandler                                    answerScriptDialog{};
-    std::function<std::optional<std::string>(const Menu&)> answerContextMenu{};
+    std::function<std::vector<std::string>()>                            chooseFiles{};
+    std::filesystem::path                                                downloadDirectory{};
+    std::function<void(const std::string&)>                              downloadFinished{};
+    ScriptDialogHandler                                                  answerScriptDialog{};
+    std::function<std::optional<std::string>(const Menu&)>               answerContextMenu{};
+    std::function<std::vector<std::filesystem::path>(const FileDialog&)> answerFileDialog{};
+    WebProcessHandler                                                    webProcessLost{};
 };
 
 /// The options a frontend receives, as the session of a window takes them.
@@ -1209,7 +1492,9 @@ inline OpenOptions openOptionsOf(const ViewOptions& view) {
             .downloadDirectory  = view.downloadDirectory,
             .downloadFinished   = view.downloadFinished,
             .answerScriptDialog = view.answerScriptDialog,
-            .answerContextMenu  = view.answerContextMenu};
+            .answerContextMenu  = view.answerContextMenu,
+            .answerFileDialog   = view.answerFileDialog,
+            .webProcessLost     = view.webProcessLost};
 }
 
 /// What the registry of the secondary windows (WindowRegistry.hpp) asks of GTK: reaping is an idle callback.
@@ -1269,7 +1554,12 @@ inline void openSecondary(const std::string& address, const std::string& port, c
             session->downloadDirectory  = primary.downloadDirectory;
             session->downloadFinished   = primary.downloadFinished;
             session->answerScriptDialog = primary.answerScriptDialog;
+            session->webProcessLost     = primary.webProcessLost;
             session->create(mode);
+            if (options.window.satellite && primary.control) {
+                primary.control->addSatellite(session->window);
+                session->ownerControl = primary.control->liveness();
+            }
             secondaryWindowControlsOf<WebKitGTKHost>().publish(file, *session->control);
             return session;
         },
@@ -1296,8 +1586,10 @@ open(std::string_view address, std::string_view port, std::string_view file, con
     session.downloadDirectory  = options.downloadDirectory;
     session.downloadFinished   = options.downloadFinished;
     session.answerScriptDialog = options.answerScriptDialog;
+    session.webProcessLost     = options.webProcessLost;
     session.create(mode);
     session.control->answerContextMenu = options.answerContextMenu;
+    session.control->answerFileDialog  = options.answerFileDialog;
     PublishedWindowControl publishedControl(windowControlHostOf<WebKitGTKHost>(), *session.control);
     if (options.configure)
         options.configure(session);
@@ -1329,14 +1621,16 @@ open(std::string_view address, std::string_view port, std::string_view file, con
 namespace webfront::frontend {
 
 /** @brief Optional Linux WebKitGTK 6.0 window. Construct and open on the process main thread. */
-template <detail::webkitgtk::SandboxMode Mode>
-struct BasicWebKitGTKFrontend : EmbeddedFrontend<BasicWebKitGTKFrontend<Mode>> {
+template <detail::webkitgtk::SandboxMode Mode, typename OptionsProvider>
+struct BasicWebKitGTKFrontend : EmbeddedFrontend<BasicWebKitGTKFrontend<Mode, OptionsProvider>> {
     static constexpr detail::webkitgtk::SandboxMode sandboxMode        = Mode;
     static constexpr bool                           requiresMainThread = true;  // GTK is initialized and run on the process main thread
     static constexpr bool                           secondaryWindows   = true;  // they share the first window's network session
-    static constexpr std::string_view               name               = "WebKitGTKFrontend";
-    static constexpr std::string_view               enable             = "Configure on Linux with -DWEBFRONT_EMBED_WEBKITGTK=ON";
-#if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
+    /// It can load its pages through the scheme of the direct origin instead of HTTP (WebFrontConfig::directView, ADR-017).
+    static constexpr bool             directViews = true;
+    static constexpr std::string_view name        = "WebKitGTKFrontend";
+    static constexpr std::string_view enable      = "Configure on Linux with -DWEBFRONT_EMBED_WEBKITGTK=ON";
+#if defined(WEBFRONT_EMBED_WEBKITGTK) && WEBFRONT_TARGET_LINUX
     static constexpr bool compiled = true;
 #else
     static constexpr bool compiled = false;
@@ -1344,7 +1638,13 @@ struct BasicWebKitGTKFrontend : EmbeddedFrontend<BasicWebKitGTKFrontend<Mode>> {
     using Options = ViewOptions;
     using Host    = WebKitGTKHost;
 
-#if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
+    static Options defaultOptions()
+        requires(!std::is_void_v<OptionsProvider>)
+    {
+        return OptionsProvider::get();
+    }
+
+#if defined(WEBFRONT_EMBED_WEBKITGTK) && WEBFRONT_TARGET_LINUX
     static void initializeNative() {
         detail::webkitgtk::initialize(Mode);
     }

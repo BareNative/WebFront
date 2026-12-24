@@ -9,6 +9,7 @@
 | 1.2 | 2026-12-17 | Proposée | Ambroise Leclerc | Routage des entrées (section 10) : modes et préférence, propriété d'un contact, gestes, causes de libération, régions interactives, repli sûr, limites par type d'entrée (#995, épique #902). | Branche `995-input-routing-adr` |
 | 1.3 | 2026-12-17 | Proposée | Ambroise Leclerc | Texture de l'IHM d'une vue sans fenêtre (section 11) : ressource prêtée, copie du moteur, identité et invalidation, synchronisation, images en vol, voie CPU distincte (#1017, épique #903). | Branche `1017-ui-texture-adr` |
 | 1.4 | 2026-12-17 | Acceptée | Ambroise Leclerc | Texture de l'IHM (section 11) acceptée après les adaptateurs et les mesures ; 11.6 révisée : `uiTexture` est annoncée sur une plateforme qualifiée et vérifiée à la première image (#1024, épique #903). | Branche `1024-composition-measure` |
+| 1.5 | 2026-12-18 | Acceptée | Ambroise Leclerc | 11.6 : `uiTexture` reste provisoire jusqu'à une preuve (image d'essai importée par le moteur, couleurs relues), obtenue en parallèle du chargement de l'interface (#1075, épique #903). | Branche `1075-ui-texture-proof` |
 
 ## État et chronologie
 
@@ -27,6 +28,9 @@ adaptateurs CEF de #903, d'après ce que le prototype de #1016 a observé ([CEF_
 La version 1.4, **acceptée** le **2026-12-17**, accepte la section 11 après le producteur simulé (#1018), la vue CEF
 (#1019 à #1023) et les mesures ([INTERFACE_TEXTURE](../INTERFACE_TEXTURE.md), #1024), avec une révision de 11.6. La
 version 1.2 reste proposée.
+
+La version 1.5, **acceptée** le **2026-12-18**, rend `uiTexture` provisoire jusqu'à une preuve de la machine (11.6) ; le
+refus n'est plus laissé à la première image de l'interface.
 
 ## Contexte
 
@@ -313,7 +317,8 @@ Le routage, les publications acceptées et les libérations s'exécutent sur le 
 entrées d'une **file bornée**, depuis son thread, sans bloquer l'interface : les déplacements se regroupent, les débuts,
 fins et annulations ne se perdent jamais (un début n'est accepté que si sa fin a sa place). La page ne fait aucun
 aller-retour synchrone par événement. Le contrat ne suppose ni messages Win32, ni CEF, ni souris : un événement neutre
-porte identifiant, type de pointeur, phase, position logique, boutons, pression si connue et horodatage, et chaque règle
+porte identifiant, type de pointeur, phase, position logique, boutons, touches de modification tenues (Maj, Contrôle,
+Alt, Méta), pression si connue et horodatage, et chaque règle
 ci-dessus se vérifie par des événements simulés. Il vaut pour une texture de l'IHM (#903), où le moteur remet lui-même
 les entrées à la page, et pour les hôtes mobiles (#904).
 
@@ -418,6 +423,18 @@ Un conteneur n'annonce `uiTexture` que sur une **plateforme qualifiée** (versio
 ni ce que le navigateur prêtera avant la première peinture : celle-ci vérifie la machine. Si le navigateur peint en
 mémoire CPU, ou si le moteur refuse l'image (autre GPU, disposition illisible), la vue ne propose rien et dit pourquoi ;
 rien n'est téléversé en silence, et l'application qui a listé la voie CPU la demande par une nouvelle session.
+
+**Une offre provisoire, une preuve (version 1.5).** Sur une machine que personne n'a qualifiée (pilotes NVIDIA ou Intel, deux
+GPU), l'offre `uiTexture` reste **provisoire** : elle n'est confirmée à l'application que par un essai réussi sur la
+machine. L'adaptateur ouvre, en même temps que la vue de l'interface, une petite vue d'essai de 64 x 64 pixels dont la
+page est faite de quatre couleurs. Sa première image partagée est importée par le moteur dans une texture à part, relue en
+mémoire et comparée couleur par couleur (`graphics::proveSharedImage`, tolérance de 2 par canal) ; un moteur qui ne sait
+pas relire ses textures (`UiTexture::read`) n'obtient pas la preuve. L'interface se charge sans attendre : l'essai
+ne se place pas sur son chemin ; son coût n'a pas été mesuré avec cette implémentation (le prototype de #1075 : sans écart mesurable avec un profil déjà créé). `UiTextureExchange::proofState()` dit
+l'état (`unproven`, `pending`, `confirmed`, `refused` avec sa cause). Au refus, ou si l'image d'essai n'arrive pas en 5 s,
+la vue de l'interface se termine avec cette cause, et WebFront passe au repli que l'application a listé, et à aucun
+autre. Un nouveau périphérique du moteur (`replaceFactory`) efface la preuve. L'ADR 1.4 s'en remettait à la première image
+de l'interface : elle dépend de la page, pas de la machine, et la couleur n'y était pas vérifiée.
 
 #### 11.7 Entrées
 

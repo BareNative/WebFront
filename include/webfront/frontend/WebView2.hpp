@@ -310,10 +310,13 @@ public:
     UINT_PTR            startupTimer = 0;
     // A window opened beside the application's own (#616): it shares the environment (profile, browser process) of the first,
     // runs no loop of its own and reports its closing to closedHook, once, instead of ending the session.
-    bool                  secondary = false;
-    std::string           page;  // the page of a secondary window: its control is published under it
-    bool                  placementKept = false;
-    std::function<void()> closedHook;
+    bool        secondary = false;
+    std::string page;  // the page of a secondary window: its control is published under it
+    // A satellite (WindowOptions::satellite): the first window, which owns its window and whose menu shortcuts answer in it.
+    HWND                   ownerWindow = nullptr;
+    std::weak_ptr<Session> ownerSession;
+    bool                   placementKept = false;
+    std::function<void()>  closedHook;
     // Called once when a secondary window starts to end its page (#708): the registry takes it out of its table, so that
     // its page can be opened again while it closes.
     std::function<void()>         closingHook;
@@ -323,6 +326,9 @@ public:
     std::unique_ptr<win32::WindowControlWin32> control;
     /// Test injection: chooses in a context menu instead of showing it. Set before createWindow().
     std::function<std::optional<std::string>(const Menu&)> answerContextMenu;
+    /// Test injection: chooses in a file dialog instead of showing it. Set before createWindow().
+    std::function<std::vector<std::filesystem::path>(const FileDialog&)> answerFileDialog;
+    WebProcessHandler                                                    webProcessLost;
 
     ~Session() {
         close();
@@ -509,7 +515,8 @@ public:
                                  windowOptions.frameless ? 100 : CW_USEDEFAULT,
                                  windowOptions.width,
                                  windowOptions.height,
-                                 nullptr,
+                                 // A satellite is owned by the first window: the system keeps it above its owner.
+                                 secondary && windowOptions.satellite ? ownerWindow : nullptr,
                                  nullptr,
                                  windowClass.hInstance,
                                  this);
@@ -519,6 +526,7 @@ public:
             resize();
         });
         control->answerContextMenu = answerContextMenu;
+        control->answerFileDialog  = answerFileDialog;
         control->modalPump         = [] {
             uiExecutorHostOf<WebView2Frontend>().drain();
         };
@@ -796,10 +804,28 @@ private:
         try {
             COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
             check(args->get_ProcessFailedKind(&kind), "reading browser process failure");
+            if (recoverProcess(kind))
+                return;
             checkProcessFailure(kind);
         } catch (...) {
             fail();
         }
+    }
+
+    /// Tells the application of a lost renderer or browser process; true when the page is loading again, which only a lost
+    /// renderer allows.
+    bool recoverProcess(COREWEBVIEW2_PROCESS_FAILED_KIND kind) {
+        const bool renderer = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED;
+        if (!webProcessLost || (!renderer && kind != COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED))
+            return false;
+        const bool reload = frontend::detail::reloadsAfterWebProcessLoss(webProcessLost,
+                                                                         renderer ? "the render process exited"
+                                                                                  : "the browser process exited, which no reload restores");
+        if (!reload || !renderer)
+            return false;
+        if (!closed && !unloading)  // the handler may have closed the window
+            check(view->Navigate(url.c_str()), "loading the page again");
+        return true;
     }
 
     void handleInitialNavigationFailure(ICoreWebView2NavigationCompletedEventArgs* args) {
@@ -999,7 +1025,14 @@ private:
             UINT                        key = 0;
             check(args->get_KeyEventKind(&kind), "reading a key event");
             check(args->get_VirtualKey(&key), "reading a key");
-            if ((kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) && control && control->handleKey(key))
+            if (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN)
+                return;
+            bool handled = control && control->handleKey(key);
+            // A satellite has no menu of its own: the shortcuts of the first window's menu answer in it.
+            if (!handled)
+                if (const auto owner = ownerSession.lock(); owner && owner->control && !owner->closed)
+                    handled = owner->control->handleKey(key);
+            if (handled)
                 check(args->put_Handled(TRUE), "handling a shortcut");
         } catch (...) {
             fail();
@@ -1277,6 +1310,11 @@ inline void openSecondary(std::string_view address, std::string_view port, std::
             session->viewLaunch         = options.launch;
             session->url                = utf16(frontend::detail::applicationUrl(address, port, page, options.launch.origin));
             session->answerScriptDialog = primary.answerScriptDialog;
+            session->webProcessLost     = primary.webProcessLost;
+            if (options.window.satellite) {
+                session->ownerWindow  = primary.window;
+                session->ownerSession = primary.weak_from_this();
+            }
             session->createWindow(primary.shown(), options.window);
             secondaryWindowControlsOf<WebView2Frontend>().publish(page, *session->control);
             return session;
@@ -1319,6 +1357,8 @@ inline void open(std::string_view                     address,
     session->url                = utf16(frontend::detail::applicationUrl(address, port, file, options.launch.origin));
     session->answerScriptDialog = options.answerScriptDialog;
     session->answerContextMenu  = options.answerContextMenu;
+    session->answerFileDialog   = options.answerFileDialog;
+    session->webProcessLost     = options.webProcessLost;
     if (prepare)
         prepare(*session);
     const auto profile = options.userDataFolder.empty() ? userDataFolder() : std::filesystem::absolute(options.userDataFolder);

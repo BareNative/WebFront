@@ -506,7 +506,9 @@ public:
     [[nodiscard]] SurfaceKind kind() const noexcept {
         return core ? slot->surface.kind : SurfaceKind::test;
     }
-    /// The native object, valid while this borrow is held; null once returned.
+    /// The native object, valid while this borrow is held; null once returned. On Windows it is a window: the thread that
+    /// presents into it must be per-monitor DPI aware (v2), or it sees a virtualised size above 100 %
+    /// (`webfront::frontend::win32surface::DpiScope`, `frontend/Win32Dpi.hpp`).
     [[nodiscard]] void* native() const noexcept {
         return core ? slot->surface.handle : nullptr;
     }

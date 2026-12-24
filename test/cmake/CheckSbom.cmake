@@ -82,7 +82,7 @@ webfront_write_sbom(OUTPUT "${WORK}/full.json" NAME demo VERSION 1 LICENSE MIT
     LOCK "${ROOT}/js/developer/webfront-packages.lock.json"
     PACKAGE extra 2 https://example.org/extra
     SYSTEM OpenSSL 3.5.0
-    ENGINES WebView2 WKWebView
+    ENGINES WebView2 WKWebView AndroidWebView
     LICENSES extra BSD-3-Clause OpenSSL Apache-2.0 "WebView2 Runtime" "not an expression!")
 file(READ "${WORK}/full.json" full)
 string(JSON count LENGTH "${full}" packages)
@@ -98,8 +98,9 @@ foreach(index RANGE ${last})
     set(license_${key} "${license}")
 endforeach()
 foreach(expected "demo=MIT" "WebFront=Apache-2.0 OR CECILL-B" "stdnet=Apache-2.0 WITH LLVM-exception" "react=MIT"
-        "extra=BSD-3-Clause" "OpenSSL=Apache-2.0" "WebView2 Runtime=NOASSERTION" "WebKit.framework=NOASSERTION"
-        "Microsoft.Web.WebView2=NOASSERTION")
+        "extra=BSD-3-Clause" "OpenSSL=Apache-2.0" "WebView2 Runtime=NOASSERTION" "WebKit.framework=NOASSERTION" "Android System WebView=NOASSERTION"
+        "Microsoft.Web.WebView2=NOASSERTION"
+        "org.webfront:webfront=Apache-2.0 OR CECILL-B" "androidx.webkit:webkit=Apache-2.0")
     string(REGEX REPLACE "=.*" "" name "${expected}")
     string(REGEX REPLACE "^[^=]*=" "" license "${expected}")
     string(MAKE_C_IDENTIFIER "${name}" key)
@@ -107,3 +108,18 @@ foreach(expected "demo=MIT" "WebFront=Apache-2.0 OR CECILL-B" "stdnet=Apache-2.0
         message(FATAL_ERROR "License of ${name}: '${license_${key}}', expected '${license}'")
     endif()
 endforeach()
+
+# The SBOM names the androidx.webkit the AAR requests, without asserting the version the application resolves, and the AAR at the version of the headers.
+file(READ "${ROOT}/platform/android/webfront/build.gradle.kts" gradle_file)
+if(NOT gradle_file MATCHES "androidx\\.webkit:webkit:([0-9.]+)")
+    message(FATAL_ERROR "platform/android/webfront/build.gradle.kts declares no androidx.webkit")
+endif()
+set(declared "${CMAKE_MATCH_1}")
+if(NOT full MATCHES "\"name\": \"androidx\\.webkit:webkit\", \"versionInfo\": \"NOASSERTION\"[^}]*requests version ${declared}[;,]")
+    message(FATAL_ERROR "The SBOM does not say that the AAR requests androidx.webkit ${declared}")
+endif()
+file(READ "${ROOT}/include/webfront/WebFront.hpp" header)
+string(REGEX MATCH "string_view version = \"([^\"]+)\"" _ "${header}")
+if(NOT full MATCHES "\"name\": \"org\\.webfront:webfront\", \"versionInfo\": \"${CMAKE_MATCH_1}\"")
+    message(FATAL_ERROR "The SBOM does not give the AAR the version ${CMAKE_MATCH_1} of the headers")
+endif()

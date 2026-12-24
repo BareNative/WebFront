@@ -61,7 +61,7 @@ presenting.
 On Linux, `--window` is the GTK 4 window of [the Linux adapter](NATIVE_RENDERING_LINUX.md#the-examples-engine-and-window), the
 page in its WebKitGTK view, and `VulkanDmabufEngine`, which ray traces the scene in a compute shader and hands the window
 DMA-BUF images (or pixels, with `--cpu-copy`). `--mode static-hud` or `animated-hud` puts the page over the scene, where the
-window proves it can.
+window proves it can. The page's "Full screen" button, or F11, puts the window in full screen and back.
 On macOS, `--window` is the real stage: the AppKit window of [the macOS adapter](NATIVE_RENDERING_MACOS.md), the page of the commands
 served to its web view, and `MetalEngine`, which presents the scene into the window's `CAMetalLayer`.
 On Windows, `--window` is the Win32 window of [the Windows adapter](NATIVE_RENDERING_WINDOWS.md), the same page in its WebView2, and `VulkanEngine`,

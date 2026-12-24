@@ -43,14 +43,14 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 
 | ADR | Decision | Status | Initial creation | Current version |
 | --- | --- | --- | --- | --- |
-| [ADR-001](ADR-001-coeur-cpp23-header-only.md) | A header-only C++23 core embedded in the application | Accepted | 2020-04-19 | 1.5 — 2026-10-13 |
+| [ADR-001](ADR-001-coeur-cpp23-header-only.md) | A header-only C++23 core embedded in the application | Accepted | 2020-04-19 | 1.6 — 2026-12-18 |
 | [ADR-002](ADR-002-systemes-de-fichiers-composables.md) | An abstract, composable filesystem as the foundation for portability | Accepted | 2023-03-16 | 3.0 — 2026-11-05 |
 | [ADR-003](ADR-003-protocole-binaire-et-bornes.md) | A shared, typed and bounded binary protocol | Accepted through 1.19; 1.20 and 1.21 proposed | 2022-02-06 | 1.21 — 2026-12-04 |
 | [ADR-004](ADR-004-appels-asynchrones-et-erreurs.md) | Asynchronous calls with deliberately asymmetric contracts | Accepted through 2.6; 2.7 proposed | 2022-02-06 | 2.7 — 2026-12-04 |
 | [ADR-005](ADR-005-evolution-reseau-asio-stdnet.md) | From standalone ASIO to stdnet: anticipating standard networking without blocking progress | Accepted through 3.1; 3.2 and 3.3 proposed | 2022-01-21 | 3.3 — 2026-12-05 |
-| [ADR-006](ADR-006-taches-structurees-et-arret.md) | Owning, cancelling and joining every task | Accepted | 2026-10-13 | 2.1 — 2026-10-25 |
-| [ADR-007](ADR-007-frontends-explicites.md) | Explicit frontend selection and a shared lifecycle contract | Accepted | 2026-05-31 | 1.16 — 2026-12-06 |
-| [ADR-008](ADR-008-contenu-de-confiance-et-origines.md) | Restricting bridge origins without promising a sandbox | Accepted through 1.0; 1.1 to 1.4 proposed | 2026-10-18 | 1.4 — 2026-12-05 |
+| [ADR-006](ADR-006-taches-structurees-et-arret.md) | Owning, cancelling and joining every task | Accepted | 2026-10-13 | 2.3 — 2026-12-18 |
+| [ADR-007](ADR-007-frontends-explicites.md) | Explicit frontend selection and a shared lifecycle contract | Accepted | 2026-05-31 | 1.17 — 2026-12-18 |
+| [ADR-008](ADR-008-contenu-de-confiance-et-origines.md) | Restricting bridge origins without promising a sandbox | Accepted through 1.0; 1.1 to 1.5 proposed | 2026-10-18 | 1.5 — 2026-12-18 |
 | [ADR-009](ADR-009-modules-et-assets-reproductibles.md) | Serving modules locally and regenerating assets reproducibly | Accepted | 2023-03-16 | 2.5 — 2026-10-25 |
 | [ADR-010](ADR-010-composants-et-outils-optionnels.md) | Extending WebFront through optional components and development tools | Accepted through 1.8; 1.9 and 1.10 proposed | 2026-10-14 | 1.10 — 2026-12-05 |
 | [ADR-011](ADR-011-diagnostics-optionnels.md) | Confining mddlog behind an optional diagnostics façade | Accepted | 2026-10-01 | 1.2 — 2026-10-02 |
@@ -59,12 +59,12 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-014](ADR-014-construction-javascript-dans-le-browser.md) | Resolving npm dependencies and building inside the browser | Accepted through 1.0; 1.1 to 1.3 proposed | 2026-10-20 | 1.3 — 2026-12-06 |
 | [ADR-015](ADR-015-ressources-generees-par-application.md) | Generating application-owned embedded resources | Accepted | 2026-10-20 | 1.0 — 2026-10-24 |
 | [ADR-016](ADR-016-bootstrap-comme-socle.md) | The bootstrap environment as WebFront's foundation | Accepted | 2026-10-22 | 1.8 — 2026-11-28 |
-| [ADR-017](ADR-017-acces-direct-aux-frontends.md) | Direct access to embedded frontends, with HTML kept normative | Proposed | 2026-10-24 | 1.2 — 2026-12-08 |
+| [ADR-017](ADR-017-acces-direct-aux-frontends.md) | Direct access to embedded frontends, with HTML kept normative | Proposed | 2026-10-24 | 1.5 — 2026-12-18 |
 | [ADR-018](ADR-018-acces-au-dom.md) | DOM access from C++ through a bounded mutation stream, without contesting the DOM of UI libraries | Proposed, partially superseded, partially delivered | 2026-10-26 | 1.7 — 2026-12-05 |
 | [ADR-019](ADR-019-developpement-automatisable-et-agents.md) | Automating the developer environment through shared operations and an optional local MCP adapter | Accepted (1.2); amendment 1.5 by ADR-025 accepted | 2026-10-28 | 1.6 — 2026-12-10 |
 | [ADR-020](ADR-020-services-systeme.md) | System services (files, clipboard, shell, notifications…) through optional C++ portals with per-connection backends, granting handles rather than paths | Accepted | 2026-10-31 | 1.12 — 2026-12-06 |
 | [ADR-021](ADR-021-publication-de-l-environnement-developpeur.md) | Simplifying the publication of the developer environment: automate the release, keep pinned hashes, no dedicated server | Accepted (domain delivered; phase 1 to implement) | 2026-11-02 | 1.0 — 2026-11-02 |
-| [ADR-022](ADR-022-profils-et-niveaux-de-support.md) | Compiler profiles, GCC 13 S2 minimum, exit clause and LTS build tools | Accepted | 2026-11-11 | 1.1 — 2026-11-11 |
+| [ADR-022](ADR-022-profils-et-niveaux-de-support.md) | Compiler profiles, GCC 13 S2 minimum, exit clause and LTS build tools | Accepted | 2026-11-11 | 1.6 — 2026-12-23 |
 | [ADR-023](ADR-023-espace-de-noms-des-commandes-du-terminal.md) | Terminal command names: `wf` stays the prefix of project commands, read-only file commands (`ls`, `cat`, `tree`, `mounts`), file command names reserved ahead, dependency graph with `wf list --tree`, `wf why`, `wf info` | Accepted | 2026-11-14 | 1.0 — 2026-11-14 |
 | [ADR-024](ADR-024-tls-integre.md) | Optional integrated TLS 1.3 server | Proposed | 2026-11-21 | 1.0 |
 | [ADR-025](ADR-025-mcp-http-dans-l-application.md) | The application serves MCP over Streamable HTTP on its own loopback listener, with a session Bearer token, strict Host/Origin checks, per-instance discovery and no automation in distribution builds; the webfront-agent launcher is removed; amends ADR-019 | Accepted, amendments 1.5 (distribution) and 1.7 (`Sec-Fetch-Mode: cors`) included | 2026-11-21 | 1.7 — 2026-12-10 |
@@ -75,6 +75,7 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-030](ADR-030-mcp-de-l-application-et-mcp-apps.md) | An opt-in application MCP for distribution and interactive MCP Apps views. The first milestone exercises one measurement in the application window, a desktop host and a text client. Page and MCP admission are independent; typed adapters preserve each public contract. | Accepted | 2026-12-08 | 1.8 — 2026-12-16 |
 | [ADR-031](ADR-031-surface-de-rendu-natif.md) | Hosting a native rendering surface without owning the host's loop or GPU: an optional graphics component, sessions separate from connections and surface generations, per-view launch proofs, capabilities negotiated before allocation with explicit fallbacks, borrows with asynchronous revocation and a bounded wait for hosts that must release synchronously; input routing with contact ownership, published interactive regions and a safe fallback to the page; the interface texture of a windowless view, its lifetime apart from the target's | Accepted through 1.1, and 1.4 for the interface texture; 1.2 proposed | 2026-12-14 | 1.4 — 2026-12-17 |
 | [ADR-032](ADR-032-execution-de-code-par-l-agent.md) | Letting an agent run a script that calls the application's MCP tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine; its memory is not bounded | Accepted | 2026-12-15 | 1.6 — 2026-12-16 |
+| [ADR-033](ADR-033-distribution-par-plateforme.md) | Distributing WebFront per platform without making compiled code mandatory: the host code of a platform as its optional adapter, kept in this repository outside `include/`; an AAR for Android, a Swift Package for iOS, a Yocto layer and an ESP-IDF component, none of them a prebuilt native library | Proposed | 2026-12-18 | 1.0 — 2026-12-18 |
 
 Numbering follows the reading topics; milestones and individual file histories provide
 the chronology, which does not follow the numerical order.
@@ -97,7 +98,8 @@ the chronology, which does not follow the numerical order.
 | Files, resources and modules | 009, 010 |
 | A new engine or changes to window lifecycle | 006, 007, 008 |
 | Components, the terminal or installed tools | 004, 006, 008, 010 |
-| A direct transport, a mobile frontend or a microcontroller target | 003, 004, 006, 007, 008, 017 |
+| A direct transport, a mobile frontend or a microcontroller target | 003, 004, 006, 007, 008, 017, 022, 033 |
+| Packages for a platform: an AAR, a Swift Package, a Yocto layer or an ESP-IDF component | 010, 022, 028, 033 |
 | DOM access from C++, generated interfaces, React or other UI library integration | 003, 004, 006, 008, 010, 016, 018 |
 | Diagnostics and log transport | 006, 011 |
 | Downloaded development environment, npm libraries and generated application assets | 008, 009, 010, 013, 014, 015, 016 |
@@ -124,7 +126,7 @@ Do not replace historical dates with the date of an editorial change to the docu
 Keep previous rows and update the current version in the index.
 
 - Use one `ADR-NNN-description.md` file per decision and one row in this index. The next number
-  is **ADR-033**. Retain historical numbers and files.
+  is **ADR-034**. Retain historical numbers and files.
 - For a new decision that has not been integrated, use **Proposée** (Proposed), its actual
   proposal date and validation criteria; do not assign an artificial historical commit date.
 - After integration, record the date and supporting commits, the accepted negative

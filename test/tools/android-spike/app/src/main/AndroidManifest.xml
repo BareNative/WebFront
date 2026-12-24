@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The loopback mode needs the permission and the clear-text exception; the direct mode needs neither, and the report says
+     whether the process listened on a socket. Both are in one package only to measure the same page twice (#1081). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application
+        android:label="WebFront Android spike"
+        android:usesCleartextTraffic="true">
+        <activity android:name=".Spike" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

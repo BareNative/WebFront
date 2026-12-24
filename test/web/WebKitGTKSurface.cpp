@@ -5,9 +5,10 @@
 // WebFront — tests/web
 // Role: A real GTK 4 window with a WebKitGTK 6 view lends a surface of images to the graphics contract (ADR-031, #930).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes conformance, cpu-copy, import-refused, import-dmabuf, absent; exit 77 when the machine lacks what a mode proves
+// LLM: modes conformance, window-controls, no-resolution, cpu-copy, import-refused, import-dmabuf, absent; exit 77 when the machine lacks what a mode proves
 
 #include "InputRegression.hpp"
+#include "ShellPointer.hpp"
 #include "XTestPointer.hpp"
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/WebKitGTKSurface.hpp>
@@ -645,6 +646,13 @@ int importDmabuf() {
     return 0;
 }
 
+void pumpFor(gtk::Window& window, std::chrono::milliseconds duration) {
+    const auto limit = std::chrono::steady_clock::now() + duration;
+    while (std::chrono::steady_clock::now() < limit)
+        if (!window.pump())
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+}
+
 /// The overlay layout is offered only with a proof: the scene behind a transparent page, the control over it, the page owning
 /// the input. Where the display cannot show that, the window offers nothing and says why; the application's explicit fallback
 /// is then the adjacent layout, which is checked to still be offered.
@@ -663,7 +671,35 @@ int overlay() {
     const auto env = window->environment();
     std::cout << "GTK " << env.gtkMajor << '.' << env.gtkMinor << " " << gtk::toString(env.backend) << ", renderer "
               << (env.renderer.empty() ? "?" : env.renderer) << '\n';
+    // What the window's opacity is while the proof turns the loop (#1050): its test colours must not be seen.
+    struct Watched {
+        void*  toplevel;
+        double highest{0};
+        int    looks{0};
+        bool   done{false};
+    } watched{window->nativeHandle()};
+    auto&      a             = webfront::frontend::detail::webkitgtk::api();
+    const auto widgetOpacity = gtk::detail::gtk().widgetGetOpacity;
+    static double (*readOpacity)(void*);
+    readOpacity = widgetOpacity;
+    a.idleAddFull(
+        200 /*G_PRIORITY_DEFAULT_IDLE*/,
+        [](void* data) -> int {
+            auto& seen = *static_cast<Watched*>(data);
+            if (seen.done)
+                return 0;
+            seen.highest = std::max(seen.highest, readOpacity(seen.toplevel));
+            ++seen.looks;
+            return 1;
+        },
+        &watched,
+        nullptr);
     const auto proof = window->qualifyOverlay();
+    watched.done     = true;
+    pumpFor(*window, std::chrono::milliseconds(20));
+    require(watched.looks > 0, "the proof did not turn the loop");
+    require(watched.highest <= 1.0 / 255 + 1e-9, "the window could be seen during the proof, at opacity " + std::to_string(watched.highest));
+    require(readOpacity(window->nativeHandle()) == 1.0, "the window did not get its opacity back");
     if (!proof) {
         require(!window->offer().supportsGraphics(), "the overlay was offered after a refusal");
         require(window->offer().unavailable == proof.error(), "the refusal is not the one the offer reports");
@@ -692,6 +728,13 @@ int overlay() {
         "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;background:#e01010'></button></body></html>");
     require(!camouflaged.has_value(), "an opaque page of the scene's colour was qualified as an overlay");
     require(camouflaged.error().find("does not show through") != std::string::npos, "refused for another reason: " + camouflaged.error());
+    // A page given no viewport draws the probe's control all the same (#1048): the page's own answer refuses the display.
+    const auto unsized = window->qualifyOverlay(
+        "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
+        "<button id='go' style='position:absolute;left:10px;top:10px;width:40px;height:40px;border:0;padding:0;background:#e01010'></button>"
+        "<script>Object.defineProperty(window,'devicePixelRatio',{value:Infinity})</script></body></html>");
+    require(!unsized.has_value(), "a page that says it has no usable viewport was qualified as an overlay");
+    require(unsized.error().find("no viewport") != std::string::npos, "refused for another reason: " + unsized.error());
     require(window->qualifyOverlay().has_value(), "the overlay did not qualify again");
     const auto offer = window->offer();
     for (const auto presentation : {gfx::Presentation::cpuImageCopy})
@@ -703,14 +746,148 @@ int overlay() {
     return 0;
 }
 
-void pumpFor(gtk::Window& window, std::chrono::milliseconds duration) {
-    const auto limit = std::chrono::steady_clock::now() + duration;
-    while (std::chrono::steady_clock::now() < limit)
-        if (!window.pump())
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+
+/// What a session is told, as the fixture of the window controls reads it.
+class Recorded final : public gfx::ContainerEvents {
+public:
+    gfx::SessionResult containerLost() override {
+        return {};
+    }
+    gfx::SessionResult containerClosed() override {
+        return {};
+    }
+    std::expected<gfx::CreationTicket, gfx::SessionError> surfaceRequested() override {
+        return gfx::CreationTicket{1};
+    }
+    std::expected<gfx::Generation, gfx::SessionError> surfaceAvailable(gfx::NativeSurface surface) override {
+        sink     = static_cast<gtk::GenerationSink*>(surface.handle);
+        geometry = surface.geometry;
+        release  = std::move(surface.release);
+        return gfx::Generation{1};
+    }
+    gfx::SessionResult surfaceLost(gfx::Generation, std::string) override {
+        return {};
+    }
+    gfx::SessionResult surfaceFailed(std::string, gfx::CreationTicket) override {
+        return {};
+    }
+    gfx::SessionResult geometryChanged(gfx::Generation, const gfx::Geometry& value, std::uint64_t) override {
+        geometry = value;
+        return {};
+    }
+    gfx::SessionResult suspend() override {
+        return {};
+    }
+    gfx::SessionResult resume() override {
+        return {};
+    }
+
+    gtk::GenerationSink*         sink{nullptr};
+    std::optional<gfx::Geometry> geometry;
+    std::function<void()>        release;
+};
+
+/// Full screen and back, the title, the theme and the native handle (#1051). A window covers its monitor only under a
+/// window manager or a compositor: on a bare X server the request is made and the size part is not run.
+int windowControls() {
+    gtk::Options options;
+    options.darkTheme = true;
+    options.width     = 600;
+    options.height    = 400;
+    auto window       = gtk::Window::create(options);
+    auto events       = std::make_shared<Recorded>();
+    auto watching     = window->watch(events);
+    window->show();
+    require(pumpUntil(*window,
+                      [&] {
+                          return events->sink && events->geometry && events->geometry->presentable();
+                      }),
+            "no surface was announced");
+    auto& a    = webfront::frontend::detail::webkitgtk::api();
+    int   dark = 0;
+    a.objectGet(a.settingsDefault(), "gtk-application-prefer-dark-theme", &dark, nullptr);
+    require(dark == 1, "the dark theme was not asked for");
+    require(window->nativeHandle() != nullptr, "an open window has no native handle");
+    window->setTitle("renamed");
+    require(std::string_view(a.windowGetTitle(window->nativeHandle())) == "renamed", "the title did not change");
+
+    const auto before  = events->geometry->bounds;
+    const bool managed = window->environment().backend == gtk::Backend::wayland;
+    window->setFullscreen(true);
+    if (managed) {
+        require(pumpUntil(*window,
+                          [&] {
+                              return window->isFullscreen() && events->geometry->bounds.width > before.width && events->geometry->bounds.height > before.height;
+                          }),
+                "full screen did not reach the published geometry");
+        const auto [width, height] = window->pictureSize();
+        const std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4, 0x80);
+        const auto                      shown = window->images()->shownFrames();
+        require(events->sink
+                    ->presentCpu({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), static_cast<std::size_t>(width) * 4, pixels.data()})
+                    .has_value(),
+                "a frame was refused in full screen");
+        require(pumpUntil(*window,
+                          [&] {
+                              return window->images()->shownFrames() > shown;
+                          }),
+                "no frame was shown in full screen");
+        window->setFullscreen(false);
+        require(pumpUntil(*window,
+                          [&] {
+                              return !window->isFullscreen() && events->geometry->bounds == before;
+                          }),
+                "the window did not get its size back");
+    } else {
+        std::cout << "not run: no window manager on this display, the size in full screen is not measured\n";
+        window->setFullscreen(false);
+    }
+    window->close();
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->closed();
+                      }),
+            "the window did not close");
+    require(window->nativeHandle() == nullptr && !window->isFullscreen(), "a closed window kept its handle");
+    window->setFullscreen(true);
+    window->setTitle("gone");
+    if (events->release)
+        events->release();
+    return 0;
 }
 
-/// The common regression page (#999) with the events of a private X server: in the panel, beside the scene, or over it.
+/// A session without a settings service leaves GTK's `gtk-xft-dpi` at -1 (#1048): the page must still get the widget's size.
+int noResolution() {
+    webfront::frontend::detail::webkitgtk::initialize();
+    auto&      a        = webfront::frontend::detail::webkitgtk::api();
+    const auto settings = a.settingsDefault();
+    require(settings, "GTK has no settings object");
+    a.objectSet(settings, "gtk-xft-dpi", -1, nullptr);
+    auto window = gtk::Window::create();
+    int  dpi    = 0;
+    a.objectGet(settings, "gtk-xft-dpi", &dpi, nullptr);
+    require(dpi == 96 * 1024, "no default resolution was given: gtk-xft-dpi is " + std::to_string(dpi));
+    window->show();
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->pictureSize().first >= 128;
+                      }),
+            "the window never got a size");
+    const auto view = window->mountHtml("<!doctype html><title>viewport</title>");
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->evaluate("document.title").value_or("") == "viewport";
+                      }),
+            "the page never loaded");
+    const auto size = window->evaluate("String(innerWidth>0 && innerHeight>0 && Number.isFinite(devicePixelRatio))");
+    require(size == std::optional<std::string>{"true"},
+            "the page has no viewport: " + window->evaluate("JSON.stringify([innerWidth,innerHeight])").value_or("?"));
+    return 0;
+}
+
+/// The common regression page (#999) with real events, of a private X server or of a private GNOME Shell (#1053): in the
+/// panel, beside the scene, or over it.
+template <typename Injector = xinject::Pointer>
 int inputRegression(bool over, bool regions = false, bool byHand = false) {
     gtk::Options options;
     options.layout = over ? gtk::Layout::overlay : gtk::Layout::panel;
@@ -761,12 +938,12 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
         return code;
     }
 
-    xinject::Pointer pointer{[&window](std::chrono::milliseconds time) {
-                                 pumpFor(*window, time);
-                             },
-                             [&window](const std::string& script) {
-                                 return window->evaluate(script);
-                             }};
+    Injector pointer{[&window](std::chrono::milliseconds time) {
+                         pumpFor(*window, time);
+                     },
+                     [&window](const std::string& script) {
+                         return window->evaluate(script);
+                     }};
     // A point inside the page: over the scene, or in the panel at its right.
     const auto insideX = over ? 300 : window->pictureSize().first + 100;
     if (auto why = pointer.calibrate(insideX, 250); !why.empty())
@@ -825,6 +1002,9 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
         desktop.press = [&](double px, double py) {
             pointer.hold(px, py);
         };
+        desktop.hover = [&](double px, double py) {
+            pointer.moveTo(px, py);
+        };
         // Another window of the display takes the keyboard while the button is down.
         desktop.interrupt = [&] {
             pointer.takeFocus();
@@ -837,6 +1017,35 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
                 return queue->drain();
             },
             "regions over the scene");
+        // The keys held with a contact and with the wheel come with them (#1169). Events of the X server only: a private
+        // GNOME Shell's injector holds no key.
+        if constexpr (requires { pointer.keyHeld(0UL, true); }) {
+            static_cast<void>(queue->drain());
+            pointer.keyHeld(0xffe1 /*XK_Shift_L*/, true);
+            pointer.keyHeld(0xffe3 /*XK_Control_L*/, true);
+            desktop.click(100, 270);
+            desktop.wheelDown(100, 270);
+            pointer.keyHeld(0xffe3, false);
+            pointer.keyHeld(0xffe1, false);
+            desktop.click(100, 270);
+            desktop.pump(std::chrono::milliseconds(300));
+            const std::uint8_t both    = gfx::modifier::shift | gfx::modifier::control;
+            std::size_t        pressed = 0, bare = 0, wheeled = 0;
+            for (const auto& routed : queue->drain()) {
+                if (const auto* contact = std::get_if<gfx::ScenePointer>(&routed)) {
+                    if (contact->event.phase != gfx::PointerPhase::began)
+                        continue;
+                    pressed += contact->event.modifiers == both ? 1 : 0;
+                    bare    += contact->event.modifiers == 0 ? 1 : 0;
+                } else if (const auto* wheel = std::get_if<gfx::SceneWheel>(&routed)) {
+                    require(wheel->event.modifiers == both, "a step of the wheel did not say Shift and Control");
+                    ++wheeled;
+                }
+            }
+            require(pressed == 1 && bare == 1 && wheeled > 0,
+                    "the contacts of the scene did not say the keys held: " + std::to_string(pressed) + " with, " + std::to_string(bare) + " without, "
+                        + std::to_string(wheeled) + " wheel steps");
+        }
         // Closing during a gesture ends it for the scene.
         static_cast<void>(queue->drain());
         desktop.press(100, 270);
@@ -865,14 +1074,20 @@ int main(int argc, char** argv) {
             return conformance(true);
         if (mode == "overlay")
             return overlay();
+        if (mode == "window-controls")
+            return windowControls();
+        if (mode == "no-resolution")
+            return noResolution();
+        // Under a private GNOME Shell the events are the compositor's (WithGnomeShell.sh).
+        const bool shell = std::getenv("WEBFRONT_TEST_GNOME_SHELL") != nullptr;
         if (mode == "input-regression")
-            return inputRegression(false);
+            return shell ? inputRegression<shellinject::Pointer>(false) : inputRegression(false);
         if (mode == "input-by-hand" || mode == "input-by-hand-regions")  // docs/INPUT_DEVICE_QUALIFICATION.md
             return inputRegression(true, mode == "input-by-hand-regions", true);
         if (mode == "input-regression-regions")
-            return inputRegression(true, true);
+            return shell ? inputRegression<shellinject::Pointer>(true, true) : inputRegression(true, true);
         if (mode == "input-regression-overlay")
-            return inputRegression(true);
+            return shell ? inputRegression<shellinject::Pointer>(true) : inputRegression(true);
         if (mode == "overlay-live")
             return overlayLive();
         if (mode == "close")
@@ -893,7 +1108,9 @@ int main(int argc, char** argv) {
             return 0;
         }
         std::cerr << "usage: webkitgtk_surface "
-                     "conformance|conformance-overlay|overlay|overlay-live|input-regression|input-regression-overlay|input-regression-regions|close|cpu-copy|"
+                     "conformance|conformance-overlay|overlay|window-controls|no-resolution|overlay-live|input-regression|input-regression-overlay|input-"
+                     "regression-regions|"
+                     "close|cpu-copy|"
                      "import-refused|import-"
                      "dmabuf|absent\n";
         return 2;

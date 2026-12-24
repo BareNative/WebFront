@@ -5,7 +5,7 @@
 // WebFront — tests/web
 // Role: The Linux stage of the native rendering example in a real GTK 4 window: its Vulkan engine, its page and its window (#930).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes frame, command, scene, scene-copy, loss, close, no-vulkan, no-display, and over the scene (#931) input, static-hud,
+// LLM: modes frame, command, scene, scene-copy, fullscreen, loss, close, no-vulkan, no-display, and over the scene (#931) input, static-hud,
 // animated-hud, overlay-refused, overlay-fallback; exit 77 when the machine lacks what a mode proves. `input` injects X events and
 // so runs only on a private X server
 
@@ -209,6 +209,47 @@ int command() {
 }
 
 /// The target is lost while frames are in flight: the engine stops, the window makes another surface and the frames resume.
+/// The example's own button puts its window in full screen and back, the engine still presenting (#1051). Needs a
+/// compositor: registered only as a Wayland client.
+int fullscreen() {
+    using namespace std::chrono_literals;
+    return nativerender::runGtkWindow({}, [](Stage& stage) -> std::string {
+        const auto pumpWhile = [&](const std::function<bool()>& done) {
+            for (const auto limit = std::chrono::steady_clock::now() + 20s; !done();) {
+                if (std::chrono::steady_clock::now() >= limit)
+                    return false;
+                nativerender::gtkstage::pumpFor(stage.window, 20ms);
+            }
+            return true;
+        };
+        const auto press = [&] {
+            static_cast<void>(stage.window.evaluate("document.querySelector('#native-scene [name=fullscreen]').click(); 'ok'", 1s));
+        };
+        if (!pumpWhile([&] {
+                return stage.window.evaluate("String(Boolean(document.querySelector('#native-scene [name=fullscreen]')))", 1s) == "true";
+            }))
+            return "the page has no full screen button";
+        // The monitor of a headless compositor may be smaller than the window: full screen changes the size, either way.
+        const auto before = stage.window.pictureSize();
+        press();
+        if (!pumpWhile([&] {
+                return stage.window.isFullscreen() && stage.window.pictureSize() != before;
+            }))
+            return "the button did not put the window in full screen";
+        const auto shown = stage.window.images()->shownFrames();
+        if (!pumpWhile([&] {
+                return stage.window.images()->shownFrames() > shown + 3;
+            }))
+            return "the engine stopped presenting in full screen";
+        press();
+        if (!pumpWhile([&] {
+                return !stage.window.isFullscreen() && stage.window.pictureSize() == before;
+            }))
+            return "the button did not give the window its size back";
+        return "";
+    });
+}
+
 int loss() {
     return nativerender::runGtkWindow({}, [](Stage& stage) -> std::string {
         if (!pumpUntil(stage.window, [&] {
@@ -613,6 +654,8 @@ int main(int argc, char** argv) {
             return scene(false);
         if (mode == "scene-copy")
             return scene(true);
+        if (mode == "fullscreen")
+            return fullscreen();
         if (mode == "loss")
             return loss();
         if (mode == "close")
@@ -635,7 +678,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        std::cerr << "usage: webkitgtk_native_rendering frame|command|scene|scene-copy|loss|close|no-vulkan|no-display|input|static-hud|"
+        std::cerr << "usage: webkitgtk_native_rendering frame|command|scene|scene-copy|fullscreen|loss|close|no-vulkan|no-display|input|static-hud|"
                      "animated-hud|overlay-refused|overlay-fallback\n";
         return 2;
     } catch (const std::exception& error) {

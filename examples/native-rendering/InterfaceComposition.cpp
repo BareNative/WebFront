@@ -18,6 +18,8 @@
 #include "InterfaceMeasure.hpp"
 #include "Presenter.hpp"
 #include "VulkanInterfaceEngine.hpp"
+#include "X11InputMethod.hpp"
+#include <webfront/components/graphics/NativeInput.hpp>
 
 #include <chrono>
 #include <condition_variable>
@@ -31,6 +33,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace {
 using namespace std::chrono_literals;
@@ -51,11 +54,17 @@ html,body{margin:0;background:transparent;overflow:hidden;font:16px sans-serif;c
 #list{position:absolute;left:24px;top:260px;width:160px;height:28px}
 </style></head><body><div id="solid" class="block">interface</div><div id="veil" class="block">half</div>
 <select id="list"><option>one</option><option>two</option><option>three</option></select>
+<input id="field" style="position:absolute;left:24px;top:310px;width:220px"><input id="other" style="position:absolute;left:24px;top:350px;width:220px">
 <script src="WebFront.js"></script><script>
 if (location.hash === '#animated') document.body.insertAdjacentHTML('beforeend', '<div id="spinner"></div>');
-window.ui = { block: ms => { webFront.cppFunction('ui.blocking')(); setTimeout(() => { const end = Date.now() + Number(ms); while (Date.now() < end) {} }, 50); } };
+window.ui = { focus: id => document.getElementById(id).focus(), block: ms => { webFront.cppFunction('ui.blocking')(); setTimeout(() => { const end = Date.now() + Number(ms); while (Date.now() < end) {} }, 50); } };
 let pressed = 0;
 addEventListener('keydown', () => { document.getElementById('solid').style.background = ++pressed % 2 ? '#c04010' : '#10c080'; });
+for (const id of ['field', 'other']) {
+    const input = document.getElementById(id);
+    input.addEventListener('focus', () => webFront.cppFunction('ui.field')(id));
+    input.addEventListener('input', () => webFront.cppFunction('ui.typed')(id, input.value));
+}
 webFront.ready.then(() => webFront.cppFunction('ui.ready')());
 </script></body></html>)html";
 
@@ -67,9 +76,11 @@ struct Options {
     bool        animated{false};
     bool        resize{false};
     bool        popup{false};
-    std::string measure{};      ///< A directory: the run is recorded there instead of checked.
+    std::string measure{};         ///< A directory: the run is recorded there instead of checked.
     bool        engineOnly{false};
-    bool        inputs{false};  ///< While measuring, a key every quarter of a second.
+    bool        inputs{false};     ///< While measuring, a key every quarter of a second.
+    bool        ime{false};        ///< Type into the page for `seconds`: the window's keys go through the X input method.
+    bool        imeInject{false};  ///< Check the page's side of a composition with events given to the view, no input method.
     int         width{960};
     int         height{540};
     std::string device;
@@ -123,12 +134,16 @@ struct Loop {
 struct Window {
     ::Display* display{nullptr};
     ::Window   handle{0};
+    ::Atom     closing{0};  ///< The window manager asks the window to close.
 
     bool open(int width, int height) {
         display = XOpenDisplay(nullptr);
         if (!display)
             return false;
         handle = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, static_cast<unsigned>(width), static_cast<unsigned>(height), 0, 0, 0);
+        XSelectInput(display, handle, KeyPressMask | KeyReleaseMask | FocusChangeMask);
+        closing = XInternAtom(display, "WM_DELETE_WINDOW", False);
+        XSetWMProtocols(display, handle, &closing, 1);
         XStoreName(display, handle, "WebFront - scene and interface");
         XMapWindow(display, handle);
         XSync(display, False);
@@ -233,6 +248,25 @@ int run(const Options& options) {
         browser = ui;
         loop.wake();
     });
+    std::string focused;  // the field of the page that has the focus, and what each holds
+    std::string typedField, typedValue;
+    bool        fieldChanged{false};
+    app.cppFunction("ui.field", [&](std::string id) {
+        {
+            const std::scoped_lock lock{mutex};
+            focused      = std::move(id);
+            fieldChanged = true;
+        }
+        loop.wake();
+    });
+    app.cppFunction("ui.typed", [&](std::string id, std::string value) {
+        {
+            const std::scoped_lock lock{mutex};
+            typedField = std::move(id);
+            typedValue = std::move(value);
+        }
+        loop.wake();
+    });
     app.cppFunction("ui.blocking", [&] {
         blocking = true;
         loop.wake();
@@ -299,15 +333,21 @@ int run(const Options& options) {
     }
 
     // Ready: the page spoke, and either its first image is there or the view said why there will be none.
+    // Shared images are provisional until the test image went through this engine (ADR-031, section 11.6): the proof runs
+    // beside the interface's own view, so the page loads meanwhile. A refusal ends the interface's view with its cause.
+    const auto proved = [](View& shown) {
+        const auto state = shown.container->sharedImagesProof();
+        return state == graphics::UiProofState::confirmed || state == graphics::UiProofState::notNeeded;
+    };
     const auto ready = [&](View& shown) {
         static_cast<void>(loop.until(
             [&] {
                 const std::scoped_lock lock{mutex};
-                return !shown.container->failure().empty() || (browser && shown.exchange.statistics().copies > 0);
+                return !shown.container->failure().empty() || (browser && shown.exchange.statistics().copies > 0 && proved(shown));
             },
             10s));
         const std::scoped_lock lock{mutex};
-        return browser.has_value() && shown.container->failure().empty() && shown.exchange.statistics().copies > 0;
+        return browser.has_value() && shown.container->failure().empty() && shown.exchange.statistics().copies > 0 && proved(shown);
     };
     // 77 says that this machine cannot do what was asked: shared images only. A CPU path that fails is a failure.
     if (!view || !ready(*view)) {
@@ -379,6 +419,206 @@ int run(const Options& options) {
         view->container->hostGeometry(geometry);
     };
     loop.run(500ms);  // the first paints of a page follow one another
+
+    if (options.ime || options.imeInject) {
+        int status = 0;
+        view->container->focus(true);
+        const auto field = [&](const std::string& id) {
+            std::optional<App::UI> target;
+            {
+                const std::scoped_lock lock{mutex};
+                target = browser;
+            }
+            target->jsFunction("ui.focus")(id);  // fire and forget: its focus event answers
+        };
+        const auto typed = [&](const std::string& id, const std::string& value) {
+            return loop.until(
+                [&] {
+                    const std::scoped_lock lock{mutex};
+                    return typedField == id && typedValue == value;
+                },
+                3s);
+        };
+        if (options.imeInject) {
+            // Events given to the view, not an input method: what the page does with a composition, and where its candidates go.
+            field("field");
+            loop.run(300ms);
+            view->container->compose("かん");
+            loop.run(300ms);
+            const auto caret = view->container->caret();
+            if (!caret) {
+                std::cerr << "no caret was reported for the composition\n";
+                status = 1;
+            } else {
+                const auto spot = graphics::candidateSpot(*caret, geometry.scale);
+                std::printf("candidates at (%d, %d) for a caret at (%.1f, %.1f), scale %.1f\n", spot.x, spot.y, caret->x, caret->y, geometry.scale);
+                if (spot.x < 24 || spot.y < 310 || spot.y > 360) {
+                    std::cerr << "the candidates would not appear near the field\n";
+                    status = 1;
+                }
+            }
+            view->container->commit("漢字");
+            if (!typed("field", "漢字")) {
+                std::cerr << "the committed text did not arrive whole in the field\n";
+                status = 1;
+            }
+            view->container->compose("あ");  // abandoned by a loss of focus
+            loop.run(200ms);
+            view->container->focus(false);
+            view->container->focus(true);
+            loop.run(300ms);
+            view->container->commit("!");
+            if (!typed("field", "漢字!")) {
+                std::cerr << "a composition survived the loss of focus\n";
+                status = 1;
+            }
+            std::printf("input method: injected events only (no real input method)\n");
+        } else {
+            nativerendering::X11InputMethod method;
+            const bool                      real = method.open(window.display, window.handle);
+            std::printf("input method: %s\n", real ? "a real one answered" : "none answered: plain keys only");
+            method.focus(true);
+            bool open = true;
+            loop.turn = [&, follow = loop.turn] {
+                follow();
+                while (XPending(window.display) > 0) {
+                    XEvent event;
+                    XNextEvent(window.display, &event);
+                    if (method.filter(event))
+                        continue;
+                    if (event.type == ClientMessage && static_cast<::Atom>(event.xclient.data.l[0]) == window.closing) {
+                        open = false;
+                    } else if (event.type == FocusIn || event.type == FocusOut) {
+                        const bool gained = event.type == FocusIn;
+                        method.focus(gained);
+                        if (!gained)
+                            method.reset();
+                        view->container->focus(gained);
+                    } else if (event.type == KeyPress || event.type == KeyRelease) {
+                        const bool down = event.type == KeyPress;
+                        const auto key  = down ? method.lookup(event.xkey) : nativerendering::X11InputMethod::release(event.xkey);
+                        if (key.kind == nativerendering::XimKey::Kind::text) {
+                            view->container->commit(key.text);
+                        } else {
+                            const bool     ascii     = key.text.size() == 1 && static_cast<unsigned char>(key.text[0]) >= 0x20
+                                                       && static_cast<unsigned char>(key.text[0]) < 0x7f;
+                            const char32_t character = ascii ? static_cast<char32_t>(static_cast<unsigned char>(key.text[0])) : U'\0';
+                            if (down && !ascii && key.text.size() > 0 && static_cast<unsigned char>(key.text[0]) >= 0x80) {
+                                view->container->commit(key.text);  // a character beyond ASCII: typed as text
+                                continue;
+                            }
+                            // The key, not what Shift made of it: the symbol of its first level gives the virtual key.
+                            const KeySym base = XLookupKeysym(&event.xkey, 0) != NoSymbol ? XLookupKeysym(&event.xkey, 0) : key.symbol;
+                            int          code = 0;
+                            if (base >= XK_a && base <= XK_z)
+                                code = static_cast<int>(base - XK_a + 'A');
+                            else if (base >= XK_A && base <= XK_Z)
+                                code = static_cast<int>(base);
+                            else if (base >= XK_0 && base <= XK_9)
+                                code = static_cast<int>(base);
+                            else if (base == XK_BackSpace)
+                                code = 0x08;
+                            else if (base == XK_Tab)
+                                code = 0x09;
+                            else if (base == XK_Return)
+                                code = 0x0d;
+                            else if (base == XK_Escape)
+                                code = 0x1b;
+                            else if (base == XK_space)
+                                code = 0x20;
+                            else if (base == XK_Left)
+                                code = 0x25;
+                            else if (base == XK_Up)
+                                code = 0x26;
+                            else if (base == XK_Right)
+                                code = 0x27;
+                            else if (base == XK_Down)
+                                code = 0x28;
+                            else if (base == XK_Home)
+                                code = 0x24;
+                            else if (base == XK_End)
+                                code = 0x23;
+                            else if (base == XK_Delete)
+                                code = 0x2e;
+                            else if (base < 0x80)  // punctuation: the virtual key of the US layout's key that types it
+                                switch (base) {
+                                    case ';':
+                                        code = 0xba;
+                                        break;
+                                    case '=':
+                                        code = 0xbb;
+                                        break;
+                                    case ',':
+                                        code = 0xbc;
+                                        break;
+                                    case '-':
+                                        code = 0xbd;
+                                        break;
+                                    case '.':
+                                        code = 0xbe;
+                                        break;
+                                    case '/':
+                                        code = 0xbf;
+                                        break;
+                                    case '`':
+                                        code = 0xc0;
+                                        break;
+                                    case '[':
+                                        code = 0xdb;
+                                        break;
+                                    case '\\':
+                                        code = 0xdc;
+                                        break;
+                                    case ']':
+                                        code = 0xdd;
+                                        break;
+                                    case '\'':
+                                        code = 0xde;
+                                        break;
+                                    default:
+                                        break;
+                                }
+                            const unsigned                    held = event.xkey.state;
+                            const webfront::cef::KeyModifiers modifiers{.shift   = (held & ShiftMask) != 0,
+                                                                        .control = (held & ControlMask) != 0,
+                                                                        .alt     = (held & Mod1Mask) != 0,
+                                                                        .meta    = (held & Mod4Mask) != 0};
+                            view->container->key({.down       = down,
+                                                  .code       = code,
+                                                  .nativeCode = static_cast<int>(event.xkey.keycode),
+                                                  .character  = down ? character : 0,
+                                                  .modifiers  = modifiers});
+                        }
+                    }
+                }
+                bool changed = false;
+                {
+                    const std::scoped_lock lock{mutex};
+                    changed = std::exchange(fieldChanged, false);
+                }
+                if (changed) {  // another field: what was being composed belongs to the one left
+                    method.reset();
+                    view->container->cancelComposition();
+                }
+                if (const auto caret = view->container->caret())
+                    method.spot(graphics::candidateSpot(*caret, geometry.scale));
+            };
+            field("field");
+            static_cast<void>(loop.until(
+                [&] {
+                    return !open;
+                },
+                std::chrono::milliseconds(static_cast<int>(options.seconds * 1000))));
+            view->container->cancelComposition();  // closing does not commit what was being composed
+            loop.turn = {};                        // before the input method it captures goes out of scope
+        }
+        static_cast<void>(presenter.stop());
+        loop.turn = {};
+        engine.compose(std::nullopt);
+        view.reset();
+        loop.run(200ms);
+        return status;
+    }
 
     if (!options.measure.empty()) {
         std::optional<App::UI> target;
@@ -636,6 +876,10 @@ int main(int argc, char** argv) {
                 options.engineOnly = true;
             else if (argument == "--inputs")
                 options.inputs = true;
+            else if (argument == "--ime")
+                options.ime = true;
+            else if (argument == "--ime-inject")
+                options.imeInject = true;
             else if (argument == "--popup")
                 options.popup = true;
             else if (argument == "--resize")
@@ -650,7 +894,8 @@ int main(int argc, char** argv) {
                 options.capture = value();
             else {
                 std::cerr << "usage: " << argv[0]
-                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--popup] [--measure dir [--engine-only] [--inputs]] [--seconds s] "
+                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--popup] [--ime | --ime-inject] [--measure dir [--engine-only] "
+                             "[--inputs]] [--seconds s] "
                              "[--device name] [--capture file.ppm]\n";
                 return 2;
             }

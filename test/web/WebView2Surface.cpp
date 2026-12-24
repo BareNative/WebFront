@@ -5,15 +5,17 @@
 // WebFront — tests/web
 // Role: A real Win32 window with a scene HWND and a WebView2 controller lends a window surface to the graphics contract (ADR-031, #926).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes overlay-qualify, overlay-refused, overlay-control, overlay-input, static-hud, animated-hud (#927), conformance, scene, resize, zero-size, hide,
-// scale, page, controller-failure, replaced-session, absent (no GPU), present, present-cpu, gpu-frame, display-times, swapchain, close-in-flight, target-lost,
-// command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan device
+// LLM: modes overlay-qualify, overlay-refused, overlay-control, overlay-remembered (#1183), overlay-input, static-hud, animated-hud (#927), conformance, scene,
+// resize, zero-size, hide, scale, page, controller-failure, replaced-session, absent (no GPU), present, present-cpu, gpu-frame, display-times, swapchain,
+// close-in-flight, target-lost, command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan device
 
 #include "../../examples/native-rendering/WinWindow.hpp"
 #include "InputRegression.hpp"
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/WebView2Surface.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -355,6 +357,17 @@ int scale() {
     const auto env = run.window->environment();
     require(first.geometry->scale == env.scale && env.scale >= 1.0 / 1.0 - 1e-9, "the scale of the geometry is not the DPI of the window over 96");
     require(static_cast<unsigned>(env.scale * 96.0 + 0.5) == GetDpiForWindow(run.window->nativeWindow()), "the scale is not the DPI of the window");
+    // The scope a render thread of the host takes (#1170): per-monitor v2 while it lives, then the context the thread had.
+    bool aware = false, restored = false;
+    std::thread{[&] {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
+        {
+            const win32::DpiScope dpi;
+            aware = AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != FALSE;
+        }
+        restored = AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_UNAWARE) != FALSE;
+    }}.join();
+    require(aware && restored, "the DPI scope of a render thread did not set and give back the thread's context");
     int monitors = 0;
     EnumDisplayMonitors(
         nullptr,
@@ -892,8 +905,9 @@ std::string probeWith(const std::string& background) {
 }
 
 /// A shown overlay window, or a skip where the desktop cannot be read from this process (a session with no display).
-std::shared_ptr<win32::Window> overlayWindow(bool opaque = false) {
+std::shared_ptr<win32::Window> overlayWindow(bool opaque = false, std::uint32_t background = 0x000000) {
     win32::Options options;
+    options.background = background;
     options.layout     = win32::Layout::overlay;
     options.opaquePage = opaque;
     auto window        = win32::Window::create(std::move(options));
@@ -913,14 +927,48 @@ std::string measureOrSkip(const std::expected<win32::Window::OverlayProof, std::
 /// Before any proof nothing is offered; qualified, the overlay is offered and the panel is not; refused, the offer carries the measure.
 int overlayQualify() {
     needBackend();
-    auto       window = overlayWindow();
+    auto       window = overlayWindow(false, 0x604020);
     const auto before = window->offer();
     require(!before.supportsGraphics() && !before.unavailable.empty(), "the overlay was offered before any proof");
-    const auto proof = window->qualifyOverlay();
-    const auto why   = measureOrSkip(proof);
+    // What a user sees of the measure away from the points it reads (#1171): another thread watches a pixel of the middle of
+    // the window meanwhile.
+    std::atomic<bool> measuring{true};
+    bool              testColourSeen = false;
+    std::thread       watcher{[&] {
+        const win32::DpiScope dpi;
+        RECT                  area{};
+        GetClientRect(window->nativeWindow(), &area);
+        POINT middle{area.right / 2, area.bottom / 3};
+        ClientToScreen(window->nativeWindow(), &middle);
+        const auto screen = GetDC(nullptr);
+        while (screen && measuring) {
+            const auto pixel = GetPixel(screen, middle.x, middle.y);
+            testColourSeen   = testColourSeen || pixel == RGB(0x20, 0x40, 0xC0) || pixel == RGB(0x20, 0xC0, 0x40);
+            std::this_thread::sleep_for(5ms);
+        }
+        if (screen)
+            ReleaseDC(nullptr, screen);
+    }};
+    const auto        proof = window->qualifyOverlay();
+    measuring               = false;
+    watcher.join();
+    const auto why = measureOrSkip(proof);
     require(why.empty(), "the overlay did not qualify with the transparent default of WebView2: " + why);
+    require(!testColourSeen, "a colour of the measure showed in the middle of the window");
+    window->pumpFor(300ms);
+    RECT client{};
+    GetClientRect(window->nativeWindow(), &client);
+    const auto after = window->colourAt(client.right / 2, client.bottom / 3, true);
+    require(after == std::optional<std::uint32_t>{0x604020}, "the window does not show its background after the measure");
     std::cout << "qualified: scene " << std::hex << proof->sceneAlone << " through " << proof->sceneThrough << ", control " << proof->controlAlone << " -> "
-              << proof->controlOver << std::dec << '\n';
+              << proof->controlOver << std::dec << ", read in " << proof->reading.count() << " ms\n";
+    // The measure waits for the pixels, not for fixed times, which took 3.2 s on any machine (#1183). The quicker of two, so that
+    // a runner that is slow for a moment does not count.
+    const auto again = window->qualifyOverlay();
+    require(again.has_value(), "the overlay did not qualify again: " + (again ? std::string{} : again.error()));
+    const auto quicker = std::min(proof->reading, again->reading);
+    std::cout << "read again in " << again->reading.count() << " ms\n";
+    require(quicker > 0ms && quicker < 3000ms, "the measure took " + std::to_string(quicker.count()) + " ms, twice");
     require(proof->transparent && proof->controlDrawn && proof->pageOwnsInput, "an incomplete proof was accepted");
     const auto offer = window->offer();
     require(offer.provides({gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}), "the qualified overlay is not offered");
@@ -1002,6 +1050,80 @@ int overlayControl() {
     require(session.has_value(), "the qualified overlay did not attach: " + (session ? std::string{} : session.error().message));
     require(!window->qualifyOverlay().has_value(), "the overlay was qualified under an attached session");
     require(window->offer().supportsGraphics(), "a declined qualification withdrew the overlay");
+    return 0;
+}
+
+/// An accepted proof kept in the application's profile folder serves the next window without a measure, only for the configuration it was
+/// made on: another page, another setting, a damaged file and a forgotten proof are measured (#1183).
+int overlayRemembered() {
+    needBackend();
+    struct Folder {
+        std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-overlay-remembered-" + std::to_string(GetCurrentProcessId()));
+        ~Folder() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);  // best effort: the browser process may still hold it
+        }
+    } const folder;
+    const auto file = folder.path / "webfront-overlay-proof.txt";
+    const auto open = [&](bool opaque = false) {
+        win32::Options options;
+        options.layout        = win32::Layout::overlay;
+        options.opaquePage    = opaque;
+        options.profileFolder = folder.path;
+        auto window           = win32::Window::create(std::move(options));
+        settle(*window);
+        return window;
+    };
+    {
+        const auto window = open();
+        if (!window->overlayKey(""))
+            throw Skip{"this machine does not describe its display adapters or its monitor: nothing can be remembered"};
+        const auto first = window->qualifyOverlay();
+        const auto why   = measureOrSkip(first);
+        require(why.empty(), "the overlay did not qualify: " + why);
+        require(!first->remembered, "a proof was remembered before any measure");
+        require(std::filesystem::exists(file), "the accepted proof was not kept in the profile folder");
+        std::cout << std::ifstream{file}.rdbuf();
+    }
+    {
+        const auto window = open();
+        const auto begun  = std::chrono::steady_clock::now();
+        const auto kept   = window->qualifyOverlay();
+        const auto took   = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begun);
+        std::cout << "remembered in " << took.count() << " ms\n";
+        require(kept && kept->remembered && kept->reading == 0ms, "the next window measured the same configuration again");
+        require(kept->transparent && kept->controlDrawn && kept->pageOwnsInput && kept->sceneAlone != 0 && kept->controlOver != 0,
+                "the remembered proof is not whole");
+        require(window->overlayProof() && window->overlayProof()->remembered, "the window does not keep the remembered proof");
+        require(window->offer().provides({gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}),
+                "a remembered overlay is not offered");
+        auto attached = gfx::attachDesktop(window->interfaceLoop().executor(), window, overlayAttach());
+        require(pumpUntil(*window,
+                          [&] {
+                              return attached.wait_for(0s) == std::future_status::ready;
+                          }),
+                "the attachment never answered");
+        require(attached.get().has_value(), "a remembered overlay did not attach");
+    }
+    {
+        const auto window = open();
+        // Another page has a key of its own: it is measured, refused, and the refusal leaves the proof of the default page alone.
+        require(!window->qualifyOverlay(probeWith("#00ff00")).has_value(), "the proof of one page served another");
+        require(!window->offer().supportsGraphics(), "a refused page left the overlay offered");
+        const auto back = window->qualifyOverlay();
+        require(back && back->remembered, "a refusal of another page dropped the remembered proof");
+        std::ofstream{file, std::ios::binary | std::ios::app} << "x";
+        const auto damaged = window->qualifyOverlay();
+        require(damaged && !damaged->remembered, "a damaged file was taken as a proof");
+        require(window->qualifyOverlay()->remembered, "the new measure was not kept");
+        window->forgetOverlayProof();
+        require(!std::filesystem::exists(file), "a forgotten proof is still there");
+        require(window->offer().supportsGraphics(), "forgetting the kept proof withdrew what this window proved");
+        const auto measured = window->qualifyOverlay();
+        require(measured && !measured->remembered, "a forgotten proof was used");
+    }
+    const auto opaque = open(true);
+    require(!opaque->qualifyOverlay().has_value(), "the proof of a transparent page served an opaque one");
     return 0;
 }
 
@@ -1381,6 +1503,8 @@ int main(int argc, char** argv) {
             return overlayRefused();
         if (mode == "overlay-control")
             return overlayControl();
+        if (mode == "overlay-remembered")
+            return overlayRemembered();
         if (mode == "overlay-input")
             return overlayInput();
         if (mode == "input-regression")
@@ -1421,7 +1545,8 @@ int main(int argc, char** argv) {
 #endif
         std::cerr << "usage: webview2_surface "
                      "conformance|scene|resize|zero-size|hide|scale|page|controller-failure|replaced-session|absent|overlay-qualify|overlay-refused|overlay-"
-                     "control|overlay-input|input-regression|input-regression-overlay|input-regression-regions|static-hud|animated-hud|present|present-cpu|gpu-"
+                     "control|overlay-remembered|overlay-input|input-regression|input-regression-overlay|input-regression-regions|static-hud|animated-hud|"
+                     "present|present-cpu|gpu-"
                      "frame|display-times|swapchain|"
                      "close-in-flight|target-lost|command\n";
         return 2;

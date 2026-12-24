@@ -26,6 +26,7 @@
 
 #if defined(_WIN32) && defined(WEBFRONT_VULKAN_ENGINE)
 
+    #include "../../include/webfront/frontend/Win32Dpi.hpp"
     #include "../../include/webfront/system/WindowsCompat.hpp"
     #include "BoingShaderSpirv.hpp"
     #include "FrameMarker.hpp"
@@ -261,6 +262,8 @@ public:
             ++shared->inFlightFrames;
         }
         bool cancelled = false;
+        // The thread that presents asks the window its size: it must see pixels, whatever the display's scale (#1170).
+        const webfront::frontend::win32surface::DpiScope dpi;
         if (!present(frame, static_cast<HWND>(target), done, cancelled))
             finish(false, std::move(done), cancelled);  // a cancelled frame is neither shown nor a failure
     }

@@ -17,29 +17,31 @@
 
 #include <webfront/testing/bdd/Core.hpp>
 
+#include <chrono>
 #include <cstdio>
 #include <ctime>
+#ifdef _WIN32
+    #include <filesystem>
+#endif
 
 namespace webfront::bdd {
 
 namespace impl {
 
+// std::timespec_get needs Android API 29; the library's floor is 28 (docs/CROSS_COMPILING.md).
 inline double now() {
-    std::timespec time{};
-    if (std::timespec_get(&time, TIME_UTC) != TIME_UTC)
-        return 0.;
-    return static_cast<double>(time.tv_sec) + static_cast<double>(time.tv_nsec) / 1e9;
+    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
 struct Options {
-    std::vector<std::string_view> filters;
-    std::string_view              exact;
-    std::string_view              junit;
-    bool                          list        = false;
-    bool                          randomOrder = true;
-    std::uint64_t                 seed        = 0;
-    std::uint64_t                 shardCount  = 1;
-    std::uint64_t                 shardIndex  = 0;
+    std::vector<std::string> filters;
+    std::string              exact;
+    std::string_view         junit;
+    bool                     list        = false;
+    bool                     randomOrder = true;
+    std::uint64_t            seed        = 0;
+    std::uint64_t            shardCount  = 1;
+    std::uint64_t            shardIndex  = 0;
 };
 
 enum class Outcome { passed, failed, skipped };
@@ -92,7 +94,7 @@ inline bool selected(const Entry& entry, const Options& options) {
         return entry.title == options.exact;
     if (options.filters.empty())
         return true;
-    for (auto rest : options.filters)
+    for (std::string_view rest : options.filters)
         while (true) {
             auto comma = rest.find(',');
             if (matches(entry, rest.substr(0, comma)))
@@ -298,6 +300,17 @@ inline bool number(std::string_view text, std::uint64_t& value) {
     return error == std::errc{} && end == text.data() + text.size();
 }
 
+/// A title given on the command line, in UTF-8 like the titles of the scenarios. Windows gives `argv` in the code page of the system; a
+/// character this code page does not have is lost before `main`.
+inline std::string titleArgument(std::string_view argument) {
+#ifdef _WIN32
+    const auto text = std::filesystem::path{argument}.u8string();
+    return {text.begin(), text.end()};
+#else
+    return std::string{argument};
+#endif
+}
+
 /// Reads the options; returns an error, or "help" when the usage was printed.
 inline std::string parse(int argc, char** argv, Options& options) {
     for (int index = 1; index < argc; ++index) {
@@ -313,7 +326,7 @@ inline std::string parse(int argc, char** argv, Options& options) {
         if (argument == "--list")
             options.list = true;
         else if (argument == "--exact")
-            options.exact = value;
+            options.exact = titleArgument(value);
         else if (argument == "--junit")
             options.junit = value;
         else if (argument == "--order") {
@@ -340,7 +353,7 @@ inline std::string parse(int argc, char** argv, Options& options) {
         } else if (argument.starts_with("--"))
             return concat("unknown option ", argument);
         else
-            options.filters.push_back(argument);
+            options.filters.push_back(titleArgument(argument));
     }
     if (options.shardCount == 0 || options.shardIndex >= options.shardCount)
         return "--shard-index must be lower than --shard-count";

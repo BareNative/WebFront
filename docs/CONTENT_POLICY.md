@@ -60,6 +60,14 @@ inspect the native log or network diagnostics when debugging a connection from a
 | `framedBridgePaths` | empty | Directories whose pages may open the bridge from a frame. See [frames](#frames). |
 | `contentSecurityPolicy` | unset | `Content-Security-Policy` of embedded HTML. See [Content-Security-Policy](#content-security-policy). |
 
+## Direct origin
+
+A [direct view](FRONTENDS.md#direct-view) loads its pages from `webfront://app` instead of HTTP. A policy reads URLs of
+that origin as the application's own only when it is the policy of such a view: the page may then navigate within it and
+its Blobs are its own. The policy of an application served over HTTP does not admit that origin for navigation or for the
+bridge, even with `allowAnyNavigation`, and nothing that hands a URL to the system (popups sent to the system browser)
+takes that scheme for a web address. `bridgeAllowedOrigins` and `navigationAllowedOrigins` stay lists of HTTP(S) origins.
+
 ## Frames
 
 A page in an `<iframe>` or `<frame>` gets no bridge: `WebFront.js` marks its upgrade (`wf-frame=1`) and the server answers

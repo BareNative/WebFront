@@ -10,6 +10,7 @@
 #pragma once
 
 #include "../ContentPolicy.hpp"
+#include "../Platform.hpp"
 #include "../ViewAssociation.hpp"
 #include "Action.hpp"
 #include "Capture.hpp"
@@ -48,7 +49,8 @@ using WKWebViewOptions = ViewOptions;
 
 }  // namespace webfront::frontend
 
-#if defined(WEBFRONT_EMBED_WKWEBVIEW) && defined(__APPLE__)
+#if defined(WEBFRONT_EMBED_WKWEBVIEW) && WEBFRONT_TARGET_MACOS
+    #include "ObjCRuntime.hpp"
     #include "WKWebViewWindow.hpp"
 
     #include <bit>
@@ -74,44 +76,13 @@ using WKWebViewOptions = ViewOptions;
 
 namespace webfront::frontend::detail::wkwebview {
 
-// Use the public Objective-C runtime from C++: no .mm translation unit, ARC, or Cocoa Objective-C headers.
-// Clang's Blocks extension supplies the typed WebKit decision-handler ABI.
-template <typename Result = id, typename... Args>
-Result send(id object, const char* selector, Args... args) {
-    return reinterpret_cast<Result (*)(id, SEL, Args...)>(objc_msgSend)(object, sel_registerName(selector), args...);
-}
-
-inline id type(const char* name) {
-    auto result = reinterpret_cast<id>(objc_getClass(name));
-    if (!result)
-        throw std::runtime_error(std::string("WKWebView: unavailable Cocoa class ") + name);
-    return result;
-}
-
-class Object {
-public:
-    explicit Object(id value = nullptr) : value(value) { }
-    Object(const Object&)            = delete;
-    Object& operator=(const Object&) = delete;
-    ~Object() {
-        send<void>(value, "release");
-    }
-    id get() const {
-        return value;
-    }
-
-private:
-    id value;
-};
-
-inline id text(std::string_view value) {
-    return send(send(type("NSString"), "alloc"), "initWithBytes:length:encoding:", value.data(), value.size(), 4UL);
-}
-
-inline std::string utf8(id value) {
-    const auto bytes = send<const char*>(value, "UTF8String");
-    return bytes ? bytes : "";
-}
+// Use the public Objective-C runtime from C++ (ObjCRuntime.hpp, shared with the iOS frontend): no .mm translation unit,
+// ARC, or Cocoa Objective-C headers. Clang's Blocks extension supplies the typed WebKit decision-handler ABI.
+using objc::Object;
+using objc::send;
+using objc::text;
+using objc::type;
+using objc::utf8;
 
 inline void requireMainThread() {
     if (!pthread_main_np())
@@ -157,11 +128,7 @@ inline void addSessionIvar(Class cls) {
         throw std::runtime_error("WKWebView: cannot register session storage");
 }
 
-template <typename Function>
-void addMethod(Class cls, const char* selector, Function function, const char* signature) {
-    if (!class_addMethod(cls, sel_registerName(selector), reinterpret_cast<IMP>(function), signature))
-        throw std::runtime_error(std::string("WKWebView: cannot register ") + selector);
-}
+using objc::addMethod;
 
 inline Class delegateClass();
 inline Class viewClass();
@@ -326,7 +293,8 @@ struct Session {
     long                           previousActivationPolicy = 0;
     bool                           installed = false, running = false, closed = false, loaded = false;
     bool                           secondary = false;
-    std::string                    page;  // the page of a secondary window: its control is published under it
+    std::string                    page;                       // the page of a secondary window: its control is published under it
+    id                             ownerWindow     = nullptr;  // the first window, for a satellite: read while the window is created only
     id                             sharedDataStore = nullptr;
     std::function<void()>          closedHook;
     bool                           receivedResponse = false, committed = false;
@@ -461,8 +429,12 @@ struct Session {
         }
         closed = true;
         if (secondary) {
-            if (window)
+            if (window) {
+                // A satellite leaves the first window, which AppKit names while that window lives.
+                if (const auto parent = send(window, "parentWindow"))
+                    send<void>(parent, "removeChildWindow:", window);
                 send<void>(window, "orderOut:", static_cast<id>(nullptr));
+            }
             if (closedHook) {
                 try {
                     closedHook();
@@ -503,6 +475,19 @@ struct Session {
         guard([&] {
             throw std::runtime_error("WKWebView: " + message);
         });
+    }
+
+    /// The web content process is gone: the window fails, unless ViewOptions::webProcessLost asks to load its page again.
+    void processLost(const std::string& reason) noexcept {
+        if (closed)
+            return;
+        const auto message = reason.empty() ? std::string("web content process terminated") : "web content process terminated: " + reason;
+        if (!frontend::detail::reloadsAfterWebProcessLoss(options.webProcessLost, reason.empty() ? "unknown reason" : reason))
+            return fail(message);
+        if (closed)
+            return;  // the handler closed the window
+        log::warn("WKWebView: {}; loading the page again", message);
+        loadPage();
     }
 
     void rejectNavigation(std::string_view diagnostic) {
@@ -639,6 +624,7 @@ struct Session {
         send<void>(window, "center");
         control                    = std::make_unique<cocoawindow::CocoaWindowControl>(window, view, delegate);
         control->answerContextMenu = options.answerContextMenu;
+        control->answerFileDialog  = options.answerFileDialog;
         control->modalPump         = [] {
             Object pool(send(type("NSAutoreleasePool"), "new"));
             uiExecutorHostOf<WKWebViewFrontend>().drain();
@@ -659,6 +645,10 @@ struct Session {
             // Nearly transparent, not hidden: an occluded window would suspend the page's animation frames.
             send<void>(window, "setAlphaValue:", 0.01);
             send<void>(window, "makeKeyAndOrderFront:", static_cast<id>(nullptr));
+            // A satellite is a child of the first window, above it (NSWindowAbove). Only a window on screen: becoming a
+            // child orders a window in, which would show a hidden one.
+            if (secondary && windowOptions.satellite && ownerWindow)
+                send<void>(ownerWindow, "addChildWindow:ordered:", window, 1L);
             send<void>(app, "activateIgnoringOtherApps:", static_cast<BOOL>(true));
             if (windowOptions.fullscreen)
                 static_cast<void>(control->setFullscreen(true));
@@ -690,12 +680,16 @@ struct Session {
             send<void>(send(type("NSRunLoop"), "currentRunLoop"), "addTimer:forMode:", presentTimer, mode.get());
         }
         trace("load started");
+        loadPage();
+    }
+
+    void loadPage() noexcept {
         Object urlText(text(url));
         auto   nativeUrl = send(type("NSURL"), "URLWithString:", urlText.get());
         if (!nativeUrl)
-            throw std::runtime_error("WKWebView: invalid application URL");
+            return fail("invalid application URL");
         if (!send(view, "loadRequest:", send(type("NSURLRequest"), "requestWithURL:", nativeUrl)))
-            fail("initial navigation failed to start");
+            fail("navigation failed to start");
     }
 
     void run() {
@@ -1064,7 +1058,7 @@ inline void navigationFailed(id self, id error) {
 
 inline void contentProcessTerminated(id self, SEL, id) {
     if (auto s = session(self))
-        s->fail("web content process terminated");
+        s->processLost({});
 }
 
 /// Why WebKit ended the web content process, in words (`_WKProcessTerminationReason`, WebKit's private headers).
@@ -1087,7 +1081,7 @@ inline std::string contentTerminationReason(long reason) {
 // with the reason, instead of webViewWebContentProcessDidTerminate:, which remains for a WebKit that would not call it.
 inline void contentProcessTerminatedWithReason(id self, SEL, id, long reason) {
     if (auto s = session(self))
-        s->fail("web content process terminated: " + contentTerminationReason(reason));
+        s->processLost(contentTerminationReason(reason));
 }
 
 inline void menuChosen(id self, SEL, id sender) {
@@ -1335,6 +1329,7 @@ inline void openSecondary(std::string_view address, std::string_view port, std::
             child->page            = std::string(page);
             child->trace.label     = std::string(page);  // its milestones are told from the first window's (#716)
             child->sharedDataStore = send(send(primary.view, "configuration"), "websiteDataStore");
+            child->ownerWindow     = primary.window;
             child->create();
             secondaryWindowControlsOf<WKWebViewFrontend>().publish(page, *child->control);
             return child;
@@ -1407,7 +1402,7 @@ struct WKWebViewNative {
     static constexpr std::string_view enable             = "Configure on macOS with -DWEBFRONT_EMBED_WKWEBVIEW=ON";
     using Host                                           = WKWebViewFrontend;
     using Options                                        = WKWebViewOptions;
-#if defined(WEBFRONT_EMBED_WKWEBVIEW) && defined(__APPLE__)
+#if defined(WEBFRONT_EMBED_WKWEBVIEW) && WEBFRONT_TARGET_MACOS
     static constexpr bool compiled = true;
     static void           initializeNative() {
         detail::wkwebview::initialize();

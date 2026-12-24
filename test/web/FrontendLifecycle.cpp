@@ -10,6 +10,7 @@
 #include "../driver/TestFrontend.hpp"
 #include "UiaTree.hpp"
 #include <webfront/frontend/X11Shortcuts.hpp>
+#include <webfront/services/preferences/PreferencesService.hpp>
 #include <webfront/services/window/WindowService.hpp>
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/UIThread.hpp>
@@ -1444,12 +1445,14 @@ bool pressGlobalShortcut() {
 }
 
 // Shows `page` with the window service and returns what the page reports before the host closes the window.
-std::string windowReport(webfront::WebFrontConfig config, std::string_view page) {
+std::string windowReport(webfront::WebFrontConfig config, std::string_view page, const std::function<void(WindowApp&)>& extend = {}) {
     WindowApp                             app(std::move(config));
     webfront::services::Window<WindowApp> service(app);
-    std::mutex                            mutex;
-    std::string                           report;
-    std::atomic<bool>                     reported = false;
+    if (extend)
+        extend(app);
+    std::mutex        mutex;
+    std::string       report;
+    std::atomic<bool> reported = false;
     app.cppFunction("windowReport", [&](std::string text) {
         {
             std::scoped_lock lock{mutex};
@@ -1506,6 +1509,120 @@ int checkWindowServices() {
     // Wayland neither tells nor accepts where a window is: the page is told so (it then checked the `unsupported` errors).
     if (!linuxTestVariable("WEBFRONT_TEST_WAYLAND").empty() && (report.contains("position") || report.contains("alwaysOnTop")))
         throw std::runtime_error("A position or an always-on-top is announced under Wayland: " + report);
+    return 0;
+}
+
+// Whether the system holds the secondary window showing `page` as a satellite of the first window: "owned" or "free", and
+// under WebKitGTK whether the shortcuts of the menu were given to it. On the interface thread.
+std::string ownerOf([[maybe_unused]] const std::string& page) {
+#if defined(WEBFRONT_EMBED_WKWEBVIEW) && defined(__APPLE__)
+    if constexpr (std::same_as<Frontend, webfront::frontend::WKWebViewFrontend>) {
+        namespace wk        = webfront::frontend::detail::wkwebview;
+        const auto& windows = wk::Windows::instance();
+        const auto  found   = windows.secondary.find(page);
+        if (found == windows.secondary.end() || !windows.primary)
+            return "absent";
+        return wk::send(found->second->window, "parentWindow") == windows.primary->window ? "owned" : "free";
+    }
+#endif
+#if defined(WEBFRONT_EMBED_WEBVIEW2) && defined(_WIN32)
+    if constexpr (std::same_as<Frontend, webfront::frontend::WebView2Frontend>) {
+        const auto& windows = webfront::frontend::detail::webview2::Windows::instance();
+        const auto  found   = windows.secondary.find(page);
+        if (found == windows.secondary.end() || !windows.primary)
+            return "absent";
+        return GetWindow(found->second->window, GW_OWNER) == windows.primary->window ? "owned" : "free";
+    }
+#endif
+#if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
+    if constexpr (std::same_as<Frontend, webfront::frontend::WebKitGTKFrontend>) {
+        namespace gtk       = webfront::frontend::detail::webkitgtk;
+        const auto& windows = gtk::Windows::instance();
+        const auto  found   = windows.secondary.find(page);
+        if (found == windows.secondary.end() || !windows.primary)
+            return "absent";
+        if (gtk::windowApi().transientOf(found->second->window) != windows.primary->window)
+            return "free";
+        // One satellite, with the controller of the menu's shortcuts.
+        const auto counts = windows.primary->control->satelliteCounts();
+        return counts == std::pair<std::size_t, std::size_t>{1, 1} ? "owned" : "owned without the shortcuts";
+    }
+#endif
+    return "unknown";
+}
+
+// A page of a secondary window reaches its own window through the service, never the first one, and C++ is told which
+// window a connection comes from (UI::windowPage).
+int checkWindowCaller() {
+    if constexpr (WindowApp::supportsSecondaryWindow) {
+        constexpr const char*    second = "window-caller.html?name=second";
+        std::mutex               mutex;
+        std::string              answer;
+        std::string              opened;
+        std::string              owners;
+        std::vector<std::thread> openers;
+        const auto               report = windowReport({.documentRoot = std::filesystem::current_path()}, "window-caller.html", [&](WindowApp& app) {
+            // Off the server's thread, which openSecondaryWindow() would hold until the window exists.
+            app.cppFunction("openSecond", [&] {
+                std::scoped_lock lock{mutex};
+                openers.emplace_back([&] {
+                    try {
+                        app.openSecondaryWindow(second);
+                    } catch (const std::exception& error) {
+                        std::scoped_lock failed{mutex};
+                        answer = std::string("not opened: ") + error.what();
+                    }
+                });
+            });
+            app.cppFunction("whoAmI", [](WindowApp::UI caller) {
+                return caller.windowPage().value_or("(first)");
+            });
+            app.cppFunction("secondDone", [&](std::string text) {
+                std::scoped_lock lock{mutex};
+                answer = std::move(text);
+            });
+            app.cppFunction("secondResult", [&] {
+                std::scoped_lock lock{mutex};
+                return answer;
+            });
+            // The window the page opened itself, with the service.
+            app.cppFunction("openedDone", [&](std::string text) {
+                std::scoped_lock lock{mutex};
+                opened = std::move(text);
+            });
+            app.cppFunction("openedResult", [&] {
+                std::scoped_lock lock{mutex};
+                return opened;
+            });
+            // Off the server's thread, as the interface thread is waited for.
+            app.cppFunction("readOwners", [&] {
+                std::scoped_lock lock{mutex};
+                openers.emplace_back([&] {
+                    std::string read;
+                    try {
+                        webfront::frontend::invokeOnUIThread(app.uiExecutor(), [&] {
+                            read = "opened:" + ownerOf("window-caller.html?name=opened") + ",second:" + ownerOf(second);
+                        });
+                    } catch (const std::exception& error) {
+                        read = std::string("not read: ") + error.what();
+                    }
+                    std::scoped_lock done{mutex};
+                    owners = std::move(read);
+                });
+            });
+            app.cppFunction("ownersResult", [&] {
+                std::scoped_lock lock{mutex};
+                return owners;
+            });
+        });
+        for (auto& opener : openers)
+            opener.join();
+        std::cout << "window-caller: " << report << std::endl;
+        if (report
+            != std::string("ok:Second window|") + second
+                   + "|Opened by the page|opened:owned,second:free|closed:true|again:false|window:window-caller.html?name=opened:0")
+            throw std::runtime_error("The window service did not act on the calling window: " + report);
+    }
     return 0;
 }
 
@@ -1577,6 +1694,47 @@ int checkWindowPersistence() {
     std::cout << "window-persistence: reopened " << second << std::endl;
     if (second != first)
         throw std::runtime_error("The window did not reopen where it was: " + first + " then " + second);
+    return 0;
+}
+
+// The page of the view reads what an earlier session kept, changes it and is refused what the service does not keep; the
+// file then holds what the page left (ADR-020).
+int checkPreferences() {
+    using Store          = webfront::services::PreferenceStore;
+    const auto directory = std::filesystem::temp_directory_path()
+                           / ("webfront-preferences-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    struct Remove {
+        std::filesystem::path path;
+        ~Remove() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } remove{directory};
+    const auto file = Store::fileOf("lifecycle", directory);
+    if (!file)
+        throw std::runtime_error("The preferences have no file");
+    {
+        Store earlier(file);
+        if (!earlier.set("seeded", "\"from disk\""))
+            throw std::runtime_error("The earlier session could not keep a preference");
+    }
+    std::optional<webfront::services::Preferences<WindowApp>> service;
+    const auto report = windowReport({.documentRoot = std::filesystem::current_path()}, "preferences.html", [&](WindowApp& app) {
+        service.emplace(app, webfront::services::PreferencesOptions{.name = "lifecycle", .directory = directory});
+    });
+    std::cout << "preferences: " << report << std::endl;
+    if (report != "ok:2 keys")
+        throw std::runtime_error("The preferences scenario failed: " + report);
+    // Another store, as the next session's: it reads the file, not what this session holds in memory.
+    const auto        kept = Store(file).all();
+    const std::string key  = "th\xC3\xA8me \xF0\x9F\x8C\x99";
+    if (kept.size() != 2 || !kept.contains("layout") || !kept.contains(key))
+        throw std::runtime_error("The file does not hold what the page kept: " + std::to_string(kept.size()) + " keys");
+    if (kept.at("layout") != R"({"columns":[240,0.6],"collapsed":false})")
+        throw std::runtime_error("A value changed on its way to the file: " + kept.at("layout"));
+    if (kept.at(key) != "deux\nlignes \xC3\xA9t\xC3\xA9 \xF0\x9F\x94\xA7 \"quoted\" \\ \x01")
+        throw std::runtime_error("A text changed on its way to the file: " + kept.at(key));
     return 0;
 }
 
@@ -1691,6 +1849,8 @@ int run(std::string_view mode) {
     cases.emplace("ui-executor", checkUIExecutor);
     cases.emplace("native-window", checkNativeWindow);
     cases.emplace("window-services", checkWindowServices);
+    cases.emplace("window-caller", checkWindowCaller);
+    cases.emplace("preferences", checkPreferences);
     cases.emplace("window-context", checkWindowContext);
     cases.emplace("window-persistence", checkWindowPersistence);
     cases.emplace("window-persistence-first", saveFirstPlacement);

@@ -245,12 +245,19 @@ What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTUR
 |---|---|---|
 | Linux, Wayland session, DMA-BUF to Vulkan, AMD RADV | **supported** | the offer; images imported by the example's engine |
 | Linux, X11 session or XWayland platform for CEF, DMA-BUF to Vulkan | **refused**: the images name no layout (`DRM_FORMAT_MOD_INVALID`, [observed](CEF_OFFSCREEN.md#why-ozone-x11-is-refused)) | no offer, with that reason (`CEFOffscreen-x11`) |
-| Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer: the adapter does not know the engine's device; the engine's import refuses what it cannot read, and the view then gives nothing |
-| Linux, two GPUs | **untested** (one physical GPU) | the same; an image of the GPU offered to a software device was refused at import |
+| Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer, **provisional** until the proof below; a refused proof gives no image and the cause |
+| Linux, two GPUs | **untested** (one physical GPU) | the same; an image of the GPU offered to a software device is refused by the proof, or at import |
 | Windows, D3D11 shared handle to Vulkan | **untested** (no hardware to qualify it) | no offer: the handle is not read |
 | macOS, IOSurface to Metal | **untested** (same) | no offer: the handle is not read |
 
-Where there is no offer, the application that lists `uiTextureUpload` asks for it (`NativeRenderingInterfaceFallback`).
+**The proof (#1075).** The offer of `uiTexture` is provisional until a 64 x 64 test image of four colours, painted by a small
+view opened beside the interface's, was imported by the engine, read back and compared (2 per channel;
+`graphics::proveSharedImage`, `UiTextureExchange::proofState()`, `OffscreenContainer::sharedImagesProof()`). The interface
+loads meanwhile. A refused proof, or a test image that did not come in 5 s, ends the view with its cause. The engine
+implements `UiTexture::read()` for it (the example's Vulkan engine does). Only the simulated engine ran the proof in this
+project's tests; no physical GPU of any pair was proved by this change.
+
+Where there is no offer, or the proof is refused, the application that lists `uiTextureUpload` asks for it (`NativeRenderingInterfaceFallback`).
 The adapter is built and run by this project on Linux only: neither the refusal nor the uploaded path was compiled or run
 with CEF on Windows or macOS, nor were the application bundle and CEF's subprocesses checked there.
 
@@ -271,13 +278,15 @@ render and GPU processes and the closes were run with uploaded pixels only.
 
 | Loss | What happens | Seen with |
 |---|---|---|
-| The engine's device | The application gives a new factory (`UiTextureExchange::replaceFactory`): old images are dropped and the view paints again. | `CEFOffscreenRendering`, textures in memory |
+| The engine's device | The application gives a new factory (`UiTextureExchange::replaceFactory`): old images are dropped, a copy in progress on the old device is discarded, frames held become stale and are freed once, a factory that cannot create textures fails each publication with its reason, and the view paints again. The proof of shared images starts again. | `UiTextureTests` (simulated device, every CI run), `CEFOffscreenRendering` (textures in memory) |
 | The page's render process | No image, `failure()` says why; `remount()` gives a new view. | `CEFOffscreen` |
-| CEF's GPU process | CEF starts another; painting went on. | `CEFOffscreenRendering`, images painted in memory only |
+| CEF's GPU process | CEF starts another; painting went on, or `failure()` says why. | `CEFOffscreenRendering`, images painted in memory only; a run with no GPU process to stop ends **skipped** (exit 77), never passed |
 | Close: before a surface, before the first image, with a list open, a new size pending, the runtime with a view open | The browser closes, no image stays offered. | `CEFOffscreenRendering` |
 
 A GPU process that dies while images are shared, and a real device loss of the Vulkan engine (the example stops with an
-error), were not tried.
+error), were not provoked: both need a physical GPU, and the first needs shared images. What the exchange does when a device
+is replaced under a copy or a held frame is checked without any GPU. The reference colours are compared within **2 per
+channel** (`CEFOffscreenRendering`); the proof of shared images uses the same tolerance (`uiProofTolerance`).
 
 #### Inputs of a windowless view
 
@@ -306,7 +315,14 @@ Limits, by type of input (`inputLimits()`):
 | Touch | page only | routed | events given to the adapter; no real screen |
 | Pen | unverified | unverified | nothing: given as a pen, no test |
 
-- **Not tested**: a real device of any kind, the system's input method (the composition is given by the test), gestures of
+- **Input method**: the composition of the page is driven by events given to the view (`CEFOffscreenInput`, `--ime-inject`
+  of the example): the whole committed text reaches the field, a composition is dropped when the focus is lost or the field
+  changes (`OffscreenViewOptions::textInputChanged` reports the focus entering or leaving a text field; a move from one field to the next may go unreported, so the example has its page tell it) and when the view closes, and the candidates go under the caret
+  (`graphics::candidateSpot`, at scale 2 in the test). The example's `--ime` forwards its X11 window's keys through XIM
+  (`X11InputMethod.hpp`, over-the-spot, so the input method draws the text being composed). Seen with: Linux injected
+  events only; **no system input method (ibus, fcitx) was run**, and nothing at all on Windows or macOS, whose hosts must
+  map TSF or NSTextInputClient onto `compose`, `commit` and `caret` themselves.
+- **Not tested**: a real device of any kind, a system input method (see above), gestures of
   a touchpad, a drag from or to another application (not supported), the `Tab` key leaving the last control of the page.
 - **No context menu**, and no clipboard of the system beyond what Chromium does by itself.
 - The host that owns no toolkit translates its own events; the example does not forward its window's inputs.
@@ -383,14 +399,28 @@ for (auto contact : router.release(ReleaseCause::focusLost))
 | `Route::leavePage`, `cancelledInPage`, the contacts of `release()` and `view()` | tells the web view its pointer left, or cancels the contact there |
 
 The engine reads `queue->drain()`. A queue that is full merges the moves and refuses new contacts; a contact it accepted
-always gets its end. `SurfaceContainer::inputLimits()` says what an adapter does with a mouse, a finger and a pen; it
+always gets its end.
+
+`PointerEvent`, `WheelEvent` and `GestureEvent` carry in `modifiers` the keys held when the event happened, as bits of
+`graphics::modifier` (`shift`, `control`, `alt`, `meta`), so a scene tells a Control + wheel from a wheel without a key
+of its own, in order with the contact:
+
+```cpp
+if (const auto* wheel = std::get_if<SceneWheel>(&input); wheel && (wheel->event.modifiers & modifier::control))
+    scene.magnify(wheel->event.deltaY);
+```
+
+A key pressed or released while the pointer does not move is no event: the next input says it. A cancellation the adapter
+makes itself may carry none. No key event reaches the scene. The wheel and gesture movements of two entries of the queue
+are added up only under the same keys.
+
+`SurfaceContainer::inputLimits()` says what an adapter does with a mouse, a finger and a pen; it
 claims nothing by default.
 
 ## Regions published by the page
 
-The page says what is its own with the optional package `@webfront/regions` (`js/regions/`, built by `wf run
-regions-package`, outside the core's embedded resources), and `RegionChannel` (`RegionChannel.hpp`) brings the
-publications to the router:
+The page says what is its own with the optional package `@webfront/regions` (`js/regions/`, outside the core's embedded
+resources), and `RegionChannel` (`RegionChannel.hpp`) brings the publications to the router:
 
 ```js
 import {publishRegions} from '@webfront/regions';
@@ -405,6 +435,25 @@ for (auto contact : channel.synchronize())
     cancelInWebView(contact);
 ```
 
+### Getting the package
+
+With developer environment 1.5.1 or later there is nothing to install: `wf` provides `@webfront/regions`, in the version
+that goes with it, to any project whose lock has no package of that name. `wf dev`, `wf build`, `wf test`, `wf check` and
+`wf embed` resolve the import and its declarations. A locked package of that name wins. The package is not on npm.
+
+With an earlier environment, or in a page built without `wf`, copy the package into the
+page's sources from the WebFront sources the C++ side is built from (with `add_subdirectory` or `FetchContent`, the source
+directory CMake uses):
+
+```bash
+webfront=path/to/WebFront            # the sources of the version your application links
+mkdir -p ui/regions
+cp "$webfront/js/regions/index.mjs" "$webfront/js/regions/LICENSE" ui/regions/
+cp "$webfront/js/regions/index.d.ts" ui/regions/index.d.mts
+```
+
+Then `import {publishRegions} from './regions/index.mjs';` from `ui/`, and copy them again when the library is updated.
+
 `synchronize()` gives the router the view, surface and suspension of the session, drops the regions of a page that closed
 and tells the page the generation and epoch to measure for. A publication of another view is refused (`Session::defer`,
 `ui.viewGrant()`), one out of bounds is rejected and leaves the page with everything, and `router.diagnostic()` says why.
@@ -416,7 +465,7 @@ What the toolkit, page and region paths cost, on one machine: [latency of the in
 
 ## The input regression page
 
-`test/web/InputRegression.hpp` is one page (controls, field, selection, list, scroller, modal, scene element) and one list
+`test/web/InputRegression.hpp` is one page (controls, field, selection, list, slider, scroller, modal, scene element) and one list
 of scenarios that the three surface adapters run with real events, and the windowless CEF view with events given to it
 (`CEFOffscreenInput`, both routings) (`input-regression` beside the scene,
 `input-regression-overlay` with page routing over it). Each line says `PASS`, `FAIL` or `NOT RUN` with its reason. Touch,
@@ -479,6 +528,7 @@ demonstrated, refused and not tested.
 | `NativeInput.hpp` | `RoutedInput`, `MouseStream`: what the desktop adapters share |
 | `Routing.hpp` | `Recipient`, `Route`, `ReleaseCause`, `RegionsState`, `InputRouter` |
 | `RegionChannel.hpp` | `RegionChannel`, `regionSetOfPage` |
+| `OverlayMemory.hpp` | `OverlayMemory`, `overlayTextName`: the proof of an overlay kept from one start to the next, used by the Windows window ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#one-measure-for-several-starts)) |
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
 | `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
 | `ImageSink.hpp` | `ImageSink`, `DmabufFormat`, `DmabufImage`, `DmabufPlane`, `CpuImage`, `fourccArgb8888`, `fourccXrgb8888` (the surface of kind `imageSink`) |

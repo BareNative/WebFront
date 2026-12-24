@@ -18,12 +18,15 @@
     #include <algorithm>
     #include <cstdlib>
     #include <cwchar>
+    #include <filesystem>
     #include <string>
     #include <utility>
     #include <vector>
 
     #include <shellapi.h>
+    #include <shobjidl.h>
     #include <windows.h>
+    #include <wrl/client.h>
 
 namespace webfront::frontend::detail::win32 {
 
@@ -408,7 +411,10 @@ public:
                 .menu            = true,
                 .contextMenu     = true,
                 .tray            = true,
-                .globalShortcuts = true};
+                .globalShortcuts = true,
+                .title           = true,
+                .screens         = true,
+                .fileDialogs     = true};
     }
 
     [[nodiscard]] std::expected<WindowPlacement, WindowFailure> placement() override {
@@ -515,6 +521,30 @@ public:
         minimumWidth  = width;
         minimumHeight = height;
         return {};
+    }
+    [[nodiscard]] std::expected<std::vector<ScreenArea>, WindowFailure> screenAreas() override {
+        return screens();
+    }
+    [[nodiscard]] std::expected<std::string, WindowFailure> title() override {
+        if (!alive())
+            return std::unexpected(WindowFailure::closed);
+        std::wstring text(static_cast<std::size_t>(GetWindowTextLengthW(window)) + 1, L'\0');
+        text.resize(static_cast<std::size_t>(GetWindowTextW(window, text.data(), static_cast<int>(text.size()))));
+        if (text.empty())
+            return std::string{};
+        const auto  length = static_cast<int>(text.size());
+        const auto  size   = WideCharToMultiByte(CP_UTF8, 0, text.data(), length, nullptr, 0, nullptr, nullptr);
+        std::string result(static_cast<std::size_t>(size > 0 ? size : 0), '\0');
+        if (size > 0)
+            WideCharToMultiByte(CP_UTF8, 0, text.data(), length, result.data(), size, nullptr, nullptr);
+        return result;
+    }
+    WindowStatus setTitle(std::string_view title) override {
+        if (!validTitle(title))
+            return std::unexpected(WindowFailure::invalid);
+        if (!alive())
+            return closed();
+        return status(SetWindowTextW(window, wide(title).c_str()));
     }
 
     WindowStatus setMenu(const Menu& menu, Selected selected) override {
@@ -672,6 +702,102 @@ protected:
         else if (shown.chosen)
             id = shown.ids[*shown.chosen];
         done(std::move(id));
+        return {};
+    }
+
+    WindowStatus runFileDialog(const FileDialog& dialog, FilesChosen chosen) override {
+        using Microsoft::WRL::ComPtr;
+        if (!alive())
+            return closed();
+        const auto failed = [] {
+            return WindowStatus{std::unexpected(WindowFailure::failed)};
+        };
+        const bool          save = dialog.kind == FileDialog::Kind::save;
+        ComPtr<IFileDialog> shown;
+        if (FAILED(CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&shown))))
+            return failed();
+        FILEOPENDIALOGOPTIONS flags = 0;
+        if (FAILED(shown->GetOptions(&flags)))
+            return failed();
+        // Paths of the file system only, and the process keeps its working directory.
+        flags |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
+        if (dialog.kind == FileDialog::Kind::folder)
+            flags |= FOS_PICKFOLDERS;
+        if (dialog.kind == FileDialog::Kind::openMany)
+            flags |= FOS_ALLOWMULTISELECT;
+        if (FAILED(shown->SetOptions(flags)))
+            return failed();
+        if (!dialog.title.empty() && FAILED(shown->SetTitle(wide(dialog.title).c_str())))
+            return failed();
+        if (!dialog.filters.empty()) {
+            std::vector<std::wstring> names, patterns;
+            for (const auto& filter : dialog.filters) {
+                std::wstring pattern;
+                for (const auto& extension : filter.extensions)
+                    pattern += (pattern.empty() ? L"*." : L";*.") + wide(extension);
+                names.push_back(wide(filter.name));
+                patterns.push_back(std::move(pattern));
+            }
+            std::vector<COMDLG_FILTERSPEC> kinds;
+            for (std::size_t at = 0; at < names.size(); ++at)
+                kinds.push_back({names[at].c_str(), patterns[at].c_str()});
+            if (FAILED(shown->SetFileTypes(static_cast<UINT>(kinds.size()), kinds.data())) || FAILED(shown->SetFileTypeIndex(1)))
+                return failed();
+            // The extension of the kind selected is added to a name typed without one.
+            if (save)
+                static_cast<void>(shown->SetDefaultExtension(wide(dialog.filters.front().extensions.front()).c_str()));
+        }
+        if (!dialog.directory.empty()) {
+            // A folder that cannot be shown leaves the system's choice.
+            ComPtr<IShellItem> folder;
+            if (SUCCEEDED(SHCreateItemFromParsingName(dialog.directory.c_str(), nullptr, IID_PPV_ARGS(&folder))))
+                static_cast<void>(shown->SetFolder(folder.Get()));
+        }
+        if (!dialog.suggestedName.empty() && FAILED(shown->SetFileName(wide(dialog.suggestedName).c_str())))
+            return failed();
+        // The dialog runs a modal loop, as a menu does: the interface thread's work runs from a timer meanwhile. Nothing of
+        // this control is read after the loop, during which its window may have been closed.
+        const auto pump  = modalPump;
+        const auto owner = window;
+        const auto outer = std::exchange(activePump, &pump);
+        const auto timer = SetTimer(nullptr, 0, 25, onModalTimer);
+        ++modalDepth;
+        const auto result = shown->Show(owner);
+        --modalDepth;
+        if (timer)
+            KillTimer(nullptr, timer);
+        activePump = outer;
+        std::vector<std::filesystem::path> paths;
+        const auto                         add = [&](IShellItem* item) {
+            PWSTR path = nullptr;
+            if (item && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
+                try {
+                    paths.emplace_back(path);
+                } catch (...) {
+                    CoTaskMemFree(path);
+                    throw;
+                }
+                CoTaskMemFree(path);
+            }
+        };
+        // Anything but a confirmed choice (a dismissal is ERROR_CANCELLED) answers that nothing was chosen.
+        if (SUCCEEDED(result)) {
+            ComPtr<IFileOpenDialog> open;
+            ComPtr<IShellItemArray> items;
+            DWORD                   count = 0;
+            if (!save && SUCCEEDED(shown.As(&open)) && SUCCEEDED(open->GetResults(&items)) && SUCCEEDED(items->GetCount(&count))) {
+                for (DWORD at = 0; at < count; ++at) {
+                    ComPtr<IShellItem> item;
+                    if (SUCCEEDED(items->GetItemAt(at, &item)))
+                        add(item.Get());
+                }
+            } else {
+                ComPtr<IShellItem> item;
+                if (SUCCEEDED(shown->GetResult(&item)))
+                    add(item.Get());
+            }
+        }
+        chosen(std::move(paths));
         return {};
     }
 };

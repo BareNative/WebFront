@@ -235,6 +235,51 @@ int firstFramePresentation(bool noFrame) {
     return 0;
 }
 
+// The title the test's file dialog bears, by which its window is found.
+constexpr const wchar_t* fileDialogTitle = L"WebFront file dialog test";
+bool                     sawFileDialog   = false;
+
+BOOL CALLBACK closeFileDialog(HWND window, LPARAM) {
+    wchar_t title[64]{};
+    if (IsWindowVisible(window) && GetWindowTextW(window, title, 64) > 0 && std::wstring_view(title) == fileDialogTitle) {
+        sawFileDialog = true;
+        PostMessageW(window, WM_CLOSE, 0, 0);
+        return FALSE;
+    }
+    return TRUE;
+}
+void CALLBACK onFileDialogTimer(HWND, UINT, UINT_PTR, DWORD) {
+    EnumThreadWindows(GetCurrentThreadId(), closeFileDialog, 0);
+}
+
+/// A file dialog asked by C++ is the system's, shown over the window; dismissed, it answers once that nothing was chosen.
+int fileDialog(webfront::frontend::FileDialog dialog) {
+    using namespace webfront::frontend::detail::webview2;
+    Apartment apartment;
+    auto      session = std::make_shared<Session>();
+    session->createWindow(true);
+    require(session->control->features().fileDialogs, "The window does not offer file dialogs");
+    sawFileDialog = false;
+    // The dialog runs a modal loop, which dispatches this timer: it closes the dialog as its user would.
+    const auto timer = SetTimer(nullptr, 0, 200, onFileDialogTimer);
+    require(timer != 0, "Cannot start the timer that dismisses the dialog");
+    int         answers = 0;
+    std::size_t chosen  = 0;
+    dialog.title        = "WebFront file dialog test";
+    const auto shown    = session->control->showFileDialog(dialog, [&](std::vector<std::filesystem::path> paths) {
+        ++answers;
+        chosen = paths.size();
+    });
+    KillTimer(nullptr, timer);
+    require(shown.has_value(), "The file dialog was refused");
+    require(sawFileDialog, "The system dialog did not open");
+    require(answers == 1, "The file dialog did not answer exactly once");
+    require(chosen == 0, "A dismissed file dialog chose a file");
+    require(IsWindowEnabled(session->window) != 0, "The window stayed disabled after its dialog");
+    session->close();
+    return 0;
+}
+
 int lateNavigationFailure() {
     using namespace webfront::frontend::detail::webview2;
     // Start on allowed HTTP content; about:blank is deliberately outside the content policy.
@@ -706,33 +751,51 @@ int run(std::string_view mode) {
         {              "first-frame",
          [] {
          return firstFramePresentation(false);
-         }                                                      },
+         }                            },
         {          "present-timeout",
          [] {
          return firstFramePresentation(true);
-         }                                                      },
+         }                            },
+        {         "file-dialog-open",
+         [] {
+             return fileDialog({
+                 .kind      = webfront::frontend::FileDialog::Kind::openMany,
+                 .filters   = {                            {"Firmware", {"hex", "elf"}},                  {"Trace", {"vcd"}}},
+                  .directory = std::filesystem::temp_directory_path()});
+                  }                                      },
+        {         "file-dialog-save",
+         [] {
+         return fileDialog({.kind          = webfront::frontend::FileDialog::Kind::save,
+         .filters       = {{"Trace", {"vcd"}}},
+         .directory     = std::filesystem::temp_directory_path(),
+         .suggestedName = "trace.vcd"});
+         }},
+        {       "file-dialog-folder",
+         [] {
+         return fileDialog({.kind = webfront::frontend::FileDialog::Kind::folder});
+         }                          },
         {              "file-choose",
          [] {
          return fileServices("choose");
-         }                                                      },
+         }},
         {              "file-cancel",
          [] {
          return fileServices("cancel");
-         }                                                      },
+         }                          },
         {           "script-dialogs",              scriptDialogs},
         {            "file-download",
          [] {
          return fileServices("download");
-         }                                                      },
-        {            "runtime-ready", runtimeReadyBeforePageLoad},
+         }},
+        {            "runtime-ready", runtimeReadyBeforePageLoad                          },
         {   "closed-startup-timeout",
          [] {
          return startupCompletion(false);
-         }                                                      },
+         }},
         {   "failed-startup-timeout",
          [] {
          return startupCompletion(true);
-         }                                                      },
+         }                          },
         {  "late-navigation-failure",      lateNavigationFailure},
         {"secondary-startup-timeout",    secondaryStartupTimeout},
         {                      "mta",                  rejectMta},
@@ -740,21 +803,21 @@ int run(std::string_view mode) {
          [] {
          SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", L"C:\\WebFront-runtime-does-not-exist");
          return expectOpenFailure("9002", "Evergreen Runtime");
-         }                                                      },
+         }},
         {            "repeated-show",
          [] {
          showTwice("rejected-ready.html", false, false);
          showTwice("encoded path %23.html?x=1#example", false, false);
          return showTwice("no-bridge.html");
-         }                                                      },
+         }                          },
         {    "navigation-diagnostic",
          [] {
          return expectOpenFailure("0", "navigation failed");
-         }                                                      },
+         }},
         {       "native-early-close",
          [] {
          return showTwice("no-bridge.html", true);
-         }                                                      },
+         }                          },
     };
     const auto test = cases.find(mode);
     return test == cases.end() ? 1 : test->second();

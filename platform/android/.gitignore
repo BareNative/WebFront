@@ -1,0 +1,5 @@
+.gradle/
+build/
+webfront/build/
+local.properties
+.cxx/

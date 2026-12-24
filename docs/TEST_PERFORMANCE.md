@@ -156,6 +156,11 @@ The JUnit report of each pass (`build/test-results-<pass>.xml`) holds the durati
 relied on their reports, and the analysis step itself failed three jobs of the last 82 runs. JUnit rounds suite wall
 time to whole seconds, and a sum of case durations is not wall time.
 
+Each desktop job writes a summary (run page, and the log of the step "Summarize timings"): the compiler, the hits of the
+compiler cache, the duration of the build and of the test steps, the worker time and the ten slowest cases.
+`test/tools/CiTimings.py` writes it from the JUnit reports and reads nothing else from GitHub, so it also runs on a
+local build directory: `python3 test/tools/CiTimings.py --build-dir build --junit 'build/test-results-*.xml'` (#966).
+
 `DeveloperBrowserIntegration` and its five sibling parts emit begin/end timestamps for each major phase and every actual command, including
 expected failures. `DeveloperSpecs` reports both ends of each spec. The driver reports browser opening/return and shutdown, so process-exit costs remain distinguishable. `LastTest-<pass>.log` keeps the full transcript of each pass; the suite
 runner raises the CTest output cap to 2 MiB per case so JUnit retains these details too. WASM compilation/initialization, command preparation, publication, navigation and execution can be
@@ -171,6 +176,10 @@ Windows and macOS start independently of `linux-image`; only Linux waits for its
 already supplies GCC/WebKitGTK and the fast JSON module. Desktop, CEF and sanitizer
 jobs explicitly enable and report sccache. Verified bootstrap and registry archives are cached with keys containing their pin/manifest; configure still checks their integrity. Dependency caches retain their existing keys.
 reproducibility outputs are rebuilt rather than restored from a cache.
+
+A dispatched run reads the compiler cache and writes nothing to it (`SCCACHE_GHA_RW_MODE`): GitHub gives each branch its
+own entries, no other run reads them, and they evicted those of `develop` from a 10 GB cache (4.2 GB of 9.9 GB on
+2026-12-16, #966). A dispatched run of a branch therefore recompiles what `develop` has not compiled, every time.
 
 The coverage step forces `lcov_json_module=JSON::XS`, about eight times faster than the pure-Perl parser. Public header
 coverage and the existing exclusions are unchanged. The module selection is part of [lcov's JSON support](https://github.com/linux-test-project/lcov/blob/v2.3.1/lib/lcovutil.pm).

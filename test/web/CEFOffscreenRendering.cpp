@@ -292,6 +292,8 @@ int run() {
     // CEF's GPU process dies: CEF starts another one and paints go on, or the view says why they do not.
     const auto killed = killProcesses("gpu-process");
     std::cout << "GPU processes killed: " << killed << '\n';
+    // A case that did not run is reported as skipped (CTest's SKIP_RETURN_CODE), not passed: below, once the rest has run.
+    const bool gpuKillSkipped = killed == 0;
     if (killed > 0) {
         static_cast<void>(loop.until(
             [] {
@@ -351,6 +353,10 @@ int run() {
     require(painted(1.0), "no image of the last view");
     loop.runtime.reset();
     require(!exchange.acquire().has_value(), "an image outlives the runtime");
+    if (gpuKillSkipped) {
+        std::cout << "SKIPPED: the loss of CEF's GPU process was not exercised, this run had no GPU process to stop\n";
+        return 77;
+    }
     return 0;
 }
 }  // namespace

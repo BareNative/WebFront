@@ -10,6 +10,8 @@ weekly and `master` PR ARM64 job builds everything without `-Werror`, runs the f
 and repeats that tier under ASan/UBSan. Browser frontends are disabled in this job.
 GCC 16 remains the reference compiler. Clang 23 is qualified in the extended jobs;
 no older upstream Clang minimum is qualified. AppleClang and MSVC follow the native CI images.
+MSVC 14.44 (Visual Studio 2022 17.14) is the minimum for Windows, with S2 support: a weekly and
+`master` PR job builds everything with it, warnings as errors, and runs the fast tier.
 Optional C++26 reflection and mddlog retain their separate compiler requirements.
 The [support ADR](adr/ADR-022-profils-et-niveaux-de-support.md) defines the GCC 14 exit clause.
 
@@ -267,6 +269,13 @@ scope. **Only CEF, under a memory cap, left the application usable** (it was not
 these tools accepts that a script can cost it its window. Surviving the loss of the web process is followed in
 [#994](https://github.com/BareNative/WebFront/issues/994).
 
+A script that posts without end left a queue that the frame, and the page where it shares the thread, had to dispatch after the
+run was stopped: measured on WebView2 (Windows 11, visible window, Release), the page took 1.4 to 3 s to answer after a flood and
+the next script waited behind it ([#1067](https://github.com/BareNative/WebFront/issues/1067)). The frame now stops a Worker that
+posts more than 40 000 messages (the test's 20 000 lines of log stay under it) and ends the run with `webfront.code.limit`; the
+same measure then reads 0.2 to 0.45 s and the whole case runs in 10 s instead of 17 to 20 s. The cells of the table above predate
+that bound and are measured again by the next run of each engine.
+
 The latencies are one CI run each, on shared runners: they give an order of magnitude, not a comparison of the engines. In
 the hidden WebView2 window the flood of calls ended at its delay (`webfront.timeout`) before it reached the bound on calls.
 
@@ -277,6 +286,21 @@ WebFront enforces, on the side of C++.
 
 ## Contracts and limitations
 
+- A WebKitGTK window can load its pages through its own resource scheme, without HTTP and without a listening socket
+  (`WebFrontConfig::directView`, `listen`). The requests reach the application's server by a connection made inside the
+  process, so routes, ranges and headers are those of HTTP, and its bridge goes through the view's own channel. An answer
+  is read whole before it is shown, a framed page has no bridge there, the page belongs to no space, and neither Windows
+  nor the other engines have a direct view. The bridge over the channel was measured slower than the WebSocket; the
+  shared Jasmine suite does not run over it ([direct view](FRONTENDS.md#direct-view)).
+- The bridge can be carried by something other than a WebSocket (`weblink::Transport`, `app.attachTransport()`), which
+  unit tests and a relay in the browser suite exercise. Only the direct view of WebKitGTK uses it: every other window loads
+  its page over HTTP and opens a WebSocket, and a page attached over a channel belongs to no space ([ADR-017](adr/ADR-017-acces-direct-aux-frontends.md)).
+- iOS and iPadOS have an optional frontend, `UIKitWKWebViewFrontend` ([iOS](IOS.md)): the page, resources and bridge of a direct view
+  through the engine's scheme, no listening socket, run on the iOS simulator only (level S3, ADR-022): the CI job `ios-simulator` (every pull request) runs the unit scenarios, a real application (page, resources and bridge without a socket, two scenes, a killed web content process, background and foreground) and `ios-consumer` (weekly, and into `master`) builds a project from an installed package and the generated Swift Package. No physical iPhone or iPad was tried, the shared Jasmine suite does not run on iOS (the simulator checks of `test/mobile/` stand in for it), and a real suspension was not observed. `examples/ios/` holds Hello World (built and run by `ios-simulator`) and the Game of Life (built and viewed on iPhone and iPad simulators by hand, not in CI). Android has an optional frontend, `AndroidWebViewFrontend` ([Android](ANDROID.md)), and `NativeWebViewFrontend` still throws a diagnostic on both. Without the frontend: compiled for them, the library selects no desktop web view and starts no system
+  command, and `NativeWebViewFrontend` and `DefaultBrowserFrontend` throw a diagnostic naming the platform. The guards
+  are checked by simulation on a desktop host; the library and its mobile unit tests (`test/mobile/`) were compiled with the Android NDK r30 at
+  API level 28 and the CI job `android-emulator` (every pull request) passes them on an API 35 emulator, one scenario per process (level S3); `AndroidWebViewFrontend` (the page, its resources and its bridge through `shouldInterceptRequest` and a message port, no socket and no permission, bytes as ArrayBuffers where the WebView carries them and strings elsewhere, one page; dialogs, file chooser, downloads, back, system bars and keyboard handled) runs in a real application on that emulator, the CI job `android-direct-view` (every pull request), which also runs its lifecycle test (a render process that ends, the background and a memory trim, a rotation that recreates the activity, a process that dies and a task restored) and its web behaviours test (dialogs, back, file chooser, download, refused permissions, keyboard, `beforeunload`); one Android device qualified by hand on 2026-12-21 (CUBOT Tab S9, Android 13, API 33, arm64-v8a, Android System WebView 159.0.8154.107, 1200x1920 at 240 dpi, a `user` build over USB): Hello World, the direct view (1 MiB through the binary transport in 188 ms, the lifecycle test, the web behaviours test) and the consumer from the AAR pass, with `test/mobile/AndroidDeviceReport.sh` for the record; the time the system grants before it suspends the process, a vendor's file picker and any other device were not observed, and the shared Jasmine suite does not run over the direct view (as on iOS: its fixture serves pages over a WebSocket, a host loop, spaces and servers a direct view does not have), the checks of `test/mobile/android-direct-view/` standing in for it. Hello World (`examples/android/`, built from the AAR alone) runs on the emulator in the same job; the Game of Life, whose interface `wf embed` generates, is built from the AAR and started on the emulator by the CI job `android-life` (every pull request, after the desktop job that embeds it; it checks that the application runs, not what the page shows). The application's MCP and the code mode are not offered on Android ([guide](ANDROID.md)). An AAR (headers as a Prefab module and the version check of the host, [distribution](DISTRIBUTION.md)) is built by `test/mobile/RunAndroidConsumer.sh`, and the CI job `android-consumer` (weekly, and into `master`) builds a project from it and runs it on an emulator ([cross-compiling](CROSS_COMPILING.md)). A release attaches the AAR as a zipped Maven directory with its SHA-256 (`ReleaseVersion.yml`, not yet run on a release); it is on no registry, Maven Central being planned once the project is stable.
+  With Xcode 27.3 the library compiles for iOS 16.4 (simulator and `arm64` device) and 332 unit scenarios pass on the iOS 27.3 simulator (`test/mobile/`, level S3 in ADR-022); nothing ran on a physical device; the simulator is covered by CI (above, [cross-compiling](CROSS_COMPILING.md)).
 - Bridge calls from JavaScript always return Promises and reject on failure, including `void`
   callbacks. Untyped C++ calls are fire-and-forget; typed calls return futures. Result types
   are scalar, string, tuple, numeric typed-array and packed bitset values, and the containers of the standard library

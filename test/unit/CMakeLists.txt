@@ -20,7 +20,7 @@ set_tests_properties(TestSuiteRepetition PROPERTIES TIMEOUT 180)
 find_program(WEBFRONT_TEST_DOXYGEN doxygen)
 if(WEBFRONT_TEST_DOXYGEN)
   add_test(NAME DoxygenDocumentation COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
-      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/doxygen-test -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckDoxygen.cmake)
+      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/doxygen-test -DGENERATOR=${CMAKE_GENERATOR} -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckDoxygen.cmake)
   set_tests_properties(DoxygenDocumentation PROPERTIES TIMEOUT 60)
 endif()
 
@@ -80,11 +80,11 @@ list(APPEND TESTS_LIST WebKitGTKPolicyTests.cpp ContentPolicyTests.cpp HTTPServe
 list(APPEND TESTS_LIST FormsTests.cpp ReactStoreTests.cpp DomDocumentTests.cpp DomBatchTests.cpp JSFunctionTests.cpp TypeErasedFunctionTests.cpp MessagesTests.cpp BridgeContainersTests.cpp BridgeStructsTests.cpp BridgeBindingsTests.cpp IndexFSTests.cpp)
 list(APPEND TESTS_LIST FileSystemTests.cpp NativeFSTests.cpp DownloadsTests.cpp StorageTests.cpp NativeStorageTests.cpp PtyTests.cpp)
 list(APPEND TESTS_LIST ImageStreamReportTests.cpp ImageStreamPacingTests.cpp DefaultFSTests.cpp StdnetShutdownTests.cpp ProfileLeaseTests.cpp SafePathTests.cpp UISubscribersTests.cpp)
-list(APPEND TESTS_LIST ReadBindingTests.cpp ViewAssociationTests.cpp WatchTests.cpp WatchTreeTests.cpp WatchContainersTests.cpp WatchPassTests.cpp WatchWriteTests.cpp IntrospectionTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp WebFrontTests.cpp WebLinkTests.cpp CEFPathsTests.cpp CEFMacrosTests.cpp)
+list(APPEND TESTS_LIST ReadBindingTests.cpp ViewAssociationTests.cpp WatchTests.cpp WatchTreeTests.cpp WatchContainersTests.cpp WatchPassTests.cpp WatchWriteTests.cpp IntrospectionTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp WebFrontTests.cpp WebLinkTests.cpp ChannelTransportTests.cpp DirectResourcesTests.cpp DirectBridgeTests.cpp CEFPathsTests.cpp CEFMacrosTests.cpp)
 list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp McpTransportTests.cpp McpApplicationTests.cpp McpCallTests.cpp McpValuesTests.cpp McpDeclarationsTests.cpp McpCodeTests.cpp McpCodeViewTests.cpp McpCodeRunnerTests.cpp McpCodeToolsTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp SharedImagesTests.cpp StartupTraceTests.cpp)
-list(APPEND TESTS_LIST Main.cpp ScenarioIsolation.cpp FrontendUrlTests.cpp ApplicationUrlTests.cpp FrontendContractTests.cpp UIExecutorTests.cpp NativeWindowTests.cpp WindowRegistryTests.cpp WindowControlTests.cpp CommandsTests.cpp EmbeddedCoreAssetsTests.cpp)
+list(APPEND TESTS_LIST Main.cpp ScenarioIsolation.cpp FrontendUrlTests.cpp ApplicationUrlTests.cpp FrontendContractTests.cpp UIKitFrontendTests.cpp AndroidSessionTests.cpp AndroidFrontendTests.cpp UIExecutorTests.cpp NativeWindowTests.cpp WindowRegistryTests.cpp WindowControlTests.cpp PreferencesTests.cpp CommandsTests.cpp EmbeddedCoreAssetsTests.cpp)
 # The optional native rendering surface (ADR-031).
-list(APPEND TESTS_LIST GraphicsCapabilitiesTests.cpp GraphicsSessionTests.cpp GraphicsSurfaceTests.cpp GraphicsGeometryTests.cpp GraphicsViewTests.cpp GraphicsMobileTests.cpp GraphicsDesktopTests.cpp GraphicsMeasureTests.cpp GraphicsRoutingTests.cpp GraphicsRegionsTests.cpp UiTextureTests.cpp NativeRenderingTests.cpp)
+list(APPEND TESTS_LIST GraphicsCapabilitiesTests.cpp GraphicsSessionTests.cpp GraphicsSurfaceTests.cpp GraphicsGeometryTests.cpp GraphicsViewTests.cpp GraphicsMobileTests.cpp GraphicsDesktopTests.cpp GraphicsMeasureTests.cpp GraphicsRoutingTests.cpp GraphicsRegionsTests.cpp UiTextureTests.cpp UiProofTests.cpp GraphicsImeTests.cpp GraphicsOverlayMemoryTests.cpp NativeRenderingTests.cpp)
 if(WEBFRONT_USE_MDDLOG)
   list(APPEND TESTS_LIST MddlogLoggerTests.cpp MddlogTransportTests.cpp)
 endif()
@@ -321,6 +321,21 @@ if(NOT WEBFRONT_ENABLE_SANITIZER_THREAD)
   target_link_libraries(frame_allocation PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
   add_test(NAME FrameBufferNotFormattedWhenDebugDisabled COMMAND frame_allocation)
   set_tests_properties(FrameBufferNotFormattedWhenDebugDisabled PROPERTIES TIMEOUT 30)
+endif()
+
+# What the library selects when compiled for Android or iOS, checked on this host by naming the target beforehand
+# (include/webfront/Platform.hpp): no desktop adapter, no system command, a diagnostic that names the platform. The
+# Windows headers of a simulated mobile target are not a configuration worth keeping.
+if(NOT WIN32)
+  foreach(_mobile IN ITEMS Android iOS)
+    string(TOUPPER "${_mobile}" _mobile_macro)
+    string(TOLOWER "${_mobile}" _mobile_target)
+    add_executable(mobile_platform_guards_${_mobile_target} MobilePlatformGuards.cpp)
+    target_compile_definitions(mobile_platform_guards_${_mobile_target} PRIVATE WEBFRONT_TARGET_${_mobile_macro}=1)
+    target_link_libraries(mobile_platform_guards_${_mobile_target} PRIVATE WebFront_test_hardening WebFront_warnings WebFront_options WebFront)
+    add_test(NAME MobilePlatformGuards.${_mobile} COMMAND mobile_platform_guards_${_mobile_target})
+    set_tests_properties(MobilePlatformGuards.${_mobile} PROPERTIES TIMEOUT 30 LABELS fast)
+  endforeach()
 endif()
 
 if(WEBFRONT_USE_MDDLOG)
@@ -600,10 +615,11 @@ find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME FuzzerConcurrency COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/fuzz/TestRunFuzzers.py")
     add_test(NAME TestFlakeReport COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/tools/TestFlakeReport.py")
+    add_test(NAME TestCiTimings COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/tools/TestCiTimings.py")
     add_test(NAME HardwareWorkflows COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/tools/TestHardwareWorkflows.py")
     # The parsing and aggregation of the start-up measurement script (#857).
     add_test(NAME StartupBenchmarkScript COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/tools/StartupBenchmarkTest.py")
-    set_tests_properties(FuzzerConcurrency TestFlakeReport HardwareWorkflows StartupBenchmarkScript PROPERTIES TIMEOUT 60 LABELS fast)
+    set_tests_properties(FuzzerConcurrency TestFlakeReport TestCiTimings HardwareWorkflows StartupBenchmarkScript PROPERTIES TIMEOUT 60 LABELS fast)
 endif()
 
 # Automation does not exist in a distribution build (ADR-025): Enable.hpp, which opens the MCP listener, refuses to compile
@@ -736,3 +752,9 @@ if(WEBFRONT_IS_TOP_LEVEL)
         -DCONFIG=$<CONFIG> -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckBddConsumer.cmake)
     set_tests_properties(BddConsumer PROPERTIES TIMEOUT 300 LABELS portability)
 endif()
+
+# Checks of the repository's content: the same verdict on every system, so a pull request runs them on Linux only (#966).
+set_property(TEST RepositoryLayout RepositoryLayoutRejectsVendoredSources SourceHeaders SourceHeadersRejectsDrift
+    NewcomerDocsMatchExamples AgentGuidance ReleaseVersionConsistency ReleaseVersionRegression DeveloperPinConsistency
+    DeveloperPinRegression ReleaseDeveloperWorkflow ReleaseDeveloperWorkflowRegression ChangelogFormat
+    APPEND PROPERTY LABELS repository)

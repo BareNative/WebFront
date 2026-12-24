@@ -34,6 +34,7 @@
 #include "../components/graphics/Desktop.hpp"
 #include "../components/graphics/NativeInput.hpp"
 #include "../ContentPolicy.hpp"
+#include "../Platform.hpp"
 #include "UIExecutor.hpp"
 #include "WKWebViewWindow.hpp"
 
@@ -56,7 +57,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(WEBFRONT_EMBED_WKWEBVIEW) && defined(__APPLE__)
+#if defined(WEBFRONT_EMBED_WKWEBVIEW) && WEBFRONT_TARGET_MACOS
 
     #include <Block.h>
     #include <CoreFoundation/CoreFoundation.h>
@@ -322,6 +323,9 @@ public:
             }
             if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true) == kCFRunLoopRunHandledSource)
                 any = true;
+            // Work posted to the interface loop is run here, not left to the wake-up on the main queue: one turn of the run
+            // loop may return after another source, so a caller that pumps once could not count on its own posts having run.
+            uiHost->drain();
             tickOnce();
         } while (std::chrono::steady_clock::now() < until);
         return any;
@@ -1064,6 +1068,17 @@ inline void Window::routeInputs(graphics::RoutedInput routed) {
     layoutPanes();
 }
 
+namespace detail {
+
+/// NSEventModifierFlags: shift 17, control 18, option 19, command 20.
+[[nodiscard]] inline std::uint8_t modifiersOf(id event) {
+    const auto flags = msg<unsigned long>(event, "modifierFlags");
+    return static_cast<std::uint8_t>(((flags & (1UL << 17)) ? graphics::modifier::shift : 0U) | ((flags & (1UL << 18)) ? graphics::modifier::control : 0U)
+                                     | ((flags & (1UL << 19)) ? graphics::modifier::alt : 0U) | ((flags & (1UL << 20)) ? graphics::modifier::meta : 0U));
+}
+
+}  // namespace detail
+
 inline void Window::mouseEvent(id event, int step) {
     if (!input)
         return;
@@ -1071,11 +1086,12 @@ inline void Window::mouseEvent(id event, int step) {
     const auto at     = logicalPoint(event);
     const auto number = msg<long>(event, "buttonNumber");
     const auto button = number >= 0 && number < 32 ? 1U << static_cast<unsigned>(number) : 0U;
+    const auto keys   = detail::modifiersOf(event);
     if (step == 0)
-        static_cast<void>(input.router->pointer(mouse.down(button, at, now())));
+        static_cast<void>(input.router->pointer(mouse.down(button, at, now(), keys)));
     else if (step == 1)
-        static_cast<void>(input.router->pointer(mouse.move(at, now())));
-    else if (const auto up = mouse.up(button, at, now()))
+        static_cast<void>(input.router->pointer(mouse.move(at, now(), keys)));
+    else if (const auto up = mouse.up(button, at, now(), keys))
         static_cast<void>(input.router->pointer(*up));
 }
 
@@ -1097,11 +1113,12 @@ inline void Window::scrolled(id event) {
     const auto momentum = msg<unsigned long>(event, "momentumPhase");
     // A wheel counts lines, a trackpad points; AppKit's deltas say where the content goes, the router's where the view goes.
     const double unit  = msg<BOOL>(event, "hasPreciseScrollingDeltas") ? 1.0 : 16.0;
-    const auto   route = input.router->wheel({.position = logicalPoint(event),
-                                              .deltaX   = -msg<double>(event, "scrollingDeltaX") * unit,
-                                              .deltaY   = -msg<double>(event, "scrollingDeltaY") * unit,
-                                              .phase    = phaseOf(own ? own : momentum),
-                                              .time     = now()});
+    const auto   route = input.router->wheel({.position  = logicalPoint(event),
+                                              .deltaX    = -msg<double>(event, "scrollingDeltaX") * unit,
+                                              .deltaY    = -msg<double>(event, "scrollingDeltaY") * unit,
+                                              .phase     = phaseOf(own ? own : momentum),
+                                              .time      = now(),
+                                              .modifiers = detail::modifiersOf(event)});
     // A scroll that started in the page stays there, even once the pointer is over the scene.
     if (route.to == graphics::Recipient::page && webView)
         msg<void>(webView, "scrollWheel:", event);
@@ -1116,7 +1133,8 @@ inline void Window::gestured(id event, graphics::GestureKind kind) {
     const auto   read  = phase & 1UL ? GesturePhase::began : phase & 8UL ? GesturePhase::ended : phase & 16UL ? GesturePhase::cancelled : GesturePhase::changed;
     const double delta = kind == graphics::GestureKind::magnify ? msg<double>(event, "magnification")
                                                                 : -static_cast<double>(msg<float>(event, "rotation")) * 3.14159265358979323846 / 180.0;
-    const auto   route = input.router->gesture({.kind = kind, .phase = read, .position = logicalPoint(event), .delta = delta, .time = now()});
+    const auto   route = input.router->gesture(
+        {.kind = kind, .phase = read, .position = logicalPoint(event), .delta = delta, .time = now(), .modifiers = detail::modifiersOf(event)});
     // As for a scroll: a gesture that started in the page stays there.
     if (route.to == graphics::Recipient::page && webView)
         msg<void>(webView, kind == graphics::GestureKind::magnify ? "magnifyWithEvent:" : "rotateWithEvent:", event);
@@ -1152,7 +1170,7 @@ inline Class Window::inputClass() {
                 "mouseExited:",
                 +[](id self, SEL, id event) {
                     if (auto* target = of(self); target && target->input)
-                        static_cast<void>(target->input.router->pointer(target->mouse.leave(target->logicalPoint(event), now())));
+                        static_cast<void>(target->input.router->pointer(target->mouse.leave(target->logicalPoint(event), now(), detail::modifiersOf(event))));
                 },
                 "v@:@");
             detail::addMethod(cls, "mouseEntered:", +[](id, SEL, id) { }, "v@:@");

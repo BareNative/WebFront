@@ -326,7 +326,7 @@ public:
             .mipLevels   = 1,
             .arrayLayers = 1,
             .samples     = VK_SAMPLE_COUNT_1_BIT,
-            .usage       = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
+            .usage       = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT  // read back by the proof
         };
         if (vkCreateImage(device->handle, &info, nullptr, &image) != VK_SUCCESS)
             return false;
@@ -358,6 +358,46 @@ public:
         if (const auto* shared = std::get_if<webfront::graphics::DmabufImage>(&source))
             return import(*shared);
         return std::unexpected("this engine reads pixels in memory and DMA-BUF only");
+    }
+
+    /// The proof of shared images (graphics/UiProof.hpp) reads the imported test image back: once, never during composition.
+    /// The texture is in the layout the composition samples it in before and after.
+    std::expected<webfront::graphics::UiPixels, std::string> read() override {
+        const std::size_t row = std::size_t{size.width} * 4;
+        Buffer            back;
+        if (!back.make(*device, row * size.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true))
+            return std::unexpected("no host memory to read the texture back");
+        commands.begin();
+        barrier(commands.buffer,
+                image,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_ACCESS_SHADER_READ_BIT,
+                VK_ACCESS_TRANSFER_READ_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT);
+        const VkBufferImageCopy region{
+            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            .imageExtent      = {size.width, size.height, 1}
+        };
+        vkCmdCopyImageToBuffer(commands.buffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, back.handle, 1, &region);
+        barrier(commands.buffer,
+                image,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_TRANSFER_READ_BIT,
+                VK_ACCESS_SHADER_READ_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        if (!commands.run(*device)) {
+            back.destroy(*device);
+            return std::unexpected("the device refused the read-back");
+        }
+        webfront::graphics::UiPixels pixels{.size = size, .stride = row, .format = webfront::graphics::UiPixelFormat::bgra8, .bytes = {}};
+        const auto*                  bytes = static_cast<const std::uint8_t*>(back.mapped);
+        pixels.bytes.assign(bytes, bytes + row * size.height);
+        back.destroy(*device);
+        return pixels;
     }
 
 private:

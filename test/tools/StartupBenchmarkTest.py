@@ -8,6 +8,11 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import StartupBenchmark as bench  # noqa: E402
 
 
+class Size(unittest.TestCase):
+    def test_the_size_of_the_program_is_said_in_both_units(self):
+        self.assertEqual(bench.size_line("app", 1572864), "app: 1572864 bytes (1.50 MiB)")
+
+
 class Trace(unittest.TestCase):
     def test_milestones_of_the_application_window(self):
         self.assertEqual(bench.parse_milestone("WebFront startup: view created at 200 ms (session 73 ms)"), ("view created", 200))

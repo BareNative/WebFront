@@ -4,6 +4,10 @@ Four things help to ship a WebFront application ([ADR-028](adr/ADR-028-distribut
 vcpkg port and Conan recipe, a CPack installer, a bill of materials and an optional verified updater. WebFront publishes no
 package, holds no key and runs no server: publishing, signing and serving updates are the application's.
 
+The packages of the platforms that are planned and not yet supported (an AAR for Android, a Swift Package for iOS, a Yocto
+layer, an ESP-IDF component) are the subject of a proposed decision, [ADR-033](adr/ADR-033-distribution-par-plateforme.md);
+the Swift Package and the AAR exist below, the Yocto layer and the ESP-IDF component do not yet.
+
 ## Consuming WebFront as a package
 
 `cmake --install <build> --prefix <prefix>` of a top-level WebFront build (`WEBFRONT_INSTALL`, on by default there) installs
@@ -49,6 +53,98 @@ vcpkg's binary cache does not see changes of the checkout: use `--binarysource=c
 
 To build WebFront itself without downloading, give the sources of the pinned dependencies
 (`cmake/WebFrontDependencies.cmake`): `-DWEBFRONT_STDNET_SOURCE_DIR=... -DWEBFRONT_STDEXEC_SOURCE_DIR=...`.
+
+### iOS and iPadOS
+
+The iOS frontend is headers only (ADR-033): there is no XCFramework, no static library and no compiled host code to ship. An application
+compiles the C++ it uses, with its own options, from the installed headers, in one of two ways.
+
+**CMake.** Install WebFront on a Mac, then configure your project with the toolchain the installation carries:
+
+```bash
+cmake --install build --prefix <prefix> --component WebFront
+cmake -S . -B build-ios -G Ninja -DCMAKE_TOOLCHAIN_FILE=<prefix>/share/cmake/WebFront/toolchains/ios.cmake \
+      -DWebFront_DIR=<prefix>/share/cmake/WebFront        # WEBFRONT_IOS_PLATFORM=device for an iPhone or iPad
+```
+
+```cmake
+find_package(WebFront CONFIG REQUIRED)
+add_executable(MyApp main.cpp index.html index.mjs)
+set_source_files_properties(index.html index.mjs PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+target_link_libraries(MyApp PRIVATE WebFront::WebFront)
+webfront_link_uikit(MyApp)
+webfront_uikit_bundle(MyApp IDENTIFIER com.example.MyApp PRIVACY_MANIFEST)
+```
+
+**Swift Package (Xcode).** `cmake -DWEBFRONT_PREFIX=<prefix> -DWEBFRONT_SWIFT_PACKAGE_DIR=<directory> -P cmake/packaging/swift/WebFrontSwiftPackage.cmake`
+writes a local package from the installation: the headers (with the pinned stdnet and stdexec and their licenses) and a `Package.swift`
+whose single target holds no compiled code. Add the directory to an Xcode project with *Add Package Dependencies > Add Local*, and
+include `<webfront/...>` from the C++ or Objective-C++ files of your target, which Xcode compiles with C++23 and Blocks. A package cannot give its definitions to its dependents: your target sets `STDNET_USE_STDEXEC=1`, `WEBFRONT_EMBED_UIKIT` and `-fblocks` (`test/mobile/swift-consumer/Package.swift` is a working manifest). The generator refuses a directory that overlaps the installation it reads. WebFront does
+not publish this package in a registry (ADR-033): you build it from your checkout.
+
+`test/mobile/RunIosConsumer.sh` does both from an installation, outside the repository: it builds a Hello World from the installed
+package for the simulator, builds the Swift Package's target and a target that depends on it (`test/mobile/swift-consumer/`) with SwiftPM for `arm64-apple-ios16.4-simulator`, runs the application on a
+booted simulator and checks its answer. The installation downloads nothing; the first configure of the checkout fetches the pinned
+dependencies.
+
+**What the application owns.** Signature, provisioning profile and the stores (ADR-028). The application's resources
+(`NativeAppWithAssets<Provider>` or the files of the bundle as above) are in the bundle: nothing is downloaded at run time.
+`PRIVACY_MANIFEST` adds an empty `PrivacyInfo.xcprivacy` (no tracking, no collected data, no required-reason API): the frontend and the
+bridge import none of Apple's required-reason APIs (`nm -u` of the test applications lists no `stat`, boot-time, disk-space or
+`NSUserDefaults` symbol), but the application compiles the headers it uses and must scan its own binary and declare the reasons of what its
+own code calls. `webfront_write_sbom()` lists the system WebKit when `webfront_link_uikit()` was called.
+
+### Android
+
+An Android application's C++ is compiled by its own NDK build (API 28 or later, NDK r30, [ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md));
+WebFront ships no compiled library. The **AAR** is what a Gradle application adds: the Java classes of the host
+(`org.webfront.android.WebFrontHost` so far, whose `VERSION` is the one of the headers) and the headers, as a header-only
+[Prefab](https://developer.android.com/build/native-dependencies) package. It is built from an installation of your checkout and
+published to a Maven directory. A release attaches that directory as `webfront-android-<version>-maven.zip`, with its SHA-256
+(`.github/workflows/ReleaseVersion.yml`): unzip it and name it as the repository below. ADR-033 publishes the AAR nowhere else while
+the project is pre-alpha; Maven Central is planned once the interface is stable, and is not available today:
+
+```bash
+cmake --install build --prefix <prefix> --component WebFront
+cmake -DWEBFRONT_PREFIX=<prefix> -DWEBFRONT_ANDROID_PACKAGE_DIR=<package> -P cmake/packaging/android/WebFrontAndroidPackage.cmake
+cd platform/android && gradle -PwebfrontPackage=<package> -PwebfrontRepository=<maven directory> :webfront:publish
+```
+
+The application then names the repository and the dependency, turns Prefab on and uses the package from its CMake project
+(`test/mobile/android-consumer/` is a working one):
+
+```kotlin
+// settings.gradle.kts: maven { url = uri("<maven directory>") }
+// app/build.gradle.kts
+android { buildFeatures { prefab = true } }
+dependencies { implementation("org.webfront:webfront:<version>") }
+```
+
+```cmake
+find_package(webfront REQUIRED CONFIG)
+add_library(app SHARED app.cpp)
+target_compile_features(app PRIVATE cxx_std_23)
+target_compile_definitions(app PRIVATE STDNET_USE_STDEXEC=1)   # a Prefab module cannot give definitions to its users
+target_link_libraries(app PRIVATE webfront::webfront)
+```
+
+The package holds the headers of the library with the pinned stdnet and stdexec merged in, no `.so` or `.a`, and no permission:
+the application's manifest asks for none while the transport is direct (ADR-017). A host and headers of different versions are
+refused: the application's native code passes `webfront::version` to `WebFrontHost.requireHeaders`, which throws and names both. The
+AAR also holds the Java side of the Android frontend, `org.webfront.android.WebFrontView` (`docs/ANDROID.md`), which depends on
+androidx.webkit; nothing here says that Android is supported (`docs/PROJECT_STATUS.md`). The application's resources are compiled into its library, with an embedded provider (`fs::DefaultFSWith<Provider>`, which is what
+`NativeAppWithAssets<Provider>` composes for a desktop window; the Android frontend is the one you pass to `BasicWF`): nothing is
+downloaded at run time. The Game of Life of `examples/android/life/` is built that way from the AAR alone, with the interface that
+`wf embed` generates, and started on the emulator by the CI job `android-life`.
+
+`test/mobile/RunAndroidConsumer.sh` does all of it: it installs, writes the package, publishes the AAR, builds the consumer from that
+Maven directory alone (outside the repository), checks that the AAR holds no compiled library, and runs the consumer on an emulator,
+which reports the version of the headers and checks that another is refused. `webfront_write_sbom()` lists the system WebView when
+you ask for it with `ENGINES AndroidWebView` (the application that uses `AndroidWebViewFrontend` says so); that entry also lists the AAR (at the version of the headers)
+and `androidx.webkit`, its Gradle dependency, with the version the AAR requests in a comment: the version shipped, and the libraries it
+pulls in, are resolved by the application's Gradle build, which the SBOM does not see.
+`test/mobile/RunAndroidDirectView.sh` does the same for an application that shows a page through the frontend, with no permission and no
+listening socket.
 
 ## Installers
 

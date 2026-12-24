@@ -9,6 +9,7 @@
 | 2.0 | 2026-10-18 | Acceptée | Ambroise Leclerc | Portée structurée commune, tâches applicatives possédées, TaskHandle et annulation locale des appels sender. | [0657923](https://github.com/ambroise-leclerc/WebFront/commit/0657923697ef697019f2a898754740971e79a79f) |
 | 2.1 | 2026-10-25 | Acceptée | Ambroise Leclerc | Worker gzip possédé, admission bornée et jointure avant drainage des continuations réseau (#283). | — |
 | 2.2 | 2026-12-04 | Proposée | Ambroise Leclerc | Le producteur d’un flux est le travail différé de son appel : même possession, même arrêt et même jointure (#758). | Branche `758-typed-streams` |
+| 2.3 | 2026-12-18 | Proposée | Ambroise Leclerc | Serveur sans écoute (ADR-017, #1104) : une attente possédée par la portée tient le contexte en marche à la place de l'acceptation ; les connexions internes sont des tâches de la portée, arrêtées et jointes comme les autres. | Branche `1104-direct-resources` |
 
 ## État et chronologie
 
@@ -43,6 +44,11 @@ Un sender de fonction JS possède ses arguments encodés et envoie au démarrage
 termine localement en `set_stopped()` ; le JavaScript déjà envoyé continue. Une réponse tardive
 est écartée et son identifiant reste réservé jusqu’à réponse ou déconnexion. Une seule issue
 prévaut entre résultat, arrêt et déconnexion.
+
+Un serveur qui n'écoute pas ([ADR-017](ADR-017-acces-direct-aux-frontends.md)) n'a pas d'acceptation en attente : une
+attente possédée par la portée tient son contexte en marche jusqu'à l'arrêt. Ses connexions internes au processus sont
+servies par des tâches de la même portée ; `shutdown()` et `drain()` les annulent et les joignent sans règle nouvelle, et une
+connexion demandée après l'arrêt est refusée.
 
 ## Options écartées et motifs
 
@@ -81,6 +87,27 @@ travail en file est arrêté sans décoder quand ses consommateurs sont stoppés
 continuations restent associées au scope jusqu'à leur terminaison sur I/O. Aucun thread
 ni buffer de réponse n'est détaché de son propriétaire. Les slots et réservations de
 réponses sont conservés jusqu'à la fin de leur envoi, y compris sur un cache hit.
+
+### Cycle de vie iOS (#1095)
+
+Sur iOS le système possède la boucle et peut suspendre ou tuer le processus, sans appeler `shutdown()` : le cycle de vie ne diverge
+pas du contrat ci-dessus, il se limite à ses événements. Une suspension ne coupe aucune connexion (le pont direct n'a pas de socket)
+et ne rejoue rien ; la fin du processus de contenu web ferme les connexions de la page comme une déconnexion (l'appel en cours
+échoue, ADR-004) et la page rechargée est une nouvelle `UI`. L'application qui veut arrêter et joindre ses tâches avant la
+suspension le fait dans l'observateur `UIKitWKWebViewFrontend::observeLifecycle` : `background` y tient une tâche d'arrière-plan
+(le délai que le système accorde) ; `terminating` ferme les vues avant que le processus ne finisse. Voir [IOS](../IOS.md).
+
+### Cycle de vie Android (#1085)
+
+Sur Android le système possède aussi la boucle et peut mettre en pause, détruire et recréer l'`Activity`, mettre fin au processus de rendu du
+WebView ou au processus lui-même : le cycle de vie ne diverge pas du contrat ci-dessus, il se limite à ses événements. Une pause ou un arrière-plan
+ne coupe aucune connexion et ne rejoue rien ; la destruction de l'`Activity` ferme la page avec elle (l'appel en cours échoue comme une déconnexion,
+ADR-004) et l'`Activity` suivante donne sa vue à `attachTo()` puis rappelle `show()` : la même application montre une nouvelle `UI`, ses callbacks et
+ses tâches sont ceux qu'elle avait. Un WebView dont le processus de rendu a fini n'est plus réutilisé : il est remplacé par un autre au même endroit,
+et `ViewOptions::webProcessLost` décide si la page se recharge. La fin du processus ne laisse rien à arrêter ; le système restaure la tâche avec
+l'état que l'`Activity` a enregistré et l'application, nouvelle, rattache le sien. L'application qui veut arrêter et joindre ses tâches avant une
+suspension le fait dans l'observateur `AndroidWebViewFrontend::observeLifecycle` (`background`), sans délai que le système garantisse. Voir
+[Android](../ANDROID.md).
 
 ## Sources et vérification
 
