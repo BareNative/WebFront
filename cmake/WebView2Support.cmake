@@ -105,6 +105,9 @@ function(webfront_add_webview2_tests)
         # takes it, whatever resource lock that test holds.
         set_tests_properties(WebView2Surface-overlay-input WebView2Surface-input-regression WebView2Surface-input-regression-overlay
             WebView2Surface-input-regression-regions PROPERTIES RUN_SERIAL TRUE)
+        if(TEST WebView2Surface-command)
+            set_tests_properties(WebView2Surface-command PROPERTIES RUN_SERIAL TRUE)
+        endif()
         # The window common to the three systems (ADR-034), over this adapter.
         add_executable(scene_window "${webtest_source_dir}/SceneWindow.cpp")
         target_link_libraries(scene_window PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
