@@ -347,6 +347,12 @@ void cases(Suite& suite, Witness& witness, const Counter& counter, const std::st
                          && outcome.value == R"(["undefined","undefined","undefined","undefined","undefined","undefined","undefined","undefined","string"])",
                      "no page, document, bridge or storage: " + valueOf(outcome));
     }
+    // The frame is laid out in the window, unseen and out of the pointer's way: an engine starves the process of a frame that is not
+    // rendered on a busy machine (#1115).
+    {
+        const auto box = suite.view.jsFunction<std::string>("probeFrameBox")().get();
+        suite.expect(box == "0 0 1 1 0 none", "the frame of a script is one transparent pixel of the page: " + box);
+    }
     // An endless loop is stopped by the owner, the frame goes, the page answers at once and the next script runs.
     {
         const auto outcome = suite.run("while (true) { }", code::Reach::run, 600ms);
@@ -671,11 +677,17 @@ int runCodeSandbox(int argc, char** argv) {
             std::jthread         worker;
             app.onUIStarted([&](UI ui) {
                 counter.start();
-                ui.addScript("window.probeFrames = () => window.webfrontCode ? window.webfrontCode.running() : 0;"
-                             "window.probeRuns = () => window.webfrontCode ? window.webfrontCode.describe() : '';"
-                             "window.probeControlResult = () => window.probeControl ? JSON.stringify(window.probeControl) : '';"
-                             "window.probeEngine = () => navigator.userAgent + ' | ' + document.visibilityState;"
-                             "fetch('/witness/page').catch(() => { });");
+                ui.addScript(
+                    "window.probeFrames = () => window.webfrontCode ? window.webfrontCode.running() : 0;"
+                    "window.probeFrameBox = () => window.frameBox || 'no frame';"
+                    "new MutationObserver((changes) => { for (const change of changes) for (const node of change.addedNodes) if (node.nodeName === 'IFRAME') {"
+                    " const box = node.getBoundingClientRect(), style = getComputedStyle(node);"
+                    " window.frameBox = [box.left, box.top, box.width, box.height, style.opacity, style.pointerEvents].join(' '); } })"
+                    ".observe(document, {childList: true, subtree: true});"
+                    "window.probeRuns = () => window.webfrontCode ? window.webfrontCode.describe() : '';"
+                    "window.probeControlResult = () => window.probeControl ? JSON.stringify(window.probeControl) : '';"
+                    "window.probeEngine = () => navigator.userAgent + ' | ' + document.visibilityState;"
+                    "fetch('/witness/page').catch(() => { });");
                 if (suite)
                     return;
                 suite.emplace(app, *service, runner, ui);

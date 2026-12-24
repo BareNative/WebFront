@@ -371,6 +371,10 @@ to a `BasicWF` by [`WKWebViewFrontendWithOptions`](WKWEBVIEW.md#window-visibilit
 the application's own loop opens it. WebKitGTK and CEF have no hidden mode: with them, a script runs only while a window of
 the application is visible, and a headless application refuses. A window that WebFront cannot hide is never faked.
 
+A script in a visible window runs in a frame of one transparent pixel. In a hidden window, the engine may give the script what the
+machine has left (WebView2 lowers the priority of the processes that show nothing): on a busy machine, leave it a longer
+`Limits::duration`, or keep a window visible.
+
 **Nothing bounds the memory of a script.** `Limits::duration` ends the call, not what the engine does with what the script
 allocated: with WKWebView, WebKitGTK and WebView2, a script that allocates without end got the web process killed, and the
 application's window with it, or left its page unresponsive ([observed by engine](PROJECT_STATUS.md#scripts-of-an-agent-isolation-by-engine)). Since a
