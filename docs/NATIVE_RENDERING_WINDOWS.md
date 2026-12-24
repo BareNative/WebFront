@@ -82,6 +82,8 @@ The [services common to the desktop adapters](NATIVE_RENDERING.md#window-service
   `resize()` leaves full screen first.
 - `Options::darkTheme` makes the title bar dark (`DWMWA_USE_IMMERSIVE_DARK_MODE`, Windows 10 20H1 or later) and is the
   `PreferredColorScheme` of the WebView2 profile, so views that share a profile folder share it.
+  The page is also told by an emulation of `prefers-color-scheme`: runtime 158 takes the scheme of the profile and leaves the
+  page with the theme of the system. A frame that the browser runs in a process of its own (another site) may keep the latter.
 - `renderContent()` asks the compositor for the window (`PrintWindow` with `PW_RENDERFULLCONTENT`), so another window may
   cover it, but a minimized or hidden one is refused.
 
