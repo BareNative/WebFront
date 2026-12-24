@@ -151,7 +151,7 @@ jobs of pull requests they took 440 s of the 1437 s of worker time, and 454 s of
 
 A pull request into `develop` runs them in the Linux job, and on Windows and macOS only when it changes one of their inputs: the
 scripts and the starters (`js/`, `examples/life/`), their specs and fixtures, the C++ side of the developer environment and of the
-PTY, the build system or the workflow. A push to `develop`, the weekly run and the full tier run them on the three systems, so a
+PTY, the build system, the lines that declare them in `test/web/CMakeLists.txt` and `test/unit/CMakeLists.txt`, or the workflow. A push to `develop`, the weekly run and the full tier run them on the three systems, so a
 fault that only Windows shows in a journey, from a change outside these inputs, appears after the merge.
 
 Windows and macOS always keep the unit tests, the shared Jasmine suite in the native engine, the lifecycle and the surfaces of the
