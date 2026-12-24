@@ -73,6 +73,7 @@ webFront.ready.then(() => webFront.cppFunction('ui.ready')());
 struct Options {
     double      seconds{4};
     bool        cpu{false};
+    std::string expectRefusal{};  ///< The words of the cause a refusal of the shared images must hold, or the run proves nothing (77).
     bool        fallback{false};
     bool        block{false};
     bool        animated{false};
@@ -466,7 +467,7 @@ int run(const Options& options) {
             return 1;
         }
         std::cerr << "accelerated painting is unavailable: " << why << '\n';
-        if (!options.fallback)
+        if (!options.fallback || !why.contains(options.expectRefusal))
             return unavailable;
         // The application lists the CPU path: it asks for it by name, nothing changes path by itself (ADR-031).
         std::cerr << "falling back to uploaded pixels, as asked\n";
@@ -482,6 +483,10 @@ int run(const Options& options) {
             std::cerr << "the CPU path is unavailable too\n";
             return 1;
         }
+    }
+    if (composition == graphics::Composition::uiTexture && !options.expectRefusal.empty()) {
+        std::cerr << "NOT VERIFIED: this device takes the shared images, nothing was refused\n";
+        return unavailable;
     }
     if (composition == graphics::Composition::uiTexture)
         std::cout << "test image of four colours: imported by this device and read back\n";
@@ -1062,6 +1067,8 @@ int main(int argc, char** argv) {
             };
             if (argument == "--cpu")
                 options.cpu = true;
+            else if (argument == "--expect-refusal")
+                options.expectRefusal = value();
             else if (argument == "--fallback")
                 options.fallback = true;
             else if (argument == "--block")
@@ -1098,7 +1105,8 @@ int main(int argc, char** argv) {
                 options.capture = value();
             else {
                 std::cerr << "usage: " << argv[0]
-                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--popup] [--lose-device] [--kill-gpu-process] [--ime | --ime-inject | "
+                          << " [--cpu] [--fallback [--expect-refusal words]] [--block] [--animated] [--resize] [--popup] [--lose-device] [--kill-gpu-process] "
+                             "[--ime | --ime-inject | "
                              "--ime-check table|compose] [--scale s] "
                              "[--measure dir [--engine-only] "
                              "[--inputs]] [--seconds s] "
