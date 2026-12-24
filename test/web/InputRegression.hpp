@@ -228,13 +228,16 @@ inline int run(const Desktop& desktop, std::string_view mode) {
         expect("touch: two fingers on the scene are two contacts", "[seen.fingers,seen.down,seen.up,seen.go].join()", "3,2,2,1");
     }
     if (needs(static_cast<bool>(desktop.compose), "an input method composes in the field, then validates")) {
+        // Accents as their bytes in UTF-8: MSVC would write them in the code page of the machine.
         settle();
         desktop.click(60, 51);
         static_cast<void>(desktop.evaluate("document.getElementById('first').value=''; 'ok'"));
-        desktop.compose("e\u0301");
-        expect("the page shows what an input method composes", "[seen.composed,seen.compositions].join()", "e\u0301,0");
-        desktop.commit("\u00e9t\u00e9");
-        expect("an input method composes in the field, then validates", "[document.getElementById('first').value,seen.compositions].join()", "\u00e9t\u00e9,1");
+        desktop.compose("e\xcc\x81");
+        expect("the page shows what an input method composes", "[seen.composed,seen.compositions].join()", "e\xcc\x81,0");
+        desktop.commit("\xc3\xa9t\xc3\xa9");
+        expect("an input method composes in the field, then validates",
+               "[document.getElementById('first').value,seen.compositions].join()",
+               "\xc3\xa9t\xc3\xa9,1");
     }
     if (needs(static_cast<bool>(desktop.dragAndDrop), "drag and drop")) {
         settle();
@@ -488,14 +491,14 @@ inline int runRegions(const Desktop& desktop, const std::function<std::vector<we
         settle();
         desktop.click(60, 51);
         static_cast<void>(desktop.evaluate("document.getElementById('first').value=''; 'ok'"));
-        desktop.compose("e\u0301");
+        desktop.compose("e\xcc\x81");
         desktop.wheelDown(100, 270);
         const auto composing = read("[seen.composed,seen.compositions].join()");
-        desktop.commit("\u00e9t\u00e9");
+        desktop.commit("\xc3\xa9t\xc3\xa9");
         desktop.pump(500ms);
         auto value = read("document.getElementById('first').value");
         check("the wheel in the scene leaves the composition of the page's field alone",
-              composing == "e\u0301,0" && value == "\u00e9t\u00e9",
+              composing == "e\xcc\x81,0" && value == "\xc3\xa9t\xc3\xa9",
               composing + ", then '" + value + "'");
         // A press does not: mutter ends the composition at any press on the surface, whoever gets it
         // (meta_wayland_text_input_handle_event). The field keeps the keyboard and the input method.
@@ -505,7 +508,7 @@ inline int runRegions(const Desktop& desktop, const std::function<std::vector<we
         value = read("document.getElementById('first').value");
         collect();
         check("the input method still writes in the page's field after a press in the scene",
-              value == "\u00e9t\u00e9 encore" && count(gfx::PointerPhase::began) == 1,
+              value == "\xc3\xa9t\xc3\xa9 encore" && count(gfx::PointerPhase::began) == 1,
               "'" + value + "', " + inScene());
     }
     if (needs(static_cast<bool>(desktop.dragAndDrop), "drag and drop")) {
