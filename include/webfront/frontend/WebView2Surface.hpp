@@ -1476,6 +1476,13 @@ private:
         ComPtr<ICoreWebView2Profile> profile;
         if (self->dark && SUCCEEDED(self->view.As(&thirteenth)) && SUCCEEDED(thirteenth->get_Profile(&profile)))
             profile->put_PreferredColorScheme(*self->dark ? COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK : COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT);
+        // The profile's scheme is for the browser's own menus and dialogs too, but a runtime (158.0.4370) takes it and leaves the page with
+        // the theme of the system: the page is told by an emulation of its media feature, which its later navigations keep.
+        if (self->dark)
+            self->view->CallDevToolsProtocolMethod(L"Emulation.setEmulatedMedia",
+                                                   *self->dark ? LR"({"features":[{"name":"prefers-color-scheme","value":"dark"}]})"
+                                                               : LR"({"features":[{"name":"prefers-color-scheme","value":"light"}]})",
+                                                   nullptr);
         EventRegistrationToken token{};
         // Every navigation obeys the application's policy, as in the embedded frontends; a page cannot open another window.
         self->view->add_NavigationStarting(
