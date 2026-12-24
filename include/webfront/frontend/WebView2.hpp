@@ -867,9 +867,11 @@ private:
         }
     }
 
-    void restoreFocus() {
-        if (hasLiveController())
-            check(controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC), "restoring browser focus");
+    /// The engine refuses the focus of a view that cannot have it at that moment (hidden, or its window behind another one that
+    /// takes the keyboard). That ends nothing: the page has the focus again with the next WM_SETFOCUS, or when it is clicked.
+    void restoreFocus() noexcept {
+        if (hasLiveController() && FAILED(controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)))
+            trace("focus refused by the engine");
     }
 
     void startCaptures() noexcept {
