@@ -62,7 +62,7 @@ void start(void* viewController) {
     const auto bundle = std::filesystem::path(objc::utf8(objc::send(objc::send(objc::type("NSBundle"), "mainBundle"), "resourcePath")));
 
     webfront::log::setLogLevel(webfront::log::Warn);
-    static const auto console = webfront::log::addSinks(webfront::log::clogSink);
+    [[maybe_unused]] static const auto console = webfront::log::addSinks(webfront::log::clogSink);
 
     test        = std::make_unique<BrowserIntegrationTest>();
     suite       = std::make_unique<webfront::test::DirectSuite>(std::chrono::seconds(WEBFRONT_TEST_SECONDS));
