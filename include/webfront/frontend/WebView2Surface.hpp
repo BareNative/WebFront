@@ -30,6 +30,7 @@
     #include "../components/graphics/Desktop.hpp"
     #include "../components/graphics/NativeInput.hpp"
     #include "../components/graphics/OverlayMemory.hpp"
+    #include "../components/graphics/WindowCapture.hpp"
     #include "../ContentPolicy.hpp"
     #include "UIExecutor.hpp"
     #include "Win32Dpi.hpp"
@@ -43,6 +44,7 @@
     #include <cstdio>
     #include <cstdlib>
     #include <exception>
+    #include <expected>
     #include <filesystem>
     #include <format>
     #include <functional>
@@ -110,6 +112,9 @@ struct Options {
     /// 0xRRGGBB of the window where neither the scene nor the page has drawn: before the first frame, and around the two small
     /// squares `qualifyOverlay()` measures. An application gives the background of its page.
     std::uint32_t background{0x000000};
+    /// Set: the title bar is dark (true) or light (false), and the views report it as `prefers-color-scheme`. Empty: the title bar
+    /// is light and the views follow the session, as Windows and WebView2 do by themselves.
+    std::optional<bool> darkTheme{};
     /// Overlay only: leave the page with the opaque background WebView2 gives it, so that the measure of `qualifyOverlay()` can be seen to
     /// refuse a page that hides the scene. Never for an application.
     bool opaquePage{false};
@@ -404,6 +409,41 @@ public:
     void resize(int width, int height) {
         resizeScene(width, height);
     }
+    /// Makes the window cover its monitor, with no frame, or gives it back its place and size. Interface thread; nothing once the
+    /// window is closed.
+    void setFullscreen(bool on) {
+        if (!top || closedFlag || on == full)
+            return;
+        const DpiScope dpiScope;
+        if (on) {
+            before.length = sizeof before;
+            if (!GetWindowPlacement(top, &before))
+                return;
+            full       = true;
+            frameStyle = GetWindowLongPtrW(top, GWL_STYLE);
+            SetWindowLongPtrW(top, GWL_STYLE, frameStyle & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
+            coverMonitor();
+        } else {
+            full = false;
+            SetWindowLongPtrW(top, GWL_STYLE, frameStyle);
+            SetWindowPlacement(top, &before);
+            SetWindowPos(top, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        }
+        onWindowChange();
+    }
+    /// Whether the window covers its monitor now. Interface thread.
+    [[nodiscard]] bool isFullscreen() const noexcept {
+        return full && !closedFlag;
+    }
+    /// The title of the window, in UTF-8 as in the other adapters. Interface thread; nothing once the window is closed.
+    void setTitle(const std::string& title) {
+        if (top && !closedFlag)
+            SetWindowTextW(top, wv2::utf16(title).c_str());
+    }
+    /// The content of the window as Windows composites it, the scene and the page, without the frame. The window may be covered by
+    /// another one, but it must be shown and not minimized; `within` bounds the wait for that. Interface thread; it handles messages
+    /// meanwhile.
+    [[nodiscard]] std::expected<graphics::WindowCapture, std::string> renderContent(std::chrono::milliseconds within = std::chrono::seconds(10));
     /// The size of the scene window, in physical pixels, as the layout gave it.
     [[nodiscard]] std::pair<int, int> scenePixels() const {
         const DpiScope dpiScope;
@@ -479,8 +519,28 @@ private:
             if (const auto handle = target->load())
                 PostMessageW(handle, detail::messageDrain, 0, 0);
         });
+        if (settings.darkTheme) {
+            const BOOL dark = *settings.darkTheme ? TRUE : FALSE;
+            // DWMWA_USE_IMMERSIVE_DARK_MODE; a Windows that does not know it keeps its light title bar.
+            static_cast<void>(DwmSetWindowAttribute(top, 20, &dark, sizeof dark));
+        }
         resizeScene(settings.width, settings.height);
         center();
+    }
+
+    /// Places the full-screen window over the monitor it is on.
+    void coverMonitor() {
+        const DpiScope dpiScope;
+        MONITORINFO    monitor{};
+        monitor.cbSize = sizeof monitor;
+        if (GetMonitorInfoW(MonitorFromWindow(top, MONITOR_DEFAULTTONEAREST), &monitor))
+            SetWindowPos(top,
+                         HWND_TOP,
+                         monitor.rcMonitor.left,
+                         monitor.rcMonitor.top,
+                         monitor.rcMonitor.right - monitor.rcMonitor.left,
+                         monitor.rcMonitor.bottom - monitor.rcMonitor.top,
+                         SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
     }
 
     static void registerClasses() {
@@ -523,10 +583,19 @@ private:
                 case WM_SIZE:
                 case WM_SHOWWINDOW:
                 case WM_WINDOWPOSCHANGED:
+                    self->onWindowChange();
+                    break;
                 case WM_DISPLAYCHANGE:
+                    if (self->full)
+                        self->coverMonitor();
                     self->onWindowChange();
                     break;
                 case WM_DPICHANGED: {
+                    if (self->full) {  // it covers a monitor, whatever its scale is
+                        self->coverMonitor();
+                        self->onWindowChange();
+                        return 0;
+                    }
                     const auto* suggested = reinterpret_cast<const RECT*>(lParam);
                     SetWindowPos(handle,
                                  nullptr,
@@ -680,6 +749,7 @@ private:
         return static_cast<int>(std::lround(static_cast<double>(settings.panelWidth) * scaleOfWindow()));
     }
     void resizeScene(int width, int height) {
+        setFullscreen(false);  // a size of its own is not that of the monitor
         const DpiScope dpiScope;
         const auto     scale = scaleOfWindow();
         RECT           wanted{0, 0, static_cast<LONG>(std::lround(width * scale)) + panelPixels(), static_cast<LONG>(std::lround(height * scale))};
@@ -960,6 +1030,9 @@ private:
     std::string                               runtime;
     std::filesystem::path                     profile;
     bool                                      closedFlag{false};
+    bool                                      full{false};
+    LONG_PTR                                  frameStyle{0};  ///< The style and the place of the window, for when it leaves full screen.
+    WINDOWPLACEMENT                           before{};
     bool                                      holding{false};
     bool                                      announced{false};
     bool                                      layingOut{false};
@@ -1019,6 +1092,7 @@ public:
         state->parent   = owner.top;
         state->devTools = owner.settings.contentPolicy.devToolsEnabled;
         state->menus    = owner.settings.contentPolicy.contextMenusEnabled;
+        state->dark     = owner.settings.darkTheme;
         if (owner.settings.layout == Layout::overlay) {
             std::string why;
             if (!owner.ensureCompositor(why))
@@ -1234,6 +1308,7 @@ private:
         std::wstring                         url, script, html;
         bool                                 ownHtml{false};
         bool                                 devTools{false}, menus{false};
+        std::optional<bool>                  dark;  ///< `Options::darkTheme`.
         HWND                                 parent{nullptr};
         ComPtr<ICoreWebView2Environment>     environment;
         ComPtr<ICoreWebView2Controller>      controller;
@@ -1397,6 +1472,10 @@ private:
             settings->put_AreDevToolsEnabled(self->devTools ? TRUE : FALSE);
             settings->put_AreDefaultContextMenusEnabled(self->menus ? TRUE : FALSE);
         }
+        ComPtr<ICoreWebView2_13>     thirteenth;
+        ComPtr<ICoreWebView2Profile> profile;
+        if (self->dark && SUCCEEDED(self->view.As(&thirteenth)) && SUCCEEDED(thirteenth->get_Profile(&profile)))
+            profile->put_PreferredColorScheme(*self->dark ? COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK : COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT);
         EventRegistrationToken token{};
         // Every navigation obeys the application's policy, as in the embedded frontends; a page cannot open another window.
         self->view->add_NavigationStarting(
@@ -1732,6 +1811,59 @@ inline std::optional<std::uint32_t> Window::readDesktop(int x, int y) const {
     if (memory)
         DeleteDC(memory);
     ReleaseDC(nullptr, screen);
+    return result;
+}
+
+inline std::expected<graphics::WindowCapture, std::string> Window::renderContent(std::chrono::milliseconds within) {
+    const DpiScope dpiScope;
+    const auto     alive = aliveFlag;
+    for (const auto limit = std::chrono::steady_clock::now() + within; !shown() && std::chrono::steady_clock::now() < limit;) {
+        pumpFor(std::chrono::milliseconds(10));
+        if (!*alive)
+            return std::unexpected("the window was destroyed");
+        if (closedFlag)
+            break;
+    }
+    if (!shown())
+        return std::unexpected(closedFlag ? "the window is closed" : "the window is not shown, or it is minimized: Windows composites nothing of it");
+    RECT area{};
+    GetClientRect(top, &area);
+    graphics::WindowCapture result;
+    result.width  = static_cast<int>(area.right - area.left);
+    result.height = static_cast<int>(area.bottom - area.top);
+    result.scale  = scaleOfWindow();
+    if (result.width < 1 || result.height < 1)
+        return std::unexpected("the window has no pixel");
+    BITMAPINFO format{};
+    format.bmiHeader.biSize        = sizeof format.bmiHeader;
+    format.bmiHeader.biWidth       = result.width;
+    format.bmiHeader.biHeight      = -result.height;  // rows from the top
+    format.bmiHeader.biPlanes      = 1;
+    format.bmiHeader.biBitCount    = 32;
+    format.bmiHeader.biCompression = BI_RGB;
+    void*      bits                = nullptr;
+    const auto memory              = CreateCompatibleDC(nullptr);
+    const auto bitmap              = memory ? CreateDIBSection(memory, &format, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+    bool       drawn               = false;
+    if (bitmap && bits) {
+        const auto previous = SelectObject(memory, bitmap);
+        // PW_CLIENTONLY | PW_RENDERFULLCONTENT: what the compositor holds, swapchains and composition visuals included.
+        drawn = PrintWindow(top, memory, 0x1 | 0x2) != 0;
+        GdiFlush();
+        if (drawn) {
+            const auto* from = static_cast<const std::uint8_t*>(bits);
+            result.pixels.assign(from, from + static_cast<std::size_t>(result.width) * static_cast<std::size_t>(result.height) * 4);
+            for (std::size_t alpha = 3; alpha < result.pixels.size(); alpha += 4)
+                result.pixels[alpha] = 0xFF;  // GDI leaves the fourth byte undefined, and a window is opaque
+        }
+        SelectObject(memory, previous);
+    }
+    if (bitmap)
+        DeleteObject(bitmap);
+    if (memory)
+        DeleteDC(memory);
+    if (!drawn)
+        return std::unexpected("Windows did not give the content of the window (PrintWindow)");
     return result;
 }
 

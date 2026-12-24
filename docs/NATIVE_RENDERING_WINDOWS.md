@@ -73,6 +73,18 @@ The example's Vulkan engine takes it around each presentation.
 The web view is a column of `Options::panelWidth` logical units beside the scene; the scene takes the rest. Both are laid out on
 every resize. Windows reports no true occlusion by other windows: a window covered by another still counts as visible.
 
+## Window controls
+
+The [services common to the desktop adapters](NATIVE_RENDERING.md#window-services), on the interface thread:
+
+- `setFullscreen(true)` takes effect at once: the window loses its frame and covers the monitor it is on, the taskbar
+  included, and follows a change of the display. `setFullscreen(false)` gives back the place, the size and the state it had.
+  `resize()` leaves full screen first.
+- `Options::darkTheme` makes the title bar dark (`DWMWA_USE_IMMERSIVE_DARK_MODE`, Windows 10 20H1 or later) and is the
+  `PreferredColorScheme` of the WebView2 profile, so views that share a profile folder share it.
+- `renderContent()` asks the compositor for the window (`PrintWindow` with `PW_RENDERFULLCONTENT`), so another window may
+  cover it, but a minimized or hidden one is refused.
+
 ## The web view
 
 The view the session mounts is a WebView2 with its own temporary profile folder, removed with the window, and in InPrivate mode

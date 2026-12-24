@@ -33,6 +33,7 @@
 
 #include "../components/graphics/Desktop.hpp"
 #include "../components/graphics/NativeInput.hpp"
+#include "../components/graphics/WindowCapture.hpp"
 #include "../ContentPolicy.hpp"
 #include "../Platform.hpp"
 #include "UIExecutor.hpp"
@@ -49,6 +50,7 @@
 #include <exception>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -108,6 +110,11 @@ struct Options {
     int         height{640};
     int         panelWidth{360};  ///< The web view's width beside the scene.
     Layout      layout{Layout::panel};
+    /// Set: the window is dark (true) or light (false), title bar included, and the views report it as `prefers-color-scheme`. Empty:
+    /// the session decides.
+    std::optional<bool> darkTheme{};
+    /// 0xRRGGBB of the window where neither the scene nor the page has drawn, such as before the first frame. Empty: AppKit's.
+    std::optional<std::uint32_t> background{};
     /// Not empty: the window offers no surface and says this, as a host that cannot present (a conformance fixture, or a policy).
     std::string refuseSurface{};
     /// Behave as a machine with no Metal device: the offer is empty and says so. For tests of the diagnostic.
@@ -424,6 +431,31 @@ public:
         layoutPanes();
         tickOnce();
     }
+    /// Asks AppKit to put the window in full screen, in a Space of its own, or to bring it back. It is a request: the system animates
+    /// it, the geometry published to the session follows, and a request made during another one is ignored. Main thread; nothing once
+    /// the window is closed.
+    void setFullscreen(bool on) {
+        if (closedFlag || on == isFullscreen())
+            return;
+        // Full screen primary, which excludes the auxiliary behaviour of a discreet window.
+        msg<void>(window, "setCollectionBehavior:", (msg<unsigned long>(window, "collectionBehavior") & ~(1UL << 8)) | (1UL << 7));
+        msg<void>(window, "toggleFullScreen:", static_cast<id>(nullptr));
+    }
+    /// Whether the window is in full screen now, as AppKit says. Main thread.
+    [[nodiscard]] bool isFullscreen() const {
+        return !closedFlag && (msg<unsigned long>(window, "styleMask") & (1UL << 14)) != 0;
+    }
+    /// The title of the window, in UTF-8. Main thread; nothing once the window is closed.
+    void setTitle(const std::string& title) {
+        if (closedFlag)
+            return;
+        cocoa::Owned text(detail::nsString(title));
+        msg<void>(window, "setTitle:", text.value);
+    }
+    /// The content of the window as the window server composites it, the scene and the page, without the title bar. The window must be
+    /// shown and not miniaturized; `within` bounds the wait for that. A system that gives a process no image of its own window is
+    /// refused with that reason: nothing is returned without its scene. Main thread; it handles events meanwhile.
+    [[nodiscard]] std::expected<graphics::WindowCapture, std::string> renderContent(std::chrono::milliseconds within = std::chrono::seconds(10));
     /// The size of the scene view, in points, as the layout gave it.
     [[nodiscard]] std::pair<int, int> sceneSize() {
         const auto bounds = detail::boundsOf(sceneView);
@@ -544,6 +576,12 @@ private:
             cocoa::Owned title(detail::nsString(settings.title));
             msg<void>(window, "setTitle:", title.value);
         }
+        if (settings.darkTheme) {
+            cocoa::Owned name(detail::nsString(*settings.darkTheme ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua"));
+            msg<void>(window, "setAppearance:", msg(classNamed("NSAppearance"), "appearanceNamed:", name.value));
+        }
+        if (settings.background)
+            msg<void>(window, "setBackgroundColor:", colourOf(*settings.background));
         content = msg(msg(classNamed("NSView"), "alloc"), "initWithFrame:", bounds);
         msg<void>(window, "setContentView:", content);
         sceneView = msg(msg(classNamed("NSView"), "alloc"), "initWithFrame:", bounds);
@@ -598,6 +636,13 @@ private:
         });
     }
 
+    /// An autoreleased NSColor of 0xRRGGBB.
+    static id colourOf(std::uint32_t colour) {
+        const auto channel = [&](int shift) {
+            return static_cast<CGFloat>((colour >> shift) & 0xFFU) / 255.0;
+        };
+        return msg(classNamed("NSColor"), "colorWithSRGBRed:green:blue:alpha:", channel(16), channel(8), channel(0), static_cast<CGFloat>(1));
+    }
     [[nodiscard]] double backingScale() {
         const double scale = msg<double>(window, "backingScaleFactor");
         return scale > 0 ? scale : 1.0;
@@ -672,6 +717,8 @@ private:
         msg<void, unsigned long>(made, "setPixelFormat:", 80UL);  // MTLPixelFormatBGRA8Unorm
         msg<void, BOOL>(made, "setFramebufferOnly:", false);      // an engine may copy into its drawables
         msg<void, BOOL>(made, "setOpaque:", true);
+        if (settings.background)                                  // before the first drawable
+            msg<void>(made, "setBackgroundColor:", msg<void*>(colourOf(*settings.background), "CGColor"));
         layer = made;
         // A layer-hosting view: the layer is set before the view asks for one, and AppKit never replaces it.
         msg<void>(sceneView, "setLayer:", made);
@@ -861,6 +908,110 @@ private:
     std::optional<graphics::CreationTicket>   pendingTicket;
     std::optional<graphics::Geometry>         published;
 };
+
+namespace detail {
+
+/// What `renderContent()` needs of Core Graphics, found at run time: the window server's image of a window is deprecated in favour of
+/// ScreenCaptureKit, which asks the user for the permission to record the screen even for a window of the process.
+struct WindowImages {
+    void* module = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY | RTLD_LOCAL);
+    void* (*create)(CGRect, std::uint32_t, std::uint32_t, std::uint32_t) = find<decltype(create)>("CGWindowListCreateImage");
+    std::size_t (*width)(void*)                                          = find<decltype(width)>("CGImageGetWidth");
+    std::size_t (*height)(void*)                                         = find<decltype(height)>("CGImageGetHeight");
+    void (*releaseImage)(void*)                                          = find<decltype(releaseImage)>("CGImageRelease");
+    void* (*deviceRgb)()                                                 = find<decltype(deviceRgb)>("CGColorSpaceCreateDeviceRGB");
+    void (*releaseSpace)(void*)                                          = find<decltype(releaseSpace)>("CGColorSpaceRelease");
+    void* (*context)(void*, std::size_t, std::size_t, std::size_t, std::size_t, void*, std::uint32_t) = find<decltype(context)>("CGBitmapContextCreate");
+    void (*draw)(void*, CGRect, void*)                                                                = find<decltype(draw)>("CGContextDrawImage");
+    void (*releaseContext)(void*)                                                                     = find<decltype(releaseContext)>("CGContextRelease");
+
+    template <typename Function>
+    [[nodiscard]] Function find(const char* name) const {
+        return module ? reinterpret_cast<Function>(dlsym(module, name)) : nullptr;
+    }
+    [[nodiscard]] bool usable() const noexcept {
+        return create && width && height && releaseImage && deviceRgb && releaseSpace && context && draw && releaseContext;
+    }
+    static const WindowImages& get() {
+        static const WindowImages images;
+        return images;
+    }
+};
+
+}  // namespace detail
+
+inline std::expected<graphics::WindowCapture, std::string> Window::renderContent(std::chrono::milliseconds within) {
+    if (settings.discreet)
+        return std::unexpected("a discreet window is all but transparent: the system composites nothing to read");
+    const auto alive = aliveFlag;
+    const auto shown = [&] {
+        return !closedFlag && msg<BOOL>(window, "isVisible") && !msg<BOOL>(window, "isMiniaturized");
+    };
+    for (const auto limit = std::chrono::steady_clock::now() + within; !shown() && std::chrono::steady_clock::now() < limit;) {
+        pumpFor(std::chrono::milliseconds(10));
+        if (!*alive)
+            return std::unexpected("the window was destroyed");
+        if (closedFlag)
+            break;
+    }
+    if (!shown())
+        return std::unexpected(closedFlag ? "the window is closed" : "the window is not shown, or it is miniaturized");
+    const auto& images = detail::WindowImages::get();
+    if (!images.usable())
+        return std::unexpected("this system has no CGWindowListCreateImage: a process cannot read its own window");
+    // CGRectNull: the bounds of the window. kCGWindowListOptionIncludingWindow; kCGWindowImageBoundsIgnoreFraming (no shadow)
+    // | kCGWindowImageBestResolution.
+    constexpr auto nowhere = std::numeric_limits<CGFloat>::infinity();
+    const auto     image   = images.create(
+        CGRect{
+            {nowhere, nowhere},
+            {      0,       0}
+    },
+        1U << 3,
+        static_cast<std::uint32_t>(msg<long>(window, "windowNumber")),
+        1U | (1U << 3));
+    if (!image)
+        return std::unexpected("the window server gave no image of the window");
+    const auto frame = rectOf(window, "frame");
+    const auto area  = detail::boundsOf(content);
+    const auto wide = images.width(image), high = images.height(image);
+    const auto scale = frame.size.width > 0 ? static_cast<double>(wide) / frame.size.width : 1.0;
+    // The content is below the title bar.
+    graphics::WindowCapture result;
+    result.scale  = scale;
+    result.width  = std::min(static_cast<int>(wide), static_cast<int>(std::lround(area.size.width * scale)));
+    result.height = std::min(static_cast<int>(high), static_cast<int>(std::lround(area.size.height * scale)));
+    if (result.width < 1 || result.height < 1) {
+        images.releaseImage(image);
+        return std::unexpected("the window server gave an empty image of the window");
+    }
+    const auto stride = static_cast<std::size_t>(result.width) * 4;
+    result.pixels.assign(stride * static_cast<std::size_t>(result.height), 0);
+    const auto space = images.deviceRgb();
+    // kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little: B, G, R, A in memory.
+    const auto target = images.context(result.pixels.data(),
+                                       static_cast<std::size_t>(result.width),
+                                       static_cast<std::size_t>(result.height),
+                                       8,
+                                       stride,
+                                       space,
+                                       2U | (2U << 12));
+    if (target) {
+        // The origin of a bitmap context is at the bottom left, as the content is in the image: the title bar falls off the top.
+        images.draw(target,
+                    CGRect{
+                        {                         0,                          0},
+                        {static_cast<CGFloat>(wide), static_cast<CGFloat>(high)}
+        },
+                    image);
+        images.releaseContext(target);
+    }
+    images.releaseSpace(space);
+    images.releaseImage(image);
+    if (!target)
+        return std::unexpected("the image of the window could not be read");
+    return result;
+}
 
 /// @brief A container that is never offered a surface: the toolkit is missing or there is no WindowServer, and it says why.
 class UnavailableContainer final : public graphics::DesktopContainer {

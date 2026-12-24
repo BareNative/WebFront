@@ -117,6 +117,21 @@ the adapter of its platform when one was built; `-DWEBFRONT_ENABLE_NATIVE_RENDER
 native rendering example, and is off by default: the ordinary configuration needs no graphics SDK, and `GraphicsConsumer`
 checks that the headers need none either.
 
+### Window services
+
+The windows of the three desktop adapters also take the same few calls, so that an application does not write them per system
+(ADR-034). They belong to the interface thread, and do nothing once the window has closed.
+
+| Service | Effect |
+| --- | --- |
+| `Options::background` | `0xRRGGBB` where neither the scene nor the page has drawn, such as before the first frame. Black on Windows and the theme's colour elsewhere when it is not set |
+| `Options::darkTheme` | a dark or light window, `prefers-color-scheme` of the views included; the session decides when it is empty |
+| `setTitle(text)` | the title, in UTF-8 |
+| `setFullscreen(on)`, `isFullscreen()` | full screen and back; a request that Linux and macOS answer after some turns of the loop. The geometry is republished as for a resize |
+| `renderContent()` | the scene and the page as the window shows them, without its frame, as a `graphics::WindowCapture` (`WindowCapture.hpp`), or the reason why the system gave nothing |
+
+What differs from one system to the other is in each guide.
+
 ## Sequence 2: a mobile view that is recreated
 
 The application holds the `Session` outside the Activity (or the scene's view controller).
@@ -542,6 +557,7 @@ demonstrated, refused and not tested.
 | `RegionChannel.hpp` | `RegionChannel`, `regionSetOfPage` |
 | `OverlayMemory.hpp` | `OverlayMemory`, `overlayTextName`: the proof of an overlay kept from one start to the next, used by the Windows window ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#one-measure-for-several-starts)) |
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
+| `WindowCapture.hpp` | `WindowCapture`: what `renderContent()` of the desktop adapters gives |
 | `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
 | `ImageSink.hpp` | `ImageSink`, `DmabufFormat`, `DmabufImage`, `DmabufPlane`, `CpuImage`, `fourccArgb8888`, `fourccXrgb8888` (the surface of kind `imageSink`) |
 | `UiTexture.hpp` | `UiSize`, `UiRect`, `UiPixelFormat`, `UiSharedImage`, `UiSource`, `sizeOf`, `UiTexture`, `UiTextureFactory`, `UiLayer`, `UiImageId`, `UiViewToken`, `UiPublishError`, `UiPublishFailure`, `UiAcquireError`, `UiValidity`, `UiExchangeOptions`, `UiStatistics`, `UiFrame`, `UiTextureExchange` |

@@ -5,8 +5,8 @@
 // WebFront — tests/web
 // Role: A real AppKit window with a CAMetalLayer scene and a WKWebView lends a Metal surface to the graphics contract (ADR-031, #928).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes conformance, present, resize, zero-size, close-in-flight, target-lost, page, scale, command, absent; exit 77 when the machine lacks what a mode
-// proves
+// LLM: modes conformance, present, resize, zero-size, close-in-flight, target-lost, page, scale, window-controls, command, absent; exit 77 when the machine
+// lacks what a mode proves
 
 #include "../../examples/native-rendering/MacWindow.hpp"
 #include "../../examples/native-rendering/MetalEngine.hpp"
@@ -209,8 +209,7 @@ struct Running {
     gfx::Session                   session;
 };
 
-Running start() {
-    auto options = testOptions();
+Running start(cocoa::Options options = testOptions()) {
     if (!pthread_main_np())
         throw Failure{"the test runs on the main thread"};
     auto window = cocoa::Window::create(std::move(options));
@@ -600,6 +599,100 @@ int page() {
         require(run.window->viewAt(restored.origin.x + 5, 100) == "web", "the restored view of the session is not under the point");
         run.window->resize(1100, 640);
     }
+    return 0;
+}
+
+bool sameColour(std::uint32_t found, std::uint32_t wanted) {
+    for (int shift = 0; shift < 24; shift += 8)
+        if (std::abs(static_cast<int>((found >> shift) & 0xFF) - static_cast<int>((wanted >> shift) & 0xFF)) > 24)
+            return false;  // the window server converts to the colours of the display
+    return true;
+}
+
+/// The title, full screen and back, the theme, the background and the captured content of the window: the services the three
+/// adapters give under the same names. A discreet window is never put in full screen, nor captured.
+int windowControls() {
+    auto options        = testOptions();
+    options.title       = "caf\xC3\xA9";
+    options.darkTheme   = true;
+    options.background  = 0x204060;
+    const bool discreet = options.discreet;
+    auto       run      = start(std::move(options));
+    auto&      window   = *run.window;
+    auto       html     = window.mountHtml("<!doctype html><body style='margin:0;background:#e01010'></body>");
+    auto&      view     = static_cast<cocoa::View&>(*html);
+    require(pumpUntil(window,
+                      [&] {
+                          return !view.loading();
+                      }),
+            "the page never loaded");
+    const auto title = [&] {
+        return std::string(cocoa::msg<const char*>(cocoa::msg(window.nativeWindow(), "title"), "UTF8String"));
+    };
+    require(title() == "caf\xC3\xA9", "the title given at the start is not that of the window: " + title());
+    window.setTitle("renomm\xC3\xA9");
+    require(title() == "renomm\xC3\xA9", "the title did not change: " + title());
+    const auto dark = view.evaluate("String(matchMedia('(prefers-color-scheme: dark)').matches)");
+    require(dark && *dark == "true", "the page does not see the dark theme: " + dark.value_or("no answer"));
+
+    if (discreet) {
+        require(!window.renderContent(100ms), "a discreet window gave a content");
+        std::cout << "NOT VERIFIED: the windows of this session are discreet, neither the capture nor full screen is run\n";
+    } else {
+        // The scene, which no engine has painted yet, and the page beside it.
+        std::string found;
+        const bool  seen = pumpUntil(window, [&] {
+            const auto drawn = window.renderContent(1s);
+            if (!drawn) {
+                found = drawn.error();
+                return false;
+            }
+            const auto         panel = window.paneFrames().second;
+            const auto         scene = drawn->at(40, 40), page = drawn->at(panel.origin.x + panel.size.width / 2, panel.size.height / 2);
+            std::ostringstream text;
+            text << std::hex << "scene " << scene << ", page " << page << std::dec << " in " << drawn->width << 'x' << drawn->height;
+            found = text.str();
+            return sameColour(scene, 0x204060) && sameColour(page, 0xE01010);
+        });
+        if (!seen && showsNothing())
+            std::cout << "NOT VERIFIED: this session shows no window, the capture gave: " << found << '\n';
+        else
+            require(seen, "the captured content is not that of the window: " + found);
+        std::cout << "captured " << found << '\n';
+
+        const auto before = window.sceneSize();
+        window.setFullscreen(true);
+        const bool entered = pumpUntil(window, [&] {
+            return window.isFullscreen() && window.sceneSize().first > before.first;
+        });
+        if (!entered) {
+            // The window server of a session nobody sees may leave the request without an answer.
+            require(showsNothing(), "the window did not go to full screen");
+            std::cout << "NOT VERIFIED: this session gives no full screen\n";
+        } else {
+            window.pumpFor(1s);  // the end of the animation, before which a request is ignored
+            const auto sized = window.sceneSize();
+            require(pumpUntil(window,
+                              [&] {
+                                  const auto geometry = run.session.surface().snapshot().geometry;
+                                  return geometry && geometry->pixels().width == static_cast<int>(sized.first * geometry->scale + 0.5);
+                              }),
+                    "full screen did not reach the published geometry");
+            window.setFullscreen(false);
+            require(pumpUntil(window,
+                              [&] {
+                                  return !window.isFullscreen() && window.sceneSize() == before;
+                              }),
+                    "the window did not get its size back");
+        }
+    }
+    html.reset();
+    window.close();
+    window.pump();
+    window.setTitle("gone");
+    window.setFullscreen(true);
+    require(!window.isFullscreen(), "a closed window is in full screen");
+    require(!window.renderContent(100ms), "a closed window gave a content");
     return 0;
 }
 
@@ -1329,6 +1422,8 @@ int main(int argc, char** argv) {
             return present(nativerender::MetalEngine::Shading::cpu);
         if (mode == "gpu-frame")
             return gpuFrame();
+        if (mode == "window-controls")
+            return windowControls();
         if (mode == "resize")
             return resize();
         if (mode == "zero-size")
@@ -1359,7 +1454,8 @@ int main(int argc, char** argv) {
             return absent();
         std::cerr
             << "usage: wkwebview_surface "
-               "conformance|conformance-overlay|overlay-refused|overlay-control|overlay-declined|overlay-static-hud|overlay-animated-hud|present|resize|"
+               "conformance|conformance-overlay|overlay-refused|overlay-control|overlay-declined|overlay-static-hud|overlay-animated-hud|window-controls|"
+               "present|resize|"
                "zero-size|close-in-flight|target-lost|replaced-session|page|scale|command|input-regression|input-regression-overlay|input-regression-regions|"
                "absent\n";
         return 2;

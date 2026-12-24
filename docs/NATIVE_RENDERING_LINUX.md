@@ -76,7 +76,9 @@ republishes a new revision of the same generation; closing the window (`close-re
 asks GTK for its dark or light theme, title bar and `prefers-color-scheme` of the views included. The theme is a setting of
 the display, so it applies to every window of the process; left empty, the session decides. Full screen is a request to
 the compositor: it takes effect after some turns of the loop, the published geometry follows as for any resize, and a
-display without a window manager (a bare X server) ignores it.
+display without a window manager (a bare X server) ignores it. `Options::background` is the colour under the scene and the
+page, seen before the first frame, and `renderContent()` gives the content as GTK draws it (a `graphics::WindowCapture`). The
+[three desktop adapters](NATIVE_RENDERING.md#window-services) have these services under the same names.
 
 For what the adapter does not offer, `nativeHandle()` gives the `GtkWindow*` (#1051). It is an escape hatch: use it on the
 interface thread only, never keep it (it is null once the window has closed), and do not destroy the window, replace its
