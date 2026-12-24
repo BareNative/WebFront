@@ -1417,11 +1417,20 @@ HudRun hudRun(bool overlay, bool animated) {
     result.clicks = view.evaluate("String(window.clicks)", 5s).value_or("none");
     // The scene is on the screen: the pixel the engine drew, read from the desktop with the page above it.
     const auto before = engine->completedFrames();
+    const auto since  = std::chrono::steady_clock::now();
     window->pumpFor(1s);
     result.frames = static_cast<std::uint32_t>(engine->completedFrames() - before);
+    // A CPU that draws the scene in place of a GPU may take half a second for an image: the script blocks for as long as four of them.
+    require(pumpUntil(*window,
+                      [&] {
+                          return engine->completedFrames() >= before + 4;
+                      }),
+            "the engine hardly presents: " + std::to_string(engine->completedFrames() - before) + " images");
+    const auto block = std::max(1000ms, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since));
     // The page's script blocks for a while: the engine keeps presenting, which a composited page does not hold up.
     const auto blocked = engine->completedFrames();
-    static_cast<void>(view.evaluate("(function(){const end=performance.now()+1000;while(performance.now()<end){}return 1})()", 5s));
+    static_cast<void>(
+        view.evaluate("(function(){const end=performance.now()+" + std::to_string(block.count()) + ";while(performance.now()<end){}return 1})()", block + 5s));
     result.duringBlock = static_cast<std::uint32_t>(engine->completedFrames() - blocked);
     if (const auto colour = window->colourAt(static_cast<int>(400 * scale), static_cast<int>(300 * scale), true))
         result.scene = *colour;
