@@ -217,6 +217,9 @@ again after changing it.
   and a `PATH` without Homebrew. The windows of the tests are transparent and leave the keyboard alone
   (`WEBFRONT_TEST_DISCREET_WINDOWS`), but for four short cases. The jobs also boot an iOS simulator, and the desktop job installs
   `/Applications/webfront-life.app` and removes it.
+- A desktop job is only taken while the session shows windows: behind the lock screen, or under a full screen application, WebKit
+  suspends the pages and their tests time out. `serve.sh` opens a discreet window first, and waits when it is not shown;
+  locking the Mac during a job fails it.
 - The workflow must not change a self-hosted machine: `remove-node` only checks there, and Xcode is not switched.
 - A Mac that also serves another repository (LocalMind) runs one job at a time: each watcher holds `~/.macos-runner.lock`
   while its job runs, and waits otherwise.
