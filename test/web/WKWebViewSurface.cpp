@@ -669,18 +669,23 @@ int windowControls() {
         });
         if (!entered) {
             // The window server of a session nobody sees may leave the request without an answer.
-            require(showsNothing(), "the window did not go to full screen");
+            const auto now = window.sceneSize();
+            require(showsNothing(),
+                    std::format("the window did not go to full screen: {}, scene {} x {}, before {} x {}",
+                                window.isFullscreen() ? "it says it did" : "it says it did not",
+                                now.first,
+                                now.second,
+                                before.first,
+                                before.second));
             std::cout << "NOT VERIFIED: this session gives no full screen\n";
         } else {
-            window.pumpFor(1s);  // the end of the animation, before which a request is ignored
-            const auto sized = window.sceneSize();
             require(pumpUntil(window,
                               [&] {
                                   const auto geometry = run.session.surface().snapshot().geometry;
-                                  return geometry && geometry->pixels().width == static_cast<int>(sized.first * geometry->scale + 0.5);
+                                  return geometry && geometry->pixels().width == static_cast<int>(window.sceneSize().first * geometry->scale + 0.5);
                               }),
                     "full screen did not reach the published geometry");
-            window.setFullscreen(false);
+            window.setFullscreen(false);  // AppKit may still be animating the entry: the request is kept until it ends
             require(pumpUntil(window,
                               [&] {
                                   return !window.isFullscreen() && window.sceneSize() == before;
