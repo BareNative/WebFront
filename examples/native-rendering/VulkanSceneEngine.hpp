@@ -5,7 +5,7 @@
 // WebFront — examples
 // Role: The Vulkan engine of the common stage: it ray traces the Boing Ball in buffers of its own and gives them to the library's presenter.
 // Thread: worker-safe | Alloc: unrestricted
-// LLM: Windows and Linux with the same code; no window, swapchain nor DMA-BUF here: VulkanPresenter has them (ADR-034)
+// LLM: Windows, Linux and Android with the same code; no window, swapchain nor DMA-BUF here: VulkanPresenter has them (ADR-034)
 
 // What an application writes to show the images of its Vulkan engine: a device made with the extensions the presenter names, and one
 // call for each frame. The engines that present by themselves are VulkanEngine.hpp and VulkanDmabufEngine.hpp.
@@ -32,7 +32,7 @@
 #include <utility>
 #include <vector>
 
-#if WEBFRONT_TARGET_LINUX
+#if !WEBFRONT_TARGET_WINDOWS
     #include <dlfcn.h>
 #endif
 
@@ -72,7 +72,8 @@ public:
                                                                  .queue               = queue,
                                                                  .queueFamily         = family,
                                                                  .extensions          = extensions,
-                                                                 .queueLock           = &queueLock});
+                                                                 .queueLock           = &queueLock},
+                                                                {.format = redFirst ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM});
         if (!made)
             return made.error();
         presenter.emplace(std::move(*made));
@@ -126,7 +127,7 @@ public:
             presenter->stop();
     }
 
-    /// The pixels of `frame` (B, G, R, A in memory order) as the shader draws them, to compare them with the reference.
+    /// The pixels of `frame` (B, G, R, A in memory order, R, G, B, A on Android) as the shader draws them, to compare them with the reference.
     [[nodiscard]] std::expected<std::vector<std::uint32_t>, std::string> renderToMemory(const Frame& frame) {
         const auto index = freeSlot();
         if (!index)
@@ -166,6 +167,9 @@ public:
     }
 
 private:
+    /// The bytes that the windows of the system take: those of Android have no swapchain with blue first.
+    static constexpr std::uint32_t redFirst = WEBFRONT_TARGET_ANDROID ? 1 : 0;
+
     /// The push constants of BoingScene.comp.
     struct Constants {
         std::array<float, 4>         ball;
@@ -198,7 +202,11 @@ private:
         const auto module = LoadLibraryW(L"vulkan-1.dll");
         return module ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(reinterpret_cast<void*>(GetProcAddress(module, "vkGetInstanceProcAddr"))) : nullptr;
 #else
+    #if WEBFRONT_TARGET_ANDROID
+        void* module = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    #else
         void* module = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+    #endif
         return module ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(module, "vkGetInstanceProcAddr")) : nullptr;
 #endif
     }
@@ -442,7 +450,7 @@ private:
         const Constants constants{
             { scene.ball.x,  scene.ball.y,                            scene.ball.z, scene.spinCos},
             {scene.light.x, scene.light.y,                           scene.light.z, scene.spinSin},
-            {        width,        height, static_cast<std::uint32_t>(scene.glass),             0}
+            {        width,        height, static_cast<std::uint32_t>(scene.glass),      redFirst}
         };
         on<PFN_vkCmdBindPipeline>("vkCmdBindPipeline")(slot.commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         on<PFN_vkCmdBindDescriptorSets>("vkCmdBindDescriptorSets")(slot.commands, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &slot.set, 0, nullptr);

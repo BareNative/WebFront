@@ -6,7 +6,7 @@ own scene, with its own GPU device and at its own rate, into a surface of a host
 SDK, JNI, UIKit nor CEF.
 
 **What this delivers is the contract and its first desktop adapters** (Linux, macOS and Windows, #901), not a port to every host: the desktop
-adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), the [interface texture](INTERFACE_TEXTURE.md) of a windowless CEF view is supported on one Linux configuration, with uploaded pixels elsewhere on Linux (#903), there is no Android or iOS adapter (#904), and the displayed
+adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), the [interface texture](INTERFACE_TEXTURE.md) of a windowless CEF view is supported on one Linux configuration, with uploaded pixels elsewhere on Linux (#903), Android has its first adapter, run on an emulator only ([Android](ANDROID.md#a-native-scene-with-the-page)), and iOS none (#904), and the displayed
 rate was measured on 60 Hz screens only ([matrix](NATIVE_RENDERING_MATRIX.md#displayed-cadence-and-latency)). See [what is verified](#what-is-verified).
 
 The application side, with an engine thread, commands and telemetry, is the [native rendering example](NATIVE_RENDERING_EXAMPLE.md).
@@ -96,8 +96,8 @@ An application that lives in a loop of its own does not use this window: it atta
 
 ## Presenting from Vulkan
 
-`components/graphics/VulkanPresenter.hpp` shows the final image of a Vulkan engine in the surface it borrowed, on Windows and
-Linux, with the same code (ADR-034). The engine keeps its instance, its device and its queue, and lends them; the presenter owns
+`components/graphics/VulkanPresenter.hpp` shows the final image of a Vulkan engine in the surface it borrowed, on Windows,
+Linux and Android, with the same code (ADR-034). The engine keeps its instance, its device and its queue, and lends them; the presenter owns
 what links an image to the screen: the swapchain of the window, the ring of exported DMA-BUF images, or the buffer of a copy by
 the CPU. It needs the Vulkan headers, and links nothing.
 
@@ -134,7 +134,7 @@ if (auto lease = surface.borrow()) {
 - **The image is copied, on the GPU**, by a command submitted after those of the engine: an image (`VulkanImage`) or a buffer that
   a shader wrote (`VulkanBuffer`). An engine that wants to save that copy borrows the surface and presents by itself.
 - **The bytes are never converted.** The images are B8G8R8A8 or R8G8B8A8, UNORM or SRGB (`Options::format`), as they must be
-  shown, with an alpha of 1.
+  shown, with an alpha of 1. A window of Android takes R8G8B8A8 only, one of Windows usually B8G8R8A8.
 - **A frame that is not shown is either transient or a failure.** Transient: the window was resized, hidden or replaced
   meanwhile, or the host still reads every image; draw the next one. In both cases `done` does not run, and the image is still
   the engine's.
@@ -278,24 +278,23 @@ The application holds the `Session` outside the Activity (or the scene's view co
    suspends, then **waits until idle** (the loop of step 3), then runs the engine's quiescence before returning.
    `awaitIdle` counts surface borrows only: quiescence is the application's own operation, which returns once the engine
    acknowledged the suspension, will submit nothing before the resume, and its queues are empty.
-3. `surfaceDestroyed`: suspend, then `surfaceLost`, then **wait until idle before returning**. `events` is what the
-   callback's container received, `current` what the adapter's current container received; they differ for a late callback
-   of a container that a remount left. Such a container's notifications are ignored, its surface already revoked, but the
-   engine may still hold a borrow of it: without suspending the current one, `awaitIdle` would answer `presenting` at
-   once. It is already suspended after `onPause`; if the application was not paused, call `current->resume()` afterwards.
+3. `surfaceDestroyed`: `surfaceLost`, then **wait until that surface was given back before returning**. `events` is what the
+   callback's container received. It answers for its own surface even once a remount left that container or the session was
+   detached: its notifications are ignored then, its surface already revoked, but the engine may still hold a borrow of it.
 
 ```cpp
-static_cast<void>(current->suspend());                      // the adapter's current container: nothing is lent meanwhile
 static_cast<void>(events->surfaceLost(generation, "surfaceDestroyed"));  // ignored if that container was left
 for (;;) {
-    const auto status = session.awaitIdle(std::chrono::milliseconds(100));
-    if (status == IdleStatus::idle)
-        break;                                               // the only answer that allows returning
-    if (status != IdleStatus::timedOut)
+    const auto status = events->awaitRelease(generation, std::chrono::seconds(1));
+    if (status && *status == IdleStatus::idle)
+        break;                                               // given back: the only answer that allows returning
+    if (!status || *status != IdleStatus::timedOut)
         std::abort();                                        // nothing was waited for: returning would be unsafe
     log("the engine still holds a borrow of the surface");
 }
 ```
+
+   The adapter of WebFront does it: [Android](ANDROID.md#a-native-scene-with-the-page).
 
 4. The Activity is recreated. Either the adapter keeps the view outside the Activity and keeps its container, and only
    announces the new surface: view and proof are unchanged. Or the view dies with the Activity: `containerLost()`, then
@@ -308,7 +307,8 @@ Two scenes are two sessions with no shared state.
 ## Release deadlines
 
 - Revocation is asynchronous: losing, replacing or detaching never waits for the engine.
-- `awaitIdle(timeout)` is the only wait, for a host whose system demands it. `idle`: nothing is borrowed and revoked
+- `awaitIdle(timeout)`, and `ContainerEvents::awaitRelease(generation, timeout)` for one surface, are the only waits, for a host whose
+  system demands them. `idle`: nothing is borrowed and revoked
   surfaces are released. `timedOut`: nothing was released under a borrow, and returning from a callback that removes the
   surface is not safe: wait again. `presenting`: the surface is still available; suspend or lose it first.
 - A release runs exactly once, on the interface thread. Close the loop only after `detach()` and `idle`: releases left
@@ -674,7 +674,8 @@ simulated by the compositor under Wayland only: the
 | | Status |
 | --- | --- |
 | Contract on the test host: window, loss during a frame, rotation, remount, failures, concurrency | simulated, unit tests on Linux, macOS and Windows |
-| Android Activity and two UIKit scenes | simulated on the test host; **no device, emulator, JNI or UIKit** |
+| Android activity, SurfaceView and TextureView, the page over the scene and beside it: conformance fixture on a double of the host, then pixels on the screen, touch in the page, hidden view, background, rotation, end ([Android](ANDROID.md#a-native-scene-with-the-page)) | real activity and real Vulkan engine on an API 35 emulator with a software GPU; **no physical device** |
+| Two UIKit scenes | simulated on the test host; **no simulator, device or UIKit** |
 | Proof of a hosted view through WebFront.js, reconnection included | real engine: the `hosted-view` lifecycle case of the embedded frontends |
 | Use from another CMake project, with its own host | `GraphicsConsumer` |
 | Input routing: coordinates, contact ownership, release causes, regions, bounded queue | simulated events, unit tests; compiled by `GraphicsConsumer` without any SDK |
@@ -690,7 +691,7 @@ simulated by the compositor under Wayland only: the
 | Windows overlay: a WebView2 composition controller in a DirectComposition tree over the scene window, offered only after a measured proof; refusal and panel fallback, input relay, static and animated HUD against the panel ([Windows overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md)) | real window, real Vulkan engine; one RTX 4060 Ti, one monitor; touch not exercised |
 | A displayed rate on Linux: compositor or window manager times on one 60 Hz screen, one AMD GPU ([Linux guide](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen)) | native Wayland and Xwayland; no real X11 session, no latency |
 | A displayed rate on macOS: the panel on one 60 Hz screen, one Apple M2 ([macOS guide](NATIVE_RENDERING_MACOS.md#measuring-the-window)) | camera changes posted to the controls; no system input |
-| Scan out on Windows, any rate above 60 Hz, or an Android or iOS surface | **not verified** |
+| Scan out on Windows, any rate above 60 Hz, the rate or the latency of an Android surface, or an iOS surface | **not verified** |
 
 [The matrix](NATIVE_RENDERING_MATRIX.md) says, for each configuration of the panel and of the HUD on the three systems, what is
 demonstrated, refused and not tested.
@@ -700,7 +701,7 @@ demonstrated, refused and not tested.
 | Header | Public names |
 | --- | --- |
 | `Capabilities.hpp` | `InputSupport`, `InputLimits`, `Composition`, `Presentation`, `InputRouting`, `Configuration`, `incompatibility`, `Offer`, `Request`, `Rejection`, `CapabilityError`, `Selection`, `Refusal`, `negotiate`, `toString` |
-| `Host.hpp` | `ViewId`, `Generation`, `CreationTicket`, `SurfaceKind`, `NativeSurface`, `SessionError`, `SessionResult`, `ViewRequest`, `MountedView`, `Subscription`, `ContainerEvents`, `SurfaceContainer` |
+| `Host.hpp` | `ViewId`, `Generation`, `CreationTicket`, `IdleStatus`, `SurfaceKind`, `NativeSurface`, `SessionError`, `SessionResult`, `ViewRequest`, `MountedView`, `Subscription`, `ContainerEvents`, `SurfaceContainer` |
 | `Geometry.hpp` | `LogicalRect`, `PixelRect`, `Insets`, `Rotation`, `Geometry` |
 | `Input.hpp` | `Point`, `PointerType`, `PointerPhase`, `ContactId`, `PointerEvent`, `GesturePhase`, `WheelEvent`, `GestureKind`, `GestureEvent`, `ScenePoint`, `scenePoint`, `ScenePointer`, `SceneWheel`, `SceneGesture`, `SceneInput`, `SceneInputQueue` |
 | `Regions.hpp` | `regionsVersion`, `maxRegions`, `maxRegionPosition`, `RegionKind`, `Region`, `RegionSet`, `RegionsVerdict`, `withinBounds` |
@@ -708,10 +709,11 @@ demonstrated, refused and not tested.
 | `Routing.hpp` | `Recipient`, `Route`, `ReleaseCause`, `RegionsState`, `InputRouter` |
 | `RegionChannel.hpp` | `RegionChannel`, `regionSetOfPage` |
 | `OverlayMemory.hpp` | `OverlayMemory`, `overlayTextName`: the proof of an overlay kept from one start to the next, used by the Windows window ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#one-measure-for-several-starts)) |
-| `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
+| `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `Lease`, `Surface` |
 | `SceneOpening.hpp` | `scene::Layout`, `Step`, `Refused`, `OpeningPlan`, `Opened`, `ScenePlatform`, `openScene`: the order and the fallbacks of the common window, over a description of a platform |
 | `webfront/frontend/SceneWindow.hpp` | `scene::Options`, `Window`, `EngineThread`, `adapter` (the namespace of the adapter of the target) |
-| `VulkanPresenter.hpp` | `VulkanPresenter`, `VulkanDevice`, `VulkanImage`, `VulkanBuffer` (Windows and Linux; needs the Vulkan headers) |
+| `VulkanPresenter.hpp` | `VulkanPresenter`, `VulkanDevice`, `VulkanImage`, `VulkanBuffer` (Windows, Linux and Android; needs the Vulkan headers) |
+| `webfront/frontend/AndroidScene.hpp`, `AndroidSurface.hpp` | `androidsurface::Layout`, `Placement`, `ScenePort`, `Options`, `pageUrl`, `Scene`; `attachScene`, `mainLoop` (Android, `WEBFRONT_EMBED_ANDROID_WEBVIEW`) |
 | `MetalPresenter.hpp` | `MetalPresenter`, `MetalTexture`, `MetalBuffer` (macOS, and the layer of a UIKit view, which no test covers yet) |
 | `NotPresented.hpp` | `NotPresented`, `PresenterStatistics`: what both presenters answer |
 | `WindowCapture.hpp` | `WindowCapture`: what `renderContent()` of the desktop adapters gives |

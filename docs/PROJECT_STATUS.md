@@ -38,7 +38,8 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
 - **Native rendering surfaces.** No configuration is qualified at 240 displayed frames a second; the
   [matrix](NATIVE_RENDERING_MATRIX.md) says what each system demonstrates, refuses and has not tested. The optional `components/graphics/` component fixes how a host lends a
   surface to an application's engine and how a hosted view proves itself ([guide](NATIVE_RENDERING.md), ADR-031). It is
-  verified on a test host that simulates a window, an Android Activity and UIKit scenes. Linux has a GTK 4 and
+  verified on a test host that simulates a window, an Android Activity and UIKit scenes. Android lends the surface of an activity
+  to a Vulkan engine, with the page over it or beside it, on an emulator only ([guide](ANDROID.md#a-native-scene-with-the-page)). Linux has a GTK 4 and
   WebKitGTK 6 window ([guide](NATIVE_RENDERING_LINUX.md)) that lends an image sink: `cpuImageCopy`, and `imageImport` only
   once a GPU DMA-BUF was imported and read back on that display (validated on Wayland and Xvfb, GL and Vulkan renderers). The
   example's Vulkan engine ray traces the scene on the GPU and hands it DMA-BUF images beside the page (one AMD GPU and

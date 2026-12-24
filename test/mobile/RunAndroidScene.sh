@@ -1,0 +1,169 @@
+#!/bin/bash
+# Installs the direct view test application on the connected emulator or device and drives its scene test from outside (AndroidSurface.hpp,
+# ADR-031): a Vulkan engine draws in the surface of an activity, under the page then beside it, in a SurfaceView then in a TextureView. The
+# pixels of the screen are compared with those the engine draws in memory; the surface goes and comes back while the engine draws, the
+# activity goes to the background and is recreated by a rotation, then ends and starts again in the same process.
+#   RunAndroidScene.sh <app-debug.apk> [adb serial]
+set -euo pipefail
+apk=$1
+adb=${ADB:-adb}
+[ -n "${2:-}" ] && adb="$adb -s $2"
+package=org.webfront.directview
+activity=$package/.SceneActivity
+screen=$(mktemp)
+
+cleanup() {
+    upright >/dev/null 2>&1 || true  # what the next test starts from
+    $adb shell cmd window user-rotation free </dev/null >/dev/null 2>&1 || true
+    $adb shell am force-stop $package </dev/null >/dev/null 2>&1 || true
+    rm -f "$screen"
+}
+trap cleanup EXIT
+
+report=
+look() { report=$($adb shell run-as $package cat files/scene.txt </dev/null 2>/dev/null | tr -d '\r' || true); }
+value() { local rest=";$report"; case "$rest" in *";$1="*) rest=${rest#*";$1="}; echo "${rest%%;*}" ;; esac; }
+order() { $adb shell am broadcast -a org.webfront.scene.ORDER -p $package --es order "$1" </dev/null >/dev/null; }
+fail() {
+    echo "$1"
+    look
+    echo "seen: $report"
+    $adb logcat -d </dev/null | grep -E ' (WebFront|chromium|AndroidRuntime|DEBUG|libc|vulkan) *:' | tail -40 || true
+    exit 1
+}
+# Waits until the values of the report satisfy the test expression $1, where @name stands for a value.
+await() {
+    local wanted=$1 name text
+    for _ in $(seq 1 90); do
+        look
+        text=$wanted
+        while [[ $text =~ @([a-z]+) ]]; do
+            name=${BASH_REMATCH[1]}
+            text=${text/@$name/\"$(value "$name")\"}
+        done
+        if [ -n "$report" ] && eval "[ $text ]" 2>/dev/null; then return 0; fi
+        sleep 0.5
+    done
+    fail "the application did not reach: $wanted"
+}
+# Turns the screen upright under the activity: a rotation asked over the home screen, which does not turn, is undone when it is left, and
+# would recreate the activity under test.
+upright() {
+    local turned
+    $adb shell am start -W -n $activity </dev/null >/dev/null
+    $adb shell cmd window user-rotation lock 0 </dev/null
+    for _ in $(seq 1 30); do
+        sleep 1
+        turned=$($adb shell dumpsys window displays </dev/null | tr -d '\r')
+        grep -q 'mCurrentRotation=ROTATION_0' <<<"$turned" && grep -q 'mUserRotation=ROTATION_0' <<<"$turned" && return 0
+    done
+    return 1
+}
+# The red, green and blue of a pixel of the screenshot: 16 bytes of header, then rows of R, G, B, A.
+pixel() { od -An -tu1 -j $((16 + ($2 * width + $1) * 4)) -N 3 "$screen"; }
+near() {
+    local x=$1 y=$2 red=$3 green=$4 blue=$5 tolerance=$6 r g b
+    read -r r g b <<<"$(pixel "$x" "$y")"
+    [ $((r > red ? r - red : red - r)) -le "$tolerance" ] && [ $((g > green ? g - green : green - g)) -le "$tolerance" ] && [ $((b > blue ? b - blue : blue - b)) -le "$tolerance" ] \
+        || { echo "pixel $x,$y of the screen is $r,$g,$b, not $red,$green,$blue"; return 1; }
+}
+# The still scene and the block of the page are on the screen, both at once: a frame may still be on its way when the picture is taken.
+photograph() {
+    local where at block found
+    order still
+    await '-n @expected -a -n @block'
+    where=$(value expected) at=$(value at) block=$(value block)
+    for _ in $(seq 1 10); do
+        sleep 0.5
+        $adb exec-out screencap </dev/null >"$screen"
+        width=$(od -An -tu4 -N 4 "$screen" | tr -d ' ')
+        found=$(
+            near "${block%,*}" "${block#*,}" 0 200 100 2 || true
+            for each in $where; do
+                IFS=, read -r x y red green blue <<<"$each"
+                near $((${at%,*} + x)) $((${at#*,} + y)) "$red" "$green" "$blue" 2 || true
+            done
+        )
+        [ -z "$found" ] && break
+    done
+    order go
+    [ -z "$found" ] || fail "$found"
+}
+
+$adb install -r "$apk" >/dev/null
+for variant in surface-over surface-beside texture-over texture-beside; do
+    texture=false beside=false
+    case $variant in texture-*) texture=true ;; esac
+    case $variant in *-beside) beside=true ;; esac
+    upright || fail "the screen did not come back upright"
+    $adb shell am force-stop $package </dev/null
+    $adb shell pm clear $package </dev/null >/dev/null 2>&1 || true
+    $adb logcat -c </dev/null || true
+    $adb shell am start -W -n $activity --ez texture $texture --ez beside $beside </dev/null >/dev/null
+    await '@state = available -a @presented -ge 10 -a @hellos = 1 -a @proven = 1'
+
+    # How often the window is drawn again while only the scene changes: never for a surface of its own, at each frame for a texture.
+    shown=$(value presented)
+    $adb shell dumpsys gfxinfo $package reset </dev/null >/dev/null
+    sleep 3
+    redrawn=$($adb shell dumpsys gfxinfo $package </dev/null | tr -d '\r' | sed -n 's/^Total frames rendered: //p' | head -1)
+    look
+    echo "$variant: $(($(value presented) - shown)) frames of the engine in 3 s, the window drawn ${redrawn:-?} times ($(value device))"
+
+    photograph
+    block=$(value block)
+    $adb shell input tap "${block%,*}" "${block#*,}" </dev/null
+    await '@touches = 1'
+
+    # The view of the scene is hidden while the engine draws, and shown again; the page stays. A SurfaceView loses its surface and makes
+    # another, a TextureView keeps the one it has: nothing is presented meanwhile in either.
+    for _ in 1 2 3; do
+        order hide
+        await '@shown = no'
+        shown=$(value presented)
+        sleep 1
+        look
+        [ $(($(value presented) - shown)) -le 1 ] || fail "$(($(value presented) - shown)) frames were presented in a hidden view"
+        order show
+        await '@shown = yes'
+        shown=$(value presented)
+        await "@presented -gt $((shown + 2))"
+    done
+    [ "$(value hellos)" = 1 ] || fail "the page was loaded again with the surface"
+    $texture || [ "$(value generation)" = 4 ] || fail "a SurfaceView hidden three times is at generation $(value generation), not 4"
+
+    # In the background nothing is presented; the return shows the same page.
+    $adb shell input keyevent KEYCODE_HOME </dev/null
+    await '@shown = no'
+    shown=$(value presented)
+    sleep 2
+    look
+    [ $(($(value presented) - shown)) -le 1 ] || fail "$(($(value presented) - shown)) frames were presented in the background"
+    $adb shell am start -n $activity --ez texture $texture --ez beside $beside </dev/null >/dev/null 2>&1
+    await "@state = available -a @presented -gt $((shown + 5))"
+    [ "$(value hellos)" = 1 ] && [ "$(value mounts)" = 1 ] || fail "the return from the background loaded or mounted the page again"
+
+    # A rotation: another activity, the same session, a new view proven, a surface of the new size.
+    generation=$(value generation)
+    $adb shell cmd window user-rotation lock 1 </dev/null
+    await "@mounts = 2 -a @state = available -a @generation -gt $generation -a @hellos = 2 -a @proven = 2"
+    size=$(value size)
+    [ "${size%x*}" -gt "$((${size#*x} / 2))" ] || fail "the surface is $size after the rotation"
+    shown=$(value presented)
+    await "@presented -gt $((shown + 5))"
+    photograph
+
+    # The end of the activity ends the session; the next activity of the process starts another. The home screen is upright, so the system
+    # may create the activity upright first and once more when the screen turns.
+    $adb shell input keyevent KEYCODE_BACK </dev/null
+    await '@state = detached'
+    shown=$(value presented)
+    $adb shell am start -n $activity --ez texture $texture --ez beside $beside </dev/null >/dev/null
+    await "@mounts -ge 3 -a @state = available -a @hellos -ge 3 -a @presented -gt $((shown + 5))"
+    [ "$(value failed)" = 0 ] || fail "$(value failed) frames failed"
+    [ "$(value late)" = 0 ] || fail "$(value late) frames were drawn for a surface that is not presentable"
+    if $adb logcat -d </dev/null | grep -E 'FATAL EXCEPTION|Fatal signal|still holds the surface'; then fail "the log tells of a failure"; fi
+    $adb shell am force-stop $package </dev/null
+    echo "$variant: pixels, touch, hidden three times, background, rotation and end"
+done
+echo "scene: a native surface under the page and beside it, in a SurfaceView and in a TextureView"

@@ -146,7 +146,9 @@ attente **bornée** (`awaitIdle(délai)`) sur le thread d'interface :
 
 `timedOut` n'autorise pas le retour d'un rappel qui retire la surface. Sur Android, l'adaptateur **atteint `idle` avant
 de rendre la main à `surfaceDestroyed`** : il répète l'attente, et le délai ne sert qu'à journaliser un moteur fautif ;
-un moteur qui ne rend jamais ses emprunts bloque le thread d'interface, comme il le bloquerait sans WebFront. Un hôte
+un moteur qui ne rend jamais ses emprunts bloque le thread d'interface, comme il le bloquerait sans WebFront.
+L'adaptateur ne tient pas la session, qui peut avoir changé de conteneur ou s'être détachée pendant une image : il attend la
+surface qu'il a annoncée, par sa génération (`ContainerEvents::awaitRelease(génération, délai)`), sans attendre celle d'un autre conteneur. Un hôte
 qui ne peut pas attendre n'offre pas de présentation native. En plus, l'adaptateur prend, quand il annonce la surface,
 **sa propre référence native** (`ANativeWindow_acquire`, rétention de la `CAMetalLayer`, référence sur l'objet du
 toolkit), qu'il rend dans `release` : un moteur qui enfreindrait ces règles reçoit une erreur du GPU plutôt qu'un accès
@@ -573,7 +575,8 @@ tardive), avec et sans remplacement de la vue, sans JNI, UIKit, GPU ni serveur.
 - **Coût accepté :** l'hôte écrit un adaptateur et fournit la fonction de libération de chaque surface.
 - **Risque :** un moteur qui ne rend pas ses emprunts retarde la libération ; l'attente bornée le signale sans forcer.
 - **Limites :** aucun frontend ne propose encore de surface (#901) ; le routage des entrées relève de #902 (section 10)
-  et la texture de l'IHM de la section 11 (#903) ; les ports mobiles de #904.
+  et la texture de l'IHM de la section 11 (#903). Android a un premier adaptateur (`frontend/AndroidSurface.hpp`, #904), exécuté sur émulateur
+  seulement ; iOS n'en a pas.
 
 ## Sources et vérification
 

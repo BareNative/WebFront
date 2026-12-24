@@ -781,6 +781,9 @@ public:
     gfx::SessionResult resume() override {
         return {};
     }
+    std::expected<gfx::IdleStatus, gfx::SessionError> awaitRelease(gfx::Generation, std::chrono::milliseconds) override {
+        return gfx::IdleStatus::idle;
+    }
 
     gtk::GenerationSink*         sink{nullptr};
     std::optional<gfx::Geometry> geometry;
