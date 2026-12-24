@@ -235,7 +235,93 @@ int firstFramePresentation(bool noFrame) {
     return 0;
 }
 
-// The engine refuses the focus of a view it does not show, as when another window takes the keyboard during the opening: the
+/// A controller whose engine refuses the focus, whatever the desktop shows: everything else fails too. It lives on the stack.
+struct RefusingController final : ICoreWebView2Controller {
+    int asked{0};
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** object) override {
+        *object = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return 1;
+    }
+    ULONG STDMETHODCALLTYPE Release() override {
+        return 1;
+    }
+    HRESULT STDMETHODCALLTYPE get_IsVisible(BOOL*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE put_IsVisible(BOOL) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE get_Bounds(RECT*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE put_Bounds(RECT) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE get_ZoomFactor(double*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE put_ZoomFactor(double) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE add_ZoomFactorChanged(ICoreWebView2ZoomFactorChangedEventHandler*, EventRegistrationToken*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE remove_ZoomFactorChanged(EventRegistrationToken) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE SetBoundsAndZoomFactor(RECT, double) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON) override {
+        ++asked;
+        return E_INVALIDARG;
+    }
+    HRESULT STDMETHODCALLTYPE add_MoveFocusRequested(ICoreWebView2MoveFocusRequestedEventHandler*, EventRegistrationToken*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE remove_MoveFocusRequested(EventRegistrationToken) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE add_GotFocus(ICoreWebView2FocusChangedEventHandler*, EventRegistrationToken*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE remove_GotFocus(EventRegistrationToken) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE add_LostFocus(ICoreWebView2FocusChangedEventHandler*, EventRegistrationToken*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE remove_LostFocus(EventRegistrationToken) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE add_AcceleratorKeyPressed(ICoreWebView2AcceleratorKeyPressedEventHandler*, EventRegistrationToken*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE remove_AcceleratorKeyPressed(EventRegistrationToken) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE get_ParentWindow(HWND*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE put_ParentWindow(HWND) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE NotifyParentWindowPositionChanged() override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE Close() override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE get_CoreWebView2(ICoreWebView2**) override {
+        return E_NOTIMPL;
+    }
+};
+
+// The engine may refuse the focus, as when another window takes the keyboard during the opening: the
 // window goes on, and its page is loaded.
 int refusedFocus() {
     using namespace webfront::frontend::detail::webview2;
@@ -251,16 +337,16 @@ int refusedFocus() {
     session->url                                                                       = L"http://127.0.0.1:9002/no-bridge.html";
     session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
     session->createWindow(true);
-    HRESULT refusal    = S_OK;
+    RefusingController refusing;
     session->viewReady = [&] {
-        check(session->controller->put_IsVisible(FALSE), "hiding the view");
-        refusal = session->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        const auto engine   = session->controller;
+        session->controller = &refusing;
         SendMessageW(session->window, WM_SETFOCUS, 0, 0);
-        check(session->controller->put_IsVisible(TRUE), "showing the view again");
+        session->controller = engine;
     };
     session->start(userDataFolder());
     session->run();
-    require(FAILED(refusal), "The engine gave the focus to a hidden view: this test no longer shows a refusal");
+    require(refusing.asked == 1, "The window did not give its focus to the view");
     return 0;
 }
 
