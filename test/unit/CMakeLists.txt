@@ -482,6 +482,10 @@ add_test(NAME FrontendConsumerConfiguration
         "-DTEST_GENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckFrontendConsumer.cmake)
 set_tests_properties(FrontendConsumerConfiguration PROPERTIES TIMEOUT 120)
+add_test(NAME VulkanHeadersDownload
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan-headers-download
+        -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckVulkanHeaders.cmake)
+set_tests_properties(VulkanHeadersDownload PROPERTIES TIMEOUT 60 LABELS configuration)
 # Read the actual target's launcher at generation time, including an explicitly
 # configured or auto-discovered cache. Do not depend on Cache.cmake's local variable.
 # The build smoke test opts out of detection to avoid SDK downloads after configuration;
