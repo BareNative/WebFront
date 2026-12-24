@@ -10,6 +10,10 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+### Changed
+
+- JSON strings are written and read by runs of ordinary characters instead of one temporary string per character: 1.5 to 8 times faster on a text of 1 MiB, for the file of the preferences, the inspectors and MCP (#1189)
+
 ## [1.7.0] - 2026-12-23
 
 WebFront 1.7.0 comes with developer environment 1.5.1. A page can manage the windows of its application, keep preferences and

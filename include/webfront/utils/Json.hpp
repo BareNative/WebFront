@@ -98,6 +98,14 @@ inline std::string toUtf8(std::uint32_t code) {
     return value;
 }
 
+/// How many characters at the start of `text` stand for themselves in a JSON string.
+inline std::size_t plainLength(std::string_view text) {
+    const auto special = std::ranges::find_if(text, [](char c) {
+        return c == '"' || c == '\\' || static_cast<unsigned char>(c) < 0x20;
+    });
+    return static_cast<std::size_t>(special - text.begin());
+}
+
 inline std::string quoted(char c) {
     constexpr std::string_view hexDigits = "0123456789abcdef";
     const auto                 code      = static_cast<unsigned char>(c);
@@ -113,8 +121,15 @@ inline std::string quoted(char c) {
 /// Quotes a string for JSON, escaping quotes, backslashes and control characters.
 inline std::string quote(std::string_view text) {
     std::string quoted = "\"";
-    for (const char c : text)
-        quoted += detail::quoted(c);
+    while (!text.empty()) {
+        const auto plain = detail::plainLength(text);
+        quoted          += text.substr(0, plain);
+        text.remove_prefix(plain);
+        if (text.empty())
+            break;
+        quoted += detail::quoted(text.front());
+        text.remove_prefix(1);
+    }
     return quoted += '"';
 }
 
@@ -151,9 +166,15 @@ public:
     std::string string() {
         expect('"');
         std::string value;
-        for (char c = next(); c != '"'; c = next())
+        while (true) {
+            const auto plain = text.substr(index, detail::plainLength(text.substr(index)));
+            value           += plain;
+            index           += plain.size();
+            const char c     = next();
+            if (c == '"')
+                return value;
             value += character(c);
-        return value;
+        }
     }
 
     /// Skips any value: object, array, string, number, true, false or null, checking its grammar.
