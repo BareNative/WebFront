@@ -10,6 +10,7 @@
 | 1.3 | 2026-12-17 | Proposée | Ambroise Leclerc | Texture de l'IHM d'une vue sans fenêtre (section 11) : ressource prêtée, copie du moteur, identité et invalidation, synchronisation, images en vol, voie CPU distincte (#1017, épique #903). | Branche `1017-ui-texture-adr` |
 | 1.4 | 2026-12-17 | Acceptée | Ambroise Leclerc | Texture de l'IHM (section 11) acceptée après les adaptateurs et les mesures ; 11.6 révisée : `uiTexture` est annoncée sur une plateforme qualifiée et vérifiée à la première image (#1024, épique #903). | Branche `1024-composition-measure` |
 | 1.5 | 2026-12-18 | Acceptée | Ambroise Leclerc | 11.6 : `uiTexture` reste provisoire jusqu'à une preuve (image d'essai importée par le moteur, couleurs relues), obtenue en parallèle du chargement de l'interface (#1075, épique #903). | Branche `1075-ui-texture-proof` |
+| 1.6 | 2026-12-25 | Proposée | Ambroise Leclerc | 10.8 : l'apparence des régions (boîte, rayon, opacité, étiquette) fait partie de leur publication, en version 2 du format, et l'application entend les régions acceptées (#1226). | Branche `1226-region-attributes` |
 
 ## État et chronologie
 
@@ -31,6 +32,9 @@ version 1.2 reste proposée.
 
 La version 1.5, **acceptée** le **2026-12-18**, rend `uiTexture` provisoire jusqu'à une preuve de la machine (11.6) ; le
 refus n'est plus laissé à la première image de l'interface.
+
+La version 1.6, **proposée** le **2026-12-25**, ajoute aux régions leur apparence (10.8), pour un moteur qui dessine sous
+les panneaux de la page. La publication de version 1 et le routage ne changent pas.
 
 ## Contexte
 
@@ -280,7 +284,7 @@ Une **publication** est la description complète, qui remplace la précédente, 
 
 | Champ | Sens |
 | --- | --- |
-| version | version du format (1) |
+| version | version du format (1, ou 2 avec l'apparence de 10.8) |
 | vue | prouvée par la connexion (`ui.viewGrant()`), jamais déclarée par la page |
 | génération, époque | la surface et la géométrie pour lesquelles la page a mesuré ; l'**époque** est un numéro de l'hôte, qui croît à chaque nouvelle génération et à chaque changement de taille, d'échelle, de rotation ou de marges |
 | document, séquence | identifiant tiré par chaque document chargé, et numéro croissant dans ce document |
@@ -323,6 +327,32 @@ porte identifiant, type de pointeur, phase, position logique, boutons, touches d
 Alt, Méta), pression si connue et horodatage, et chaque règle
 ci-dessus se vérifie par des événements simulés. Il vaut pour une texture de l'IHM (#903), où le moteur remet lui-même
 les entrées à la page, et pour les hôtes mobiles (#904).
+
+#### 10.8 Apparence des régions (version 1.6)
+
+En superposition, la page ne voit pas la scène : `backdrop-filter` n'y peut rien, et un panneau translucide qui floute la
+scène est dessiné par le moteur. Il lui faut, pour chaque panneau et à chaque image d'une transition, sa boîte, le rayon de
+ses coins et son opacité.
+
+**Ces attributs appartiennent à la publication des régions**, pas à un canal voisin. Les deux descriptions mesurent les
+mêmes éléments au même instant, dans le même repère et pour la même géométrie ; un second canal referait le document, la
+séquence, l'époque et le refus d'une autre vue, et pourrait décrire une autre image que les régions.
+
+- Un élément les donne s'il porte `data-webfront-region-tag` : boîte entière (la région n'en garde que la partie visible),
+  rayon tel qu'il est dessiné, opacité avec celle de ses ancêtres, et la valeur de l'attribut, que l'application interprète.
+- Une page qui n'étiquette rien publie la version 1, **à l'octet près** comme avant. La version 2 passe par une autre fonction
+  du pont. Une apparence en version 1 est hors bornes ; l'étiquette tient en 256 octets.
+- Un élément étiqueté qui ne prend pas le pointeur est publié avec le genre `visual` : dessiné, ignoré du routage. Un
+  panneau qui se ferme laisse ainsi la scène recevoir les contacts avant d'avoir disparu.
+- `RegionChannel::onRegions` donne sur le thread d'interface chaque publication acceptée, avec la géométrie pour laquelle elle
+  a été mesurée, puis **une fois** leur abandon (page fermée ou remplacée, publication refusée, surface perdue). Les refus
+  sont ceux de 10.4. Un changement de géométrie seul n'abandonne rien : la page republie aussitôt, et le fond d'un panneau
+  ne clignote pas pendant un redimensionnement.
+- Suivre une transition se demande (`follow: 'animations'`), au plus une publication par image. Par défaut, la page publie au
+  début et à la fin, ce qui suffit aux entrées.
+
+La publication arrive au moteur **après** que la page a mesuré : le fond dessiné suit le panneau avec au moins une
+image de retard. Rien n'est synchronisé entre les deux compositions.
 
 ### 11. Texture de l'IHM (version 1.3)
 
