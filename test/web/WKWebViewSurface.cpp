@@ -613,10 +613,14 @@ bool sameColour(std::uint32_t found, std::uint32_t wanted) {
 /// The title, full screen and back, the theme, the background and the captured content of the window: the services the three
 /// adapters give under the same names. A discreet window is never put in full screen, nor captured.
 int windowControls() {
-    auto options        = testOptions();
-    options.title       = "caf\xC3\xA9";
-    options.darkTheme   = true;
-    options.background  = 0x204060;
+    auto options       = testOptions();
+    options.title      = "caf\xC3\xA9";
+    options.darkTheme  = true;
+    options.background = 0x204060;
+    // Smaller than any screen: AppKit shrinks a window wider than its screen, then gives it the size it asked for when it leaves
+    // full screen (1100 points on the 1024 of a hosted machine), so its size before and after would differ.
+    options.width       = 900;
+    options.height      = 520;
     const bool discreet = options.discreet;
     auto       run      = start(std::move(options));
     auto&      window   = *run.window;
@@ -687,11 +691,17 @@ int windowControls() {
                               }),
                     "full screen did not reach the published geometry");
             window.setFullscreen(false);  // AppKit may still be animating the entry: the request is kept until it ends
-            require(pumpUntil(window,
-                              [&] {
-                                  return !window.isFullscreen() && window.sceneSize() == before;
-                              }),
-                    "the window did not get its size back");
+            const bool left  = pumpUntil(window, [&] {
+                return !window.isFullscreen() && window.sceneSize() == before;
+            });
+            const auto after = window.sceneSize();
+            require(left,
+                    std::format("the window did not get its size back: {}, scene {} x {}, before {} x {}",
+                                window.isFullscreen() ? "still in full screen" : "out of full screen",
+                                after.first,
+                                after.second,
+                                before.first,
+                                before.second));
         }
     }
     html.reset();
