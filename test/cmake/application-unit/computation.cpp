@@ -4,7 +4,7 @@
 //
 // WebFront — tests/cmake
 // Role: The source that keeps the level of the configuration.
-// Thread: worker-safe | Alloc: none
+// Thread: worker-safe | Alloc: zero-hot-path
 // LLM: never compiled; CheckApplicationUnit.cmake reads its options in compile_commands.json
 
 int computation();
