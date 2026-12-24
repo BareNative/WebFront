@@ -325,6 +325,7 @@ int run(const Options& options) {
         }
     } closing{rendering};
     std::unique_ptr<VulkanInterfaceEngine> engine;
+    std::string                            deviceName;
     /// An engine on a device of its own; empty when done, else why not.
     const auto openEngine = [&]() -> std::string {
         auto device = std::make_shared<VulkanInterfaceDevice>();
@@ -334,7 +335,8 @@ int run(const Options& options) {
         if (auto why = made->prepare(); !why.empty())
             return why;
         std::cout << "Vulkan device: " << device->name << '\n';
-        engine = std::move(made);
+        deviceName = device->name;
+        engine     = std::move(made);
         return {};
     };
     if (const auto why = openEngine(); !why.empty()) {
@@ -469,8 +471,8 @@ int run(const Options& options) {
         }
         std::cerr << "accelerated painting is unavailable: " << why << '\n';
         // On a machine with two GPUs the browser may have taken the other one: that refusal is no regression.
-        if (!options.supported.empty() && device->name.contains(options.supported) && !why.contains("another GPU")) {
-            std::cerr << "it is supported on " << device->name << ": this is a failure\n";
+        if (!options.supported.empty() && deviceName.contains(options.supported) && !why.contains("another GPU")) {
+            std::cerr << "it is supported on " << deviceName << ": this is a failure\n";
             return 1;
         }
         if (!options.fallback || !why.contains(options.expectRefusal))
