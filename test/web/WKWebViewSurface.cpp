@@ -10,6 +10,7 @@
 
 #include "../../examples/native-rendering/MacWindow.hpp"
 #include "../../examples/native-rendering/MetalEngine.hpp"
+#include "../driver/TestFrontend.hpp"
 #include "InputRegression.hpp"
 #include "WKWebViewInputLatency.hpp"
 #include <webfront/components/graphics/AdapterConformance.hpp>
@@ -70,6 +71,7 @@ void settle(cocoa::Window& window) {
 cocoa::Options testOptions() {
     cocoa::Options options;
     options.ignoreOcclusion = showsNothing();
+    options.discreet        = webfront::testdriver::discreetWindows();
     return options;
 }
 
@@ -632,7 +634,7 @@ int scale() {
 /// The page of the example, served by a real WebFront application to the web view that the window mounted, proves it is that view
 /// and gives a command to the scene that a real Metal engine presents; a refused value rejects the page's Promise.
 int command() {
-    const auto outcome = nativerender::runMacWindow(0, 1, 60, [](cocoa::Window& window, nativerender::Controls& controls) -> std::string {
+    const auto drive = [](cocoa::Window& window, nativerender::Controls& controls) -> std::string {
         const auto waitFor = [&](const std::string& expression, const std::string& expected) {
             return pumpUntil(
                 window,
@@ -714,7 +716,8 @@ int command() {
         if (controls.snapshot().first.camera.distance != 6)
             return "an interrupted zoom was sent later: distance " + std::to_string(controls.snapshot().first.camera.distance);
         return {};
-    });
+    };
+    const auto outcome = nativerender::runMacWindow(0, 1, 60, drive, {}, nativerender::MetalEngine::Shading::gpu, webfront::testdriver::discreetWindows());
     return outcome;
 }
 

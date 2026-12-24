@@ -383,7 +383,7 @@ struct Session {
             send<void>(presentTimer, "release");
             presentTimer = nullptr;
         }
-        if (options.visible)
+        if (options.visible && !options.discreet)
             send<void>(window, "setAlphaValue:", 1.0);
         trace("window shown");
         presentation.announce();
@@ -539,7 +539,7 @@ struct Session {
             attach(delegate, this);
             installed = true;
             send<void>(app, "setDelegate:", delegate);
-            send<BOOL>(app, "setActivationPolicy:", options.visible ? applicationActivationPolicy() : 2L);
+            send<BOOL>(app, "setActivationPolicy:", options.visible && !options.discreet ? applicationActivationPolicy() : 2L);
             installMenu();
             send<void>(app, "finishLaunching");
         } else {
@@ -589,7 +589,8 @@ struct Session {
         send<void>(view, "setInspectable:", static_cast<BOOL>(options.contentPolicy.devToolsEnabled));
         send<void>(view, "setNavigationDelegate:", delegate);
         send<void>(view, "setUIDelegate:", delegate);
-        window = send(send(type("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:", bounds, 15UL, 2UL, static_cast<BOOL>(false));
+        const auto windowClass = options.discreet ? reinterpret_cast<id>(cocoawindow::discreetWindowClass()) : type("NSWindow");
+        window                 = send(send(windowClass, "alloc"), "initWithContentRect:styleMask:backing:defer:", bounds, 15UL, 2UL, static_cast<BOOL>(false));
         if (!window)
             throw std::runtime_error("WKWebView: cannot create window (a WindowServer session is required)");
         send<void>(window, "setReleasedWhenClosed:", static_cast<BOOL>(false));
@@ -625,6 +626,7 @@ struct Session {
         control                    = std::make_unique<cocoawindow::CocoaWindowControl>(window, view, delegate);
         control->answerContextMenu = options.answerContextMenu;
         control->answerFileDialog  = options.answerFileDialog;
+        control->discreet          = options.discreet;
         control->modalPump         = [] {
             Object pool(send(type("NSAutoreleasePool"), "new"));
             uiExecutorHostOf<WKWebViewFrontend>().drain();
@@ -643,13 +645,18 @@ struct Session {
         trace("view created");
         if (options.visible) {
             // Nearly transparent, not hidden: an occluded window would suspend the page's animation frames.
-            send<void>(window, "setAlphaValue:", 0.01);
+            if (options.discreet) {
+                cocoawindow::makeDiscreet(window);
+                cocoawindow::keepUncovered(window);
+            } else
+                send<void>(window, "setAlphaValue:", 0.01);
             send<void>(window, "makeKeyAndOrderFront:", static_cast<id>(nullptr));
             // A satellite is a child of the first window, above it (NSWindowAbove). Only a window on screen: becoming a
             // child orders a window in, which would show a hidden one.
             if (secondary && windowOptions.satellite && ownerWindow)
                 send<void>(ownerWindow, "addChildWindow:ordered:", window, 1L);
-            send<void>(app, "activateIgnoringOtherApps:", static_cast<BOOL>(true));
+            if (!options.discreet)
+                send<void>(app, "activateIgnoringOtherApps:", static_cast<BOOL>(true));
             if (windowOptions.fullscreen)
                 static_cast<void>(control->setFullscreen(true));
             else if (windowOptions.maximized)
@@ -774,6 +781,8 @@ struct Session {
                     send<void>(panel, "release");
                     Block_release(handler);
                 };
+                if (options.discreet)
+                    cocoawindow::makeDiscreet(panel);
                 send<void>(panel, "beginSheetModalForWindow:completionHandler:", window, finished);
             } catch (...) {
                 if (retained)
@@ -840,6 +849,8 @@ struct Session {
                         send<void>(field, "release");
                     send<void>(alert, "release");
                 };
+                if (options.discreet)
+                    cocoawindow::makeDiscreet(send(alert, "window"));
                 try {
                     send<void>(alert, "beginSheetModalForWindow:completionHandler:", window, finished);
                 } catch (...) {
@@ -933,6 +944,8 @@ struct Session {
                     send<void>(panel, "release");
                     Block_release(handler);
                 };
+                if (options.discreet)
+                    cocoawindow::makeDiscreet(panel);
                 send<void>(panel, "beginSheetModalForWindow:completionHandler:", window, finished);
             } catch (...) {
                 if (retained)

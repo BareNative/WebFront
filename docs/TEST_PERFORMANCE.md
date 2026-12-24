@@ -62,6 +62,13 @@ Browser tests keep their windows visible by default on Windows and macOS. Their 
 `WEBFRONT_TEST_VISIBLE=1` is no longer needed. Reduce repeated openings by reusing a window, rather than hiding it.
 Linux's real windows remain on the suite's Xvfb display. Explicit tests of hidden-window behavior still use that option.
 
+On macOS, `WEBFRONT_TEST_DISCREET_WINDOWS=1` keeps the suite out of the way of the person using the machine: the windows are
+drawn but transparent, and leave the keyboard, the mouse and the front alone ([WKWebView](WKWEBVIEW.md#window-visibility)).
+The local Mac of the maintainer sets it (`.github/macos-runner`); hosted runners do not, so they still run the windows as an
+application opens them. `WKWebViewLifecycle-agent-application`, `-load-reveal` and `-present-timeout` ignore it, because the
+Dock policy and the window becoming opaque are what they check: each shows a window for a moment. `-window-context` opens a
+native menu, which AppKit cannot make transparent, for less than a tenth of a second.
+
 The six developer integration parts (`DeveloperBrowserIntegration`, `-scripts`, `-typescript`, `-jasmine`, `-terminal`,
 `-workspace`) are six processes, each with its project, origin and visible window, which CTest runs side by side.
 The shared window that hosted them as panes (`DeveloperBrowserSession`, #556) was retired by #570, because its gain was

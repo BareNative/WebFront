@@ -217,6 +217,7 @@ HOOK
     mkdir -p "$here/home"
     rm -rf "$here/runner/_work/WebFront" "$here/runner/_diag"
     rm -f "$here/runner/.runner" "$here/runner/.credentials" "$here/runner/.credentials_rsaparams"
+    # WEBFRONT_TEST_DISCREET_WINDOWS: the person at this Mac neither sees the windows of the tests nor loses the keyboard to them.
     # The windows the jobs open are only drawn on a display that is on. The runner itself needs nothing: the Mac is already held.
     caffeinate -u -t 5 &
     caffeinate -d -w $$ &
@@ -224,7 +225,7 @@ HOOK
     set -m   # a process group of its own, so that finish() can stop all of it
     (cd "$here/runner" && exec env -i HOME="$here/home" USER="$USER" LOGNAME="$USER" SHELL=/bin/bash LANG=en_US.UTF-8 TMPDIR="${TMPDIR:-/tmp}" \
         PATH="$here/tools:/usr/bin:/bin:/usr/sbin:/sbin" DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-        ACTIONS_RUNNER_HOOK_JOB_STARTED="$here/accept.sh" \
+        ACTIONS_RUNNER_HOOK_JOB_STARTED="$here/accept.sh" WEBFRONT_TEST_DISCREET_WINDOWS=1 \
         ./run.sh --jitconfig "$config") >"$here/runner.log" 2>&1 &
     runner_pid=$!
     set +m

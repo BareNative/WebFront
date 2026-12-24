@@ -10,6 +10,7 @@
 // ADR-017: one WKWebView, the HTTP bridge and public Cocoa message/evaluation APIs.
 // Kept in C++ like the adapter: Objective-C runtime calls and Clang Blocks, without ARC.
 
+#include "../driver/TestFrontend.hpp"
 #include "TransportBenchmark.hpp"
 
 #include <cstdio>
@@ -218,7 +219,8 @@ struct BenchmarkFrontend : webfront::frontend::WKWebViewFrontend {
     static void open(std::string_view address, std::string_view port, std::string_view page, const webfront::ContentPolicy& policy) {
         wk::initialize();
         wk::Object  pool(wk::send(wk::type("NSAutoreleasePool"), "new"));
-        wk::Session session(webfront::frontend::detail::applicationUrl(address, port, page), {.contentPolicy = policy});
+        wk::Session session(webfront::frontend::detail::applicationUrl(address, port, page),
+                            {.contentPolicy = policy, .discreet = webfront::testdriver::discreetWindows()});
         session.create();
         const auto channel = std::make_shared<DirectChannel>(session);
         channel->attach();

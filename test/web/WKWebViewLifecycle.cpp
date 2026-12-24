@@ -92,7 +92,7 @@ void nativeClose(bool quit) {
     const auto previousMenu     = send(app, "mainMenu");
     const auto previousDelegate = send(app, "delegate");
     {
-        Session session("http://127.0.0.1:0/", {.visible = webfront::testdriver::visibleWindows});
+        Session session("http://127.0.0.1:0/", {.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
         session.create();
         require(static_cast<bool>(send<BOOL>(session.window, "isVisible")) == webfront::testdriver::visibleWindows, "Window visibility option was ignored");
         // Exercise the real native entry points before any WebKit/bridge callback.
@@ -141,7 +141,9 @@ struct Listener {
 void startupTimeout() {
     // No accept/response: navigation stalls without relying on public networking.
     Listener                             listener;
-    webfront::frontend::WKWebViewOptions options{.startupTimeout = std::chrono::milliseconds(200), .visible = webfront::testdriver::visibleWindows};
+    webfront::frontend::WKWebViewOptions options{.startupTimeout = std::chrono::milliseconds(200),
+                                                 .visible        = webfront::testdriver::visibleWindows,
+                                                 .discreet       = webfront::testdriver::discreetWindows()};
     expectFailure(
         [&] {
             Frontend::open("127.0.0.1", listener.port, "index.html", options);
@@ -215,7 +217,8 @@ void settings() {
         Session session("http://127.0.0.1:9002/",
                         {
                             .contentPolicy = {.devToolsEnabled = enabled, .contextMenusEnabled = enabled},
-                            .visible       = webfront::testdriver::visibleWindows
+                            .visible       = webfront::testdriver::visibleWindows,
+                            .discreet      = webfront::testdriver::discreetWindows()
         });
         session.create();
         require(static_cast<bool>(send<BOOL>(session.window, "isVisible")) == webfront::testdriver::visibleWindows, "Window visibility option was ignored");
@@ -237,7 +240,9 @@ void translucentBackground() {
              {  "#123456", false},
              {"#123456ff", false}
     }) {
-        Session session("http://127.0.0.1:9002/", {.window = {.background = colour}, .visible = webfront::testdriver::visibleWindows});
+        Session session(
+            "http://127.0.0.1:9002/",
+            {.window = {.background = colour}, .visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
         session.create();
         require(static_cast<bool>(send<BOOL>(session.window, "isOpaque")) != translucent,
                 translucent ? "A translucent background left the window opaque" : "An opaque background made the window translucent");
@@ -305,7 +310,7 @@ void secondaryScheduling() {
     Object configuration(send(type("WKWebViewConfiguration"), "new"));
     if (!send<BOOL>(send(configuration.get(), "preferences"), "respondsToSelector:", sel_registerName("setInactiveSchedulingPolicy:")))
         return;  // macOS 13 has no policy but the default one
-    Session primary("http://127.0.0.1:0/", {.visible = webfront::testdriver::visibleWindows});
+    Session primary("http://127.0.0.1:0/", {.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
     primary.create();
     auto& windows   = Windows::instance();
     windows.primary = &primary;
@@ -325,7 +330,7 @@ void secondaryScheduling() {
 // A satellite is a child window of the first one, above it, until it closes; another secondary window is no one's child.
 void satelliteWindow() {
     Object  pool(send(type("NSAutoreleasePool"), "new"));
-    Session primary("http://127.0.0.1:0/", {.visible = true});
+    Session primary("http://127.0.0.1:0/", {.visible = true, .discreet = webfront::testdriver::discreetWindows()});
     primary.create();
     auto& windows   = Windows::instance();
     windows.primary = &primary;
@@ -362,7 +367,7 @@ void satelliteWindow() {
 
 void missingResponse() {
     Object  pool(send(type("NSAutoreleasePool"), "new"));
-    Session session("http://127.0.0.1:0/", {.visible = webfront::testdriver::visibleWindows});
+    Session session("http://127.0.0.1:0/", {.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
     session.create();
     send<void>(session.delegate, "webView:didFinishNavigation:", session.view, static_cast<id>(nullptr));
     require(session.closed && !session.loaded, "An internal error document was treated as a successful HTTP load");
@@ -375,7 +380,7 @@ void missingResponse() {
 
 void committedNavigation() {
     Object  pool(send(type("NSAutoreleasePool"), "new"));
-    Session session("http://127.0.0.1:9002/", {.visible = webfront::testdriver::visibleWindows});
+    Session session("http://127.0.0.1:9002/", {.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
     session.create();
     bool notified               = false;
     session.navigationCancelled = [&] {
@@ -403,7 +408,7 @@ void contentProcessTermination() {
         {9,                                                         "web content process terminated: reason 9"}
     };
     for (const auto& [reason, diagnostic] : reasons) {
-        Session session("http://127.0.0.1:0/", {.visible = webfront::testdriver::visibleWindows});
+        Session session("http://127.0.0.1:0/", {.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
         session.create();
         require(send<BOOL>(session.delegate, "respondsToSelector:", sel_registerName("_webView:webContentProcessDidTerminateWithReason:")),
                 "The delegate does not receive WebKit's termination reason");
@@ -415,7 +420,7 @@ void contentProcessTermination() {
             },
             diagnostic);
     }
-    Session session("http://127.0.0.1:0/", {.visible = webfront::testdriver::visibleWindows});
+    Session session("http://127.0.0.1:0/", {.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
     session.create();
     send<void>(session.delegate, "webViewWebContentProcessDidTerminate:", session.view);
     require(session.closed, "A terminated web content process without a reason did not end the session");
@@ -456,7 +461,7 @@ struct ScenarioFrontend : Frontend {
     static void open(std::string_view port, std::string_view page) {
         initialize();
         Object                               pool(send(type("NSAutoreleasePool"), "new"));
-        webfront::frontend::WKWebViewOptions options{.visible = webfront::testdriver::visibleWindows};
+        webfront::frontend::WKWebViewOptions options{.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()};
         if (configure)
             configure(options);
         Session session(webfront::frontend::detail::applicationUrl("127.0.0.1", port, page), options);
@@ -805,6 +810,66 @@ void replacedDownload() {
     std::filesystem::remove_all(folder);
 }
 
+/// A discreet window is on screen and drawn for its page, which finds itself visible and focused, but the person at the machine
+/// sees nothing of it, nor of its dialogs, and keeps the keyboard, the mouse and the front.
+void discreetWindow() {
+    Object             pool(send(type("NSAutoreleasePool"), "new"));
+    static std::string page, wrong;
+    static bool        sawPanel;
+    page.clear();
+    wrong.clear();
+    sawPanel                    = false;
+    ScenarioFrontend::configure = [](webfront::frontend::WKWebViewOptions& options) {
+        options.visible  = true;
+        options.discreet = true;
+    };
+    ScenarioFrontend::started = [](Session& session) {
+        Session* live  = &session;
+        auto     ticks = std::make_shared<int>(0);
+        auto     tick  = ^(id timer) {
+            const auto unseen = [](id window) {
+                return send<double>(window, "alphaValue") < 0.02 && send<BOOL>(window, "ignoresMouseEvents");
+            };
+            if (!unseen(live->window) || !send<BOOL>(live->window, "isVisible"))
+                wrong = "The window shows, takes the mouse or is not on screen";
+            if (send<long>(live->window, "level") < 3L)
+                wrong = "Another window can cover the window, which would stop its drawing";
+            if (send<BOOL>(live->app, "isActive") || send<long>(live->app, "activationPolicy") != 2L)
+                wrong = "The application took the front or a Dock tile";
+            const auto sheets = send(live->window, "sheets");
+            if (send<unsigned long>(sheets, "count") > 0) {
+                sawPanel = true;
+                if (!unseen(send(sheets, "objectAtIndex:", 0UL)))
+                    wrong = "The dialog shows or takes the mouse";
+            }
+            // 100 ticks of 0.1 s: the first launch of the web content process can be slow.
+            if (++*ticks > 100 || !wrong.empty() || sawPanel) {
+                send<void>(timer, "invalidate");
+                send<void>(live->window, "close");
+                return;
+            }
+            if (page == "visible,true,drawn") {
+                static_cast<void>(live->control->showFileDialog({}, [](std::vector<std::filesystem::path>) { }));
+                return;
+            }
+            // Frames are only counted where the engine draws the page.
+            Object code(text("if (!window.frames_) { window.frames_ = 1; const f = () => { ++window.frames_; requestAnimationFrame(f); }; f(); }"
+                             "document.title = [document.visibilityState, document.hasFocus(), window.frames_ > 10 ? 'drawn' : 'still'].join()"));
+            send<void>(live->view, "evaluateJavaScript:completionHandler:", code.get(), static_cast<id>(nullptr));
+            page = utf8(send(live->view, "title"));
+        };
+        send(type("NSTimer"), "scheduledTimerWithTimeInterval:repeats:block:", 0.1, static_cast<BOOL>(true), tick);
+    };
+    {
+        ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
+        app.show("first-frame.html");
+    }
+    resetScenario();
+    require(wrong.empty(), wrong.c_str());
+    require(page == "visible,true,drawn", ("The page of a discreet window is suspended or has no focus: " + page).c_str());
+    require(sawPanel, "The file dialog did not open");
+}
+
 void nativeEarlyClose() {
     nativeClose(false);
 }
@@ -877,6 +942,7 @@ int main(int argc, char** argv) {
             {           "hidden-secondary",           hiddenSecondary},
             {       "secondary-scheduling",       secondaryScheduling},
             {           "satellite-window",           satelliteWindow},
+            {            "discreet-window",            discreetWindow},
             {     "translucent-background",     translucentBackground},
             {      "navigation-diagnostic",      navigationDiagnostic},
             {           "missing-response",           missingResponse},
