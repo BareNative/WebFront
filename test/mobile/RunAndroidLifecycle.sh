@@ -70,9 +70,15 @@ case "$report" in *"background,memory,foreground,"*) ;; *) echo "missing: events
 # The process dies while the application is in the background; the system restores the task with the state the activity saved.
 echo "process death: the task is restored"
 $adb shell input keyevent KEYCODE_HOME </dev/null
-sleep 2
-$adb shell am kill $package </dev/null
-sleep 2
+# `am kill` ends only a process that the system can already do without: on a slow emulator the activity is still leaving the screen, and the
+# process that stays would restore nothing. Ask again until it is gone.
+gone=
+for _ in $(seq 1 30); do
+    sleep 1
+    $adb shell am kill $package </dev/null
+    [ -z "$($adb shell pidof $package </dev/null | tr -d '\r')" ] && { gone=yes; break; }
+done
+[ -n "$gone" ] || { echo "the process stayed alive in the background"; exit 1; }
 $adb shell am start -n $activity </dev/null >/dev/null
 if await "restoredUi=" lifecycle-restored.txt; then
     sleep 1
