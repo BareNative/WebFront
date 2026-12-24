@@ -111,6 +111,10 @@ relie une image finale à l'écran : swapchain, anneau d'images exportées, tamp
 - **La sonde d'import** (`graphics::ImportProbe`) est fournie par le présentateur et donnée à `open()`. L'application n'y
   voit ni fourcc ni modifier.
 
+Le présentateur Metal suit les mêmes règles, avec trois différences qui viennent du système : il ne demande qu'une file de
+commandes ; la couche prend le périphérique, le format et la taille des images du moteur, et le compositeur les met à l'échelle ;
+le bail rentre à la fin de chaque image, parce que Metal garde lui-même la couche tant qu'une image est en route.
+
 Les types Vulkan passent par des identifiants opaques dans l'interface neutre. Seul `VulkanPresenter.hpp` inclut les en-têtes
 de Vulkan, et toutes ses fonctions viennent du `vkGetInstanceProcAddr` du moteur : rien n'est lié.
 
