@@ -236,13 +236,13 @@ int glass() {
             const auto geometry                                 = stage.window.surface().snapshot().geometry;
             if (seen.empty() || !geometry || view <= 0 || closed != 0)
                 return false;
-            const auto  scale = geometry->pixels().width / view;
-            const auto& panel = seen.back();
-            const auto  near  = [&](float drawn, double shown) {
+            const auto  scale   = geometry->pixels().width / view;
+            const auto& panel   = seen.back();
+            const auto  matches = [&](float drawn, double shown) {
                 return std::abs(static_cast<double>(drawn) - shown * scale) < 1;
             };
-            return panel.opacity >= 1 && near(panel.x, left) && near(panel.y, top) && near(panel.width, width) && near(panel.height, height)
-                   && near(panel.radius, 12);
+            return panel.opacity >= 1 && matches(panel.x, left) && matches(panel.y, top) && matches(panel.width, width) && matches(panel.height, height)
+                   && matches(panel.radius, 12);
         };
         if (!follow(under))
             return "the engine was not told where the panel is";
