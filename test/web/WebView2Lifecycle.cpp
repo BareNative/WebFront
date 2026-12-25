@@ -477,18 +477,23 @@ int refusedView() {
     return 0;
 }
 
-// A view that never comes is reported with the engine's reason: at once when asking again cannot help, else after the last try.
+// A view that never comes is reported with the engine's reason: at once when asking again cannot help, else after the last try, or
+// at the deadline of the window when the engine says that the profile is busy: its former browser ends when it can.
 int refusedViewForGood() {
     using namespace webfront::frontend::detail::webview2;
     Apartment apartment;
+    require(viewRetryDelay(HRESULT_FROM_WIN32(ERROR_BUSY), 0) == 250U && viewRetryDelay(HRESULT_FROM_WIN32(ERROR_BUSY), 1000) == 2000U,
+            "A busy profile must be asked again for as long as the window waits");
     for (const auto& [answer, asked, reason] : {
              std::tuple{HRESULT_FROM_WIN32(ERROR_INVALID_STATE), 1, "0x8007139F"},
-             std::tuple{         HRESULT_FROM_WIN32(ERROR_BUSY), 6, "0x800700AA"}
+             std::tuple{                                 E_FAIL, 6, "0x80004005"},
+             std::tuple{         HRESULT_FROM_WIN32(ERROR_BUSY), 0, "0x800700AA"}
     }) {
+        const bool busy               = answer == HRESULT_FROM_WIN32(ERROR_BUSY);
         RefusingEnvironment::answer   = answer;
         RefusingEnvironment::asked    = 0;
         RefusingEnvironment::refusals = 100;
-        auto session                  = makeSession();
+        auto session                  = busy ? std::make_shared<Session>(std::chrono::milliseconds{2500}) : makeSession();
         session->createWindow(false);
         session->start(L"unused-profile", RefusingEnvironment::create);
         std::string said;
@@ -498,7 +503,11 @@ int refusedViewForGood() {
             said = error.what();
         }
         require(said.find("creating controller") != std::string::npos && said.find(reason) != std::string::npos, "The refusal was not reported");
-        require(RefusingEnvironment::asked == asked, "The view was not asked the expected number of times");
+        if (busy)
+            require(said.find("timed out after 2500 milliseconds") != std::string::npos && RefusingEnvironment::asked > 1,
+                    "A busy profile must be asked again until the deadline");
+        else
+            require(RefusingEnvironment::asked == asked, "The view was not asked the expected number of times");
     }
     return 0;
 }
