@@ -38,6 +38,8 @@ using namespace webfront::bdd;
     #include <sys/resource.h>
     #if defined(__linux__)
         #include <sys/xattr.h>
+    #elif defined(__APPLE__)
+        #include <sys/acl.h>
     #endif
     #include <sys/stat.h>
     #include <unistd.h>
@@ -995,6 +997,21 @@ string aclEntry(std::uint16_t tag, std::uint16_t permissions, std::uint32_t id) 
 constexpr std::uint32_t aclUndefined = 0xFFFFFFFF, aclNobody = 65534;
 const string            aclVersion("\x02\0\0\0", 4);
 }  // namespace
+    #else
+namespace {
+/// The access control list of a file, as the system stores it; empty without one. A look for a name in `ls -le` depends on the
+/// directory service of the machine, and does not say what it found instead: it failed once (#1115).
+std::vector<char> accessList(const stdfs::path& file) {
+    const acl_t acl = ::acl_get_file(file.c_str(), ACL_TYPE_EXTENDED);
+    if (!acl)
+        return {};
+    std::vector<char> bytes(static_cast<std::size_t>(::acl_size(acl)));
+    const auto        copied = ::acl_copy_ext(bytes.data(), acl, static_cast<ssize_t>(bytes.size()));
+    ::acl_free(acl);
+    require(copied == static_cast<ssize_t>(bytes.size()));
+    return bytes;
+}
+}  // namespace
     #endif
 
 const Scenario replacedFileKeeps{"A replaced file keeps its access control list", [] {
@@ -1005,10 +1022,12 @@ const Scenario replacedFileKeeps{"A replaced file keeps its access control list"
     #if defined(__APPLE__)
                                      given("an ACL that denies another user reading the file", [&] {
                                          require(std::system(("chmod +a 'user:nobody deny read' '" + file.string() + "'").c_str()) == 0);
+                                         const auto list = accessList(file);
+                                         require(!list.empty());
                                          writeFile(storage, "guarded.txt", "new secret", fs::WriteMode::replace);
                                          then("the new file keeps it", [&] {
                                              require(readDisk(file) == "new secret");
-                                             require(std::system(("ls -le '" + file.string() + "' | grep -q 'user:nobody deny read'").c_str()) == 0);
+                                             require(accessList(file) == list);
                                          });
                                      });
                                      given("an ACL that denies everyone, the effective user included, reading the file", [&] {
