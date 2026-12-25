@@ -543,8 +543,9 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
     permissions:
       contents: read
-    # The explicit qualification includes a cold analysis build and desktop_passes complete graphs.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests && (inputs.desktop_passes > 3 && 300 || 120) || (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'push' && github.ref == 'refs/heads/master')) && 120 || 60 }}
+    # The explicit qualification includes a cold analysis build and desktop_passes complete graphs. On a pull request, a build
+    # with an empty compiler cache took up to 46 minutes on Windows and its tests 13: an hour cancelled a job that had passed.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests && (inputs.desktop_passes > 3 && 300 || 120) || (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'push' && github.ref == 'refs/heads/master')) && 120 || 90 }}
     strategy:
       fail-fast: false
       matrix:
