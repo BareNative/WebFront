@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -456,7 +457,7 @@ const Scenario bounds{"The appearance of a region has bounds, and needs its vers
                                   values[index] = value;
                                   return values;
                               };
-                              check(refused(with(6, INFINITY), panelTags));
+                              check(refused(with(6, std::numeric_limits<double>::infinity()), panelTags));
                               check(refused(with(8, -1), panelTags));
                               check(refused(with(10, -1), panelTags));
                               check(refused(with(11, -0.1), panelTags));
