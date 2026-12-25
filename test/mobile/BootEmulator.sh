@@ -21,7 +21,8 @@ if ! "$sdk/emulator/emulator" -list-avds | grep -qx "$name"; then
 fi
 serial=$("$adb" devices | awk '/^emulator-[0-9]+\tdevice$/ {print $1; exit}')
 if [ -z "$serial" ]; then
-    nohup "$sdk/emulator/emulator" -avd "$name" -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on \
+    # The console of its kernel goes to the log too: Android may start again under a test, and says nowhere else why.
+    nohup "$sdk/emulator/emulator" -avd "$name" -show-kernel -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on \
         >"${TMPDIR:-/tmp}/wf-emulator.log" 2>&1 &
     timeout 300 "$adb" wait-for-device || { echo "no emulator appeared on adb" >&2; tail -40 "${TMPDIR:-/tmp}/wf-emulator.log" >&2; exit 1; }
     serial=$("$adb" devices | awk '/^emulator-[0-9]+\t/ {print $1; exit}')
