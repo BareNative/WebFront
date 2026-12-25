@@ -31,13 +31,12 @@ namespace {
 using TestFS = webfront::fs::Multi<webfront::fs::IndexFS, webfront::fs::NativeDebugFS>;
 struct LifecycleOptions {
     static webfront::frontend::WebView2Options get() {
-        return {.startupTimeout = std::chrono::seconds{90}, .visible = webfront::testdriver::visibleWindows};
+        return {.startupTimeout = webfront::testdriver::webView2StartDelay, .visible = webfront::testdriver::visibleWindows};
     }
 };
 using App = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS, webfront::frontend::WebView2FrontendWithOptions<LifecycleOptions>>;
 
-/// A session made by hand has the startup delay of the others. The cases follow each other on one profile, and the engine gives no
-/// view before the browser of the previous case has ended: 10 s on a loaded machine, up to 32 s (#1115).
+/// A session made by hand has the startup delay of the others.
 std::shared_ptr<webfront::frontend::detail::webview2::Session> makeSession() {
     return std::make_shared<webfront::frontend::detail::webview2::Session>(LifecycleOptions::get().startupTimeout);
 }

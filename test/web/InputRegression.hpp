@@ -114,11 +114,11 @@ inline int run(const Desktop& desktop, std::string_view mode) {
         }
         return false;
     };
-    const auto expect = [&](std::string_view name, const std::string& expression, const std::string& expected) {
+    const auto expect = [&](std::string_view name, const std::string& expression, const std::string& expected, const std::string& state = {}) {
         if (becomes(expression, expected))
             return report("PASS", name);
         ++failures;
-        report("FAIL", name, expression + " is " + read(expression) + ", not " + expected);
+        report("FAIL", name, expression + " is " + read(expression) + ", not " + expected + (state.empty() ? "" : "; " + state + " is " + read(state)));
     };
     const auto keyboard = [&](std::string_view name, const std::string& expression, const std::string& expected) {
         if (desktop.keysNeedTheForeground && !becomes(expression, expected) && read("seen.keys") == "0")
@@ -164,7 +164,10 @@ inline int run(const Desktop& desktop, std::string_view mode) {
     if (needs(static_cast<bool>(desktop.drag), "a drag moves the slider, not the scene")) {
         settle();
         desktop.drag(104, 22, 190, 22);
-        expect("a drag moves the slider, not the scene", "document.getElementById('level').value>50 && seen.down===0", "true");
+        expect("a drag moves the slider, not the scene",
+               "document.getElementById('level').value>50 && seen.down===0",
+               "true",
+               "[document.getElementById('level').value,seen.down,document.activeElement.id].join()");
     }
     if (needs(static_cast<bool>(desktop.arrowRight), "an arrow key steps the slider")) {
         settle();
