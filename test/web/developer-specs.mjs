@@ -10,6 +10,15 @@ const eventually = async (predicate, message, {attempts = 200, every = 25} = {})
         await delay(every);
     }
 };
+// What a page that never got ready was doing: its status line, its connection, its preview and the requests it finished.
+const pageState = frame => {
+    const page = frame.contentDocument, view = frame.contentWindow, shown = page?.getElementById('preview')?.contentDocument;
+    return JSON.stringify({status: page?.getElementById('status')?.textContent, connection: view?.webFront?.connection,
+        terminal: Boolean(page?.querySelector('.webfront-terminal-toggle')), preview: shown?.URL, shown: shown?.body?.innerHTML.slice(0, 300),
+        // The path under bind/ is a secret of the connection.
+        requests: view?.performance.getEntriesByType('resource').map(entry =>
+            `${entry.name.replace(location.origin, '').replace(/\/bind\/.*/, '/bind/...')} ${Math.round(entry.startTime)}+${Math.round(entry.duration)} ms`)});
+};
 // Shows a page of the fixtures in `frame` and waits until it is loaded, however long a busy machine takes: the case bounds the
 // run. `session` is a promise of the page (session.mjs), resolved here.
 const openSession = async frame => {
@@ -981,6 +990,9 @@ try {
                 const hanging = tested(['--timeout', '60'], {}, {expect: 'timeout'});
                 await untilReady(started.ready, hanging);
                 assert(clock.pending() === 1, 'Only the frame deadline must remain after preparation');
+                // The scripts of a page run before the browser records that the page itself was received, which the report reads.
+                await eventually(() => document.querySelector('iframe[title="WebFront tests"]')?.contentWindow.performance.getEntriesByType('navigation')[0]?.responseEnd > 0,
+                    'The page of the hanging run was never received');
                 clock.fire(60000);
                 const hung = await hanging;
                 assert(hung.error?.exitCode === 124 && hung.report?.status === 'timeout' && /time limit/.test(hung.error.message), `A hanging run must stop at its time limit: ${hung.error}\nexit code ${hung.error?.exitCode}, report ${JSON.stringify(hung.report)}`);
@@ -1175,7 +1187,7 @@ try {
         document.body.append(audited);
         try {
             await until(() => audited.contentDocument?.querySelector('.webfront-terminal-toggle')
-                && audited.contentDocument.getElementById('preview')?.contentDocument?.getElementById('greet'), 'The audited page did not open its interface');
+                && audited.contentDocument.getElementById('preview')?.contentDocument?.getElementById('greet'), () => `The audited page did not open its interface: ${pageState(audited)}`);
             const view = audited.contentWindow, page = audited.contentDocument;
             await audit(page.getElementById('preview').contentWindow, 'application preview');
             await audit(view, 'page with the terminal collapsed');
