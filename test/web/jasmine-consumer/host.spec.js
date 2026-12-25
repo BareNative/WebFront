@@ -1,6 +1,6 @@
 // webFrontHost: authorized native programs and private temporary spaces (issue #445). The only authorized program is the
 // test probe; each spec states what the consumer relies on.
-// These specs write files: a busy machine of the CI may hold its disk for longer than the five seconds Jasmine gives (#1115).
+// These specs write files, which a busy machine of the CI may take longer over than the five seconds Jasmine gives (#1115).
 jasmine.DEFAULT_TIMEOUT_INTERVAL = 20000;
 
 describe('A native program run from the specs', () => {
