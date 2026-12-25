@@ -495,7 +495,7 @@ int refusedViewForGood() {
              std::tuple{                                 E_FAIL, 6, "0x80004005"},
              std::tuple{         HRESULT_FROM_WIN32(ERROR_BUSY), 0, "0x800700AA"}
     }) {
-        const bool busy               = answer == HRESULT_FROM_WIN32(ERROR_BUSY);
+        const bool busy               = asked == 0;  // as many times as the deadline allows
         RefusingEnvironment::answer   = answer;
         RefusingEnvironment::asked    = 0;
         RefusingEnvironment::refusals = 100;
