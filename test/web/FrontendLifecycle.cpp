@@ -67,8 +67,13 @@ public:
 };
 
 using Frontend = WEBFRONT_TEST_FRONTEND;
-using TestFS   = webfront::fs::Multi<RequestLog, webfront::fs::IndexFS, webfront::fs::NativeDebugFS>;
-using App      = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS, webfront::testdriver::TestFrontend<Frontend>>;
+
+// How long a case waits for its window: longer than the start delay of the engine, whose own error says more.
+constexpr std::chrono::seconds startLimit = std::same_as<Frontend, webfront::frontend::WebView2Frontend>
+                                                ? webfront::testdriver::webView2StartDelay + std::chrono::seconds(5)
+                                                : std::chrono::seconds(30);
+using TestFS                              = webfront::fs::Multi<RequestLog, webfront::fs::IndexFS, webfront::fs::NativeDebugFS>;
+using App                                 = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS, webfront::testdriver::TestFrontend<Frontend>>;
 static_assert(Frontend::action == webfront::frontend::Action::closeServerAfterOpen);
 
 // Values reported by the lifecycle pages; keep their named constants in sync with this enum.
@@ -347,7 +352,7 @@ int checkUIExecutor() {
     std::string       message;
     std::jthread      client([&] {
         try {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            const auto deadline = std::chrono::steady_clock::now() + startLimit;
             while (!executor.available()) {
                 if (std::chrono::steady_clock::now() > deadline)
                     throw std::runtime_error("The executor never became available");
@@ -426,7 +431,7 @@ int checkNativeWindow() {
     std::string       message;
     std::jthread      client([&] {
         try {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            const auto deadline = std::chrono::steady_clock::now() + startLimit;
             // CEF can publish the window (OnAfterCreated) while it creates it, before open() attaches the executor: wait for both,
             // or the read scheduled below could find no loop.
             while (window.get().error_or(NativeWindowError::closed) == NativeWindowError::notOpen || !executor.available()) {
@@ -511,7 +516,7 @@ int checkSecondOpen() {
     std::string       message;
     std::jthread      client([&] {
         try {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            const auto deadline = std::chrono::steady_clock::now() + startLimit;
             while (window.get().error_or(webfront::frontend::NativeWindowError::closed) == webfront::frontend::NativeWindowError::notOpen
                    || !executor.available()) {
                 if (std::chrono::steady_clock::now() > deadline)
@@ -635,7 +640,7 @@ struct PolicyLifecycleFrontend {
             if constexpr (std::same_as<Frontend, webfront::frontend::WebView2Frontend>) {
             using namespace webfront::frontend::detail::webview2;
             Apartment apartment;
-            auto      session            = std::make_shared<Session>(std::chrono::seconds{90});  // as in WebView2Lifecycle.cpp
+            auto      session            = std::make_shared<Session>(webfront::testdriver::webView2StartDelay);
             session->contentPolicy       = webfront::detail::BoundContentPolicy{webfront::detail::applicationOrigin(address, port), policy};
             session->url                 = applicationUrl(address, port, page);
             session->navigationCancelled = [weak = std::weak_ptr<Session>(session)] {
@@ -1892,7 +1897,7 @@ int main(int argc, char** argv) {
         // CEF subprocesses must dispatch before starting any test threads.
         webfront::detail::ensureFrontendInitialized<Frontend>();
 #endif
-        LifecycleWatchdog watchdog(std::chrono::seconds(45));
+        LifecycleWatchdog watchdog(startLimit + std::chrono::seconds(15));
 #ifndef WEBFRONT_EMBED_CEF
         webfront::detail::ensureFrontendInitialized<Frontend>();
 #endif
