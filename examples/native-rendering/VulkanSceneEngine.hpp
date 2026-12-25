@@ -473,10 +473,7 @@ private:
         const auto bytes = VkDeviceSize{width} * height * 4;
         if (!finished(slot) || !makeBuffer(slot, slot.image, 0, bytes, readable))
             return false;
-        std::vector<GlassPass> panels;
-        for (const auto& panel : glassUnder())
-            if (const auto pass = glassPass(panel, width, height); pass.across > 0)
-                panels.push_back(pass);
+        const auto panels = glassPasses(glassUnder(), width, height);
         if (!panels.empty() && !makeBuffer(slot, slot.copy, 1, bytes, false))
             return false;
         on<PFN_vkResetFences>("vkResetFences")(device, 1, &slot.fence);

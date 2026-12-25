@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include "GlassPanel.hpp"
 #include "MetalShader.hpp"
 #include "SceneControls.hpp"
 
@@ -17,6 +18,8 @@
     #include <algorithm>
     #include <cstdint>
     #include <string>
+    #include <string_view>
+    #include <vector>
 
     #include <objc/message.h>
     #include <objc/runtime.h>
@@ -49,9 +52,9 @@ public:
     }
 };
 
-/// The compute pipeline of `boingShader` on this device, or null and why.
-inline id makeScenePipeline(id device, std::string& why) {
-    const std::string code(boingShader);
+/// The compute pipeline of the function `name` of a shader on this device, or null and why.
+inline id makePipeline(id device, std::string_view shader, const char* name, std::string& why) {
+    const std::string code(shader);
     const auto        source  = send(classNamed("NSString"), "stringWithUTF8String:", code.c_str());
     id                error   = nullptr;
     const auto        library = send(device, "newLibraryWithSource:options:error:", source, static_cast<id>(nullptr), &error);
@@ -64,7 +67,7 @@ inline id makeScenePipeline(id device, std::string& why) {
         return nullptr;
     }
     id         pipeline = nullptr;
-    const auto function = send(library, "newFunctionWithName:", send(classNamed("NSString"), "stringWithUTF8String:", "boing"));
+    const auto function = send(library, "newFunctionWithName:", send(classNamed("NSString"), "stringWithUTF8String:", name));
     if (function) {
         pipeline = send(device, "newComputePipelineStateWithFunction:error:", function, &error);
         send<void>(function, "release");
@@ -73,6 +76,12 @@ inline id makeScenePipeline(id device, std::string& why) {
     if (!pipeline)
         why = reason("the device gave no compute pipeline");
     return pipeline;
+}
+inline id makeScenePipeline(id device, std::string& why) {
+    return makePipeline(device, boingShader, "boing", why);
+}
+inline id makeGlassPipeline(id device, std::string& why) {
+    return makePipeline(device, glassShader, "glass", why);
 }
 
 /// Encodes the shader into `buffer` (B, G, R, A, rows of `width` pixels), once for each pass of the load: the last one is the image.
@@ -95,6 +104,32 @@ inline void drawScene(id commands, id pipeline, id buffer, const Frame& frame, i
     const Size groups{(constants.size[0] + 7UL) / 8UL, (constants.size[1] + 7UL) / 8UL, 1};
     for (std::uint32_t pass = 0; pass < std::max(1U, frame.passes); ++pass)
         send<void, Size, Size>(encoder, "dispatchThreadgroups:threadsPerThreadgroup:", groups, Size{8, 8, 1});
+    send<void>(encoder, "endEncoding");
+}
+
+/// Encodes the frosted glass of these panels over the image of `buffer`; `copy`, of the same size, receives the image without them.
+inline void drawGlass(id commands, id pipeline, id buffer, id copy, const std::vector<GlassPass>& panels) {
+    if (panels.empty())
+        return;
+    const auto& size  = panels.front().constants.size;
+    const auto  bytes = static_cast<unsigned long>(size[0]) * size[1] * 4UL;
+    const auto  blit  = send(commands, "blitCommandEncoder");
+    send<void, id, unsigned long, id, unsigned long, unsigned long>(blit,
+                                                                    "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:",
+                                                                    buffer,
+                                                                    0UL,
+                                                                    copy,
+                                                                    0UL,
+                                                                    bytes);
+    send<void>(blit, "endEncoding");
+    const auto encoder = send(commands, "computeCommandEncoder");  // serial: a panel is finished before the next
+    send<void>(encoder, "setComputePipelineState:", pipeline);
+    send<void, id, unsigned long, unsigned long>(encoder, "setBuffer:offset:atIndex:", buffer, 0UL, 0UL);
+    send<void, id, unsigned long, unsigned long>(encoder, "setBuffer:offset:atIndex:", copy, 0UL, 2UL);
+    for (const auto& panel : panels) {
+        send<void, const void*, unsigned long, unsigned long>(encoder, "setBytes:length:atIndex:", &panel.constants, sizeof(panel.constants), 1UL);
+        send<void, Size, Size>(encoder, "dispatchThreadgroups:threadsPerThreadgroup:", Size{panel.across, panel.down, 1}, Size{8, 8, 1});
+    }
     send<void>(encoder, "endEncoding");
 }
 

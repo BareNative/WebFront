@@ -84,6 +84,15 @@ struct GlassPass {
     return pass;
 }
 
+/// What the shader runs for these panels: nothing for one out of the image.
+[[nodiscard]] inline std::vector<GlassPass> glassPasses(const std::vector<GlassPanel>& panels, std::uint32_t width, std::uint32_t height) {
+    std::vector<GlassPass> passes;
+    for (const auto& panel : panels)
+        if (const auto pass = glassPass(panel, width, height); pass.across > 0)
+            passes.push_back(pass);
+    return passes;
+}
+
 /// The computation of the shader, for the tests: `image` with `panel` drawn over it, reading `source`, the image before any panel.
 inline void drawGlass(std::vector<std::uint32_t>& image, const std::vector<std::uint32_t>& source, int width, int height, const GlassPanel& panel) {
     constexpr int   samples = 48;

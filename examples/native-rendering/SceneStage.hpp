@@ -9,10 +9,13 @@
 
 #pragma once
 
+#include "GlassPanel.hpp"
 #include "Presenter.hpp"
 #include "SceneControls.hpp"
 #include "SceneEngine.hpp"
 #include "SceneUI.hpp"
+#include <StageUI.hpp>  // ui/ and @webfront/regions, embedded by webfront_embed_directory()
+#include <webfront/components/graphics/RegionChannel.hpp>
 #include <webfront/frontend/SceneWindow.hpp>
 #include <webfront/frontend/ServerOnly.hpp>
 #include <webfront/services/window/WindowService.hpp>
@@ -46,7 +49,9 @@ struct StageOptions {
     std::function<void(webfront::scene::adapter::Options&)> adapt{};
 };
 
-using StageApp = webfront::WebFrontWithFrontend<webfront::frontend::ServerOnlyFrontend>;
+/// The application, which serves the files of `ui/` besides its own.
+using StageApp = webfront::
+    BasicWF<webfront::NetProvider, webfront::fs::DefaultFSWith<StageUI>, webfront::http::DefaultBuffersPolicy, webfront::frontend::ServerOnlyFrontend>;
 
 /// What a test drives.
 struct SceneStage {
@@ -78,11 +83,21 @@ public:
         opened.wait_for(lock, std::chrono::seconds(10), [&] {
             return current != nullptr;
         });
-        return current ? std::shared_ptr<webfront::graphics::Session>{std::shared_ptr<void>{}, &current->session()} : nullptr;
+        return sessionOf(current);
+    }
+    /// The session, or null while there is none.
+    [[nodiscard]] std::shared_ptr<webfront::graphics::Session> sessionNow() {
+        const std::scoped_lock lock{mutex};
+        return sessionOf(current);
     }
     [[nodiscard]] webfront::scene::Window* window() {
         const std::scoped_lock lock{mutex};
         return current;
+    }
+
+private:
+    static std::shared_ptr<webfront::graphics::Session> sessionOf(webfront::scene::Window* window) {
+        return window ? std::shared_ptr<webfront::graphics::Session>{std::shared_ptr<void>{}, &window->session()} : nullptr;
     }
 };
 
@@ -129,8 +144,20 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
                                },
                                {options.mode}};  // the layout is chosen when the window is made
     TelemetryHub<App> hub;
-    App               app{webfront::WebFrontConfig{.port = "0"}};
+    const bool        over = options.mode == Mode::staticHud || options.mode == Mode::animatedHud;
+    // What the page says of its panels: the engine draws the glass under those over the scene. The page keeps the inputs here, so
+    // the router only judges what it publishes.
+    gfx::InputRouter        router{std::make_shared<gfx::SceneInputQueue>()};
+    gfx::RegionChannel<App> regions{router, [&] {
+                                        return access.sessionNow();
+                                    }};
+    regions.onRegions([&](const gfx::RegionSet* published, const gfx::Geometry& geometry) {
+        const auto* const window = access.window();
+        engine.setGlass(window && window->layout() == scene::Layout::overlay ? glassPanels(published, geometry) : std::vector<GlassPanel>{});
+    });
+    App app{webfront::WebFrontConfig{.port = "0"}};
     install(app, commands, hub);
+    regions.install(app);
     // The page places its window, names it and opens others beside it with `@webfront/services`: nothing else to write.
     const webfront::services::Window windowService{app};
     app.cppFunction("window.fullscreen", [&access](App::UI ui) -> webfront::ResultTask<void> {
@@ -140,13 +167,14 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
             throw std::runtime_error("only the view of the window can change it");
         return toggleFullscreen(window->executor(), *window);
     });
-    app.onUIStarted([&controls](App::UI ui) {
+    app.onUIStarted([&controls, over](App::UI ui) {
         ui.addScript(stagePage(controls.snapshot().first.mode));
+        if (over)
+            ui.addScript(glassPage);
     });
     app.start();  // the server only: the window is ours
 
     // 3. The window. What this system must prove first is asked in the same call.
-    const bool     over = options.mode == Mode::staticHud || options.mode == Mode::animatedHud;
     scene::Options wanted;
     wanted.title           = "WebFront native rendering";
     wanted.layout          = over ? scene::Layout::overlay : scene::Layout::panel;
@@ -156,7 +184,10 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
     wanted.cpuCopyFallback = true;  // Linux only; said when it happens
     wanted.panelFallback   = options.panelFallback;
     wanted.adapt           = options.adapt;
-    auto opened            = scene::Window::open(std::move(wanted));
+    wanted.listener        = [&](const gfx::SurfaceSnapshot&) {  // the page is told of another surface or size, and measures again
+        static_cast<void>(regions.synchronize());
+    };
+    auto opened = scene::Window::open(std::move(wanted));
     if (!opened) {
         refused(opened.error());
         app.shutdown();
