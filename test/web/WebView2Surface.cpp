@@ -1420,13 +1420,15 @@ HudRun hudRun(bool overlay, bool animated) {
     const auto since  = std::chrono::steady_clock::now();
     window->pumpFor(1s);
     result.frames = static_cast<std::uint32_t>(engine->completedFrames() - before);
-    // A CPU that draws the scene in place of a GPU may take half a second for an image: the script blocks for as long as four of them.
+    // A CPU that draws the scene in place of a GPU takes up to 1.8 s for an image while the script keeps a core busy, and still presented
+    // two images at least in each of 96 blocks of 4 s (#1115): the script blocks for that long, or for as long as four images if they
+    // are slower still.
     require(pumpUntil(*window,
                       [&] {
                           return engine->completedFrames() >= before + 4;
                       }),
             "the engine hardly presents: " + std::to_string(engine->completedFrames() - before) + " images");
-    const auto block = std::max(1000ms, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since));
+    const auto block = std::max(4000ms, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since));
     // The page's script blocks for a while: the engine keeps presenting, which a composited page does not hold up.
     const auto blocked = engine->completedFrames();
     static_cast<void>(
