@@ -190,8 +190,12 @@ export function publishRegions(webFront, options = {}) {
         if (key === sent) return;
         sent = key;
         const common = [documentId, ++sequence, generation, epoch, description.viewportWidth, description.viewportHeight, modal, values];
-        (tags ? webFront.cppFunction('graphics.regions.publishStyled')(STYLED_VERSION, ...common, webFront.list(tags))
-            : webFront.cppFunction('graphics.regions.publish')(VERSION, ...common)).then(() => { failures = 0; }, error => {
+        const publish = async () => {
+            if (!tags) return webFront.cppFunction('graphics.regions.publish')(VERSION, ...common);
+            if (!webFront.list) throw new Error('A region with data-webfront-region-tag needs webFront.list()');
+            return webFront.cppFunction('graphics.regions.publishStyled')(STYLED_VERSION, ...common, webFront.list(tags));
+        };
+        publish().then(() => { failures = 0; }, error => {
             report(error);
             if (disposed || failures >= RETRIES) return;
             sent = '';
