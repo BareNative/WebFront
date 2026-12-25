@@ -253,10 +253,11 @@ inline Options parse(int argc, char** argv) {
 
 /// The integrity that the build of an environment wrote beside its archive.
 inline std::string provisionedIntegrity(const std::filesystem::path& archive) {
-    std::ifstream     file(archive.parent_path() / "provision.json", std::ios::binary);
-    const std::string text{std::istreambuf_iterator<char>(file), {}};
+    std::ostringstream text;  // not istreambuf_iterator, in which GCC 13 sees a null pointer once it is inlined
+    text << std::ifstream(archive.parent_path() / "provision.json", std::ios::binary).rdbuf();
+    const std::string content = text.str();
     std::string       integrity;
-    json::Reader      reader{text};
+    json::Reader      reader{content};
     reader.object([&](const std::string& key) {
         if (key == "integrity")
             integrity = reader.string();
