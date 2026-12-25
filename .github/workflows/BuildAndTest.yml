@@ -951,6 +951,9 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export GRADLE="$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" PATH="$ANDROID_HOME/platform-tools:$PATH"
           test/mobile/RunAndroidExamples.sh "${{ steps.emulator.outputs.serial }}"
+      - name: What became of the emulator
+        if: failure()
+        run: test/mobile/EmulatorPostMortem.sh
 
   # The Game of Life of examples/android, with the interface that the developer journey of the desktop job embedded: built from the
   # published AAR and started on the emulator (docs/ANDROID.md).
