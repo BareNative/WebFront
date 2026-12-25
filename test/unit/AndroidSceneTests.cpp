@@ -400,12 +400,20 @@ const Scenario androidSceneRouting{"A scene under the page routes the contacts o
                                                require(!activity.scene->motion({.action = MotionAction::move}).action);
                                            });
                                        });
+                                       given("a session that keeps the routing by the page, whatever router the application gave", [&] {
+                                           Activity activity;
+                                           activity.scene->routeInputs({.router = &router});
+                                           const auto session = attached(loop, activity);
+                                           then("the page keeps every contact", [&] {
+                                               require(activity.port->routed.empty());
+                                           });
+                                       });
                                        given("a scene beside the page", [&] {
                                            Activity activity{Layout::beside};
                                            activity.scene->routeInputs({.router = &router});
                                            then("nothing is routed: the toolkit already separates them", [&] {
                                                require(!byRegions(*activity.scene));
-                                               requireEqual(activity.port->routed, std::vector<bool>{false});
+                                               require(activity.port->routed.empty());
                                            });
                                        });
                                    }};

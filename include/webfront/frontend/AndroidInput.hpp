@@ -229,6 +229,7 @@ private:
         if ((held & bit(*pointer)) == 0)
             return;
         const bool last = held == bit(*pointer);
+        // As the system does: the last finger withdrawn cancels the gesture, another one leaves it with the flag its event still carries.
         if (last && event.withdrawn) {
             takeBack(part);
             return;

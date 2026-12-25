@@ -153,19 +153,20 @@ public:
         return {};
     }
 
-    /// The page over the scene only, before the session is attached or its scene remounted. From the next gesture on, a contact that starts
-    /// outside the regions of `routed`'s router is the scene's, while the others stay the page's: one finger may hold a button of the page
-    /// and two others turn the scene. An empty `routed` gives the page everything again. The keyboard and the screen reader stay the page's.
+    /// The page over the scene only, before the session is attached or its scene remounted: `InputRouting::regions` is then offered, and
+    /// nothing is routed for a session that took another one. From the next gesture on, a contact that starts outside the regions of
+    /// `routed`'s router is the scene's, while the others stay the page's: one finger may hold a button of the page and two others turn the
+    /// scene. An empty `routed` gives the page everything again. The keyboard and the screen reader stay the page's.
     void routeInputs(graphics::RoutedInput routed) {
         if (input)
             static_cast<void>(input.router->release(graphics::ReleaseCause::detached));
         split.withdraw();
         input = options.layout == Layout::over && !gone ? std::move(routed) : graphics::RoutedInput{};
-        port->route(static_cast<bool>(input));
+        follow();
     }
     /// A MotionEvent of the activity, and what of it is the page's.
     [[nodiscard]] PagePart motion(const Motion& event) {
-        return split.motion(input, event);
+        return split.motion(following ? input : graphics::RoutedInput{}, event);
     }
 
     std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override {
@@ -184,6 +185,8 @@ public:
         view.launch.direct = options.direct;
         auto page          = port->mountPage(load->url, view);
         mounted            = page != nullptr;
+        byRegions          = request.configuration.input == graphics::InputRouting::regions;
+        follow();
         return page;
     }
 
@@ -276,6 +279,11 @@ public:
     }
 
 private:
+    /// Tells the activity whether its contacts come here: with a router, for a session that chose the regions.
+    void follow() {
+        if (const bool now = byRegions && input; now != std::exchange(following, now))
+            port->route(now);
+    }
     void announce() {
         const auto at = window;
         port->acquire(at);
@@ -299,8 +307,10 @@ private:
     Placement                                  placement{};
     graphics::RoutedInput                      input{};
     MotionSplit                                split{};
+    bool                                       byRegions{false};  // what the session chose
+    bool                                       following{false};  // told to the activity
     graphics::Generation                       generation{0};
-    std::shared_ptr<graphics::ContainerEvents> lender;  // of the surface announced now: it answers even once the session left
+    std::shared_ptr<graphics::ContainerEvents> lender;            // of the surface announced now: it answers even once the session left
     bool                                       hidden{false};
     bool                                       mounted{false};
     bool                                       gone{false};

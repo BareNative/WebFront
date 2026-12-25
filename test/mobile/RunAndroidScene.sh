@@ -197,6 +197,7 @@ contacts() {
     both 'stylus tap %s' pen-down,pen-up,click pen-down,pen-up
     both 'mouse tap %s' mouse-down,mouse-up,click mouse-down,mouse-up
     both 'mouse scroll %s --axis VSCROLL,-1' wheel-down wheel-down
+    split hover mouse-enter,mouse-leave mouse-hover
     split page-second touch-down,touch-up,click touch-down,touch-up
     split page-first touch-down,touch-cancel touch-down,touch-cancel
 }

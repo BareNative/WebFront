@@ -310,9 +310,7 @@ public final class WebFrontScene {
             cancelInPage();
         }
         if ((part >> 42 & 1) != 0) {
-            final MotionEvent left = MotionEvent.obtain(event);
-            left.setAction(MotionEvent.ACTION_HOVER_EXIT);
-            toPage(left);
+            leavePage(event);
         }
         if (action == 15) {
             return;
@@ -360,6 +358,24 @@ public final class WebFrontScene {
         return MotionEvent.obtain(pageDown, event.getEventTime(), one ? action | about << MotionEvent.ACTION_POINTER_INDEX_SHIFT : action, kept, who, where,
             event.getMetaState(), event.getButtonState(), event.getXPrecision(), event.getYPrecision(), event.getDeviceId(), event.getEdgeFlags(), event.getSource(),
             event.getFlags());
+    }
+
+    /**
+     * The mouse goes from the page to the scene. WebView does nothing of an ACTION_HOVER_EXIT, since each click makes one: what was under the
+     * mouse would stay hovered. A move beside the page takes the mouse away from it.
+     */
+    private void leavePage(MotionEvent event) {
+        final MotionEvent exit = MotionEvent.obtain(event);
+        exit.setAction(MotionEvent.ACTION_HOVER_EXIT);
+        toPage(exit);
+        final View web = page.webView();
+        if (web != null) {
+            final MotionEvent beside = MotionEvent.obtain(event);
+            beside.setAction(MotionEvent.ACTION_HOVER_MOVE);
+            beside.setLocation(-1, -1);
+            web.dispatchGenericMotionEvent(beside);
+            beside.recycle();
+        }
     }
 
     private void cancelInPage() {

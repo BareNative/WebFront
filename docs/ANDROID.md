@@ -131,7 +131,7 @@ scene->routeInputs({&router, [&] { return regions.synchronize(); }});   // graph
 **What ran:** the four combinations, on every pull request, on an API 35 emulator whose GPU is software (`test/mobile/RunAndroidScene.sh`):
 the pixels on the screen against those of the engine, a touch in the page, a view hidden three times while the engine draws, the background,
 a rotation, and the end of the activity followed by another in the same process. For the regions, upright then turned: a finger, a pen, a mouse
-and a wheel injected by the system on each side, then two fingers of one gesture, given to the window by the test because nothing injects them
+and a wheel injected by the system on each side, then the hover of a mouse and two fingers of one gesture, given to the window by the test because nothing injects them
 from outside. No physical device, so no rate, latency, real stylus or palm, screen reader, thermal behaviour nor consumption is known.
 
 ## What a page expects of a browser

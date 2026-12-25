@@ -55,6 +55,8 @@ public class SceneActivity extends Activity {
                     fingers(false);
                 } else if ("page-first".equals(order)) {
                     fingers(true);
+                } else if ("hover".equals(order)) {
+                    hover();
                 } else {
                     final int[] at = new int[2], page = new int[2];
                     scene.sceneView().getLocationOnScreen(at);
@@ -96,6 +98,28 @@ public class SceneActivity extends Activity {
                 InputDevice.SOURCE_TOUCHSCREEN, 0);
             window.dispatchTouchEvent(event);
             event.recycle();
+        }
+    }
+
+    /** A mouse without a button goes from the block of the page to the scene, then leaves the window. WebView looks at it once a frame. */
+    private void hover() {
+        final View window = getWindow().getDecorView();
+        final int[] actions = {MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT};
+        for (int step = 0; step < actions.length; ++step) {
+            final int action = actions[step];
+            final float down = window.getHeight() / (step < 2 ? 2f : 5f) + step;
+            window.postDelayed(() -> {
+                final MotionEvent.PointerProperties who = new MotionEvent.PointerProperties();
+                who.toolType = MotionEvent.TOOL_TYPE_MOUSE;
+                final MotionEvent.PointerCoords where = new MotionEvent.PointerCoords();
+                where.x = window.getWidth() / 2f;
+                where.y = down;
+                final long now = SystemClock.uptimeMillis();
+                final MotionEvent event = MotionEvent.obtain(now, now, action, 1, new MotionEvent.PointerProperties[] {who}, new MotionEvent.PointerCoords[] {where},
+                    0, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+                window.dispatchGenericMotionEvent(event);
+                event.recycle();
+            }, 200L * step);
         }
     }
 

@@ -107,10 +107,11 @@ void note(const graphics::SceneInput& input) {
     if (const auto* pointer = std::get_if<graphics::ScenePointer>(&input)) {
         static constexpr const char* types[] = {"mouse", "touch", "pen"};
         const auto                   phase   = pointer->event.phase;
-        if (phase == graphics::PointerPhase::moved || phase == graphics::PointerPhase::hover || phase == graphics::PointerPhase::left)
+        if (phase == graphics::PointerPhase::moved || phase == graphics::PointerPhase::left)
             return;
         word = std::string(types[static_cast<int>(pointer->event.type)])
-               + (phase == graphics::PointerPhase::began   ? "-down"
+               + (phase == graphics::PointerPhase::hover   ? "-hover"
+                  : phase == graphics::PointerPhase::began ? "-down"
                   : phase == graphics::PointerPhase::ended ? "-up"
                                                            : "-cancel");
     } else if (const auto* wheel = std::get_if<graphics::SceneWheel>(&input))

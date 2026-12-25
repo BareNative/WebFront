@@ -6,6 +6,11 @@ await webFront.ready;
 const saw = word => webFront.cppFunction('saw')(word);
 for (const kind of ['down', 'up', 'cancel'])
     document.getElementById('block').addEventListener(`pointer${kind}`, event => saw(`${event.pointerType}-${kind}`));
+// The hover of a mouse; a click makes the pointer come with its button and leave at the end, which is not one.
+let hovered = false;
+const mouse = (kind, told) => document.getElementById('block').addEventListener(`pointer${kind}`, event => event.pointerType === 'mouse' && told(event));
+mouse('enter', event => { if (event.buttons === 0) { hovered = true; saw('mouse-enter'); } });
+mouse('leave', () => { if (hovered) { hovered = false; saw('mouse-leave'); } });
 document.getElementById('block').addEventListener('click', () => saw('click'));
 document.getElementById('block').addEventListener('wheel', event => saw(event.deltaY > 0 ? 'wheel-down' : 'wheel-up'));
 publishRegions(webFront);
