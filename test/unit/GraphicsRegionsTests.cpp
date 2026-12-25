@@ -382,6 +382,24 @@ const Scenario heard{"The application hears the regions in force and their appea
                                  publishStyled(stage, page, panels, tags);
                                  require(later == 2);
                              });
+                             then("a listener told of the loss may end the channel, whatever brought it", [&] {
+                                 stage.channel->onRegions([&](const RegionSet* regions, const Geometry&) {
+                                     if (!regions)
+                                         stage.channel.reset();
+                                 });
+                                 require(stage.channel != nullptr);
+                                 when("a publication arrives once the surface is lost", [&] {
+                                     require(stage.container->loseSurface(stage.generation));
+                                     require(rejected([&] {  // a lost surface has no size
+                                         publishStyled(stage, page, panels, tags);
+                                     }));
+                                     require(!stage.channel);
+                                 });
+                                 when("another page takes the place", [&] {
+                                     stage.attach(stage.page());
+                                     require(!stage.channel);
+                                 });
+                             });
                              then("a listener may end the channel", [&] {
                                  stage.channel->onRegions([&](const RegionSet*, const Geometry&) {
                                      stage.channel.reset();

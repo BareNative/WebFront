@@ -314,9 +314,11 @@ private:
             if (!router)
                 return;
             synchronize();
-            if (page)
+            if (page && router)  // null: the listener ended the channel
                 take(router->release(ReleaseCause::disconnected));
             tellIfDropped();
+            if (!router)
+                return;
             page  = ui;
             grant = proof;
             announce();
@@ -332,6 +334,8 @@ private:
             if (!router)
                 return;
             synchronize();
+            if (!router)  // the listener ended the channel
+                return;
             const auto verdict = router->publish(set);
             if (verdict == RegionsVerdict::accepted)
                 tell();
