@@ -101,21 +101,23 @@ endif()
 file(WRITE "${project}/ui/greeting.ts" "export const greeting: string = 'third greeting';\n")
 require_served("once the module is repaired" "third greeting")
 
-# A module that takes the place of the one the import found: .ts comes before .js. Visual Studio and Xcode do not follow it.
-if(NOT TEST_GENERATOR MATCHES "Visual Studio|Xcode")
-    file(WRITE "${project}/ui/greeting.js" "export const greeting = 'fourth greeting';\n")
+# A module that takes the place of the one the import found: .ts comes before .js. Twice, since the date of a directory of NTFS
+# told ninja of every other change only.
+file(WRITE "${project}/ui/greeting.js" "export const greeting = 'fourth greeting';\n")
+file(REMOVE "${project}/ui/greeting.ts")
+require_served("with the module in JavaScript" "fourth greeting")
+foreach(greeting third fifth)
     file(REMOVE "${project}/ui/greeting.ts")
-    require_served("with the module in JavaScript" "fourth greeting")
-    execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
-    file(WRITE "${project}/ui/greeting.ts" "export const greeting: string = 'third greeting';\n")
-    require_served("with a module that comes first" "third greeting")
-endif()
+    require_served("with the module in JavaScript again" "fourth greeting")
+    file(WRITE "${project}/ui/greeting.ts" "export const greeting: string = '${greeting} greeting';\n")
+    require_served("with a module that comes first" "${greeting} greeting")
+endforeach()
 
 # The first package of a project brings its lock: the build then restores what it names, here nothing yet.
 file(WRITE "${project}/webfront-packages.lock.json" "{\"format\": 1, \"roots\": {}, \"packages\": {}}\n")
 file(TIMESTAMP "${header}" embedded "%s" UTC)
 execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
-require_served("with the first lock of the project" "third greeting")
+require_served("with the first lock of the project" "fifth greeting")
 file(TIMESTAMP "${header}" again "%s" UTC)
 if(again STREQUAL embedded)
     message(FATAL_ERROR "The interface was not compiled again when the project got its lock")
