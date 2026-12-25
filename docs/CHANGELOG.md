@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- On Android, the contacts over a native scene are split between the page and the engine by the regions the page publishes, one finger at a time: `Scene::routeInputs()` takes the router as on the desktop, for fingers, a pen, a mouse and a wheel ([Android](ANDROID.md#a-native-scene-with-the-page), #904)
 - An engine can draw under the panels of the page, as frosted glass: a region tagged with `data-webfront-region-tag` is published with its box, corner radius and opacity, `RegionChannel::onRegions()` gives them to the application, and `publishRegions(webFront, {follow: 'animations'})` follows a transition at each frame ([native rendering](NATIVE_RENDERING.md#drawing-under-the-panels-of-the-page), #1226)
 - The native rendering example draws frosted glass under its panel, which it follows as it slides, in Vulkan and in Metal ([example](NATIVE_RENDERING_EXAMPLE.md#frosted-glass-under-a-panel), #1226)
 - `webfront_application_unit()` compiles the unit that creates your application at `-O1` in release builds: about a third less time with GCC, for nothing a user can see ([measures](BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228), #1228)

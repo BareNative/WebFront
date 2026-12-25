@@ -23,6 +23,7 @@
 #include "../ApplicationOrigin.hpp"
 #include "../components/graphics/Desktop.hpp"
 #include "../ContentPolicy.hpp"
+#include "AndroidInput.hpp"
 #include "AndroidSession.hpp"
 #include "EmbeddedFrontend.hpp"
 
@@ -53,6 +54,7 @@ struct Placement {
     double           density{1};    ///< Pixels per density-independent pixel, the CSS pixel of the page.
     double           refreshHz{0};  ///< 0: not known.
     graphics::Insets covered{};     ///< In pixels.
+    graphics::Insets page{};        ///< In pixels: what the page over the surface leaves free on each side.
     bool             visible{true};
 
     friend bool operator==(const Placement&, const Placement&) = default;
@@ -63,6 +65,11 @@ struct Placement {
         value.scale    = density;
         value.safeArea = {.top = covered.top / density, .left = covered.left / density, .bottom = covered.bottom / density, .right = covered.right / density};
         value.visible  = visible;
+        if (page != graphics::Insets{})
+            value.page = graphics::LogicalRect{.x      = page.left / density,
+                                               .y      = page.top / density,
+                                               .width  = std::max(0.0, width - page.left - page.right) / density,
+                                               .height = std::max(0.0, height - page.top - page.bottom) / density};
         // The window is upright for the activity whatever the device's orientation: nothing is left to turn.
         value.rotation = graphics::Rotation::none;
         if (refreshHz > 0)
@@ -84,6 +91,8 @@ public:
     virtual void release(void* window) = 0;
     /// Loads `url` in the web view of the scene. Throws when it cannot.
     [[nodiscard]] virtual std::unique_ptr<graphics::MountedView> mountPage(const std::string& url, const ViewOptions& options) = 0;
+    /// Whether the contacts of the activity go through `Scene::motion()`, from the next gesture on, instead of all going to the page.
+    virtual void route(bool on) = 0;
     /// A line for the system's log.
     virtual void note(const std::string& line) = 0;
 };
@@ -122,12 +131,41 @@ public:
         if (!options.refuseSurface.empty())
             return graphics::Offer::none(options.refuseSurface);
         graphics::Offer result;
-        if (options.layout == Layout::over)
-            // The page covers the scene, so it receives the touches and relays the scene's actions.
+        if (options.layout == Layout::over) {
+            // The page covers the scene: it receives the touches and relays the scene's actions, unless the application routes them.
             result.configurations.push_back({graphics::Composition::overlay, graphics::Presentation::nativeTarget, graphics::InputRouting::page});
-        else
+            if (input)
+                result.configurations.push_back({graphics::Composition::overlay, graphics::Presentation::nativeTarget, graphics::InputRouting::regions});
+        } else
             result.configurations.push_back({graphics::Composition::adjacentViewport, graphics::Presentation::nativeTarget, graphics::InputRouting::toolkit});
         return result;
+    }
+
+    /// Verified with the events the system of an emulator injects: no real finger, pen nor mouse (docs/ANDROID.md).
+    graphics::InputLimits inputLimits(graphics::InputRouting routing) override {
+        using graphics::InputSupport;
+        if (options.layout != Layout::over)
+            return {};
+        if (routing == graphics::InputRouting::regions)
+            return {.mouse = InputSupport::routed, .touch = InputSupport::routed, .pen = InputSupport::routed};
+        if (routing == graphics::InputRouting::page)
+            return {.mouse = InputSupport::unverified, .touch = InputSupport::pageOnly, .pen = InputSupport::unverified};
+        return {};
+    }
+
+    /// The page over the scene only, before the session is attached or its scene remounted. From the next gesture on, a contact that starts
+    /// outside the regions of `routed`'s router is the scene's, while the others stay the page's: one finger may hold a button of the page
+    /// and two others turn the scene. An empty `routed` gives the page everything again. The keyboard and the screen reader stay the page's.
+    void routeInputs(graphics::RoutedInput routed) {
+        if (input)
+            static_cast<void>(input.router->release(graphics::ReleaseCause::detached));
+        split.withdraw();
+        input = options.layout == Layout::over && !gone ? std::move(routed) : graphics::RoutedInput{};
+        port->route(static_cast<bool>(input));
+    }
+    /// A MotionEvent of the activity, and what of it is the page's.
+    [[nodiscard]] PagePart motion(const Motion& event) {
+        return split.motion(input, event);
     }
 
     std::unique_ptr<graphics::MountedView> mountView(const graphics::ViewRequest& request) override {
@@ -220,8 +258,11 @@ public:
 
     /// The activity is destroyed. `forGood` (it finishes): the session is detached. Otherwise it keeps its surface-less state for `remount()`.
     void destroyed(bool forGood) {
-        if (std::exchange(gone, true))
+        if (gone)
             return;
+        if (input)
+            routeInputs({});
+        gone = true;
         surfaceDestroyed();
         if (forGood)
             windowClosed();
@@ -256,6 +297,8 @@ private:
     const Options                              options;
     void*                                      window{nullptr};
     Placement                                  placement{};
+    graphics::RoutedInput                      input{};
+    MotionSplit                                split{};
     graphics::Generation                       generation{0};
     std::shared_ptr<graphics::ContainerEvents> lender;  // of the surface announced now: it answers even once the session left
     bool                                       hidden{false};

@@ -25,7 +25,8 @@ set(MOBILE_TESTS
     UISubscribersTests.cpp ReadBindingTests.cpp ViewAssociationTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp
     WebLinkTests.cpp ChannelTransportTests.cpp DirectResourcesTests.cpp DirectBridgeTests.cpp JsFunctionSenderTests.cpp
     ApplicationTaskTests.cpp DeferredCallTests.cpp StructuredShutdownTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp
-    EmbeddedCoreAssetsTests.cpp GraphicsMobileTests.cpp UIKitFrontendTests.cpp AndroidSessionTests.cpp AndroidSceneTests.cpp AndroidFrontendTests.cpp)
+    EmbeddedCoreAssetsTests.cpp GraphicsMobileTests.cpp UIKitFrontendTests.cpp AndroidSessionTests.cpp AndroidSceneTests.cpp AndroidInputTests.cpp
+    AndroidFrontendTests.cpp)
 list(TRANSFORM MOBILE_TESTS PREPEND "${_unit}/")
 
 add_executable(webfront_mobile_tests ${MOBILE_TESTS})

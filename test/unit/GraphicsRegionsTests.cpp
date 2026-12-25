@@ -497,6 +497,11 @@ const Scenario converted{"A rectangle of the page is converted to the pixels of 
                                  geometry.rotation = Rotation::quarter;
                                  check(sceneRect(set, geometry, 10, 20, 50, 30) == SceneRect{60, 420, 90, 150});
                              });
+                             then("a page that keeps clear of the system bars has its own origin and size", [&] {
+                                 geometry.page = LogicalRect{10, 60, 200, 150};
+                                 check(sceneRect(set, geometry, 10, 20, 50, 30) == SceneRect{15, 90, 75, 45});
+                                 check(scenePixelsPerCssPixel(set, geometry) == 1.5);
+                             });
                              then("a set without a viewport gives an empty one", [&] {
                                  check(sceneRect({}, geometry, 1, 2, 3, 4) == SceneRect{});
                                  check(scenePixelsPerCssPixel({}, geometry) == 0);

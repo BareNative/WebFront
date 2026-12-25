@@ -9,6 +9,7 @@
 // scene.txt, one line of name=value; at each change
 
 #include <native-rendering/VulkanSceneEngine.hpp>
+#include <webfront/components/graphics/RegionChannel.hpp>
 #include <webfront/frontend/AndroidSurface.hpp>
 #include <webfront/frontend/ServerOnly.hpp>
 #include <webfront/system/NativeFS.hpp>
@@ -27,6 +28,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 
 #include <jni.h>
 
@@ -42,23 +44,32 @@ using namespace std::chrono_literals;
 struct Host {
     explicit Host(std::string root) : app(webfront::WebFrontConfig{.port = "0", .documentRoot = std::move(root), .directView = true, .listen = false}) { }
 
-    App                              app;
-    nativerender::VulkanSceneEngine  engine;
-    std::string                      noEngine;
-    std::shared_ptr<surface::Scene>  scene;
-    std::optional<graphics::Session> session;
-    std::string                      file;
-    std::atomic<bool>                still{false};
-    std::atomic<int>                 hellos{0};
-    std::atomic<int>                 touches{0};
-    std::atomic<int>                 mounts{0};
-    std::atomic<int>                 states{0};  ///< Notifications of the session: a resumption tells each change once.
-    std::atomic<int>                 proven{0};
-    std::atomic<std::uint64_t>       late{0};    ///< Frames given to a surface that was not presentable when it was borrowed.
-    std::mutex                       writing;
-    std::string                      expected;   ///< Pixels of the still scene, to compare with the screen.
-    std::string                      places;     ///< Where the scene and the block of the page are on the screen.
-    std::jthread                     renderer;
+    App                                        app;
+    nativerender::VulkanSceneEngine            engine;
+    std::string                                noEngine;
+    std::shared_ptr<surface::Scene>            scene;
+    std::shared_ptr<graphics::Session>         session;
+    std::shared_ptr<graphics::SceneInputQueue> inputs = std::make_shared<graphics::SceneInputQueue>(256);
+    graphics::InputRouter                      router{inputs};
+    graphics::RegionChannel<App>               regions{router, [this] {
+                                             return session;
+                                                       }};
+    std::string                                file;
+    bool                                       routed{false};  ///< The contacts go through the router: the variant "regions".
+    std::atomic<bool>                          still{false};
+    std::atomic<int>                           hellos{0};
+    std::atomic<int>                           touches{0};
+    std::atomic<int>                           mounts{0};
+    std::atomic<int>                           states{0};     ///< Notifications of the session: a resumption tells each change once.
+    std::atomic<int>                           proven{0};
+    std::atomic<bool>                          valid{false};  ///< The router has regions of the page that stand.
+    std::atomic<std::uint64_t>                 late{0};       ///< Frames given to a surface that was not presentable when it was borrowed.
+    std::mutex                                 writing;
+    std::string                                expected;      ///< Pixels of the still scene, to compare with the screen.
+    std::string                                pageSaw;       ///< The contacts the block of the page received, one word each.
+    std::string                                sceneSaw;      ///< Those of the scene.
+    std::string                                places;        ///< Where the scene and the block of the page are on the screen.
+    std::jthread                               renderer;
 };
 Host* host = nullptr;  // never destroyed: the process ends with it
 
@@ -84,10 +95,30 @@ void report(const graphics::SurfaceSnapshot& now) {
                         << ";size=" << pixels.width << 'x' << pixels.height << ";presented=" << frames.presented << ";failed=" << host->engine.failedFrames()
                         << ";why=" << host->engine.lastFailure() << ";swapchains=" << frames.surfaces << ";late=" << host->late << ";hellos=" << host->hellos
                         << ";touches=" << host->touches << ";proven=" << host->proven << ";mounts=" << host->mounts << ";states=" << host->states
-                        << ";still=" << (host->still ? "yes" : "no") << ";expected=" << host->expected << ";" << host->places
-                        << "device=" << host->engine.deviceName() << ";\n";
+                        << ";still=" << (host->still ? "yes" : "no") << ";expected=" << host->expected << ";" << host->places << "page=" << host->pageSaw
+                        << ";scene=" << host->sceneSaw << ";regions=" << (host->valid ? "valid" : "no") << ";device=" << host->engine.deviceName() << ";\n";
     std::error_code ignored;
     std::filesystem::rename(next, host->file, ignored);
+}
+
+/// What the scene received since the last frame: the type of the pointer then its phase, and the way of a wheel.
+void note(const graphics::SceneInput& input) {
+    std::string word;
+    if (const auto* pointer = std::get_if<graphics::ScenePointer>(&input)) {
+        static constexpr const char* types[] = {"mouse", "touch", "pen"};
+        const auto                   phase   = pointer->event.phase;
+        if (phase == graphics::PointerPhase::moved || phase == graphics::PointerPhase::hover || phase == graphics::PointerPhase::left)
+            return;
+        word = std::string(types[static_cast<int>(pointer->event.type)])
+               + (phase == graphics::PointerPhase::began   ? "-down"
+                  : phase == graphics::PointerPhase::ended ? "-up"
+                                                           : "-cancel");
+    } else if (const auto* wheel = std::get_if<graphics::SceneWheel>(&input))
+        word = wheel->event.deltaY > 0 ? "wheel-down" : "wheel-up";
+    if (word.empty())
+        return;
+    const std::scoped_lock lock{host->writing};
+    host->sceneSaw += (host->sceneSaw.empty() ? "" : ",") + word;
 }
 
 /// Some pixels of `frame` as the engine draws it in memory: "x,y,red,green,blue" each, spread over the image.
@@ -144,6 +175,8 @@ void render(const std::stop_token& stop) {
         } else {
             std::this_thread::sleep_for(5ms);
         }
+        for (const auto& input : host->inputs->drain())
+            note(input);
         if (const auto at = std::chrono::steady_clock::now(); at - told > 100ms) {
             told = at;
             report(now);
@@ -151,7 +184,7 @@ void render(const std::stop_token& stop) {
     }
 }
 
-void start(JNIEnv* env, jobject view, const std::string& root, const std::string& directory, bool beside) {
+void start(JNIEnv* env, jobject view, const std::string& root, const std::string& directory, bool beside, bool regions) {
     const bool first = !host;
     if (first) {
         host       = new Host(root);
@@ -164,6 +197,14 @@ void start(JNIEnv* env, jobject view, const std::string& root, const std::string
         host->app.cppFunction("touched", [] {
             ++host->touches;
         });
+        host->app.cppFunction("saw", [](std::string word) {
+            const std::scoped_lock lock{host->writing};
+            host->pageSaw += (host->pageSaw.empty() ? "" : ",") + word;
+        });
+        host->regions.install(host->app);
+        host->regions.onRegions([](const graphics::RegionSet* set, const graphics::Geometry&) {
+            host->valid = set != nullptr;
+        });
         host->app.start();
         host->noEngine = host->engine.prepare();
         host->engine.presentAs(graphics::Presentation::nativeTarget);
@@ -172,12 +213,17 @@ void start(JNIEnv* env, jobject view, const std::string& root, const std::string
     host->scene       = surface::attachScene(env,
                                              view,
                                              {.layout = layout, .direct = host->app.directViewAccess(), .contentPolicy = {}, .refuseSurface = host->noEngine});
+    host->routed      = regions && !beside;
+    if (host->routed)
+        host->scene->routeInputs({&host->router, [] {
+                                      return host->regions.synchronize();
+                                  }});
     if (!first && host->session && host->session->attached()) {
         if (const auto moved = host->session->remount(host->scene); !moved)
             throw std::runtime_error(moved.error().message);
     } else {
         const auto composition = beside ? graphics::Composition::adjacentViewport : graphics::Composition::overlay;
-        const auto input       = beside ? graphics::InputRouting::toolkit : graphics::InputRouting::page;
+        const auto input       = beside ? graphics::InputRouting::toolkit : host->routed ? graphics::InputRouting::regions : graphics::InputRouting::page;
         auto session = graphics::Session::attach(surface::mainLoop(),
                                                  host->scene,
                                                  {
@@ -186,15 +232,19 @@ void start(JNIEnv* env, jobject view, const std::string& root, const std::string
                                                      .proofs       = host->app.viewProofs(),
                                                      .listener     = [](const graphics::SurfaceSnapshot& now) {
                                                          ++host->states;
+                                                         if (host->routed)
+                                                             static_cast<void>(host->regions.synchronize());
                                                          report(now);
                                                                       }
         });
         if (!session)
             throw std::runtime_error(session.error().message);
         host->renderer = {};  // that of a session that ended with its activity
-        host->session  = std::move(*session);
+        host->session  = std::make_shared<graphics::Session>(std::move(*session));
         host->renderer = std::jthread(render);
     }
+    if (host->routed)
+        static_cast<void>(host->regions.synchronize());
     ++host->mounts;
 }
 
@@ -202,9 +252,10 @@ void start(JNIEnv* env, jobject view, const std::string& root, const std::string
 
 extern "C" {
 
-JNIEXPORT void JNICALL Java_org_webfront_directview_SceneActivity_start(JNIEnv* env, jclass, jobject scene, jstring root, jstring directory, jboolean beside) {
+JNIEXPORT void JNICALL
+Java_org_webfront_directview_SceneActivity_start(JNIEnv* env, jclass, jobject scene, jstring root, jstring directory, jboolean beside, jboolean regions) {
     try {
-        start(env, scene, textOf(env, root), textOf(env, directory), beside == JNI_TRUE);
+        start(env, scene, textOf(env, root), textOf(env, directory), beside == JNI_TRUE, regions == JNI_TRUE);
     } catch (const std::exception& error) {
         std::ofstream(textOf(env, directory) + "/scene.txt") << "error=" << error.what() << ";\n";
     }
@@ -215,6 +266,8 @@ JNIEXPORT void JNICALL Java_org_webfront_directview_SceneActivity_pause(JNIEnv*,
         return;
     {
         const std::scoped_lock lock{host->writing};
+        host->pageSaw.clear();
+        host->sceneSaw.clear();
         host->places = "at=" + std::to_string(sceneX) + "," + std::to_string(sceneY) + ";block=" + std::to_string(pageX) + "," + std::to_string(pageY) + ";";
     }
     host->still = paused == JNI_TRUE;
