@@ -26,6 +26,9 @@ struct ViewChoice {
         webfront::frontend::ViewOptions options;
         options.visible  = !hiddenWindow;
         options.discreet = webfront::testdriver::discreetWindows();
+    #if defined(_WIN32)
+        options.startupTimeout = webfront::testdriver::webView2StartDelay;
+    #endif
         return options;
     }
 };
