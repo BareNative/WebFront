@@ -163,7 +163,7 @@ when it is wide. `test/mobile/app/UIKitScene.cpp` is the whole of it with a Meta
 | The scene goes to the background | `suspended`. The callback returns once the engine gave its frame back, at most `Options::patience` (2 s), then after `Options::quiesce`, where the application stops the other work of its engine on the GPU: the system forbids it from then on. |
 | The scene comes back | `available`, with the same surface; the page and its connection stayed. |
 | The view leaves its window | The surface is lost, and announced again when the view returns. |
-| The application replaces the view controller | Call `scene->destroyed(false)`, then give the scene of the new one to `remount()`: the same session, a new view proven again, a new surface. |
+| The application replaces the view controller | Call `scene->destroyed(false)`, then give the scene of the new one to `remount()`: the same session, a new view proven again, a new surface. `destroyed()` waits for the frame of the engine as the background does. |
 | The system disconnects the scene | The session is detached and `scene->ended()`. A scene that connects again attaches a new session. |
 
 **Input.** Over the scene, the page receives every touch and tells the application what concerns the scene. With
