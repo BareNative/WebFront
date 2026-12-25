@@ -16,7 +16,7 @@
 using namespace webfront::bdd;
 
 namespace {
-webfront::testdriver::Options parseDriver(std::initializer_list<std::string> extra) {
+webfront::testdriver::Options parseDriver(const std::vector<std::string>& extra) {
     std::vector<std::string> arguments{"webfront-wf", "--project", "project", "--environment", "environment.tgz", "--integrity", "sha512-test"};
     arguments.insert(arguments.end(), extra.begin(), extra.end());
     std::vector<char*> argv;
@@ -199,6 +199,38 @@ const Scenario singleCommand{"A single-command watchdog has a separate budget af
                                      });
                                  });
                              }};
+
+const Scenario severalCommands{"The driver splits the commands of one session", [] {
+                                   using Commands = std::vector<std::vector<std::string>>;
+                                   using namespace webfront::testdriver;
+                                   require(splitCommands(parseDriver({
+                                                                         "--",
+                                                                         "init",
+                                                                         "--then",
+                                                                         "install",
+                                                                         "a@1",
+                                                                         "--then",
+                                                                         "test"
+                                   })
+                                                             .command)
+                                           == Commands{{"init"}, {"install", "a@1"}, {"test"}});
+                                   require(splitCommands(parseDriver({"list"}).command) == Commands{{"list"}});
+                                   requireEqual(jsonArrays(Commands{
+                                                    {"run", "\"a\""},
+                                                    {"test"}
+                                   }),
+                                                std::string{R"([["run","\"a\""],["test"]])"});
+                                   for (const auto& words : std::vector<std::vector<std::string>>{
+                                            {"--then", "test"},
+                                            {"init", "--then"},
+                                            {"a", "--then", "--then", "b"}
+                                   })
+                                       requireThrows<UsageError>([&] {
+                                           auto line = words;
+                                           line.insert(line.begin(), "--");
+                                           parseDriver(line);
+                                       });
+                               }};
 
 const Scenario driverWatchdog{"The driver watchdog keeps a native command limit inside the overall budget", [] {
                                   using namespace std::chrono_literals;
