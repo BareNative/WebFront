@@ -295,7 +295,7 @@ void publishStyled(Stage& stage, const PageDouble& caller, std::vector<double> v
 const std::vector<double>      panels{0,  0,  80, 50, 0, 1, -20, 0,  100, 50, 12, 0.5,  //
                                       90, 0,  10, 10, 0, 0, 0,   0,  0,   0,  0,  0,    //
                                       0,  60, 80, 50, 2, 1, 0,   60, 80,  50, 8,  0.25};
-const std::vector<std::string> tags{"glass", "", "shade"};
+const std::vector<std::string> panelTags{"glass", "", "shade"};
 
 const Scenario heard{"The application hears the regions in force and their appearance", {"graphics"}, [] {
                          Stage      stage;
@@ -314,7 +314,7 @@ const Scenario heard{"The application hears the regions in force and their appea
                              });
                          });
                          when("it publishes panels with their appearance", [&] {
-                             publishStyled(stage, page, panels, tags);
+                             publishStyled(stage, page, panels, panelTags);
                              then("each accepted publication is heard once, with the geometry it was measured for", [&] {
                                  static_cast<void>(stage.channel->synchronize());
                                  require(calls.size() == 1 && calls[0].has_value());
@@ -325,7 +325,7 @@ const Scenario heard{"The application hears the regions in force and their appea
                                  require(!regions[1].appearance);
                                  require(regions[2].kind == RegionKind::visual && regions[2].appearance->tag == "shade");
                                  require(measured == *stage.session->surface().snapshot().geometry);
-                                 publishStyled(stage, page, panels, tags);
+                                 publishStyled(stage, page, panels, panelTags);
                                  require(calls.size() == 2);
                              });
                              then("inputs follow the regions, and go through one that is only drawn", [&] {
@@ -343,14 +343,14 @@ const Scenario heard{"The application hears the regions in force and their appea
                                  auto values = panels;
                                  values[11]  = 1.5;  // an opacity
                                  require(rejected([&] {
-                                     publishStyled(stage, page, values, tags);
+                                     publishStyled(stage, page, values, panelTags);
                                  }));
                                  require(calls.size() == 2 && !calls[1]);
                                  require(rejected([&] {
                                      publishStyled(stage, page, {1, 2, 3}, {});
                                  }));
                                  require(calls.size() == 2);
-                                 publishStyled(stage, page, panels, tags);
+                                 publishStyled(stage, page, panels, panelTags);
                                  require(calls.size() == 3 && calls[2]);
                              });
                              then("a page that closed or was replaced loses them", [&] {
@@ -376,10 +376,10 @@ const Scenario heard{"The application hears the regions in force and their appea
                                      later += regions ? 1 : 100;
                                  });
                                  require(later == 1);
-                                 publishStyled(stage, page, panels, tags);
+                                 publishStyled(stage, page, panels, panelTags);
                                  require(later == 2 && calls.size() == 1);
                                  stage.channel->onRegions({});
-                                 publishStyled(stage, page, panels, tags);
+                                 publishStyled(stage, page, panels, panelTags);
                                  require(later == 2);
                              });
                              then("one set after a resize, before the page published again, hears those that stand, as they were measured", [&] {
@@ -416,7 +416,7 @@ const Scenario heard{"The application hears the regions in force and their appea
                                  when("a publication arrives once the surface is lost", [&] {
                                      require(stage.container->loseSurface(stage.generation));
                                      require(rejected([&] {  // a lost surface has no size
-                                         publishStyled(stage, page, panels, tags);
+                                         publishStyled(stage, page, panels, panelTags);
                                      }));
                                      require(!stage.channel);
                                  });
@@ -456,12 +456,12 @@ const Scenario bounds{"The appearance of a region has bounds, and needs its vers
                                   values[index] = value;
                                   return values;
                               };
-                              check(refused(with(6, INFINITY), tags));
-                              check(refused(with(8, -1), tags));
-                              check(refused(with(10, -1), tags));
-                              check(refused(with(11, -0.1), tags));
-                              check(refused(with(5, 2), tags));
-                              check(refused(with(17, 0.5), tags));
+                              check(refused(with(6, INFINITY), panelTags));
+                              check(refused(with(8, -1), panelTags));
+                              check(refused(with(10, -1), panelTags));
+                              check(refused(with(11, -0.1), panelTags));
+                              check(refused(with(5, 2), panelTags));
+                              check(refused(with(17, 0.5), panelTags));
                               check(refused(panels, {"glass"}));
                               check(refused(panels, {"glass", "", std::string(maxRegionTag + 1, 'x')}));
                               check(!refused(panels, {"glass", "", std::string(maxRegionTag, 'x')}));
@@ -469,7 +469,7 @@ const Scenario bounds{"The appearance of a region has bounds, and needs its vers
                           then("a region that is only drawn needs an appearance", [&] {
                               auto values = panels;
                               values[29]  = 0;
-                              check(refused(values, tags));
+                              check(refused(values, panelTags));
                           });
                           then("version 1 has neither, and a later version is not supported", [&] {
                               check(refused({0, 0, 10, 10, 0}, {"glass"}, 1));
