@@ -132,20 +132,18 @@ function(webfront_embed_project target)
     endif()
     _webfront_provision_wf_environment(archive integrity)
 
-    # A new module may take the place of the one an import found (widget.ts before widget.js): the step also depends on the
-    # directories of the modules, whose date changes when a file comes or goes. Visual Studio and Xcode follow files only.
-    set(directories ON)
-    if(CMAKE_GENERATOR MATCHES "Visual Studio|Xcode")
-        set(directories OFF)
-    endif()
     get_property(modules GLOBAL PROPERTY WEBFRONT_EMBED_PROJECT_MODULE_DIR)
     set(directory "${CMAKE_CURRENT_BINARY_DIR}/webfront-embed/${target}/${ARG_PROVIDER}")
     set(header "${directory}/include/${ARG_PROVIDER}.hpp")
+    # A new module may take the place of the one an import found (widget.ts before widget.js): each build looks for one.
+    string(MAKE_C_IDENTIFIER "webfront-embed-${target}-${ARG_PROVIDER}-names" watcher)
+    add_custom_target(${watcher} COMMAND "${CMAKE_COMMAND}" "-DWORK=${directory}" -P "${modules}/WebFrontEmbedProjectNames.cmake"
+        BYPRODUCTS "${directory}/names.stamp" COMMENT "Looking for new modules of the interface ${ARG_PROVIDER}" VERBATIM)
     add_custom_command(OUTPUT "${header}"
         COMMAND "${CMAKE_COMMAND}" "-DDRIVER=${driver}" "-DENVIRONMENT=${archive}" "-DINTEGRITY=${integrity}" "-DPROJECT=${project}"
             "-DMANIFEST_DIR=${ARG_MANIFEST_DIR}" "-DLOCK=${lock}" "-DPROVIDER=${ARG_PROVIDER}" "-DGENERATED=${output}" "-DWORK=${directory}"
-            "-DHEADER=${header}" "-DDEPFILE=${directory}/inputs.d" "-DDIRECTORIES=${directories}" -P "${modules}/WebFrontEmbedProjectRun.cmake"
-        DEPENDS "${manifest}" ${lock} "${driver_dependency}" "${archive}" "${modules}/WebFrontEmbedProjectRun.cmake"
+            "-DHEADER=${header}" "-DDEPFILE=${directory}/inputs.d" -P "${modules}/WebFrontEmbedProjectRun.cmake"
+        DEPENDS "${manifest}" ${lock} "${driver_dependency}" "${archive}" "${modules}/WebFrontEmbedProjectRun.cmake" ${watcher} "${directory}/names.stamp"
         DEPFILE "${directory}/inputs.d"
         COMMENT "Embedding the interface ${ARG_PROVIDER} of ${project}" VERBATIM)
     get_target_property(type "${target}" TYPE)

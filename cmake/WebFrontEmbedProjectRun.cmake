@@ -1,7 +1,8 @@
 # The build step of webfront_embed_project(): runs wf on the project, then writes the header and the files it depends on.
 # cmake -DDRIVER=<webfront-wf> -DENVIRONMENT=<archive> -DINTEGRITY=<sri> -DPROJECT=<dir> -DMANIFEST_DIR=<dir or empty>
-#       -DLOCK=<lock of the project, or empty> -DPROVIDER=<name> -DGENERATED=<output of the manifest> -DWORK=<dir> -DHEADER=<file> -DDEPFILE=<file> -DDIRECTORIES=<ON|OFF> -P <this file>
+#       -DLOCK=<lock of the project, or empty> -DPROVIDER=<name> -DGENERATED=<output of the manifest> -DWORK=<dir> -DHEADER=<file> -DDEPFILE=<file> -P <this file>
 cmake_minimum_required(VERSION 3.31)
+include("${CMAKE_CURRENT_LIST_DIR}/WebFrontEmbedProjectNames.cmake")
 
 set(options --project "${PROJECT}" --environment "${ENVIRONMENT}" --integrity "${INTEGRITY}")
 if(MANIFEST_DIR)
@@ -55,14 +56,16 @@ foreach(input IN LISTS inputs)
     escaped("${PROJECT}/${input}" dependency)
     string(APPEND rule " \\\n  ${dependency}")
     # The manifest and the lock are found by their name, and nothing beside them takes their place.
-    if(DIRECTORIES AND NOT input MATCHES "(^|/)webfront(\\.project|-packages\\.lock)\\.json$")
+    if(NOT input MATCHES "(^|/)webfront(\\.project|-packages\\.lock)\\.json$")
         get_filename_component(directory "${PROJECT}/${input}" DIRECTORY)
         list(APPEND watched "${directory}")
     endif()
 endforeach()
 list(REMOVE_DUPLICATES watched)
-foreach(directory IN LISTS watched)
-    escaped("${directory}" dependency)
-    string(APPEND rule " \\\n  ${dependency}")
-endforeach()
 file(WRITE "${DEPFILE}" "${rule}\n")
+
+# What the next builds compare: a file that comes or goes beside a module.
+list(JOIN watched "\n" watched)
+file(WRITE "${WORK}/directories.txt" "${watched}\n")
+webfront_embed_project_names("${WORK}/directories.txt" names)
+file(WRITE "${WORK}/names.txt" "${names}")
