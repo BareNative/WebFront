@@ -147,6 +147,8 @@ struct Session {
         navigationDelegate = send(reinterpret_cast<id>(navigationDelegateClass()), "new");
         for (id handler : {schemeHandler, messageHandler, navigationDelegate})
             object_setInstanceVariable(handler, "webfrontSession", this);
+        // An iPhone otherwise plays a <video> only in full screen, and refuses the play() of a page: NotAllowedError, even muted and playsinline.
+        send<void>(configuration, "setAllowsInlineMediaPlayback:", static_cast<BOOL>(true));
 
         {
             Object scheme(text(webfront::detail::directScheme));
