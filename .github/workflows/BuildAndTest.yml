@@ -480,6 +480,11 @@ jobs:
           python="$(command -v python3 || command -v python)"
           "$python" test/tools/CiTimings.py --junit build/fast-results.xml build/test-results-1.xml \
             --budget test/tools/case-budgets.json --platform "${{ runner.os }}"
+      # What the engine's network did during the browser suite (cmake/Frontends.cmake) only helps to explain a failure.
+      - name: Drop the network log of a suite that passed
+        if: success() && runner.os == 'Windows'
+        shell: bash
+        run: rm -f build/diagnostics/webview2-net-log.json
       - name: Retain test timings and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
