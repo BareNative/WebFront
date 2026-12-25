@@ -284,7 +284,10 @@ describe('Optional @webfront/regions package', () => {
         expect(published.at(-1)).toBe(200);
         expect(published.length).toBeGreaterThan(3);
         expect(published.length).toBeLessThanOrEqual(during + 3);  // at most one a frame
-        expect([...published].sort((a, b) => a - b)).toEqual(published);
+        // It only advances, but for the clock of the animations: WebKitGTK reads it live, in whole milliseconds, even twice in a frame, and
+        // two readings may round apart. A millisecond of the slide is 200 / 300 pixels.
+        const back = published.slice(1).map((left, index) => published[index] - left);
+        expect(Math.max(...back)).toBeLessThan(200 / 300 + 0.01);
     });
 
     it('follows an endless animation of a region, until it is cancelled', async () => {
