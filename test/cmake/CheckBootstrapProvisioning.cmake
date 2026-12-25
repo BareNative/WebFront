@@ -97,6 +97,19 @@ if(result EQUAL 0 OR NOT text MATCHES "WEBFRONT_BOOTSTRAP_DIR" OR NOT text MATCH
     message(FATAL_ERROR "A failed download must be tried again, then point to WEBFRONT_BOOTSTRAP_DIR: ${result} ${text}")
 endif()
 
+# A server that cannot serve for the moment is asked more often than one that says no, or that never answered; the last answer
+# counts, after a redirection.
+function(expect_answer log status attempts)
+    _webfront_download_answer("${log}" actualStatus actualAttempts)
+    expect_equal("${actualStatus}" "${status}" "The status of a failed download")
+    expect_equal("${actualAttempts}" "${attempts}" "The attempts after status '${status}'")
+endfunction()
+expect_answer("Could not resolve host: offline.invalid" "" 3)
+expect_answer("< HTTP/1.1 404 Not Found\r\n" 404 3)
+expect_answer("< HTTP/2 503 \r\n< retry-after: 0\r\n" 503 12)
+expect_answer("< HTTP/1.1 302 Found\r\n< HTTP/2 429 \r\n" 429 12)
+expect_answer("< HTTP/2 503 \r\n< HTTP/2 404 \r\n" 404 3)
+
 # The machine download cache: a download fills it, and another build tree then gets the archive from it alone.
 file(WRITE "${WORK}/source/environment.tgz" "${content}")
 set(machine "${WORK}/machine")
