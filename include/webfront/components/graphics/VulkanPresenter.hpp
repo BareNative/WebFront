@@ -3,7 +3,7 @@
 // Created: 2026-12-24
 //
 // WebFront — components/graphics
-// Role: Shows the final image of a Vulkan engine in a borrowed surface, by a copy on the GPU: a swapchain on Windows, DMA-BUF images on Linux (ADR-034).
+// Role: Shows the final image of a Vulkan engine in a borrowed surface by a copy on the GPU: a swapchain, or DMA-BUF images on Linux (ADR-034).
 // Thread: worker-safe | Alloc: unrestricted
 // LLM: needs the Vulkan headers and never its library: every function comes from the engine's vkGetInstanceProcAddr; the device and the queue stay the
 // engine's, so no vkDeviceWaitIdle here, and the queue is only used under its lock
@@ -20,8 +20,8 @@
 // image is the engine's again. The surface goes back to the host by itself, also when the host asks for it between two frames.
 //
 // The bytes are copied, never converted: B, G, R, A or R, G, B, A of 8 bits, UNORM or SRGB (`Options::format`), as they must be
-// shown, with an alpha of 1. Vulkan 1.2; nothing is chosen in place of the application: where the host shows images, they are
-// imported, or copied by the CPU once `presentAs()` says that this is what the session was given.
+// shown, with an alpha of 1. The windows of Android take R, G, B, A, those of Windows B, G, R, A. Vulkan 1.2; nothing is chosen in place of the application:
+// where the host shows images, they are imported, or copied by the CPU once `presentAs()` says that this is what the session was given.
 
 #pragma once
 
@@ -32,17 +32,28 @@
 #include "NotPresented.hpp"
 #include "Surface.hpp"
 
+#if WEBFRONT_TARGET_WINDOWS || WEBFRONT_TARGET_ANDROID
+    #define WEBFRONT_VK_SWAPCHAIN 1  // the surface is a window of the system, which takes the images of a swapchain
+#else
+    #define WEBFRONT_VK_SWAPCHAIN 0
+#endif
+
 #if WEBFRONT_TARGET_WINDOWS
     #include "../../frontend/Win32Dpi.hpp"
 
     #include <vulkan/vulkan_core.h>
     // After the types of the core and of windows.h:
     #include <vulkan/vulkan_win32.h>
+#elif WEBFRONT_TARGET_ANDROID
+    #include <android/native_window.h>
+    #include <vulkan/vulkan_core.h>
+    // After the types of the core:
+    #include <vulkan/vulkan_android.h>
 #elif WEBFRONT_TARGET_LINUX
     #include <unistd.h>
     #include <vulkan/vulkan_core.h>
 #else
-    #error "webfront/components/graphics/VulkanPresenter.hpp presents on Windows and Linux"
+    #error "webfront/components/graphics/VulkanPresenter.hpp presents on Windows, Linux and Android"
 #endif
 
 #include <algorithm>
@@ -148,9 +159,14 @@ namespace detail {
     X(vkMapMemory)                                                                                                                                             \
     X(vkInvalidateMappedMemoryRanges)
 
-#if WEBFRONT_TARGET_WINDOWS
+#if WEBFRONT_VK_SWAPCHAIN
+    #if WEBFRONT_TARGET_WINDOWS
+        #define WEBFRONT_VK_WINDOW_FUNCTIONS(X) X(vkCreateWin32SurfaceKHR)
+    #else
+        #define WEBFRONT_VK_WINDOW_FUNCTIONS(X) X(vkCreateAndroidSurfaceKHR)
+    #endif
     #define WEBFRONT_VK_TARGET_INSTANCE_FUNCTIONS(X)                                                                                                           \
-        X(vkCreateWin32SurfaceKHR)                                                                                                                             \
+        WEBFRONT_VK_WINDOW_FUNCTIONS(X)                                                                                                                        \
         X(vkDestroySurfaceKHR)                                                                                                                                 \
         X(vkGetPhysicalDeviceFormatProperties)                                                                                                                 \
         X(vkGetPhysicalDeviceSurfaceSupportKHR)                                                                                                                \
@@ -206,6 +222,7 @@ struct VulkanApi {
 #undef WEBFRONT_VK_TARGET_INSTANCE_FUNCTIONS
 #undef WEBFRONT_VK_DEVICE_FUNCTIONS
 #undef WEBFRONT_VK_TARGET_DEVICE_FUNCTIONS
+#undef WEBFRONT_VK_WINDOW_FUNCTIONS
 
 /// @brief A Vulkan structure of one kind, every other member zero.
 template <typename Structure>
@@ -233,6 +250,8 @@ public:
     [[nodiscard]] static std::vector<const char*> instanceExtensions() {
 #if WEBFRONT_TARGET_WINDOWS
         return {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+#elif WEBFRONT_TARGET_ANDROID
+        return {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
 #else
         return {};
 #endif
@@ -360,14 +379,17 @@ public:
     }
 
 private:
-#if WEBFRONT_TARGET_WINDOWS
+#if WEBFRONT_VK_SWAPCHAIN
     static constexpr std::array<const char*, 1> wanted{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-    using ThreadScope = frontend::win32surface::DpiScope;  // the size of the window is asked in its real pixels
 #else
     static constexpr std::array<const char*, 4> wanted{VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
                                                        VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
                                                        VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
                                                        VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME};
+#endif
+#if WEBFRONT_TARGET_WINDOWS
+    using ThreadScope = frontend::win32surface::DpiScope;  // the size of the window is asked in its real pixels
+#else
     struct ThreadScope {
         ThreadScope() noexcept { }
         ThreadScope(const ThreadScope&)            = delete;
@@ -417,7 +439,7 @@ private:
     struct Slot {
         VkCommandBuffer commands{nullptr};
         VkFence         fence{nullptr};
-        VkSemaphore     acquired{nullptr};  // Windows: the image of the swapchain is ready
+        VkSemaphore     acquired{nullptr};  // a swapchain: its image is ready
         VkBuffer        buffer{nullptr};    // Linux: the pixels for a host that copies them
         VkDeviceMemory  memory{nullptr};
         VkDeviceSize    capacity{0};
@@ -452,7 +474,7 @@ private:
         std::size_t           slot{0};
         Lease                 lease{};
         std::uint32_t         width{0}, height{0};
-        bool                  shown{true};  // Windows: the swapchain took it
+        bool                  shown{true};  // the swapchain took it
         std::function<void()> done{};
 #if WEBFRONT_TARGET_LINUX
         std::shared_ptr<Exported> image{};  // null: copied by the CPU
@@ -500,9 +522,9 @@ private:
             flags = flagsOf(vk.vkGetPhysicalDeviceQueueFamilyProperties, lent.physicalDevice, lent.queueFamily);
             if ((flags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == 0)
                 return "the queue of the engine neither draws nor computes";
-#if WEBFRONT_TARGET_WINDOWS
-            if (!enabled(VK_KHR_SWAPCHAIN_EXTENSION_NAME) || !vk.vkCreateSwapchainKHR || !vk.vkCreateWin32SurfaceKHR)
-                return "the device was made without VK_KHR_swapchain, or the instance without VK_KHR_win32_surface: see instanceExtensions() and "
+#if WEBFRONT_VK_SWAPCHAIN
+            if (!enabled(VK_KHR_SWAPCHAIN_EXTENSION_NAME) || !vk.vkCreateSwapchainKHR || !createsSurfaces())
+                return "the device was made without VK_KHR_swapchain, or the instance without the surfaces of the system: see instanceExtensions() and "
                        "deviceExtensions()";
 #endif
             auto commands             = structure<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
@@ -642,8 +664,8 @@ private:
                 return std::unexpected(failure("no frame slot is free"));
             frame.slot = index;
             switch (frame.lease.kind()) {
-#if WEBFRONT_TARGET_WINDOWS
-                case SurfaceKind::win32Window:
+#if WEBFRONT_VK_SWAPCHAIN
+                case windowKind:
                     return toWindow(frame, source);
 #else
                 case SurfaceKind::imageSink:
@@ -794,7 +816,7 @@ private:
                     frame.image->writing = false;
 #endif
             }
-#if WEBFRONT_TARGET_WINDOWS
+#if WEBFRONT_VK_SWAPCHAIN
             // The fence says that the copy ended, not the presentation: the window stays borrowed as long as its swapchain lives.
             kept = std::move(frame.lease);
 #else
@@ -819,7 +841,53 @@ private:
             kept.release();
         }
 
-#if WEBFRONT_TARGET_WINDOWS
+#if WEBFRONT_VK_SWAPCHAIN
+    #if WEBFRONT_TARGET_WINDOWS
+        using Window                            = HWND;
+        static constexpr SurfaceKind windowKind = SurfaceKind::win32Window;
+        [[nodiscard]] bool           createsSurfaces() const noexcept {
+            return vk.vkCreateWin32SurfaceKHR != nullptr;
+        }
+        [[nodiscard]] VkResult createSurface(Window target) {
+            auto info      = structure<VkWin32SurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR);
+            info.hinstance = GetModuleHandleW(nullptr);
+            info.hwnd      = target;
+            return vk.vkCreateWin32SurfaceKHR(lent.instance, &info, nullptr, &surface);
+        }
+        /// The size of the window, for a system whose surface leaves it to the swapchain.
+        [[nodiscard]] static VkExtent2D sizeOf(Window target) {
+            RECT area{};
+            GetClientRect(target, &area);
+            return {static_cast<std::uint32_t>(area.right - area.left), static_cast<std::uint32_t>(area.bottom - area.top)};
+        }
+        /// The system says that a swapchain it still takes no longer fits: another one is made.
+        static constexpr bool                              remakesSuboptimal = true;
+        [[nodiscard]] static VkSurfaceTransformFlagBitsKHR transformOf(const VkSurfaceCapabilitiesKHR& can) noexcept {
+            return can.currentTransform;
+        }
+    #else
+        using Window                            = ANativeWindow*;
+        static constexpr SurfaceKind windowKind = SurfaceKind::androidNativeWindow;
+        [[nodiscard]] bool           createsSurfaces() const noexcept {
+            return vk.vkCreateAndroidSurfaceKHR != nullptr;
+        }
+        [[nodiscard]] VkResult createSurface(Window target) {
+            auto info   = structure<VkAndroidSurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR);
+            info.window = target;
+            return vk.vkCreateAndroidSurfaceKHR(lent.instance, &info, nullptr, &surface);
+        }
+        [[nodiscard]] static VkExtent2D sizeOf(Window target) {
+            return {static_cast<std::uint32_t>(std::max(0, ANativeWindow_getWidth(target))),
+                    static_cast<std::uint32_t>(std::max(0, ANativeWindow_getHeight(target)))};
+        }
+        // The engine draws upright, whatever the panel's own orientation, and the system turns the image when the two differ. It then calls
+        // the swapchain suboptimal for as long as the device is held that way: another one would be too.
+        static constexpr bool                              remakesSuboptimal = false;
+        [[nodiscard]] static VkSurfaceTransformFlagBitsKHR transformOf(const VkSurfaceCapabilitiesKHR& can) noexcept {
+            return (can.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : can.currentTransform;
+        }
+    #endif
+
         void arrived(const Pending& frame) {
             ++(frame.shown ? state->presented : state->dropped);
         }
@@ -854,17 +922,14 @@ private:
 
         /// The surface and the swapchain of the window as it is now.
         [[nodiscard]] std::expected<void, NotPresented> aim(const Lease& lease) {
-            const auto target = static_cast<HWND>(lease.native());
+            const auto target = static_cast<Window>(lease.native());
             if (window != target || generation != lease.generation() || lost) {
                 settle();
                 destroyTarget();
-                lost           = false;
-                auto info      = structure<VkWin32SurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR);
-                info.hinstance = GetModuleHandleW(nullptr);
-                info.hwnd      = target;
-                if (const auto made = vk.vkCreateWin32SurfaceKHR(lent.instance, &info, nullptr, &surface); made != VK_SUCCESS) {
+                lost = false;
+                if (const auto made = createSurface(target); made != VK_SUCCESS) {
                     surface = nullptr;
-                    return std::unexpected(failure("vkCreateWin32SurfaceKHR failed (" + std::to_string(made) + ")"));
+                    return std::unexpected(failure("the system made no Vulkan surface of the window (" + std::to_string(made) + ")"));
                 }
                 window             = target;
                 generation         = lease.generation();
@@ -881,11 +946,8 @@ private:
                 return std::unexpected(dropped("the window gave no surface (" + std::to_string(asked) + ")"));
             }
             VkExtent2D size = can.currentExtent;
-            if (size.width == 0xFFFFFFFFU) {
-                RECT area{};
-                GetClientRect(window, &area);
-                size = {static_cast<std::uint32_t>(area.right - area.left), static_cast<std::uint32_t>(area.bottom - area.top)};
-            }
+            if (size.width == 0xFFFFFFFFU)
+                size = sizeOf(window);
             if (size.width == 0 || size.height == 0 || can.maxImageExtent.width == 0 || can.maxImageExtent.height == 0)
                 return std::unexpected(dropped("the window has no pixel"));
             size.width  = std::clamp(size.width, can.minImageExtent.width, can.maxImageExtent.width);
@@ -929,7 +991,7 @@ private:
             info.imageArrayLayers = 1;
             info.imageUsage       = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-            info.preTransform     = can.currentTransform;
+            info.preTransform     = transformOf(can);
             info.compositeAlpha   = (can.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
                                                                                                       : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
             info.presentMode      = VK_PRESENT_MODE_FIFO_KHR;  // always there: the pace of the display
@@ -1053,7 +1115,7 @@ private:
                 return vk.vkQueuePresentKHR(lent.queue, &info);
             });
             frame.shown             = shown == VK_SUCCESS || shown == VK_SUBOPTIMAL_KHR;
-            stale                   = shown != VK_SUCCESS || acquired == VK_SUBOPTIMAL_KHR;
+            stale                   = !frame.shown || (remakesSuboptimal && (shown == VK_SUBOPTIMAL_KHR || acquired == VK_SUBOPTIMAL_KHR));
             lost                    = shown == VK_ERROR_SURFACE_LOST_KHR;
             if (!frame.shown)
                 state->note("vkQueuePresentKHR refused the frame (" + std::to_string(shown) + ")");
@@ -1411,8 +1473,8 @@ private:
         std::deque<Pending> queued;            // under `state->mutex`
         bool                finishing{false};  // under `state->mutex`
         Lease               kept;              // of the thread of the presenter
-#if WEBFRONT_TARGET_WINDOWS
-        HWND                     window{nullptr};
+#if WEBFRONT_VK_SWAPCHAIN
+        Window                   window{nullptr};
         Generation               generation{0};
         VkSurfaceKHR             surface{nullptr};
         VkSwapchainKHR           swapchain{nullptr};
@@ -1436,3 +1498,5 @@ private:
 };
 
 }  // namespace webfront::graphics
+
+#undef WEBFRONT_VK_SWAPCHAIN

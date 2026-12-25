@@ -17,6 +17,7 @@ import android.content.ComponentCallbacks2;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -87,6 +88,7 @@ public final class WebFrontView {
     private boolean devTools;
     private String lastUrl = "";
     private boolean fitSystemBars = true;
+    private boolean transparent;
     // What waits for the user: the boxes of the page's dialogs and the file chooser, answered as dismissed when the view goes first.
     private final List<Box> boxes = new ArrayList<>();
     private ValueCallback<Uri[]> chooser;
@@ -157,6 +159,17 @@ public final class WebFrontView {
     }
 
     /**
+     * Whether what is behind the view shows through the page where the page draws nothing (false by default): a native scene, or the activity's
+     * own background. The page also needs a transparent background of its own. Kept when the WebView is replaced.
+     */
+    public void setTransparent(boolean through) {
+        transparent = through;
+        if (web != null) {
+            web.setBackgroundColor(through ? Color.TRANSPARENT : Color.WHITE);
+        }
+    }
+
+    /**
      * The result of the file chooser's activity: the application forwards its {@code onActivityResult} here. Returns whether the request was
      * the chooser's. An activity that does not forward it leaves the chooser cancelled when it resumes.
      */
@@ -207,6 +220,9 @@ public final class WebFrontView {
         WebView.setWebContentsDebuggingEnabled(devTools);
         final WebSettings settings = target.getSettings();
         settings.setJavaScriptEnabled(true);
+        if (transparent) {
+            target.setBackgroundColor(Color.TRANSPARENT);
+        }
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);

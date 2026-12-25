@@ -26,7 +26,7 @@ struct PresenterStatistics {
     std::uint64_t presented{0};  ///< Given to the window or to the host, which is not a frame seen on a screen.
     std::uint64_t dropped{0};    ///< Refused with `NotPresented::transient`, or lost to a resize after the copy.
     std::uint64_t failed{0};
-    std::uint64_t surfaces{0};   ///< Swapchains made on Windows; 0 elsewhere.
+    std::uint64_t surfaces{0};   ///< Swapchains made on Windows and Android; 0 elsewhere.
 };
 
 }  // namespace webfront::graphics

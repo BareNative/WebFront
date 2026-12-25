@@ -3,7 +3,7 @@
 // Created: 2026-12-15
 //
 // WebFront — components/graphics
-// Role: The fixture every desktop adapter of ADR-031 passes: deferred creation, refusal, loss, closing during a borrow, isolation.
+// Role: The fixture every adapter of ADR-031 passes: deferred creation, refusal, loss, closing during a borrow, isolation.
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: no test framework: returns the failures as text, so a unit test, a window test or a project outside the tree runs it
 
@@ -76,6 +76,11 @@ public:
     }
     /// The window's container, the one `attachDesktop()` is given.
     [[nodiscard]] virtual std::shared_ptr<SurfaceContainer> container() = 0;
+    /// Whether the system takes the surface back when its callback returns, as Android does: `loseTarget()` and `closeWindow()` then
+    /// return only once the borrows are back, and the fixture returns them from an engine's thread meanwhile.
+    [[nodiscard]] virtual bool waitsForBorrows() const {
+        return false;
+    }
     /// The interface loop the window runs in.
     [[nodiscard]] virtual frontend::UIExecutor loop() = 0;
     /// Turns the loop until nothing is pending, without waiting for an event that has not happened.
@@ -125,6 +130,22 @@ inline bool pumpUntil(AdapterDriver& driver, const std::function<bool()>& done, 
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     return done();
+}
+
+/// Runs `loss`, which waits for `lease`, while an engine's thread sees the surface revoked and only then returns the borrow. What it saw.
+inline bool returnedDuring(Lease& lease, const std::function<void()>& loss) {
+    bool        revoked = false;
+    std::thread engine([&] {
+        for (int turn = 0; turn < 2000 && !revoked; ++turn) {
+            revoked = !lease.current();
+            if (!revoked)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        lease.release();
+    });
+    loss();
+    engine.join();
+    return revoked;
 }
 
 inline AttachOptions conformanceOptions(const AdapterDriver& driver) {
@@ -228,12 +249,21 @@ inline void makeSurface(AdapterDriver& driver, Session& session, Findings& findi
             findings.expect(lease.has_value(), "a presentable surface could not be borrowed, so the loss of the target was not exercised");
             if (lease) {
                 const auto generation = lease->generation();
-                driver->loseTarget();
-                driver->pump();
-                findings.expect(!lease->current(), "a lost surface stayed current");
-                findings.expect(!session->surface().borrow().has_value(), "a lost surface was lent again");
-                findings.expect(driver->resources().surfaces == 1, "the surface was released under a borrow");
-                lease->release();
+                if (driver->waitsForBorrows()) {
+                    const bool revoked = detail::returnedDuring(*lease, [&] {
+                        driver->loseTarget();
+                        findings.expect(driver->resources().surfaces == 0, "the system took back a surface that was still held");
+                    });
+                    findings.expect(revoked, "a lost surface stayed current");
+                    findings.expect(!session->surface().borrow().has_value(), "a lost surface was lent again");
+                } else {
+                    driver->loseTarget();
+                    driver->pump();
+                    findings.expect(!lease->current(), "a lost surface stayed current");
+                    findings.expect(!session->surface().borrow().has_value(), "a lost surface was lent again");
+                    findings.expect(driver->resources().surfaces == 1, "the surface was released under a borrow");
+                    lease->release();
+                }
                 driver->pump();
                 findings.expect(driver->resources().surfaces == 0 && driver->resources().released == 1,
                                 "the lost surface was not released once, after the borrow");
@@ -335,15 +365,25 @@ inline void makeSurface(AdapterDriver& driver, Session& session, Findings& findi
         auto session = detail::attachAndCheck(*driver, findings);
         if (session) {
             detail::makeSurface(*driver, *session, findings);
-            auto lease = session->surface().borrow();
-            driver->closeWindow();
+            auto       lease = session->surface().borrow();
+            const bool waits = driver->waitsForBorrows();
+            if (waits && lease)
+                findings.expect(detail::returnedDuring(*lease,
+                                                       [&] {
+                                                           driver->closeWindow();
+                                                           findings.expect(driver->resources().surfaces == 0,
+                                                                           "the system took back a surface that was still held");
+                                                       }),
+                                "a borrow of a closed window stayed current");
+            else
+                driver->closeWindow();
             driver->pump();
             findings.expect(!session->attached(), "the session survived the closing of its window");
             findings.expect(driver->resources().views == 0, "the view outlived the window");
-            findings.expect(lease && !lease->current(), "a borrow of a closed window stayed current");
-            findings.expect(driver->resources().surfaces == 1, "the surface was released under a borrow");
             findings.expect(lease.has_value(), "a presentable surface could not be borrowed");
-            if (lease) {
+            if (lease && !waits) {
+                findings.expect(!lease->current(), "a borrow of a closed window stayed current");
+                findings.expect(driver->resources().surfaces == 1, "the surface was released under a borrow");
                 // The engine returns its lease from its own thread: the release still runs on the interface thread, once.
                 std::thread engine([&lease] {
                     lease->release();

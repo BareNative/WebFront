@@ -7,13 +7,13 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(std430, set = 0, binding = 0) writeonly buffer Pixels {
-    uint pixels[];  // B, G, R, A in memory order, rows of `width` pixels
+    uint pixels[];  // B, G, R, A in memory order, or R, G, B, A; rows of `width` pixels
 };
 
 layout(push_constant) uniform Scene {
     vec4  ball;   // xyz: centre, w: cosine of the spin
     vec4  light;  // xyz: position, w: sine of the spin
-    uvec4 size;   // x: width, y: height, z: 1 for the glass ball
+    uvec4 size;   // x: width, y: height, z: 1 for the glass ball, w: 1 to write red first (the windows of Android)
 } scene;
 
 const float pi = 3.14159265;
@@ -160,5 +160,5 @@ void main() {
         sum += beamsAlong(camera, direction, toBall > 0.0 && (toFloor <= 0.0 || toBall < toFloor) ? toBall : toFloor, float(ray & 255u) / 256.0);
     }
     vec3 shown = min(sqrt(sum), vec3(1.0));  // gamma 2
-    pixels[at.y * scene.size.x + at.x] = packUnorm4x8(vec4(shown.bgr, 1.0));
+    pixels[at.y * scene.size.x + at.x] = packUnorm4x8(vec4(scene.size.w != 0u ? shown : shown.bgr, 1.0));
 }

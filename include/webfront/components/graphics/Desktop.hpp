@@ -248,6 +248,11 @@ public:
         if (const auto target = events())
             static_cast<void>(target->containerLost());
     }
+    /// The events of the session that watches this container, for an adapter that must still wait for a surface once the session left
+    /// (`ContainerEvents::awaitRelease`); null when nothing watches.
+    [[nodiscard]] std::shared_ptr<ContainerEvents> windowEvents() const {
+        return events();
+    }
     /// Whether a session is attached to this container now.
     [[nodiscard]] bool watched() const {
         return link && !link->events.expired();
