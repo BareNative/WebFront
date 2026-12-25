@@ -152,7 +152,8 @@ attente **bornée** (`awaitIdle(délai)`) sur le thread d'interface :
 de rendre la main à `surfaceDestroyed`** : il répète l'attente, et le délai ne sert qu'à journaliser un moteur fautif ;
 un moteur qui ne rend jamais ses emprunts bloque le thread d'interface, comme il le bloquerait sans WebFront.
 L'adaptateur ne tient pas la session, qui peut avoir changé de conteneur ou s'être détachée pendant une image : il attend la
-surface qu'il a annoncée, par sa génération (`ContainerEvents::awaitRelease(génération, délai)`), sans attendre celle d'un autre conteneur. Un hôte
+surface qu'il a annoncée, par sa génération (`ContainerEvents::awaitRelease(génération, délai)`), sans attendre celle d'un autre conteneur. La même
+attente vaut pour une surface seulement suspendue : `idle` dit alors qu'aucun emprunt ne court, et la surface reste annoncée. Un hôte
 qui ne peut pas attendre n'offre pas de présentation native. En plus, l'adaptateur prend, quand il annonce la surface,
 **sa propre référence native** (`ANativeWindow_acquire`, rétention de la `CAMetalLayer`, référence sur l'objet du
 toolkit), qu'il rend dans `release` : un moteur qui enfreindrait ces règles reçoit une erreur du GPU plutôt qu'un accès

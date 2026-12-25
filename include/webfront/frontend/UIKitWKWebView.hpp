@@ -68,10 +68,10 @@ inline Session* sessionOf(id object) noexcept {
 }
 
 template <typename Configure>
-Class registerClass(const char* name, Configure configure) {
+Class registerClass(const char* name, Configure configure, const char* base = "NSObject") {
     if (auto existing = objc_lookUpClass(name))
         return existing;
-    auto created = objc_allocateClassPair(reinterpret_cast<Class>(type("NSObject")), name, 0);
+    auto created = objc_allocateClassPair(reinterpret_cast<Class>(type(base)), name, 0);
     if (!created)
         throw std::runtime_error(std::string("UIKit: cannot register ") + name);
     class_addIvar(created, "webfrontSession", sizeof(void*), static_cast<std::uint8_t>(alignof(void*) == 8 ? 3 : 2), "^v");
@@ -123,8 +123,10 @@ struct Session {
     id                                   webView       = nullptr;
     id                                   controller    = nullptr;
     id                                   schemeHandler = nullptr, messageHandler = nullptr, navigationDelegate = nullptr;
+    id                                   parent = nullptr;     // what receives the web view; the view of the controller when null
     std::string                          channelName;
-    bool                                 closed = false;
+    bool                                 transparent = false;  // over a native scene, which shows through (UIKitSurface.hpp)
+    bool                                 closed      = false;
 
     Session(std::string address, ViewOptions given) : options(std::move(given)), policy(address, options.contentPolicy), url(std::move(address)) { }
     Session(const Session&)            = delete;
@@ -163,7 +165,9 @@ struct Session {
         }
         addScript(manager, webfront::detail::viewSecretScript(options.launch.secret, options.launch.origin));
 
-        const CGRect bounds = send<CGRect>(send(host, "view"), "bounds");
+        if (!parent)
+            parent = send(host, "view");
+        const CGRect bounds = send<CGRect>(parent, "bounds");
         webView             = send(send(type("WKWebView"), "alloc"), "initWithFrame:configuration:", bounds, configuration);
         send<void>(configuration, "release");
         send<void>(webView, "setNavigationDelegate:", navigationDelegate);
@@ -172,8 +176,17 @@ struct Session {
         if (send<BOOL>(webView, "respondsToSelector:", sel_registerName("setInspectable:")))
             send<void>(webView, "setInspectable:", static_cast<BOOL>(options.contentPolicy.devToolsEnabled));
         send<void>(webView, "setAutoresizingMask:", static_cast<unsigned long>(2 | 16));  // flexible width and height
+        if (transparent) {
+            const id clear = send(type("UIColor"), "clearColor"), scroller = send(webView, "scrollView");
+            send<void>(webView, "setOpaque:", static_cast<BOOL>(false));
+            for (id each : {webView, scroller})
+                send<void>(each, "setBackgroundColor:", clear);
+            // A point of the page is the same point of the scene: no inset, and no page that slides off it. env(safe-area-inset-*) tells the bars.
+            send<void>(scroller, "setContentInsetAdjustmentBehavior:", 2L);  // UIScrollViewContentInsetAdjustmentNever
+            send<void>(scroller, "setBounces:", static_cast<BOOL>(false));
+        }
         controller = host;
-        send<void>(send(controller, "view"), "addSubview:", webView);
+        send<void>(parent, "addSubview:", webView);
     }
 
     static void addScript(id manager, const std::string& source) {

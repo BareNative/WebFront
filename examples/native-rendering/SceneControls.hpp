@@ -73,9 +73,11 @@ struct Camera {
 inline constexpr std::uint32_t maxLoad = 64;
 
 /// @brief A finite number read from the whole of `text`, for the command lines of the example and its bench: no sign of a partial
-/// parse, no "nan" or "inf", which would reach a conversion to an integer that is not defined for them.
-[[nodiscard]] inline std::optional<double> parseFinite(std::string_view text) noexcept {
-    double     value{};
+/// parse, no "nan" or "inf", which would reach a conversion to an integer that is not defined for them. A template
+/// for the engines alone: the system library of iOS 16.4 has no std::from_chars for it, and an application there reads no command line.
+template <typename Number = double>
+[[nodiscard]] std::optional<Number> parseFinite(std::string_view text) noexcept {
+    Number     value{};
     const auto end           = text.data() + text.size();
     const auto [stop, error] = std::from_chars(text.data(), end, value);
     if (error != std::errc{} || stop != end || !std::isfinite(value))

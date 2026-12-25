@@ -416,6 +416,18 @@ const Scenario waitsForItsOwnSurface{"The wait of a host is for the surface it l
                                                  require(session.surface().snapshot().presentable());
                                              });
                                          });
+                                         when("the host only suspends it, as a scene that goes to the background", [&] {
+                                             require(first.events->suspend().has_value());
+                                             require(first.events->awaitRelease(first.generation, 1ms) == IdleStatus::timedOut);
+                                             engine.end();
+                                             then("it is idle once nobody borrows it, and is lent again after the resumption", [&] {
+                                                 require(first.events->awaitRelease(first.generation, 10s) == IdleStatus::idle);
+                                                 requireEqual(first.container->resources().surfaces, 1U);
+                                                 require(first.events->resume().has_value());
+                                                 require(session.surface().snapshot().presentable());
+                                                 requireEqual(session.surface().snapshot().generation, first.generation);
+                                             });
+                                         });
                                          then("a generation that is not lent any more is not waited for", [&] {
                                              require(first.events->surfaceLost(first.generation, "surfaceDestroyed").has_value());
                                              engine.end();
