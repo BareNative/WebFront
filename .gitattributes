@@ -79,4 +79,7 @@ js/developer/starters/**                    text eol=lf
 js/store/*                                  text eol=lf
 
 # The built-in packages of the developer environment are hashed inputs and embedded in it (scripts/build.mjs).
+js/pty/*                                    text eol=lf
+js/react/*                                  text eol=lf
 js/regions/*                                text eol=lf
+js/services/*                               text eol=lf
