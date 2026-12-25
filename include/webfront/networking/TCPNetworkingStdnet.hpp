@@ -15,15 +15,68 @@
 
 #pragma once
 
+#include "../Platform.hpp"
 #include "BasicNetworking.hpp"
 #include "SenderHeaders.hpp"
+#include "Tasks.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <concepts>
+#include <cstddef>
+#include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 namespace webfront::networking {
+
+namespace detail {
+
+/// How long a send waits for a system with no buffer left before it gives up, and between two attempts.
+inline constexpr std::chrono::milliseconds sendPatience{5000}, sendPauseMax{50};
+
+/// Sends every byte of `buffers`. A system that has no buffer left for the moment (ENOBUFS, which macOS answers on a loopback
+/// connection under load although the socket is said writable) is asked again after a pause, for as long as `sendPatience` with no
+/// byte sent: the response of a loaded machine would otherwise end in the middle of a file (#1115). `sendSome(buffers)` makes one
+/// attempt and gives the bytes sent, `pause(duration)` waits on the context of the socket.
+template <typename ConstBuffer, typename SendSome, typename Pause>
+Task sendAll(std::vector<ConstBuffer> buffers, SendSome sendSome, Pause pause) {
+    std::span<ConstBuffer>    left{buffers};
+    std::chrono::milliseconds waited{0}, next{1};
+    const auto                skip = [&](std::size_t sent) {
+        while (!left.empty() && sent >= left.front().size()) {
+            sent -= left.front().size();
+            left  = left.subspan(1);
+        }
+        if (sent > 0)
+            left.front() += sent;
+    };
+    skip(0);  // the empty buffers in front
+    while (!left.empty()) {
+        bool full = false;
+        try {
+            skip(co_await sendSome(left));
+        } catch (const std::system_error& error) {
+            if (error.code() != std::errc::no_buffer_space || waited >= sendPatience)
+                throw;
+            full = true;
+        }
+        if (full) {
+            co_await pause(next);
+            waited += next;
+            next    = std::min(next * 2, sendPauseMax);
+        } else {
+            waited = {};
+            next   = std::chrono::milliseconds{1};
+        }
+    }
+}
+
+}  // namespace detail
 
 class TCPStdnet : public BasicNetworking<::stdnet::const_buffer, ::stdnet::mutable_buffer> {
 public:
@@ -54,8 +107,25 @@ public:
     static auto Receive(Socket& socket, MutableBuffer buffer) {
         return ::stdnet::async_receive(socket, buffer);
     }
+    /// Sends every byte.
     static auto Send(Socket& socket, const auto& buffers) {
+#if WEBFRONT_TARGET_MACOS || WEBFRONT_TARGET_IOS
+        std::vector<ConstBuffer> list;
+        if constexpr (std::convertible_to<decltype(buffers), ConstBuffer>)
+            list.push_back(buffers);
+        else
+            list.assign(std::ranges::begin(buffers), std::ranges::end(buffers));
+        return detail::sendAll(
+            std::move(list),
+            [&socket](std::span<ConstBuffer> left) {
+                return ::stdnet::async_send(socket, left);
+            },
+            [&socket](std::chrono::milliseconds duration) {
+                return ResumeAfter(socket, duration);
+            });
+#else
         return ::stdnet::async_write(socket, buffers);
+#endif
     }
     /// Completes with an accepted socket whose Nagle algorithm is disabled. The option is a latency optimisation: macOS refuses it
     /// (EINVAL) on a connection that the peer already reset, which is not an accept failure. The socket is delivered anyway and

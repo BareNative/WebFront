@@ -12,8 +12,14 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven {
-            url = uri(providers.gradleProperty("webfrontRepository").orNull ?: throw GradleException("pass -PwebfrontRepository=<maven directory of the AAR>"))
+        // The only place WebFront comes from: a public repository is not asked for it, which would fail the build when it does not answer.
+        exclusiveContent {
+            forRepository {
+                maven {
+                    url = uri(providers.gradleProperty("webfrontRepository").orNull ?: throw GradleException("pass -PwebfrontRepository=<maven directory of the AAR>"))
+                }
+            }
+            filter { includeGroup("org.webfront") }
         }
     }
 }

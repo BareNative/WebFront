@@ -138,7 +138,10 @@ inline constexpr std::string_view runner = R"JS(
             frame.setAttribute("referrerpolicy", "no-referrer");
             frame.setAttribute("aria-hidden", "true");
             frame.tabIndex = -1;
-            frame.hidden = true;
+            // Out of sight, but laid out in the window: a sandboxed frame has a process of its own, and an engine gives a process
+            // that shows no frame what the machine has left (Chromium on Windows: the idle priority), so that a script did not
+            // start for fifteen seconds on a busy machine (#1115). The properties, since a policy may refuse a style attribute.
+            Object.assign(frame.style, {position: "fixed", left: "0", top: "0", width: "1px", height: "1px", border: "0", opacity: "0", pointerEvents: "none"});
             runs.set(run, {frame, key: key(), script, at: performance.now(), started: false, calls: 0, ids: new Set(), lines: 0, bytes: 0, logFull: false});
             frame.src = sandboxUrl;
             (document.body || document.documentElement).appendChild(frame);

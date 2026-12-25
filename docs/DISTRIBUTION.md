@@ -114,7 +114,11 @@ The application then names the repository and the dependency, turns Prefab on an
 (`test/mobile/android-consumer/` is a working one):
 
 ```kotlin
-// settings.gradle.kts: maven { url = uri("<maven directory>") }
+// settings.gradle.kts, dependencyResolutionManagement { repositories { ... } }: no public repository is asked for WebFront
+exclusiveContent {
+    forRepository { maven { url = uri("<maven directory>") } }
+    filter { includeGroup("org.webfront") }
+}
 // app/build.gradle.kts
 android { buildFeatures { prefab = true } }
 dependencies { implementation("org.webfront:webfront:<version>") }
