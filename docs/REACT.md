@@ -1,7 +1,7 @@
 # React stores and C++ islands
 
-`@webfront/react` is an optional package, installed by `wf` from an npm-compatible
-registry. Its sources and declarations live in `js/react`; it is not an embedded
+`@webfront/react` is an optional package, [provided by `wf`](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides)
+with the `@webfront/store` it depends on. Its sources and declarations live in `js/react`; it is not an embedded
 core resource. React remains a peer dependency, shared with the application. `@types/react` is an
 optional peer for TypeScript projects; install it explicitly alongside TypeScript.
 No `react-reconciler` is used. The peer ranges are React `^19.3.1` and optional

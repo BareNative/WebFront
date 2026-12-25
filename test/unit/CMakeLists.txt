@@ -369,6 +369,9 @@ add_test(NAME SourceHeadersRejectsDrift
 set_tests_properties(SourceHeadersRejectsDrift PROPERTIES TIMEOUT 60)
 add_test(NAME NewcomerDocsMatchExamples
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckNewcomerDocs.cmake)
+# The packages of js/ are those the developer environment provides, and go with the library (#1222).
+add_test(NAME BuiltinPackages COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckProvidedPackages.cmake)
+set_tests_properties(BuiltinPackages PROPERTIES TIMEOUT 30 LABELS fast)
 # What an agent reads first states the development model and how it runs wf itself (#561).
 add_test(NAME AgentGuidance
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/agent-guidance

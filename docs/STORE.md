@@ -1,12 +1,12 @@
 # State stores
 
 `webfront::store::Store` sends one browser snapshots of a C++ value; `@webfront/store` receives them in the page, for any
-UI library. The package is optional, installed by `wf` from an npm-compatible registry, has no dependency and is not an
-embedded core resource. Its adapters and support policy are in its [README](../js/store/README.md).
+UI library. The package is optional, [provided by `wf`](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides), has no dependency and
+is not an embedded core resource. Its adapters and support policy are in its [README](../js/store/README.md).
 
 `wf create store` (environment 1.3.2 and later) writes an interface
-without a UI library, with the C++ side in the comment at the top of `ui/main.ts`. Until the package is published to a
-registry, the starter carries a copy of its files instead of depending on it:
+without a UI library, with the C++ side in the comment at the top of `ui/main.ts`. The starter carries a copy of the
+package's files, so that it also builds in an environment that does not provide it:
 
 ```text
 wf create store

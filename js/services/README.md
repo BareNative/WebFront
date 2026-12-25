@@ -1,7 +1,7 @@
 # @webfront/services
 
-Browser side of the optional WebFront system services (see ADR-020). It is installed with
-`wf`, bundled into the application by `wf build`, and embedded by `wf embed`; it is never added
+Browser side of the optional WebFront system services (see ADR-020). `wf` provides it: import it by
+name, with nothing to install. It is bundled into the application by `wf build`, and embedded by `wf embed`; it is never added
 to the core's embedded resources. The C++ counterparts live under `include/webfront/services/`
 as the services are delivered.
 
@@ -47,6 +47,9 @@ await settings.set('theme', 'dark');
 ```
 
 A value is anything JSON carries. The file is no place for a secret.
+
+Take the package and the library from the same version of WebFront: the first call of each service asks its C++ side for
+the contract it follows, and the console of the page says when it is another one, or when the application has none.
 
 From the repository's wf project, run `wf run services-package` after
 `wf install` to generate `build-services-package/webfront-services-0.1.0.tgz` and its SHA-512.

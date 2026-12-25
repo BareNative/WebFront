@@ -5,12 +5,13 @@
 # 0.6.0 is the first published environment that runs a wf command without interaction (runNonInteractive); 0.6.1 also returns the
 # output of a script, 0.6.2 reads the archives of @types packages and a manifest directory chosen by the application, and
 # 0.6.3 exports the automation API v1, 0.6.4 adds the project setup operations of the automation runner and 0.6.5 is the
-# first served from https://dist.webfront.fr/ (ADR-021). 1.3.2 resolves the "#" subpath imports of packages such as Svelte 5 (#767).
+# first served from https://dist.webfront.fr/ (ADR-021). 1.3.2 resolves the "#" subpath imports of packages such as Svelte 5 (#767),
+# and 1.5.1 provides @webfront/regions to a project that has not locked it (#1052); the versions after it, every package of js/.
 # The driver tests also
 # run the environment built from the current sources (the "environment under test"), which may be ahead of this pin.
-set(WEBFRONT_BOOTSTRAP_VERSION "1.3.2")
-set(WEBFRONT_BOOTSTRAP_URL "https://dist.webfront.fr/developer/1.3.2/environment.tgz")
-set(WEBFRONT_BOOTSTRAP_INTEGRITY "sha512-9xaf5CuHKMcg1brAUU6WcjhjK/BqntUzXecEsXAdPKBSCj1S/2pUg7xrdbIElDkET1UGRKtTa8Co5PxpEW9cwA==")
+set(WEBFRONT_BOOTSTRAP_VERSION "1.5.1")
+set(WEBFRONT_BOOTSTRAP_URL "https://dist.webfront.fr/developer/1.5.1/environment.tgz")
+set(WEBFRONT_BOOTSTRAP_INTEGRITY "sha512-V77Ix4AVwJ/M5s8Ji4ZI+TcHms53w9t3p3RSmj/4oIjADPcG3I9tnnILNYTXD7FfzJ5m5gN3qonlAh1TY4mf8g==")
 
 # A directory holding environment.tgz (the pinned archive) replaces the download on a machine without network access.
 set(WEBFRONT_BOOTSTRAP_DIR "" CACHE PATH "Directory with the pinned bootstrap environment.tgz, instead of downloading it")

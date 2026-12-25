@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- `wf` provides every page-side package of WebFront by name (`@webfront/services`, `store`, `react`, `pty`, as `regions` already was) with nothing to install or copy, `webfront-wf --environment sources` uses the environment of its own sources, and the page says on the console when a service and the library do not go together ([packages](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides), #1222)
 - A native Vulkan scene in an Android activity, with the page over it or beside it: `WebFrontScene` (a `SurfaceView` or a `TextureView`) and `frontend/AndroidSurface.hpp` lend an `ANativeWindow` to your engine through losses, the background and rotations, and `graphics::VulkanPresenter` presents into it ([Android](ANDROID.md#a-native-scene-with-the-page), #904)
 - The interface texture and the native overlay are compared on one machine with the screen on, at two sizes, and `docs/INTERFACE_TEXTURE.md` says which to choose ([measures](INTERFACE_TEXTURE.md#measures), #1078)
 - The input regression page is also run with fingers, an input method, a drag and drop and the accessibility tree of the system, under Wayland ([input regression page](NATIVE_RENDERING.md#the-input-regression-page), #902)

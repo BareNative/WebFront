@@ -457,7 +457,7 @@ describe('The environment', () => {
 
 });
 
-// The packages the environment provides itself (@webfront/regions, #1052); build.mjs gives their files as a define.
+// The packages the environment provides itself (#1052, #1222); build.mjs gives their files as a define.
 describe('Built-in packages', () => {
     const provided = {'@webfront/side': {'package.json': JSON.stringify({name: '@webfront/side', version: '0.1.0', type: 'module',
         exports: {'.': {types: './index.d.ts', default: './index.mjs'}}}), 'index.mjs': 'export const side = "built-in";',
@@ -484,5 +484,18 @@ describe('Built-in packages', () => {
         expect(new TextDecoder().decode(builtinFile(lock, id, 'index.mjs'))).toBe('export const side = "built-in";');
         expect(builtinFile(lock, id, 'absent.mjs')).toBeUndefined();
         expect(builtinFile(lock, 'other@1.0.0', 'index.mjs')).toBeUndefined();
+    });
+
+    it('import one another, and what the project has installed', () => {
+        const manifest = (name, needs) => ({'package.json': JSON.stringify({name, version: '0.1.0', ...needs}), 'index.mjs': ''});
+        const packages = {'@webfront/view': manifest('@webfront/view', {dependencies: {'@webfront/side': '0.1.0'}, peerDependencies: {ui: '^2.0.0'}}), ...provided};
+        const dependenciesIn = locked => {
+            const lock = withBuiltins(locked, packages);
+            return lock.packages[lock.roots['@webfront/view'].id].dependencies;
+        };
+        const side = withBuiltins(null, packages).roots['@webfront/side'].id;
+        expect(dependenciesIn(null)).toEqual({'@webfront/side': side});
+        expect(dependenciesIn({roots: {ui: {id: 'ui@2.1.0'}, '@webfront/side': {id: '@webfront/side@9.0.0'}}, packages: {}}))
+            .toEqual({ui: 'ui@2.1.0', '@webfront/side': '@webfront/side@9.0.0'});
     });
 });

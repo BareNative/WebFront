@@ -467,7 +467,8 @@ if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION}
    AND CMAKE_SYSTEM_NAME IN_LIST WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_TEST_PLATFORMS)
     webfront_provision_bootstrap(WEBFRONT_BOOTSTRAP_ARCHIVE URL "${WEBFRONT_BOOTSTRAP_URL}"
         INTEGRITY "${WEBFRONT_BOOTSTRAP_INTEGRITY}" DESTINATION "${CMAKE_BINARY_DIR}/bootstrap" LOCAL_DIR "${WEBFRONT_BOOTSTRAP_DIR}")
-    webfront_add_test_program(webfront-wf ../driver/WebFrontWf.cpp DRIVER DEFINITIONS
+    # `--environment sources` is what the SelfBuild test wrote: the environment, and the packages it provides, of these sources.
+    webfront_add_test_program(webfront-wf ../driver/WebFrontWf.cpp DRIVER DEFINITIONS WEBFRONT_SOURCES_ENVIRONMENT="${_self_project}/build-distribution"
         WEBFRONT_BOOTSTRAP_ARCHIVE="${WEBFRONT_BOOTSTRAP_ARCHIVE}" WEBFRONT_BOOTSTRAP_INTEGRITY="${WEBFRONT_BOOTSTRAP_INTEGRITY}")
     # webtest runs its suite in the same bootstrap environment.
     target_compile_definitions(webtest PRIVATE
@@ -933,6 +934,14 @@ if(_browser_tests_available)
             webfront_add_self_build_check(SelfBuildRefreshMatchesSources CheckSelfBuildRefresh.cmake SelfRefreshed
                 -DSOURCE=${PROJECT_SOURCE_DIR} -DPROJECT=${_self_project} -DOUTPUT=build-distribution)
         endif()
+        # A project that imports every package of js/ by name, with none in its manifest or its sources (#1222), in the environment
+        # the driver finds by itself: type-checked and embedded.
+        set(_provided_project "${CMAKE_CURRENT_BINARY_DIR}/provided-packages")
+        webfront_add_web_step(ProvidedPackagesProject PROVIDES ProvidedPackagesProject COMMAND ${CMAKE_COMMAND}
+            -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/provided-packages -DPROJECT=${_provided_project} -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareWfProject.cmake)
+        webfront_add_driver_test(ProvidedPackages 0 "install|--then|check|--then|embed|ProvidedUI" ENVIRONMENT sources
+            OUTPUT "Installed [0-9]+ packages.*No type errors.*Generated generated/ProvidedUI.hpp" PROJECT_DIR "${_provided_project}"
+            OWN_FIXTURES REQUIRES ProvidedPackagesProject SelfBuilt TestRegistry)
         # The Pages site keeps every version and refuses to change a published one.
         webfront_add_self_build_test(SelfBuildSite 0 "run|site|build-distribution|build-site" OUTPUT "Script site completed"
             REQUIRES SelfBuilt PROVIDES SelfStaged)
@@ -963,7 +972,7 @@ get_property(_web_cases DIRECTORY PROPERTY TESTS)
 foreach(_case IN LISTS _web_cases)
     if(_case MATCHES "^(Journey|StoreStarter|McpReferenceHost|SelfBuildSite|DeveloperBrowserIntegration-(scripts|typescript|jasmine|workspace|hot)$)"
         OR _case MATCHES "^(React|Store|Services|Pty)[A-Za-z]*Package(Contents)?$"
-        OR _case MATCHES "^(ReactAdapterCheck|DeveloperSpecs|SelfBuildOutsidePermissions)$"
+        OR _case MATCHES "^(ReactAdapterCheck|ProvidedPackages[A-Za-z]*|DeveloperSpecs|SelfBuildOutsidePermissions)$"
         OR _case MATCHES "^WfDriver(RenamedEntry|ManifestDirectory.*|UnknownCommand|ScriptOutput|WrongIntegrity|MissingArchive|Incompatible.*)$")
         set_property(TEST ${_case} APPEND PROPERTY LABELS one-system)
     endif()

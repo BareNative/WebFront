@@ -149,7 +149,8 @@ The page reaches the same operations when the application constructs the optiona
 webfront::services::Window<decltype(app)> windowService(app);
 ```
 
-The page side is `windowService()` of `@webfront/services`. Only the connection of the embedded view is served: any other
+The page side is `windowService()` of `@webfront/services`, which `wf` [provides](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides):
+import it by name, in the version that goes with the library. Only the connection of the embedded view is served: any other
 one is rejected with `window.notEmbedded` ([ADR-020](adr/ADR-020-services-systeme.md)). Every script the view admits can
 use the service. A page acts on the window it lives in: the page of a secondary window moves, resizes and renames that
 window, and its context menu opens there. The application menu of macOS, the notification icon and the global shortcuts
@@ -219,7 +220,7 @@ webfront::services::Preferences preferences(app, {.name = "bench"});
 ```
 
 ```js
-import {preferences} from '@webfront/services';
+import {preferences} from '@webfront/services';  // provided by wf: nothing to install
 
 const settings = preferences();
 const layout = await settings.get('layout', {columns: [240, 0.6]});

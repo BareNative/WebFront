@@ -47,8 +47,8 @@ The generated `DeveloperReleaseData.hpp` selects the default environment and its
 versions stay immutable. Environment **0.6.3** adds automation API v1 and the shared human/agent execution
 lease; version 0.6.2 predates that API. Environment **0.6.4** adds the project setup operations of the automation
 runner (`init`, `create`, `install`, `restore`, `embed`). Environment **0.6.6** adds the `call` operation, the terminal and `wf help` notice of automation and the starter's `AGENTS.md`. It was published under the dedicated
-`developer-v0.6.6` tag and verified after deployment. The test bootstrap (`cmake/WebFrontBootstrap.cmake`) stays on the
-published 0.6.3 and advances in a separate pull request. Environment **0.9.1** adds the page layout (full-window
+`developer-v0.6.6` tag and verified after deployment. The test bootstrap (`cmake/WebFrontBootstrap.cmake`) names a
+published version and advances in a separate pull request. Environment **0.9.1** adds the page layout (full-window
 interface and floating terminal, #539). Environment **0.9.2** adds the `app` starter, `wf help <command>` and
 `wf help agents`, errors that give the next steps (#561) and the prompt after a `wf dev` startup error (#560); it is
 published and the release pin selects it. Publication and pin changes follow
@@ -279,6 +279,25 @@ them meanwhile, it is refused with "The project changed since it was read; run t
 nothing is lost. Recovery and group publications also hold an advisory lock on `.webfront/developer/journal/.lock`, so
 several processes sharing a project (or several stores of one process) are serialized rather than abandoning one
 another's publication; other project files stay unprotected against concurrent local modification. `wf restore` fills the cache from the lock without ever writing them.
+
+## The packages `wf` provides
+
+The page side of WebFront's optional features is in packages of its own, which are on no registry: `@webfront/services`
+([window and preferences](FRONTENDS.md#window-control-persistence-and-menus)), `@webfront/regions`
+([regions of a native scene](NATIVE_RENDERING.md#regions-published-by-the-page)), `@webfront/store` ([stores](STORE.md)),
+`@webfront/react` ([React](REACT.md)) and `@webfront/pty` ([pseudoterminals](PTY.md)). Import them by name: `wf dev`, `wf build`,
+`wf test`, `wf check` and `wf embed` resolve them, with their declarations, in the version that goes with the environment.
+Nothing is installed, declared in the manifest or copied. What they import in turn is yours to install: React for
+`@webfront/react`, xterm.js for `@webfront/pty`.
+
+- A package of that name in your lock wins over the one `wf` provides.
+- Environment **1.5.1** provides `@webfront/regions` only. The five packages come with the environment that follows it, which is not
+  published yet. Until then an application that starts the published environment copies the files it needs from the
+  WebFront sources its C++ side is built from (`js/<package>/index.mjs`, and `index.d.ts` as `index.d.mts` beside it), and
+  `webfront-wf` may use [the environment of the sources](#the-test-driver-webfront-wf-and-the-bootstrap-environment).
+- The package and the C++ side go together: take both from one version of WebFront. The first call of a service of
+  `@webfront/services` compares the two, and the console of the page says when they differ; `RegionChannel` refuses a
+  publication of another format, and `@webfront/regions` reports it there too.
 
 ## Restoring the cache and choosing the registry (`wf restore`)
 
@@ -921,7 +940,7 @@ closed and returns the code as its process status.
 one `wf` command through `runNonInteractive`, prints its output and exits with its status:
 
 ```sh
-webfront-wf --project <dir> [--environment <environment.tgz> --integrity <sha512-...>] [--registry-dir <dir>] \
+webfront-wf --project <dir> [--environment <environment.tgz> --integrity <sha512-...> | --environment sources] [--registry-dir <dir>] \
             [--manifest-dir <dir>] [--report <file>] [--timeout <seconds>] [--command-timeout <seconds>] [--] <wf command> [arguments...]
 ```
 
@@ -934,8 +953,10 @@ webfront-wf --project <dir> [--environment <environment.tgz> --integrity <sha512
   them in its build tree unless it sets one): a new build tree links them instead of downloading them again. On a machine
   without network access, pass `-DWEBFRONT_BOOTSTRAP_DIR=<directory holding environment.tgz>`: the archive is verified the
   same way.
-- `--environment` and `--integrity` run an archive built elsewhere, such as the one built from the current sources (the
-  environment under test of #315). `--registry-dir` serves a local npm registry from the driver's origin and imposes it. `--manifest-dir` keeps the manifest and
+- `--environment sources` uses the environment of the sources the driver was built from, with the packages of that version
+  ([above](#the-packages-wf-provides)). `ctest --test-dir <build> -R '^SelfBuild$'` builds it first, without network access after the
+  configure: run it again when the sources of WebFront change.
+- `--environment` and `--integrity` run an archive built elsewhere. `--registry-dir` serves a local npm registry from the driver's origin and imposes it. `--manifest-dir` keeps the manifest and
   the lock in that directory of the project (usage error 64 when it is absolute, has an empty or dot component or leaves the project).
   The project is the directory `wf` reads and writes; run `wf install` once, then the other commands, on the same project.
 - `--timeout` bounds the whole invocation, including browser/bootstrap startup. For a single command,
@@ -960,7 +981,7 @@ field). `webfront.developer.config` carries `supported: {protocol: [1], api: [1]
 to the callbacks increments `apiVersion` and requires publishing a new bootstrap environment.
 
 The release pin (`DeveloperReleaseData.hpp`) and test-bootstrap pin are independent;
-`cmake/WebFrontBootstrap.cmake` pins the verified published 0.6.3 as the test bootstrap.
+`cmake/WebFrontBootstrap.cmake` pins the verified published 1.5.1 as the test bootstrap.
 Historically, 0.6.0 was the first published environment with a non-interactive mode (`WfDriverPinned` runs `wf init` from it; the starters are not provisioned, only the archive), 0.6.1 fixed `runNonInteractive`, which dropped what a command wrote before it ended (a script's console output, install progress) and kept only its summary, 0.6.2 reads the archives of `@types` packages and the manifest directory, and 0.6.3 exports the automation API v1. The other `WfDriver*` cases run the environment built from the current sources
 (the `SelfBuild` cases, assembled by the fixture `DeveloperFixtures`), which may be ahead of the pin: `wf install` and `wf test` on a fixture project (pass, fail,
 report file), a starter, an entry module renamed in `environment.json`, an unknown command, the time limit, a wrong integrity,

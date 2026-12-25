@@ -2,7 +2,34 @@
 // the application; none of it belongs to the core's embedded resources. Each service has its C++ counterpart under
 // include/webfront/services/, which the application registers; the other services are added here as they are delivered.
 
-const windowPrefix = 'webfront.services.window.';
+// What the page side expects of the C++ side of each service: the number that service answers to `contract`, raised on both
+// sides when a function is added or changed.
+const windowContract = 1;
+const preferencesContract = 1;
+
+// The calls of one service. The first one also asks the C++ side for its contract, once per page and service, and says on the
+// console when the two do not go together: the page and the library then come from two versions of WebFront.
+const compared = new WeakMap();
+function caller(bridge, service, expected) {
+    const compare = () => {
+        const known = compared.get(bridge) ?? new Set();
+        if (known.has(service)) return;
+        compared.set(bridge, known.add(service));
+        const warn = found => console.warn(`@webfront/services: the page expects contract ${expected} of webfront.services.${service}, `
+            + `${found}. Take the package and the library from the same version of WebFront.`);
+        bridge.cppFunction(`webfront.services.${service}.contract`)().then(found => {
+            if (found !== expected) warn(`the application answers ${found}`);
+        }, error => {
+            if (error?.code === 'webfront.notFound') warn('the application has none: it does not construct this service, or its library is older');
+        });
+    };
+    return (name, ...values) => {
+        const answer = bridge.cppFunction(`webfront.services.${service}.${name}`)(...values);
+        compare();
+        return answer;
+    };
+}
+
 const windowEvents = 'webfrontWindowEvents';  // the function C++ calls, one per page
 
 // A menu tree as the flat list of [depth, id, label, shortcut, flags] the bridge carries.
@@ -24,7 +51,7 @@ function menuEntries(items, depth = 0, entries = []) {
 export function windowService({bridge = globalThis.webFront, target = globalThis} = {}) {
     if (!bridge) throw new TypeError('The WebFront bridge is not loaded');
     if (target[windowEvents]) throw new Error('The window service is already in use in this page');
-    const call = (name, ...values) => bridge.cppFunction(windowPrefix + name)(...values);
+    const call = caller(bridge, 'window', windowContract);
     const list = entries => bridge.list ? bridge.list(entries) : entries;
     // The handlers of each menu source, by generation. A generation is the number of the setMenu/setTray call that made the
     // menu; C++ gives it back with every selection, so a selection reaches the handler of the menu it was made in, whatever
@@ -184,9 +211,6 @@ export function windowService({bridge = globalThis.webFront, target = globalThis
     });
 }
 
-/** The services of this package, by name. */
-const preferencesPrefix = 'webfront.services.preferences.';
-
 /**
  * What the page keeps between sessions, served by webfront::services::Preferences: C++ keeps it in a file of the
  * application, so that it is the same in every frontend and at every port, which `localStorage` is not. A value is
@@ -196,7 +220,7 @@ const preferencesPrefix = 'webfront.services.preferences.';
  */
 export function preferences({bridge = globalThis.webFront} = {}) {
     if (!bridge) throw new TypeError('The WebFront bridge is not loaded');
-    const call = (name, ...values) => bridge.cppFunction(preferencesPrefix + name)(...values);
+    const call = caller(bridge, 'preferences', preferencesContract);
     // What was kept by something else than set() is not JSON: it reads as absent.
     const parsed = (text, fallback) => {
         try {
@@ -228,6 +252,7 @@ export function preferences({bridge = globalThis.webFront} = {}) {
     });
 }
 
+/** The services of this package, by name. */
 export const services = Object.freeze({window: windowService, preferences});
 
 /** Proves that the package was installed, resolved and bundled: returns its own name. */
