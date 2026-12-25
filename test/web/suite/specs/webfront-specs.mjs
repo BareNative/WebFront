@@ -1,3 +1,4 @@
+import {conditionMs} from './limits.mjs';
 import './react-specs.mjs';
 import './pty-specs.mjs';
 import './host-loop-specs.mjs';
@@ -16,7 +17,6 @@ import './bridge-state-specs.mjs';
 import './light-bridge-specs.mjs';
 import './mcp-view-specs.mjs';
 import { importedValue } from './module-fixture.mjs';
-import './async-diagnostics.js';
 
 // The page of the application is covered by the lifecycle cases (path-encoding): these specs run in the frame of wf test.
 describe('Frontend page URL', () => {
@@ -1173,7 +1173,7 @@ describe('Bridge over a channel', () => {
         const iframe = document.createElement('iframe');
         const token = `channel-probe-${Math.random()}`;
         const outcome = new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => { cleanup(); reject(new Error('The channel probe timed out')); }, 5000);
+            const timeout = setTimeout(() => { cleanup(); reject(new Error('The channel probe timed out')); }, conditionMs);
             function cleanup() {
                 clearTimeout(timeout);
                 window.removeEventListener('message', receive);

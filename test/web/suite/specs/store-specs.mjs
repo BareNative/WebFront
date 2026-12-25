@@ -1,5 +1,6 @@
 // @webfront/store with libraries other than React, on the same C++ store as react-specs.mjs (reactBurst), each library
 // resolved from the archive wf installed from the local registry.
+import {conditionMs} from './limits.mjs';
 import {createStore} from '@webfront/store';
 import {createEffect, createRoot, from} from 'solid-js';
 import {createElement, render} from 'preact';
@@ -9,7 +10,7 @@ import {LitElement, html} from 'lit';
 import {derived, get} from 'svelte/store';
 
 const until = async predicate => {
-    const deadline = performance.now() + 5000;
+    const deadline = performance.now() + conditionMs;
     while (!predicate()) {
         if (performance.now() > deadline) throw new Error('Store adapter condition timed out');
         await new Promise(resolve => setTimeout(resolve, 5));
