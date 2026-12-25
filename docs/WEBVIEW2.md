@@ -32,7 +32,7 @@ The adapter implementation lives in `frontend::detail::webview2` and is not a su
 
 ## Runtime timeout and profile options
 
-The runtime-creation deadline defaults to 30 seconds. Increase it for cold starts or machines with slow antivirus scanning. It must be a positive duration, no greater than Windows' `USER_TIMER_MAXIMUM` milliseconds. A policy supplies options for each opening without mutable process-wide settings:
+The runtime-creation deadline defaults to 30 seconds. Increase it for cold starts or machines with slow antivirus scanning. A process started just after another one ended on the same profile gets its view only once the browser of the former has exited: under a second as a rule, about 10 seconds, and once 32, on a four-core machine whose processors were all busy. It must be a positive duration, no greater than Windows' `USER_TIMER_MAXIMUM` milliseconds. A policy supplies options for each opening without mutable process-wide settings:
 
 ```cpp
 struct DesktopOptions {
