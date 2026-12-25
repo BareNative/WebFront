@@ -439,14 +439,17 @@ render and GPU processes and the closes were run with uploaded pixels only.
 
 | Loss | What happens | Seen with |
 |---|---|---|
-| The engine's device | The application gives a new factory (`UiTextureExchange::replaceFactory`): old images are dropped, a copy in progress on the old device is discarded, frames held become stale and are freed once, a factory that cannot create textures fails each publication with its reason, and the view paints again. The proof of shared images starts again. | `UiTextureTests` (simulated device, every CI run), `CEFOffscreenRendering` (textures in memory) |
+| The engine's device | The application gives a new factory (`UiTextureExchange::replaceFactory`): old images are dropped, a copy in progress on the old device is discarded, frames held become stale and are freed once, a factory that cannot create textures fails each publication with its reason, and the view paints again. The proof of shared images starts again. A factory that answers `deviceLost()` keeps the view through a paint that meets the loss first: that paint ends with `UiPublishError::deviceLost` instead of ending the view. | `UiTextureTests`, `UiProofTests` (simulated device) and `NativeRenderingInterfaceDeviceLoss` (the example's Vulkan engine, uploaded pixels), every CI run; `CEFOffscreenRendering` (textures in memory); the example's `--lose-device` with shared images on a physical GPU |
 | The page's render process | No image, `failure()` says why; `remount()` gives a new view. | `CEFOffscreen` |
-| CEF's GPU process | CEF starts another; painting went on, or `failure()` says why. | `CEFOffscreenRendering`, images painted in memory only; a run with no GPU process to stop ends **skipped** (exit 77), never passed |
+| CEF's GPU process | CEF starts another; painting went on, or `failure()` says why. | `CEFOffscreenRendering`, images painted in memory; the example's `--kill-gpu-process` with shared images on a physical GPU: another process lent the next ones, and the scene went on. A run with no GPU process to stop ends **skipped** (exit 77), never passed |
 | Close: before a surface, before the first image, with a list open, a new size pending, the runtime with a view open | The browser closes, no image stays offered. | `CEFOffscreenRendering` |
 
-A GPU process that dies while images are shared, and a real device loss of the Vulkan engine (the example stops with an
-error), were not provoked: both need a physical GPU, and the first needs shared images. What the exchange does when a device
-is replaced under a copy or a held frame is checked without any GPU. The reference colours are compared within **2 per
+The composition example shows the recovery of an engine: its device, its swapchain and its textures go, another device is
+opened, the exchange is given its factory, and the page and its connection stay. It gives up with an error after three losses,
+or when no device can be opened. The loss is **injected**: from then on every submission answers `VK_ERROR_DEVICE_LOST`. A real
+reset of the GPU was not provoked, since it takes the desktop of the machine with it; what the driver then does to the window
+and to CEF's own device is not known from these checks. Shared images were seen on one GPU only (AMD, RADV). What the exchange
+does when a device is replaced under a copy or a held frame is checked without any GPU. The reference colours are compared within **2 per
 channel** (`CEFOffscreenRendering`); the proof of shared images uses the same tolerance (`uiProofTolerance`).
 
 #### Inputs of a windowless view

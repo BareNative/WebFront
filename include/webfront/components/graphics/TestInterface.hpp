@@ -37,6 +37,7 @@ struct UiTextureLog {
 struct UiTextureControl {
     std::atomic<bool>     failCreations{false};
     std::atomic<bool>     failCopies{false};
+    std::atomic<bool>     lost{false};   ///< The device is gone: with `failCopies`, what a copy on a lost device does.
     std::function<void()> duringCopy{};  // set while nothing is publishing
     /// What read() gives back: unset, the engine cannot read its textures; set while nothing is publishing.
     std::optional<UiPixels> readback{};
@@ -108,6 +109,9 @@ public:
         if (control->failCreations)
             return std::unexpected("the test refuses to create");
         return std::make_unique<TestUiTexture>(log, control, size);
+    }
+    [[nodiscard]] bool deviceLost() const noexcept override {
+        return control->lost;
     }
 
     const std::shared_ptr<UiTextureLog>     log;
