@@ -72,43 +72,59 @@ function appearance(view, element, offsetX, offsetY) {
         tag: element.getAttribute(TAG)};
 }
 
-// Whether a scene hole is painted over a page element: the engine's own hit test, which knows every stacking context, on a
-// grid over their overlap, its edges included, at most 8 CSS pixels apart up to 33 samples a side. Where one sample finds the
-// page on top, or none can say, the page keeps the overlap.
-function holeOnTop(view, selector, hole, page) {
-    const left = Math.max(hole.box.left, page.box.left) + 0.5, right = Math.min(hole.box.right, page.box.right) - 0.5;
-    const top = Math.max(hole.box.top, page.box.top) + 0.5, bottom = Math.min(hole.box.bottom, page.box.bottom) - 0.5;
+// The regions that the engine's own hit test, which knows every stacking context, finds at each point of a grid over the overlap
+// of two of them, its edges included, at most 8 CSS pixels apart up to 33 samples a side: their elements, from the top.
+function* samples(view, selector, one, other) {
+    const left = Math.max(one.box.left, other.box.left) + 0.5, right = Math.min(one.box.right, other.box.right) - 0.5;
+    const top = Math.max(one.box.top, other.box.top) + 0.5, bottom = Math.min(one.box.bottom, other.box.bottom) - 0.5;
     const columns = Math.min(32, Math.max(1, Math.ceil((right - left) / 8)));
     const rows = Math.min(32, Math.max(1, Math.ceil((bottom - top) / 8)));
-    let found = false;
     for (let row = 0; row <= rows; ++row) {
         for (let column = 0; column <= columns; ++column) {
-            const hits = view.document.elementsFromPoint(left + (right - left) * column / columns, top + (bottom - top) * row / rows);
-            for (const element of hits) {
-                const owner = element.closest(selector);
-                if (owner === page.element) return false;
-                if (owner === hole.element) {
-                    found = true;
-                    break;
-                }
-            }
+            yield view.document.elementsFromPoint(left + (right - left) * column / columns, top + (bottom - top) * row / rows)
+                .map(element => element.closest(selector)).filter(owner => owner === one.element || owner === other.element);
         }
+    }
+}
+
+// Whether a scene hole is painted over a page element. Where one sample finds the page on top, or none can say, the page keeps
+// the overlap.
+function holeOnTop(view, selector, hole, page) {
+    let found = false;
+    for (const [first] of samples(view, selector, hole, page)) {
+        if (first === page.element) return false;
+        if (first === hole.element) found = true;
     }
     return found;
 }
 
-// The order of overlapping regions only matters between the page's and the scene's holes: each such pair is put in the order
-// the engine paints it, the others keep the order of the document. Contradicting pairs leave the holes at the bottom.
-function stacked(view, selector, found) {
+// Whether a tagged element is painted over another that follows it in the document. The first sample that finds both says so:
+// one alone is in the rounded corner of the other. None finds an element that takes no pointer.
+function earlierOnTop(view, selector, earlier, later) {
+    if (earlier.element.contains(later.element)) return false;
+    for (const owners of samples(view, selector, earlier, later))
+        if (owners.includes(earlier.element) && owners.includes(later.element)) return owners[0] === earlier.element;
+    return false;
+}
+
+// The order of overlapping regions only matters between the page's and the scene's holes, and between tagged elements, which an
+// engine draws under one by one: each such pair is put in the order the engine paints it, the others keep the order of the
+// document. Contradicting pairs are sorted again without those of tagged elements, then leave the holes at the bottom.
+function stacked(view, selector, found, tagged = true) {
     const above = found.map(() => []), waiting = found.map(() => 0);
-    found.forEach((hole, i) => {
-        if (hole.region.kind !== 'scene') return;
+    const apart = (a, b) => a.left >= b.right || b.left >= a.right || a.top >= b.bottom || b.top >= a.bottom;
+    const order = (low, high) => {
+        above[low].push(high);
+        ++waiting[high];
+    };
+    found.forEach((one, i) => {
         found.forEach((other, j) => {
-            const a = hole.box, b = other.box;
-            if (other.region.kind !== 'page' || a.left >= b.right || b.left >= a.right || a.top >= b.bottom || b.top >= a.bottom) return;
-            const [low, high] = holeOnTop(view, selector, hole, other) ? [j, i] : [i, j];
-            above[low].push(high);
-            ++waiting[high];
+            if (i >= j || apart(one.box, other.box)) return;
+            const kinds = [one.region.kind, other.region.kind];
+            if (kinds[0] === 'scene' && kinds[1] === 'page') order(...holeOnTop(view, selector, one, other) ? [j, i] : [i, j]);
+            else if (kinds[0] === 'page' && kinds[1] === 'scene') order(...holeOnTop(view, selector, other, one) ? [i, j] : [j, i]);
+            else if (tagged && one.region.appearance && other.region.appearance)
+                order(...earlierOnTop(view, selector, one, other) ? [j, i] : [i, j]);
         });
     });
     const sorted = [], ready = found.map((_, i) => i).filter(i => !waiting[i]);
@@ -120,6 +136,7 @@ function stacked(view, selector, found) {
             if (!--waiting[high]) ready.push(high);
     }
     if (sorted.length === found.length) return sorted;
+    if (tagged && found.some(({region}) => region.appearance)) return stacked(view, selector, found, false);
     return [...found].sort((a, b) => (a.region.kind === 'page') - (b.region.kind === 'page'));
 }
 
