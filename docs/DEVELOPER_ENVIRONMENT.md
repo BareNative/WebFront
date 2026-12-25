@@ -928,7 +928,7 @@ webfront-wf --project <dir> [--environment <environment.tgz> --integrity <sha512
 - Without `--environment`, it uses the **bootstrap environment** provisioned at configure time. `cmake/WebFrontBootstrap.cmake`
   pins its URL and SHA-512 (distinct from `DeveloperReleaseData.hpp`, the environment applications start from, and changed
   by an explicit pull request). With `WEBFRONT_ENABLE_TESTING=ON`, configure downloads it to `<build>/bootstrap/` and verifies the
-  digest; a wrong digest, or a URL still unreachable after three attempts, stops the configure. The verified downloads are
+  digest; a wrong digest, or a URL still unreachable after three attempts (twelve when the server answers that it is busy), stops the configure. The verified downloads are
   kept once per machine in `WEBFRONT_DOWNLOAD_CACHE` (the `WEBFRONT_DOWNLOAD_CACHE` environment variable, else
   `$CPM_SOURCE_CACHE/webfront-downloads`, else the user's cache directory for WebFront's own build; a consuming project keeps
   them in its build tree unless it sets one): a new build tree links them instead of downloading them again. On a machine
