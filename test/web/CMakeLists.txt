@@ -777,6 +777,27 @@ if(_browser_tests_available)
                 COMMAND ${CMAKE_COMMAND} -DBUILD=${_suite_project}/.webfront/developer/build -DOUTPUT=${_suite_project}/pages/react-example
                 -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareReactExample.cmake)
             set_property(TEST ${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_TEST_NAME} APPEND PROPERTY FIXTURES_REQUIRED WebSuiteInstalled ReactAdapterPages)
+            # webtest is built for one engine: with several enabled, this one must be the engine it drives.
+            if(TARGET webkitgtk_direct_view AND WEBFRONT_WEBTEST_FRONTEND STREQUAL "WebKitGTK")
+                # The same specs and callbacks in the main document of a direct view, with no socket (ADR-017, #1105): the page is
+                # suite/direct, whose skipped.mjs says what does not run there and why.
+                webfront_find_xvfb(_direct_display)
+                webfront_add_driver_test(DirectSuiteBuild 0 "build|specs/webfront-specs.mjs" PROJECT_DIR "${_suite_project}" PINNED OWN_FIXTURES
+                    REQUIRES WebSuiteInstalled ReactAdapterPages PROVIDES DirectSuiteBuilt)
+                webfront_add_web_step(DirectSuitePages REQUIRES DirectSuiteBuilt PROVIDES DirectSuitePages LOCK "${_suite_project}"
+                    COMMAND ${CMAKE_COMMAND} -DPROJECT=${_suite_project} -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareDirectSuite.cmake)
+                add_test(NAME WebKitGTKDirectView-jasmine COMMAND "${_direct_display}" -a $<TARGET_FILE:webtest>
+                    --direct "${_suite_project}" ${_suite_timeout})
+                webfront_set_browser_test_properties(WebKitGTKDirectView-jasmine "${CMAKE_CURRENT_SOURCE_DIR}"
+                    "${WEBFRONT_FRONTEND_WebKitGTK_TEST_TIMEOUT}")
+                webfront_configure_webkitgtk_test(WebKitGTKDirectView-jasmine)
+                webfront_use_own_profile(WebKitGTKDirectView-jasmine jasmine-direct)
+                set_property(TEST WebKitGTKDirectView-jasmine APPEND PROPERTY FIXTURES_REQUIRED WebSuiteInstalled DirectSuitePages)
+                # Both runs and the build work in the same copy of the project.
+                foreach(_run WebKitGTKDirectView-jasmine ${WEBFRONT_FRONTEND_WebKitGTK_TEST_NAME})
+                    set_property(TEST ${_run} APPEND PROPERTY RESOURCE_LOCK "${_suite_project}")
+                endforeach()
+            endif()
             if(TARGET webtest_tls)
                 # A manifest of its own in the same project (suite/tls), whose only spec file is tls-specs.mjs.
                 webfront_add_driver_test(WebSuiteTlsInstall 0 "install" OUTPUT "Installed [0-9]+ packages" PROJECT_DIR "${_suite_project}"

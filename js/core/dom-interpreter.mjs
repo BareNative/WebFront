@@ -83,7 +83,11 @@ export function installDomInterpreter(bridge = globalThis.webFront, extensions =
     const islands = new Map(), listeners = new Map();
     const allowedAttribute = name => !name.startsWith('on') && !forbiddenAttributes.has(name) &&
         (attributes.has(name) || /^(aria|data)-[a-z0-9-]+$/.test(name));
-    const safeUrl = value => ['http:', 'https:', 'mailto:'].includes(new URL(value, document.baseURI).protocol);
+    // The page's own host too: in a direct view it is that of a scheme of the engine (webfront://app, ADR-017).
+    const safeUrl = value => {
+        const {protocol, host} = new URL(value, document.baseURI);
+        return ['http:', 'https:', 'mailto:'].includes(protocol) || Boolean(host) && protocol === location.protocol && host === location.host;
+    };
 
     function unlisten(id, index) {
         const group = listeners.get(id), entry = group?.get(index);

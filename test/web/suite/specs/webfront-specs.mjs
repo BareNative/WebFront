@@ -1076,7 +1076,8 @@ describe('Bound HTTP reads', () => {
 // C++ also checks what it observed: it is told over this connection, after every call the specs sent.
 afterAll(async () => { await webFront.cppFunction('specsFinished')(); });
 
-await notifyBrowserReady();
+// A hook and not a top-level await: `wf build` compiles these specs for the direct view too (direct/runner.mjs).
+beforeAll(notifyBrowserReady, browserReadyTimeoutMs + 5000);
 
 // A channel carries the bridge in place of a WebSocket (ADR-017): the adapter of an embedded view gives one to the page.
 describe('Bridge over a channel', () => {

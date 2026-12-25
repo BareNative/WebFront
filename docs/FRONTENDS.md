@@ -630,12 +630,18 @@ app.show();  // webfront://app/index.html; no socket listens, app.port() is empt
 - The channel is given to the main document of the direct origin only: a framed page has no bridge in a direct view, and
   a page connected this way belongs to no [space](SPACES.md). The developer environment, whose pages are framed, needs
   the HTML path.
+- The engine keeps no cookie for this origin (checked on WebKitGTK 2.52.6), so the reads bound to a browser
+  (`addReadRoute`, `webFront.bound`) are refused: `webFront.bound` rejects. Send such a result through the bridge, or use the HTML path.
+- WebKitGTK plays no media from this origin: `<audio>` and `<video>` report an unsupported source. Read the file with
+  `fetch()` and give the element a `blob:` URL; it is then whole in memory.
 - An answer is read whole before the engine gets it: a large or endless body is not streamed.
 
 A new adapter registers the scheme of `detail::directScheme` when `ViewLaunch::direct` is set, reads each request on its
 interface thread, asks `DirectResources`, and finishes the request with the answer it is given back on that thread.
 `WebKitGTKDirectView` loads a page, a module, a range, a missing file and a route this way in a real window, and its
-`bridge` mode carries calls in both directions, a typed array and a second bridge with no socket anywhere. An adapter
+`bridge` mode carries calls in both directions, a typed array and a second bridge with no socket anywhere.
+`WebKitGTKDirectView-jasmine` runs the shared Jasmine specs in the main document of a direct view
+(`test/web/suite/direct/`, whose `skipped.mjs` names the specs that cannot run there and why). An adapter
 whose engine exchanges strings carries the bridge with `frontend/DirectBridge.hpp`: it gives the handler's name to the
 main document only (`DirectBridge::channelScript`), passes each posted string to `posted()` and tells `documentGone()`
 and `close()`. `webkitgtk_direct_view measure-direct` and `measure-html` are the manual measure of both carriers.
