@@ -50,6 +50,50 @@ A host operation called elsewhere is refused (`wrongThread`). `requestDetach()` 
 thread and run on the interface thread. `attach` returns before the next turn of the loop and starts none. A thread that
 holds a lease must never wait for the interface thread (`invokeOnUIThread`): it would wait for itself.
 
+## One window for the three systems
+
+`frontend/SceneWindow.hpp` opens the window of the system, chooses how the images of the engine reach it, proves the overlay
+when it is asked for, and attaches the session, in one call (ADR-034). The same source builds on Windows, Linux and macOS;
+the window is over the [adapter](#desktop-adapters) of the target, with the web engine of the system, never CEF.
+
+```cpp
+#include <webfront/frontend/SceneWindow.hpp>
+#include <webfront/frontend/ServerOnly.hpp>
+#include <webfront/WebFront.hpp>
+
+int main() {
+    // The application serves its page and opens nothing: the window below shows it.
+    webfront::WebFrontWithFrontend<webfront::frontend::ServerOnlyFrontend> app{webfront::WebFrontConfig{.port = "0"}};
+    app.start();
+
+    webfront::scene::Options options;
+    options.title  = "My scene";
+    options.url    = "http://127.0.0.1:" + std::string(app.port()) + "/";
+    options.proofs = app.viewProofs();
+    // options.importProbe = ...;  // Linux: how the engine proves that its images are imported
+    auto window = webfront::scene::Window::open(options);
+    if (!window) {
+        std::cerr << toString(window.error().step) << ": " << window.error().reason << '\n';
+        return 1;
+    }
+    // ... an engine thread borrows from window->surface() and presents ...
+    window->runUntilClosed();
+    // ... the engine stops submitting ...
+    return window->shutdown() ? 0 : 1;  // false when something is still borrowed after 5 s
+}
+```
+
+- **Nothing degrades unasked.** The default is the panel, which every system offers. `Layout::overlay` fails where the system
+  does not prove it, macOS included, unless `panelFallback` is set. On Linux the opening fails when no import is proved, unless
+  `cpuCopyFallback` accepts a copy of each image by the CPU. `refused()` says what a fallback replaced, and why.
+- **A failure says its step and its reason**, and leaves no window behind. Each wait of `open()` is bounded by `Options::within`.
+- **What one system alone has** stays in its adapter: `Options::adapt` sees its options before the window is made (the profile
+  folder of WebView2, the sandbox of WebKitGTK), and `native()` gives its window.
+- An engine that measures the window from its own thread holds a `scene::EngineThread` there: it makes the thread see real pixels
+  on Windows, and does nothing elsewhere.
+
+An application that lives in a loop of its own does not use this window: it attaches a session to the adapter as below.
+
 ## Sequence 1: a desktop window
 
 ```cpp
@@ -557,9 +601,11 @@ demonstrated, refused and not tested.
 | `RegionChannel.hpp` | `RegionChannel`, `regionSetOfPage` |
 | `OverlayMemory.hpp` | `OverlayMemory`, `overlayTextName`: the proof of an overlay kept from one start to the next, used by the Windows window ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#one-measure-for-several-starts)) |
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
+| `SceneOpening.hpp` | `scene::Layout`, `Step`, `Refused`, `OpeningPlan`, `Opened`, `ScenePlatform`, `openScene`: the order and the fallbacks of the common window, over a description of a platform |
+| `webfront/frontend/SceneWindow.hpp` | `scene::Options`, `Window`, `EngineThread`, `adapter` (the namespace of the adapter of the target) |
 | `WindowCapture.hpp` | `WindowCapture`: what `renderContent()` of the desktop adapters gives |
 | `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
-| `ImageSink.hpp` | `ImageSink`, `DmabufFormat`, `DmabufImage`, `DmabufPlane`, `CpuImage`, `fourccArgb8888`, `fourccXrgb8888` (the surface of kind `imageSink`) |
+| `ImageSink.hpp` | `ImageSink`, `DmabufFormat`, `DmabufImage`, `DmabufPlane`, `ProbeImage`, `ImportProbe`, `CpuImage`, `fourccArgb8888`, `fourccXrgb8888` (the surface of kind `imageSink`) |
 | `UiTexture.hpp` | `UiSize`, `UiRect`, `UiPixelFormat`, `UiSharedImage`, `UiSource`, `sizeOf`, `UiTexture`, `UiTextureFactory`, `UiLayer`, `UiImageId`, `UiViewToken`, `UiPublishError`, `UiPublishFailure`, `UiAcquireError`, `UiValidity`, `UiExchangeOptions`, `UiStatistics`, `UiFrame`, `UiTextureExchange` |
 | `TestInterface.hpp` | `testing::UiTextureLog`, `testing::UiTextureControl`, `testing::TestUiTexture`, `testing::TestUiFactory`, `testing::TestInterfaceProducer`, `testing::markOf`, `testing::shown`, `testing::shownPopup` |
 | `AdapterConformance.hpp` | `AdapterKind`, `AdapterResources`, `AdapterDriver`, `AdapterFactory`, `adapterConformance` |
