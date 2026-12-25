@@ -77,18 +77,26 @@ inline void check(HRESULT result, const char* operation) {
         throw std::runtime_error(std::format("WebView2: {} failed (HRESULT 0x{:08X})", operation, static_cast<std::uint32_t>(result)));
 }
 
-/// How long to wait before asking again for a view that the engine did not create, in milliseconds; empty when it is not asked
-/// again. WebView2 leaves that to the application: its creation is to be tried again after any failure but options that are not
-/// those of the browser already running on the profile. That browser may be one that is closing, which answers `ERROR_BUSY` until it
-/// has ended: more than ten seconds on a busy machine, so the window's own deadline is the only end of these (#1115).
-inline std::optional<UINT> viewRetryDelay(HRESULT result, unsigned failures) noexcept {
-    constexpr unsigned retries = 5;               // 250 ms, then twice as long each time: 7.75 s in all
-    if (result == HRESULT_FROM_WIN32(ERROR_BUSY))
-        return 250U << (std::min)(failures, 3U);  // every two seconds at most
-    if (SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_INVALID_STATE) || failures >= retries)
-        return std::nullopt;
-    return 250U << failures;
-}
+/// The views that the engine did not create for one window. WebView2 leaves asking again to the application: its creation is to be
+/// tried again after any failure but options that are not those of the browser already running on the profile. That browser may be
+/// one that is closing, which answers `ERROR_BUSY` until it has ended: more than ten seconds on a busy machine, so the window's own
+/// deadline is the only end of these (#1115).
+struct ViewRefusals {
+    unsigned count = 0;     ///< In a row, busy or not: a busy profile takes nothing from the tries of another failure.
+    HRESULT  last  = S_OK;  ///< The engine's last answer.
+
+    /// Counts `result`, and gives the milliseconds to wait before asking again; empty when the failure is to be reported.
+    std::optional<UINT> retryDelay(HRESULT result) noexcept {
+        constexpr unsigned retries = 5;  // 250 ms, then twice as long each time: 7.75 s in all
+        const auto         busy    = HRESULT_FROM_WIN32(ERROR_BUSY);
+        if ((result == busy) != (last == busy))
+            count = 0;
+        last = result;
+        if (SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_INVALID_STATE) || (result != busy && count >= retries))
+            return std::nullopt;
+        return 250U << (std::min)(count++, result == busy ? 3U : retries);  // every two seconds at most while busy
+    }
+};
 
 /// Runs `action` once in `milliseconds`, from whichever message loop of this thread runs then, a menu's included. An action
 /// whose loop ended before never runs: it holds what it needs weakly, and throws nothing.
@@ -652,11 +660,10 @@ private:
     static constexpr WPARAM unloadedClose = 0x5748;
     // The longest wait for a closing secondary window's page to end, after which it closes all the same.
     static constexpr UINT unloadMilliseconds = 1000;
-    std::function<void()> requestView;          // asks again for the view, as its first request did
-    unsigned              viewFailures = 0;
-    HRESULT               viewRefusal  = S_OK;  // the last answer to a request that is made again
-    bool                  unloading    = false;
-    UINT_PTR              unloadTimer  = 0;
+    std::function<void()> requestView;  // asks again for the view, as its first request did
+    ViewRefusals          refusals;
+    bool                  unloading   = false;
+    UINT_PTR              unloadTimer = 0;
 
     /**
      * A secondary window ends its page before its controller (#708). The controller's Close() releases the view, but
@@ -760,8 +767,8 @@ private:
 
     [[nodiscard]] std::runtime_error startupTimedOut() const {
         auto what = std::format("WebView2: runtime startup timed out after {} milliseconds", startupTimeoutMilliseconds);
-        if (FAILED(viewRefusal))
-            what += std::format(", creating controller failed {} times (HRESULT 0x{:08X})", viewFailures, static_cast<std::uint32_t>(viewRefusal));
+        if (FAILED(refusals.last))
+            what += std::format(", creating controller failed {} times (HRESULT 0x{:08X})", refusals.count, static_cast<std::uint32_t>(refusals.last));
         return std::runtime_error(what);
     }
 
@@ -830,8 +837,7 @@ private:
             check(result, "creating controller");
             if (!created)
                 throw std::runtime_error("WebView2: no controller returned");
-            viewRefusal = S_OK;  // a later delay is not due to it
-            controller  = created;
+            controller = created;
             if (const auto color = frontend::detail::parseBackground(windowOptions.background)) {
                 Microsoft::WRL::ComPtr<ICoreWebView2Controller2> controller2;
                 check(created->QueryInterface(IID_PPV_ARGS(&controller2)), "getting background color controller");
@@ -1059,11 +1065,9 @@ private:
     /// Asks again for a view that the engine did not create, a moment later; false when the failure is to be reported. The delay
     /// before the runtime is said not to start goes on.
     bool retryView(HRESULT result) {
-        const auto delay = viewRetryDelay(result, viewFailures);
+        const auto delay = refusals.retryDelay(result);
         if (!delay)
             return false;
-        ++viewFailures;
-        viewRefusal = result;
         trace("view refused");
         runLater(*delay, [weak = weak_from_this()] {
             const auto self = weak.lock();
