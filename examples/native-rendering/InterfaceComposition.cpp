@@ -73,6 +73,8 @@ webFront.ready.then(() => webFront.cppFunction('ui.ready')());
 struct Options {
     double      seconds{4};
     bool        cpu{false};
+    std::string expectRefusal{};  ///< The words of the cause a refusal of the shared images must hold, or the run proves nothing (77).
+    std::string supported{};      ///< Words of the name of a device on which shared images must work: their absence is then a failure.
     bool        fallback{false};
     bool        block{false};
     bool        animated{false};
@@ -297,6 +299,16 @@ int checkInputMethod(Loop&                     loop,
     return status;
 }
 
+/// How many GPUs the kernel gives to render with.
+std::size_t renderNodes() {
+    std::size_t     count = 0;
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator{"/dev/dri", error})
+        if (entry.path().filename().string().starts_with("renderD"))
+            ++count;
+    return count;
+}
+
 int run(const Options& options) {
     struct Folder {
         std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-interface-" + std::to_string(::getpid()));
@@ -323,6 +335,7 @@ int run(const Options& options) {
         }
     } closing{rendering};
     std::unique_ptr<VulkanInterfaceEngine> engine;
+    std::string                            deviceName;
     /// An engine on a device of its own; empty when done, else why not.
     const auto openEngine = [&]() -> std::string {
         auto device = std::make_shared<VulkanInterfaceDevice>();
@@ -332,7 +345,8 @@ int run(const Options& options) {
         if (auto why = made->prepare(); !why.empty())
             return why;
         std::cout << "Vulkan device: " << device->name << '\n';
-        engine = std::move(made);
+        deviceName = device->name;
+        engine     = std::move(made);
         return {};
     };
     if (const auto why = openEngine(); !why.empty()) {
@@ -466,7 +480,14 @@ int run(const Options& options) {
             return 1;
         }
         std::cerr << "accelerated painting is unavailable: " << why << '\n';
-        if (!options.fallback)
+        // On a machine with two GPUs the browser may have taken the other one: that refusal is no regression. With one, the same
+        // words can only mean that this device no longer takes the browser's images.
+        const bool anotherGpu = why.contains("another GPU") && renderNodes() > 1;
+        if (!options.supported.empty() && deviceName.contains(options.supported) && !anotherGpu) {
+            std::cerr << "it is supported on " << deviceName << ": this is a failure\n";
+            return 1;
+        }
+        if (!options.fallback || !why.contains(options.expectRefusal))
             return unavailable;
         // The application lists the CPU path: it asks for it by name, nothing changes path by itself (ADR-031).
         std::cerr << "falling back to uploaded pixels, as asked\n";
@@ -483,6 +504,12 @@ int run(const Options& options) {
             return 1;
         }
     }
+    if (composition == graphics::Composition::uiTexture && !options.expectRefusal.empty()) {
+        std::cerr << "NOT VERIFIED: this device takes the shared images, nothing was refused\n";
+        return unavailable;
+    }
+    if (composition == graphics::Composition::uiTexture)
+        std::cout << "test image of four colours: imported by this device and read back\n";
     std::cout << "interface: " << (composition == graphics::Composition::uiTexture ? "shared GPU images" : "pixels painted in memory, uploaded") << '\n';
 
     Controls           controls{Settings{.load = 1}};
@@ -1060,6 +1087,10 @@ int main(int argc, char** argv) {
             };
             if (argument == "--cpu")
                 options.cpu = true;
+            else if (argument == "--supported")
+                options.supported = value();
+            else if (argument == "--expect-refusal")
+                options.expectRefusal = value();
             else if (argument == "--fallback")
                 options.fallback = true;
             else if (argument == "--block")
@@ -1096,7 +1127,9 @@ int main(int argc, char** argv) {
                 options.capture = value();
             else {
                 std::cerr << "usage: " << argv[0]
-                          << " [--cpu] [--fallback] [--block] [--animated] [--resize] [--popup] [--lose-device] [--kill-gpu-process] [--ime | --ime-inject | "
+                          << " [--cpu] [--supported words] [--fallback [--expect-refusal words]] [--block] [--animated] [--resize] [--popup] [--lose-device] "
+                             "[--kill-gpu-process] "
+                             "[--ime | --ime-inject | "
                              "--ime-check table|compose] [--scale s] "
                              "[--measure dir [--engine-only] "
                              "[--inputs]] [--seconds s] "
