@@ -143,8 +143,10 @@ application, for one operation:
 - **`-Og` is not offered.** It takes 9 to 31 % more processor time everywhere, for four more seconds saved.
 - **What the unit contains goes down with it.** A computation written there runs at `-O1`: put it in a source of its own. A function that is
   `inline` or a template and that another unit also instantiates has one copy in the program, which the linker takes from either unit.
-- **MSVC: no effect.** On a hosted runner (MSVC 14.52), `/O2` took 47.2 s, `/O1` 41.1 s (−13 %) and `/Od` 30.4 s, median of three, and `cl` warns
-  of each option it overrides (D9025). `/Od` is what the pull requests of WebFront use on Windows, for [its own tests only](#windows-pull-requests-without-optimization-978).
+- **MSVC: no effect, on purpose.** `/O1` saves 13 % there, in both runs made on hosted runners (MSVC 14.52, median of three compiles: 47.2 s at `/O2`,
+  41.1 at `/O1`, 30.4 at `/Od`; then 29.4, 25.7 and 18.4), and `cl` warns of each option it overrides (D9025). At run time `/O1` showed no
+  loss in a page of WebView2; `/Od` takes four times the processor time to echo 1,000 names. `/Od` is what the pull requests of WebFront use on Windows, for
+  [its own tests only](#windows-pull-requests-without-optimization-978).
 - Not measured: the presentation of an image, which the application's engine does in its own units, and a build with a precompiled header.
 
 ## MSVC (#766)
