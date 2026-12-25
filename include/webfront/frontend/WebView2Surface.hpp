@@ -1387,7 +1387,8 @@ public:
     /// too: a page that waits for a controller that never comes must say so.
     [[nodiscard]] const std::string& failure() const {
         if (state->failure.empty() && !state->controller && !state->closed && std::chrono::steady_clock::now() - state->started > makeTimeout)
-            state->failure = "the WebView2 runtime made neither an environment nor a controller within " + std::to_string(makeTimeout.count()) + " s";
+            state->failure = "the WebView2 runtime made neither an environment nor a controller within " + std::to_string(makeTimeout.count()) + " s"
+                             + (FAILED(state->viewRefusal) ? " (last HRESULT " + std::to_string(static_cast<unsigned>(state->viewRefusal)) + ")" : "");
         return state->failure;
     }
     /// Runs `script` and gives the value; nullopt on failure or on timeout, pumping the loop meanwhile.
@@ -1439,8 +1440,9 @@ private:
         bool                                       loaded{false};
         std::size_t                                refused{0};
         std::string                                failure;
-        std::filesystem::path                      folder;           ///< The profile, for a view asked again.
-        unsigned                                   viewFailures{0};  ///< Views that the engine did not create.
+        std::filesystem::path                      folder;             ///< The profile, for a view asked again.
+        unsigned                                   viewFailures{0};    ///< Views that the engine did not create.
+        HRESULT                                    viewRefusal{S_OK};  ///< Its last answer to a request that is made again.
         std::chrono::steady_clock::time_point      started{std::chrono::steady_clock::now()};
     };
 
@@ -1476,6 +1478,7 @@ private:
         if (!delay)
             return false;
         ++self->viewFailures;
+        self->viewRefusal = result;
         try {
             wv2::runLater(*delay, [weak = std::weak_ptr<State>(self)] {
                 const auto target = weak.lock();
