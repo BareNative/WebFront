@@ -363,7 +363,8 @@ jobs:
           cmake --build build-life --parallel 4
           cmake --build build-life --target package
           cmake -DPACKAGE_DIR="$workspace/build-life" -P test/cmake/CheckLifeInstaller.cmake
-      # The interface of the Game of Life that wf embed generated, for the Android example (android-life).
+      # The interface of the Game of Life that wf embed generated, for the Android and iOS examples
+      # (android-life, ios-life).
       - name: Retain the Life interface
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v4
@@ -549,8 +550,37 @@ jobs:
         run: test/mobile/RunUIKitDirectView.sh "$PWD/build-ios/webfront_uikit_direct_view.app" "${{ steps.simulator.outputs.udid }}"
       - name: Lost web process, background and foreground
         run: test/mobile/RunUIKitLifecycle.sh "$PWD/build-ios/webfront_uikit_lifecycle.app" "${{ steps.simulator.outputs.udid }}"
-      - name: Hello World example
-        run: test/mobile/RunIosExamples.sh "$PWD/build-ios-examples" "${{ steps.simulator.outputs.udid }}"
+
+  # The iOS examples on the simulator (docs/IOS.md): Hello World, and the Game of Life with the interface that the developer journey of
+  # the Linux desktop job embedded. A job of its own, so that ios-simulator does not wait for that one.
+  ios-life:
+    needs: desktop
+    if: ${{ !cancelled() && needs.desktop.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests) }}
+    permissions:
+      contents: read
+    runs-on: ${{ fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || 'macos-26' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: actions/cache@v4
+        with:
+          path: .cache/CPM
+          key: cpm-ios-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
+          restore-keys: cpm-ios-${{ runner.os }}-
+      - name: Download the interface of the Game of Life
+        uses: actions/download-artifact@v4
+        with:
+          name: life-ui-header
+          path: ${{ runner.temp }}/life
+      - name: Boot a simulator
+        id: simulator
+        run: echo "udid=$(test/mobile/BootSimulator.sh)" >> "$GITHUB_OUTPUT"
+      - name: Hello World and the Game of Life
+        run: LIFE_ASSETS="$RUNNER_TEMP/life/LifeUI.hpp" test/mobile/RunIosExamples.sh "$PWD/build-ios-examples" "${{ steps.simulator.outputs.udid }}"
 
   # The library and its unit scenarios with the Android NDK, run on an x86_64 emulator (API 35) with the library's API 28 floor
   # (ADR-022, docs/CROSS_COMPILING.md). Each scenario runs in a process of its own, as CTest does on a desktop.

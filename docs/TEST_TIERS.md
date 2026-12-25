@@ -6,7 +6,7 @@ to the standard tier.
 | Tier | Label | Content | When it runs |
 | --- | --- | --- | --- |
 | Fast | `fast` | C++ unit tests (`include/webfront/testing/Bdd.hpp`) and the Python tool tests; no browser, no nested build | Locally on demand, and as the first test step of every Linux/Windows/macOS desktop job |
-| Standard | none, or `web-integration` | Everything but the portability tests: unit tests, real-browser integration, `wf` commands, embedded builds, the iOS simulator job `ios-simulator` (`test/mobile/`, docs/IOS.md) and the Android emulator jobs `android-emulator` (`test/mobile/`, docs/CROSS_COMPILING.md), `android-direct-view` (a real application, docs/ANDROID.md) and `android-life` (the Game of Life example) | Every pull request and every push to `develop` or `master` |
+| Standard | none, or `web-integration` | Everything but the portability tests: unit tests, real-browser integration, `wf` commands, embedded builds, the iOS simulator jobs `ios-simulator` (`test/mobile/`, docs/IOS.md) and `ios-life` (the iOS examples, Game of Life included) and the Android emulator jobs `android-emulator` (`test/mobile/`, docs/CROSS_COMPILING.md), `android-direct-view` (a real application, docs/ANDROID.md) and `android-life` (the Game of Life example) | Every pull request and every push to `develop` or `master` |
 | Portability | `portability` | The library consumed from another project: `AddSubdirectoryConsumer`, `BddConsumer`, `InstalledPackageConsumer`, the iOS consumer `ios-consumer`, the Android consumer `android-consumer` and the riscv64 scenarios `riscv64-qemu` | Weekly, and on every pull request into `master` |
 
 ```sh

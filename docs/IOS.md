@@ -117,8 +117,9 @@ xcrun simctl install booted build-ios/WebFrontHelloIos.app && xcrun simctl launc
 
 `WebFrontHelloIos` is the Hello World (its page calls the application over the channel); `WebFrontLifeIos` is the Game of Life of the
 README walkthrough with its React interface embedded, built only when `WEBFRONT_LIFE_ASSETS` names the header `wf embed` generated. Both
-were run on an iPhone and an iPad simulator. CI builds and runs Hello World (`test/mobile/RunIosExamples.sh`); the Game of Life is built
-and looked at locally, not in CI, because generating its interface needs the developer environment.
+were run on an iPhone and an iPad simulator. CI builds and runs both on an iPhone simulator (job `ios-life`, `test/mobile/RunIosExamples.sh`,
+with the interface that the Linux desktop job embedded): the page of the Game of Life takes one step, and must show the generation that
+`life.step` computed. To run it yourself: `LIFE_ASSETS=<path of LifeUI.hpp> test/mobile/RunIosExamples.sh build-ios-examples`.
 
 The interface is developed on the desktop with the same page (`wf dev`, then the desktop frontends), then packaged. On the simulator or a
 device, `ContentPolicy::devToolsEnabled` (true by default) makes the view inspectable: Safari's Develop menu lists it, with the Web
@@ -134,7 +135,7 @@ Inspector and the console. Turn it off for a distributed application.
 
 ## Tests
 
-CI runs them: `ios-simulator` on every pull request (unit scenarios, one process each through `RunUnitScenarios.sh` as CTest does on a desktop, since several scenarios assume they are alone with the static state of the mock sockets; `RunUIKitDirectView.sh`, `RunUIKitLifecycle.sh`, on the simulator of the macOS runner) and `ios-consumer` weekly and into `master` (`RunIosConsumer.sh`). `test/mobile/BootSimulator.sh` boots a simulator for them. A failing job fails the check; nothing is skipped silently.
+CI runs them: `ios-simulator` on every pull request (unit scenarios, one process each through `RunUnitScenarios.sh` as CTest does on a desktop, since several scenarios assume they are alone with the static state of the mock sockets; `RunUIKitDirectView.sh`, `RunUIKitLifecycle.sh`, on the simulator of the macOS runner), `ios-life` on every pull request (the examples) and `ios-consumer` weekly and into `master` (`RunIosConsumer.sh`). `test/mobile/BootSimulator.sh` boots a simulator for them. A failing job fails the check; nothing is skipped silently.
 
 `test/mobile/` builds the unit scenarios that need nothing of a desktop and `webfront_uikit_direct_view`, a real application that
 `test/mobile/RunUIKitDirectView.sh` installs on a booted simulator: it checks the handshake over the channel, calls in both directions,
