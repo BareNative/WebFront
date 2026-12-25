@@ -378,6 +378,28 @@ the page. Choosing another renderer, with empty caches:
 - The cache is Mesa's, per user: an application cannot ship it. Another GPU or driver may behave otherwise.
 - GStreamer's registry is a separate cost of a first launch, for pages that use media ([above](#skipping-gstreamer)).
 
+## A module that waits when its view closes
+
+With WebKitGTK 2.52.6, a web process sometimes outlives the application by ten seconds, one processor busy, then aborts with
+`WebProcess didn't exit as expected after the UI process connection was closed`. It takes a module that waits **at its top
+level**, such as `await import('./view.mjs')`, and a view destroyed at that moment: the module resumes in a document that has gone,
+and the engine evaluates it again and again until its own watchdog ends the process. A plain page without WebFront does it too.
+Whoever waits for the output or the process group of the application, a test runner for example, waits for that time and for
+the crash report.
+
+It is rare and needs an application closed while its page still starts: here, one run in twenty-seven of a test that closes its
+window after 0.4 s. WebFront's fallback page no longer waits at its top level. To do the same in yours, put the waiting in a
+function:
+
+```js
+async function start() {
+    await webFront.ready;
+    const {mount} = await import('./view.mjs');
+    mount();
+}
+start().catch(console.error);
+```
+
 ## Development and distribution
 
 WebKitGTK has two **build modes**, independent of Debug/Release, `NDEBUG`,

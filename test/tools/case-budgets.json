@@ -86,11 +86,6 @@
       "name": "WebView2Lifecycle-repeated-show",
       "seconds": 65,
       "reason": "opens and closes the window again and again"
-    },
-    {
-      "name": "WebKitGTKNativeRendering-(overlay-fallback|close)",
-      "seconds": 70,
-      "reason": "compiles pipelines with a software Vulkan device"
     }
   ]
 }

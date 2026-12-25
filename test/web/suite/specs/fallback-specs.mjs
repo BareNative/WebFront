@@ -81,6 +81,26 @@ describe('Fallback readiness diagnostics', () => {
         expect(result.state).toBe('dom-error');
         expect(result.text).toBe('Connected to WebFront; DOM unavailable: DOM API unavailable');
     });
+    it('has run to its end while the bridge still connects', async () => {
+        // A module that waits at its top level spins in WebKitGTK when its view closes meanwhile.
+        const url = URL.createObjectURL(new Blob([source], {type: 'text/javascript'}));
+        const frame = document.createElement('iframe');
+        const outcome = new Promise(resolve => { window.fallbackEvaluated = resolve; });
+        frame.srcdoc = `<p id="status" data-state="connecting">Connecting…</p>
+            <script>window.webFront = {ready: new Promise(() => {})};<\/script>
+            <script type="module">import(${JSON.stringify(url)}).then(() => parent.fallbackEvaluated('evaluated'), error => parent.fallbackEvaluated(String(error)));<\/script>`;
+        document.body.appendChild(frame);
+        const timer = setTimeout(() => window.fallbackEvaluated('still waiting'), conditionMs);
+        try {
+            expect(await outcome).toBe('evaluated');
+            expect(frame.contentDocument.getElementById('status').dataset.state).toBe('connecting');
+        } finally {
+            clearTimeout(timer);
+            delete window.fallbackEvaluated;
+            frame.remove();
+            URL.revokeObjectURL(url);
+        }
+    });
     it('keeps the initial connection failure diagnostic', async () => {
         const result = await diagnostic(source, true, false);
         expect(result.state).toBe('error');
