@@ -1,9 +1,10 @@
 // @webfront/regions in a real engine: what it measures after a scroll, a zoom, a menu or a modal, and when it publishes.
 // The C++ side (webfront::graphics::RegionChannel) is covered by GraphicsRegionsTests.cpp.
+import {conditionMs} from './limits.mjs';
 import {collectRegions, publishRegions} from '@webfront/regions';
 
 const until = async predicate => {
-    const deadline = performance.now() + 5000;
+    const deadline = performance.now() + conditionMs;
     while (!predicate()) {
         if (performance.now() > deadline) throw new Error('Regions condition timed out');
         await new Promise(resolve => setTimeout(resolve, 5));

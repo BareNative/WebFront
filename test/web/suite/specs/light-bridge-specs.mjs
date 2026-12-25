@@ -1,4 +1,6 @@
 // The C++ functions registered by a unit that includes only webfront/Bridge.hpp (test/unit/BridgeLightPage.cpp).
+import {conditionMs} from './limits.mjs';
+
 const call = name => webFront.cppFunction(name);
 
 describe('Functions of a unit that includes only Bridge.hpp', () => {
@@ -19,7 +21,7 @@ describe('Functions of a unit that includes only Bridge.hpp', () => {
         try {
             await call('light.notify')('printed text');
             await call('light.ask')();
-            const deadline = performance.now() + 5000;
+            const deadline = performance.now() + conditionMs;
             let answer = await call('light.answer')();
             while (answer === 'pending' && performance.now() < deadline)
                 answer = await call('light.answer')();
