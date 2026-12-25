@@ -206,8 +206,11 @@ private:
         const id now = send(window, "windowScene");
         if (now != windowScene) {
             send<void>(std::exchange(windowScene, send(now, "retain")), "release");
-            if (now && send<long>(now, "activationState") == 2)  // UISceneActivationStateBackground
+            // No notification tells a view that moved to another scene what that one already is. An unattached scene (-1) will post its own.
+            if (const auto state = now ? send<long>(now, "activationState") : -1L; state == 2)  // UISceneActivationStateBackground
                 target->background();
+            else if (state >= 0)
+                target->foreground();
         }
         send<void>(stage, "setNeedsLayout");
     }

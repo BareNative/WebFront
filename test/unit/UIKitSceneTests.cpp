@@ -289,6 +289,48 @@ const Scenario uikitSceneBackground{"A scene that goes to the background returns
                                                 requireEqual(controller.port->abroad, 0);
                                             });
                                         });
+                                        given("an engine that still draws in a layer the scene took back", [&] {
+                                            std::atomic<bool> returned{false};
+                                            Controller        controller;
+                                            auto              session = attached(loop, controller);
+                                            controller.laidOut();
+                                            auto lease = session.surface().borrow();
+                                            require(lease.has_value());
+                                            std::thread engine;
+                                            const auto  ends = [&](std::function<void()> with) {
+                                                engine = std::thread([&] {
+                                                    std::this_thread::sleep_for(20ms);
+                                                    returned = true;
+                                                    lease->release();
+                                                });
+                                                with();
+                                                const bool after = returned;
+                                                engine.join();
+                                                return after;
+                                            };
+                                            when("its view left the window before the background", [&] {
+                                                controller.scene->lost("the view left its window");
+                                                require(ends([&] {
+                                                    controller.scene->background();
+                                                }));
+                                                require(controller.port->notes.empty());
+                                            });
+                                            when("its view has another layer before the background", [&] {
+                                                int another = 0;
+                                                controller.scene->shown(&another, phone());
+                                                require(session.surface().snapshot().presentable());
+                                                require(ends([&] {
+                                                    controller.scene->background();
+                                                }));
+                                                require(controller.port->notes.empty());
+                                            });
+                                            when("the application replaces its controller, whose background nobody tells the scene of", [&] {
+                                                require(ends([&] {
+                                                    controller.scene->destroyed(false);
+                                                }));
+                                                require(controller.port->notes.empty());
+                                            });
+                                        });
                                         given("a scene laid out and sent to the background before any session", [&] {
                                             Controller controller{Layout::beside};
                                             controller.laidOut();

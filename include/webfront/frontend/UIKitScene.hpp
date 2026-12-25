@@ -38,6 +38,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace webfront::frontend::uikitsurface {
 
@@ -284,6 +285,7 @@ public:
     }
 
     /// The scene ends. `forGood` (it was disconnected, or its window closed): the session is detached. Otherwise it stays for `remount()`.
+    /// Returns as `background()` does, once the engine gave its frame back or `Options::patience` is over.
     void destroyed(bool forGood) {
         if (gone)
             return;
@@ -295,6 +297,8 @@ public:
             windowClosed();
         else
             windowLost();
+        if (!hidden)
+            awaitEngine();  // nothing tells this scene of the background any more
         port->removed();
     }
 
@@ -304,6 +308,17 @@ public:
     }
 
 private:
+    /// A surface announced to a session, which its engine may still hold once the scene took it back.
+    struct Lent {
+        std::shared_ptr<graphics::ContainerEvents> lender;
+        graphics::Generation                       generation{0};
+
+        [[nodiscard]] bool released(std::chrono::milliseconds patience) const {
+            const auto found = lender->awaitRelease(generation, patience);
+            return !found || *found != graphics::IdleStatus::timedOut;
+        }
+    };
+
     /// Tells the view over the page whether it has points: with a router, for a session that chose the regions.
     void follow() {
         if (const bool now = byRegions && input; now != std::exchange(following, now))
@@ -330,16 +345,25 @@ private:
         if (!layer)
             return;
         windowSurfaceLost(why);
-        lender = nullptr;
+        if (lender) {
+            std::erase_if(withdrawn, [](const Lent& each) {
+                return each.released({});
+            });
+            withdrawn.push_back({std::exchange(lender, nullptr), generation});
+        }
         port->release(std::exchange(layer, nullptr));
     }
-    /// Waits for the frame the engine holds, even once the session left this scene.
+    /// Waits for the frames the engine holds, in the layer of now and in those that were withdrawn, even once the session left this scene.
     void awaitEngine() {
-        if (!lender)
-            return;
-        const auto found = lender->awaitRelease(generation, options.patience);
-        if (found && *found == graphics::IdleStatus::timedOut)
-            port->note("the engine still draws in the layer of a scene that is in the background, after " + std::to_string(options.patience.count()) + " ms");
+        const auto deadline = std::chrono::steady_clock::now() + options.patience;
+        const auto released = [&](const Lent& each) {
+            return each.released(
+                std::max(std::chrono::milliseconds{0}, std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now())));
+        };
+        std::erase_if(withdrawn, released);
+        if ((lender && !released({lender, generation})) || !withdrawn.empty())
+            port->note("the engine still draws in a layer of the scene, after " + std::to_string(options.patience.count())
+                       + " ms: the system may end an application that does so in the background");
     }
 
     const std::shared_ptr<ScenePort>           port;
@@ -353,6 +377,7 @@ private:
     bool                                       following{false};  // told to the view over the page
     graphics::Generation                       generation{0};
     std::shared_ptr<graphics::ContainerEvents> lender;            // of the surface announced now: it answers even once the session left
+    std::vector<Lent>                          withdrawn;         // the surfaces before it that the engine may still hold
     bool                                       hidden{false};
     bool                                       mounted{false};
     bool                                       gone{false};
