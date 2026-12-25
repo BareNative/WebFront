@@ -28,4 +28,5 @@ runs, instead of at its end.
 
 Where a scene hole and a page element overlap, the engine's hit test decides, on a grid of samples at most 8 CSS pixels
 apart (33 a side at most): a piece of a page element smaller than that, showing between the samples, is not seen. Keep
-the holes and the controls apart, or make a floating control a region of its own.
+the holes and the controls apart, or make a floating control a region of its own. Two tagged elements that overlap are
+published in the order they are painted; one that takes no pointer keeps its place in the document.
