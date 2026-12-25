@@ -1083,8 +1083,8 @@ const Scenario replacedFileWithout{
         writeDisk(file, "old");
         stdfs::permissions(file, stdfs::perms::owner_read | stdfs::perms::owner_write | stdfs::perms::group_read, stdfs::perm_options::replace);
     #if defined(__APPLE__)
-        // Entries the directory passes on to new files: the temporary file receives them, the file it replaces had none.
-        require(std::system(("chmod +a 'user:nobody allow read,file_inherit' '" + sandbox.root.string() + "'").c_str()) == 0);
+        // Entries passed on to new files, and to the private directory of the temporary file; the file replaced had none.
+        require(std::system(("chmod +a 'user:nobody allow read,file_inherit,directory_inherit' '" + sandbox.root.string() + "'").c_str()) == 0);
         require(!accessList(sandbox.root).empty());
         writeFile(storage, "plain.txt", "new secret", fs::WriteMode::replace);
         require(accessList(file).empty());
@@ -1158,26 +1158,26 @@ const Scenario runningOut{"Running out of descriptors does not mark the root as 
                           }};
 
     #if defined(__APPLE__)
-const Scenario temporaryFile{"The temporary file of a replacing write keeps no inherited ACL", [] {
-                                 Sandbox           sandbox;
-                                 fs::NativeStorage storage(sandbox.root);
-                                 writeDisk(sandbox.root / "private.txt", "old");
-                                 stdfs::permissions(sandbox.root / "private.txt",
-                                                    stdfs::perms::owner_read | stdfs::perms::owner_write,
-                                                    stdfs::perm_options::replace);
-                                 // The ACL the directory passes on lets everyone read new files: not the temporary file of a private one.
-                                 require(std::system(("chmod +a 'everyone allow read,file_inherit' '" + sandbox.root.string() + "'").c_str()) == 0);
-                                 require(!accessList(sandbox.root).empty());
-                                 auto writer = storage.beginWrite("private.txt", fs::WriteMode::replace);
-                                 writer.write(span<const char>("secret", 6));
-                                 // The temporary file lives in a private directory created without the inherited entries, so it never had them.
-                                 const auto temporary = temporaryOf(sandbox.root);
-                                 require(accessList(temporary.parent_path()).empty());
-                                 require(accessList(temporary).empty());
-                                 writer.commit();
-                                 require(accessList(sandbox.root / "private.txt").empty());
-                                 require(stdfs::status(sandbox.root / "private.txt").permissions() == (stdfs::perms::owner_read | stdfs::perms::owner_write));
-                             }};
+const Scenario temporaryFile{
+    "The temporary file of a replacing write keeps no inherited ACL",
+    [] {
+        Sandbox           sandbox;
+        fs::NativeStorage storage(sandbox.root);
+        writeDisk(sandbox.root / "private.txt", "old");
+        stdfs::permissions(sandbox.root / "private.txt", stdfs::perms::owner_read | stdfs::perms::owner_write, stdfs::perm_options::replace);
+        // The ACL passed on, to directories too, lets everyone read new files: not the temporary file of a private one.
+        require(std::system(("chmod +a 'everyone allow read,file_inherit,directory_inherit' '" + sandbox.root.string() + "'").c_str()) == 0);
+        require(!accessList(sandbox.root).empty());
+        auto writer = storage.beginWrite("private.txt", fs::WriteMode::replace);
+        writer.write(span<const char>("secret", 6));
+        // The temporary file lives in a private directory created without the inherited entries, so it never had them.
+        const auto temporary = temporaryOf(sandbox.root);
+        require(accessList(temporary.parent_path()).empty());
+        require(accessList(temporary).empty());
+        writer.commit();
+        require(accessList(sandbox.root / "private.txt").empty());
+        require(stdfs::status(sandbox.root / "private.txt").permissions() == (stdfs::perms::owner_read | stdfs::perms::owner_write));
+    }};
     #endif
 
 const Scenario replacingWrite{"A replacing write is private from the creation of its temporary file", [] {
