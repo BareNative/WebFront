@@ -303,6 +303,23 @@ jobs:
             if (-not $version) { throw "WebView2 runtime version is missing: $($executable.FullName)" }
             Write-Host "WebView2 runtime $version at $($executable.FullName)"
           }
+      # A hosted runner has no GPU: the runtime of WebView2 comes with a Vulkan loader and a software device (SwiftShader), which the
+      # tests that present in a window use instead of being skipped. The loader of an elevated process reads the drivers of the
+      # registry only, so this is not done on a machine that is kept.
+      - name: Give the Vulkan tests the software device of WebView2
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $folder = Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Filter vk_swiftshader.dll -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path (Join-Path $_.DirectoryName 'vulkan-1.dll') } | Select-Object -First 1
+          if (-not $folder) { Write-Host 'This runtime has no software device: the tests that present are skipped.'; exit 0 }
+          $target = Join-Path $env:RUNNER_TEMP 'vulkan'
+          New-Item -ItemType Directory -Force $target | Out-Null
+          'vk_swiftshader.dll', 'vk_swiftshader_icd.json', 'vulkan-1.dll' | ForEach-Object { Copy-Item (Join-Path $folder.DirectoryName $_) $target }
+          New-Item -Force 'HKLM:/SOFTWARE/Khronos/Vulkan/Drivers' | Out-Null
+          New-ItemProperty -Force 'HKLM:/SOFTWARE/Khronos/Vulkan/Drivers' -Name (Join-Path $target 'vk_swiftshader_icd.json') -PropertyType DWord -Value 0 | Out-Null
+          $target | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          Get-Content (Join-Path $target 'vk_swiftshader_icd.json')
       # The fast tier (docs/TEST_TIERS.md): unit tests only, so a plain regression is reported before the browser suite starts.
       - name: Start the test timer
         shell: bash

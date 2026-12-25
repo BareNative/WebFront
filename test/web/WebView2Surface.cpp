@@ -97,6 +97,13 @@ std::unique_ptr<nativerender::VulkanEngine> makeEngine(nativerender::VulkanEngin
         throw Skip{why};
     return engine;
 }
+
+/// A software device (SwiftShader) waits for its queue to be empty when it presents: a command that a test holds on the queue would then
+/// hold the thread that has to release it.
+void skipSoftwareQueue(const nativerender::VulkanEngine& engine) {
+    if (engine.softwareDevice())
+        throw Skip{engine.deviceName() + " presents only once its queue is empty, so no command can be held in flight"};
+}
 #endif
 
 /// The window of the contract, as the conformance fixture turns it.
@@ -514,6 +521,52 @@ void click(win32::Window& window, int x, int y) {
     window.pumpFor(300ms);
 }
 
+#if defined(WEBFRONT_VULKAN_ENGINE)
+/// A drag of the primary button along `stops`, abscissas in the client area of `target`, made by the pointer of the session. While the
+/// page holds the capture, Windows also sends it the moves of the real pointer, with the real state of the buttons: beside posted
+/// messages, one of them says that no button is held, and the page ends the gesture. The messages are posted only where the pointer
+/// cannot be moved over the window (a session without an input desktop), which sends none of its own either.
+void drag(win32::Window& window, HWND target, int y, const std::vector<int>& stops) {
+    const win32::DpiScope dpiScope;
+    POINT                 before{};
+    const auto            to = [&](int x) {
+        POINT at{x, y};
+        return ClientToScreen(target, &at) && SetCursorPos(at.x, at.y);
+    };
+    const auto button = [](DWORD flags) {
+        INPUT input{};
+        input.type       = INPUT_MOUSE;
+        input.mi.dwFlags = flags;
+        return SendInput(1, &input, sizeof(INPUT)) == 1;
+    };
+    POINT first{stops.front(), y};
+    if (GetCursorPos(&before) && ClientToScreen(target, &first) && to(stops.front())) {
+        window.pumpFor(100ms);
+        const bool pressed = WindowFromPoint(first) == target && button(MOUSEEVENTF_LEFTDOWN);
+        window.pumpFor(100ms);
+        for (std::size_t stop = 1; pressed && stop < stops.size(); ++stop) {
+            to(stops[stop]);
+            window.pumpFor(100ms);
+        }
+        if (pressed)
+            button(MOUSEEVENTF_LEFTUP);
+        window.pumpFor(100ms);
+        SetCursorPos(before.x, before.y);
+        if (pressed)
+            return;
+    }
+    const auto post = [&](UINT message, WPARAM buttons, int x) {
+        PostMessageW(target, message, buttons, MAKELPARAM(x, y));
+        window.pumpFor(100ms);
+    };
+    post(WM_MOUSEMOVE, 0, stops.front());
+    post(WM_LBUTTONDOWN, MK_LBUTTON, stops.front());
+    for (std::size_t stop = 1; stop < stops.size(); ++stop)
+        post(WM_MOUSEMOVE, MK_LBUTTON, stops[stop]);
+    post(WM_LBUTTONUP, 0, stops.back());
+}
+#endif
+
 /// The page of the panel is usable beside the scene: the content policy applies, the page takes the pointer, a view that cannot be made
 /// leaves nothing behind, and the view restored below a page is laid out again.
 int page() {
@@ -838,6 +891,7 @@ int closeInFlight() {
     auto engine = makeEngine();
     auto run    = start();
     engine->holdFrames();
+    skipSoftwareQueue(*engine);
     auto lease = run.session.surface().borrow();
     require(lease.has_value(), "no borrow");
     auto held = std::make_shared<gfx::Lease>(std::move(*lease));
@@ -882,6 +936,7 @@ int targetLost() {
     auto       run    = start();
     const auto first  = run.session.surface().snapshot().generation;
     engine->holdFrames();
+    skipSoftwareQueue(*engine);
     auto lease = run.session.surface().borrow();
     require(lease.has_value(), "no borrow");
     auto held = std::make_shared<gfx::Lease>(std::move(*lease));
@@ -963,15 +1018,10 @@ int command() {
         if (sink == nullptr || !height)
             return "the web view has no render window to receive a drag";
         const auto scale = window.environment().scale;
-        const auto post  = [&](UINT message, WPARAM buttons, double x) {
-            PostMessageW(sink, message, buttons, MAKELPARAM(static_cast<int>(x * scale), static_cast<int>((std::stod(*height) - 40) * scale)));
-            window.pumpFor(100ms);
-        };
-        post(WM_MOUSEMOVE, 0, 100);
-        post(WM_LBUTTONDOWN, MK_LBUTTON, 100);
-        post(WM_MOUSEMOVE, MK_LBUTTON, 150);
-        post(WM_MOUSEMOVE, MK_LBUTTON, 200);
-        post(WM_LBUTTONUP, 0, 200);
+        drag(window,
+             sink,
+             static_cast<int>((std::stod(*height) - 40) * scale),
+             {static_cast<int>(100 * scale), static_cast<int>(150 * scale), static_cast<int>(200 * scale)});
         if (!pumpUntil(window, [&] {
                 return std::fabs(controls.snapshot().first.camera.azimuth - (0.6 - 1.0)) < 0.05;
             }))
