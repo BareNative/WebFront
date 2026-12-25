@@ -50,7 +50,10 @@ struct Losses {
 struct Recovering {
     static webfront::frontend::ViewOptions get() {
         webfront::frontend::ViewOptions options;
-        options.discreet       = webfront::testdriver::discreetWindows();
+        options.discreet = webfront::testdriver::discreetWindows();
+#if defined(_WIN32)
+        options.startupTimeout = webfront::testdriver::webView2StartDelay;
+#endif
         options.webProcessLost = [](std::string_view reason) {
             auto&                  losses = Losses::instance();
             const std::scoped_lock lock{losses.mutex};
