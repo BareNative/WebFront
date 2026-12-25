@@ -19,7 +19,7 @@
 #pragma once
 
 #include "Engine.hpp"
-#include "MetalShader.hpp"
+#include "MetalScene.hpp"
 #include "SceneControls.hpp"
 
 #if defined(__APPLE__)
@@ -46,26 +46,8 @@
 
 namespace nativerender {
 
-namespace metal {
-
-template <typename Result = id, typename... Args>
-Result send(id object, const char* selector, Args... args) {
-    return reinterpret_cast<Result (*)(id, SEL, Args...)>(objc_msgSend)(object, sel_registerName(selector), args...);
-}
-inline id classNamed(const char* name) {
-    return reinterpret_cast<id>(objc_getClass(name));
-}
-struct Size {
-    unsigned long width, height, depth;
-};
-struct Origin {
-    unsigned long x, y, z;
-};
-
-}  // namespace metal
-
 /// @brief Presents the scene into the CAMetalLayer it is lent (`SurfaceKind::cocoaLayer`): the `target` of `submit()`.
-class MetalEngine final : public Engine {
+class MetalEngine final : public TargetEngine {
 public:
     /// Where the pixels of a frame are ray traced.
     enum class Shading : std::uint8_t { gpu, cpu };
@@ -107,13 +89,7 @@ public:
     /// `layer` gives the device. Not while frames are submitted: it uses the pipeline of the engine.
     [[nodiscard]] std::expected<std::vector<std::uint32_t>, std::string> renderToMemory(const Frame& frame, void* layer) {
         using namespace metal;
-        const auto pool = send(classNamed("NSAutoreleasePool"), "new");
-        struct Drain {
-            id pool;
-            ~Drain() {
-                send<void>(pool, "release");
-            }
-        } drain{pool};
+        const Pool scope;
         const auto device = send(static_cast<id>(layer), "device");
         if (!device || !prepare(device))
             return std::unexpected(!device ? std::string("the layer has no Metal device") : lastFailure());
@@ -123,7 +99,7 @@ public:
         if (!buffer)
             return std::unexpected(std::string("the device gave no buffer for the frame"));
         const auto commands = send(queue, "commandBuffer");
-        draw(commands, buffer, frame, width, height);
+        drawScene(commands, pipeline, buffer, frame, width, height);
         send<void>(commands, "commit");
         send<void>(commands, "waitUntilCompleted");
         const bool                 ok = send<long>(commands, "status") == 4;
@@ -267,51 +243,11 @@ private:
         }
         if (settings.shading == Shading::cpu || pipeline)
             return true;
-        const std::string code(boingShader);
-        const auto        source  = send(classNamed("NSString"), "stringWithUTF8String:", code.c_str());
-        id                error   = nullptr;
-        const auto        library = send(device, "newLibraryWithSource:options:error:", source, static_cast<id>(nullptr), &error);
-        const auto        reason  = [&](const char* what) {
-            const auto text = error ? send<const char*>(send(error, "localizedDescription"), "UTF8String") : nullptr;
-            return std::string(what) + (text ? std::string(": ") + text : std::string());
-        };
-        if (!library) {
-            shared->fail(reason("the compute shader does not compile"));
-            return false;
-        }
-        const auto function = send(library, "newFunctionWithName:", send(classNamed("NSString"), "stringWithUTF8String:", "boing"));
-        if (function) {
-            pipeline = send(device, "newComputePipelineStateWithFunction:error:", function, &error);
-            send<void>(function, "release");
-        }
-        send<void>(library, "release");
+        std::string why;
+        pipeline = makeScenePipeline(device, why);
         if (!pipeline)
-            shared->fail(reason("the device gave no compute pipeline"));
+            shared->fail(why);
         return pipeline != nullptr;
-    }
-
-    /// Encodes the shader, once for each pass of the load: the last one is the image.
-    void draw(id commands, id buffer, const Frame& frame, int width, int height) const {
-        using namespace metal;
-        const auto& scene = frame.ball;
-        struct Constants {  // `Scene` of the shader
-            float         ball[4];
-            float         light[4];
-            std::uint32_t size[4];
-        };
-        const Constants constants{
-            {                     scene.ball.x,                       scene.ball.y,                            scene.ball.z, scene.spinCos},
-            {                    scene.light.x,                      scene.light.y,                           scene.light.z, scene.spinSin},
-            {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), static_cast<std::uint32_t>(scene.glass),             0}
-        };
-        const auto encoder = send(commands, "computeCommandEncoder");  // serial: a pass is finished before the next writes
-        send<void>(encoder, "setComputePipelineState:", pipeline);
-        send<void, id, unsigned long, unsigned long>(encoder, "setBuffer:offset:atIndex:", buffer, 0UL, 0UL);
-        send<void, const void*, unsigned long, unsigned long>(encoder, "setBytes:length:atIndex:", &constants, sizeof(constants), 1UL);
-        const Size groups{(constants.size[0] + 7UL) / 8UL, (constants.size[1] + 7UL) / 8UL, 1};
-        for (std::uint32_t pass = 0; pass < std::max(1U, frame.passes); ++pass)
-            send<void, Size, Size>(encoder, "dispatchThreadgroups:threadsPerThreadgroup:", groups, Size{8, 8, 1});
-        send<void>(encoder, "endEncoding");
     }
 
     bool stopping() const {
@@ -322,13 +258,7 @@ private:
     /// Records and commits the frame; false when it could not reach the GPU (the caller then finishes it as failed).
     bool present(const Frame& frame, id layer, const std::function<void()>& done, bool& cancelled) {
         using namespace metal;
-        const auto pool = send(classNamed("NSAutoreleasePool"), "new");
-        struct Drain {
-            id pool;
-            ~Drain() {
-                send<void>(pool, "release");
-            }
-        } drain{pool};
+        const Pool scope;
         const auto device = send(layer, "device");
         if (!device) {
             shared->fail("the layer has no Metal device");
@@ -401,7 +331,7 @@ private:
         if (waitFor)
             send<void, id, unsigned long long>(commands, "encodeWaitForEvent:value:", waitFor, waitValue);
         if (!onCpu)
-            draw(commands, source, frame, width, height);
+            drawScene(commands, pipeline, source, frame, width, height);
         const auto blit = send(commands, "blitCommandEncoder");
         send<void, id, unsigned long, unsigned long, unsigned long, Size, id, unsigned long, unsigned long, Origin>(
             blit,

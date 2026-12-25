@@ -19,6 +19,10 @@ each records. **No configuration is qualified at 240 displayed frames a second**
 | Machine | Windows 11, RTX 4060 Ti, one 59.9 Hz monitor at 96 dpi | Apple M2, macOS 27, built-in 60 Hz Retina screen | AMD Radeon AI PRO R9700, GNOME 50, 60 Hz; Xvfb and lavapipe in CI |
 | Engine of the example | Vulkan compute shader, swapchain (CPU ray tracing with `--cpu`) | Metal compute shader (CPU ray tracing with `--cpu`) | Vulkan compute shader, DMA-BUF images or pixels |
 
+The page and the scene in the [common window](NATIVE_RENDERING.md#one-window-for-the-three-systems) take the same adapters: what it
+offers on a system is what this table says of it, the panel everywhere and the HUD where the overlay is demonstrated.
+`WebFrontNativeRendering --window` runs it; the campaigns below ran the measured stage of each system.
+
 ## Configurations
 
 A configuration is a composition, a presentation and an input routing (`Capabilities.hpp`). `uiTexture` is offered by no adapter

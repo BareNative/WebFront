@@ -58,7 +58,7 @@ struct Stamps {
 };
 
 /// The Metal engine, stamping the first frame made with what a sample asked for.
-class StampingEngine final : public nativerender::Engine {
+class StampingEngine final : public nativerender::TargetEngine {
 public:
     explicit StampingEngine(Stamps& into) : stamps(into) { }
     void submit(const nativerender::Frame& frame, void* target, std::function<void()> done) override {

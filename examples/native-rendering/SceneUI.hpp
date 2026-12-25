@@ -205,6 +205,58 @@ inline const std::string scenePage = R"js(
 })();
 )js";
 
+/// Added to the page of the commands when it is drawn over the scene: nothing opaque but the controls themselves.
+inline const std::string hudPage = R"js(
+(() => {
+    for (const element of [document.documentElement, document.body]) element.style.background = "transparent";
+    document.documentElement.style.colorScheme = "normal";
+    for (const child of document.body.children)
+        if (child.id !== "native-scene" && child.tagName !== "SCRIPT") child.style.display = "none";
+})();
+)js";
+
+/// The animated HUD: an element that moves at every frame of the page.
+inline const std::string animatedHudPage = R"js(
+(() => {
+    const mark = document.body.appendChild(document.createElement("div"));
+    mark.id = "hud-mark";
+    mark.style.cssText = "position:fixed;right:24px;top:24px;width:56px;height:56px;border-radius:50%;background:rgba(255,190,40,.8);pointer-events:none";
+    window.hudTicks = 0;
+    (function tick() {
+        mark.style.transform = `translateX(${-(++window.hudTicks % 120)}px)`;
+        requestAnimationFrame(tick);
+    })();
+})();
+)js";
+
+/// Added to the page of a stage that answers `window.fullscreen`: a button and F11 that put the window in full screen and back (#1051).
+inline const std::string fullscreenPage = R"js(
+(() => {
+    const box = document.querySelector("#native-scene .box");
+    const button = Object.assign(document.createElement("button"), {type: "button", name: "fullscreen", textContent: "Full screen (F11)"});
+    const toggle = () => webFront.cppFunction("window.fullscreen")().catch((error) => {
+        document.querySelector("#native-scene [name=error]").textContent = String(error && error.message || error);
+    });
+    button.onclick = toggle;
+    addEventListener("keydown", (event) => {
+        if (event.key !== "F11") return;
+        event.preventDefault();
+        if (!event.repeat) toggle();
+    });
+    box.append(button);
+})();
+)js";
+
+/// The page of a stage whose window is laid out for `mode`.
+[[nodiscard]] inline std::string stagePage(Mode mode) {
+    auto script = scenePage + "document.querySelector('#native-scene [name=mode]').selectedIndex = " + std::to_string(static_cast<int>(mode)) + ";";
+    if (mode == Mode::staticHud || mode == Mode::animatedHud)
+        script += hudPage;
+    if (mode == Mode::animatedHud)
+        script += animatedHudPage;
+    return script + fullscreenPage;
+}
+
 /// @brief Sends the telemetry of the engine to the view that attached; nothing waits for the page to answer.
 template <typename App>
 class TelemetryHub {

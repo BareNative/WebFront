@@ -8,12 +8,12 @@
 // LLM: example entry point; this build runs on the test host with the engine that draws nothing; real hosts come with their adapters
 
 #include "Engine.hpp"
-#include "GtkWindow.hpp"
-#include "MacWindow.hpp"
+#include "MeasuredWindow.hpp"
 #include "Presenter.hpp"
 #include "SceneControls.hpp"
-#include "SceneUI.hpp"
-#include "WinWindow.hpp"
+#if defined(WEBFRONT_NATIVE_SCENE)  // webfront_use_native_rendering() found the engine of this system
+    #include "SceneStage.hpp"
+#endif
 #include <webfront/components/graphics/Session.hpp>
 #include <webfront/components/graphics/TestHost.hpp>
 
@@ -32,18 +32,16 @@
 // owns the engine and its thread; the host owns the window and its loop; WebFront only carries the commands of the web
 // interface and the telemetry of the engine. No pixel crosses the bridge.
 //
-//   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz] [--window] [--cpu-copy]
-//   [--panel-fallback] [--report] [--output dir] [--size WxH] [--block-js] [--minimize] [--cpu]
+//   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz]
+//   [--window [--panel-fallback] [--cpu-copy]]
+//   [--window --report [--output dir] [--size WxH] [--block-js] [--minimize] [--cpu]]
 //
-// `--window` (macOS built with WEBFRONT_EMBED_WKWEBVIEW, or Windows with WEBFRONT_EMBED_WEBVIEW2 and the Vulkan headers): the real stage, an AppKit window with
-// the scene ray traced by a compute shader (Metal or Vulkan; on the CPU with --cpu) into the surface it lends and the page of the commands beside it
-// (docs/NATIVE_RENDERING_MACOS.md, docs/NATIVE_RENDERING_WINDOWS.md); it runs for --seconds, or until closed when --seconds is 0. On Linux
-// (WEBFRONT_EMBED_WEBKITGTK and the Vulkan headers) it is a GTK 4 window whose engine renders with a compute shader and hands the window DMA-BUF images, or
-// pixels with --cpu-copy (docs/NATIVE_RENDERING_LINUX.md).
-// --report and --output measure the window; --block-js and --minimize disturb the middle of a measured macOS or Windows run, one
-// at a time.
+// `--window`: the scene in a window of the system, its page beside it or over it, until closed when --seconds is 0. It is the same source on
+// Windows, Linux and macOS (SceneStage.hpp): what an application writes, with the window and the presenters of the library.
+// `--report`, and the options that go with it: a measured run (docs/PRESENTATION_MEASURE.md), in the stage of each system
+// (MeasuredWindow.hpp), whose engine presents by itself and so can date its frames.
 //
-// This executable runs without any graphics SDK on the host of the test component and the engine of `SimulatedEngine`: it
+// Without `--window`, this executable needs no graphics SDK: it runs on the host of the test component and the engine of `SimulatedEngine`: it
 // exercises the attachment, the surface lifecycle and the pacing, and prints what each mode submitted. A host with a real
 // toolkit supplies its own container and engine (docs/NATIVE_RENDERING_EXAMPLE.md).
 
@@ -184,75 +182,36 @@ int main(int argc, char** argv) {
         std::cerr << "--cpu-copy, --panel-fallback, --report, --output, --size and --cpu need --window\n";
         return 2;
     }
-#if !defined(__linux__)
-    if (options->cpuCopy || options->panelFallback || options->sceneWidth > 0) {
-        std::cerr << "--cpu-copy, --panel-fallback and --size are of the Linux window only\n";
-        return 2;
-    }
-#endif
-#if defined(__APPLE__) || defined(_WIN32)
-    if (options->blockJs && options->minimize) {
-        std::cerr << "--block-js and --minimize are measured one at a time\n";
-        return 2;
-    }
-    if (options->report && !(options->seconds >= 3)) {
-        std::cerr << "a measured macOS or Windows run needs --seconds of at least 3\n";
-        return 2;
-    }
-#else
-    if (options->cpu) {
-        std::cerr << "--cpu is of the macOS and Windows windows only\n";
-        return 2;
-    }
-    if (options->blockJs || options->minimize) {
-        std::cerr << "--block-js and --minimize are of the macOS and Windows windows only\n";
-        return 2;
-    }
-#endif
     if (options->window) {
-#if defined(__linux__) && defined(WEBFRONT_EMBED_WEBKITGTK) && defined(WEBFRONT_VULKAN_ENGINE)
-        if (options->modes.size() != 1 || options->modes.front() == nativerender::Mode::engineOnly) {
+        if (options->modes.size() != 1 || options->modes.front() == Mode::engineOnly) {
             std::cerr << "--window takes one layout: --mode panel (the default), static-hud or animated-hud\n";
             return 2;
         }
-        return runGtkWindow({.seconds       = options->seconds,
-                             .load          = options->load,
-                             .rate          = options->rate,
-                             .cpuCopy       = options->cpuCopy,
-                             .mode          = options->modes.front(),
-                             .panelFallback = options->panelFallback,
-                             .probePage     = {},
-                             .refused       = {},
-                             .report        = options->report,
-                             .sceneWidth    = options->sceneWidth,
-                             .sceneHeight   = options->sceneHeight,
-                             .output        = options->output});
-#elif defined(__APPLE__) && defined(WEBFRONT_EMBED_WKWEBVIEW)
-        if (options->modes != std::vector<nativerender::Mode>{nativerender::Mode::panel}) {
-            std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
-            return 2;
-        }
-        return runMacWindow(options->seconds,
-                            options->load,
-                            options->rate,
-                            {},
-                            {.report = options->report, .output = options->output, .blockJs = options->blockJs, .minimize = options->minimize},
-                            options->cpu ? MetalEngine::Shading::cpu : MetalEngine::Shading::gpu);
-#elif defined(_WIN32) && defined(WEBFRONT_EMBED_WEBVIEW2) && defined(WEBFRONT_VULKAN_ENGINE)
-        if (options->modes != std::vector<nativerender::Mode>{nativerender::Mode::panel}) {
-            std::cerr << "--window lays the page out beside the scene only: --mode panel (the default)\n";
-            return 2;
-        }
-        return runWinWindow(options->seconds,
-                            options->load,
-                            options->rate,
-                            {},
-                            options->cpu ? VulkanEngine::Shading::cpu : VulkanEngine::Shading::gpu,
-                            {.report = options->report, .output = options->output, .blockJs = options->blockJs, .minimize = options->minimize});
+        if (options->report || !options->output.empty() || options->cpu || options->sceneWidth > 0)
+            return runMeasuredWindow({.seconds       = options->seconds,
+                                      .load          = options->load,
+                                      .rate          = options->rate,
+                                      .mode          = options->modes.front(),
+                                      .panelFallback = options->panelFallback,
+                                      .cpuCopy       = options->cpuCopy,
+                                      .report        = options->report,
+                                      .output        = options->output,
+                                      .blockJs       = options->blockJs,
+                                      .minimize      = options->minimize,
+                                      .cpu           = options->cpu,
+                                      .sceneWidth    = options->sceneWidth,
+                                      .sceneHeight   = options->sceneHeight});
+#if defined(WEBFRONT_NATIVE_SCENE)
+        return runSceneStage({.seconds       = options->seconds,
+                              .load          = options->load,
+                              .rate          = options->rate,
+                              .mode          = options->modes.front(),
+                              .panelFallback = options->panelFallback,
+                              .cpuCopy       = options->cpuCopy,
+                              .refused       = {},
+                              .adapt         = {}});
 #else
-        std::cerr << "--window needs Linux and -DWEBFRONT_EMBED_WEBKITGTK=ON with the Vulkan headers, macOS and -DWEBFRONT_EMBED_WKWEBVIEW=ON, or "
-                     "Windows and -DWEBFRONT_EMBED_WEBVIEW2=ON with the Vulkan headers (docs/NATIVE_RENDERING_LINUX.md, docs/NATIVE_RENDERING_MACOS.md, "
-                     "docs/NATIVE_RENDERING_WINDOWS.md)\n";
+        std::cerr << "--window: this build has no native scene; the configuration of CMake said what it lacked (docs/NATIVE_RENDERING_EXAMPLE.md)\n";
         return 2;
 #endif
     }
