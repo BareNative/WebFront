@@ -570,8 +570,12 @@ public:
         if (!startupTimer)
             throw std::runtime_error("WebView2: cannot start startup timer");
         if (visible) {
-            if (!SetLayeredWindowAttributes(window, 0, 3, LWA_ALPHA))
-                throw std::runtime_error("WebView2: cannot set initial window opacity");
+            // The opacity only keeps a window whose page is not painted yet from flashing: without it the window opens on its
+            // background. A layered window whose attributes were never set is not drawn at all, so it stops being one.
+            if (!SetLayeredWindowAttributes(window, 0, 3, LWA_ALPHA)) {
+                log::warn("WebView2: Windows refused the opacity of the starting window (error {}): it is shown at once", GetLastError());
+                SetWindowLongPtrW(window, GWL_EXSTYLE, GetWindowLongPtrW(window, GWL_EXSTYLE) & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
+            }
             // Armed with the window, not with the navigation: the engine can take seconds to start, and until then a nearly
             // transparent window would still receive the user's clicks. After the delay the window is shown, empty if need be.
             presentTimer = SetTimer(window, presentTimerId, 1000, nullptr);

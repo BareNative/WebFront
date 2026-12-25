@@ -75,6 +75,7 @@ function(webfront_add_webview2_tests)
     foreach(mode repeated-show native-early-close navigation-diagnostic mta missing-runtime
                  closed-startup-timeout failed-startup-timeout late-navigation-failure runtime-ready
                  file-choose file-cancel file-download file-dialog-open file-dialog-save file-dialog-folder script-dialogs first-frame present-timeout refused-focus
+                 refused-opacity
                  refused-view refused-view-for-good
                  secondary-startup-timeout)
         add_test(NAME WebView2Lifecycle-${mode} COMMAND webview2_lifecycle ${mode})
