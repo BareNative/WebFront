@@ -37,6 +37,7 @@ these entries stays in the GitHub releases and the Git history.
 ### Fixed
 
 - The native rendering example works with a real X input method: `--ime` was refused by every one of them, the page now shows the text being composed, and the candidates open under its caret, as tests check with IBus ([inputs](NATIVE_RENDERING.md#inputs-of-a-windowless-view), #1077)
+- On iOS, a muted `<video playsinline>` plays in the page of an iPhone, where WebKit refused its `play()` ([IOS](IOS.md), #1131)
 - In a direct view (`webfront://app`), the DOM driven from C++ accepts links and images of the page's own origin, and a `HEAD` or `fetch()` answer carries its `Content-Length` ([direct view](FRONTENDS.md#direct-view), #1105)
 - Large files are served five to seven times faster on an idle machine, in chunks of 64 KiB instead of 8, and on macOS a response is no longer cut when the system has no network buffer for a moment ([assets](HTTP_ASSETS.md), #1115)
 - The script of an agent is no longer starved by Windows on a busy machine, which could make it reach its delay before it ran ([MCP](APPLICATION_MCP.md), #1115)
