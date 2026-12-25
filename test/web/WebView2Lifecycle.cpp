@@ -356,6 +356,57 @@ int refusedFocus() {
     return 0;
 }
 
+// Windows may refuse the opacity that hides a starting window: the window goes on, and its page is loaded. The refusal is
+// Windows' own, to a window that lost its layered style while it was created.
+int refusedOpacity() {
+    using namespace webfront::frontend::detail::webview2;
+    static int stripped = 0;
+    struct Hook {
+        HHOOK handle = SetWindowsHookExW(
+            WH_CALLWNDPROC,
+            +[](int code, WPARAM who, LPARAM data) -> LRESULT {
+                const auto& sent = *reinterpret_cast<const CWPSTRUCT*>(data);
+                if (code == HC_ACTION && sent.message == WM_CREATE) {
+                    wchar_t name[64]{};
+                    GetClassNameW(sent.hwnd, name, 64);
+                    if (std::wstring_view{name}.starts_with(L"WebFront.WebView2.")) {
+                        SetWindowLongPtrW(sent.hwnd, GWL_EXSTYLE, GetWindowLongPtrW(sent.hwnd, GWL_EXSTYLE) & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
+                        ++stripped;
+                    }
+                }
+                return CallNextHookEx(nullptr, code, who, data);
+            },
+            nullptr,
+            GetCurrentThreadId());
+        ~Hook() {
+            if (handle)
+                UnhookWindowsHookEx(handle);
+        }
+    } hook;
+    require(hook.handle != nullptr, "The case could not watch the creation of the window");
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    std::jthread                                                               worker([&](std::stop_token stop) {
+        std::stop_callback cleanup(stop, [&] {
+            server.stop();
+        });
+        server.run();
+    });
+    Apartment                                                                  apartment;
+    auto                                                                       session = makeSession();
+    session->url                                                                       = L"http://127.0.0.1:9002/no-bridge.html";
+    session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
+    session->createWindow(true);
+    require(stripped == 1, "The window kept its layered style: nothing was refused");
+    bool seen          = false;
+    session->viewReady = [&] {
+        seen = IsWindowVisible(session->window) != 0;
+    };
+    session->start(userDataFolder());
+    session->run();
+    require(seen, "The window was not shown");
+    return 0;
+}
+
 // An environment whose engine creates no view, as one whose profile the browser of an application just closed still uses.
 struct RefusingEnvironment final : ICoreWebView2Environment {
     static inline HRESULT answer = S_OK;
@@ -1026,6 +1077,7 @@ int run(std::string_view mode) {
          return expectOpenFailure("9002", "Evergreen Runtime");
          }},
         {            "refused-focus",               refusedFocus                          },
+        {          "refused-opacity",             refusedOpacity},
         {             "refused-view",                refusedView},
         {    "refused-view-for-good",         refusedViewForGood},
         {            "repeated-show",
