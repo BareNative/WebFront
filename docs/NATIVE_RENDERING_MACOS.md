@@ -60,6 +60,18 @@ drawable for zero pixels) and the same generation presents again once the scene 
 The web view is a column of `Options::panelWidth` points beside the scene; the scene takes the rest. Both are laid out on every
 resize of the window.
 
+## Window controls
+
+The [services common to the desktop adapters](NATIVE_RENDERING.md#window-services), on the main thread:
+
+- `setFullscreen()` is a request: AppKit moves the window to a Space of its own with an animation, and `isFullscreen()` and the
+  geometry follow. AppKit ignores a request made during that animation: the window keeps the last one and makes it when the
+  animation ends.
+- `Options::darkTheme` is the `NSAppearance` of the window, title bar and views included.
+- `renderContent()` reads the image the window server composites (`CGWindowListCreateImage`, looked up at run time). Apple
+  deprecates it for ScreenCaptureKit, which asks the user for permission: a system that no longer gives a process the image of
+  its own window is a refusal with that reason, never a picture without the scene. A discreet window is refused too.
+
 ## The web view
 
 The view the session mounts loads the URL of the session after the application's content policy admitted it, and every later

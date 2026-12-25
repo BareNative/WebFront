@@ -24,6 +24,7 @@
 #include "../components/graphics/Desktop.hpp"
 #include "../components/graphics/ImageSink.hpp"
 #include "../components/graphics/NativeInput.hpp"
+#include "../components/graphics/WindowCapture.hpp"
 #include "../ContentPolicy.hpp"
 #include "../Platform.hpp"
 #include "../ViewAssociation.hpp"
@@ -35,6 +36,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <map>
 #include <memory>
@@ -170,18 +172,24 @@ public:
     void (*overlayRemove)(Object, Object)                     = symbol<decltype(overlayRemove)>("gtk_overlay_remove_overlay");
     Object (*widgetPick)(Object, double, double, int)         = symbol<decltype(widgetPick)>("gtk_widget_pick");
     // Telling the web view its pointer is gone (#1049): GTK makes no event of its own for it, its controllers take the signal.
-    Object (*observeControllers)(Object)               = symbol<decltype(observeControllers)>("gtk_widget_observe_controllers");
-    unsigned (*itemCount)(Object)                      = symbol<decltype(itemCount)>("g_list_model_get_n_items");
-    Object (*itemAt)(Object, unsigned)                 = symbol<decltype(itemAt)>("g_list_model_get_item");  ///< A reference of the caller's.
-    std::uintptr_t (*motionControllerType)()           = symbol<decltype(motionControllerType)>("gtk_event_controller_motion_get_type");
-    double (*widgetGetOpacity)(Object)                 = symbol<decltype(widgetGetOpacity)>("gtk_widget_get_opacity");
-    void (*unfullscreen)(Object)                       = symbol<decltype(unfullscreen)>("gtk_window_unfullscreen");
-    int (*isFullscreen)(Object)                        = symbol<decltype(isFullscreen)>("gtk_window_is_fullscreen");
-    int (*isAncestor)(Object, Object)                  = symbol<decltype(isAncestor)>("gtk_widget_is_ancestor");
-    void (*loadHtml)(Object, const char*, const char*) = symbol<decltype(loadHtml)>("webkit_web_view_load_html");
-    int (*isLoading)(Object)                           = symbol<decltype(isLoading)>("webkit_web_view_is_loading");
-    int (*mainIteration)(Object, int)                  = symbol<decltype(mainIteration)>("g_main_context_iteration");
-    void (*formatsUnref)(Object)                       = optionalSymbol<decltype(formatsUnref)>("gdk_dmabuf_formats_unref");
+    Object (*observeControllers)(Object)     = symbol<decltype(observeControllers)>("gtk_widget_observe_controllers");
+    unsigned (*itemCount)(Object)            = symbol<decltype(itemCount)>("g_list_model_get_n_items");
+    Object (*itemAt)(Object, unsigned)       = symbol<decltype(itemAt)>("g_list_model_get_item");  ///< A reference of the caller's.
+    std::uintptr_t (*motionControllerType)() = symbol<decltype(motionControllerType)>("gtk_event_controller_motion_get_type");
+    double (*widgetGetOpacity)(Object)       = symbol<decltype(widgetGetOpacity)>("gtk_widget_get_opacity");
+    void (*unfullscreen)(Object)             = symbol<decltype(unfullscreen)>("gtk_window_unfullscreen");
+    int (*isFullscreen)(Object)              = symbol<decltype(isFullscreen)>("gtk_window_is_fullscreen");
+    // The colour of the window (`Options::background`): a style sheet for a class that its content alone has.
+    Object (*cssNew)()                                   = symbol<decltype(cssNew)>("gtk_css_provider_new");
+    void (*cssLoad)(Object, const char*, std::ptrdiff_t) = symbol<decltype(cssLoad)>("gtk_css_provider_load_from_data");
+    void (*addCssClass)(Object, const char*)             = symbol<decltype(addCssClass)>("gtk_widget_add_css_class");
+    void (*addStyle)(Object, Object, unsigned)           = symbol<decltype(addStyle)>("gtk_style_context_add_provider_for_display");
+    void (*removeStyle)(Object, Object)                  = symbol<decltype(removeStyle)>("gtk_style_context_remove_provider_for_display");
+    int (*isAncestor)(Object, Object)                    = symbol<decltype(isAncestor)>("gtk_widget_is_ancestor");
+    void (*loadHtml)(Object, const char*, const char*)   = symbol<decltype(loadHtml)>("webkit_web_view_load_html");
+    int (*isLoading)(Object)                             = symbol<decltype(isLoading)>("webkit_web_view_is_loading");
+    int (*mainIteration)(Object, int)                    = symbol<decltype(mainIteration)>("g_main_context_iteration");
+    void (*formatsUnref)(Object)                         = optionalSymbol<decltype(formatsUnref)>("gdk_dmabuf_formats_unref");
     // Routing by regions: a controller that sees every event of the overlay before the web view does.
     struct Point2f {
         float x{0}, y{0};
@@ -234,19 +242,7 @@ inline Gtk& gtk() {
 }
 
 /// @brief The content of a window as its renderer drew it.
-struct Rendered {
-    int                       width{0}, height{0};
-    double                    scale{1};  ///< Pixels of the texture for a logical unit.
-    std::vector<std::uint8_t> pixels{};
-    /// The pixel at a position in logical units, as B, G, R, A of a little-endian word.
-    [[nodiscard]] std::uint32_t at(double x, double y) const {
-        std::uint32_t value{};
-        const int     column = std::clamp(static_cast<int>(x * scale), 0, width - 1);
-        const int     row    = std::clamp(static_cast<int>(y * scale), 0, height - 1);
-        std::memcpy(&value, pixels.data() + (static_cast<std::size_t>(row) * static_cast<std::size_t>(width) + static_cast<std::size_t>(column)) * 4, 4);
-        return value;
-    }
-};
+using Rendered = graphics::WindowCapture;
 
 /// @brief The part of a window that the engine's threads reach: shows images in the picture, from any thread.
 class ImageHost final : public std::enable_shared_from_this<ImageHost> {
@@ -636,6 +632,8 @@ struct Options {
     /// `prefers-color-scheme`. Empty: the session decides. It is a setting of the display, so it applies to every window of
     /// the process.
     std::optional<bool> darkTheme{};
+    /// 0xRRGGBB of the window where neither the scene nor the page has drawn, such as before the first frame. Empty: the theme's.
+    std::optional<std::uint32_t> background{};
     /// The rules every navigation of the view obeys; the application's own origin is the one of the view's URL.
     ContentPolicy contentPolicy{};
 };
@@ -1000,7 +998,9 @@ private:
         a.windowSize(window, settings.width, settings.height);
         const bool overlay = settings.layout == Layout::overlay;
         content            = a.refSink(overlay ? g.overlayNew() : a.boxNew(0 /*GTK_ORIENTATION_HORIZONTAL*/, 0));
-        picture            = a.refSink(g.pictureNew());
+        if (settings.background)
+            paintBackground(*settings.background);
+        picture = a.refSink(g.pictureNew());
         if (g.pictureFit)
             g.pictureFit(picture, 0 /*GTK_CONTENT_FIT_FILL: the engine draws the size of the widget*/);
         g.hexpand(picture, 1);
@@ -1032,6 +1032,20 @@ private:
                 });
         });
         currentSink = std::make_shared<GenerationSink>(host, 0);
+    }
+
+    /// Under the scene and the page: the content covers the whole window, and `renderContent()` reads it.
+    void paintBackground(std::uint32_t colour) {
+        static std::atomic<unsigned> numbers{0};
+        auto&                        g    = detail::gtk();
+        const auto                   name = "webfront-scene-" + std::to_string(++numbers);
+        char                         text[8]{};
+        std::snprintf(text, sizeof text, "#%06x", static_cast<unsigned>(colour & 0xFFFFFFU));
+        const auto sheet = "." + name + " { background: " + text + "; }";
+        style            = g.cssNew();
+        g.cssLoad(style, sheet.c_str(), -1);
+        g.addStyle(g.displayDefault(), style, 600 /*GTK_STYLE_PROVIDER_PRIORITY_APPLICATION*/);
+        g.addCssClass(content, name.c_str());
     }
 
     [[nodiscard]] std::vector<graphics::DmabufFormat> displayFormats() {
@@ -1194,6 +1208,10 @@ private:
             const auto toplevel = std::exchange(window, nullptr);
             a.windowDestroy(toplevel);
         }
+        if (style) {
+            detail::gtk().removeStyle(detail::gtk().displayDefault(), style);
+            a.unref(std::exchange(style, nullptr));
+        }
         if (picture)
             a.unref(std::exchange(picture, nullptr));
         if (content)
@@ -1296,6 +1314,7 @@ private:
     Object                                  content{nullptr};
     Object                                  picture{nullptr};
     Object                                  loop{nullptr};
+    Object                                  style{nullptr};  ///< The style sheet of `Options::background`.
     unsigned long                           closeHandler{0};
     unsigned long                           destroyHandler{0};
     unsigned long                           mapHandler{0};

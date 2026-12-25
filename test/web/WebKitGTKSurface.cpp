@@ -791,12 +791,13 @@ public:
 /// window manager or a compositor: on a bare X server the request is made and the size part is not run.
 int windowControls() {
     gtk::Options options;
-    options.darkTheme = true;
-    options.width     = 600;
-    options.height    = 400;
-    auto window       = gtk::Window::create(options);
-    auto events       = std::make_shared<Recorded>();
-    auto watching     = window->watch(events);
+    options.darkTheme  = true;
+    options.background = 0x204060;
+    options.width      = 600;
+    options.height     = 400;
+    auto window        = gtk::Window::create(options);
+    auto events        = std::make_shared<Recorded>();
+    auto watching      = window->watch(events);
     window->show();
     require(pumpUntil(*window,
                       [&] {
@@ -808,6 +809,10 @@ int windowControls() {
     a.objectGet(a.settingsDefault(), "gtk-application-prefer-dark-theme", &dark, nullptr);
     require(dark == 1, "the dark theme was not asked for");
     require(window->nativeHandle() != nullptr, "an open window has no native handle");
+    // No frame yet: the capture shows the colour the application chose where the scene will be.
+    const auto empty = window->renderContent();
+    require(empty.has_value(), "the content was not captured: " + (empty ? std::string{} : empty.error()));
+    require(gtk::sameColour(empty->at(40, 40), 0xFF204060), "the window has not the background it was given");
     window->setTitle("renamed");
     require(std::string_view(a.windowGetTitle(window->nativeHandle())) == "renamed", "the title did not change");
 
@@ -851,6 +856,7 @@ int windowControls() {
     require(window->nativeHandle() == nullptr && !window->isFullscreen(), "a closed window kept its handle");
     window->setFullscreen(true);
     window->setTitle("gone");
+    require(!window->renderContent(std::chrono::milliseconds(100)), "a closed window gave a content");
     if (events->release)
         events->release();
     return 0;
