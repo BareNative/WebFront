@@ -48,7 +48,13 @@ describe('Fallback readiness diagnostics', () => {
                 const root = page.document.getElementById('webfront-root');
                 const deadline = performance.now() + 3000;
                 while (!root.querySelector('input')) {
-                    if (performance.now() > deadline) throw new Error('C++ root was not populated on the fallback page');
+                    if (performance.now() > deadline) {
+                        const loaded = page.performance.getEntriesByType('resource')
+                            .map(entry => `${new URL(entry.name).pathname.replace(/\/bind\/.*/, '/bind/...')} ${Math.round(entry.startTime)}-${Math.round(entry.responseEnd)} ms`);
+                        throw new Error('C++ root was not populated on the fallback page: it says '
+                            + `"${page.document.getElementById('status').textContent}" after ${Math.round(page.performance.now())} ms, `
+                            + `and loaded ${loaded.join(', ')}`);
+                    }
                     await new Promise(resolve => setTimeout(resolve, 5));
                 }
                 const main = page.document.querySelector('main');
