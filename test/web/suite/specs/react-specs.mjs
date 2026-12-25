@@ -1,4 +1,5 @@
 // The adapter is resolved from the package installed by wf, with development React for StrictMode replay.
+import {conditionMs} from './limits.mjs';
 import React, {StrictMode, createElement, useLayoutEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
@@ -6,7 +7,7 @@ import {Island, createStore, useStore} from '@webfront/react';
 import {violationsOf} from './axe-check.mjs';
 
 const until = async predicate => {
-    const deadline = performance.now() + 5000;
+    const deadline = performance.now() + conditionMs;
     while (!await predicate()) {
         if (performance.now() > deadline) throw new Error('React adapter condition timed out');
         await new Promise(resolve => setTimeout(resolve, 5));
@@ -290,7 +291,7 @@ describe('Optional wf React adapter', () => {
             expect(doc.querySelectorAll('[data-testid="cpp-panel"] button').length).toBe(1);
             expect(doc.querySelector('[role="alert"]').textContent).toBe('');
         } finally { frame.remove(); }
-    }, 15000);
+    });
 
     it('empties an island revoked while the connection is lost, so that it can be lent again', async () => {
         const frame = await page(), pageWindow = frame.contentWindow, dom = pageWindow.dom;
@@ -333,7 +334,7 @@ describe('Optional wf React adapter', () => {
             const doc = frame.contentDocument;
             await until(() => !!doc.querySelector('canvas'));
             // Startup itself has a five-second limit, independently of this test's watchdog.
-            const deadline = performance.now() + 8000;
+            const deadline = performance.now() + conditionMs;
             while (!doc.body.textContent.includes('Life panel did not mount within 5 seconds')) {
                 if (performance.now() >= deadline) throw new Error('Life startup did not fail within its bound');
                 await new Promise(resolve => setTimeout(resolve, 20));
@@ -341,7 +342,7 @@ describe('Optional wf React adapter', () => {
             expect(frame.contentWindow.finishStart).toBeUndefined();
             expect(Object.hasOwn(frame.contentWindow.webfrontReactStores, 'life')).toBeFalse();
         } finally { frame.remove(); }
-    }, 10000);
+    });
 
     it('runs the maintained Game of Life C++ panel inside React and reads its coalesced store', async () => {
         const frame = await page(), dom = frame.contentWindow.dom;
@@ -366,5 +367,5 @@ describe('Optional wf React adapter', () => {
             await call(frame, 'life.react.toggle', 1023);
             await until(() => doc.querySelector('output').textContent === '0:6:128');
         } finally { root.unmount(); store.dispose(); frame.remove(); }
-    }, 10000); // Several bounded bridge waits share this scenario's watchdog.
+    }); // Several bounded bridge waits share this scenario's watchdog.
 });
