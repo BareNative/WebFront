@@ -550,6 +550,8 @@ jobs:
         run: test/mobile/RunUIKitDirectView.sh "$PWD/build-ios/webfront_uikit_direct_view.app" "${{ steps.simulator.outputs.udid }}"
       - name: Lost web process, background and foreground
         run: test/mobile/RunUIKitLifecycle.sh "$PWD/build-ios/webfront_uikit_lifecycle.app" "${{ steps.simulator.outputs.udid }}"
+      - name: Page in a SwiftUI application
+        run: test/mobile/RunIosSwiftUI.sh "$PWD/build-ios" "${{ steps.simulator.outputs.udid }}"
 
   # The iOS examples on the simulator (docs/IOS.md): Hello World, and the Game of Life with the interface that the developer journey of
   # the Linux desktop job embedded. A job of its own, so that ios-simulator does not wait for that one.

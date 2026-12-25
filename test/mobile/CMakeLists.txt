@@ -61,3 +61,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   webfront_link_uikit(webfront_uikit_lifecycle)
   webfront_uikit_bundle(webfront_uikit_lifecycle IDENTIFIER org.webfront.tests.uikit-lifecycle)
 endif()
+
+# The C++ of a SwiftUI application, which RunIosSwiftUI.sh links with its Swift (docs/IOS.md).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  add_library(webfront_swiftui_host STATIC swiftui/Host.cpp)
+  target_link_libraries(webfront_swiftui_host PRIVATE WebFront WebFront_warnings WebFront_options)
+  webfront_link_uikit(webfront_swiftui_host)
+endif()

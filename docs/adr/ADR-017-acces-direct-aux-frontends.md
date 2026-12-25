@@ -10,6 +10,7 @@
 | 1.3 | 2026-12-18 | Proposée | Ambroise Leclerc | Critère 1 réalisé (#1103) : `WebLink` ne connaît plus qu'une interface de transport (`weblink::Transport`), dont le WebSocket est une implémentation et le canal de messages d'une vue (`weblink::ChannelTransport`) une autre ; `BasicWF::attachTransport` relie une page par un tel canal ; `WebFront.js` prend le canal que l'adaptateur a défini avant tout script, sinon ouvre un WebSocket. Aucun frontend n'emploie encore ce chemin. | Branche `1103-transport-interface` |
 | 1.4 | 2026-12-18 | Proposée | Ambroise Leclerc | Ressources directes (#1104) : `WebFrontConfig::directView` fait charger les pages par le schéma de l'origine directe `webfront://app`, que l'adaptateur sert depuis le serveur de l'application par une connexion interne au processus ; `WebFrontConfig::listen` à faux n'ouvre plus aucune socket d'écoute. Premier adaptateur : WebKitGTK. Une vue directe n'a pas encore de pont. | Branche `1104-direct-resources` |
 | 1.5 | 2026-12-18 | Proposée | Ambroise Leclerc | Premier transport direct (#1105) : le pont d'une vue directe WebKitGTK passe par un gestionnaire de messages avec réponse, dont le nom est un secret du lancement remis au seul document principal de l'origine directe. Mesure du transport complet : il n'est pas plus rapide que le WebSocket sur ce moteur, et plus lent dès 1 Kio. Le chemin HTML reste le défaut de WebKitGTK. La suite Jasmine partagée ne passe pas encore par ce canal. | Branche `1105-webkitgtk-direct-transport` |
+| 1.6 | 2026-12-24 | Proposée | Ambroise Leclerc | Point sur les critères (#1134) : 1 et 4 remplis, 2 et 3 en partie. La décision reste « Proposée » ; la section « Ce qui manque pour l'accepter » le détaille. | Branche `1134-ios-decisions` |
 
 ## État et chronologie
 
@@ -607,6 +608,16 @@ Chacun fera l'objet d'une issue dédiée :
 4. Un prototype Android ou iOS charge ses ressources et échange ses messages sans serveur local.
    **Android rempli sur émulateur le 2026-12-18 (#1081)** : `test/tools/android-spike/` ; pas encore sur appareil.
    **iOS rempli sur simulateur le 2026-12-18 (#1091)** : `test/tools/ios-spike/` ; pas encore sur appareil.
+   Les deux frontends directs ont remplacé ces prototypes (`AndroidWebViewFrontend`, `UIKitWKWebViewFrontend`), et celui
+   d'Android a été vérifié à la main sur une tablette (`docs/ANDROID.md`).
+
+### Ce qui manque pour l'accepter
+
+État au **2026-12-24** (#1134) : les critères 1 et 4 sont remplis. La décision reste « Proposée » jusqu'à ce que soient faits :
+
+- **critère 2** : la suite Jasmine partagée par le canal direct, sans changer ses attentes (#1105 pour WebKitGTK, #1131 pour iOS) ;
+- **critère 3** : les mesures de CEF, et celle du transport complet sous WKWebView sur iOS ; celle de l'iPhone demande un appareil,
+  le simulateur ne disant rien de ses temps (#1105, #1132).
 
 ## Options écartées et motifs
 
