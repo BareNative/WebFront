@@ -77,6 +77,30 @@ inline void check(HRESULT result, const char* operation) {
         throw std::runtime_error(std::format("WebView2: {} failed (HRESULT 0x{:08X})", operation, static_cast<std::uint32_t>(result)));
 }
 
+/// How long to wait before asking again for a view that the engine did not create, in milliseconds; empty when it is not asked
+/// again. WebView2 leaves that to the application: its creation is to be tried again after any failure but options that are not
+/// those of the browser already running on the profile. That browser may be one that is closing, which answers `ERROR_BUSY`.
+inline std::optional<UINT> viewRetryDelay(HRESULT result, unsigned failures) noexcept {
+    constexpr unsigned retries = 5;  // 250 ms, then twice as long each time: 7.75 s in all
+    if (SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_INVALID_STATE) || failures >= retries)
+        return std::nullopt;
+    return 250U << failures;
+}
+
+/// Runs `action` once in `milliseconds`, from whichever message loop of this thread runs then, a menu's included. An action
+/// whose loop ended before never runs: it holds what it needs weakly, and throws nothing.
+inline void runLater(UINT milliseconds, std::function<void()> action) {
+    static thread_local std::map<UINT_PTR, std::function<void()>> actions;
+    const auto                                                    timer = SetTimer(nullptr, 0, milliseconds, [](HWND, UINT, UINT_PTR id, DWORD) {
+        KillTimer(nullptr, id);
+        if (auto due = actions.extract(id))
+            due.mapped()();
+    });
+    if (!timer)
+        throw std::runtime_error("WebView2: cannot start a timer");
+    actions.insert_or_assign(timer, std::move(action));
+}
+
 class Apartment {
 public:
     Apartment() {
@@ -573,11 +597,19 @@ public:
     /// A secondary window: the browser of the first window's environment, which has no creation of its own to wait for.
     void startSecondary(ICoreWebView2Environment* shared) {
         environment = shared;
+        requestView = [this] {
+            createController();
+        };
         createController();
     }
 
     void start(const std::filesystem::path& profile, EnvironmentFactory createEnvironment = CreateCoreWebView2EnvironmentWithOptions) {
-        auto       weak    = weak_from_this();
+        auto weak = weak_from_this();
+        // A view that failed is asked again from a new environment: the browser of the former one may have ended.
+        requestView = [this, profile, createEnvironment] {
+            environment.Reset();
+            start(profile, createEnvironment);
+        };
         const auto started = createEnvironment(
             nullptr,
             profile.c_str(),
@@ -613,8 +645,10 @@ private:
     static constexpr WPARAM unloadedClose = 0x5748;
     // The longest wait for a closing secondary window's page to end, after which it closes all the same.
     static constexpr UINT unloadMilliseconds = 1000;
-    bool                  unloading          = false;
-    UINT_PTR              unloadTimer        = 0;
+    std::function<void()> requestView;  // asks again for the view, as its first request did
+    unsigned              viewFailures = 0;
+    bool                  unloading    = false;
+    UINT_PTR              unloadTimer  = 0;
 
     /**
      * A secondary window ends its page before its controller (#708). The controller's Close() releases the view, but
@@ -776,6 +810,8 @@ private:
             return;
         }
         try {
+            if (retryView(result))
+                return;
             check(result, "creating controller");
             if (!created)
                 throw std::runtime_error("WebView2: no controller returned");
@@ -1002,6 +1038,28 @@ private:
             }
         }
         return DefWindowProcW(handle, message, wParam, lParam);
+    }
+
+    /// Asks again for a view that the engine did not create, a moment later; false when the failure is to be reported. The delay
+    /// before the runtime is said not to start goes on.
+    bool retryView(HRESULT result) {
+        const auto delay = viewRetryDelay(result, viewFailures);
+        if (!delay)
+            return false;
+        ++viewFailures;
+        trace("view refused");
+        runLater(*delay, [weak = weak_from_this()] {
+            const auto self = weak.lock();
+            if (!self || self->closed || self->failure)
+                return;
+            try {
+                const auto again = self->requestView;  // replaced by the start it makes
+                again();
+            } catch (...) {
+                self->fail();
+            }
+        });
+        return true;
     }
 
     void createController() {

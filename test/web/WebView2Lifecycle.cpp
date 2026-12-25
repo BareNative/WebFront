@@ -22,6 +22,7 @@
 #include <semaphore>
 #include <string>
 #include <thread>
+#include <tuple>
 
 bool webView2ClosesServer();
 
@@ -353,6 +354,102 @@ int refusedFocus() {
     session->start(userDataFolder());
     session->run();
     require(refusing.asked == 1, "The window did not give its focus to the view");
+    return 0;
+}
+
+// An environment whose engine creates no view, as one whose profile the browser of an application just closed still uses.
+struct RefusingEnvironment final : ICoreWebView2Environment {
+    static inline HRESULT answer = S_OK;
+    static inline int     asked = 0, refusals = 0;
+
+    /// Refuses `refusals` views with `answer`, then leaves the creation to the engine.
+    static HRESULT STDAPICALLTYPE create(PCWSTR                                                      runtime,
+                                         PCWSTR                                                      profile,
+                                         ICoreWebView2EnvironmentOptions*                            options,
+                                         ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler* callback) {
+        static RefusingEnvironment refusing;
+        if (++asked > refusals)
+            return CreateCoreWebView2EnvironmentWithOptions(runtime, profile, options, callback);
+        return callback->Invoke(S_OK, &refusing);
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void**) override {
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return 1;
+    }
+    ULONG STDMETHODCALLTYPE Release() override {
+        return 1;
+    }
+    HRESULT STDMETHODCALLTYPE CreateCoreWebView2Controller(HWND, ICoreWebView2CreateCoreWebView2ControllerCompletedHandler* handler) override {
+        return handler->Invoke(answer, nullptr);
+    }
+    HRESULT STDMETHODCALLTYPE CreateWebResourceResponse(IStream*, int, LPCWSTR, LPCWSTR, ICoreWebView2WebResourceResponse**) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE get_BrowserVersionString(LPWSTR*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE add_NewBrowserVersionAvailable(ICoreWebView2NewBrowserVersionAvailableEventHandler*, EventRegistrationToken*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE remove_NewBrowserVersionAvailable(EventRegistrationToken) override {
+        return E_NOTIMPL;
+    }
+};
+
+// The engine may refuse the view for a moment: the window asks again, and its page is loaded.
+int refusedView() {
+    using namespace webfront::frontend::detail::webview2;
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    std::jthread                                                               worker([&](std::stop_token stop) {
+        std::stop_callback cleanup(stop, [&] {
+            server.stop();
+        });
+        server.run();
+    });
+    Apartment                                                                  apartment;
+    RefusingEnvironment::answer   = HRESULT_FROM_WIN32(ERROR_BUSY);
+    RefusingEnvironment::refusals = 2;
+    auto session                  = makeSession();
+    session->url                  = L"http://127.0.0.1:9002/no-bridge.html";
+    session->contentPolicy        = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
+    bool made                     = false;
+    session->viewReady            = [&] {
+        made = true;
+    };
+    session->createWindow(true);
+    session->start(userDataFolder(), RefusingEnvironment::create);
+    session->run();
+    require(made, "The view was not created once the engine accepted it");
+    require(RefusingEnvironment::asked == 3, "The view was not asked again after each refusal");
+    return 0;
+}
+
+// A view that never comes is reported with the engine's reason: at once when asking again cannot help, else after the last try.
+int refusedViewForGood() {
+    using namespace webfront::frontend::detail::webview2;
+    Apartment apartment;
+    for (const auto& [answer, asked, reason] : {
+             std::tuple{HRESULT_FROM_WIN32(ERROR_INVALID_STATE), 1, "0x8007139F"},
+             std::tuple{         HRESULT_FROM_WIN32(ERROR_BUSY), 6, "0x800700AA"}
+    }) {
+        RefusingEnvironment::answer   = answer;
+        RefusingEnvironment::asked    = 0;
+        RefusingEnvironment::refusals = 100;
+        auto session                  = makeSession();
+        session->createWindow(false);
+        session->start(L"unused-profile", RefusingEnvironment::create);
+        std::string said;
+        try {
+            session->run();
+        } catch (const std::exception& error) {
+            said = error.what();
+        }
+        require(said.find("creating controller") != std::string::npos && said.find(reason) != std::string::npos, "The refusal was not reported");
+        require(RefusingEnvironment::asked == asked, "The view was not asked the expected number of times");
+    }
     return 0;
 }
 
@@ -930,6 +1027,8 @@ int run(std::string_view mode) {
          return expectOpenFailure("9002", "Evergreen Runtime");
          }},
         {            "refused-focus",               refusedFocus                          },
+        {             "refused-view",                refusedView},
+        {    "refused-view-for-good",         refusedViewForGood},
         {            "repeated-show",
          [] {
          showTwice("rejected-ready.html", false, false);
