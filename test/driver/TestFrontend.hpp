@@ -10,6 +10,9 @@
 #pragma once
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
+#include <chrono>
+#include <concepts>
 #include <cstddef>
 #include <cstdlib>
 #include <memory>
@@ -41,6 +44,10 @@ inline bool discreetWindows() {
     return asked;
 }
 
+// The start delay of WebView2 in the tests. They follow each other on one profile, and the engine gives no view before the browser
+// of the previous one has ended: 10 s on a loaded machine, up to 32 s (#1115).
+inline constexpr std::chrono::seconds webView2StartDelay{90};
+
 template <typename Frontend>
 struct TestFrontend : Frontend {
     using Frontend::open;
@@ -71,6 +78,8 @@ struct TestFrontend : Frontend {
                 options.visible = visibleWindows;
             if constexpr (requires { options.discreet = discreetWindows(); })
                 options.discreet = discreetWindows();
+            if constexpr (std::same_as<decltype(options), frontend::WebView2Options>)
+                options.startupTimeout = std::max<std::chrono::milliseconds>(options.startupTimeout, webView2StartDelay);
             Frontend::open(address, port, page, options);
         } else {
             Frontend::open(address, port, page, policy, window, launch);
