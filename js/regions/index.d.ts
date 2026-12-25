@@ -61,7 +61,7 @@ export function publishRegions(
     webFront: {
         ready: PromiseLike<unknown>;
         cppFunction(name: string): (...args: any[]) => Promise<unknown>;
-        /** Used by a page that tags a region. */
+        /** Needed by a page that tags a region: without it, `onError` is told and nothing is published. */
         list?(items: Iterable<unknown>): unknown;
         onReconnect?(handler: () => void): () => void;
     },

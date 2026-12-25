@@ -71,6 +71,20 @@ describe('Optional @webfront/regions package', () => {
         expect(calls).toEqual([]);
     });
 
+    it('reports a tagged region that it has no list to publish with', async () => {
+        const calls = [], errors = [], host = {};
+        const webFront = {ready: Promise.resolve(), cppFunction: name => async () => { calls.push(name); }};
+        root.innerHTML = '<div data-webfront-region data-webfront-region-tag="glass" style="width:10px;height:10px"></div>';
+        const publisher = publishRegions(webFront, {...options, target: hosted(host), onError: error => errors.push(error.message)});
+        try {
+            await publisher.ready;
+            host.webfrontRegions.epoch(1, 1);
+            await until(() => errors.length > 0);
+            expect(errors[0]).toContain('webFront.list()');
+            expect(calls).toEqual(['graphics.regions.attach']);
+        } finally { publisher.dispose(); }
+    });
+
     it('settles ready when disposed between two attachments', async () => {
         let attempts = 0;
         const webFront = {ready: Promise.resolve(), cppFunction: () => async () => { ++attempts; throw new Error('no session yet'); }};
