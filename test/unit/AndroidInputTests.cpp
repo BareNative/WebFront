@@ -210,9 +210,7 @@ const Scenario androidPointers{
                 check(turn(Phone::scene) == PagePart{});
                 const auto inputs = phone.queue->drain();
                 require(inputs.size() == 1);
-                const auto* wheel = std::get_if<SceneWheel>(&inputs[0]);
-                require(wheel != nullptr);
-                check(wheel->event.deltaY == MotionSplit::wheelStep);
+                check(std::get<SceneWheel>(inputs[0]).event.deltaY == MotionSplit::wheelStep);
             });
         });
         given("the right button of a mouse, and the button of a pen", [&] {
