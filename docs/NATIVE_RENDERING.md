@@ -682,9 +682,9 @@ channel.onRegions([&engine](const RegionSet* regions, const Geometry& geometry) 
 - The listener hears each accepted publication, then null once when the regions are dropped: the page closed or was
   replaced, published something refused, or the surface was lost. After a resize, the previous regions stand until the page
   publishes again, at the next frame.
-- `follow: 'animations'` measures at each frame from `transitionrun` or `animationstart` until nothing runs any more. An
-  endless animation counts only when it holds a region, so that a spinner costs nothing. An animation started by
-  `element.animate()` announces nothing: call `refresh()`.
+- `follow: 'animations'` measures at each frame from `transitionrun` or `animationstart`, and for what already runs, until
+  nothing does any more. An endless animation counts only when it holds a region, so that a spinner costs nothing. An
+  animation started by `element.animate()` announces nothing: call `refresh()`, which follows it too.
 - The engine draws what the page measured at least one frame earlier: nothing ties the two compositions together.
 
 A page that tags nothing publishes exactly what it did.
