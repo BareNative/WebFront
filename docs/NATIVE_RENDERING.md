@@ -145,6 +145,33 @@ if (auto lease = surface.borrow()) {
 - **Nothing is chosen in place of the application.** Where the host imports none of the images, `present()` fails, unless
   `presentAs()` said that the session was given `cpuImageCopy`.
 
+## Presenting from Metal
+
+`components/graphics/MetalPresenter.hpp` does the same on macOS for a Metal engine, which lends its command queue. It uses Metal
+through the Objective-C runtime (with Clang, whose Blocks are on by default there): no Metal header, no link, and the objects are pointers, as metal-cpp or a `__bridge` cast gives
+them.
+
+```cpp
+#include <webfront/components/graphics/MetalPresenter.hpp>
+
+auto presenter = webfront::graphics::MetalPresenter::create(queue);  // an MTLCommandQueue
+// On the thread of the engine, for each frame:
+if (auto lease = surface.borrow()) {
+    const auto shown = presenter->present(std::move(*lease), webfront::graphics::MetalTexture{.texture = texture}, [&] { textureIsFree = true; });
+    if (!shown && !shown.error().transient)
+        report(shown.error().reason);
+}
+```
+
+The rules are those of the Vulkan presenter: a copy on the GPU, bytes never converted, transient or failed frames, `stop()` before
+joining the engine. The differences:
+
+- the source is an `MTLTexture` (`BGRA8Unorm` or `BGRA8Unorm_sRGB`) or an `MTLBuffer` (`MetalBuffer`). R8G8B8A8 is refused: a
+  `CAMetalLayer` has no such format;
+- the layer follows the engine: its device, its format and the size of its images, which the compositor scales to the window;
+- the lease goes back when the command buffer completes, and `done` runs on a thread of Metal;
+- there is nothing to prove nor to negotiate: neither `importProbe()` nor `presentAs()`.
+
 ## Sequence 1: a desktop window
 
 ```cpp
@@ -655,7 +682,9 @@ demonstrated, refused and not tested.
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `IdleStatus`, `Lease`, `Surface` |
 | `SceneOpening.hpp` | `scene::Layout`, `Step`, `Refused`, `OpeningPlan`, `Opened`, `ScenePlatform`, `openScene`: the order and the fallbacks of the common window, over a description of a platform |
 | `webfront/frontend/SceneWindow.hpp` | `scene::Options`, `Window`, `EngineThread`, `adapter` (the namespace of the adapter of the target) |
-| `VulkanPresenter.hpp` | `VulkanPresenter`, `VulkanDevice`, `VulkanImage`, `VulkanBuffer`, `NotPresented` (Windows and Linux; needs the Vulkan headers) |
+| `VulkanPresenter.hpp` | `VulkanPresenter`, `VulkanDevice`, `VulkanImage`, `VulkanBuffer` (Windows and Linux; needs the Vulkan headers) |
+| `MetalPresenter.hpp` | `MetalPresenter`, `MetalTexture`, `MetalBuffer` (macOS, and the layer of a UIKit view, which no test covers yet) |
+| `NotPresented.hpp` | `NotPresented`, `PresenterStatistics`: what both presenters answer |
 | `WindowCapture.hpp` | `WindowCapture`: what `renderContent()` of the desktop adapters gives |
 | `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |
 | `ImageSink.hpp` | `ImageSink`, `DmabufFormat`, `DmabufImage`, `DmabufPlane`, `ProbeImage`, `ImportProbe`, `CpuImage`, `fourccArgb8888`, `fourccXrgb8888` (the surface of kind `imageSink`) |

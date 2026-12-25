@@ -29,6 +29,7 @@
 #include "Capabilities.hpp"
 #include "Host.hpp"
 #include "ImageSink.hpp"
+#include "NotPresented.hpp"
 #include "Surface.hpp"
 
 #if WEBFRONT_TARGET_WINDOWS
@@ -101,13 +102,6 @@ struct VulkanBuffer {
     std::uint32_t height{0};
     std::uint32_t rowLength{0};  ///< Pixels from one row to the next; 0: `width`.
     VkSemaphore   ready{nullptr};
-};
-
-/// @brief Why a frame is not shown. The image never left the engine: `done` does not run.
-struct NotPresented {
-    /// Nothing is wrong: the surface was resized, hidden, revoked, or the host still reads every image. Draw the next frame.
-    bool        transient{false};
-    std::string reason{};
 };
 
 namespace detail {
@@ -233,12 +227,7 @@ public:
         /// Frames submitted and not finished: `present()` waits beyond.
         unsigned framesInFlight{2};
     };
-    struct Statistics {
-        std::uint64_t presented{0};  ///< Given to the window or to the host, which is not a frame seen on a screen.
-        std::uint64_t dropped{0};    ///< Refused with `NotPresented::transient`, or lost to a resize after the copy.
-        std::uint64_t failed{0};
-        std::uint64_t surfaces{0};   ///< Swapchains made on Windows; 0 on Linux.
-    };
+    using Statistics = PresenterStatistics;
 
     /// What the instance needs, to add to the engine's own extensions.
     [[nodiscard]] static std::vector<const char*> instanceExtensions() {
