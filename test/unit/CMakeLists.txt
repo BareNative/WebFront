@@ -397,7 +397,8 @@ add_test(NAME ModuleScanWarning
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/module-scan
         "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}" -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckModuleScan.cmake)
 set_tests_properties(ModuleScanWarning PROPERTIES TIMEOUT 120 LABELS fast)
-if(CMAKE_GENERATOR MATCHES "Ninja|Makefiles")  # the generators that write compile_commands.json
+get_property(_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(CMAKE_GENERATOR MATCHES "Ninja|Makefiles" AND NOT _multi_config)  # those that write one compile_commands.json for one configuration
     set(_application_unit_level O1)
     if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
         set(_application_unit_level unchanged)
