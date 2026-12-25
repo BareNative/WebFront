@@ -93,7 +93,8 @@ public:
     ImageSink& operator=(ImageSink&&)      = delete;
     virtual ~ImageSink()                   = default;
 
-    /// What `presentDmabuf` accepts; empty when the host validated no import path.
+    /// What `presentDmabuf` accepts; empty when the host validated no import path. A surface that is revoked keeps them: an engine may
+    /// ask before it sees the revocation, and it is the presentation that is refused.
     [[nodiscard]] virtual std::vector<DmabufFormat> dmabufFormats() const = 0;
     /// Shows `image` instead of the previous one, without a copy by the CPU. `released` runs exactly once, on any thread, when the
     /// host no longer reads the image's memory: it was replaced and the host dropped it, or the host is gone. Not before.

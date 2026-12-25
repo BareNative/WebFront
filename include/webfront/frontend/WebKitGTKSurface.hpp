@@ -568,8 +568,10 @@ class GenerationSink final : public graphics::ImageSink {
 public:
     GenerationSink(std::shared_ptr<ImageHost> images, std::uint64_t generation) : host(std::move(images)), epoch(generation) { }
 
+    /// Those of the display, for a stale sink too: the window moves on to the next generation before the engine's lease is revoked, and
+    /// a frame started in between would find that the host imports nothing. `presentDmabuf()` refuses it instead.
     [[nodiscard]] std::vector<graphics::DmabufFormat> dmabufFormats() const override {
-        return host->currentEpoch() == epoch ? host->validatedFormats() : std::vector<graphics::DmabufFormat>{};
+        return host->validatedFormats();
     }
     [[nodiscard]] std::expected<void, std::string> presentDmabuf(const graphics::DmabufImage& image, std::function<void()> released) override {
         return host->presentDmabuf(epoch, image, std::move(released));
