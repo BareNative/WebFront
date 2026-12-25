@@ -282,8 +282,9 @@ describe('Optional @webfront/regions package', () => {
     it('follows a sliding panel at each frame when asked, then stops', async () => {
         const {published, during} = await slide({follow: 'animations'});
         expect(published.at(-1)).toBe(200);
-        expect(published.length).toBeGreaterThan(3);
-        expect(published.length).toBeLessThanOrEqual(during + 3);  // at most one a frame
+        // One a frame: more than at the end only, wherever the slide had the frames for it.
+        expect(published.length).toBeGreaterThanOrEqual(Math.min(4, during));
+        expect(published.length).toBeLessThanOrEqual(during + 3);
         // It only advances, but for the clock of the animations: WebKitGTK reads it live, in whole milliseconds, even twice in a frame, and
         // two readings may round apart. A millisecond of the slide is 200 / 300 pixels.
         const back = published.slice(1).map((left, index) => published[index] - left);
@@ -308,19 +309,22 @@ describe('Optional @webfront/regions package', () => {
         }};
         root.innerHTML = '<div data-webfront-region style="position:absolute;width:50px;height:20px"></div>';
         const slider = root.firstElementChild;
-        const slide = () => slider.animate([{transform: 'none'}, {transform: 'translateX(200px)'}], {duration: 300, fill: 'forwards'});
+        // Too long to end by itself: a machine that draws few frames in a second takes the time it needs to publish several places.
+        const slide = () => slider.animate([{transform: 'none'}, {transform: 'translateX(200px)'}], {duration: 60000, fill: 'forwards'});
         const running = slide();
         const publisher = publishRegions(webFront, {...options, follow: 'animations', target: hosted(host)});
         try {
             await publisher.ready;
             host.webfrontRegions.epoch(1, 1);
+            await until(() => published.length > 3);
+            running.finish();
             await until(() => published.at(-1) === 200);
-            expect(published.length).toBeGreaterThan(3);
             running.cancel();
-            const before = published.length;
-            slide();
+            const before = published.length, next = slide();
             publisher.refresh();
-            await until(() => published.length > before + 3 && published.at(-1) === 200);
+            await until(() => published.length > before + 3);
+            next.finish();
+            await until(() => published.at(-1) === 200);
         } finally { publisher.dispose(); }
     });
 
