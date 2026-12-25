@@ -14,8 +14,9 @@ runs; Linux runs are steadier.
 
 | Change | Effect |
 |---|---|
-| `--parallel 4` on the desktop builds | Linux `tests` 280 -> 170 s cold, `all` 520 -> 255-375 s; Windows `tests` 820 -> 640 s, `all` 1240 -> 1080 s. Peak memory stays under 1 GB. |
+| `--parallel 4` on the desktop builds | Linux `tests` 280 -> 170 s cold, `all` 520 -> 255-375 s; Windows `tests` 820 -> 640 s, `all` 1240 -> 1080 s. Each compiler stayed under 1 GB then; the groups of tests below need more. |
 | The heavy unit tests (the `_heavy` list of `test/unit/CMakeLists.txt`, 24 since #966) compile four to a file (`WEBFRONT_TEST_UNITY_BATCH=4`, the default) | Windows cold 640 -> 355 s, `WebFront.hpp` changed 298 -> 111 s; Linux 202 -> 143 s and 88 -> 45 s. Less memory. |
+| With GCC and Ninja, `tests` compiles one unit at a time per 5000 MB of the machine's memory (`webfront_unit_groups`, 3 on a hosted runner) | A group needs 2.8 to 5.4 GB at `-O0` with the coverage (GCC 16.1): four at once passed the 16 GB of a hosted runner, which stopped with status 137 when its compiler cache was empty (#1115). |
 | MSVC `/analyze` and the examples only in the master and weekly tier | `/analyze` is about 22 % of a Windows build (640 -> 497 s cold); the examples about 190 s of compiler time. |
 | The reproducibility builds only when a pull request changes their inputs | About 45 s of worker time per job (`SelfBuildRepeat`, `SelfBuildRefresh`). |
 | `JourneyEmbeddedBuild` and `LifeEmbeddedBuild` do not hold `webfront_port_9002` | They only compile; the lock had serialised 175 s (Linux) and 203 s (Windows) of tests. |
