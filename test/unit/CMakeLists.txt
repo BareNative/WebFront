@@ -128,6 +128,17 @@ if(WEBFRONT_TEST_UNITY_BATCH GREATER 0)
   # (-Wsubobject-linkage, which it never does for the main file). The types are of this program only.
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(tests PRIVATE -Wno-subobject-linkage)
+    # GCC needs up to 5.4 GB for a group at -O0 with the coverage: four at once ended a machine of 16 GB (docs/BUILD_TIME_STUDY.md).
+    # Ninja compiles as many at a time as the memory holds, unless the caller has pools of its own, which this one would replace.
+    if(CMAKE_GENERATOR MATCHES "Ninja" AND NOT CMAKE_JOB_POOL_COMPILE AND NOT CMAKE_JOB_POOLS)
+      cmake_host_system_information(RESULT _memory QUERY TOTAL_PHYSICAL_MEMORY)
+      math(EXPR _groups "${_memory} / 5000")
+      if(_groups LESS 1)
+        set(_groups 1)
+      endif()
+      set_property(GLOBAL APPEND PROPERTY JOB_POOLS webfront_unit_groups=${_groups})
+      set_target_properties(tests PROPERTIES JOB_POOL_COMPILE webfront_unit_groups)
+    endif()
   endif()
   foreach(_source IN LISTS TESTS_LIST)
     cmake_path(GET _source STEM _stem)

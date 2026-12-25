@@ -10,13 +10,13 @@ adb=${ADB:-adb}
 [ -n "${2:-}" ] && adb="$adb -s $2"
 package=org.webfront.directview
 activity=$package/.SceneActivity
-screen=$(mktemp)
+screen=/data/local/tmp/webfront-scene.raw  # on the device
 
 cleanup() {
     upright >/dev/null 2>&1 || true  # what the next test starts from
     $adb shell cmd window user-rotation free </dev/null >/dev/null 2>&1 || true
     $adb shell am force-stop $package </dev/null >/dev/null 2>&1 || true
-    rm -f "$screen"
+    $adb shell rm -f "$screen" </dev/null >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -59,30 +59,39 @@ upright() {
     done
     return 1
 }
-# The red, green and blue of a pixel of the screenshot: 16 bytes of header, then rows of R, G, B, A.
-pixel() { od -An -tu1 -j $((16 + ($2 * width + $1) * 4)) -N 3 "$screen"; }
+# Takes a picture of the screen and prints, for each place x,y given, a line of its red, green and blue: 16 bytes of header, whose first
+# four are the width, then rows of R, G, B, A. The picture stays on the device: its 2.6 MB cut the connection of adb to the emulator about
+# once in 35, where a write of adbd to its virtual socket fails (#1115).
+pixels() {
+    $adb shell "screencap >$screen && width=\$(od -An -tu4 -N 4 $screen | tr -d ' ') && for each in $*; do
+        od -An -tu1 -j \$((16 + (\${each#*,} * width + \${each%,*}) * 4)) -N 3 $screen; done" </dev/null | tr -d '\r'
+}
 near() {
-    local x=$1 y=$2 red=$3 green=$4 blue=$5 tolerance=$6 r g b
-    read -r r g b <<<"$(pixel "$x" "$y")"
+    local place=$1 red=$2 green=$3 blue=$4 tolerance=$5 r=$6 g=$7 b=$8
     [ $((r > red ? r - red : red - r)) -le "$tolerance" ] && [ $((g > green ? g - green : green - g)) -le "$tolerance" ] && [ $((b > blue ? b - blue : blue - b)) -le "$tolerance" ] \
-        || { echo "pixel $x,$y of the screen is $r,$g,$b, not $red,$green,$blue"; return 1; }
+        || { echo "pixel $place of the screen is $r,$g,$b, not $red,$green,$blue"; return 1; }
 }
 # The still scene and the block of the page are on the screen, both at once: a frame may still be on its way when the picture is taken.
 photograph() {
-    local where at block found
+    local where at block found places colours each x y red green blue r g b
     order still
     await '-n @expected -a -n @block'
     where=$(value expected) at=$(value at) block=$(value block)
+    places=$block colours=0,200,100
+    for each in $where; do
+        IFS=, read -r x y red green blue <<<"$each"
+        places="$places $((${at%,*} + x)),$((${at#*,} + y))" colours="$colours $red,$green,$blue"
+    done
     for _ in $(seq 1 10); do
         sleep 0.5
-        $adb exec-out screencap </dev/null >"$screen"
-        width=$(od -An -tu4 -N 4 "$screen" | tr -d ' ')
         found=$(
-            near "${block%,*}" "${block#*,}" 0 200 100 2 || true
-            for each in $where; do
-                IFS=, read -r x y red green blue <<<"$each"
-                near $((${at%,*} + x)) $((${at#*,} + y)) "$red" "$green" "$blue" 2 || true
-            done
+            {
+                for each in $places; do
+                    red=${colours%% *} colours=${colours#* }
+                    read -r r g b <&3 || { echo "the screen could not be read at $each"; break; }
+                    near "$each" ${red//,/ } 2 "$r" "$g" "$b" || true
+                done
+            } 3<<<"$(pixels $places)"
         )
         [ -z "$found" ] && break
     done
