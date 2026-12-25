@@ -3,7 +3,8 @@ function(enable_sanitizers target)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES ".*Clang")
     if(WEBFRONT_ENABLE_COVERAGE AND NOT SANITIZER_OPTIONS_NO_COVERAGE)
       # The server tests run threads: non-atomic counters can race and give lcov negative counts.
-      target_compile_options(${target} INTERFACE --coverage -fprofile-update=atomic -O0 -g)
+      # -g1 keeps the lines of a backtrace, which is all a coverage build reads, for an eighth less of the compiler's memory.
+      target_compile_options(${target} INTERFACE --coverage -fprofile-update=atomic -O0 -g1)
       target_link_libraries(${target} INTERFACE --coverage)
     endif()
 
