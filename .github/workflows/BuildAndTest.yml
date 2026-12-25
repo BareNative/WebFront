@@ -195,6 +195,24 @@ jobs:
           fi
           echo "Configuration checks: $configuration"
           echo "WEBFRONT_CONFIGURATION=$configuration" >> "$GITHUB_ENV"
+      # The developer environment is the same scripts on every system: a pull request into develop runs its journeys, packages and
+      # starters (label `one-system`) and the installer of the Life example on Linux only, unless it changes one of their
+      # inputs or the build system. A push to develop and the full tier run them everywhere.
+      - name: Decide whether the developer journeys run on this system
+        shell: bash
+        run: |
+          journeys=true
+          # Almost every pull request adds a test to these two files: only a line about these cases counts. No `grep -q`: it
+          # stops reading, and pipefail would take the broken pipe of git for an absence.
+          cases='one-system|driver_test|self_build|journey|Journey|starter|Starter|reference-host|McpReferenceHost|Package|DeveloperBrowserIntegration|DeveloperFixtures|DeveloperSpecs|_developer|developer_integration|_consumer_|NativeConsumer'
+          if [ "$FULL_TIER" != true ] && [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$RUNNER_OS" != Linux ]; then
+            if ! git diff --name-only HEAD^1 HEAD | grep -E '^(js/|examples/life/|cmake/|CMakeLists\.txt|test/cmake/|test/developer/|test/fixtures/|test/web/(developer|DeveloperTest|LifeEmbedded|ReferenceHost|reference-host|registry)|include/webfront/(DeveloperApp|Commands|Pty|PtyPage)\.hpp|include/webfront/(system|components/pty)/|\.github/actions/|\.github/workflows/BuildAndTest\.yml)' > /dev/null \
+              && ! git diff HEAD^1 HEAD -- test/web/CMakeLists.txt test/unit/CMakeLists.txt | grep -E "^[-+].*($cases)" > /dev/null; then
+              journeys=false
+            fi
+          fi
+          echo "Developer journeys: $journeys"
+          echo "WEBFRONT_JOURNEYS=$journeys" >> "$GITHUB_ENV"
       # The MSVC code analysis (/analyze, about 22 % of a Windows build) belongs to the full tier, so a warning of the analyzer
       # in Windows-only code went unseen in pull requests into develop until the release pull request (#628). A pull request into
       # develop that changes Windows code (the PTY, the Windows frontends, any file named for Windows) runs it too. A cached
@@ -329,15 +347,29 @@ jobs:
         run: >-
           ctest --test-dir build -C ${{ matrix.build_type }} -L fast -LE '${{ runner.os == 'Linux' && (env.WEBFRONT_CONFIGURATION == 'true' && '^$' || '^configuration$') || (env.WEBFRONT_CONFIGURATION == 'true' && '^repository$' || '^(configuration|repository)$') }}'
           --parallel 4 --output-on-failure --no-tests=error --output-junit "$PWD/build/fast-results.xml"
+      # The fast tier has just run: a single pass does not run it again; the three passes of the complete tier run everything.
+      - name: Choose the cases of this run
+        shell: bash
+        run: |
+          if [ "${{ github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests) }}" = true ]; then
+            exclude=none
+          else
+            exclude='portability|fast'
+            if [ "$WEBFRONT_CONFIGURATION" != true ]; then exclude="$exclude|configuration"; fi
+            if [ "$RUNNER_OS" != Linux ]; then exclude="$exclude|repository"; fi
+            if [ "$WEBFRONT_JOURNEYS" != true ]; then exclude="$exclude|one-system"; fi
+            exclude="^($exclude)\$"
+          fi
+          echo "Labels left out: $exclude"
+          echo "WEBFRONT_LABEL_EXCLUDE=$exclude" >> "$GITHUB_ENV"
       - name: Test C++ and native browser integration
         id: desktop_suite
-        # The fast tier has just run: a single pass does not run it again; the three passes of the complete tier do.
         # Only Linux trusted fixtures need the sandbox opt-out on hosted runners.
         env: ${{ matrix.test_env }}
         run: >-
           cmake -DBUILD_DIR=build -DCONFIG=${{ matrix.build_type }}
           -DREPEAT=${{ (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests) && inputs.desktop_passes || ((github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master')) && '3' || '1') }}
-          '-DLABEL_EXCLUDE=${{ (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests)) && 'none' || (runner.os == 'Linux' && (env.WEBFRONT_CONFIGURATION == 'true' && '^(portability|fast)$' || '^(portability|fast|configuration)$') || (env.WEBFRONT_CONFIGURATION == 'true' && '^(portability|fast|repository)$' || '^(portability|fast|configuration|repository)$')) }}'
+          '-DLABEL_EXCLUDE=${{ env.WEBFRONT_LABEL_EXCLUDE }}'
           -P test/cmake/RunTestSuite.cmake
       - name: Stop the test timer
         if: ${{ !cancelled() && env.WEBFRONT_TEST_START != '' }}
@@ -346,12 +378,13 @@ jobs:
       # The installer of the embedded Life example (docs/DISTRIBUTION.md), from the provider that the developer journey of the
       # tests above wrote with wf embed: built, installed, checked and removed on this runner.
       - name: Ensure NSIS
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && env.WEBFRONT_JOURNEYS == 'true'
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { choco install nsis -y --no-progress }
           if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { throw 'NSIS is not available' }
       - name: Package the Life example, install it and remove it
+        if: env.WEBFRONT_JOURNEYS == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -383,6 +416,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       - name: Retain the Life installer
+        if: env.WEBFRONT_JOURNEYS == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: life-installer-${{ runner.os }}

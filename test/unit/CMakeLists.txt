@@ -577,7 +577,8 @@ if(_consumer_native_enabled)
                 ${_consumer_native_dependency_args} -DEXPECT_NATIVE=ON
                 -DENABLE_CACHE=OFF "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
                 -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
-    set_tests_properties(AddSubdirectoryNativeConsumer PROPERTIES TIMEOUT 600)
+    # A pull request compiles it on Linux, and on every system when it changes the build system (docs/TEST_TIERS.md).
+    set_tests_properties(AddSubdirectoryNativeConsumer PROPERTIES TIMEOUT 600 LABELS one-system)
 endif()
 
 # The cases that configure a CMake project test the build system, not the C++ of the library: a pull request runs them only
