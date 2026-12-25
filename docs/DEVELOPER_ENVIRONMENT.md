@@ -959,7 +959,7 @@ is generated in the sources, and there is no header to commit.
 
 - **When it runs.** The first time, then when a file `wf` read changes: the manifest, the lock, and the modules,
   styles and images the entry reaches, packages excepted, which the lock names; or when a file is added beside one of these modules, since it may take its place
-  (`widget.ts` before `widget.js`), except with the generators of Visual Studio and Xcode. An unchanged interface costs nothing. An error of
+  (`widget.ts` before `widget.js`). An unchanged interface is not compiled again: each build only compares the names beside its modules. An error of
   the compiler fails the build with the message of `wf`.
 - **The packages** are those of the lock, restored by `wf restore` in the cache of the project (`.webfront/`, which Git
   ignores), the one of the terminal: a missing package is downloaded from the manifest's registry and verified, and a build
