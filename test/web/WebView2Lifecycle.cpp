@@ -481,9 +481,15 @@ int refusedView() {
 // at the deadline of the window when the engine says that the profile is busy: its former browser ends when it can.
 int refusedViewForGood() {
     using namespace webfront::frontend::detail::webview2;
-    Apartment apartment;
-    require(viewRetryDelay(HRESULT_FROM_WIN32(ERROR_BUSY), 0) == 250U && viewRetryDelay(HRESULT_FROM_WIN32(ERROR_BUSY), 1000) == 2000U,
-            "A busy profile must be asked again for as long as the window waits");
+    Apartment    apartment;
+    ViewRefusals refusals;
+    require(refusals.retryDelay(HRESULT_FROM_WIN32(ERROR_BUSY)) == 250U, "A busy profile must be asked again soon");
+    for (int i = 0; i < 40; ++i)
+        require(refusals.retryDelay(HRESULT_FROM_WIN32(ERROR_BUSY)).value_or(9999) <= 2000U,
+                "A busy profile must be asked again for as long as the window waits");
+    for (const UINT delay : {250U, 500U, 1000U, 2000U, 4000U})
+        require(refusals.retryDelay(E_FAIL) == delay, "A busy profile must take nothing from the tries of another failure");
+    require(!refusals.retryDelay(E_FAIL), "Another failure must be reported after its last try");
     for (const auto& [answer, asked, reason] : {
              std::tuple{HRESULT_FROM_WIN32(ERROR_INVALID_STATE), 1, "0x8007139F"},
              std::tuple{                                 E_FAIL, 6, "0x80004005"},

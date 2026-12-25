@@ -1388,7 +1388,7 @@ public:
     [[nodiscard]] const std::string& failure() const {
         if (state->failure.empty() && !state->controller && !state->closed && std::chrono::steady_clock::now() - state->started > makeTimeout)
             state->failure = "the WebView2 runtime made neither an environment nor a controller within " + std::to_string(makeTimeout.count()) + " s"
-                             + (FAILED(state->viewRefusal) ? " (last HRESULT " + std::to_string(static_cast<unsigned>(state->viewRefusal)) + ")" : "");
+                             + (FAILED(state->refusals.last) ? " (last HRESULT " + std::to_string(static_cast<unsigned>(state->refusals.last)) + ")" : "");
         return state->failure;
     }
     /// Runs `script` and gives the value; nullopt on failure or on timeout, pumping the loop meanwhile.
@@ -1440,9 +1440,8 @@ private:
         bool                                       loaded{false};
         std::size_t                                refused{0};
         std::string                                failure;
-        std::filesystem::path                      folder;             ///< The profile, for a view asked again.
-        unsigned                                   viewFailures{0};    ///< Views that the engine did not create.
-        HRESULT                                    viewRefusal{S_OK};  ///< Its last answer to a request that is made again.
+        std::filesystem::path                      folder;    ///< The profile, for a view asked again.
+        wv2::ViewRefusals                          refusals;  ///< Views that the engine did not create.
         std::chrono::steady_clock::time_point      started{std::chrono::steady_clock::now()};
     };
 
@@ -1474,11 +1473,9 @@ private:
     /// Asks again for a view that the engine did not create, from a new environment and a moment later; false when the failure is to
     /// be reported. `makeTimeout` goes on.
     static bool retryView(const std::shared_ptr<State>& self, HRESULT result) {
-        const auto delay = wv2::viewRetryDelay(result, self->viewFailures);
+        const auto delay = self->refusals.retryDelay(result);
         if (!delay)
             return false;
-        ++self->viewFailures;
-        self->viewRefusal = result;
         try {
             wv2::runLater(*delay, [weak = std::weak_ptr<State>(self)] {
                 const auto target = weak.lock();
