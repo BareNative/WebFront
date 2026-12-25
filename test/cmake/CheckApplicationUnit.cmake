@@ -1,7 +1,7 @@
 # webfront_application_unit() lowers the optimization of the source it is given, in the configurations that optimize for
 # speed, and of nothing else; a wrong target or source is refused.
 # cmake -DROOT=<checkout> -DWORK_DIR=<directory> -DTEST_GENERATOR=<generator> -DCMAKE_CXX_COMPILER=<compiler>
-#       -DLEVEL=<option expected> -P CheckApplicationUnit.cmake
+#       -DLEVEL=<option expected, or unchanged> -P CheckApplicationUnit.cmake
 cmake_minimum_required(VERSION 3.31)
 if(NOT ROOT OR NOT WORK_DIR OR NOT LEVEL)
     message(FATAL_ERROR "ROOT, WORK_DIR and LEVEL are required")
@@ -47,7 +47,7 @@ foreach(build_type IN ITEMS Release RelWithDebInfo Debug MinSizeRel)
     # The other source stays in its unity unit, at the level of the configuration.
     _level("${WORK_DIR}/call-${build_type}" "/application\\.cpp$" application)
     _level("${WORK_DIR}/call-${build_type}" "/unity_[^/]*\\.cxx$" computation)
-    if(build_type MATCHES "^Rel")
+    if(build_type MATCHES "^Rel" AND NOT LEVEL STREQUAL "unchanged")
         set(expected "${LEVEL}")
     else()
         set(expected "${computation}")

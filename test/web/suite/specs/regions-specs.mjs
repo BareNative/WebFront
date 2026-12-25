@@ -199,6 +199,8 @@ describe('Optional @webfront/regions package', () => {
         expect(radius('border-radius:10%')).toBeCloseTo(10, 3);
         expect(radius('border-radius:8px 0 0 0;transform:scale(2);transform-origin:0 0')).toBeCloseTo(16, 3);
         expect(radius('border-radius:999px')).toBeCloseTo(20, 3);
+        expect(radius('border-radius:80px 0 0 0;height:100px')).toBeCloseTo(80, 3);
+        expect(radius('border-radius:80px 120px 0 0;height:100px')).toBeCloseTo(40, 3);
     });
 
     it('keeps a tagged element that takes no pointer, as only drawn', () => {

@@ -53,16 +53,22 @@ function clipped(view, element) {
 }
 
 // How a tagged element looks, for an engine that draws under it: its whole box, the radius of its top left corner as drawn
-// (percentages, scaling transforms and corners larger than the box included) and its opacity with that of its ancestors.
+// (percentages, scaling transforms and corners that do not fit included) and its opacity with that of its ancestors.
 function appearance(view, element, offsetX, offsetY) {
     const box = element.getBoundingClientRect(), style = view.getComputedStyle(element);
-    const [value] = style.borderTopLeftRadius.split(' ');
-    const scale = element.offsetWidth ? box.width / element.offsetWidth : 1;
-    const radius = value.endsWith('%') ? parseFloat(value) / 100 * box.width : parseFloat(value) * scale;
+    const width = element.offsetWidth || box.width, height = element.offsetHeight || box.height;
+    const corners = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map(corner => {
+        const [across, down = across] = style[`border${corner}Radius`].split(' ');
+        const length = (value, side) => value.endsWith('%') ? parseFloat(value) / 100 * side : parseFloat(value);
+        return [length(across, width), length(down, height)];
+    });
+    // CSS reduces all the corners together until no side is shorter than its two radii.
+    const fit = Math.min(1, ...[[0, 1, 0, width], [3, 2, 0, width], [0, 3, 1, height], [1, 2, 1, height]]
+        .map(([a, b, axis, side]) => side / (corners[a][axis] + corners[b][axis])));
     let opacity = 1;
     for (let node = element; node; node = node.parentElement) opacity *= parseFloat(view.getComputedStyle(node).opacity);
     return {x: box.left - offsetX, y: box.top - offsetY, width: box.width, height: box.height,
-        radius: Math.min(radius || 0, box.width / 2, box.height / 2), opacity: Math.min(Math.max(opacity, 0), 1),
+        radius: corners[0][0] * fit * box.width / width, opacity: Math.min(Math.max(opacity, 0), 1),
         tag: element.getAttribute(TAG)};
 }
 

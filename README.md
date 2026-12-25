@@ -649,6 +649,12 @@ void registerFunctions(webfront::BridgeFunctions& functions) {
 
 Its callbacks answer at once: register senders, coroutines and streams on the application.
 
+The unit that creates the application stays slow to compile, and most of that is the optimization of code that only connects things. With GCC, compiling it at `-O1` in release builds saves about a third of its time; keep in it the application and its registrations, and nothing that must be fast ([what it costs](docs/BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228)):
+
+```cmake
+webfront_application_unit(MyApp main.cpp)
+```
+
 An installed WebFront (`cmake --install`, the vcpkg overlay port or the Conan recipe) is used with `find_package(WebFront CONFIG REQUIRED)`. [Distributing an application](docs/DISTRIBUTION.md) covers it, installers (`webfront_package()`), the bill of materials and verified updates.
 
 <details>
