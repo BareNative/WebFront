@@ -102,8 +102,8 @@ enum class RegionsVerdict : std::uint8_t {
     return "unknown verdict";
 }
 
-[[nodiscard]] constexpr bool supportedRegionsVersion(std::uint32_t version) noexcept {
-    return version == regionsVersion || version == styledRegionsVersion;
+[[nodiscard]] constexpr bool supportedRegionsVersion(std::uint32_t format) noexcept {
+    return format == regionsVersion || format == styledRegionsVersion;
 }
 
 /// Whether the values of a publication are within the bounds of the contract.
