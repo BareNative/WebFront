@@ -102,6 +102,12 @@ public:
         button(1, false);
         settle();
     }
+    /// Presses or releases the primary button where the pointer is, without waiting: the time the compositor made the event, in
+    /// microseconds of CLOCK_MONOTONIC. It keeps nothing of this object, so another thread may call it while the window's loop turns.
+    std::int64_t stamped(bool down) {
+        return std::stoll(shell(std::string("const t = GLib.get_monotonic_time(); wfPointer.notify_button(t, 1, imports.gi.Clutter.ButtonState.")
+                                + (down ? "PRESSED" : "RELEASED") + "); String(t)"));
+    }
     void tap(unsigned long keysym) {
         key(keysym, true);
         key(keysym, false);

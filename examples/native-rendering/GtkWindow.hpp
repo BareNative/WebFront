@@ -54,6 +54,8 @@ struct Options {
     std::string probePage{};  ///< Replaces the page of the overlay's proof: for a test of its refusal.
     /// Told why when the proof refused the overlay: a run that ends with 77 for another reason never calls it.
     std::function<void(const std::string&)> refused{};
+    /// Told each frame of the engine, on its own threads: for a measure.
+    std::function<void(const FrameEvent&)> observe{};
     /// Prints the cadence of the engine and, where the compositor reports it, of the window.
     bool report{false};
     /// When above 0, the window's size without the panel, so that both layouts render a scene of the same size: the panel
@@ -384,7 +386,9 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
     presenting.height        = 0;
     presenting.frameInterval = std::chrono::microseconds{static_cast<long>(1e6 / run.rate)};
     presenting.publish       = hub.publisher();
-    if (run.report)
+    if (run.observe)
+        presenting.observe = run.observe;
+    else if (run.report)
         presenting.observe = [&measures](const FrameEvent& event) {
             const std::scoped_lock lock{measures.mutex};
             if (measures.frames.size() < 100'000)
