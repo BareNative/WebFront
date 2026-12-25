@@ -61,6 +61,24 @@ may load what it wrote. The Functions panel of the
 [inspectors](DEVELOPER_ENVIRONMENT.md#the-inspectors-and-the-applications-callbacks) shows which callbacks receive the
 caller.
 
+## The window: the system's web engine first
+
+**Start with the native window and the web engine of the system**: WebKitGTK on Linux, WKWebView on macOS, WebView2 on
+Windows. No browser is downloaded nor shipped with the application. **CEF is a last resort**: enable it only when a verified
+need rules out the engine of the system, and write down which. A missing system package is not such a need: install it.
+
+| System | Engine | What to install |
+| --- | --- | --- |
+| Linux | WebKitGTK 6.0 | `libwebkitgtk-6.0-dev` (Ubuntu, Debian) or `webkitgtk6.0-devel` (Fedora); [guide](WEBKITGTK.md) |
+| macOS 13.3+ | WKWebView | nothing beyond Clang; [guide](WKWEBVIEW.md) |
+| Windows | WebView2 | an MSVC-compatible compiler, and the Evergreen runtime on the machine; [guide](WEBVIEW2.md) |
+
+`webfront_use_native_window(MyApp)` takes that engine, never CEF, and says what to install when it is missing. For a Vulkan or
+Metal scene, take the native surface of the platform, with the page over it or beside it:
+[which layout to choose](NATIVE_RENDERING.md#which-layout-to-choose). The cases that justify CEF are listed in
+[the interface as a texture](INTERFACE_TEXTURE.md#before-you-choose-cef). An application that enables it states its reason in
+`-DWEBFRONT_CEF_REASON="..."`; without one, the configuration warns before it downloads several hundred megabytes.
+
 ## The development loop
 
 `wf create <starter>` takes the name of a **starter**, not the name of your project: `app` is a minimal TypeScript

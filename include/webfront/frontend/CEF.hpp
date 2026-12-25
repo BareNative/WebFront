@@ -5,7 +5,8 @@
 // WebFront — frontend
 // Role: Optional CEF frontend: embedded Chromium window, subprocess handling and bridge to the frontend contract.
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: opt-in adapter (WEBFRONT_EMBED_CEF); CEF callbacks run on its own threads, read the executor host first
+// LLM: LAST RESORT, take the web engine of the system first (docs/FRONTENDS.md); opt-in (WEBFRONT_EMBED_CEF); CEF callbacks run
+// on its own threads, read the executor host first
 
 #pragma once
 

@@ -212,7 +212,7 @@ webfront_register_frontend(WebKitGTK
     TEST_SETUP webfront_add_webkitgtk_tests)
 webfront_register_frontend(CEF
     OPTION WEBFRONT_EMBED_CEF POLICY lenient
-    DESCRIPTION "Download and link CEF so CEFFrontend is available (Windows, Linux x86_64 and aarch64, and macOS only). Other platforms fail at configure time"
+    DESCRIPTION "Last resort, after the native window of the system: download several hundred megabytes of Chromium and link CEF so CEFFrontend is available (Windows, Linux x86_64 and aarch64, and macOS only). Other platforms fail at configure time"
     PLATFORMS Windows Linux Darwin SUPPORT CEFIntegration SETUP setup_cef_for_target
     TEST_PLATFORMS Linux TEST_NAME WebFrontBrowserIntegration TEST_TIMEOUT 120 XVFB_LINUX)
 
@@ -301,6 +301,45 @@ function(webfront_native_probe_reaches_target name out reason)
     endif()
     set(${out} "${reaches}" PARENT_SCOPE)
     set(${reason} "${why}" PARENT_SCOPE)
+endfunction()
+
+# Says, before anything of CEF is downloaded, that it is a last resort and what this machine offers instead (#1193). Called by
+# CEFIntegration.cmake. An application that needs CEF, or a test build of WebFront, states why in WEBFRONT_CEF_REASON: the
+# reason then replaces the warning. The probe answers for the target: a cross-compilation that cannot tell gives the package.
+function(webfront_warn_cef_last_resort)
+    _webfront_load_frontends()
+    string(STRIP "${WEBFRONT_CEF_REASON}" stated)
+    if(NOT stated STREQUAL "")
+        message(STATUS "WebFront: CEF enabled, reason given: ${stated}")
+        return()
+    endif()
+    set(engine "")
+    foreach(name IN LISTS WEBFRONT_FRONTEND_REGISTRY)
+        webfront_frontend_supports_platform("${name}" supported)
+        if(supported AND WEBFRONT_FRONTEND_${name}_NATIVE)
+            set(engine "${name}")
+            set(option "${WEBFRONT_FRONTEND_${name}_OPTION}")
+            break()
+        endif()
+    endforeach()
+    if(engine STREQUAL "")
+        set(native "No native engine is registered for ${CMAKE_SYSTEM_NAME}.")
+    elseif(${option})
+        set(native "The engine of this system, ${engine}, is already enabled in this build (${option}=ON): use its window instead.")
+    else()
+        webfront_native_probe_reaches_target("${engine}" available reason)
+        if(available)
+            webfront_probe_native_frontend("${engine}" available reason)
+        endif()
+        if(available)
+            set(native "The engine of this system, ${engine}, is available here: use -D${option}=ON instead.")
+        else()
+            set(native "The engine of this system, ${engine}, cannot be used yet (${reason}). A missing package is no reason to choose CEF: install it, then use -D${option}=ON.")
+        endif()
+    endif()
+    message(WARNING "WebFront: CEF is a last resort. WEBFRONT_EMBED_CEF=ON downloads 300 to 900 MB of Chromium (several "
+        "gigabytes once extracted), and the application ships it. ${native} If a verified need rules out the engine of the "
+        "system, state it to silence this warning: -DWEBFRONT_CEF_REASON=\"...\".")
 endfunction()
 
 # Enables, for this platform's native engine, an option the user has not set. Automatic values stay

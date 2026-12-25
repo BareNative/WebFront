@@ -89,8 +89,12 @@ from this: the free space of the panel, below the controls, takes the gestures.
 
 ## Scene and interface in one GPU frame
 
-`WebFrontNativeInterface` (Linux, `-DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_EMBED_CEF=ON`, with the Vulkan loader
-and headers and Xlib) draws the same Boing Ball with Vulkan, composes over it a web page painted by a windowless CEF view
+> **Last resort.** This program needs CEF, a download of 300 to 900 MB, because its subject is a page painted into the image
+> of the engine. For a scene with its interface, start with `WebFrontNativeRendering` above and the web view of the system;
+> [these cases](INTERFACE_TEXTURE.md#before-you-choose-cef) alone justify CEF.
+
+`WebFrontNativeInterface` (Linux, `-DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_EMBED_CEF=ON
+-DWEBFRONT_CEF_REASON="page in the image of the engine"`, with the Vulkan loader and headers and Xlib) draws the same Boing Ball with Vulkan, composes over it a web page painted by a windowless CEF view
 ([the adapter](NATIVE_RENDERING.md#a-windowless-cef-view)), and presents one image into an X11 window it owns
 (`Presentation::nativeTarget`). The page is transparent except where it draws.
 

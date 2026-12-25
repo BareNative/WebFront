@@ -1,5 +1,8 @@
 # CEF off-screen: what the pinned version provides
 
+> **CEF is a last resort.** Start with the native window and the web engine of the system;
+> [these cases](INTERFACE_TEXTURE.md#before-you-choose-cef) alone justify CEF.
+
 The off-screen path (epic #903) lets an engine compose the page into its own final image: CEF renders a windowless view and
 hands each paint to the application, which copies it into a texture of the engine. This document records what the pinned CEF,
 **156.0.28+g57389f0** (Chromium 156.0.8078.88, `cmake/CEFIntegration.cmake`), actually does, observed with
