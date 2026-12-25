@@ -61,7 +61,7 @@ upright() {
 }
 # Takes a picture of the screen and prints, for each place x,y given, a line of its red, green and blue: 16 bytes of header, whose first
 # four are the width, then rows of R, G, B, A. The picture stays on the device: its 2.6 MB cut the connection of adb to the emulator about
-# once in 35, where a write of adbd to its virtual socket fails (#1115).
+# once in 35, for want of memory for the packets (BootEmulator.sh).
 pixels() {
     $adb shell "screencap >$screen && width=\$(od -An -tu4 -N 4 $screen | tr -d ' ') && for each in $*; do
         od -An -tu1 -j \$((16 + (\${each#*,} * width + \${each%,*}) * 4)) -N 3 $screen; done" </dev/null | tr -d '\r'
