@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -38,6 +39,8 @@ using namespace webfront::bdd;
     #include <sys/resource.h>
     #if defined(__linux__)
         #include <sys/xattr.h>
+    #elif defined(__APPLE__)
+        #include <sys/acl.h>
     #endif
     #include <sys/stat.h>
     #include <unistd.h>
@@ -995,6 +998,30 @@ string aclEntry(std::uint16_t tag, std::uint16_t permissions, std::uint32_t id) 
 constexpr std::uint32_t aclUndefined = 0xFFFFFFFF, aclNobody = 65534;
 const string            aclVersion("\x02\0\0\0", 4);
 }  // namespace
+    #else
+namespace {
+/// The access control list of a file or directory, as the system stores it; empty without an entry. Not read with `ls -le`:
+/// it shows an identifier instead of a name when the directory service of a busy machine does not answer (#1115).
+std::vector<char> accessList(const stdfs::path& file) {
+    require(stdfs::exists(file));
+    errno           = 0;
+    const acl_t acl = ::acl_get_file(file.c_str(), ACL_TYPE_EXTENDED);
+    if (!acl) {
+        require(errno == ENOENT);  // no list, not a failure to read it
+        return {};
+    }
+    std::vector<char> bytes;
+    acl_entry_t       first{};
+    if (::acl_get_entry(acl, ACL_FIRST_ENTRY, &first) == 0) {
+        bytes.resize(static_cast<std::size_t>(::acl_size(acl)));
+        const auto copied = ::acl_copy_ext(bytes.data(), acl, static_cast<ssize_t>(bytes.size()));
+        bytes.resize(copied > 0 ? static_cast<std::size_t>(copied) : 0);
+        require(!bytes.empty());
+    }
+    ::acl_free(acl);
+    return bytes;
+}
+}  // namespace
     #endif
 
 const Scenario replacedFileKeeps{"A replaced file keeps its access control list", [] {
@@ -1005,14 +1032,18 @@ const Scenario replacedFileKeeps{"A replaced file keeps its access control list"
     #if defined(__APPLE__)
                                      given("an ACL that denies another user reading the file", [&] {
                                          require(std::system(("chmod +a 'user:nobody deny read' '" + file.string() + "'").c_str()) == 0);
+                                         const auto list = accessList(file);
+                                         require(!list.empty());
                                          writeFile(storage, "guarded.txt", "new secret", fs::WriteMode::replace);
                                          then("the new file keeps it", [&] {
                                              require(readDisk(file) == "new secret");
-                                             require(std::system(("ls -le '" + file.string() + "' | grep -q 'user:nobody deny read'").c_str()) == 0);
+                                             require(accessList(file) == list);
                                          });
                                      });
                                      given("an ACL that denies everyone, the effective user included, reading the file", [&] {
                                          require(std::system(("chmod +a 'everyone deny read' '" + file.string() + "'").c_str()) == 0);
+                                         const auto list = accessList(file);
+                                         require(!list.empty());
                                          then("the ACL cannot be read, so the replacement is refused and the file left as it was", [&] {
                                              require(errorOf([&] {
                                                          storage.openRead("guarded.txt");
@@ -1022,7 +1053,7 @@ const Scenario replacedFileKeeps{"A replaced file keeps its access control list"
                                                          writeFile(storage, "guarded.txt", "new secret", fs::WriteMode::replace);
                                                      })
                                                      == fs::StorageErrc::accessDenied);
-                                             require(std::system(("ls -le '" + file.string() + "' | grep -q 'everyone deny read'").c_str()) == 0);
+                                             require(accessList(file) == list);
                                              require(namesOn(sandbox.root) == vector<string>{"guarded.txt"});
                                          });
                                      });
@@ -1054,8 +1085,9 @@ const Scenario replacedFileWithout{
     #if defined(__APPLE__)
         // Entries the directory passes on to new files: the temporary file receives them, the file it replaces had none.
         require(std::system(("chmod +a 'user:nobody allow read,file_inherit' '" + sandbox.root.string() + "'").c_str()) == 0);
+        require(!accessList(sandbox.root).empty());
         writeFile(storage, "plain.txt", "new secret", fs::WriteMode::replace);
-        require(std::system(("ls -le '" + file.string() + "' | grep -q nobody").c_str()) != 0);
+        require(accessList(file).empty());
     #else
         // A default ACL of the directory that lets the user nobody read new files.
         const string defaults = aclVersion + aclEntry(0x01, 7, aclUndefined) + aclEntry(0x02, 4, aclNobody) + aclEntry(0x04, 5, aclUndefined)
@@ -1135,14 +1167,15 @@ const Scenario temporaryFile{"The temporary file of a replacing write keeps no i
                                                     stdfs::perm_options::replace);
                                  // The ACL the directory passes on lets everyone read new files: not the temporary file of a private one.
                                  require(std::system(("chmod +a 'everyone allow read,file_inherit' '" + sandbox.root.string() + "'").c_str()) == 0);
+                                 require(!accessList(sandbox.root).empty());
                                  auto writer = storage.beginWrite("private.txt", fs::WriteMode::replace);
                                  writer.write(span<const char>("secret", 6));
                                  // The temporary file lives in a private directory created without the inherited entries, so it never had them.
                                  const auto temporary = temporaryOf(sandbox.root);
-                                 require(std::system(("ls -led '" + temporary.parent_path().string() + "' | grep -q everyone").c_str()) != 0);
-                                 require(std::system(("ls -le '" + temporary.string() + "' | grep -q everyone").c_str()) != 0);
+                                 require(accessList(temporary.parent_path()).empty());
+                                 require(accessList(temporary).empty());
                                  writer.commit();
-                                 require(std::system(("ls -le '" + (sandbox.root / "private.txt").string() + "' | grep -q everyone").c_str()) != 0);
+                                 require(accessList(sandbox.root / "private.txt").empty());
                                  require(stdfs::status(sandbox.root / "private.txt").permissions() == (stdfs::perms::owner_read | stdfs::perms::owner_write));
                              }};
     #endif
