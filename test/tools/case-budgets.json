@@ -8,7 +8,7 @@
   },
   "cases": [
     {
-      "name": "(AddSubdirectory|EmbedDirectory|InstalledPackage|Bdd|Graphics).*Consumer",
+      "name": "(AddSubdirectory|EmbedDirectory|EmbedProject|InstalledPackage|Bdd|Graphics).*Consumer",
       "seconds": 600,
       "reason": "compiles a consuming project, without the compiler cache on its first run"
     },

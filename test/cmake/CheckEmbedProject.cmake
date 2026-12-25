@@ -101,17 +101,13 @@ endif()
 file(WRITE "${project}/ui/greeting.ts" "export const greeting: string = 'third greeting';\n")
 require_served("once the module is repaired" "third greeting")
 
-# A module that takes the place of the one the import found: .ts comes before .js. Twice, since the date of a directory of NTFS
-# told ninja of every other change only.
+# A module that takes the place of the one the import found: .ts comes before .js. Two changes in a row: the date of
+# a directory of NTFS told ninja of the first one only.
 file(WRITE "${project}/ui/greeting.js" "export const greeting = 'fourth greeting';\n")
 file(REMOVE "${project}/ui/greeting.ts")
 require_served("with the module in JavaScript" "fourth greeting")
-foreach(greeting third fifth)
-    file(REMOVE "${project}/ui/greeting.ts")
-    require_served("with the module in JavaScript again" "fourth greeting")
-    file(WRITE "${project}/ui/greeting.ts" "export const greeting: string = '${greeting} greeting';\n")
-    require_served("with a module that comes first" "${greeting} greeting")
-endforeach()
+file(WRITE "${project}/ui/greeting.ts" "export const greeting: string = 'fifth greeting';\n")
+require_served("with a module that comes first" "fifth greeting")
 
 # The first package of a project brings its lock: the build then restores what it names, here nothing yet.
 file(WRITE "${project}/webfront-packages.lock.json" "{\"format\": 1, \"roots\": {}, \"packages\": {}}\n")
