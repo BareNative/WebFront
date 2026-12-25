@@ -296,6 +296,29 @@ describe('Optional @webfront/regions package', () => {
         });
     });
 
+    it('follows an animation that already ran when it started, and one that refresh() announces', async () => {
+        const published = [], host = {};
+        const webFront = {ready: Promise.resolve(), cppFunction: name => async (...args) => {
+            if (name === 'graphics.regions.publish') published.push(args[8][0]);
+        }};
+        root.innerHTML = '<div data-webfront-region style="position:absolute;width:50px;height:20px"></div>';
+        const slider = root.firstElementChild;
+        const slide = () => slider.animate([{transform: 'none'}, {transform: 'translateX(200px)'}], {duration: 300, fill: 'forwards'});
+        const running = slide();
+        const publisher = publishRegions(webFront, {...options, follow: 'animations', target: hosted(host)});
+        try {
+            await publisher.ready;
+            host.webfrontRegions.epoch(1, 1);
+            await until(() => published.at(-1) === 200);
+            expect(published.length).toBeGreaterThan(3);
+            running.cancel();
+            const before = published.length;
+            slide();
+            publisher.refresh();
+            await until(() => published.length > before + 3 && published.at(-1) === 200);
+        } finally { publisher.dispose(); }
+    });
+
     it('gives the whole view to an open menu or modal', () => {
         root.innerHTML = `<div role="menu" style="display:none">menu</div><dialog>dialog</dialog>`;
         const menu = root.querySelector('[role=menu]'), dialog = root.querySelector('dialog');

@@ -234,9 +234,11 @@ export function publishRegions(webFront, options = {}) {
     const events = [[view, 'scroll'], [view, 'resize'], [view, 'orientationchange'], [view.document, 'transitionend'],
         [view.document, 'animationend'], [view.document, 'toggle'], [view.visualViewport, 'resize'],
         [view.visualViewport, 'scroll']].filter(([target]) => target);
-    const starts = options.follow === 'animations' ? ['transitionrun', 'animationstart'] : [];
+    const follows = options.follow === 'animations';
+    const starts = follows ? ['transitionrun', 'animationstart'] : [];
     for (const [target, name] of events) target.addEventListener(name, schedule, {capture: true, passive: true});
     for (const name of starts) view.document.addEventListener(name, follow, {capture: true, passive: true});
+    if (follows) follow();  // what already runs announces nothing more
 
     const registry = {
         // Called by the host: the surface or its geometry changed, or it asks for the regions again.
@@ -271,8 +273,8 @@ export function publishRegions(webFront, options = {}) {
 
     return {
         ready,
-        /** For a change that no event announces, such as a script moving an element by a transform. */
-        refresh: schedule,
+        /** For a change that no event announces, such as a script moving an element by a transform or by `animate()`. */
+        refresh: follows ? follow : schedule,
         dispose() {
             // Nothing will be measured any more: the page takes the whole view back before the last regions grow false.
             if (!disposed && epoch !== 0)
