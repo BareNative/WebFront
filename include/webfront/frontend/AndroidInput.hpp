@@ -125,6 +125,9 @@ public:
             case MotionAction::buttonRelease:  // the contact itself comes as down and up: this only says which button
                 if (const auto* pointer = about(event); pointer && (held & bit(*pointer)) != 0)
                     whole(part, event, *pointer);
+                else if (pointer && event.buttons != 0 && event.buttons != pressed)  // a second button during a drag of the scene
+                    static_cast<void>(input.router->pointer(contact(event, *pointer, graphics::PointerPhase::moved)));
+                pressed = event.buttons;
                 break;
         }
         return part;
@@ -140,6 +143,7 @@ public:
 private:
     PagePart      owed{};           ///< Not yet told to the page.
     std::uint32_t held{0};          ///< The fingers of the page.
+    int           pressed{0};       ///< The buttons the last contact or button event had.
     bool          hovering{false};  ///< A pointer without a contact is over the page.
 
     [[nodiscard]] static std::uint32_t bit(const MotionPointer& pointer) noexcept {
@@ -210,6 +214,7 @@ private:
         const auto* pointer = about(event);
         if (!pointer)
             return;
+        pressed          = event.buttons;
         const auto route = router.pointer(contact(event, *pointer, graphics::PointerPhase::began));
         if (route.cancelledInPage)
             takeBack(part);

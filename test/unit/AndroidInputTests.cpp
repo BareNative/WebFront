@@ -227,6 +227,21 @@ const Scenario androidPointers{
                 check(seen[2].event.buttons == 3 && seen[2].event.type == PointerType::pen);
             });
         });
+        given("a drag of the scene with the left button, during which the right one is pressed then released", [&] {
+            static_cast<void>(phone.alone(MotionAction::down, Phone::scene, PointerType::mouse, 0x1));
+            static_cast<void>(phone.alone(MotionAction::buttonPress, Phone::scene, PointerType::mouse, 0x1));
+            check(phone.alone(MotionAction::buttonPress, Phone::scene, PointerType::mouse, 0x3) == PagePart{});
+            const auto both = phone.received();
+            require(both.size() == 2);
+            check(both[1].event.phase == PointerPhase::moved && both[1].event.buttons == 3);
+            static_cast<void>(phone.alone(MotionAction::buttonRelease, Phone::scene, PointerType::mouse, 0x1));
+            static_cast<void>(phone.alone(MotionAction::buttonRelease, Phone::scene, PointerType::mouse, 0));
+            then("the scene learns each change, and the end from the contact", [&] {
+                const auto seen = phone.received();
+                require(seen.size() == 1);
+                check(seen[0].event.phase == PointerPhase::moved && seen[0].event.buttons == 1);
+            });
+        });
         given("a click in the panel", [&] {
             check(phone.alone(MotionAction::down, Phone::panel, PointerType::mouse, 1) == part(MotionAction::down, 1));
             then("the page also gets the event of its button", [&] {
