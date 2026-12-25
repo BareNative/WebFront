@@ -49,6 +49,10 @@ machine without a display, the web engine or a device ends the run with status 7
 over the adapter, with an engine that presents by itself and so can date each frame. They are instruments and the reference of what
 the adapters offer, not a model for an application.
 
+On Linux, `--window --interface-measure dir [--animated] [--block-js] [--size WxH]` measures the overlay with the page of
+[`WebFrontNativeInterface`](#scene-and-interface-in-one-gpu-frame), so that the two paths [can be compared](INTERFACE_TEXTURE.md#measures). The window must
+fit the monitor at the size asked, or the run ends with the reason.
+
 ## The scene
 
 `SceneControls.hpp`: the Boing Ball of the host-loop example (`BoingScene.hpp`), and what makes a run **reproducible**:
@@ -134,6 +138,7 @@ from this: the free space of the panel, below the controls, takes the gestures.
 | `--lose-device` | Has the engine's device answer that it is lost, and checks that another one composes the same page, over the same connection. |
 | `--kill-gpu-process` | Kills CEF's GPU process and checks that images come again, or that the view says why not, while the scene goes on. |
 | `--measure dir` | Records the run ([format](PRESENTATION_MEASURE.md#format)) instead of checking it; `<name>.run.json` counts the images of the interface the run copied. With `--engine-only` or `--inputs` (the latter on a still page only). A `--block` run needs `--seconds` above 3, or it fails: the page must stall within it. |
+| `--size WxH` | The size of the window, 960x540 by default. |
 | `--device name` | A Vulkan device by a part of its name; a discrete GPU by default. |
 | `--capture file.ppm` | Writes the last composed image. |
 

@@ -11,6 +11,7 @@
 
 #include "GtkWindow.hpp"
 #include "MacWindow.hpp"
+#include "OverlayMeasure.hpp"
 #include "SceneControls.hpp"
 #include "WinWindow.hpp"
 
@@ -34,6 +35,8 @@ struct MeasuredRun {
     bool          cpu{false};
     int           sceneWidth{0};
     int           sceneHeight{0};
+    std::string   interfaceMeasure{};  ///< A directory: the overlay is measured with the interface of the composition example.
+    bool          animated{false};
 };
 
 /// Runs the measure, or says which option this system does not have (status 2).
@@ -42,6 +45,18 @@ inline int runMeasuredWindow(const MeasuredRun& run) {
         std::cerr << why << '\n';
         return 2;
     };
+    if (!run.interfaceMeasure.empty()) {
+#if defined(__linux__) && defined(WEBFRONT_EMBED_WEBKITGTK) && defined(WEBFRONT_VULKAN_ENGINE)
+        return measureOverlay({.directory = run.interfaceMeasure,
+                               .seconds   = run.seconds,
+                               .width     = run.sceneWidth > 0 ? run.sceneWidth : 960,
+                               .height    = run.sceneHeight > 0 ? run.sceneHeight : 540,
+                               .animated  = run.animated,
+                               .block     = run.blockJs});
+#else
+        return refuse("--interface-measure is of the Linux window with WebKitGTK and Vulkan only");
+#endif
+    }
 #if defined(__APPLE__) || defined(_WIN32)
     if (run.cpuCopy || run.panelFallback || run.sceneWidth > 0)
         return refuse("--size, and --cpu-copy or --panel-fallback in a measured run, are of the Linux window only");
