@@ -57,6 +57,17 @@ if(NOT result EQUAL 0 OR NOT "${output}${error}" MATCHES "explicitly disabled")
     message(FATAL_ERROR "Explicit OFF must be identified: ${output}${error}")
 endif()
 
+# A native scene that is not optional stops the configuration, and says what to do.
+message(STATUS "Consumer configure: native scene without an engine")
+execute_process(COMMAND "${CMAKE_COMMAND}" --fresh ${configure_args}
+    -S "${ROOT}/test/cmake/frontend-consumer" -B "${WORK_DIR}/required-scene"
+    "-DROOT=${ROOT}" -DPROBE=OFF -DREQUIRE_SCENE=ON
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+string(REGEX REPLACE "[ \n]+" " " said "${output}${error}")  # CMake wraps its messages
+if(result EQUAL 0 OR NOT said MATCHES "webfront_use_native_rendering\\(required_scene\\): For a native window")
+    message(FATAL_ERROR "A native scene without an engine must stop with an advice: ${output}${error}")
+endif()
+
 # A support module's final option is what other directories observe.
 message(STATUS "Consumer configure: support option change")
 execute_process(COMMAND "${CMAKE_COMMAND}" --fresh ${configure_args}

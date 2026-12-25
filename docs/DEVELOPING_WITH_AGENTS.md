@@ -74,7 +74,8 @@ need rules out the engine of the system, and write down which. A missing system 
 | Windows | WebView2 | an MSVC-compatible compiler, and the Evergreen runtime on the machine; [guide](WEBVIEW2.md) |
 
 `webfront_use_native_window(MyApp)` takes that engine, never CEF, and says what to install when it is missing. For a Vulkan or
-Metal scene, take the native surface of the platform, with the page over it or beside it:
+Metal scene, call `webfront_use_native_rendering(MyApp)` instead and take the native surface of the platform, with the page over
+it or beside it:
 [which layout to choose](NATIVE_RENDERING.md#which-layout-to-choose). The cases that justify CEF are listed in
 [the interface as a texture](INTERFACE_TEXTURE.md#before-you-choose-cef). An application that enables it states its reason in
 `-DWEBFRONT_CEF_REASON="..."`; without one, the configuration warns before it downloads several hundred megabytes.

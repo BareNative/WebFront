@@ -234,8 +234,20 @@ keeps it too.
 An adapter provides an `AdapterDriver` over its toolkit and runs the fixture. The test host does so without a GPU
 (`test/unit/GraphicsDesktopTests.cpp`); the real adapters run the same scenarios in a real window.
 
-Configuring: `webfront_link_graphics(<target>)` (`cmake/WebFrontGraphics.cmake`) marks a program as hosting surfaces and links
-the adapter of its platform when one was built; `-DWEBFRONT_ENABLE_NATIVE_RENDERING=ON` asks for the adapters and the
+Configuring an application: `webfront_use_native_rendering(<target>)` (`cmake/WebFrontGraphics.cmake`) takes the web engine of the
+system, as `webfront_use_native_window()` does and never CEF, finds the headers of Vulkan on Windows and Linux, and defines
+`WEBFRONT_NATIVE_SCENE`. When something is missing it stops the configuration and says what to install; with `OPTIONAL` it leaves
+the target as it was, and the application tests that definition. `WEBFRONT_VULKAN_INCLUDE_DIR` names the headers of Vulkan when
+they are not found: `find_package(WebFront)` downloads nothing, a build with `add_subdirectory` takes the pinned ones.
+
+```cmake
+add_executable(viewer main.cpp)
+target_link_libraries(viewer PRIVATE WebFront::WebFront)
+webfront_use_native_rendering(viewer)
+```
+
+An engine that presents by itself with something else than Vulkan calls `webfront_use_native_window()` and the lower-level
+`webfront_link_graphics(<target>)`, which marks a program as hosting surfaces. In WebFront's own build, `-DWEBFRONT_ENABLE_NATIVE_RENDERING=ON` asks for the adapters and the
 native rendering example, and is off by default: the ordinary configuration needs no graphics SDK, and `GraphicsConsumer`
 checks that the headers need none either.
 

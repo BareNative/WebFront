@@ -137,7 +137,8 @@ reviennent. Le moteur arrête avant de soumettre, et le présentateur vit au moi
 ### 7. CMake
 
 `webfront_use_native_rendering(<cible>)` prend le moteur web du système, comme `webfront_use_native_window()`, ajoute ce que
-le rendu natif demande, et dit quoi installer quand quelque chose manque. Elle ne choisit ni ne propose **jamais** CEF : une
+le rendu natif demande, et dit quoi installer quand quelque chose manque : la configuration s'arrête, sauf avec `OPTIONAL`, qui
+laisse la cible intacte. Une fenêtre de scène n'a pas de repli dans le navigateur, contrairement à une page. Elle ne choisit ni ne propose **jamais** CEF : une
 texture de l'interface composée par le moteur est un autre besoin (section 11 de l'ADR-031), que l'application active
 elle-même.
 

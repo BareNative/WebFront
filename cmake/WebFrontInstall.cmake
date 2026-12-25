@@ -57,7 +57,7 @@ set(_webfront_modules
     ModuleScan.cmake WebFrontEmbedDirectory.cmake WebFrontEmbedDirectoryRender.cmake WebFrontSbom.cmake
     WebFrontMcpView.cmake WebFrontMcpViewBundle.cmake
     WebFrontDistribution.cmake WebFrontPackage.cmake WebFrontPackageStage.cmake WebFrontUpdater.cmake WebFrontAgentGuide.cmake
-    WebFrontBdd.cmake WebFrontVideo.cmake WebFrontGraphics.cmake WebFrontSharedImages.cmake
+    WebFrontBdd.cmake WebFrontVideo.cmake WebFrontGraphics.cmake WebFrontVulkanHeaders.cmake WebFrontSharedImages.cmake
     WebFrontUIKit.cmake WebFrontUIKitInfo.plist.in WebFrontPrivacyInfo.xcprivacy WebFrontAndroid.cmake)
 list(TRANSFORM _webfront_modules PREPEND "${CMAKE_CURRENT_LIST_DIR}/")
 list(APPEND _webfront_modules "${_webfront_root}/js/mcp/WebFrontView.js" "${_webfront_root}/js/mcp/WebFrontView.d.ts")
