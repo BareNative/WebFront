@@ -64,7 +64,7 @@ for layout in over beside; do
         case ";$report" in *";$piece;"*) ;; *) echo "$layout, missing: $piece"; status=1 ;; esac
     done
     if [ "$layout" = over ]; then
-        case ";$report" in *";blockView=WK"*) ;; *) echo "over: the block of the page is not a view of WebKit"; status=1 ;; esac
+        case ";$report" in *";blockView=page,"*) ;; *) echo "over: the block of the page is not a view of WebKit"; status=1 ;; esac
     fi
     case ";$report" in *";failed=0 "*) ;; *) echo "$layout: frames failed"; status=1 ;; esac
 done

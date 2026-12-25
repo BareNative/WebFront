@@ -182,6 +182,18 @@ std::string viewAt(double x, double y) {
     return found ? object_getClassName(found) : "none";
 }
 
+/// The class of the view under a point and of those that hold it, up to the web view: the views of the content of WebKit have no stable name.
+std::string pageAt(double x, double y) {
+    const id    window = objc::send(objc::send(host->controller, "view"), "window");
+    std::string chain;
+    for (id view = objc::send(window, "hitTest:withEvent:", CGPoint{x, y}, static_cast<id>(nullptr)); view; view = objc::send(view, "superview")) {
+        chain += (chain.empty() ? "" : " in ") + std::string(object_getClassName(view));
+        if (objc::send<BOOL>(view, "isKindOfClass:", objc::type("WKWebView")))
+            return "page, " + chain;
+    }
+    return "none, " + chain;
+}
+
 // ---- touches: the system gives an application no way to make one, so these are doubles of UITouch, given to the view that UIKit found ----
 
 CGPoint touchAt{};
@@ -255,8 +267,12 @@ std::string attach() {
                                         .contentPolicy = {},
                                         .refuseSurface = host->noEngine,
                                         .quiesce       = [] {
-                                            host->busyAtQuiesce  = host->drawing.load();
+                                            // The GPU is done with a frame before the engine hears of it: only the count tells a frame that ended
+                                            // after the scene gave its layer back.
                                             host->shownAtQuiesce = shown();
+                                            for (int turn = 0; host->drawing && turn < 1000; ++turn)
+                                                std::this_thread::sleep_for(1ms);
+                                            host->busyAtQuiesce = host->drawing || shown() != host->shownAtQuiesce;
                                             ++host->quiesced;
                                         }});
     if (host->over)
@@ -318,7 +334,7 @@ void run() {
             const auto   bounds = host->session->surface().snapshot().geometry->bounds;
             const double x = bounds.width / 2, scene = bounds.height / 4, block = bounds.height / 2;
             note("sceneView", viewAt(x, scene));
-            note("blockView", viewAt(x, block));
+            note("blockView", pageAt(x, block));
             static_cast<void>(received());
             touch("touchesBegan:withEvent:", x, scene);
             touch("touchesMoved:withEvent:", x, block);  // over the block: still the scene's
