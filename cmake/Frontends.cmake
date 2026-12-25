@@ -526,12 +526,15 @@ function(webfront_add_browser_tests target frontend assets_directory lifecycle_t
         if(NOT frontend STREQUAL "CEF")
             list(APPEND lifecycle_modes host-thread)
         endif()
+        set(lifecycle_timeout "${WEBFRONT_FRONTEND_${frontend}_TEST_TIMEOUT}")
+        if(frontend STREQUAL "WebView2")
+            set(lifecycle_timeout 120)  # beyond the watchdog of the cases, itself beyond the 90 s of a start (TestFrontend.hpp)
+        endif()
         foreach(mode ${lifecycle_modes})
             set(lifecycle_name "${frontend}Lifecycle-${mode}")
             add_test(NAME ${lifecycle_name} COMMAND ${lifecycle_command} ${mode})
             list(APPEND shared_tests "${lifecycle_name}")
-            webfront_set_browser_test_properties("${lifecycle_name}" "${assets_directory}"
-                "${WEBFRONT_FRONTEND_${frontend}_TEST_TIMEOUT}")
+            webfront_set_browser_test_properties("${lifecycle_name}" "${assets_directory}" "${lifecycle_timeout}")
         endforeach()
         # A machine or a container without an IPv6 loopback cannot bind it.
         set_tests_properties(${frontend}Lifecycle-ipv6-bind PROPERTIES SKIP_RETURN_CODE 77)
