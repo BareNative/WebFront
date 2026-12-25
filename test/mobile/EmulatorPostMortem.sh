@@ -23,6 +23,8 @@ if timeout 90 "$adb" wait-for-device 2>/dev/null; then
 fi
 echo "--- its log"
 grep -vE 'UNSUPPORTED: curExtension' "$log" 2>/dev/null | grep -iE 'panic|oops|BUG:|critical process|reboot|killed process|out of memory|received signal' | tail -40
+# The registers and the call trace of a panic, which ends Android without a word on adb.
+grep -m1 -B8 -A70 -aE 'BUG: |Oops: |Kernel panic' "$log" 2>/dev/null
 echo "--- the end of its log"
 grep -vE 'UNSUPPORTED: curExtension' "$log" 2>/dev/null | tail -40 || echo "none"
 echo "--- its crash reports"
