@@ -1,10 +1,10 @@
 # WebFront architecture decision records
 
 This directory describes WebFront’s architectural choices and the constraints to preserve
-when making changes or generating code. It contains **32 ADRs**, with unique numbers.
+when making changes or generating code. It contains **34 ADRs**, with unique numbers.
 The accepted baseline corresponds to commit `b031ab5` dated **2026-10-19**;
 the developer environment proposals are dated **2026-10-20**, the direct frontend access proposal **2026-10-24**,
-the DOM access proposal **2026-10-26**, the developer automation proposal **2026-10-28**, accepted **2026-10-29**, the system services proposal **2026-10-31**, the developer environment publication proposal **2026-11-02**, and the native rendering surface proposal **2026-12-14**, and the code execution proposal **2026-12-15**, accepted **2026-12-16**. Each ADR is versioned
+the DOM access proposal **2026-10-26**, the developer automation proposal **2026-10-28**, accepted **2026-10-29**, the system services proposal **2026-10-31**, the developer environment publication proposal **2026-11-02**, and the native rendering surface proposal **2026-12-14**, the code execution proposal **2026-12-15**, accepted **2026-12-16**, and the scene window proposal **2026-12-24**. Each ADR is versioned
 according to the decision’s creation and its significant changes in the Git history.
 The ADRs themselves are written in French.
 
@@ -76,6 +76,7 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-031](ADR-031-surface-de-rendu-natif.md) | Hosting a native rendering surface without owning the host's loop or GPU: an optional graphics component, sessions separate from connections and surface generations, per-view launch proofs, capabilities negotiated before allocation with explicit fallbacks, borrows with asynchronous revocation and a bounded wait for hosts that must release synchronously; input routing with contact ownership, published interactive regions and a safe fallback to the page; the interface texture of a windowless view, its lifetime apart from the target's | Accepted through 1.1, and 1.4 for the interface texture; 1.2 proposed | 2026-12-14 | 1.4 — 2026-12-17 |
 | [ADR-032](ADR-032-execution-de-code-par-l-agent.md) | Letting an agent run a script that calls the application's MCP tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine; its memory is not bounded | Accepted | 2026-12-15 | 1.6 — 2026-12-16 |
 | [ADR-033](ADR-033-distribution-par-plateforme.md) | Distributing WebFront per platform without making compiled code mandatory: the host code of a platform as its optional adapter, kept in this repository outside `include/`; an AAR for Android, a Swift Package for iOS, a Yocto layer and an ESP-IDF component, none of them a prebuilt native library | Proposed | 2026-12-18 | 1.0 — 2026-12-18 |
+| [ADR-034](ADR-034-facade-de-la-fenetre-de-scene.md) | Opening the window of a native scene and presenting its final image with no code of the system: a façade over the desktop adapters of ADR-031 that opens, proves and attaches in one call with explicit fallbacks, and Vulkan and Metal presenters that borrow the engine's own device | Proposed | 2026-12-24 | 1.0 — 2026-12-24 |
 
 Numbering follows the reading topics; milestones and individual file histories provide
 the chronology, which does not follow the numerical order.
@@ -108,6 +109,7 @@ the chronology, which does not follow the numerical order.
 | System services: file dialogs, host files, clipboard, notifications, opening links | 002, 003, 006, 007, 008, 010, 017, 020 |
 | Developer environment inspectors, observers and the registry of C++ functions | 003, 004, 006, 008, 016, 020, 023, 027 |
 | Native rendering surfaces, attachment to a host's loop and view identity | 006, 007, 008, 017, 020, 031 |
+| The common scene window, its opening sequence and the presenters | 007, 010, 031, 034 |
 | Code execution by an agent in the application MCP: the sandboxed Worker, the choice of the view, the `code_read` and `code_run` tools | 003, 006, 008, 010, 016, 030, 031, 032 |
 
 ADRs explain decisions; [AGENTS.md](../../AGENTS.md) sets out working instructions,
@@ -126,7 +128,7 @@ Do not replace historical dates with the date of an editorial change to the docu
 Keep previous rows and update the current version in the index.
 
 - Use one `ADR-NNN-description.md` file per decision and one row in this index. The next number
-  is **ADR-034**. Retain historical numbers and files.
+  is **ADR-035**. Retain historical numbers and files.
 - For a new decision that has not been integrated, use **Proposée** (Proposed), its actual
   proposal date and validation criteria; do not assign an artificial historical commit date.
 - After integration, record the date and supporting commits, the accepted negative
