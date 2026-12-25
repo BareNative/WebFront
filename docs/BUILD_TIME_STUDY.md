@@ -143,6 +143,8 @@ application, for one operation:
 - **`-Og` is not offered.** It takes 9 to 31 % more processor time everywhere, for four more seconds saved.
 - **What the unit contains goes down with it.** A computation written there runs at `-O1`: put it in a source of its own. A function that is
   `inline` or a template and that another unit also instantiates has one copy in the program, which the linker takes from either unit.
+- **Clang gains less.** Clang 22 on a hosted runner (median of three): 28.0 s at `-O3`, 25.0 s at `-O1` (−11 %), 16.7 s at `-O0`. None of the
+  operations above is measurably slower at `-O1` there, the mebibyte of numbers included.
 - **MSVC: no effect, on purpose.** `/O1` saves 13 % there, in both runs made on hosted runners (MSVC 14.52, median of three compiles: 47.2 s at `/O2`,
   41.1 at `/O1`, 30.4 at `/Od`; then 29.4, 25.7 and 18.4), and `cl` warns of each option it overrides (D9025). At run time `/O1` showed no
   loss in a page of WebView2; `/Od` takes four times the processor time to echo 1,000 names. `/Od` is what the pull requests of WebFront use on Windows, for
