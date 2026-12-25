@@ -566,13 +566,6 @@ function(webfront_add_browser_tests target frontend assets_directory lifecycle_t
             list(APPEND shared_tests "${name}")
             webfront_set_browser_test_properties("${name}" "${assets_directory}"
                 "${WEBFRONT_FRONTEND_${frontend}_TEST_TIMEOUT}")
-            # Three times on a CI runner a page of this suite waited for a request that the server never saw (#1115): the engine
-            # writes what its network did, which CI keeps when the suite fails.
-            if(frontend STREQUAL "WebView2" AND NOT CMAKE_BINARY_DIR MATCHES " ")
-                file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/diagnostics")
-                set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT
-                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--log-net-log=${CMAKE_BINARY_DIR}/diagnostics/webview2-net-log.json")
-            endif()
         endif()
     endif()
     # Per-engine tests may be independent of a display and must not be skipped with Jasmine.
