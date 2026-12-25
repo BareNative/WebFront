@@ -138,7 +138,7 @@ function(webfront_embed_project target)
     # A new module may take the place of the one an import found (widget.ts before widget.js): each build looks for one.
     string(MAKE_C_IDENTIFIER "webfront-embed-${target}-${ARG_PROVIDER}-names" watcher)
     add_custom_target(${watcher} COMMAND "${CMAKE_COMMAND}" "-DWORK=${directory}" -P "${modules}/WebFrontEmbedProjectNames.cmake"
-        BYPRODUCTS "${directory}/names.stamp" COMMENT "" VERBATIM)
+        BYPRODUCTS "${directory}/names.stamp" COMMENT "Looking for new modules of the interface ${ARG_PROVIDER}" VERBATIM)
     add_custom_command(OUTPUT "${header}"
         COMMAND "${CMAKE_COMMAND}" "-DDRIVER=${driver}" "-DENVIRONMENT=${archive}" "-DINTEGRITY=${integrity}" "-DPROJECT=${project}"
             "-DMANIFEST_DIR=${ARG_MANIFEST_DIR}" "-DLOCK=${lock}" "-DPROVIDER=${ARG_PROVIDER}" "-DGENERATED=${output}" "-DWORK=${directory}"
