@@ -77,7 +77,7 @@ function(webfront_add_webview2_tests)
                  file-choose file-cancel file-download file-dialog-open file-dialog-save file-dialog-folder script-dialogs first-frame present-timeout refused-focus
                  secondary-startup-timeout)
         add_test(NAME WebView2Lifecycle-${mode} COMMAND webview2_lifecycle ${mode})
-        webfront_set_browser_test_properties("WebView2Lifecycle-${mode}" "${webtest_source_dir}" 45)
+        webfront_set_browser_test_properties("WebView2Lifecycle-${mode}" "${webtest_source_dir}" 120)  # beyond the 90 s of a start
     endforeach()
     # The surface of the native rendering contract (ADR-031): a real Win32 window with a scene HWND and a WebView2 lends a window
     # surface to an engine. The modes that present need Vulkan headers (and a device at run time: exit 77 without one).
