@@ -482,6 +482,13 @@ if(WEBFRONT_EMBED_CEF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME CEFContentPolicy COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:cef_content_policy>)
         webfront_set_browser_test_properties(CEFContentPolicy "${CMAKE_CURRENT_SOURCE_DIR}" 45)
     endif()
+    # The messages between the processes of CEF, against the HTML bridge (ADR-017): the contracts in CTest, the measure by hand.
+    webfront_add_test_program(cef_transport_contracts CEFTransportBenchmark.cpp WITH_WEBTEST DEFINITIONS WEBFRONT_TRANSPORT_CONTRACTS_ONLY)
+    webfront_add_test_program(cef_transport_benchmark CEFTransportBenchmark.cpp EXCLUDE_FROM_ALL)
+    if(_policy_xvfb)
+        add_test(NAME CEFTransportContracts COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:cef_transport_contracts>)
+        webfront_set_browser_test_properties(CEFTransportContracts "${CMAKE_CURRENT_SOURCE_DIR}" 60)
+    endif()
     # File chooser and downloads (issue #451).
     webfront_add_test_program(cef_offscreen CEFOffscreenTest.cpp WITH_WEBTEST)
     if(_policy_xvfb)

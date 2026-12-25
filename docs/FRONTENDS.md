@@ -648,7 +648,7 @@ and `close()`. `webkitgtk_direct_view measure-direct` and `measure-html` are the
 
 Transport benchmarks are **manual measurement tools**, excluded from the default build,
 CTest and every CI workflow. The targets are `webkitgtk_transport_benchmark`,
-`webview2_transport_benchmark` and `wkwebview_transport_benchmark` for their respective engines.
+`webview2_transport_benchmark`, `wkwebview_transport_benchmark` and `cef_transport_benchmark` (Linux) for their respective engines.
 Build one explicitly, then launch its executable (the macOS executable is inside its `.app` bundle).
 
 For comparable Linux timings, use Release without coverage:
