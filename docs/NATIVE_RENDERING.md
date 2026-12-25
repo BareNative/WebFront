@@ -6,7 +6,7 @@ own scene, with its own GPU device and at its own rate, into a surface of a host
 SDK, JNI, UIKit nor CEF.
 
 **What this delivers is the contract and its first desktop adapters** (Linux, macOS and Windows, #901), not a port to every host: the desktop
-adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), the [interface texture](INTERFACE_TEXTURE.md) of a windowless CEF view is supported on one Linux configuration, with uploaded pixels elsewhere on Linux (#903), Android has its first adapter, run on an emulator only ([Android](ANDROID.md#a-native-scene-with-the-page)), and iOS none (#904), and the displayed
+adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), the [interface texture](INTERFACE_TEXTURE.md) of a windowless CEF view is supported on one Linux configuration, with uploaded pixels elsewhere on Linux (#903), Android and iOS have an adapter each, run on an emulator and on a simulator only ([Android](ANDROID.md#a-native-scene-with-the-page), [iOS](IOS.md#a-native-scene-with-the-page), #904), and the displayed
 rate was measured on 60 Hz screens only ([matrix](NATIVE_RENDERING_MATRIX.md#displayed-cadence-and-latency)). See [what is verified](#what-is-verified).
 
 The application side, with an engine thread, commands and telemetry, is the [native rendering example](NATIVE_RENDERING_EXAMPLE.md).
@@ -147,7 +147,7 @@ if (auto lease = surface.borrow()) {
 
 ## Presenting from Metal
 
-`components/graphics/MetalPresenter.hpp` does the same on macOS for a Metal engine, which lends its command queue. It uses Metal
+`components/graphics/MetalPresenter.hpp` does the same on macOS and iOS for a Metal engine, which lends its command queue. It uses Metal
 through the Objective-C runtime (with Clang, whose Blocks are on by default there): no Metal header, no link, and the objects are pointers, as metal-cpp or a `__bridge` cast gives
 them.
 
@@ -331,7 +331,8 @@ for (;;) {
 }
 ```
 
-   The adapter of WebFront does it: [Android](ANDROID.md#a-native-scene-with-the-page).
+   The adapters of WebFront do it: [Android](ANDROID.md#a-native-scene-with-the-page), and [iOS](IOS.md#a-native-scene-with-the-page) for a
+   scene that goes to the background, with the same `awaitRelease` after `suspend()` and a bounded patience.
 
 4. The Activity is recreated. Either the adapter keeps the view outside the Activity and keeps its container, and only
    announces the new surface: view and proof are unchanged. Or the view dies with the Activity: `containerLost()`, then
@@ -758,7 +759,8 @@ simulated by the compositor under Wayland only: the
 | --- | --- |
 | Contract on the test host: window, loss during a frame, rotation, remount, failures, concurrency | simulated, unit tests on Linux, macOS and Windows |
 | Android activity, SurfaceView and TextureView, the page over the scene and beside it: conformance fixture on a double of the host, then pixels on the screen, touch in the page, contacts split by regions (finger, pen, mouse, wheel, two fingers), hidden view, background, rotation, end ([Android](ANDROID.md#a-native-scene-with-the-page)) | real activity and real Vulkan engine on an API 35 emulator with a software GPU; **no physical device** |
-| Two UIKit scenes | simulated on the test host; **no simulator, device or UIKit** |
+| UIKit view controller, the page over the scene and beside it: conformance fixture on a double of the host, then pixels on the screen, background, resize, new controller, disconnection, the views UIKit finds at a point ([iOS](IOS.md#a-native-scene-with-the-page)) | real UIKit and real Metal engine on the simulator; the touches are made by the test; **no physical device** |
+| Two UIKit scenes | simulated on the test host |
 | Proof of a hosted view through WebFront.js, reconnection included | real engine: the `hosted-view` lifecycle case of the embedded frontends |
 | Use from another CMake project, with its own host | `GraphicsConsumer` |
 | Input routing: coordinates, contact ownership, release causes, regions, bounded queue | simulated events, unit tests; compiled by `GraphicsConsumer` without any SDK |
@@ -775,7 +777,7 @@ simulated by the compositor under Wayland only: the
 | A displayed rate on Linux: compositor or window manager times on one 60 Hz screen, one AMD GPU ([Linux guide](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen)) | native Wayland and Xwayland; no real X11 session, no latency |
 | A displayed rate on macOS: the panel on one 60 Hz screen, one Apple M2 ([macOS guide](NATIVE_RENDERING_MACOS.md#measuring-the-window)) | camera changes posted to the controls; no system input |
 | The page of the common window places it, names it, gives it a menu and opens satellites with the window service; the satellites end with it ([what the page asks](#what-the-page-asks-of-its-window)) | real window and real web engine on the three systems, and beside the example's engine; order and failures in unit tests over a window without a toolkit |
-| Scan out on Windows, any rate above 60 Hz, the rate or the latency of an Android surface, or an iOS surface | **not verified** |
+| Scan out on Windows, any rate above 60 Hz, the rate or the latency of an Android or iOS surface | **not verified** |
 
 [The matrix](NATIVE_RENDERING_MATRIX.md) says, for each configuration of the panel and of the HUD on the three systems, what is
 demonstrated, refused and not tested.
@@ -799,7 +801,8 @@ demonstrated, refused and not tested.
 | `webfront/frontend/SceneWindow.hpp` | `scene::Options`, `Window`, `EngineThread`, `adapter` (the namespace of the adapter of the target) |
 | `VulkanPresenter.hpp` | `VulkanPresenter`, `VulkanDevice`, `VulkanImage`, `VulkanBuffer` (Windows, Linux and Android; needs the Vulkan headers) |
 | `webfront/frontend/AndroidInput.hpp`, `AndroidScene.hpp`, `AndroidSurface.hpp` | `androidsurface::Motion`, `PagePart`, `MotionSplit`; `Layout`, `Placement`, `ScenePort`, `Options`, `pageUrl`, `Scene`; `attachScene`, `mainLoop` (Android, `WEBFRONT_EMBED_ANDROID_WEBVIEW`) |
-| `MetalPresenter.hpp` | `MetalPresenter`, `MetalTexture`, `MetalBuffer` (macOS, and the layer of a UIKit view, which no test covers yet) |
+| `MetalPresenter.hpp` | `MetalPresenter`, `MetalTexture`, `MetalBuffer` (macOS and iOS) |
+| `webfront/frontend/UIKitScene.hpp`, `UIKitSurface.hpp` | `uikitsurface::Layout`, `Placement`, `Touch`, `ScenePort`, `Options`, `pageUrl`, `Scene`; `attachScene`, `mainLoop` (iOS, `WEBFRONT_EMBED_UIKIT`) |
 | `NotPresented.hpp` | `NotPresented`, `PresenterStatistics`: what both presenters answer |
 | `WindowCapture.hpp` | `WindowCapture`: what `renderContent()` of the desktop adapters gives |
 | `Desktop.hpp` | `ViewLoad`, `planViewLoad`, `DesktopContainer`, `DesktopAttachment`, `attachDesktop` |

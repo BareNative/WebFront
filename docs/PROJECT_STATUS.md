@@ -39,13 +39,13 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   [matrix](NATIVE_RENDERING_MATRIX.md) says what each system demonstrates, refuses and has not tested. The optional `components/graphics/` component fixes how a host lends a
   surface to an application's engine and how a hosted view proves itself ([guide](NATIVE_RENDERING.md), ADR-031). It is
   verified on a test host that simulates a window, an Android Activity and UIKit scenes. Android lends the surface of an activity
-  to a Vulkan engine, with the page over it or beside it, on an emulator only ([guide](ANDROID.md#a-native-scene-with-the-page)). Linux has a GTK 4 and
+  to a Vulkan engine, with the page over it or beside it, on an emulator only ([guide](ANDROID.md#a-native-scene-with-the-page)), and iOS the layer of a view controller to a Metal engine, on the simulator only ([guide](IOS.md#a-native-scene-with-the-page)). Linux has a GTK 4 and
   WebKitGTK 6 window ([guide](NATIVE_RENDERING_LINUX.md)) that lends an image sink: `cpuImageCopy`, and `imageImport` only
   once a GPU DMA-BUF was imported and read back on that display (validated on Wayland and Xvfb, GL and Vulkan renderers). The
   example's Vulkan engine ray traces the scene on the GPU and hands it DMA-BUF images beside the page (one AMD GPU and
   lavapipe; no NVIDIA or Intel driver, no real X11 session). The page is drawn over that scene where the window proves it can:
   real click, key, wheel and focus events tested under Xvfb only. On one 60 Hz screen under GNOME, the panel and both HUDs
-  held 60 Hz at p95 both as Wayland clients and as X11 clients through Xwayland. No mobile port exists. The desktop
+  held 60 Hz at p95 both as Wayland clients and as X11 clients through Xwayland. The desktop
   adapters can route inputs by regions over a proven overlay (not on macOS with its public API); this is checked with injected
   events only (touch and an input method under Wayland only), and [no touch screen, stylus, software keyboard or screen reader](INPUT_DEVICE_QUALIFICATION.md) was tried. Input
   latency was [measured on one macOS and one Linux machine, to GPU completion or to the paint of the toolkit](INPUT_ROUTING_MEASURE.md). macOS has an AppKit
