@@ -1,6 +1,8 @@
 // Separate real connections exercise the per-browser C++ Document, including a reload.
+import {conditionMs} from './limits.mjs';
+
 async function until(predicate) {
-    const deadline = performance.now() + 5000;
+    const deadline = performance.now() + conditionMs;
     while (!await predicate()) {
         if (performance.now() > deadline) throw new Error('DOM document condition timed out');
         await new Promise(resolve => setTimeout(resolve, 5));
