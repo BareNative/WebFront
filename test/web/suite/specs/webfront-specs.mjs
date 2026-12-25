@@ -910,7 +910,9 @@ describe('HTTP byte ranges', () => {
             expect(video.duration).toBeGreaterThan(19);
             // WebKit can still be finishing its initial positioning at loadedmetadata. Wait for actual data and
             // accept only a seeked at the requested position, not a queued event belonging to that initial load.
-            if (video.readyState < 2) await waits.event(video, 'loadeddata', () => {});
+            // WebKit on iOS stops at the metadata, whatever `preload` says, until the video plays: playing asks for the data.
+            if (video.readyState < 2) await waits.event(video, 'loadeddata', () => { video.play().catch(() => {}); });
+            video.pause();
             expect(video.videoWidth).toBe(32);
             expect(video.videoHeight).toBe(32);
             const middle = video.duration / 2;

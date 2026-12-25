@@ -13,7 +13,9 @@ namespace jasmine_fixture {
 
 void BrowserIntegrationTest::configureApplication(WebFrontConfig& config) {
     config.contentPolicy.allowMissingOrigin = false;
-    config.allowPtyPages                    = true;
+#if !WEBFRONT_TARGET_MOBILE
+    config.allowPtyPages = true;
+#endif
 }
 
 void BrowserIntegrationTest::configure(TestWF& app) {
@@ -21,17 +23,19 @@ void BrowserIntegrationTest::configure(TestWF& app) {
     webFront = &app;
     rejectedWebSocket.emplace();
     registerCallbacks();
+#if !WEBFRONT_TARGET_MOBILE
     registerPtyPage(app,
                     {
-#ifdef _WIN32
+    #ifdef _WIN32
                         .argv = {"cmd.exe", "/d", "/q"},
-#else
+    #else
                         .argv = {"sh", "-i"},
-#endif
+    #endif
                         .directory   = {},
                         .environment = {{"WF_PTY_MARKER", "WEBFRONT_PTY_OK"}},
                         .size        = {}
     });
+#endif
     registerBitsetCallbacks();
     registerListCallbacks();
     registerWatchCallbacks();

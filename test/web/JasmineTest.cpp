@@ -37,7 +37,7 @@ int runDirect([[maybe_unused]] const char* project, [[maybe_unused]] const char*
                 app.show(webfront::test::DirectSuite::page);
             }
             app.shutdown();
-            passed = suite.conclude();
+            passed = suite.conclude(std::cout);
         }
         return test.finishDirect(passed);
     } else {

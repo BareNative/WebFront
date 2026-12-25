@@ -54,6 +54,8 @@ int main(int argc, char** argv) {
   no difference was found. The public API shows `void*` for view controllers and no Objective-C type: a Swift host (a target of the Swift Package, compiled with C++ interoperability or an Objective-C++ file) passes
   `Unmanaged.passUnretained(controller).toOpaque()`.
 - **SwiftUI.** The library has no SwiftUI view: see [below](#in-a-swiftui-application) for the few lines an application writes.
+- **Video.** A `<video playsinline>` plays in the page, on an iPhone too (`allowsInlineMediaPlayback`). The rules of WebKit on what may start
+  without a touch stay: a page starts a video by itself only when it is muted.
 - **`directView` is required.** The HTTP path would need a listening socket; use it only to debug the page from a browser.
 - **Distribution.** Use an embedded provider (`NativeAppWithAssets<Provider>`): the application starts no development server and
   downloads nothing at run time.
@@ -162,11 +164,20 @@ Inspector and the console. Turn it off for a distributed application.
 - Not qualified on a physical iPhone or iPad, nor on an iOS older than 27.3.
 - The application's MCP (ADR-030) and the code mode of the agent (ADR-032) are not offered on iOS: the first needs a loopback listener, which this direct mode does not open, and the second a sandboxed Worker view that was not qualified on WKWebView under UIKit. The examples do not include them.
 
+- The engine keeps no cookie for the origin of a direct view, so [bound HTTP reads](HTTP_ASSETS.md) do not work there: use a route
+  that takes its grant another way, or the bridge.
+
 ## Tests
 
-CI runs them: `ios-simulator` on every pull request (unit scenarios, one process each through `RunUnitScenarios.sh` as CTest does on a desktop, since several scenarios assume they are alone with the static state of the mock sockets; `RunUIKitDirectView.sh`, `RunUIKitLifecycle.sh`, `RunIosSwiftUI.sh`, on the simulator of the macOS runner), `ios-life` on every pull request (the examples) and `ios-consumer` weekly and into `master` (`RunIosConsumer.sh`). `test/mobile/BootSimulator.sh` boots a simulator for them. A failing job fails the check; nothing is skipped silently.
+CI runs them: `ios-simulator` on every pull request (unit scenarios, one process each through `RunUnitScenarios.sh` as CTest does on a desktop, since several scenarios assume they are alone with the static state of the mock sockets; `RunUIKitDirectView.sh`, `RunUIKitLifecycle.sh`, `RunIosSwiftUI.sh`, on the simulator of the macOS runner), `ios-life` on every pull request (the examples and the shared Jasmine suite, below) and `ios-consumer` weekly and into `master` (`RunIosConsumer.sh`). `test/mobile/BootSimulator.sh` boots a simulator for them. A failing job fails the check; nothing is skipped silently.
 
 `test/mobile/` builds the unit scenarios that need nothing of a desktop and `webfront_uikit_direct_view`, a real application that
 `test/mobile/RunUIKitDirectView.sh` installs on a booted simulator: it checks the handshake over the channel, calls in both directions,
 a 70,000-byte typed array, an error and a missing function, the view attestation, a second connection, the refusal of a frame, a POST
 body, a `HEAD` and a `Range` request, a second scene with its own `UI`, and that the process listens on no TCP port.
+
+The shared Jasmine suite of `test/web/suite/` runs over the direct view too, with its expectations unchanged. A desktop job builds the
+page (`test/web/suite/direct/`), since iOS starts no process; `webfront_uikit_jasmine` holds it with the C++ callbacks of `webtest`, and
+`test/mobile/RunUIKitJasmine.sh <webfront_uikit_jasmine.app> <pages>` installs it on the booted simulator, prints each failure and ends
+with the status of the suite; `<pages>` is what the desktop case `DirectSuitePages` leaves in `test/web/web-suite-project/pages`. `skipped.mjs`, beside the page, names each spec that does not run and why: a framed page, a WebSocket, a page
+served over HTTP, a cookie, a native process.
