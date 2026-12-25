@@ -47,7 +47,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
-- A WebView2 window asks again, for about eight seconds, for a view the engine did not create, as when the application starts again while its previous browser is still closing: it failed at the first refusal ([WebView2](WEBVIEW2.md#runtime-timeout-and-profile-options), #1115)
+- A WebView2 window asks again for a view the engine did not create, and until its start deadline while the application's previous browser is still closing: it failed at the first refusal ([WebView2](WEBVIEW2.md#runtime-timeout-and-profile-options), #1115)
 - A WebView2 window no longer ends its application when the engine refuses the focus of the page, as when another window takes the keyboard while it opens ([WebView2](WEBVIEW2.md), #1115)
 - `webfront-wf` ends with status 74, and says what it knows, when the application does not shut down within 20 seconds of the end of its window, instead of waiting for the limit of the test ([driver](DEVELOPER_ENVIRONMENT.md), #1115)
 - A WebView2 window opens even when Windows refuses the opacity that hides it until its page is painted: the application stopped with an error, and the log now names the refusal (#1115)
