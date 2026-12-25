@@ -268,9 +268,9 @@ def install(args, project):
     assert installed.returncode == 0, installed.stdout + installed.stderr
 
 
-def operation_archive(args, root, name, body, startup_gap):
-    """The environment archive with the operation body replaced by `body`; with `startup_gap`, its startup is delayed past
-    the operation's deadline and a bridge RangeError consumes a JS sequence first. Returns (archive, integrity)."""
+def operation_archive(args, root, name, body, startup_gap=0):
+    """The environment archive with the operation body replaced by `body`; with `startup_gap`, its startup is delayed by that
+    many seconds and a bridge RangeError consumes a JS sequence first. Returns (archive, integrity)."""
     environment = root / f"{name}-environment.tgz"
     replaced = False
     with tarfile.open(args.environment, "r:gz") as archive, tarfile.open(environment, "w:gz", compresslevel=1) as output:
@@ -290,8 +290,7 @@ def operation_archive(args, root, name, body, startup_gap):
                              b"=context=>{const limit=context.bridge.maxMessageBytes;context.bridge.maxMessageBytes=70000;"
                              b"void context.call('poll','x'.repeat(70000)).then(()=>window.close(),"
                              b"()=>{context.bridge.maxMessageBytes=limit;beforeGap(context);});};")
-                    # Only this startup test needs a delay longer than the operation's two-second deadline.
-                    data = b"await new Promise(resolve => setTimeout(resolve,3000));\n" + data
+                    data = b"await new Promise(resolve => setTimeout(resolve,%d));\n" % (startup_gap * 1000) + data
                 member.size = len(data)
                 replaced = True
             output.addfile(member, io.BytesIO(data) if data is not None else None)
@@ -325,46 +324,46 @@ def watchdog(args):
         shutil.copytree(args.fixture, project)
         directory = root / "forced-window"
         # The startup deadline leaves a cold browser profile time to load the page (#720); no case here expects it to expire.
-        options = ["--directory", str(directory), "--grants", "build", "--timeout", "2", "--startup-timeout", "90"]
+        options = ["--directory", str(directory), "--grants", "build", "--startup-timeout", "90"]
+
+        def expired(name, marker, wait, statuses, delayed):
+            """Runs an operation that never completes until its deadline ends the application; returns the host and its log."""
+            # The deadline counts from the request, and the page then needs three calls to record that the operation runs. A
+            # machine that starves the page for that long ends the application before there is anything to observe (#1115):
+            # a longer deadline makes the situation this scenario is about. The end of the application is checked each time.
+            for seconds in (2, 10, 30):
+                # A startup longer than the deadline of the operation must not count against it.
+                environment, integrity = operation_archive(args, root, name, operation_body(marker.encode(), wait),
+                                                           seconds + 1 if delayed else 0)
+                with (pathlib.Path(args.work) / f"watchdog-{name}.log").open("w", encoding="utf-8") as log:
+                    host = Host(args, project, root, name, log, [*options, "--timeout", str(seconds)], str(environment), integrity)
+                    try:
+                        record = host.record()
+                        client = host.client()
+                        client.initialize()
+                        client.start("build")
+                        status = host.wait(timeout=seconds + 28)
+                        assert status in statuses, f"exit {status}\n{host.logs()}"
+                    finally:
+                        host.close()
+                check_withdrawn(record, client.url.port, host.sessions)
+                if (project / marker).is_file():
+                    return host
+                print(f"{name}: the page did not start the operation within {seconds} s")
+            raise AssertionError(f"The deadline expired before the operation started\n{host.logs()}")
+
         # An operation that never completes in a renderer that stays responsive: the deadline revokes the session, the
         # page runs the request to close, show() returns and the host reports the deadline with 71, before any grace (#709).
-        environment, integrity = operation_archive(args, root, "waiting",
-                                                   operation_body(b"renderer.waiting", b"await new Promise(() => {});"), False)
-        with (pathlib.Path(args.work) / "watchdog-waiting.log").open("w") as log:
-            host = Host(args, project, root, "waiting", log, options, str(environment), integrity)
-            try:
-                record = host.record()
-                client = host.client()
-                client.initialize()
-                client.start("build")
-                status = host.wait(timeout=30)
-                assert status == 71, f"exit {status}\n{host.logs()}"
-                assert "Automation operation-deadline: Native operation deadline exceeded" in host.full_log(), host.logs()
-            finally:
-                host.close()
-        assert (project / "renderer.waiting").is_file(), "The deadline expired before the operation started"
-        check_withdrawn(record, client.url.port, host.sessions)
-        environment, integrity = operation_archive(args, root, "blocked", operation_body(b"renderer.started", b"while(true) {}"), True)
-        with (pathlib.Path(args.work) / "watchdog.log").open("w") as log:
-            host = Host(args, project, root, "blocked", log, options, str(environment), integrity)
-            try:
-                record = host.record()
-                client = host.client()
-                client.initialize()
-                client.start("build")
-                status = host.wait(timeout=30)
-                # The deadline revokes the session and asks the window to close: a window that closes ends show() (71); one
-                # whose renderer keeps it open is ended by enableAutomation after its grace (72).
-                assert status in (71, 72), f"exit {status}\n{host.logs()}"
-            finally:
-                host.close()
-        assert (project / "renderer.started").is_file(), "The deadline expired before the renderer actually blocked"
-        check_withdrawn(record, client.url.port, host.sessions)
+        host = expired("waiting", "renderer.waiting", b"await new Promise(() => {});", (71,), False)
+        assert "Automation operation-deadline: Native operation deadline exceeded" in host.full_log(), host.logs()
+        # The deadline revokes the session and asks the window to close: a window that closes ends show() (71); one whose
+        # renderer keeps it open is ended by enableAutomation after its grace (72).
+        expired("blocked", "renderer.started", b"while(true) {}", (71, 72), True)
         # A relaunch on the same private directory must reach its authenticated page before the intentional error. It
         # checks the reuse of the directory and Unicode failure reporting in one process; normal builds are exercised by
         # the functional scenario.
         failed_environment = root / "failed-bootstrap.tgz"
-        # From the original archive: the blocked one also delays its startup by three seconds.
+        # From the original archive: the blocked one also delays its startup.
         with tarfile.open(args.environment, "r:gz") as archive, tarfile.open(failed_environment, "w:gz", compresslevel=1) as output:
             for member in archive.getmembers():
                 data = archive.extractfile(member).read() if member.isfile() else None
@@ -376,7 +375,7 @@ def watchdog(args):
                 output.addfile(member, io.BytesIO(data) if data is not None else None)
         failed_integrity = "sha512-" + base64.b64encode(hashlib.sha512(failed_environment.read_bytes()).digest()).decode()
         with (pathlib.Path(args.work) / "watchdog-failed.log").open("w", encoding="utf-8") as log:
-            host = Host(args, project, root, "failed", log, options, str(failed_environment), failed_integrity)
+            host = Host(args, project, root, "failed", log, [*options, "--timeout", "2"], str(failed_environment), failed_integrity)
             try:
                 assert host.wait(timeout=120) == 70, host.logs()
             finally:
