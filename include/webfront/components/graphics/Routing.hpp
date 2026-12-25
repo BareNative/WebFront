@@ -176,10 +176,6 @@ public:
         state = RegionsState::refused;
         why   = std::move(reason);
     }
-    /// The regions in force, null while there are none that inputs can follow (see regionsState()). Valid until the next call.
-    [[nodiscard]] const RegionSet* validRegions() const noexcept {
-        return state == RegionsState::valid && regions ? &*regions : nullptr;
-    }
     /// The geometry of the current surface: the one the valid regions were measured for.
     [[nodiscard]] const Geometry& surfaceGeometry() const noexcept {
         return geometry;

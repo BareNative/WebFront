@@ -186,9 +186,11 @@ public:
     /// while regions are in force hears them at once; it replaces the previous one, and an empty one removes it.
     /// It must not throw, and what it is given lives as long as the call.
     void onRegions(std::function<void(const RegionSet*, const Geometry&)> listener) {
-        state->listener = listener ? std::make_shared<Listener>(std::move(listener)) : nullptr;
-        state->heard    = false;
-        state->tell();
+        const auto held = state;  // the listener may end the channel
+        held->listener  = nullptr;
+        held->tellIfDropped();
+        held->listener = listener ? std::make_shared<Listener>(std::move(listener)) : nullptr;
+        held->tell();
     }
 
     /// Interface thread. Brings the router up to date with the session and the publishing page, and returns the contacts of
@@ -202,6 +204,8 @@ public:
 
 private:
     using Listener = std::function<void(const RegionSet*, const Geometry&)>;
+    /// Regions, and the geometry they were measured for.
+    using Measured = std::pair<RegionSet, Geometry>;
     struct State;
 
     /// Any thread: judges what a page sent, and gives it to the router on the interface thread.
@@ -246,32 +250,29 @@ private:
         webfront::ViewGrant                       grant{};
         std::uint64_t                             announced{0};
         bool                                      suspended{false};
-        std::vector<ContactId>                    cancelled{};   ///< Not yet taken by the host.
-        std::shared_ptr<Listener>                 listener{};    ///< Shared: a call survives its replacement.
-        bool                                      heard{false};  ///< The listener has regions that it has not lost.
+        std::vector<ContactId>                    cancelled{};  ///< Not yet taken by the host.
+        std::shared_ptr<Listener>                 listener{};   ///< Shared: a call survives its replacement.
+        std::shared_ptr<const Measured>           latest{};     ///< The regions accepted last, until they are dropped.
 
         void take(const std::vector<ContactId>& more) {
             cancelled.insert(cancelled.end(), more.begin(), more.end());
         }
 
-        /// Interface thread: the regions in force, if any.
+        /// Interface thread: the regions accepted last, if they still stand.
         void tell() {
-            if (const auto* regions = router ? router->validRegions() : nullptr; regions && listener) {
-                heard           = true;
-                const auto call = listener;
-                const auto copy = *regions;  // the listener may use the router
-                (*call)(&copy, Geometry{router->surfaceGeometry()});
-            }
+            const auto regions = latest;  // the listener may lose them, and replace itself
+            if (const auto call = listener; regions && call)
+                (*call)(&regions->first, regions->second);
         }
         void tellIfDropped() {
-            if (!router || !listener || !heard)
+            if (!router || !latest)
                 return;
             const auto now = router->regionsState();
             if (router->generation() != 0 && now != RegionsState::absent && now != RegionsState::refused)
                 return;
-            heard           = false;
-            const auto call = listener;
-            (*call)(nullptr, Geometry{router->surfaceGeometry()});
+            latest = nullptr;
+            if (const auto call = listener)
+                (*call)(nullptr, Geometry{router->surfaceGeometry()});
         }
 
         void synchronize() {
@@ -337,9 +338,10 @@ private:
             if (!router)  // the listener ended the channel
                 return;
             const auto verdict = router->publish(set);
-            if (verdict == RegionsVerdict::accepted)
+            if (verdict == RegionsVerdict::accepted) {
+                latest = std::make_shared<const Measured>(set, router->surfaceGeometry());
                 tell();
-            else if (verdict == RegionsVerdict::staleEpoch && page)
+            } else if (verdict == RegionsVerdict::staleEpoch && page)
                 announce();
             tellIfDropped();
         }

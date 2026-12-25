@@ -382,6 +382,31 @@ const Scenario heard{"The application hears the regions in force and their appea
                                  publishStyled(stage, page, panels, tags);
                                  require(later == 2);
                              });
+                             then("one set after a resize, before the page published again, hears those that stand, as they were measured", [&] {
+                                 const auto before      = measured;
+                                 auto       geometry    = before;
+                                 geometry.bounds.width += 10;
+                                 require(stage.container->reshape(stage.generation, geometry));
+                                 stage.loop.runUntilIdle();
+                                 static_cast<void>(stage.channel->synchronize());
+                                 int later = 0;
+                                 stage.channel->onRegions([&](const RegionSet* regions, const Geometry& known) {
+                                     require(regions && regions->regions.size() == 3 && known == before);
+                                     ++later;
+                                 });
+                                 require(later == 1);
+                             });
+                             then("one set once they are lost hears nothing", [&] {
+                                 require(stage.container->loseSurface(stage.generation));
+                                 stage.loop.runUntilIdle();
+                                 static_cast<void>(stage.channel->synchronize());
+                                 int later = 0;
+                                 stage.channel->onRegions([&](const RegionSet*, const Geometry&) {
+                                     ++later;
+                                 });
+                                 static_cast<void>(stage.channel->synchronize());
+                                 require(later == 0);
+                             });
                              then("a listener told of the loss may end the channel, whatever brought it", [&] {
                                  stage.channel->onRegions([&](const RegionSet* regions, const Geometry&) {
                                      if (!regions)
