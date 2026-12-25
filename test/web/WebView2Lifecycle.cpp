@@ -35,6 +35,12 @@ struct LifecycleOptions {
 };
 using App = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS, webfront::frontend::WebView2FrontendWithOptions<LifecycleOptions>>;
 
+/// A session made by hand has the startup delay of the others. The cases follow each other on one profile, and the engine gives no
+/// view before the browser of the previous case has ended: 10 s on a loaded machine, up to 32 s (#1115).
+std::shared_ptr<webfront::frontend::detail::webview2::Session> makeSession() {
+    return std::make_shared<webfront::frontend::detail::webview2::Session>(LifecycleOptions::get().startupTimeout);
+}
+
 // Dispatch test actions on the same STA as the production message loop.
 class Actions {
 public:
@@ -180,7 +186,7 @@ int firstFramePresentation(bool noFrame) {
         server.run();
     });
     Apartment                                                                  apartment;
-    auto                                                                       session = std::make_shared<Session>();
+    auto                                                                       session = makeSession();
     session->url           = noFrame ? L"http://127.0.0.1:9002/first-frame.html?no-frame" : L"http://127.0.0.1:9002/first-frame.html";
     session->contentPolicy = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
     webfront::WindowOptions options;
@@ -333,7 +339,7 @@ int refusedFocus() {
         server.run();
     });
     Apartment                                                                  apartment;
-    auto                                                                       session = std::make_shared<Session>();
+    auto                                                                       session = makeSession();
     session->url                                                                       = L"http://127.0.0.1:9002/no-bridge.html";
     session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
     session->createWindow(true);
@@ -406,7 +412,7 @@ int lateNavigationFailure() {
         server.run();
     });
     Apartment                                                                  apartment;
-    auto                                                                       session = std::make_shared<Session>();
+    auto                                                                       session = makeSession();
     session->url                                                                       = L"http://127.0.0.1:9002/policy-controls.html";
     // Reach the engine's network-failure path rather than the navigation-policy rejection path.
     session->contentPolicy = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {.navigationAllowedOrigins = {"http://127.0.0.1:0"}}};
@@ -471,7 +477,7 @@ int fileServices(std::string_view mode) {
         server.run();
     });
     Apartment                                                                  apartment;
-    auto                                                                       session = std::make_shared<Session>();
+    auto                                                                       session = makeSession();
     session->url           = mode == "download" ? L"http://127.0.0.1:9002/file-services.html?download" : L"http://127.0.0.1:9002/file-services.html?choose";
     session->contentPolicy = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
     session->createWindow(webfront::testdriver::visibleWindows);
@@ -530,8 +536,10 @@ int fileServices(std::string_view mode) {
                   &token),
               "registering chooser handler");
     };
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
-    actions.dispatch    = [&](UINT) {
+    auto deadline    = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+    actions.dispatch = [&](UINT) {
+        if (!session->view)
+            deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};  // the start has a delay of its own
         if (std::chrono::steady_clock::now() >= deadline)
             throw std::runtime_error("File service scenario timed out: ready=" + std::to_string(ready) + " clicked=" + std::to_string(clicked)
                                      + " asked=" + std::to_string(asked) + " loading=" + std::to_string(session->loadingInitialPage()));
@@ -604,7 +612,7 @@ int scriptDialogs() {
         server.run();
     });
     Apartment                                                                  apartment;
-    auto                                                                       session = std::make_shared<Session>();
+    auto                                                                       session = makeSession();
     session->url                                                                       = L"http://127.0.0.1:9002/script-dialogs.html";
     session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
     std::vector<std::string> seen;
@@ -621,12 +629,14 @@ int scriptDialogs() {
         session->fail();
     };
     std::wstring title;
-    const auto   deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+    auto         deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
     actions.dispatch      = [&](UINT) {
+        if (!session->view) {
+            deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};  // the start has a delay of its own
+            return;
+        }
         if (std::chrono::steady_clock::now() >= deadline)
             throw std::runtime_error("Script dialog scenario timed out");
-        if (!session->view)
-            return;
         LPWSTR raw = nullptr;
         check(session->view->get_DocumentTitle(&raw), "reading page result");
         const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> current(raw, CoTaskMemFree);
@@ -686,7 +696,7 @@ int runtimeReadyBeforePageLoad() {
         server.run();
     });
     Apartment                                                 apartment;
-    auto                                                      session = std::make_shared<Session>();
+    auto                                                      session = makeSession();
     session->url                                                      = L"http://127.0.0.1:9002/slow-page.html";
     session->createWindow(webfront::testdriver::visibleWindows);
     require(static_cast<bool>(IsWindowVisible(session->window)) == webfront::testdriver::visibleWindows, "Window visibility option was ignored");
