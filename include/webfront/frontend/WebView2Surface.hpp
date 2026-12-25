@@ -1439,19 +1439,26 @@ private:
         bool                                       loaded{false};
         std::size_t                                refused{0};
         std::string                                failure;
+        std::filesystem::path                      folder;           ///< The profile, for a view asked again.
+        unsigned                                   viewFailures{0};  ///< Views that the engine did not create.
         std::chrono::steady_clock::time_point      started{std::chrono::steady_clock::now()};
     };
 
     void start(const std::filesystem::path& folder) {
+        state->folder = folder;
+        requestView(state);
+    }
+
+    static void requestView(const std::shared_ptr<State>& self) {
         const DpiScope             dpiScope;
-        const std::weak_ptr<State> weak    = state;
+        const std::weak_ptr<State> weak    = self;
         const auto                 started = CreateCoreWebView2EnvironmentWithOptions(
             nullptr,
-            folder.c_str(),
+            self->folder.c_str(),
             nullptr,
             Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([weak](HRESULT result, ICoreWebView2Environment* created) -> HRESULT {
-                if (const auto self = weak.lock(); self && !self->closed)
-                    environmentCreated(self, weak, result, created);
+                if (const auto target = weak.lock(); target && !target->closed)
+                    environmentCreated(target, weak, result, created);
                 return S_OK;
             }).Get());
         wv2::check(started, "starting environment creation");
@@ -1460,6 +1467,33 @@ private:
     static void fail(const std::shared_ptr<State>& self, std::string why) {
         if (self->failure.empty())
             self->failure = std::move(why);
+    }
+
+    /// Asks again for a view that the engine did not create, from a new environment and a moment later; false when the failure is to
+    /// be reported. `makeTimeout` goes on.
+    static bool retryView(const std::shared_ptr<State>& self, HRESULT result) {
+        const auto delay = wv2::viewRetryDelay(result, self->viewFailures);
+        if (!delay)
+            return false;
+        ++self->viewFailures;
+        try {
+            wv2::runLater(*delay, [weak = std::weak_ptr<State>(self)] {
+                const auto target = weak.lock();
+                if (!target || target->closed || !target->failure.empty())
+                    return;
+                try {
+                    target->compositionController.Reset();
+                    target->environment3.Reset();
+                    target->environment.Reset();
+                    requestView(target);
+                } catch (const std::exception& error) {
+                    fail(target, error.what());
+                }
+            });
+        } catch (const std::exception&) {
+            return false;
+        }
+        return true;
     }
 
     static void environmentCreated(const std::shared_ptr<State>& self, const std::weak_ptr<State>& weak, HRESULT result, ICoreWebView2Environment* created) {
@@ -1531,6 +1565,8 @@ private:
 
     static void controllerCreated(const std::shared_ptr<State>& self, const std::weak_ptr<State>& weak, HRESULT result, ICoreWebView2Controller* created) {
         const DpiScope dpiScope;
+        if (retryView(self, result))
+            return;
         if (FAILED(result) || !created) {
             fail(self, "the WebView2 controller could not be created (HRESULT " + std::to_string(static_cast<unsigned>(result)) + ")");
             return;
