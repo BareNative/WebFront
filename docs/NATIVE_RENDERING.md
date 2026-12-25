@@ -686,6 +686,11 @@ channel.onRegions([&engine](const RegionSet* regions, const Geometry& geometry) 
   nothing does any more. An endless animation counts only when it holds a region, so that a spinner costs nothing. An
   animation started by `element.animate()` announces nothing: call `refresh()`, which follows it too.
 - The engine draws what the page measured at least one frame earlier: nothing ties the two compositions together.
+- With `InputRouting::regions` the window calls `synchronize()` before each event. Where the page keeps the inputs, nothing does: call it
+  from the listener of the surface (`scene::Options::listener`), or the page is not told of a new size to measure for.
+
+The [example](NATIVE_RENDERING_EXAMPLE.md#frosted-glass-under-a-panel) draws the glass under its panel this way, and
+[what following a transition costs](INPUT_ROUTING_MEASURE.md#following-a-panel-during-its-transition-on-linux) was measured.
 
 A page that tags nothing publishes exactly what it did.
 

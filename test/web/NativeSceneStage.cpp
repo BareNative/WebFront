@@ -8,6 +8,9 @@
 // LLM: modes frame, scene, scene-copy, hud, glass, command, fullscreen, satellite, loss, close, absent; exit 77 when the machine lacks what a mode proves
 
 #include "../../examples/native-rendering/SceneStage.hpp"
+#if defined(__linux__)
+    #include "TransitionCost.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -443,6 +446,10 @@ int main(int argc, char** argv) {
             return close();
         if (mode == "absent")
             return absent();
+#if defined(__linux__)
+        if (mode == "transition-cost")  // a measure, by hand
+            return transitioncost::run();
+#endif
         std::cerr << "usage: native_scene_stage <frame|scene|scene-copy|hud|glass|command|fullscreen|satellite|loss|close|absent>\n";
         return 2;
     } catch (const std::exception& error) {

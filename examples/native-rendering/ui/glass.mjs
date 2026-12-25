@@ -24,4 +24,5 @@ button.onclick = () => {
     button.setAttribute('aria-expanded', String(!closed));
 };
 
-publishRegions(webFront, {follow: 'animations'}).ready.catch(() => {});  // already reported
+export const regions = publishRegions(webFront, {follow: 'animations'});
+regions.ready.catch(() => {});  // already reported

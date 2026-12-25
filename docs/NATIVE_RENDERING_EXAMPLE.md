@@ -53,6 +53,22 @@ On Linux, `--window --interface-measure dir [--animated] [--block-js] [--size Wx
 [`WebFrontNativeInterface`](#scene-and-interface-in-one-gpu-frame), so that the two paths [can be compared](INTERFACE_TEXTURE.md#measures). The window must
 fit the monitor at the size asked, or the run ends with the reason.
 
+## Frosted glass under a panel
+
+With the page over the scene, the "Controls" button closes and opens the panel, which slides and fades in 300 ms. The scene behind it is
+blurred **by the engine**, since a page cannot blur what it does not draw:
+
+- `ui/glass.mjs`, embedded by `webfront_embed_directory(... PACKAGES regions)`, tags the panel `glass` and calls
+  `publishRegions(webFront, {follow: 'animations'})`. It measures nothing.
+- `SceneStage.hpp` gives what `RegionChannel::onRegions()` hears to `glassPanels()` (`GlassPanel.hpp`), which converts it to pixels of the
+  surface, and the result to the engine.
+- The engine copies its image, then runs one more compute pass for each panel (`GlassPanel.comp`, and its Metal port in `MetalShader.hpp`): 48
+  samples in a disc, inside the rounded box, at the opacity of the panel. A frame with no panel copies nothing.
+
+The glass is where the page said the panel was, at least a frame earlier: on a fast slide its edge trails the panel's
+([contract and limits](NATIVE_RENDERING.md#drawing-under-the-panels-of-the-page), [cost](INPUT_ROUTING_MEASURE.md#following-a-panel-during-its-transition-on-linux)).
+The blur of each engine is compared with the same computation in C++ (`NativeSceneStage-frame`).
+
 ## The scene
 
 `SceneControls.hpp`: the Boing Ball of the host-loop example (`BoingScene.hpp`), and what makes a run **reproducible**:
@@ -169,9 +185,9 @@ the close of the window, a replaced view whose queued command is dropped, and an
 answers.
 
 `test/web/NativeSceneStage.cpp`, one source in a real window of each system: the frame of the engine against the reference ray
-tracer, what the window composites against the scene the engine showed, before and after a resize, beside the page and under it, a
-command of the page and one refused, the full screen button (Windows, and Wayland on Linux), a lost surface and a close with frames in
-flight. The macOS case of the page over the scene is skipped, as the overlay is refused there.
+tracer, what the window composites against the scene the engine showed, before and after a resize, beside the page and under it, the glass that follows
+the panel as it closes and opens, a command of the page and one refused, the full screen button (Windows, and Wayland on Linux), a lost surface and a close with frames in
+flight. The macOS cases of the page over the scene and of its glass are skipped, as the overlay is refused there.
 
 These tests measure no real presentation, display rate or latency: the campaigns run by hand on 60 Hz screens do, and
 [the matrix](NATIVE_RENDERING_MATRIX.md#displayed-cadence-and-latency) gathers their figures. The latency from a system input to the

@@ -86,6 +86,38 @@ In the first run, delivery differed by at most 0.1 ms at p50 and 0.6 ms at p99, 
 p50. *Painted by GTK* varied more, by up to 8 ms at p50: it depends on how the frames of the engine and of GTK fall together, which each start of the window settles again.
 The router, on this machine: `publish` 0.97 µs at p50 and 1.18 µs at p99 with 256 regions, 0.29 µs to find that none matches.
 
+## Following a panel during its transition, on Linux
+
+`publishRegions(webFront, {follow: 'animations'})` publishes the regions at each frame while a panel moves, so that the engine
+[draws under it](NATIVE_RENDERING.md#drawing-under-the-panels-of-the-page) (#1226). `native_scene_stage transition-cost`
+(`test/web/TransitionCost.hpp`), by hand, never by CTest, compares it with the default, which publishes when the transition ends:
+
+```bash
+test/tools/WithGnomeShell.sh build/test/web/native_scene_stage transition-cost
+```
+
+The panel of the example, one tagged region and one plain one, opens or closes in 300 ms, 24 times in each row, on the Linux machine above, the same
+day or the next, with a load average near 13 on 24 threads. The engine draws one frame a second and no glass: what is measured is the page
+and its host. Processor time is that of all the threads of a process, per transition; both runs are given:
+
+| path | published | publications in a transition | web process, ms | host, ms |
+| --- | --- | --- | --- | --- |
+| toolkit | at the end | 2.4, 2.5 | 24.2, 23.2 | 17.3, 16.1 |
+| toolkit | each frame | 18.0, 18.1 | 29.7, 26.9 | 18.0, 18.0 |
+| page | at the end | 2.5, 2.4 | 18.9, 20.8 | 16.4, 16.1 |
+| page | each frame | 18.0, 17.9 | 25.8, 25.4 | 16.8, 19.8 |
+| regions | at the end | 2.3, 2.4 | 20.4, 20.1 | 16.1, 17.1 |
+| regions | each frame | 17.9, 18.0 | 24.2, 28.7 | 19.2, 17.8 |
+
+* **Following a transition costs 4 to 9 ms of processor in the web process and 0.4 to 4 ms in the host**, for about 16 more publications:
+  under half a millisecond for each, across all threads. The transition itself, which the page draws in any case, costs more.
+* **The routing changes nothing to it**: the page measures and publishes the same way in the three, and the differences between them
+  are those between two runs.
+* Measuring the regions of this page once takes 0.11 to 0.15 ms, the style it recalculates included.
+* Every publication was heard, 2 or 3 ms after the page sent it (p50, 4 ms at most at p95; WebKit rounds its clock to the millisecond).
+
+Not measured: more panels, a page with many elements, the cost of the glass for the GPU, macOS and Windows.
+
 ## What it says, and what it does not
 
 * **Delivery is what routing changes.** On macOS, toolkit and regions deliver within the measure's resolution (under 0.05 ms)

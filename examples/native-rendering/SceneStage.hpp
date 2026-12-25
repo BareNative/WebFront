@@ -43,6 +43,8 @@ struct StageOptions {
     Mode          mode{Mode::panel};     ///< `panel`, or `staticHud` / `animatedHud`: the page over the scene, where the window proves it can.
     bool          panelFallback{false};  ///< The panel where the overlay is refused, instead of ending the run.
     bool          cpuCopy{false};        ///< Linux: the images copied by the CPU without trying the import first.
+    /// Who takes the inputs of an overlay: the page here, whose commands move the scene. With the regions the router has them.
+    webfront::graphics::InputRouting overlayInput{webfront::graphics::InputRouting::page};
     /// Told why the window was refused, or the overlay before its fallback: a run that ends with 77 for want of an engine never calls it.
     std::function<void(const webfront::scene::Refused&)> refused{};
     /// The last word on the options of the adapter, for the tests.
@@ -55,10 +57,11 @@ using StageApp = webfront::
 
 /// What a test drives.
 struct SceneStage {
-    StageApp&                app;
-    webfront::scene::Window& window;
-    Controls&                controls;
-    SceneEngine&             engine;
+    StageApp&                                    app;
+    webfront::scene::Window&                     window;
+    Controls&                                    controls;
+    SceneEngine&                                 engine;
+    webfront::graphics::RegionChannel<StageApp>& regions;
 };
 /// Returns the reason the run failed, empty when it succeeded.
 using DriveStage = std::function<std::string(SceneStage&)>;
@@ -145,8 +148,8 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
                                {options.mode}};  // the layout is chosen when the window is made
     TelemetryHub<App> hub;
     const bool        over = options.mode == Mode::staticHud || options.mode == Mode::animatedHud;
-    // What the page says of its panels: the engine draws the glass under those over the scene. The page keeps the inputs here, so
-    // the router only judges what it publishes.
+    // What the page says of its panels: the engine draws the glass under those over the scene. Where the page keeps the inputs, the
+    // router only judges what it publishes.
     gfx::InputRouter        router{std::make_shared<gfx::SceneInputQueue>()};
     gfx::RegionChannel<App> regions{router, [&] {
                                         return access.sessionNow();
@@ -183,6 +186,7 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
     wanted.importProbe     = options.cpuCopy ? gfx::ImportProbe{} : engine.importProbe();
     wanted.cpuCopyFallback = true;  // Linux only; said when it happens
     wanted.panelFallback   = options.panelFallback;
+    wanted.overlayInput    = options.overlayInput;
     wanted.adapt           = options.adapt;
     wanted.listener        = [&](const gfx::SurfaceSnapshot&) {  // the page is told of another surface or size, and measures again
         static_cast<void>(regions.synchronize());
@@ -196,6 +200,10 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
     auto& window = *opened;
     std::ranges::for_each(window.refused(), refused);
     engine.presentAs(window.configuration().presentation);
+    if (window.configuration().input == gfx::InputRouting::regions)
+        window.routeInputs({&router, [&regions] {
+                                return regions.synchronize();
+                            }});
     std::cout << "device " << engine.deviceName() << ", layout " << (window.layout() == scene::Layout::overlay ? "overlay" : "panel") << ", presentation "
               << toString(window.configuration().presentation) << '\n';
     access.open(window);
@@ -211,7 +219,7 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
 
     std::string failure;
     if (drive) {
-        SceneStage stage{app, window, controls, engine};
+        SceneStage stage{app, window, controls, engine, regions};
         failure = drive(stage);
     } else {
         const auto limit = options.seconds > 0
