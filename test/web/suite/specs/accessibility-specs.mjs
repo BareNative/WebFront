@@ -1,10 +1,11 @@
 // Automated WCAG 2.1 A and AA checks (axe-core, locked and installed from the local registry) of the interfaces WebFront
 // provides. An automated check finds only part of what WCAG asks: see docs/ACCESSIBILITY.md.
+import {conditionMs} from './limits.mjs';
 import {violationsOf} from './axe-check.mjs';
 
 
 async function until(predicate) {
-    const deadline = performance.now() + 5000;
+    const deadline = performance.now() + conditionMs;
     while (!await predicate()) {
         if (performance.now() > deadline) throw new Error('accessibility condition timed out');
         await new Promise(resolve => setTimeout(resolve, 5));

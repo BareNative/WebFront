@@ -1,7 +1,9 @@
 // The forms of #383 in a real browser: the events of real controls write the C++ object, a refused value marks the input,
 // and C++ changes come back through the controls. The same page and interpreter as dom-document-specs.mjs.
+import {conditionMs} from './limits.mjs';
+
 async function until(predicate) {
-    const deadline = performance.now() + 5000;
+    const deadline = performance.now() + conditionMs;
     while (!await predicate()) {
         if (performance.now() > deadline) throw new Error('forms condition timed out');
         await new Promise(resolve => setTimeout(resolve, 5));
