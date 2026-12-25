@@ -44,6 +44,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- A WebView2 window asks again, for about eight seconds, for a view the engine did not create, as when the application starts again while its previous browser is still closing: it failed at the first refusal ([WebView2](WEBVIEW2.md#runtime-timeout-and-profile-options), #1115)
 - A WebView2 window no longer ends its application when the engine refuses the focus of the page, as when another window takes the keyboard while it opens ([WebView2](WEBVIEW2.md), #1115)
 - Closing the automation no longer ends the application with status 72 when its MCP listener takes longer than `closeGrace` to end its connections, and that status now says why on stderr ([Automation](AUTOMATION.md), #1115)
 - The native rendering example works with a real X input method: `--ime` was refused by every one of them, the page now shows the text being composed, and the candidates open under its caret, as tests check with IBus ([inputs](NATIVE_RENDERING.md#inputs-of-a-windowless-view), #1077)
