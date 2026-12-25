@@ -17,7 +17,8 @@
 // Exit status: the command's own status; 64 usage; 70 bootstrap failure (archive missing, wrong integrity, incompatible
 // protocol or API); 71 time limit of the driver, with the stage `wf test` reached when it ran; 72 the browser closed without
 // a result; 73 the window did not close when the driver asked (the command's output and report are written first, with where
-// the close got to and, on Windows, a memory dump).
+// the close got to and, on Windows, a memory dump); 74 the application did not shut down once its window had closed (the same,
+// with the stacks of its threads on macOS).
 
 #pragma once
 
@@ -32,12 +33,15 @@
 #include <webfront/WebFront.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -57,6 +61,8 @@
     #include <dbghelp.h>
     #include <windows.h>
     #pragma comment(lib, "dbghelp.lib")
+#elif defined(__APPLE__)
+    #include <unistd.h>
 #endif
 
 namespace webfront::testdriver {
@@ -140,6 +146,7 @@ inline constexpr int bootstrapStatus = 70;
 inline constexpr int timeoutStatus   = 71;
 inline constexpr int noResultStatus  = 72;
 inline constexpr int windowStatus    = 73;
+inline constexpr int shutdownStatus  = 74;
 
 struct Options {
     std::filesystem::path                project;
@@ -531,9 +538,32 @@ inline std::string closeFailureReport(bool                 hasResult,
     return text + "Close stages of the window, from the first request:\n" + std::string(stages);
 }
 
-/// A dump of the threads of this process, for a failure that cannot be reproduced on demand. It goes to the directory the
-/// build gave the driver (`WEBFRONT_DRIVER_DUMP_DIRECTORY`, which CI retains); returns what was done, empty where the
-/// system or the build gives no way to.
+/// How long the application may take to end its tasks once its window closed: far beyond what a loaded machine needs, and
+/// within the limit CTest gives a case, which would end the process without a word.
+inline constexpr std::chrono::seconds shutdownPatience{20};
+
+/// Whether `done` was requested before `patience` elapsed.
+inline bool endedWithin(std::stop_token done, std::chrono::steady_clock::duration patience) {
+    std::mutex                  mutex;
+    std::condition_variable_any wake;
+    std::unique_lock            lock{mutex};
+    wake.wait_for(lock, done, patience, [] {
+        return false;
+    });
+    return done.stop_requested();
+}
+
+/// What is known when the application did not shut down: the command's result, which is not lost with the process.
+inline std::string shutdownFailureReport(bool hasResult, int status, std::string_view failure, std::chrono::seconds waited) {
+    return "The application did not shut down within " + std::to_string(waited.count()) + " s of the end of its window (status "
+           + std::to_string(shutdownStatus) + "): a task of the server is still running or waiting\n"
+           + (hasResult ? "The command had ended with status " + std::to_string(status) + "\n"
+                        : "The command had no result" + (failure.empty() ? std::string{} : ": " + std::string(failure)) + "\n");
+}
+
+/// A dump of the threads of this process, for a failure that cannot be reproduced on demand. On Windows it goes to the
+/// directory the build gave the driver (`WEBFRONT_DRIVER_DUMP_DIRECTORY`, which CI retains) and what was done is returned; on
+/// macOS the stacks themselves are, as `sample` prints them. Empty where the system or the build gives no way to.
 inline std::string dumpProcess() {
 #if defined(_WIN32) && defined(WEBFRONT_DRIVER_DUMP_DIRECTORY)
     std::error_code             error;
@@ -547,6 +577,16 @@ inline std::string dumpProcess() {
     const auto written = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, kind, nullptr, nullptr, nullptr);
     CloseHandle(file);
     return written ? "Dump written to " + path.string() : "No dump: MiniDumpWriteDump failed for " + path.string();
+#elif defined(__APPLE__)
+    const auto command = "/usr/bin/sample " + std::to_string(::getpid()) + " 1 -mayDie 2>&1";
+    auto*      sample  = ::popen(command.c_str(), "r");
+    if (!sample)
+        return "No stacks: cannot start sample";
+    std::string text;
+    for (std::array<char, 4096> part{}; const auto read = std::fread(part.data(), 1, part.size(), sample);)
+        text.append(part.data(), read);
+    ::pclose(sample);
+    return text.substr(0, text.find("Binary Images:"));
 #else
     return {};
 #endif
@@ -726,6 +766,32 @@ int run(const Options& options, Setup&& setup = {}) {
         if (!std::exchange(injected, true))
             ui.addScript(driverScript);
     });
+    // Ends the process on a step that may never return: what is known is said, and kept, from here before that.
+    const auto abandon = [&](int status, const std::function<std::string(bool, int, const std::string&)>& describe) {
+        int         commandStatus = noResultStatus;
+        bool        hasResult     = false;
+        std::string json, failure;
+        outcome.inspect([&](bool, int code, bool result, const std::string& resultJson, const std::string& reason) {
+            commandStatus = code;
+            hasResult     = result;
+            json          = resultJson;
+            failure       = reason;
+        });
+        std::cerr << describe(hasResult, commandStatus, failure);
+        if (hasResult) {
+            try {
+                printOutput(json);
+                writeReport(options, json);
+            } catch (const std::exception& error) {
+                std::cerr << error.what() << '\n';
+            }
+        }
+        if (const auto dump = dumpProcess(); !dump.empty())
+            std::cerr << dump << '\n';
+        std::cout.flush();
+        std::cerr.flush();
+        std::_Exit(status);
+    };
     // Closes the window when the page is done or a time limit elapses; ends the process if the window does not follow.
     std::jthread closer([&](std::stop_token shown) {
         if (deadlines.expired(shown))
@@ -741,37 +807,24 @@ int run(const Options& options, Setup&& setup = {}) {
                 },
                 10s))
             return;
-        // show() has not returned and may never: what is known is said, and kept, from here before ending the process.
-        int         status    = noResultStatus;
-        bool        hasResult = false;
-        std::string json, failure;
-        outcome.inspect([&](bool, int code, bool result, const std::string& resultJson, const std::string& reason) {
-            status    = code;
-            hasResult = result;
-            json      = resultJson;
-            failure   = reason;
+        abandon(windowStatus, [&](bool hasResult, int status, const std::string& failure) {
+            return closeFailureReport(hasResult, status, failure, attempts, 10s, webfront::frontend::detail::closeTrace().describe(asked));
         });
-        std::cerr << closeFailureReport(hasResult, status, failure, attempts, 10s, webfront::frontend::detail::closeTrace().describe(asked));
-        if (hasResult) {
-            try {
-                printOutput(json);
-                writeReport(options, json);
-            } catch (const std::exception& error) {
-                std::cerr << error.what() << '\n';
-            }
-        }
-        if (const auto dump = dumpProcess(); !dump.empty())
-            std::cerr << dump << '\n';
-        std::cout.flush();
-        std::cerr.flush();
-        std::_Exit(windowStatus);
     });
     phase("begin browser");
     app.show();
     phase("end browser / begin shutdown");
     closer.request_stop();
     closer.join();  // no requestClose() may still run when shutdown() starts
-    app.shutdown();
+    {
+        std::jthread watch([&](std::stop_token done) {
+            if (!endedWithin(done, shutdownPatience))
+                abandon(shutdownStatus, [](bool hasResult, int status, const std::string& failure) {
+                    return shutdownFailureReport(hasResult, status, failure, shutdownPatience);
+                });
+        });
+        app.shutdown();
+    }
     phase("end shutdown");
 
     int         status    = noResultStatus;

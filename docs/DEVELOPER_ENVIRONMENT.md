@@ -1031,7 +1031,8 @@ webfront-wf --project <dir> [--environment <environment.tgz> --integrity <sha512
   integrity, incompatible protocol or API, no non-interactive mode); **71** the driver's overall `--timeout` (default 600 s) or optional command deadline elapsed,
   after closing the window natively (`requestClose()`, which works also when a spec blocks the page); **72** the browser closed without a result; **73** the window was still open 10 s after the driver asked it to close,
   whatever the command did (its output and report are written first, with what the close requests answered and, with WebView2,
-  the stages the close reached; on Windows a memory dump goes to `<build>/diagnostics/`). `--report` writes the JSON result
+  the stages the close reached; on Windows a memory dump goes to `<build>/diagnostics/`); **74** the application had not shut down
+  20 s after its window closed (the same, with the stacks of its threads on macOS). `--report` writes the JSON result
   `{exitCode, output, report}` of the command, cut to fit a bridge string as described above.
 
 `webtest`, the Jasmine bridge suite (`test/web/suite/`, #311), is this driver with the C++ callbacks of its specs
