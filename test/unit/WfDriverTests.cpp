@@ -135,6 +135,28 @@ const Scenario driverWindowLeftOpen{
         });
     }};
 
+const Scenario driverShutdownStalled{
+    "A shutdown that does not end is reported with the result of the command",
+    [] {
+        using namespace std::chrono_literals;
+        then("the report names the status of the driver and that of the command", [] {
+            const auto report = webfront::testdriver::shutdownFailureReport(true, 0, {}, 20s);
+            require(report.find("did not shut down within 20 s") != std::string::npos);
+            require(report.find("status 74") != std::string::npos);
+            require(report.find("command had ended with status 0") != std::string::npos);
+        });
+        then("a command without a result says why", [] {
+            const auto report = webfront::testdriver::shutdownFailureReport(false, 71, "The time limit of the driver elapsed", 20s);
+            require(report.find("no result: The time limit of the driver elapsed") != std::string::npos);
+        });
+        then("only the end of the shutdown stops the wait", [] {
+            std::stop_source done;
+            require(!webfront::testdriver::endedWithin(done.get_token(), 1ms));
+            done.request_stop();
+            require(webfront::testdriver::endedWithin(done.get_token(), 1h));
+        });
+    }};
+
 const Scenario pageEnd{"The page's end releases the driver's close without a time limit", [] {
                            using namespace std::chrono_literals;
                            webfront::testdriver::DriverDeadline deadline{1h};
