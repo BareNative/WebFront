@@ -635,7 +635,7 @@ struct PolicyLifecycleFrontend {
             if constexpr (std::same_as<Frontend, webfront::frontend::WebView2Frontend>) {
             using namespace webfront::frontend::detail::webview2;
             Apartment apartment;
-            auto      session            = std::make_shared<Session>();
+            auto      session            = std::make_shared<Session>(std::chrono::seconds{90});  // as in WebView2Lifecycle.cpp
             session->contentPolicy       = webfront::detail::BoundContentPolicy{webfront::detail::applicationOrigin(address, port), policy};
             session->url                 = applicationUrl(address, port, page);
             session->navigationCancelled = [weak = std::weak_ptr<Session>(session)] {
