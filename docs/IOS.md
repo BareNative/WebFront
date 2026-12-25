@@ -54,6 +54,8 @@ int main(int argc, char** argv) {
   no difference was found. The public API shows `void*` for view controllers and no Objective-C type: a Swift host (a target of the Swift Package, compiled with C++ interoperability or an Objective-C++ file) passes
   `Unmanaged.passUnretained(controller).toOpaque()`.
 - **SwiftUI.** The library has no SwiftUI view: see [below](#in-a-swiftui-application) for the few lines an application writes.
+- **Video.** A `<video playsinline>` plays in the page, on an iPhone too (`allowsInlineMediaPlayback`). The rules of WebKit on what may start
+  without a touch stay: a page starts a video by itself only when it is muted.
 - **`directView` is required.** The HTTP path would need a listening socket; use it only to debug the page from a browser.
 - **Distribution.** Use an embedded provider (`NativeAppWithAssets<Provider>`): the application starts no development server and
   downloads nothing at run time.
