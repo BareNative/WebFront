@@ -121,6 +121,23 @@ describe('Optional @webfront/regions package', () => {
         expect(collect({viewport: view}).regions.map(region => region.kind)).toEqual(['page', 'scene']);
     });
 
+    it('orders overlapping tagged elements as they are painted, for an engine that draws under each', () => {
+        const panel = (name, style) => `<div data-webfront-region data-webfront-region-tag="${name}"
+            style="position:absolute;top:0;width:60px;height:40px;border-radius:20px;${style}">`;
+        const tags = () => collect().regions.map(region => region.appearance.tag);
+        root.innerHTML = `${panel('first', 'left:0;z-index:2')}</div>${panel('second', 'left:30px;z-index:1')}</div>`;
+        expect(tags()).toEqual(['second', 'first']);
+        root.innerHTML = `${panel('first', 'left:0')}</div>${panel('second', 'left:30px')}</div>`;
+        expect(tags()).toEqual(['first', 'second']);
+        root.innerHTML = `${panel('outer', 'left:0;z-index:3')}${panel('inner', 'left:10px')}</div></div>`;
+        expect(tags()).toEqual(['outer', 'inner']);
+        // Apart, or found by no hit test: the order of the document.
+        root.innerHTML = `${panel('first', 'left:0;z-index:2')}</div>${panel('second', 'left:80px;z-index:1')}</div>`;
+        expect(tags()).toEqual(['first', 'second']);
+        root.innerHTML = `${panel('first', 'left:0;z-index:2')}</div>${panel('second', 'left:30px;z-index:1;pointer-events:none')}</div>`;
+        expect(tags()).toEqual(['first', 'second']);
+    });
+
     it('follows the paint order of stacking contexts that no z-index shows', () => {
         // The transform keeps the hole's z-index inside its context, below the page element that follows it.
         root.innerHTML = `
