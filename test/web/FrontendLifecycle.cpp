@@ -676,16 +676,26 @@ struct PolicyLifecycleFrontend {
 };
 
 int checkContentPolicy(bool allowNavigation) {
-    // The policy names the application's port before the application exists: a free one is asked for first, instead of the
-    // default one, which another program of the machine may hold.
-    const auto              port      = webfront::testdriver::freePort();
-    const auto              localhost = "http://localhost:" + port;
-    webfront::ContentPolicy policy;
-    policy.bridgeAllowedOrigins = {localhost};
-    if (allowNavigation)
-        policy.navigationAllowedOrigins = {localhost};
     using PolicyApp = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS, PolicyLifecycleFrontend>;
-    PolicyApp app(webfront::WebFrontConfig{.port = port, .documentRoot = std::filesystem::current_path(), .contentPolicy = policy});
+    // The policy names the application's port before the application exists: a free one is asked for first, instead of the
+    // default one, which another program of the machine may hold. It is not reserved meanwhile: a port taken in between is
+    // asked for again.
+    std::optional<PolicyApp> policyApp;
+    for (int attempt = 1; !policyApp; ++attempt) {
+        const auto              port      = webfront::testdriver::freePort();
+        const auto              localhost = "http://localhost:" + port;
+        webfront::ContentPolicy policy;
+        policy.bridgeAllowedOrigins = {localhost};
+        if (allowNavigation)
+            policy.navigationAllowedOrigins = {localhost};
+        try {
+            policyApp.emplace(webfront::WebFrontConfig{.port = port, .documentRoot = std::filesystem::current_path(), .contentPolicy = policy});
+        } catch (const std::system_error& error) {
+            if (error.code() != std::errc::address_in_use || attempt == 10)
+                throw;
+        }
+    }
+    auto& app      = *policyApp;
     lifecycleStage = LifecycleStage::startingInstrumented;
     registerLifecycleStage(app);
     app.onUIStarted([](PolicyApp::UI) {

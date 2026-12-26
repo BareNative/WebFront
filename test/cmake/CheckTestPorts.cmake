@@ -15,6 +15,7 @@ if(NOT ROOT)
     message(FATAL_ERROR "ROOT is required")
 endif()
 
+# An application that chooses no port is not one of them: it takes 9002, and a free port when another program holds it (#617).
 # The programs that open a server or a window. The unit tests run on mock networks and write addresses that nothing opens.
 set(directories test/web test/driver test/mobile)
 # The case that is about the port 9002: it accepts that another program holds it.
