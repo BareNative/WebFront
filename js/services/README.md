@@ -48,6 +48,13 @@ await settings.set('theme', 'dark');
 
 A value is anything JSON carries. The file is no place for a secret.
 
+`watch` tells a page what another window, another page or C++ changes, and not what it changes itself:
+
+```js
+const stop = settings.watch((key, value) => apply(key, value));  // value is undefined once the key was removed
+await stop.ready;  // rejects as every call does; what is read after it misses no change
+```
+
 Take the package and the library from the same version of WebFront: the first call of each service asks its C++ side for
 the contract it follows, and the console of the page says when it is another one, or when the application has none.
 
