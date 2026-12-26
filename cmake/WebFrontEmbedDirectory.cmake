@@ -15,8 +15,8 @@ endmacro()
 
 # webfront_embed_directory(<target> <directory> [CLASS <name>] [NAMESPACE <ns>] [EXCLUDE <regex>...])
 #
-# Generates at build time a header-only provider (ADR-002) for every file of <directory> and its subdirectories, and
-# lets <target> include it as <CLASS>.hpp:
+# Generates at build time a provider (ADR-002) for every file of <directory> and its subdirectories, and lets <target>
+# include it as <CLASS>.hpp:
 #
 #   add_subdirectory(WebFront)                                   # or FetchContent / CPM
 #   add_executable(app main.cpp)
@@ -28,8 +28,10 @@ endmacro()
 # fs::DefaultFSWith<app::AppUI> for the distributed build, or fs::DocumentRootFirstFSWith<app::AppUI> so that a document
 # root given at run time (a --ui <dir> option) is served in front of it during development.
 #
-# The build regenerates the header when a file of the directory changes, and configures again when a file is added or
-# removed (file(GLOB_RECURSE CONFIGURE_DEPENDS)). CLASS defaults to EmbeddedDirectory and NAMESPACE to webfront::fs; a
+# The header names the files; their bytes are in <CLASS>.cpp, which the call adds to <target>. When a file of the directory
+# changes, the build renders and compiles that small unit alone, not the ones that include the header (#1227); when a file
+# is added or removed, it configures again (file(GLOB_RECURSE CONFIGURE_DEPENDS)) and renders both. Neither holds the path
+# of the directory. An INTERFACE library compiles nothing: its header holds the bytes too. CLASS defaults to EmbeddedDirectory and NAMESPACE to webfront::fs; a
 # C++ keyword, a reserved identifier, the member name open and, under webfront, a name WebFront declares are refused.
 # EXCLUDE drops the relative paths that match one of its regular expressions (for instance "(^|/)[.]" for hidden files
 # such as .DS_Store). A path may only hold letters, digits and the characters _ . - + @ ~ and space, without an empty,
@@ -37,7 +39,7 @@ endmacro()
 # is not entered. The path of <directory> itself may hold glob characters (ui[1]), but not ';' or an unpaired [ or ], which
 # CMake lists cannot carry; a directory with no file left to embed is an error.
 #
-# The header holds every byte uncompressed, as 64-bit words: a few megabytes are fine, a much larger interface compiles
+# The bytes are held uncompressed, as 64-bit words: a few megabytes are fine, a much larger interface compiles
 # slowly. `wf embed` generates a gzip-compressed provider for an application built with the developer environment.
 function(webfront_embed_directory target directory)
     cmake_parse_arguments(PARSE_ARGV 2 ARG "" "CLASS;NAMESPACE" "EXCLUDE")
@@ -221,18 +223,37 @@ wchar_t;while;xor;xor_eq;")
     endif()
 
     set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WebFrontEmbedDirectoryRender.cmake")
-    add_custom_command(OUTPUT "${header}"
-        COMMAND "${CMAKE_COMMAND}" "-DDIRECTORY=${directory}" "-DMANIFEST=${manifest_file}" "-DCLASS=${ARG_CLASS}"
-            "-DNAMESPACE=${ARG_NAMESPACE}" "-DOUTPUT=${header}" -P "${script}"
-        DEPENDS ${sources} "${manifest_file}" "${script}"
-        COMMENT "Embedding ${directory} as ${ARG_NAMESPACE}::${ARG_CLASS}"
-        VERBATIM)
-    add_custom_target("${generator}" DEPENDS "${header}")
-    add_dependencies("${target}" "${generator}")
+    set(render "${CMAKE_COMMAND}" "-DDIRECTORY=${directory}" "-DMANIFEST=${manifest_file}" "-DCLASS=${ARG_CLASS}" "-DNAMESPACE=${ARG_NAMESPACE}")
+    set(embedding "Embedding ${directory} as ${ARG_NAMESPACE}::${ARG_CLASS}")
     get_target_property(type "${target}" TYPE)
     if(type STREQUAL "INTERFACE_LIBRARY")
+        add_custom_command(OUTPUT "${header}"
+            COMMAND ${render} "-DOUTPUT=${header}" -P "${script}"
+            DEPENDS ${sources} "${manifest_file}" "${script}"
+            COMMENT "${embedding}"
+            VERBATIM)
+        add_custom_target("${generator}" DEPENDS "${header}")
         target_include_directories("${target}" INTERFACE "${include_dir}")
     else()
+        # The header does not depend on the files: a new content leaves it, and the units that include it, as they are.
+        set(contents "${include_dir}/${ARG_CLASS}.cpp")
+        add_custom_command(OUTPUT "${header}"
+            COMMAND ${render} "-DOUTPUT=${header}" -DPART=header -P "${script}"
+            DEPENDS "${manifest_file}" "${script}"
+            COMMENT "Listing ${directory} in ${ARG_NAMESPACE}::${ARG_CLASS}"
+            VERBATIM)
+        add_custom_command(OUTPUT "${contents}"
+            COMMAND ${render} "-DOUTPUT=${contents}" -DPART=contents -P "${script}"
+            DEPENDS ${sources} "${manifest_file}" "${script}"
+            COMMENT "${embedding}"
+            VERBATIM)
+        add_custom_target("${generator}" DEPENDS "${header}" "${contents}")
         target_include_directories("${target}" PRIVATE "${include_dir}")
+        target_sources("${target}" PRIVATE "${contents}")
+        # The target may belong to another directory, which does not know the rule above. The unit stands alone: the headers
+        # a target precompiles, or the units it joins, would bring back the cost it avoids.
+        set_source_files_properties("${contents}" TARGET_DIRECTORY "${target}" PROPERTIES GENERATED TRUE
+            SKIP_PRECOMPILE_HEADERS ON SKIP_UNITY_BUILD_INCLUSION ON CXX_SCAN_FOR_MODULES OFF)
     endif()
+    add_dependencies("${target}" "${generator}")
 endfunction()

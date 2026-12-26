@@ -177,7 +177,7 @@ include(WebFrontAssets)
 webfront_add_embedded_assets()
 # Opt-in consumer test registration; inclusion alone downloads nothing and registers no tests.
 include(WebFrontJasmine)
-# webfront_embed_directory(): an application's interface directory embedded as a header-only provider, in pure CMake.
+# webfront_embed_directory(): an application's interface directory embedded as a provider, in pure CMake.
 include(WebFrontEmbedDirectory)
 include(WebFrontMcpView)
 

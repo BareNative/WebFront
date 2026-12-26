@@ -34,6 +34,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
+- A change to the content of an interface embedded with `webfront_embed_directory()` compiles its bytes alone, and no longer the unit of the application (1.2 s instead of 54 s on an example), and the generated files hold no absolute path, so that another checkout finds them in a compilation cache ([embedding](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake), #1227)
 - JSON strings are written and read by runs of ordinary characters instead of one temporary string per character: 1.5 to 8 times faster on a text of 1 MiB, for the file of the preferences, the inspectors and MCP (#1189)
 
 ### Fixed

@@ -27,3 +27,5 @@ target_compile_definitions(embed_default PRIVATE EMBED_DEFAULT_NAMES)
 add_executable(app app.cpp)
 target_link_libraries(app PRIVATE WebFront::WebFront)
 webfront_embed_directory(app "${UI_DIR}" CLASS AppUI NAMESPACE app EXCLUDE "(^|/)[.]")
+# Two classes of one namespace, whose names begin alike, in one unit.
+webfront_embed_directory(embed_consumer "${UI_DIR}" CLASS ConsumerUIContents NAMESPACE consumer::ui EXCLUDE "(^|/)[.]")
