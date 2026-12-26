@@ -378,6 +378,13 @@ add_test(NAME SourceHeadersRejectsDrift
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/source-headers-negative
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckSourceHeadersNegative.cmake)
 set_tests_properties(SourceHeadersRejectsDrift PROPERTIES TIMEOUT 60)
+# No browser test depends on a fixed port, which another program of the machine may hold (#1256).
+add_test(NAME TestPorts COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckTestPorts.cmake)
+set_tests_properties(TestPorts PROPERTIES TIMEOUT 60)
+add_test(NAME TestPortsRejectsDrift
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/test-ports-negative
+        -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckTestPortsNegative.cmake)
+set_tests_properties(TestPortsRejectsDrift PROPERTIES TIMEOUT 60)
 add_test(NAME NewcomerDocsMatchExamples
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckNewcomerDocs.cmake)
 # The packages of js/ are those the developer environment provides, and go with the library (#1222).
@@ -806,6 +813,6 @@ endif()
 
 # Checks of the repository's content: the same verdict on every system, so a pull request runs them on Linux only (#966).
 set_property(TEST RepositoryLayout RepositoryLayoutRejectsVendoredSources SourceHeaders SourceHeadersRejectsDrift
-    NewcomerDocsMatchExamples AgentGuidance ReleaseVersionConsistency ReleaseVersionRegression DeveloperPinConsistency
+    TestPorts TestPortsRejectsDrift NewcomerDocsMatchExamples AgentGuidance ReleaseVersionConsistency ReleaseVersionRegression DeveloperPinConsistency
     DeveloperPinRegression ReleaseDeveloperWorkflow ReleaseDeveloperWorkflowRegression ChangelogFormat
     APPEND PROPERTY LABELS repository)

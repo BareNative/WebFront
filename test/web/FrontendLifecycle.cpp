@@ -8,6 +8,7 @@
 // LLM: real-browser test; a stage is selected through the bridge by the specs
 
 #include "../driver/TestFrontend.hpp"
+#include "../driver/TestPort.hpp"
 #include "UiaTree.hpp"
 #include <webfront/frontend/X11Shortcuts.hpp>
 #include <webfront/services/preferences/PreferencesService.hpp>
@@ -190,7 +191,7 @@ int checkViewAssociation() {
         return static_cast<std::uint32_t>(embedded.size());
     });
     app.cppFunction("associationScript", [](std::string address) {
-        return webfront::detail::viewSecretScript(std::string(64, 'a'), webfront::detail::browserOrigin(address, "9002"));
+        return webfront::detail::viewSecretScript(std::string(64, 'a'), webfront::detail::browserOrigin(address, "4321"));
     });
     app.cppFunction("originsChecked", [&] {
         originsChecked = true;
@@ -675,12 +676,16 @@ struct PolicyLifecycleFrontend {
 };
 
 int checkContentPolicy(bool allowNavigation) {
+    // The policy names the application's port before the application exists: a free one is asked for first, instead of the
+    // default one, which another program of the machine may hold.
+    const auto              port      = webfront::testdriver::freePort();
+    const auto              localhost = "http://localhost:" + port;
     webfront::ContentPolicy policy;
-    policy.bridgeAllowedOrigins = {"http://localhost:9002"};
+    policy.bridgeAllowedOrigins = {localhost};
     if (allowNavigation)
-        policy.navigationAllowedOrigins = {"http://localhost:9002"};
+        policy.navigationAllowedOrigins = {localhost};
     using PolicyApp = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS, PolicyLifecycleFrontend>;
-    PolicyApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path(), .contentPolicy = policy});
+    PolicyApp app(webfront::WebFrontConfig{.port = port, .documentRoot = std::filesystem::current_path(), .contentPolicy = policy});
     lifecycleStage = LifecycleStage::startingInstrumented;
     registerLifecycleStage(app);
     app.onUIStarted([](PolicyApp::UI) {

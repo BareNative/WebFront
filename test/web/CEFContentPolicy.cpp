@@ -32,7 +32,7 @@ void                     recordPopup(const std::string& url) {
 void checkPopupGestures() {
     openedPopups.clear();
     CefRefPtr<webfront::cef::SimpleCEFClient> client = new webfront::cef::SimpleCEFClient(
-        webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {.popups = webfront::PopupPolicy::systemBrowser}},
+        webfront::detail::BoundContentPolicy{"http://127.0.0.1:0", {.popups = webfront::PopupPolicy::systemBrowser}},
         recordPopup);
     const std::string             url = "https://example.com/help";
     CefPopupFeatures              features;
@@ -114,7 +114,7 @@ public:
     // Deliberately start with different settings: the window runner must bind its passed policy.
     explicit PolicyClient(Probe& state)
         : SimpleCEFClient(webfront::detail::BoundContentPolicy{
-              "http://127.0.0.1:9002",
+              "http://127.0.0.1:0",
               {.devToolsEnabled = false, .contextMenusEnabled = false}
     }),
           probe(state) { }
@@ -161,7 +161,7 @@ private:
     void checkControls() {
         using webfront::cef::SimpleCEFClient;
         using webfront::detail::BoundContentPolicy;
-        CefRefPtr<SimpleCEFClient> disabled = new SimpleCEFClient(BoundContentPolicy{"http://127.0.0.1:9002", {.devToolsEnabled = false}});
+        CefRefPtr<SimpleCEFClient> disabled = new SimpleCEFClient(BoundContentPolicy{"http://127.0.0.1:0", {.devToolsEnabled = false}});
         for (const auto* name : {"IDC_DEV_TOOLS",
                                  "IDC_DEV_TOOLS_CONSOLE",
                                  "IDC_DEV_TOOLS_DEVICES",
@@ -185,7 +185,7 @@ private:
         require(menu->GetCount() == 3, "Default context menu was changed");
         disabled->OnBeforeContextMenu(nullptr, nullptr, nullptr, menu);
         require(menu->GetCount() == 1 && menu->GetIndexOf(MENU_ID_COPY) == 0, "Inspect entries were not filtered");
-        CefRefPtr<SimpleCEFClient> noMenus = new SimpleCEFClient(BoundContentPolicy{"http://127.0.0.1:9002", {.contextMenusEnabled = false}});
+        CefRefPtr<SimpleCEFClient> noMenus = new SimpleCEFClient(BoundContentPolicy{"http://127.0.0.1:0", {.contextMenusEnabled = false}});
         noMenus->OnBeforeContextMenu(nullptr, nullptr, nullptr, menu);
         require(menu->GetCount() == 0, "Disabled context menu was not cleared");
     }

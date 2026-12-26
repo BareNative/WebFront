@@ -10,8 +10,8 @@
 #include <webfront/frontend/WKWebView.hpp>
 
 static_assert(requires {
-    webfront::frontend::WKWebViewFrontend::open("127.0.0.1", "9002", "index.html", {});
-    webfront::frontend::WKWebViewFrontend::open("127.0.0.1", "9002", "index.html", webfront::frontend::WKWebViewOptions{});
+    webfront::frontend::WKWebViewFrontend::open("127.0.0.1", "0", "index.html", {});
+    webfront::frontend::WKWebViewFrontend::open("127.0.0.1", "0", "index.html", webfront::frontend::WKWebViewOptions{});
 });
 
 // A second plain C++ translation unit exercises header-only ODR safety and transitive flags.

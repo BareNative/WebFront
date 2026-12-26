@@ -11,6 +11,7 @@
 #include "../../examples/native-rendering/MacWindow.hpp"
 #include "../../examples/native-rendering/MetalEngine.hpp"
 #include "../driver/TestFrontend.hpp"
+#include "../driver/TestPort.hpp"
 #include "InputRegression.hpp"
 #include "WKWebViewInputLatency.hpp"
 #include <webfront/components/graphics/AdapterConformance.hpp>
@@ -198,7 +199,7 @@ private:
 gfx::AttachOptions attachOptions() {
     return {
         .capabilities = {.preferred = {gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit}, .fallbacks = {}},
-        .url          = "http://127.0.0.1:9002/",
+        .url          = webfront::testdriver::unservedPage(),
         .proofs       = {},
         .listener     = {}
     };
@@ -915,7 +916,7 @@ int overlayRefused() {
         window,
         {
             .capabilities = {.preferred = {gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}, .fallbacks = {}},
-            .url          = "http://127.0.0.1:9002/",
+            .url          = webfront::testdriver::unservedPage(),
             .proofs       = {},
             .listener     = {}
     });
@@ -978,7 +979,7 @@ int overlayDeclined() {
         window,
         {
             .capabilities = {.preferred = {gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}, .fallbacks = {}},
-            .url          = "http://127.0.0.1:9002/",
+            .url          = webfront::testdriver::unservedPage(),
             .proofs       = {},
             .listener     = {}
     });
@@ -1023,7 +1024,7 @@ HudRun hudRun(bool overlay, bool animated) {
                                  overlay ? gfx::Configuration{gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}
                                          : gfx::Configuration{gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit},
                              .fallbacks = {}},
-            .url          = "http://127.0.0.1:9002/",
+            .url          = webfront::testdriver::unservedPage(),
             .proofs       = {},
             .listener     = {}
     });
