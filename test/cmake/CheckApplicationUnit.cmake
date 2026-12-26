@@ -1,0 +1,72 @@
+# webfront_application_unit() lowers the optimization of the source it is given, in the configurations that optimize for
+# speed, and of nothing else; a wrong target or source is refused.
+# cmake -DROOT=<checkout> -DWORK_DIR=<directory> -DTEST_GENERATOR=<generator> -DCMAKE_CXX_COMPILER=<compiler>
+#       -DLEVEL=<option expected, or unchanged> -P CheckApplicationUnit.cmake
+cmake_minimum_required(VERSION 3.31)
+if(NOT ROOT OR NOT WORK_DIR OR NOT LEVEL)
+    message(FATAL_ERROR "ROOT, WORK_DIR and LEVEL are required")
+endif()
+
+function(_configure scenario build_type)
+    file(REMOVE_RECURSE "${WORK_DIR}/${scenario}-${build_type}")
+    execute_process(COMMAND ${CMAKE_COMMAND} -S "${ROOT}/test/cmake/application-unit" -B "${WORK_DIR}/${scenario}-${build_type}"
+            -G "${TEST_GENERATOR}" "-DWEBFRONT_SOURCE_DIR=${ROOT}" -DSCENARIO=${scenario} -DCMAKE_BUILD_TYPE=${build_type}
+            "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    set(result ${result} PARENT_SCOPE)
+    string(REGEX REPLACE "[ \t\r\n]+" " " text "${out}${err}")
+    set(text "${text}" PARENT_SCOPE)
+endfunction()
+
+# The last optimization option of the unit whose file name matches: the one the compiler applies.
+function(_level build name out)
+    file(READ "${build}/compile_commands.json" commands)
+    string(JSON count LENGTH "${commands}")
+    math(EXPR last "${count} - 1")
+    set(found "no unit")
+    foreach(index RANGE ${last})
+        string(JSON file GET "${commands}" ${index} file)
+        if(file MATCHES "${name}")
+            string(JSON command GET "${commands}" ${index} command)
+            string(REGEX MATCHALL "[ ][-/]O[0-9a-z]+" options "${command}")
+            set(found "none")
+            if(options)
+                list(GET options -1 found)
+                string(REGEX REPLACE "^ ./?" "" found "${found}")
+            endif()
+        endif()
+    endforeach()
+    set(${out} "${found}" PARENT_SCOPE)
+endfunction()
+
+foreach(build_type IN ITEMS Release RelWithDebInfo Debug MinSizeRel)
+    _configure(call ${build_type})
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "${build_type}: configure failed\n${text}")
+    endif()
+    # The other source stays in its unity unit, at the level of the configuration.
+    _level("${WORK_DIR}/call-${build_type}" "/application\\.cpp$" application)
+    _level("${WORK_DIR}/call-${build_type}" "/unity_[^/]*\\.cxx$" computation)
+    if(build_type MATCHES "^Rel" AND NOT LEVEL STREQUAL "unchanged")
+        set(expected "${LEVEL}")
+    else()
+        set(expected "${computation}")
+    endif()
+    if(computation STREQUAL "no unit" OR (build_type MATCHES "^Rel" AND computation STREQUAL LEVEL))
+        message(FATAL_ERROR "${build_type}: the other source has ${computation}")
+    endif()
+    if(NOT application STREQUAL expected)
+        message(FATAL_ERROR "${build_type}: the application unit has ${application}, not ${expected}")
+    endif()
+endforeach()
+
+foreach(refusal IN ITEMS "no-target;absent is not a target" "no-source;which source of probe instantiates" "missing;absent.cpp")
+    list(GET refusal 0 scenario)
+    list(GET refusal 1 message)
+    _configure(${scenario} Release)
+    string(FIND "${text}" "webfront_application_unit:" named)
+    string(FIND "${text}" "${message}" position)
+    if(result EQUAL 0 OR named EQUAL -1 OR position EQUAL -1)
+        message(FATAL_ERROR "${scenario}: expected a refusal with '${message}'\n${text}")
+    endif()
+endforeach()

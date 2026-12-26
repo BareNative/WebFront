@@ -83,6 +83,23 @@ if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION})
     webfront_add_image_stream_benchmark("${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 
+# Manual measurement of what the optimization level of the unit that instantiates the application costs at run time (#1228,
+# docs/BUILD_TIME_STUDY.md): the same unit at each level, never built by default nor run by CTest.
+if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION})
+    set(_levels O3 O2 O1 Og)
+    if(MSVC)
+        set(_levels O2 O1 Od)
+    endif()
+    foreach(_level IN LISTS _levels)
+        set(_target application_unit_benchmark_${_level})
+        add_executable(${_target} EXCLUDE_FROM_ALL ApplicationUnitBenchmark.cpp)
+        target_link_libraries(${_target} PRIVATE WebFront WebFront_warnings WebFront_options)
+        target_compile_definitions(${_target} PRIVATE WEBFRONT_TEST_FRONTEND=${WEBFRONT_WEBTEST_FRONTEND_TYPE})
+        target_compile_options(${_target} PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/${_level},-${_level}>")
+        webfront_setup_frontends_for_target(${_target})
+    endforeach()
+endif()
+
 # Several applications with no configured port: all start, answer on the port they announce and stop (#617). The first one
 # takes 9002 when it is free, hence the lock.
 add_executable(multi_instance MultiInstance.cpp)

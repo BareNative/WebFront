@@ -408,6 +408,18 @@ add_test(NAME ModuleScanWarning
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/module-scan
         "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}" -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckModuleScan.cmake)
 set_tests_properties(ModuleScanWarning PROPERTIES TIMEOUT 120 LABELS fast)
+get_property(_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(CMAKE_GENERATOR MATCHES "Ninja|Makefiles" AND NOT _multi_config)  # those that write one compile_commands.json for one configuration
+    set(_application_unit_level O1)
+    if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        set(_application_unit_level unchanged)
+    endif()
+    add_test(NAME ApplicationUnitOptions
+        COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/application-unit
+            "-DTEST_GENERATOR=${CMAKE_GENERATOR}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}" -DLEVEL=${_application_unit_level}
+            -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckApplicationUnit.cmake)
+    set_tests_properties(ApplicationUnitOptions PROPERTIES TIMEOUT 120 LABELS fast)
+endif()
 add_test(NAME FrontendSelection
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} "-DTEST_GENERATOR=${CMAKE_GENERATOR}"
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckFrontendSelection.cmake)
@@ -618,7 +630,7 @@ endif()
 # The cases that configure a CMake project test the build system, not the C++ of the library: a pull request runs them only
 # when the build system changes (docs/TEST_TIERS.md). None of them compiles library code, which is why
 # AddSubdirectoryNativeConsumer is not among them. `configuration` comes in addition to a tier label.
-foreach(_case IN ITEMS ModuleScanWarning TestOptionsConfiguration NativeAutodetectReconfiguration FrontendSelection
+foreach(_case IN ITEMS ModuleScanWarning ApplicationUnitOptions TestOptionsConfiguration NativeAutodetectReconfiguration FrontendSelection
         FrontendSelectionMultiConfig CEFTestingState CEFCopyDestinations WebView2UnsupportedToolchain WebView2LoaderArchitecture
         WKWebViewConfiguration FrontendConsumerConfiguration TestSuiteRepetition)
     if(TEST ${_case})

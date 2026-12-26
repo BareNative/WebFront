@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- `webfront_application_unit()` compiles the unit that creates your application at `-O1` in release builds: about a third less time with GCC, for nothing a user can see ([measures](BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228), #1228)
 - `webfront_embed_project()` compiles and embeds an interface developed with `wf` when your application is built, with no generated header to commit; `webfront-wf` builds without the tests (`WEBFRONT_BUILD_WF_DRIVER`), its GitHub action works from your repository, and `wf embed --check` compares a header you keep ([in the build](DEVELOPER_ENVIRONMENT.md#in-the-build-of-an-application), #1224)
 - `watch()` of the preferences service tells a page what another window, another page or C++ changes, and `PreferenceStore::subscribe()` tells C++; the calls that change a preference answer the number of the change ([preferences](FRONTENDS.md#preferences), #1223)
 - A page embedded with `webfront_embed_directory()` takes the regions, services and store packages of the WebFront it links with `PACKAGES`, without `wf` and with nothing to copy ([embedding](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake), #1229)

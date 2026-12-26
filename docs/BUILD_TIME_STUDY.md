@@ -112,6 +112,46 @@ on 24 threads).
   core does not do (ADR-001).
 - `<regex>` is no longer included anywhere under `include/`: nothing is left to rewrite by hand.
 
+## A lower optimization level for the application unit (#1228)
+
+`webfront_application_unit(<target> <source>...)` (`cmake/ApplicationUnit.cmake`) compiles the unit that instantiates the application at `-O1`
+in Release and RelWithDebInfo, and nothing else of the target. It is a choice of the application: WebFront applies it to nothing by itself.
+
+What it saves on `HelloWorld.cpp`, GCC 16.1 on a Ryzen 9 3900X, processor time, median of three:
+
+| | `-O3` | `-O2` | `-O1` | `-Og` | `-O0` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Compile time | 35.5 s | 32.0 s | **24.1 s** (−32 %) | 19.8 s | 19.6 s |
+| Peak memory | 1.65 GB | 1.60 GB | 1.50 GB | 1.46 GB | 1.46 GB |
+
+The same program in a project that calls the function: 35.4 to 36.3 s before, 24.0 to 25.1 s after.
+
+What it costs, with the whole unit at each level (`application_unit_benchmark_<level>`, built by hand: `test/web/ApplicationUnitBenchmark.cpp`,
+a page in WebKitGTK): median over six runs, the levels interleaved, on that machine under a load of about 30 on 24 threads. Wall time, then processor time of the
+application, for one operation:
+
+| Operation | `-O3` | `-O2` | `-O1` | `-Og` |
+| --- | ---: | ---: | ---: | ---: |
+| JavaScript calls C++, 64 characters | 137 / 27.5 µs | 130 / 25.1 | 132 / 27.8 | 144 / 34.3 |
+| C++ calls the page and waits | 134 / 28.1 µs | 128 / 25.5 | 131 / 29.7 | 144 / 34.9 |
+| Echo of 1,000 names | 3620 / 686 µs | 3455 / 670 | 3420 / 655 | 3725 / 868 |
+| Echo of 1 MiB of numbers | 9463 / 3379 µs | 9413 / 3267 | 9963 / 3993 | 10225 / 4435 |
+| A page of 3 KiB over HTTP | 414 / 250 µs | 398 / 256 | 419 / 266 | 433 / 286 |
+| A file of 1 MiB over HTTP | 4338 / 1312 µs | 4350 / 1283 | 4225 / 1262 | 4750 / 1365 |
+
+- **`-O1` is within the noise**, but for a mebibyte of numbers in one call: 18 % more processor time in the application, 5 % more wall time. An
+  application whose interface moves such arrays all the time leaves its unit alone.
+- **`-Og` is not offered.** It takes 9 to 31 % more processor time everywhere, for four more seconds saved.
+- **What the unit contains goes down with it.** A computation written there runs at `-O1`: put it in a source of its own. A function that is
+  `inline` or a template and that another unit also instantiates has one copy in the program, which the linker takes from either unit.
+- **Clang gains less.** Clang 22 on a hosted runner (median of three): 28.0 s at `-O3`, 25.0 s at `-O1` (−11 %), 16.7 s at `-O0`. None of the
+  operations above is measurably slower at `-O1` there, the mebibyte of numbers included.
+- **MSVC: no effect, on purpose.** `/O1` saves 13 % there, in both runs made on hosted runners (MSVC 14.52, median of three compiles: 47.2 s at `/O2`,
+  41.1 at `/O1`, 30.4 at `/Od`; then 29.4, 25.7 and 18.4), and `cl` warns of each option it overrides (D9025). At run time `/O1` showed no
+  loss in a page of WebView2; `/Od` takes four times the processor time to echo 1,000 names. `/Od` is what the pull requests of WebFront use on Windows, for
+  [its own tests only](#windows-pull-requests-without-optimization-978).
+- Not measured: the presentation of an image, which the application's engine does in its own units, and a build with a precompiled header.
+
 ## MSVC (#766)
 
 One Windows 11 machine (Intel Core i7-8700, 12 threads, 16 GB), MSVC 19.52, `-std:c++latest /EHsc /MT`, a direct `cl /c` of
