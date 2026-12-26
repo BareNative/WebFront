@@ -17,7 +17,6 @@
 #include "SceneControls.hpp"
 #include <webfront/components/graphics/ImageSink.hpp>
 #include <webfront/components/graphics/MetalPresenter.hpp>
-#include <webfront/frontend/WKWebViewSurface.hpp>
 
 #include <array>
 #include <condition_variable>
@@ -52,7 +51,7 @@ public:
     /// Makes the queue, the pipeline and the presenter. Why this machine cannot, empty when it can. Once, before anything else.
     [[nodiscard]] std::string prepare() {
         const metal::Pool scope;
-        device = webfront::frontend::cocoasurface::detail::systemMetalDevice();
+        device = metal::systemDevice();
         if (!device)
             return "there is no Metal device on this machine";
         queue = metal::send(device, "newCommandQueue");
@@ -72,7 +71,7 @@ public:
         const auto        text = metal::send<const char*>(metal::send(device, "name"), "UTF8String");
         return text ? text : "";
     }
-    /// A window of macOS is a native target: there is nothing to prove nor to choose.
+    /// A window of macOS or a view of iOS is a native target: there is nothing to prove nor to choose.
     [[nodiscard]] webfront::graphics::ImportProbe importProbe() const {
         return {};
     }

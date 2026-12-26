@@ -21,6 +21,7 @@
     #include <string_view>
     #include <vector>
 
+    #include <dlfcn.h>
     #include <objc/message.h>
     #include <objc/runtime.h>
 
@@ -51,6 +52,15 @@ public:
         send<void>(pool, "release");
     }
 };
+
+/// The Metal device of this machine, without linking Metal: null when it has none. Retained.
+inline id systemDevice() {
+    static const auto create = [] {
+        void* metal = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_LAZY | RTLD_LOCAL);
+        return metal ? reinterpret_cast<id (*)()>(dlsym(metal, "MTLCreateSystemDefaultDevice")) : nullptr;
+    }();
+    return create ? create() : nullptr;
+}
 
 /// The compute pipeline of the function `name` of a shader on this device, or null and why.
 inline id makePipeline(id device, std::string_view shader, const char* name, std::string& why) {

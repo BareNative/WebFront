@@ -172,7 +172,8 @@ public:
     virtual SessionResult resume()  = 0;
     /// For a system that takes the surface back when its callback returns (Android's `surfaceDestroyed`): after `surfaceLost()`, or
     /// after the session left this container, waits, at most `timeout`, until the surface of `generation` is released. `idle` is the only
-    /// answer that allows the callback to return. It names a generation, so that a session presenting elsewhere by now is not waited for.
+    /// answer that allows the callback to return. After `suspend()`, for a system that only forbids the GPU (UIKit in the background), the
+    /// surface stays the host's and `idle` says that nobody borrows it. It names a generation, so that a session presenting elsewhere by now is not waited for.
     virtual std::expected<IdleStatus, SessionError> awaitRelease(Generation generation, std::chrono::milliseconds timeout) = 0;
 };
 

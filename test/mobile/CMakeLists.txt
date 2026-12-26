@@ -26,7 +26,7 @@ set(MOBILE_TESTS
     WebLinkTests.cpp ChannelTransportTests.cpp DirectResourcesTests.cpp DirectBridgeTests.cpp JsFunctionSenderTests.cpp
     ApplicationTaskTests.cpp DeferredCallTests.cpp StructuredShutdownTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp
     EmbeddedCoreAssetsTests.cpp GraphicsMobileTests.cpp UIKitFrontendTests.cpp AndroidSessionTests.cpp AndroidSceneTests.cpp AndroidInputTests.cpp
-    AndroidFrontendTests.cpp)
+    UIKitSceneTests.cpp AndroidFrontendTests.cpp)
 list(TRANSFORM MOBILE_TESTS PREPEND "${_unit}/")
 
 add_executable(webfront_mobile_tests ${MOBILE_TESTS})
@@ -61,6 +61,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   target_link_libraries(webfront_uikit_lifecycle PRIVATE WebFront WebFront_warnings WebFront_options)
   webfront_link_uikit(webfront_uikit_lifecycle)
   webfront_uikit_bundle(webfront_uikit_lifecycle IDENTIFIER org.webfront.tests.uikit-lifecycle)
+endif()
+
+# A native scene with the page over it or beside it, drawn by the Metal engine of the example (UIKitSurface.hpp, RunUIKitScene.sh).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  configure_file("${CMAKE_CURRENT_LIST_DIR}/../../js/regions/index.mjs" "${CMAKE_CURRENT_BINARY_DIR}/scene/regions.mjs" COPYONLY)
+  set(_scene_page app/uikit-scene.html app/uikit-scene.mjs "${CMAKE_CURRENT_BINARY_DIR}/scene/regions.mjs")
+  add_executable(webfront_uikit_scene app/UIKitScene.cpp ${_scene_page})
+  set_source_files_properties(${_scene_page} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  target_include_directories(webfront_uikit_scene PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../examples")
+  target_link_libraries(webfront_uikit_scene PRIVATE WebFront WebFront_warnings WebFront_options)
+  webfront_link_uikit(webfront_uikit_scene)
+  webfront_uikit_bundle(webfront_uikit_scene IDENTIFIER org.webfront.tests.uikit-scene)
 endif()
 
 # The C++ of a SwiftUI application, which RunIosSwiftUI.sh links with its Swift (docs/IOS.md).

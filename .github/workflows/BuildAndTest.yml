@@ -622,6 +622,8 @@ jobs:
         run: test/mobile/RunUIKitDirectView.sh "$PWD/build-ios/webfront_uikit_direct_view.app" "${{ steps.simulator.outputs.udid }}"
       - name: Lost web process, background and foreground
         run: test/mobile/RunUIKitLifecycle.sh "$PWD/build-ios/webfront_uikit_lifecycle.app" "${{ steps.simulator.outputs.udid }}"
+      - name: Native scene with the page over it and beside it
+        run: test/mobile/RunUIKitScene.sh "$PWD/build-ios/webfront_uikit_scene.app" "${{ steps.simulator.outputs.udid }}"
       - name: Page in a SwiftUI application
         run: test/mobile/RunIosSwiftUI.sh "$PWD/build-ios" "${{ steps.simulator.outputs.udid }}"
 

@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- A native Metal scene in a UIKit view controller, with the page over it or beside it: `frontend/UIKitSurface.hpp` lends a `CAMetalLayer` to your engine through the background, resizes and a new controller, `graphics::MetalPresenter` presents into it, and the touches outside the regions of the page go to the engine ([iOS](IOS.md#a-native-scene-with-the-page), #904)
 - On Android, the contacts over a native scene are split between the page and the engine by the regions the page publishes, one finger at a time: `Scene::routeInputs()` takes the router as on the desktop, for fingers, a pen, a mouse and a wheel ([Android](ANDROID.md#a-native-scene-with-the-page), #904)
 - An engine can draw under the panels of the page, as frosted glass: a region tagged with `data-webfront-region-tag` is published with its box, corner radius and opacity, `RegionChannel::onRegions()` gives them to the application, and `publishRegions(webFront, {follow: 'animations'})` follows a transition at each frame ([native rendering](NATIVE_RENDERING.md#drawing-under-the-panels-of-the-page), #1226)
 - The native rendering example draws frosted glass under its panel, which it follows as it slides, in Vulkan and in Metal ([example](NATIVE_RENDERING_EXAMPLE.md#frosted-glass-under-a-panel), #1226)
