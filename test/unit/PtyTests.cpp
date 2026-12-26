@@ -331,6 +331,21 @@ const Scenario ptyReopen{"PTY resumes output when the live child reopens its sla
                              require(output.exit == 0);
                          }};
 
+// On macOS, a session leader that exits waits for its terminal to be read or closed, and SIGKILL does not end that wait.
+const Scenario ptyFarewell{"PTY hangs up a child that still writes as it leaves", [] {
+                               Pty        terminal({
+                                   .argv        = {probe(), "farewell"},
+                                   .directory   = {},
+                                   .environment = {},
+                                   .size        = {}
+                               });
+                               Transcript output;
+                               output.until(terminal, "FAREWELL_READY");
+                               terminal.hangUp();
+                               output.until(terminal, "");
+                               require(output.exit == 0);
+                           }};
+
 const Scenario ptyOrphan{"PTY cleans up a foreground group that ignores SIGHUP after the session leader exits", [] {
                              Pty        terminal({
                                  .argv        = {probe(), "orphan"},

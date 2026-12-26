@@ -131,6 +131,16 @@ int main(int argc, char** argv) {
         }
         return ::write(STDOUT_FILENO, "COMPLETE", 8) == 8 ? 0 : 5;
     }
+    if (mode == "farewell") {
+        // Leaves output that nobody reads any more: only async-signal-safe calls in the handler.
+        std::signal(SIGHUP, [](int) {
+            const auto count = ::write(STDOUT_FILENO, "FAREWELL\n", 9);
+            ::_exit(count == 9 ? 0 : 1);
+        });
+        say("FAREWELL_READY\n");
+        std::this_thread::sleep_for(30s);
+        return 2;
+    }
     if (mode == "reopen") {
         const char* name = ::ttyname(STDIN_FILENO);
         if (!name)
