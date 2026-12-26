@@ -10,6 +10,7 @@
 // swapchain, close-in-flight, target-lost, command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan device
 
 #include "../../examples/native-rendering/WinWindow.hpp"
+#include "../driver/TestPort.hpp"
 #include "InputRegression.hpp"
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/WebView2Surface.hpp>
@@ -174,7 +175,7 @@ private:
 gfx::AttachOptions attachOptions() {
     return {
         .capabilities = {.preferred = {gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit}, .fallbacks = {}},
-        .url          = "http://127.0.0.1:9002/",
+        .url          = webfront::testdriver::unservedPage,
         .proofs       = {},
         .listener     = {}
     };
@@ -1039,7 +1040,7 @@ int command() {
 gfx::AttachOptions overlayAttach() {
     return {
         .capabilities = {.preferred = {gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}, .fallbacks = {}},
-        .url          = "http://127.0.0.1:9002/",
+        .url          = webfront::testdriver::unservedPage,
         .proofs       = {},
         .listener     = {}
     };

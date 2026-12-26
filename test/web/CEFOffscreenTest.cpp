@@ -7,6 +7,7 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: requires WEBFRONT_EMBED_CEF and a display; one CEF per process, so one program runs every step in order
 
+#include "../driver/TestPort.hpp"
 #include "OffscreenFixture.hpp"
 #include <webfront/components/graphics/Session.hpp>
 #include <webfront/frontend/CEFOffscreen.hpp>
@@ -183,7 +184,7 @@ int run() {
 
     // A first page that cannot be loaded is reported, and nothing is offered for it.
     {
-        const std::string nowhere = "http://127.0.0.1:1/";
+        const std::string nowhere = webfront::testdriver::unservedPage;
         auto unreachable = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, exchange, webfront::detail::BoundContentPolicy{nowhere, {}});
         auto failing     = graphics::Session::attach(loop.runtime->executor(), unreachable, {.capabilities = wanted, .url = nowhere});
         require(failing.has_value(), "the unreachable view was not mounted");

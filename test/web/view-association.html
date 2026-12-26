@@ -21,12 +21,12 @@
                 const script = await webFront.cppFunction("associationScript")(address);
                 const target = {};
                 target.top = target;
-                const origin = new URL(`http://[${address}]:9002/`).origin;
+                const origin = new URL(`http://[${address}]:4321/`).origin;
                 new Function("window", "location", script)(target, {origin});
                 if (target.__webfrontView !== "a".repeat(64)) throw new Error(`association failed for ${origin}`);
                 const foreign = {};
                 foreign.top = foreign;
-                new Function("window", "location", script)(foreign, {origin: origin.replace(":9002", ":9003")});
+                new Function("window", "location", script)(foreign, {origin: origin.replace(":4321", ":4322")});
                 if ("__webfrontView" in foreign) throw new Error("a foreign origin received the secret");
             }
             await webFront.cppFunction("originsChecked")();

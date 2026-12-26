@@ -8,6 +8,7 @@
 // LLM: macOS only; each case expects a precise diagnostic
 
 #include "../driver/TestFrontend.hpp"
+#include "../driver/TestPort.hpp"
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/WebFront.hpp>
 
@@ -214,7 +215,7 @@ void redirectPolicy() {
 void settings() {
     Object pool(send(type("NSAutoreleasePool"), "new"));
     for (const bool enabled : {false, true}) {
-        Session session("http://127.0.0.1:9002/",
+        Session session(webfront::testdriver::unservedPage,
                         {
                             .contentPolicy = {.devToolsEnabled = enabled, .contextMenusEnabled = enabled},
                             .visible       = webfront::testdriver::visibleWindows,
@@ -241,7 +242,7 @@ void translucentBackground() {
              {"#123456ff", false}
     }) {
         Session session(
-            "http://127.0.0.1:9002/",
+            webfront::testdriver::unservedPage,
             {.window = {.background = colour}, .visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
         session.create();
         require(static_cast<bool>(send<BOOL>(session.window, "isOpaque")) != translucent,
@@ -380,7 +381,7 @@ void missingResponse() {
 
 void committedNavigation() {
     Object  pool(send(type("NSAutoreleasePool"), "new"));
-    Session session("http://127.0.0.1:9002/", {.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
+    Session session(webfront::testdriver::unservedPage, {.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
     session.create();
     bool notified               = false;
     session.navigationCancelled = [&] {
@@ -391,7 +392,7 @@ void committedNavigation() {
     session.rejectNavigation("initial navigation was denied by contentPolicy");
     send<void>(session.delegate, "webView:didFailNavigation:withError:", session.view, static_cast<id>(nullptr), static_cast<id>(nullptr));
     require(notified && !session.loaded && !session.closed && !session.failure, "A denied later navigation closed the committed document");
-    Session initial("http://127.0.0.1:9002/", {.visible = false});
+    Session initial(webfront::testdriver::unservedPage, {.visible = false});
     initial.rejectNavigation("initial navigation was denied by contentPolicy");
     require(initial.closed && initial.failure, "A denied initial navigation was not reported");
 }
@@ -887,14 +888,14 @@ void navigationDiagnostic() {
 // The window is nearly transparent until the initial document has loaded; without that signal the delay shows it.
 void loadRevealPresentation(bool delayOnly) {
     Object                                                                     pool(send(type("NSAutoreleasePool"), "new"));
-    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
         std::stop_callback cleanup(stop, [&] {
             server.stop();
         });
         server.run();
     });
-    Session session("http://127.0.0.1:9002/first-frame.html", {.window = {.background = "#123456"}, .visible = true});
+    Session session("http://127.0.0.1:" + server.port() + "/first-frame.html", {.window = {.background = "#123456"}, .visible = true});
     session.revealOnLoad = !delayOnly;
     session.presentDelay = delayOnly ? 1.0 : 60.0;  // the load, not the delay, must show the window
     session.create();
