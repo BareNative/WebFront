@@ -5,11 +5,15 @@
 // WebFront — tests/web
 // Role: The stage of the native rendering example in a real window, one source for the three systems: its engine, its page and its window.
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes frame, scene, scene-copy, hud, command, fullscreen, satellite, loss, close, absent; exit 77 when the machine lacks what a mode proves
+// LLM: modes frame, scene, scene-copy, hud, glass, command, fullscreen, satellite, loss, close, absent; exit 77 when the machine lacks what a mode proves
 
 #include "../../examples/native-rendering/SceneStage.hpp"
+#if defined(__linux__)
+    #include "TransitionCost.hpp"
+#endif
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -85,6 +89,29 @@ int frame() {
         std::cout << engine.deviceName() << ", load " << load << ": " << wrong << " of " << written->size() << " pixels differ\n";
         if (wrong * 100 > static_cast<int>(written->size()) * 2)
             throw std::runtime_error("the frame of the engine is not the scene");
+
+        // The glass under two panels that overlap, one of them half closed, and one out of the image: nothing else changes.
+        const std::vector<nativerender::GlassPanel> panels{
+            {.x = 20.5F, .y = 30, .width = 150, .height = 120, .radius = 16, .opacity = 1, .blur = 14},
+            {.x = -40, .y = 100, .width = 180.25F, .height = 90, .radius = 0, .opacity = 0.4F, .blur = 9},
+            {.x = 400, .y = 10, .width = 50, .height = 50}
+        };
+        engine.setGlass(panels);
+        const auto glazed = engine.renderToMemory(asked);
+        engine.setGlass({});
+        if (!glazed)
+            throw std::runtime_error("no frame with glass: " + glazed.error());
+        auto expected = *written;
+        for (const auto& panel : panels)
+            nativerender::drawGlass(expected, *written, asked.ball.width, asked.ball.height, panel);
+        int off = 0, changed = 0;
+        for (std::size_t index = 0; index < expected.size(); ++index) {
+            off     += differ((*glazed)[index], expected[index], 2) ? 1 : 0;
+            changed += expected[index] != (*written)[index] ? 1 : 0;
+        }
+        std::cout << "glass: " << off << " of " << changed << " pixels differ from the reference\n";
+        if (changed < 20000 || off * 200 > changed)
+            throw std::runtime_error("the glass of the engine is not the one of the reference");
     }
     return 0;
 }
@@ -94,8 +121,9 @@ struct Area {
     double left{0}, top{0}, right{0}, bottom{0};
 };
 std::vector<Area> hudAreas(scene::Window& window) {
-    const auto text = window.evaluate("[...document.querySelectorAll('#native-scene .box, #hud-mark')].map((e) => { const r = e.getBoundingClientRect(); "
-                                      "return [r.left - 2, r.top - 2, r.right + 2, r.bottom + 2].join(' '); }).join(' ')");
+    const auto text = window.evaluate(
+        "[...document.querySelectorAll('#native-scene .box, #hud-mark, #native-panel')].map((e) => { const r = e.getBoundingClientRect(); "
+        "return [r.left - 2, r.top - 2, r.right + 2, r.bottom + 2].join(' '); }).join(' ')");
     std::vector<Area>  areas;
     std::istringstream values{text.value_or("")};
     for (Area area; values >> area.left >> area.top >> area.right >> area.bottom;)
@@ -177,6 +205,75 @@ int drawn(const StageOptions& options) {
     if (notOffered)
         std::cout << "skipped: this machine does not import the images of the engine\n";
     return notOffered ? 77 : status;
+}
+
+/// The panel of the page slides out and in: the engine is told where it is by the regions alone, at each step, and draws its glass
+/// under it, none once it is closed.
+int glass() {
+    StageOptions options;
+    options.mode = nativerender::Mode::staticHud;
+    return nativerender::runSceneStage(options, [](SceneStage& stage) -> std::string {
+        std::vector<nativerender::GlassPanel> seen;  // the changes, in order
+        const auto                            follow = [&](const std::function<bool()>& done) {
+            return pumpUntil(stage.window, [&] {
+                if (const auto now = stage.engine.glassUnder(); now.size() > 1)
+                    return true;  // one panel is tagged
+                else if (const auto panel = now.empty() ? nativerender::GlassPanel{.opacity = 0} : now.front(); seen.empty() || seen.back() != panel)
+                    seen.push_back(panel);
+                return done();
+            });
+        };
+        const auto place = [&] {
+            const auto text = stage.window.evaluate("(() => { const r = document.querySelector('#native-scene .box').getBoundingClientRect(); return [r.left, "
+                                                    "r.top, r.width, r.height, innerWidth, document.querySelector('#native-scene .box').matches('.closed')]"
+                                                    ".map(Number).join(' '); })()",
+                                                    2s);
+            std::istringstream    values{text.value_or("")};
+            std::array<double, 6> read{};
+            for (auto& value : read)
+                values >> value;
+            return read;
+        };
+        const auto under = [&] {
+            const auto [left, top, width, height, view, closed] = place();
+            const auto geometry                                 = stage.window.surface().snapshot().geometry;
+            if (seen.empty() || !geometry || view <= 0 || closed != 0)
+                return false;
+            const auto  scale   = geometry->pixels().width / view;
+            const auto& panel   = seen.back();
+            const auto  matches = [&](float drawn, double shown) {
+                return std::abs(static_cast<double>(drawn) - shown * scale) < 1;
+            };
+            return panel.opacity >= 1 && matches(panel.x, left) && matches(panel.y, top) && matches(panel.width, width) && matches(panel.height, height)
+                   && matches(panel.radius, 12);
+        };
+        if (!follow(under))
+            return "the engine was not told where the panel is";
+        const auto press = [&] {
+            seen.erase(seen.begin(), seen.end() - 1);
+            static_cast<void>(stage.window.evaluate("document.querySelector('#native-panel').click(); 'ok'", 2s));
+        };
+        const auto between = [&] {
+            return std::ranges::count_if(seen, [](const auto& panel) {
+                return panel.opacity > 0 && panel.opacity < 1;
+            });
+        };
+        press();
+        if (!follow([&] {
+                return seen.back().opacity <= 0;
+            }))
+            return "the glass stays under a panel that closed";
+        std::cout << between() << " steps while it closed\n";
+        if (between() < 2 || !std::ranges::is_sorted(seen, std::ranges::greater{}, &nativerender::GlassPanel::opacity))
+            return "the glass did not follow the panel that closed";
+        press();
+        if (!follow(under))
+            return "the glass did not come back under the panel";
+        std::cout << between() << " steps while it opened\n";
+        if (between() < 2)
+            return "the glass did not follow the panel that opened";
+        return {};
+    });
 }
 
 /// The commands of the page reach the scene, and one that is out of range rejects its Promise and changes nothing.
@@ -335,6 +432,8 @@ int main(int argc, char** argv) {
             options.mode = nativerender::Mode::staticHud;
             return drawn(options);
         }
+        if (mode == "glass")
+            return glass();
         if (mode == "command")
             return command();
         if (mode == "fullscreen")
@@ -347,7 +446,11 @@ int main(int argc, char** argv) {
             return close();
         if (mode == "absent")
             return absent();
-        std::cerr << "usage: native_scene_stage <frame|scene|scene-copy|hud|command|fullscreen|satellite|loss|close|absent>\n";
+#if defined(__linux__)
+        if (mode == "transition-cost")  // a measure, by hand
+            return transitioncost::run();
+#endif
+        std::cerr << "usage: native_scene_stage <frame|scene|scene-copy|hud|glass|command|fullscreen|satellite|loss|close|absent>\n";
         return 2;
     } catch (const std::exception& error) {
         std::cerr << "FAILED: " << error.what() << '\n';

@@ -14,6 +14,8 @@
 
 #include "BoingShaderSpirv.hpp"
 #include "Engine.hpp"
+#include "GlassPanel.hpp"
+#include "GlassShaderSpirv.hpp"
 #include "SceneControls.hpp"
 #include <webfront/components/graphics/VulkanPresenter.hpp>
 
@@ -50,6 +52,7 @@ public:
                 clear(slot);
             on<PFN_vkDestroyDescriptorPool>("vkDestroyDescriptorPool")(device, descriptors, nullptr);
             on<PFN_vkDestroyPipeline>("vkDestroyPipeline")(device, pipeline, nullptr);
+            on<PFN_vkDestroyPipeline>("vkDestroyPipeline")(device, glassPipeline, nullptr);
             on<PFN_vkDestroyPipelineLayout>("vkDestroyPipelineLayout")(device, layout, nullptr);
             on<PFN_vkDestroyDescriptorSetLayout>("vkDestroyDescriptorSetLayout")(device, setLayout, nullptr);
             on<PFN_vkDestroyCommandPool>("vkDestroyCommandPool")(device, pool, nullptr);
@@ -64,7 +67,7 @@ public:
         if (auto missing = makeDevice(); !missing.empty())
             return missing;
         if (!makePipeline())
-            return "the device refused the compute shader of the scene";
+            return "the device refused the compute shaders of the scene";
         auto made = webfront::graphics::VulkanPresenter::create({.getInstanceProcAddr = get,
                                                                  .instance            = instance,
                                                                  .physicalDevice      = physical,
@@ -90,6 +93,16 @@ public:
         presenter->presentAs(presentation);
     }
 
+    /// The panels of the page under which the next frames have frosted glass. Any thread.
+    void setGlass(std::vector<GlassPanel> panels) {
+        const std::scoped_lock lock{mutex};
+        glass = std::move(panels);
+    }
+    [[nodiscard]] std::vector<GlassPanel> glassUnder() const {
+        const std::scoped_lock lock{mutex};
+        return glass;
+    }
+
     void submitTo(const Frame& frame, webfront::graphics::Lease lease, std::function<void()> done) override {
         const auto index = freeSlot();
         if (!index)
@@ -103,7 +116,7 @@ public:
         }
         // The same queue as the presenter's, which copies the buffer after this command.
         const auto shown = presenter->present(std::move(lease),
-                                              webfront::graphics::VulkanBuffer{.buffer = slot.buffer, .width = width, .height = height},
+                                              webfront::graphics::VulkanBuffer{.buffer = slot.image.buffer, .width = width, .height = height},
                                               [this, index = *index, scene = frame.ball, done] {
                                                   {
                                                       const std::scoped_lock lock{mutex};
@@ -137,10 +150,10 @@ public:
         std::vector<std::uint32_t> pixels(count);
         void*                      mapped = nullptr;
         const bool                 read   = record(slot, frame, true) && finished(slot)
-                                            && on<PFN_vkMapMemory>("vkMapMemory")(device, slot.memory, 0, VK_WHOLE_SIZE, 0, &mapped) == VK_SUCCESS;
+                                            && on<PFN_vkMapMemory>("vkMapMemory")(device, slot.image.memory, 0, VK_WHOLE_SIZE, 0, &mapped) == VK_SUCCESS;
         if (read && mapped) {
             std::memcpy(pixels.data(), mapped, count * sizeof(std::uint32_t));
-            on<PFN_vkUnmapMemory>("vkUnmapMemory")(device, slot.memory);
+            on<PFN_vkUnmapMemory>("vkUnmapMemory")(device, slot.image.memory);
         }
         giveBack(*index);
         if (!read)
@@ -170,17 +183,22 @@ private:
     /// The bytes that the windows of the system take: those of Android have no swapchain with blue first.
     static constexpr std::uint32_t redFirst = WEBFRONT_TARGET_ANDROID ? 1 : 0;
 
-    /// The push constants of BoingScene.comp.
+    /// The push constants of BoingScene.comp. Those of GlassPanel.comp have the same size.
     struct Constants {
         std::array<float, 4>         ball;
         std::array<float, 4>         light;
         std::array<std::uint32_t, 4> size;
     };
+    static_assert(sizeof(Constants) == sizeof(GlassPass::Constants));
+    struct Storage {
+        VkBuffer       buffer{nullptr};
+        VkDeviceMemory memory{nullptr};
+        VkDeviceSize   bytes{0};
+        bool           readable{false};
+    };
     struct Slot {
-        VkBuffer        buffer{nullptr};
-        VkDeviceMemory  memory{nullptr};
-        VkDeviceSize    bytes{0};
-        bool            readable{false};
+        Storage         image{};
+        Storage         copy{};  ///< Of the image, for the glass: only once a panel needs it.
         VkDescriptorSet set{nullptr};
         VkCommandBuffer commands{nullptr};
         VkFence         fence{nullptr};
@@ -285,15 +303,39 @@ private:
         return std::nullopt;
     }
 
+    /// The pipeline of a shader, null when the device refuses it.
+    [[nodiscard]] VkPipeline compile(const std::uint32_t* words, std::size_t bytes) const {
+        VkShaderModuleCreateInfo code{};
+        code.sType            = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        code.codeSize         = bytes;
+        code.pCode            = words;
+        VkShaderModule module = nullptr;
+        if (on<PFN_vkCreateShaderModule>("vkCreateShaderModule")(device, &code, nullptr, &module) != VK_SUCCESS)
+            return nullptr;
+        VkComputePipelineCreateInfo compute{};
+        compute.sType        = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        compute.stage.sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        compute.stage.stage  = VK_SHADER_STAGE_COMPUTE_BIT;
+        compute.stage.module = module;
+        compute.stage.pName  = "main";
+        compute.layout       = layout;
+        VkPipeline result    = nullptr;
+        const auto made      = on<PFN_vkCreateComputePipelines>("vkCreateComputePipelines")(device, nullptr, 1, &compute, nullptr, &result);
+        on<PFN_vkDestroyShaderModule>("vkDestroyShaderModule")(device, module, nullptr);
+        return made == VK_SUCCESS ? result : nullptr;
+    }
     [[nodiscard]] bool makePipeline() {
-        VkDescriptorSetLayoutBinding binding{};
-        binding.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        binding.descriptorCount = 1;
-        binding.stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT;
+        std::array<VkDescriptorSetLayoutBinding, 2> bindings{};  // the image, and its copy that the glass reads
+        for (std::uint32_t index = 0; index < bindings.size(); ++index) {
+            bindings[index].binding         = index;
+            bindings[index].descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            bindings[index].descriptorCount = 1;
+            bindings[index].stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT;
+        }
         VkDescriptorSetLayoutCreateInfo sets{};
         sets.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        sets.bindingCount = 1;
-        sets.pBindings    = &binding;
+        sets.bindingCount = static_cast<std::uint32_t>(bindings.size());
+        sets.pBindings    = bindings.data();
         const VkPushConstantRange  constants{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Constants)};
         VkPipelineLayoutCreateInfo layouts{};
         layouts.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -301,15 +343,10 @@ private:
         layouts.pSetLayouts            = &setLayout;
         layouts.pushConstantRangeCount = 1;
         layouts.pPushConstantRanges    = &constants;
-        VkShaderModuleCreateInfo code{};
-        code.sType                        = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        code.codeSize                     = sizeof(shaders::boingScene);
-        code.pCode                        = shaders::boingScene;
-        VkShaderModule             module = nullptr;
-        VkDescriptorPoolSize const size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, static_cast<std::uint32_t>(slots.size())};
+        VkDescriptorPoolSize const size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, static_cast<std::uint32_t>(slots.size() * bindings.size())};
         VkDescriptorPoolCreateInfo ofSets{};
         ofSets.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        ofSets.maxSets       = size.descriptorCount;
+        ofSets.maxSets       = static_cast<std::uint32_t>(slots.size());
         ofSets.poolSizeCount = 1;
         ofSets.pPoolSizes    = &size;
         VkCommandPoolCreateInfo ofCommands{};
@@ -319,19 +356,11 @@ private:
         if (on<PFN_vkCreateDescriptorSetLayout>("vkCreateDescriptorSetLayout")(device, &sets, nullptr, &setLayout) != VK_SUCCESS
             || on<PFN_vkCreatePipelineLayout>("vkCreatePipelineLayout")(device, &layouts, nullptr, &layout) != VK_SUCCESS
             || on<PFN_vkCreateDescriptorPool>("vkCreateDescriptorPool")(device, &ofSets, nullptr, &descriptors) != VK_SUCCESS
-            || on<PFN_vkCreateCommandPool>("vkCreateCommandPool")(device, &ofCommands, nullptr, &pool) != VK_SUCCESS
-            || on<PFN_vkCreateShaderModule>("vkCreateShaderModule")(device, &code, nullptr, &module) != VK_SUCCESS)
+            || on<PFN_vkCreateCommandPool>("vkCreateCommandPool")(device, &ofCommands, nullptr, &pool) != VK_SUCCESS)
             return false;
-        VkComputePipelineCreateInfo compute{};
-        compute.sType        = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        compute.stage.sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        compute.stage.stage  = VK_SHADER_STAGE_COMPUTE_BIT;
-        compute.stage.module = module;
-        compute.stage.pName  = "main";
-        compute.layout       = layout;
-        const auto made      = on<PFN_vkCreateComputePipelines>("vkCreateComputePipelines")(device, nullptr, 1, &compute, nullptr, &pipeline);
-        on<PFN_vkDestroyShaderModule>("vkDestroyShaderModule")(device, module, nullptr);
-        if (made != VK_SUCCESS)
+        pipeline      = compile(shaders::boingScene, sizeof(shaders::boingScene));
+        glassPipeline = compile(shaders::glassPanel, sizeof(shaders::glassPanel));
+        if (!pipeline || !glassPipeline)
             return false;
         for (auto& slot : slots) {
             VkDescriptorSetAllocateInfo set{};
@@ -384,8 +413,10 @@ private:
 
     void clear(Slot& slot) {
         on<PFN_vkDestroyFence>("vkDestroyFence")(device, slot.fence, nullptr);
-        on<PFN_vkDestroyBuffer>("vkDestroyBuffer")(device, slot.buffer, nullptr);
-        on<PFN_vkFreeMemory>("vkFreeMemory")(device, slot.memory, nullptr);
+        for (const auto& storage : {slot.image, slot.copy}) {
+            on<PFN_vkDestroyBuffer>("vkDestroyBuffer")(device, storage.buffer, nullptr);
+            on<PFN_vkFreeMemory>("vkFreeMemory")(device, storage.memory, nullptr);
+        }
     }
     /// Waits for the commands of the slot: a frame that the presenter refused may still be drawn.
     [[nodiscard]] bool finished(Slot& slot) {
@@ -394,19 +425,20 @@ private:
         slot.pending = false;
         return true;
     }
-    [[nodiscard]] bool makeBuffer(Slot& slot, VkDeviceSize bytes, bool readable) {
-        if (slot.buffer && slot.bytes == bytes && slot.readable == readable)
+    /// The buffer behind `binding` of the shaders of the slot.
+    [[nodiscard]] bool makeBuffer(const Slot& slot, Storage& storage, std::uint32_t binding, VkDeviceSize bytes, bool readable) {
+        if (storage.buffer && storage.bytes == bytes && storage.readable == readable)
             return true;
-        on<PFN_vkDestroyBuffer>("vkDestroyBuffer")(device, std::exchange(slot.buffer, nullptr), nullptr);
-        on<PFN_vkFreeMemory>("vkFreeMemory")(device, std::exchange(slot.memory, nullptr), nullptr);
+        on<PFN_vkDestroyBuffer>("vkDestroyBuffer")(device, std::exchange(storage.buffer, nullptr), nullptr);
+        on<PFN_vkFreeMemory>("vkFreeMemory")(device, std::exchange(storage.memory, nullptr), nullptr);
         VkBufferCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         info.size  = bytes;
-        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-        if (on<PFN_vkCreateBuffer>("vkCreateBuffer")(device, &info, nullptr, &slot.buffer) != VK_SUCCESS)
+        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        if (on<PFN_vkCreateBuffer>("vkCreateBuffer")(device, &info, nullptr, &storage.buffer) != VK_SUCCESS)
             return false;
         VkMemoryRequirements needs{};
-        on<PFN_vkGetBufferMemoryRequirements>("vkGetBufferMemoryRequirements")(device, slot.buffer, &needs);
+        on<PFN_vkGetBufferMemoryRequirements>("vkGetBufferMemoryRequirements")(device, storage.buffer, &needs);
         VkPhysicalDeviceMemoryProperties memory{};
         call<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties")(physical, &memory);
         const VkMemoryPropertyFlags wanted = readable ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
@@ -418,15 +450,16 @@ private:
         allocate.sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         allocate.allocationSize  = needs.size;
         allocate.memoryTypeIndex = type;
-        if (type == memory.memoryTypeCount || on<PFN_vkAllocateMemory>("vkAllocateMemory")(device, &allocate, nullptr, &slot.memory) != VK_SUCCESS
-            || on<PFN_vkBindBufferMemory>("vkBindBufferMemory")(device, slot.buffer, slot.memory, 0) != VK_SUCCESS)
+        if (type == memory.memoryTypeCount || on<PFN_vkAllocateMemory>("vkAllocateMemory")(device, &allocate, nullptr, &storage.memory) != VK_SUCCESS
+            || on<PFN_vkBindBufferMemory>("vkBindBufferMemory")(device, storage.buffer, storage.memory, 0) != VK_SUCCESS)
             return false;
-        slot.bytes    = bytes;
-        slot.readable = readable;
-        const VkDescriptorBufferInfo whole{slot.buffer, 0, VK_WHOLE_SIZE};
+        storage.bytes    = bytes;
+        storage.readable = readable;
+        const VkDescriptorBufferInfo whole{storage.buffer, 0, VK_WHOLE_SIZE};
         VkWriteDescriptorSet         write{};
         write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         write.dstSet          = slot.set;
+        write.dstBinding      = binding;
         write.descriptorCount = 1;
         write.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         write.pBufferInfo     = &whole;
@@ -437,7 +470,11 @@ private:
     /// Submits the drawing of `frame` in the buffer of the slot.
     [[nodiscard]] bool record(Slot& slot, const Frame& frame, bool readable) {
         const auto width = static_cast<std::uint32_t>(frame.ball.width), height = static_cast<std::uint32_t>(frame.ball.height);
-        if (!finished(slot) || !makeBuffer(slot, VkDeviceSize{width} * height * 4, readable))
+        const auto bytes = VkDeviceSize{width} * height * 4;
+        if (!finished(slot) || !makeBuffer(slot, slot.image, 0, bytes, readable))
+            return false;
+        const auto panels = glassPasses(glassUnder(), width, height);
+        if (!panels.empty() && !makeBuffer(slot, slot.copy, 1, bytes, false))
             return false;
         on<PFN_vkResetFences>("vkResetFences")(device, 1, &slot.fence);
         on<PFN_vkResetCommandBuffer>("vkResetCommandBuffer")(slot.commands, 0);
@@ -455,19 +492,33 @@ private:
         on<PFN_vkCmdBindPipeline>("vkCmdBindPipeline")(slot.commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         on<PFN_vkCmdBindDescriptorSets>("vkCmdBindDescriptorSets")(slot.commands, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &slot.set, 0, nullptr);
         on<PFN_vkCmdPushConstants>("vkCmdPushConstants")(slot.commands, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
-        const auto written = [&](VkPipelineStageFlags to, VkAccessFlags access) {
+        const auto after = [&](VkPipelineStageFlags from, VkAccessFlags wrote, VkPipelineStageFlags to, VkAccessFlags access) {
             VkMemoryBarrier barrier{};
             barrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-            barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            barrier.srcAccessMask = wrote;
             barrier.dstAccessMask = access;
-            on<PFN_vkCmdPipelineBarrier>(
-                "vkCmdPipelineBarrier")(slot.commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, to, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+            on<PFN_vkCmdPipelineBarrier>("vkCmdPipelineBarrier")(slot.commands, from, to, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+        };
+        const auto written = [&](VkPipelineStageFlags to, VkAccessFlags access) {
+            after(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, to, access);
         };
         // The load of the frame is how many times the shading is done: the last pass is the image.
         for (std::uint32_t pass = 0; pass < std::max(1U, frame.passes); ++pass) {
             if (pass > 0)
                 written(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
             on<PFN_vkCmdDispatch>("vkCmdDispatch")(slot.commands, (width + 7) / 8, (height + 7) / 8, 1);
+        }
+        if (!panels.empty()) {  // each panel reads the scene without any
+            written(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+            const VkBufferCopy whole{0, 0, bytes};
+            on<PFN_vkCmdCopyBuffer>("vkCmdCopyBuffer")(slot.commands, slot.image.buffer, slot.copy.buffer, 1, &whole);
+            after(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            on<PFN_vkCmdBindPipeline>("vkCmdBindPipeline")(slot.commands, VK_PIPELINE_BIND_POINT_COMPUTE, glassPipeline);
+        }
+        for (const auto& panel : panels) {
+            written(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            on<PFN_vkCmdPushConstants>("vkCmdPushConstants")(slot.commands, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(panel.constants), &panel.constants);
+            on<PFN_vkCmdDispatch>("vkCmdDispatch")(slot.commands, panel.across, panel.down, 1);
         }
         if (readable)
             written(VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
@@ -497,6 +548,7 @@ private:
     VkDescriptorSetLayout     setLayout{nullptr};
     VkPipelineLayout          layout{nullptr};
     VkPipeline                pipeline{nullptr};
+    VkPipeline                glassPipeline{nullptr};
     VkDescriptorPool          descriptors{nullptr};
     VkCommandPool             pool{nullptr};
     std::array<Slot, 3>       slots{};
@@ -507,6 +559,7 @@ private:
     std::uint64_t               failures{0};
     std::string                 why{};
     std::optional<boing::Scene> latest{};
+    std::vector<GlassPanel>     glass{};
 
     std::optional<webfront::graphics::VulkanPresenter> presenter{};
 };

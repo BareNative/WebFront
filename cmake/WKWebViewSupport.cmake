@@ -59,8 +59,10 @@ function(webfront_add_wkwebview_tests)
         # The stage of the native rendering example, whose window is the common one: the same source on the three systems.
         add_executable(native_scene_stage "${webtest_source_dir}/NativeSceneStage.cpp")
         target_link_libraries(native_scene_stage PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
+        webfront_embed_directory(native_scene_stage "${PROJECT_SOURCE_DIR}/examples/native-rendering/ui" CLASS StageUI
+            NAMESPACE nativerender PACKAGES regions)
         add_dependencies(webtest native_scene_stage)
-        foreach(mode frame scene hud command satellite loss close)
+        foreach(mode frame scene hud glass command satellite loss close)
             add_test(NAME NativeSceneStage-${mode} COMMAND native_scene_stage ${mode})
             webfront_set_browser_test_properties("NativeSceneStage-${mode}" "${webtest_source_dir}" 90)
             set_property(TEST "NativeSceneStage-${mode}" APPEND PROPERTY SKIP_RETURN_CODE 77)

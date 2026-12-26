@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0 OR CECILL-B
+// The frosted glass that the engine draws under a panel of the page (#1226): in the rounded box of the panel, each pixel becomes the
+// mean of the image around it, as much as the panel is opaque. GlassPanel.hpp has the same computation in C++, which the test
+// `NativeSceneStage-frame` compares with this one, and MetalShader.hpp its Metal port: change them together, then regenerate
+// GlassShaderSpirv.hpp (the command is at the top of that file).
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, set = 0, binding = 0) buffer Pixels {
+    uint pixels[];  // the image, rows of `width` pixels, four bytes in any order
+};
+layout(std430, set = 0, binding = 1) readonly buffer Source {
+    uint source[];  // a copy of the image, made before the first panel
+};
+
+layout(push_constant) uniform Panel {
+    vec4  box;   // x, y, width, height, in pixels of the image
+    vec4  look;  // x: radius of the corners, y: opacity, z: radius of the blur, w: how much of the light goes through
+    uvec4 size;  // x: width, y: height of the image, z, w: the pixel where the panel starts
+} panel;
+
+const int   samples = 48;
+const float turn    = 2.39996323;  // the golden angle: the samples fill the disc evenly
+
+void main() {
+    uvec2 at = gl_GlobalInvocationID.xy + panel.size.zw;
+    if (at.x >= panel.size.x || at.y >= panel.size.y)
+        return;
+    vec2  centre  = vec2(at) + 0.5;
+    vec2  half_   = panel.box.zw * 0.5;
+    vec2  outside = abs(centre - panel.box.xy - half_) - half_ + panel.look.x;
+    float away    = length(max(outside, vec2(0.0))) + min(max(outside.x, outside.y), 0.0) - panel.look.x;
+    float shown   = clamp(0.5 - away, 0.0, 1.0) * panel.look.y;
+    if (shown <= 0.0)
+        return;
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < samples; ++i) {
+        float reach = panel.look.z * sqrt((float(i) + 0.5) / float(samples)), angle = float(i) * turn;
+        ivec2 from  = clamp(ivec2(floor(centre + reach * vec2(cos(angle), sin(angle)))), ivec2(0), ivec2(panel.size.xy) - 1);
+        sum += unpackUnorm4x8(source[uint(from.y) * panel.size.x + uint(from.x)]);
+    }
+    uint index    = at.y * panel.size.x + at.x;
+    vec4 glass    = vec4(sum.rgb / float(samples) * panel.look.w, 1.0);
+    pixels[index] = packUnorm4x8(mix(unpackUnorm4x8(pixels[index]), glass, shown));
+}

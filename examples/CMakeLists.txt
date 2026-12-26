@@ -80,6 +80,8 @@ if(WEBFRONT_ENABLE_NATIVE_RENDERING)
     get_target_property(native_scene WebFrontNativeRendering COMPILE_DEFINITIONS)
     if("WEBFRONT_NATIVE_SCENE" IN_LIST native_scene)
         set(native_scene ON)
+        # The page of the stage over the scene, and the package that says where its panels are.
+        webfront_embed_directory(WebFrontNativeRendering native-rendering/ui CLASS StageUI NAMESPACE nativerender PACKAGES regions)
         if(NOT APPLE)  # the engines of the measured stages
             target_compile_definitions(WebFrontNativeRendering PRIVATE WEBFRONT_VULKAN_ENGINE)
         endif()

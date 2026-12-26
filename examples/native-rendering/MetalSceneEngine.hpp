@@ -12,6 +12,7 @@
 #pragma once
 
 #include "Engine.hpp"
+#include "GlassPanel.hpp"
 #include "MetalScene.hpp"
 #include "SceneControls.hpp"
 #include <webfront/components/graphics/ImageSink.hpp>
@@ -40,7 +41,9 @@ public:
         interrupt();
         presenter.reset();  // waits for its frames: nothing reads the buffers any more
         for (auto& slot : slots)
-            metal::send<void>(slot.buffer, "release");
+            for (const auto buffer : {slot.buffer, slot.copy})
+                metal::send<void>(buffer, "release");
+        metal::send<void>(glassPipeline, "release");
         metal::send<void>(pipeline, "release");
         metal::send<void>(queue, "release");
         metal::send<void>(device, "release");
@@ -54,8 +57,9 @@ public:
             return "there is no Metal device on this machine";
         queue = metal::send(device, "newCommandQueue");
         std::string reason;
-        pipeline = metal::makeScenePipeline(device, reason);
-        if (!pipeline)
+        pipeline      = metal::makeScenePipeline(device, reason);
+        glassPipeline = pipeline ? metal::makeGlassPipeline(device, reason) : nullptr;
+        if (!glassPipeline)
             return reason;
         auto made = webfront::graphics::MetalPresenter::create(queue);
         if (!made)
@@ -73,6 +77,16 @@ public:
         return {};
     }
     void presentAs(webfront::graphics::Presentation) { }
+
+    /// The panels of the page under which the next frames have frosted glass. Any thread.
+    void setGlass(std::vector<GlassPanel> panels) {
+        const std::scoped_lock lock{mutex};
+        glass = std::move(panels);
+    }
+    [[nodiscard]] std::vector<GlassPanel> glassUnder() const {
+        const std::scoped_lock lock{mutex};
+        return glass;
+    }
 
     void submitTo(const Frame& frame, webfront::graphics::Lease lease, std::function<void()> done) override {
         const auto index = freeSlot();
@@ -148,6 +162,7 @@ public:
 private:
     struct Slot {
         id          buffer{nullptr};
+        id          copy{nullptr};  ///< Of the image, for the glass: only once a panel needs it.
         std::size_t bytes{0};
         bool        readable{false};
         bool        busy{false};  ///< Under `mutex`: lent to the presenter.
@@ -188,15 +203,23 @@ private:
         const auto        bytes = static_cast<std::size_t>(frame.ball.width) * static_cast<std::size_t>(frame.ball.height) * 4;
         if (!slot.buffer || slot.bytes != bytes || slot.readable != readable) {
             metal::send<void>(std::exchange(slot.buffer, nullptr), "release");
+            metal::send<void>(std::exchange(slot.copy, nullptr), "release");
             // MTLResourceStorageModeShared, or Private: the CPU never sees the pixels of a frame that is shown.
             slot.buffer   = metal::send(device, "newBufferWithLength:options:", static_cast<unsigned long>(bytes), readable ? 0UL : 2UL << 4);
             slot.bytes    = bytes;
             slot.readable = readable;
         }
+        const auto panels = glassPasses(glassUnder(), static_cast<std::uint32_t>(frame.ball.width), static_cast<std::uint32_t>(frame.ball.height));
+        if (!panels.empty() && !slot.copy) {
+            slot.copy = metal::send(device, "newBufferWithLength:options:", static_cast<unsigned long>(bytes), 2UL << 4);
+            if (!slot.copy)
+                return false;
+        }
         const auto commands = slot.buffer ? metal::send(queue, "commandBuffer") : nullptr;
         if (!commands)
             return false;
         metal::drawScene(commands, pipeline, slot.buffer, frame, frame.ball.width, frame.ball.height);
+        metal::drawGlass(commands, glassPipeline, slot.buffer, slot.copy, panels);
         metal::send<void>(commands, "commit");
         if (!readable)
             return true;
@@ -207,6 +230,7 @@ private:
     id                  device{nullptr};
     id                  queue{nullptr};
     id                  pipeline{nullptr};
+    id                  glassPipeline{nullptr};
     std::array<Slot, 3> slots{};
 
     mutable std::mutex          mutex{};
@@ -215,6 +239,7 @@ private:
     std::uint64_t               failures{0};
     std::string                 why{};
     std::optional<boing::Scene> latest{};
+    std::vector<GlassPanel>     glass{};
 
     std::optional<webfront::graphics::MetalPresenter> presenter{};
 };

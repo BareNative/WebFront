@@ -247,6 +247,11 @@ inline const std::string fullscreenPage = R"js(
 })();
 )js";
 
+/// Added to the page of a stage that serves `ui/glass.mjs` and draws glass under the panel (#1226).
+inline const std::string glassPage = R"js(
+import("/glass.mjs").catch((error) => { document.querySelector("#native-scene [name=error]").textContent = String(error && error.message || error); });
+)js";
+
 /// The page of a stage whose window is laid out for `mode`.
 [[nodiscard]] inline std::string stagePage(Mode mode) {
     auto script = scenePage + "document.querySelector('#native-scene [name=mode]').selectedIndex = " + std::to_string(static_cast<int>(mode)) + ";";
