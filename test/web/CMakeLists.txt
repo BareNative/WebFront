@@ -959,6 +959,13 @@ if(_browser_tests_available)
         webfront_add_driver_test(ProvidedPackages 0 "install|--then|check|--then|embed|ProvidedUI" ENVIRONMENT sources
             OUTPUT "Installed [0-9]+ packages.*No type errors.*Generated generated/ProvidedUI.hpp" PROJECT_DIR "${_provided_project}"
             OWN_FIXTURES REQUIRES ProvidedPackagesProject SelfBuilt TestRegistry)
+        # The same project in the pinned environment, the one a consuming project gets without asking for another (#1222).
+        set(_provided_pinned "${CMAKE_CURRENT_BINARY_DIR}/provided-packages-pinned")
+        webfront_add_web_step(ProvidedPackagesPinnedProject PROVIDES ProvidedPackagesPinnedProject COMMAND ${CMAKE_COMMAND}
+            -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/provided-packages -DPROJECT=${_provided_pinned} -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareWfProject.cmake)
+        webfront_add_driver_test(ProvidedPackagesPinned 0 "install|--then|check|--then|embed|ProvidedUI|--then|embed|ProvidedUI|--check" PINNED
+            OUTPUT "Installed [0-9]+ packages.*No type errors.*Generated generated/ProvidedUI.hpp" PROJECT_DIR "${_provided_pinned}"
+            OWN_FIXTURES REQUIRES ProvidedPackagesPinnedProject TestRegistry)
         # The Pages site keeps every version and refuses to change a published one.
         webfront_add_self_build_test(SelfBuildSite 0 "run|site|build-distribution|build-site" OUTPUT "Script site completed"
             REQUIRES SelfBuilt PROVIDES SelfStaged)
