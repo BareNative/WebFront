@@ -92,7 +92,7 @@ void sandboxRecheck() {
         "requires the sandbox");
     expectFailure(
         [] {
-            Frontend::open("9002", "index.html");
+            Frontend::open("0", "index.html");
         },
         "requires the sandbox");
 }
@@ -108,7 +108,7 @@ void workerThread() {
                 "main thread");
             expectFailure(
                 [] {
-                    Frontend::open("9002", "index.html");
+                    Frontend::open("0", "index.html");
                 },
                 "main thread");
         } catch (...) {

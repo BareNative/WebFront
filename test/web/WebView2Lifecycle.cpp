@@ -88,6 +88,18 @@ private:
     }
 };
 
+// The address of a server that listens on a port of its own, which another program of the machine cannot hold.
+template <typename ServerType>
+std::string origin(const ServerType& server) {
+    return "http://127.0.0.1:" + server.port();
+}
+
+template <typename ServerType>
+std::wstring pageUrl(const ServerType& server, std::string_view page) {
+    const auto url = origin(server) + "/" + std::string(page);
+    return {url.begin(), url.end()};  // ASCII only
+}
+
 void require(bool condition, const char* message) {
     if (!condition)
         throw std::runtime_error(message);
@@ -178,7 +190,7 @@ int startupCompletion(bool failed) {
 
 int firstFramePresentation(bool noFrame) {
     using namespace webfront::frontend::detail::webview2;
-    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
         std::stop_callback cleanup(stop, [&] {
             server.stop();
@@ -187,8 +199,8 @@ int firstFramePresentation(bool noFrame) {
     });
     Apartment                                                                  apartment;
     auto                                                                       session = makeSession();
-    session->url           = noFrame ? L"http://127.0.0.1:9002/first-frame.html?no-frame" : L"http://127.0.0.1:9002/first-frame.html";
-    session->contentPolicy = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
+    session->url           = noFrame ? pageUrl(server, "first-frame.html?no-frame") : pageUrl(server, "first-frame.html");
+    session->contentPolicy = webfront::detail::BoundContentPolicy{origin(server), {}};
     webfront::WindowOptions options;
     options.background = "#123456";
     session->createWindow(true, options);
@@ -331,7 +343,7 @@ struct RefusingController final : ICoreWebView2Controller {
 // window goes on, and its page is loaded.
 int refusedFocus() {
     using namespace webfront::frontend::detail::webview2;
-    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
         std::stop_callback cleanup(stop, [&] {
             server.stop();
@@ -340,8 +352,8 @@ int refusedFocus() {
     });
     Apartment                                                                  apartment;
     auto                                                                       session = makeSession();
-    session->url                                                                       = L"http://127.0.0.1:9002/no-bridge.html";
-    session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
+    session->url                                                                       = pageUrl(server, "no-bridge.html");
+    session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{origin(server), {}};
     session->createWindow(true);
     RefusingController refusing;
     session->viewReady = [&] {
@@ -384,7 +396,7 @@ int refusedOpacity() {
         }
     } hook;
     require(hook.handle != nullptr, "The case could not watch the creation of the window");
-    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
         std::stop_callback cleanup(stop, [&] {
             server.stop();
@@ -393,8 +405,8 @@ int refusedOpacity() {
     });
     Apartment                                                                  apartment;
     auto                                                                       session = makeSession();
-    session->url                                                                       = L"http://127.0.0.1:9002/no-bridge.html";
-    session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
+    session->url                                                                       = pageUrl(server, "no-bridge.html");
+    session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{origin(server), {}};
     session->createWindow(true);
     require(stripped == 1, "The window kept its layered style: nothing was refused");
     bool seen          = false;
@@ -452,7 +464,7 @@ struct RefusingEnvironment final : ICoreWebView2Environment {
 // The engine may refuse the view for a moment: the window asks again, and its page is loaded.
 int refusedView() {
     using namespace webfront::frontend::detail::webview2;
-    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
         std::stop_callback cleanup(stop, [&] {
             server.stop();
@@ -463,8 +475,8 @@ int refusedView() {
     RefusingEnvironment::answer   = HRESULT_FROM_WIN32(ERROR_BUSY);
     RefusingEnvironment::refusals = 2;
     auto session                  = makeSession();
-    session->url                  = L"http://127.0.0.1:9002/no-bridge.html";
-    session->contentPolicy        = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
+    session->url                  = pageUrl(server, "no-bridge.html");
+    session->contentPolicy        = webfront::detail::BoundContentPolicy{origin(server), {}};
     bool made                     = false;
     session->viewReady            = [&] {
         made = true;
@@ -566,7 +578,7 @@ int fileDialog(webfront::frontend::FileDialog dialog) {
 int lateNavigationFailure() {
     using namespace webfront::frontend::detail::webview2;
     // Start on allowed HTTP content; about:blank is deliberately outside the content policy.
-    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
         std::stop_callback cleanup(stop, [&] {
             server.stop();
@@ -575,9 +587,9 @@ int lateNavigationFailure() {
     });
     Apartment                                                                  apartment;
     auto                                                                       session = makeSession();
-    session->url                                                                       = L"http://127.0.0.1:9002/policy-controls.html";
+    session->url                                                                       = pageUrl(server, "policy-controls.html");
     // Reach the engine's network-failure path rather than the navigation-policy rejection path.
-    session->contentPolicy = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {.navigationAllowedOrigins = {"http://127.0.0.1:0"}}};
+    session->contentPolicy = webfront::detail::BoundContentPolicy{origin(server), {.navigationAllowedOrigins = {"http://127.0.0.1:0"}}};
     session->createWindow(webfront::testdriver::visibleWindows);
     require(static_cast<bool>(IsWindowVisible(session->window)) == webfront::testdriver::visibleWindows, "Window visibility option was ignored");
     Actions actions;
@@ -631,7 +643,7 @@ int fileServices(std::string_view mode) {
     std::ofstream(fixture) << "chosen by the test";
     const auto destination = folder / "result.txt";
 
-    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
         std::stop_callback cleanupServer(stop, [&] {
             server.stop();
@@ -640,8 +652,8 @@ int fileServices(std::string_view mode) {
     });
     Apartment                                                                  apartment;
     auto                                                                       session = makeSession();
-    session->url           = mode == "download" ? L"http://127.0.0.1:9002/file-services.html?download" : L"http://127.0.0.1:9002/file-services.html?choose";
-    session->contentPolicy = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
+    session->url           = mode == "download" ? pageUrl(server, "file-services.html?download") : pageUrl(server, "file-services.html?choose");
+    session->contentPolicy = webfront::detail::BoundContentPolicy{origin(server), {}};
     session->createWindow(webfront::testdriver::visibleWindows);
     Actions actions;
     actions.onFailure = [&] {
@@ -766,7 +778,7 @@ int fileServices(std::string_view mode) {
 // alert, confirm and prompt reach the injection point and their answers reach the page (issue #452).
 int scriptDialogs() {
     using namespace webfront::frontend::detail::webview2;
-    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
         std::stop_callback cleanupServer(stop, [&] {
             server.stop();
@@ -775,8 +787,8 @@ int scriptDialogs() {
     });
     Apartment                                                                  apartment;
     auto                                                                       session = makeSession();
-    session->url                                                                       = L"http://127.0.0.1:9002/script-dialogs.html";
-    session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
+    session->url                                                                       = pageUrl(server, "script-dialogs.html");
+    session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{origin(server), {}};
     std::vector<std::string> seen;
     session->answerScriptDialog = [&](const webfront::frontend::ScriptDialog& dialog) {
         using Kind = webfront::frontend::ScriptDialog::Kind;
@@ -822,7 +834,7 @@ int rejectMta() {
         return 1;
     bool rejected = false;
     try {
-        webfront::testdriver::TestFrontend<webfront::frontend::WebView2Frontend>::open("9002", "index.html");
+        webfront::testdriver::TestFrontend<webfront::frontend::WebView2Frontend>::open("0", "index.html");
     } catch (const std::exception& error) {
         rejected = std::string_view(error.what()).find("STA") != std::string_view::npos;
     }
@@ -849,7 +861,7 @@ private:
 
 int runtimeReadyBeforePageLoad() {
     using namespace webfront::frontend::detail::webview2;
-    webfront::http::Server<webfront::NetProvider, SlowPageFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    webfront::http::Server<webfront::NetProvider, SlowPageFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                              worker([&](std::stop_token stop) {
         std::stop_callback cleanup(stop, [&] {
             SlowPageFS::release.release();
@@ -859,7 +871,8 @@ int runtimeReadyBeforePageLoad() {
     });
     Apartment                                                 apartment;
     auto                                                      session = makeSession();
-    session->url                                                      = L"http://127.0.0.1:9002/slow-page.html";
+    session->url                                                      = pageUrl(server, "slow-page.html");
+    session->contentPolicy                                            = webfront::detail::BoundContentPolicy{origin(server), {}};
     session->createWindow(webfront::testdriver::visibleWindows);
     require(static_cast<bool>(IsWindowVisible(session->window)) == webfront::testdriver::visibleWindows, "Window visibility option was ignored");
     const auto oldTimer = session->startupTimer;
@@ -1089,7 +1102,7 @@ int run(std::string_view mode) {
         {          "missing-runtime",
          [] {
          SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", L"C:\\WebFront-runtime-does-not-exist");
-         return expectOpenFailure("9002", "Evergreen Runtime");
+         return expectOpenFailure("0", "Evergreen Runtime");
          }},
         {            "refused-focus",               refusedFocus                          },
         {          "refused-opacity",             refusedOpacity},

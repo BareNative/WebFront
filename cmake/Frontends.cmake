@@ -463,6 +463,8 @@ function(webfront_require_browser_test_display frontend)
     endif()
 endfunction()
 
+# No test needs the port 9002 itself (CheckTestPorts.cmake): the lock of that name keeps the programs that open windows from
+# running beside each other, since they share the display, the keyboard focus and the machine's time.
 function(webfront_set_browser_test_properties name assets_directory timeout)
     set_tests_properties(${name} PROPERTIES
         LABELS "web-integration" TIMEOUT "${timeout}"
