@@ -1,4 +1,6 @@
 // Execute the actual fallback module in isolated documents with controlled bridge failures.
+import {conditionMs} from './limits.mjs';
+
 describe('Fallback readiness diagnostics', () => {
     let source, sourceUrl;
     beforeAll(async () => {
@@ -26,7 +28,7 @@ describe('Fallback readiness diagnostics', () => {
         try {
             await loaded;
             const status = frame.contentDocument.getElementById('status');
-            const deadline = performance.now() + 3000;
+            const deadline = performance.now() + conditionMs;
             while (!['error', 'dom-error'].includes(status.dataset.state)) {
                 if (performance.now() > deadline) throw new Error(`Fallback did not report a failure: ${status.textContent}`);
                 await new Promise(resolve => setTimeout(resolve, 5));
@@ -46,9 +48,15 @@ describe('Fallback readiness diagnostics', () => {
                 await page.webFront.ready;
                 await page.webFront.cppFunction('domDocumentBuild')();
                 const root = page.document.getElementById('webfront-root');
-                const deadline = performance.now() + 3000;
+                const deadline = performance.now() + conditionMs;
                 while (!root.querySelector('input')) {
-                    if (performance.now() > deadline) throw new Error('C++ root was not populated on the fallback page');
+                    if (performance.now() > deadline) {
+                        const loaded = page.performance.getEntriesByType('resource')
+                            .map(entry => `${new URL(entry.name).pathname.replace(/\/bind\/.*/, '/bind/...')} ${Math.round(entry.startTime)}-${Math.round(entry.responseEnd)} ms`);
+                        throw new Error('C++ root was not populated on the fallback page: it says '
+                            + `"${page.document.getElementById('status').textContent}" after ${Math.round(page.performance.now())} ms, `
+                            + `and loaded ${loaded.join(', ')}`);
+                    }
                     await new Promise(resolve => setTimeout(resolve, 5));
                 }
                 const main = page.document.querySelector('main');

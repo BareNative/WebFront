@@ -222,13 +222,13 @@ int checkInputMethod(Loop&                     loop,
     }
     // Cangjie 5: `a` is U+65E5, `ab` U+660E, the first candidate of each, taken with the space bar.
     std::vector<nativerendering::X11Typist::Box> candidates;
-    const auto                                   shown = [&](bool wanted) {
+    const auto                                   shown = [&](bool wanted, std::chrono::milliseconds within = 5s) {
         return loop.until(
             [&] {
                 candidates = typist.popups();
                 return candidates.empty() != wanted;
             },
-            5s);
+            within);
     };
     const auto near = [&](const std::string& what) {
         const auto caret = container.caret();
@@ -264,8 +264,18 @@ int checkInputMethod(Loop&                     loop,
     typist.focus(false);
     loop.run(500ms);
     typist.focus(true);
-    loop.run(500ms);
-    type({XK_a, XK_space});
+    // IBus gives the window its method back on its own time, and lets the keys through until then: they are erased and typed again.
+    const bool back = loop.until(
+        [&] {
+            type({XK_a});
+            if (shown(true, 1s))
+                return true;
+            type({XK_BackSpace});
+            return false;
+        },
+        10s);
+    expect(back, "the input method comes back with the keyboard");
+    type({XK_space});
     expect(typed("other", "\u65e5\u65e5"), "a window that lost the keyboard starts from nothing too");
 
     type({XK_a, XK_b, XK_BackSpace, XK_BackSpace});

@@ -26,6 +26,22 @@
     #include <unistd.h>
 #endif
 
+namespace {
+
+/// Says a marker in one write. The console of Windows can repaint its whole screen between two writes, after a resize for instance,
+/// and the reader would then find the marker in two places of what the terminal sent.
+void say(const std::string& marker) {
+#ifdef _WIN32
+    DWORD written = 0;
+    if (!::WriteFile(::GetStdHandle(STD_OUTPUT_HANDLE), marker.data(), static_cast<DWORD>(marker.size()), &written, nullptr) || written != marker.size())
+        std::exit(6);
+#else
+    std::cout << marker << std::flush;
+#endif
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
     using namespace std::chrono_literals;
     const std::string_view mode = argc > 1 ? argv[1] : "";
@@ -42,7 +58,7 @@ int main(int argc, char** argv) {
         if (::tcsetattr(STDIN_FILENO, TCSANOW, &settings) != 0)
             return 1;
 #endif
-        std::cout << "STALLED:" << pid << ":END\n" << std::flush;
+        say("STALLED:" + std::to_string(pid) + ":END\n");
         std::this_thread::sleep_for(30s);
         return 2;
     }
@@ -51,7 +67,7 @@ int main(int argc, char** argv) {
         CONSOLE_SCREEN_BUFFER_INFO info{};
         if (!::GetConsoleScreenBufferInfo(::GetStdHandle(STD_OUTPUT_HANDLE), &info))
             return 1;
-        std::cout << "SIZE:" << info.srWindow.Right - info.srWindow.Left + 1 << 'x' << info.srWindow.Bottom - info.srWindow.Top + 1 << '\n';
+        say("SIZE:" + std::to_string(info.srWindow.Right - info.srWindow.Left + 1) + 'x' + std::to_string(info.srWindow.Bottom - info.srWindow.Top + 1) + '\n');
 #else
         return 1;  // Unix coverage uses stty.
 #endif
@@ -60,7 +76,7 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     if (mode == "delayed-output") {
         std::this_thread::sleep_for(300ms);
-        std::cout << "DESCENDANT_OUTPUT\n" << std::flush;
+        say("DESCENDANT_OUTPUT\n");
         return 0;
     }
     if (mode == "leave-child") {
@@ -87,7 +103,7 @@ int main(int argc, char** argv) {
         if (!::SetConsoleCtrlHandler(nullptr, FALSE) || !::GetConsoleMode(input, &modeFlags) || !::SetConsoleMode(input, modeFlags | ENABLE_PROCESSED_INPUT))
             return 5;
 #endif
-        std::cout << "INTERRUPT_READY\n" << std::flush;
+        say("INTERRUPT_READY\n");
         std::this_thread::sleep_for(30s);
         return 2;
     }

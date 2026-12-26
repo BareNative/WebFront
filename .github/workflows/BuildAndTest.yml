@@ -321,6 +321,18 @@ jobs:
             if (-not $version) { throw "WebView2 runtime version is missing: $($executable.FullName)" }
             Write-Host "WebView2 runtime $version at $($executable.FullName)"
           }
+      # Three times a page of the browser suite waited for a request that the server never saw (#1115): the engine writes what its
+      # network did. As a policy of the machine, since WebView2 ignores its environment variables in an elevated process, which a
+      # hosted runner's is.
+      - name: Keep the network log of the browser suite
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/diagnostics | Out-Null
+          $policy = 'HKLM:/SOFTWARE/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments'
+          New-Item -Force $policy | Out-Null
+          New-ItemProperty -Force $policy -Name 'webtest.exe' -PropertyType String `
+            -Value "--log-net-log=$((Resolve-Path build/diagnostics).Path)\webview2-net-log.json" | Out-Null
       # A hosted runner has no GPU: the runtime of WebView2 comes with a Vulkan loader and a software device (SwiftShader), which the
       # tests that present in a window use instead of being skipped. The loader of an elevated process reads the drivers of the
       # registry only, so this is not done on a machine that is kept.
@@ -480,6 +492,13 @@ jobs:
           python="$(command -v python3 || command -v python)"
           "$python" test/tools/CiTimings.py --junit build/fast-results.xml build/test-results-1.xml \
             --budget test/tools/case-budgets.json --platform "${{ runner.os }}"
+      # What the engine's network did during the browser suite only helps to explain a failure.
+      - name: Drop the network log of a suite that passed
+        if: success() && runner.os == 'Windows'
+        shell: bash
+        run: |
+          ls -l build/diagnostics
+          rm -f build/diagnostics/webview2-net-log.json
       - name: Retain test timings and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -543,8 +562,9 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
     permissions:
       contents: read
-    # The explicit qualification includes a cold analysis build and desktop_passes complete graphs.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests && (inputs.desktop_passes > 3 && 300 || 120) || (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'push' && github.ref == 'refs/heads/master')) && 120 || 60 }}
+    # The explicit qualification includes a cold analysis build and desktop_passes complete graphs. On a pull request, a build
+    # with an empty compiler cache took up to 46 minutes on Windows and its tests 13: an hour cancelled a job that had passed.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests && (inputs.desktop_passes > 3 && 300 || 120) || (github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') || (github.event_name == 'push' && github.ref == 'refs/heads/master')) && 120 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -951,6 +971,9 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export GRADLE="$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" PATH="$ANDROID_HOME/platform-tools:$PATH"
           test/mobile/RunAndroidExamples.sh "${{ steps.emulator.outputs.serial }}"
+      - name: What became of the emulator
+        if: failure()
+        run: test/mobile/EmulatorPostMortem.sh
 
   # The Game of Life of examples/android, with the interface that the developer journey of the desktop job embedded: built from the
   # published AAR and started on the emulator (docs/ANDROID.md).

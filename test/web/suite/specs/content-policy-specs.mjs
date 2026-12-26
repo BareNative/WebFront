@@ -1,3 +1,5 @@
+
+import {conditionMs} from './limits.mjs';
 import { watchOriginProbe } from '../pages/js/origin-probe.mjs';
 
 describe('Server bridge origin authorization', () => {
@@ -13,7 +15,7 @@ describe('Server bridge origin authorization', () => {
         return new Promise((resolve, reject) => {
             const socket = watchOriginProbe(socketUrl.href, outcome => { clearTimeout(timeout); resolve(outcome); });
             controls.add(socket);
-            const timeout = setTimeout(() => { reject(new Error('Allowed-origin probe timed out')); socket.close(); }, 5000);
+            const timeout = setTimeout(() => { reject(new Error('Allowed-origin probe timed out')); socket.close(); }, conditionMs);
         });
     }
 
@@ -22,7 +24,7 @@ describe('Server bridge origin authorization', () => {
         const iframe = document.createElement('iframe');
         const token = `origin-probe-${Math.random()}`;
         const result = new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => { cleanup(); reject(new Error('Origin probe timed out')); }, 5000);
+            const timeout = setTimeout(() => { cleanup(); reject(new Error('Origin probe timed out')); }, conditionMs);
             function cleanup() {
                 clearTimeout(timeout);
                 window.removeEventListener('message', receive);

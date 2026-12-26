@@ -1,5 +1,6 @@
 // The specs of webtest_tls (test/web/TlsBrowserTest.cpp): what depends on the transport, over HTTPS and WSS. Everything
 // else runs once, in webfront-specs.mjs over HTTP.
+import {conditionMs} from './limits.mjs';
 import './content-policy-specs.mjs';
 
 let resolveCallerCall;
@@ -56,7 +57,7 @@ describe('HTTPS transport', () => {
     it('answers a close of the page with its own close', async () => {
         const socket = new WebSocket(webFront.socket.url, 'WebFront_0.1');
         const within = (event, what) => new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => reject(new Error(`${what} timed out`)), 5000);
+            const timeout = setTimeout(() => reject(new Error(`${what} timed out`)), conditionMs);
             socket['on' + event] = value => { clearTimeout(timeout); resolve(value); };
         });
         await within('open', 'The second socket');

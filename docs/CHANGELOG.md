@@ -37,6 +37,11 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- A WebView2 window asks again for a view the engine did not create, and until its start deadline while the application's previous browser is still closing: it failed at the first refusal ([WebView2](WEBVIEW2.md#runtime-timeout-and-profile-options), #1115)
+- A WebView2 window no longer ends its application when the engine refuses the focus of the page, as when another window takes the keyboard while it opens ([WebView2](WEBVIEW2.md), #1115)
+- `webfront-wf` ends with status 74, and says what it knows, when the application does not shut down within 20 seconds of the end of its window, instead of waiting for the limit of the test ([driver](DEVELOPER_ENVIRONMENT.md), #1115)
+- A WebView2 window opens even when Windows refuses the opacity that hides it until its page is painted: the application stopped with an error, and the log now names the refusal (#1115)
+- Closing the automation no longer ends the application with status 72 when its MCP listener takes longer than `closeGrace` to end its connections, and that status now says why on stderr ([Automation](AUTOMATION.md), #1115)
 - The native rendering example works with a real X input method: `--ime` was refused by every one of them, the page now shows the text being composed, and the candidates open under its caret, as tests check with IBus ([inputs](NATIVE_RENDERING.md#inputs-of-a-windowless-view), #1077)
 - On iOS, a muted `<video playsinline>` plays in the page of an iPhone, where WebKit refused its `play()` ([IOS](IOS.md), #1131)
 - In a direct view (`webfront://app`), the DOM driven from C++ accepts links and images of the page's own origin, and a `HEAD` or `fetch()` answer carries its `Content-Length` ([direct view](FRONTENDS.md#direct-view), #1105)

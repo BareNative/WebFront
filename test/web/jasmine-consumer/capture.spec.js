@@ -1,3 +1,6 @@
+// These specs write files, which a busy machine of the CI may take longer over than the five seconds Jasmine gives (#1115).
+jasmine.DEFAULT_TIMEOUT_INTERVAL = 20000;
+
 describe('The consumer application captured in its real page', () => {
     it('writes a screenshot and a numbered image sequence', async () => {
         document.getElementById('increment').click();

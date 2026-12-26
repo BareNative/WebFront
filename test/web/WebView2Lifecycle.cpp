@@ -22,6 +22,7 @@
 #include <semaphore>
 #include <string>
 #include <thread>
+#include <tuple>
 
 bool webView2ClosesServer();
 
@@ -30,10 +31,15 @@ namespace {
 using TestFS = webfront::fs::Multi<webfront::fs::IndexFS, webfront::fs::NativeDebugFS>;
 struct LifecycleOptions {
     static webfront::frontend::WebView2Options get() {
-        return {.startupTimeout = std::chrono::seconds{90}, .visible = webfront::testdriver::visibleWindows};
+        return {.startupTimeout = webfront::testdriver::webView2StartDelay, .visible = webfront::testdriver::visibleWindows};
     }
 };
 using App = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS, webfront::frontend::WebView2FrontendWithOptions<LifecycleOptions>>;
+
+/// A session made by hand has the startup delay of the others.
+std::shared_ptr<webfront::frontend::detail::webview2::Session> makeSession() {
+    return std::make_shared<webfront::frontend::detail::webview2::Session>(LifecycleOptions::get().startupTimeout);
+}
 
 // Dispatch test actions on the same STA as the production message loop.
 class Actions {
@@ -180,7 +186,7 @@ int firstFramePresentation(bool noFrame) {
         server.run();
     });
     Apartment                                                                  apartment;
-    auto                                                                       session = std::make_shared<Session>();
+    auto                                                                       session = makeSession();
     session->url           = noFrame ? L"http://127.0.0.1:9002/first-frame.html?no-frame" : L"http://127.0.0.1:9002/first-frame.html";
     session->contentPolicy = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
     webfront::WindowOptions options;
@@ -232,6 +238,283 @@ int firstFramePresentation(bool noFrame) {
     if (actions.failure)
         std::rethrow_exception(actions.failure);
     require(observed, "Window was not revealed");
+    return 0;
+}
+
+/// A controller whose engine refuses the focus, whatever the desktop shows: everything else fails too. It lives on the stack.
+struct RefusingController final : ICoreWebView2Controller {
+    int asked{0};
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** object) override {
+        *object = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return 1;
+    }
+    ULONG STDMETHODCALLTYPE Release() override {
+        return 1;
+    }
+    HRESULT STDMETHODCALLTYPE get_IsVisible(BOOL*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE put_IsVisible(BOOL) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE get_Bounds(RECT*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE put_Bounds(RECT) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE get_ZoomFactor(double*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE put_ZoomFactor(double) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE add_ZoomFactorChanged(ICoreWebView2ZoomFactorChangedEventHandler*, EventRegistrationToken*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE remove_ZoomFactorChanged(EventRegistrationToken) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE SetBoundsAndZoomFactor(RECT, double) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON) override {
+        ++asked;
+        return E_INVALIDARG;
+    }
+    HRESULT STDMETHODCALLTYPE add_MoveFocusRequested(ICoreWebView2MoveFocusRequestedEventHandler*, EventRegistrationToken*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE remove_MoveFocusRequested(EventRegistrationToken) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE add_GotFocus(ICoreWebView2FocusChangedEventHandler*, EventRegistrationToken*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE remove_GotFocus(EventRegistrationToken) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE add_LostFocus(ICoreWebView2FocusChangedEventHandler*, EventRegistrationToken*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE remove_LostFocus(EventRegistrationToken) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE add_AcceleratorKeyPressed(ICoreWebView2AcceleratorKeyPressedEventHandler*, EventRegistrationToken*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE remove_AcceleratorKeyPressed(EventRegistrationToken) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE get_ParentWindow(HWND*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE put_ParentWindow(HWND) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE NotifyParentWindowPositionChanged() override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE Close() override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE get_CoreWebView2(ICoreWebView2**) override {
+        return E_NOTIMPL;
+    }
+};
+
+// The engine may refuse the focus, as when another window takes the keyboard during the opening: the
+// window goes on, and its page is loaded.
+int refusedFocus() {
+    using namespace webfront::frontend::detail::webview2;
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    std::jthread                                                               worker([&](std::stop_token stop) {
+        std::stop_callback cleanup(stop, [&] {
+            server.stop();
+        });
+        server.run();
+    });
+    Apartment                                                                  apartment;
+    auto                                                                       session = makeSession();
+    session->url                                                                       = L"http://127.0.0.1:9002/no-bridge.html";
+    session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
+    session->createWindow(true);
+    RefusingController refusing;
+    session->viewReady = [&] {
+        const auto engine   = session->controller;
+        session->controller = &refusing;
+        SendMessageW(session->window, WM_SETFOCUS, 0, 0);
+        session->controller = engine;
+    };
+    session->start(userDataFolder());
+    session->run();
+    require(refusing.asked == 1, "The window did not give its focus to the view");
+    return 0;
+}
+
+// Windows may refuse the opacity that hides a starting window: the window goes on, and its page is loaded. The refusal is
+// Windows' own, to a window that lost its layered style while it was created.
+int refusedOpacity() {
+    using namespace webfront::frontend::detail::webview2;
+    static int stripped = 0;
+    struct Hook {
+        HHOOK handle = SetWindowsHookExW(
+            WH_CALLWNDPROC,
+            +[](int code, WPARAM who, LPARAM data) -> LRESULT {
+                const auto& sent = *reinterpret_cast<const CWPSTRUCT*>(data);
+                if (code == HC_ACTION && sent.message == WM_CREATE) {
+                    wchar_t name[64]{};
+                    GetClassNameW(sent.hwnd, name, 64);
+                    if (std::wstring_view{name}.starts_with(L"WebFront.WebView2.")) {
+                        SetWindowLongPtrW(sent.hwnd, GWL_EXSTYLE, GetWindowLongPtrW(sent.hwnd, GWL_EXSTYLE) & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
+                        ++stripped;
+                    }
+                }
+                return CallNextHookEx(nullptr, code, who, data);
+            },
+            nullptr,
+            GetCurrentThreadId());
+        ~Hook() {
+            if (handle)
+                UnhookWindowsHookEx(handle);
+        }
+    } hook;
+    require(hook.handle != nullptr, "The case could not watch the creation of the window");
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    std::jthread                                                               worker([&](std::stop_token stop) {
+        std::stop_callback cleanup(stop, [&] {
+            server.stop();
+        });
+        server.run();
+    });
+    Apartment                                                                  apartment;
+    auto                                                                       session = makeSession();
+    session->url                                                                       = L"http://127.0.0.1:9002/no-bridge.html";
+    session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
+    session->createWindow(true);
+    require(stripped == 1, "The window kept its layered style: nothing was refused");
+    bool seen          = false;
+    session->viewReady = [&] {
+        seen = IsWindowVisible(session->window) != 0;
+    };
+    session->start(userDataFolder());
+    session->run();
+    require(seen, "The window was not shown");
+    return 0;
+}
+
+// An environment whose engine creates no view, as one whose profile the browser of an application just closed still uses.
+struct RefusingEnvironment final : ICoreWebView2Environment {
+    static inline HRESULT answer = S_OK;
+    static inline int     asked = 0, refusals = 0;
+
+    /// Refuses `refusals` views with `answer`, then leaves the creation to the engine.
+    static HRESULT STDAPICALLTYPE create(PCWSTR                                                      runtime,
+                                         PCWSTR                                                      profile,
+                                         ICoreWebView2EnvironmentOptions*                            options,
+                                         ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler* callback) {
+        static RefusingEnvironment refusing;
+        if (++asked > refusals)
+            return CreateCoreWebView2EnvironmentWithOptions(runtime, profile, options, callback);
+        return callback->Invoke(S_OK, &refusing);
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void**) override {
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return 1;
+    }
+    ULONG STDMETHODCALLTYPE Release() override {
+        return 1;
+    }
+    HRESULT STDMETHODCALLTYPE CreateCoreWebView2Controller(HWND, ICoreWebView2CreateCoreWebView2ControllerCompletedHandler* handler) override {
+        return handler->Invoke(answer, nullptr);
+    }
+    HRESULT STDMETHODCALLTYPE CreateWebResourceResponse(IStream*, int, LPCWSTR, LPCWSTR, ICoreWebView2WebResourceResponse**) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE get_BrowserVersionString(LPWSTR*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE add_NewBrowserVersionAvailable(ICoreWebView2NewBrowserVersionAvailableEventHandler*, EventRegistrationToken*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE remove_NewBrowserVersionAvailable(EventRegistrationToken) override {
+        return E_NOTIMPL;
+    }
+};
+
+// The engine may refuse the view for a moment: the window asks again, and its page is loaded.
+int refusedView() {
+    using namespace webfront::frontend::detail::webview2;
+    webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "9002", std::filesystem::current_path());
+    std::jthread                                                               worker([&](std::stop_token stop) {
+        std::stop_callback cleanup(stop, [&] {
+            server.stop();
+        });
+        server.run();
+    });
+    Apartment                                                                  apartment;
+    RefusingEnvironment::answer   = HRESULT_FROM_WIN32(ERROR_BUSY);
+    RefusingEnvironment::refusals = 2;
+    auto session                  = makeSession();
+    session->url                  = L"http://127.0.0.1:9002/no-bridge.html";
+    session->contentPolicy        = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
+    bool made                     = false;
+    session->viewReady            = [&] {
+        made = true;
+    };
+    session->createWindow(true);
+    session->start(userDataFolder(), RefusingEnvironment::create);
+    session->run();
+    require(made, "The view was not created once the engine accepted it");
+    require(RefusingEnvironment::asked == 3, "The view was not asked again after each refusal");
+    return 0;
+}
+
+// A view that never comes is reported with the engine's reason: at once when asking again cannot help, else after the last try, or
+// at the deadline of the window when the engine says that the profile is busy: its former browser ends when it can.
+int refusedViewForGood() {
+    using namespace webfront::frontend::detail::webview2;
+    Apartment    apartment;
+    ViewRefusals refusals;
+    require(refusals.retryDelay(HRESULT_FROM_WIN32(ERROR_BUSY)) == 250U, "A busy profile must be asked again soon");
+    for (int i = 0; i < 40; ++i)
+        require(refusals.retryDelay(HRESULT_FROM_WIN32(ERROR_BUSY)).value_or(9999) <= 2000U,
+                "A busy profile must be asked again for as long as the window waits");
+    for (const UINT delay : {250U, 500U, 1000U, 2000U, 4000U})
+        require(refusals.retryDelay(E_FAIL) == delay, "A busy profile must take nothing from the tries of another failure");
+    require(!refusals.retryDelay(E_FAIL), "Another failure must be reported after its last try");
+    for (const auto& [answer, asked, reason] : {
+             std::tuple{HRESULT_FROM_WIN32(ERROR_INVALID_STATE), 1, "0x8007139F"},
+             std::tuple{                                 E_FAIL, 6, "0x80004005"},
+             std::tuple{         HRESULT_FROM_WIN32(ERROR_BUSY), 0, "0x800700AA"}
+    }) {
+        const bool busy               = asked == 0;  // as many times as the deadline allows
+        RefusingEnvironment::answer   = answer;
+        RefusingEnvironment::asked    = 0;
+        RefusingEnvironment::refusals = 100;
+        auto session                  = busy ? std::make_shared<Session>(std::chrono::milliseconds{2500}) : makeSession();
+        session->createWindow(false);
+        session->start(L"unused-profile", RefusingEnvironment::create);
+        std::string said;
+        try {
+            session->run();
+        } catch (const std::exception& error) {
+            said = error.what();
+        }
+        require(said.find("creating controller") != std::string::npos && said.find(reason) != std::string::npos, "The refusal was not reported");
+        if (busy)
+            require(said.find("timed out after 2500 milliseconds") != std::string::npos && RefusingEnvironment::asked > 1,
+                    "A busy profile must be asked again until the deadline");
+        else
+            require(RefusingEnvironment::asked == asked, "The view was not asked the expected number of times");
+    }
     return 0;
 }
 
@@ -291,7 +574,7 @@ int lateNavigationFailure() {
         server.run();
     });
     Apartment                                                                  apartment;
-    auto                                                                       session = std::make_shared<Session>();
+    auto                                                                       session = makeSession();
     session->url                                                                       = L"http://127.0.0.1:9002/policy-controls.html";
     // Reach the engine's network-failure path rather than the navigation-policy rejection path.
     session->contentPolicy = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {.navigationAllowedOrigins = {"http://127.0.0.1:0"}}};
@@ -356,7 +639,7 @@ int fileServices(std::string_view mode) {
         server.run();
     });
     Apartment                                                                  apartment;
-    auto                                                                       session = std::make_shared<Session>();
+    auto                                                                       session = makeSession();
     session->url           = mode == "download" ? L"http://127.0.0.1:9002/file-services.html?download" : L"http://127.0.0.1:9002/file-services.html?choose";
     session->contentPolicy = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
     session->createWindow(webfront::testdriver::visibleWindows);
@@ -415,8 +698,10 @@ int fileServices(std::string_view mode) {
                   &token),
               "registering chooser handler");
     };
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
-    actions.dispatch    = [&](UINT) {
+    auto deadline    = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+    actions.dispatch = [&](UINT) {
+        if (!session->view)
+            deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};  // the start has a delay of its own
         if (std::chrono::steady_clock::now() >= deadline)
             throw std::runtime_error("File service scenario timed out: ready=" + std::to_string(ready) + " clicked=" + std::to_string(clicked)
                                      + " asked=" + std::to_string(asked) + " loading=" + std::to_string(session->loadingInitialPage()));
@@ -489,7 +774,7 @@ int scriptDialogs() {
         server.run();
     });
     Apartment                                                                  apartment;
-    auto                                                                       session = std::make_shared<Session>();
+    auto                                                                       session = makeSession();
     session->url                                                                       = L"http://127.0.0.1:9002/script-dialogs.html";
     session->contentPolicy                                                             = webfront::detail::BoundContentPolicy{"http://127.0.0.1:9002", {}};
     std::vector<std::string> seen;
@@ -506,12 +791,14 @@ int scriptDialogs() {
         session->fail();
     };
     std::wstring title;
-    const auto   deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+    auto         deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
     actions.dispatch      = [&](UINT) {
+        if (!session->view) {
+            deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};  // the start has a delay of its own
+            return;
+        }
         if (std::chrono::steady_clock::now() >= deadline)
             throw std::runtime_error("Script dialog scenario timed out");
-        if (!session->view)
-            return;
         LPWSTR raw = nullptr;
         check(session->view->get_DocumentTitle(&raw), "reading page result");
         const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> current(raw, CoTaskMemFree);
@@ -571,7 +858,7 @@ int runtimeReadyBeforePageLoad() {
         server.run();
     });
     Apartment                                                 apartment;
-    auto                                                      session = std::make_shared<Session>();
+    auto                                                      session = makeSession();
     session->url                                                      = L"http://127.0.0.1:9002/slow-page.html";
     session->createWindow(webfront::testdriver::visibleWindows);
     require(static_cast<bool>(IsWindowVisible(session->window)) == webfront::testdriver::visibleWindows, "Window visibility option was ignored");
@@ -804,20 +1091,24 @@ int run(std::string_view mode) {
          SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", L"C:\\WebFront-runtime-does-not-exist");
          return expectOpenFailure("9002", "Evergreen Runtime");
          }},
+        {            "refused-focus",               refusedFocus                          },
+        {          "refused-opacity",             refusedOpacity},
+        {             "refused-view",                refusedView},
+        {    "refused-view-for-good",         refusedViewForGood},
         {            "repeated-show",
          [] {
          showTwice("rejected-ready.html", false, false);
          showTwice("encoded path %23.html?x=1#example", false, false);
          return showTwice("no-bridge.html");
-         }                          },
+         }},
         {    "navigation-diagnostic",
          [] {
          return expectOpenFailure("0", "navigation failed");
-         }},
+         }                          },
         {       "native-early-close",
          [] {
          return showTwice("no-bridge.html", true);
-         }                          },
+         }},
     };
     const auto test = cases.find(mode);
     return test == cases.end() ? 1 : test->second();
