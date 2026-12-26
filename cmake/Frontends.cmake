@@ -536,6 +536,11 @@ function(webfront_add_browser_tests target frontend assets_directory lifecycle_t
             list(APPEND shared_tests "${lifecycle_name}")
             webfront_set_browser_test_properties("${lifecycle_name}" "${assets_directory}" "${lifecycle_timeout}")
         endforeach()
+        # macOS closes an open menu when another application comes to the front: a window opened by a test beside this one
+        # took the menu away before the page had chosen in it, whatever resource lock that test held.
+        if(frontend STREQUAL "WKWebView")
+            set_tests_properties(WKWebViewLifecycle-window-context PROPERTIES RUN_SERIAL TRUE)
+        endif()
         # A machine or a container without an IPv6 loopback cannot bind it.
         set_tests_properties(${frontend}Lifecycle-ipv6-bind PROPERTIES SKIP_RETURN_CODE 77)
         # Start-up time of the native windows, cold and warm (#611), only for a frontend that declared STARTUP_TRACE: the
