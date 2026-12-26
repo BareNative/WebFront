@@ -48,6 +48,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- On macOS, closing a terminal or the application no longer waits for ever for a shell hung up as it starts ([terminal sessions](PTY.md), #1115).
 - An engine that starts a frame just as its GTK surface is lost has it dropped, instead of being told that the host imports none of its images ([surfaces](NATIVE_RENDERING_LINUX.md), #904)
 - An application closed while the fallback page still loads no longer leaves a WebKitGTK web process busy for ten seconds: that page waits for nothing at the top level of its module, and the guide says how to keep yours from it ([WebKitGTK](WEBKITGTK.md#a-module-that-waits-when-its-view-closes), #904)
 - A WebView2 window asks again for a view the engine did not create, and until its start deadline while the application's previous browser is still closing: it failed at the first refusal ([WebView2](WEBVIEW2.md#runtime-timeout-and-profile-options), #1115)

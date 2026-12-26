@@ -11,10 +11,13 @@
 #include <webfront/Pty.hpp>
 #include <webfront/testing/Bdd.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <fstream>
 #include <future>
+#include <memory>
 #include <string_view>
+#include <vector>
 
 #ifndef _WIN32
     #include <fcntl.h>
@@ -330,6 +333,24 @@ const Scenario ptyReopen{"PTY resumes output when the live child reopens its sla
                              output.until(terminal, "");
                              require(output.exit == 0);
                          }};
+
+// macOS keeps an exiting session leader until its terminal is read or closed. A shell hung up in its first milliseconds could
+// outlive SIGHUP, be killed with output nobody read and never be reaped: about one in thirty after 1 ms, hence the number of them.
+const Scenario ptyStartingShell{"PTY hangs up shells that are still starting", [] {
+                                    std::vector<std::unique_ptr<Pty>> terminals;
+                                    for (int i = 0; i < 96; ++i) {
+                                        terminals.push_back(std::make_unique<Pty>(shell()));
+                                        std::this_thread::sleep_for(1ms);
+                                        terminals.back()->hangUp();
+                                    }
+                                    requireEventually(
+                                        [&] {
+                                            return std::ranges::all_of(terminals, [](const auto& terminal) {
+                                                return terminal->exitCode().has_value();
+                                            });
+                                        },
+                                        8s);
+                                }};
 
 const Scenario ptyOrphan{"PTY cleans up a foreground group that ignores SIGHUP after the session leader exits", [] {
                              Pty        terminal({
