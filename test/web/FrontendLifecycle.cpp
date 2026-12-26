@@ -1473,7 +1473,13 @@ std::string windowReport(webfront::WebFrontConfig config, std::string_view page,
     std::mutex        mutex;
     std::string       report;
     std::atomic<bool> reported = false;
+    // The stage the watchdog names when the case stalls: the page's connection, then its report.
+    app.onUIStarted([](WindowApp::UI) {
+        auto initial = LifecycleStage::startingInstrumented;
+        lifecycleStage.compare_exchange_strong(initial, LifecycleStage::bridgeConnected);
+    });
     app.cppFunction("windowReport", [&](std::string text) {
+        lifecycleStage = LifecycleStage::pageCompleted;
         {
             std::scoped_lock lock{mutex};
             report = std::move(text);
@@ -1689,6 +1695,7 @@ int saveFirstPlacement() {
 }
 
 int checkWindowPersistence() {
+    traceStartup();  // the step the second window stops at, when it does (#1253)
     const auto directory = std::filesystem::temp_directory_path()
                            / ("webfront-window-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(directory);

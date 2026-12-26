@@ -1387,7 +1387,8 @@ public:
     /// too: a page that waits for a controller that never comes must say so.
     [[nodiscard]] const std::string& failure() const {
         if (state->failure.empty() && !state->controller && !state->closed && std::chrono::steady_clock::now() - state->started > makeTimeout)
-            state->failure = "the WebView2 runtime made neither an environment nor a controller within " + std::to_string(makeTimeout.count()) + " s"
+            state->failure = std::string("the WebView2 runtime made ") + (state->environment ? "an environment but no controller" : "no environment")
+                             + " within " + std::to_string(makeTimeout.count()) + " s"
                              + (FAILED(state->refusals.last) ? " (last HRESULT " + std::to_string(static_cast<unsigned>(state->refusals.last)) + ")" : "");
         return state->failure;
     }
