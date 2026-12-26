@@ -1,14 +1,31 @@
 name: Build the wf driver
 description: >-
   Builds webfront-wf (WebKitGTK frontend), the non-interactive driver of the WebFront developer environment, from the
-  bootstrap environment pinned by cmake/WebFrontBootstrap.cmake, and installs a `wf` command that runs a wf command on the
-  project at the root of the workspace. Node.js is neither used nor required.
+  bootstrap environment pinned by cmake/WebFrontBootstrap.cmake, and installs a `wf` command that runs a wf command on a
+  project of the workspace. Another repository uses it at the version of WebFront its application takes, on ubuntu-26.04:
+  `uses: BareNative/WebFront/.github/actions/wf-driver@<tag>`. Node.js is neither used nor required.
+inputs:
+  project:
+    description: The directory wf runs in, relative to the workspace.
+    default: '.'
+  manifest-dir:
+    description: The directory of webfront.project.json and of its lock, relative to the project, when it is not the project itself.
+    default: ''
+  build-directory:
+    description: Where the driver is built, relative to the workspace; by default outside it.
+    default: ''
+  testing:
+    description: Configures the tests of WebFront too, for its own workflows that go on with this build tree.
+    default: 'false'
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/setup-cmake
-      with:
-        version: '4.4.4'
+    # A path of this action, not ./.github/actions/, which would be one of the repository that uses it.
+    - name: Install CMake 4.4.4
+      shell: bash
+      env:
+        VERSION: '4.4.4'
+      run: bash "$GITHUB_ACTION_PATH/../setup-cmake/install.sh"
     # Ubuntu 26.04 ships GCC 16 in its main archive. The image already provides Ninja, pkg-config and Xvfb.
     - name: Install GCC 16 and WebKitGTK
       shell: bash
@@ -35,24 +52,41 @@ runs:
         echo "CXX=g++-16" >> "$GITHUB_ENV"
     - name: Build webfront-wf
       shell: bash
+      env:
+        BUILD_DIRECTORY: ${{ inputs.build-directory }}
+        TESTING: ${{ inputs.testing }}
       run: |
-        cmake -S . -B build-driver -G Ninja -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_ENABLE_TESTING=ON \
-          -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_TEST_REPRODUCIBILITY=ON \
-          -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
-        cmake --build build-driver --target webfront-wf --parallel 2
+        build="$RUNNER_TEMP/webfront-driver"
+        if [ -n "$BUILD_DIRECTORY" ]; then build="$GITHUB_WORKSPACE/$BUILD_DIRECTORY"; fi
+        options=(-DWEBFRONT_BUILD_WF_DRIVER=ON -DWEBFRONT_BUILD_EXAMPLES=OFF)
+        driver="$build/wf/webfront-wf"
+        if [ "$TESTING" = true ]; then
+          options=(-DWEBFRONT_ENABLE_TESTING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_TEST_REPRODUCIBILITY=ON)
+          driver="$build/test/web/webfront-wf"
+        fi
+        cmake -S "$GITHUB_ACTION_PATH/../../.." -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_EMBED_CEF=OFF \
+          -DWEBFRONT_EMBED_WEBKITGTK=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF "${options[@]}"
+        cmake --build "$build" --target webfront-wf --parallel 2
+        echo "WEBFRONT_WF_DRIVER=$driver" >> "$GITHUB_ENV"
     - name: Install the wf command
       shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+        MANIFEST_DIRECTORY: ${{ inputs.manifest-dir }}
       run: |
         bin="$RUNNER_TEMP/wf-bin"
         mkdir -p "$bin"
+        arguments=(--project "$GITHUB_WORKSPACE/$PROJECT")
+        if [ -n "$MANIFEST_DIRECTORY" ]; then arguments+=(--manifest-dir "$MANIFEST_DIRECTORY"); fi
         # The sandbox opt-out is confined to this driver, which runs trusted sources and a verified environment.
-        cat > "$bin/wf" <<SCRIPT
-        #!/usr/bin/env bash
         # Messages.hpp prints its encoding trace to the standard output: it is not part of a command's result.
-        export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
-        xvfb-run -a "$GITHUB_WORKSPACE/build-driver/test/web/webfront-wf" --project "$GITHUB_WORKSPACE" --manifest-dir js/developer "\$@" 2>&1 \\
-          | grep --line-buffered -v -e '^-> encoded to string of size' -e '^bufferIndex = '
-        exit "\${PIPESTATUS[0]}"
-        SCRIPT
+        {
+          echo '#!/usr/bin/env bash'
+          echo 'export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1'
+          printf 'xvfb-run -a %q' "$WEBFRONT_WF_DRIVER"
+          printf ' %q' "${arguments[@]}"
+          echo ' "$@" 2>&1 | grep --line-buffered -v -e "^-> encoded to string of size" -e "^bufferIndex = "'
+          echo 'exit "${PIPESTATUS[0]}"'
+        } > "$bin/wf"
         chmod +x "$bin/wf"
         echo "$bin" >> "$GITHUB_PATH"

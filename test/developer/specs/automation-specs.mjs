@@ -391,6 +391,25 @@ describe('Developer automation', () => {
             expect(embedded.output).not.toMatch(/Cannot read project file/);
             expect(embedded.exitCode).withContext(embedded.output).toBe(0);
             expect(storage.has('generated/AppUI.hpp')).toBeTrue();
+
+            // --check writes nothing, and names the provider of a header that is not up to date (#1224).
+            const check=['embed','ui/main.ts','--output','generated/AppUI.hpp','--check'];
+            const header=storage.get('generated/AppUI.hpp');
+            expect((await runNonInteractive(check,{bridge,onExit:() => {}})).exitCode).toBe(0);
+            const text=new TextDecoder().decode(header);
+            storage.set('generated/AppUI.hpp',new TextEncoder().encode(text.replaceAll('\n','\r\n')));
+            expect((await runNonInteractive(check,{bridge,onExit:() => {}})).exitCode).withContext('converted ends of lines').toBe(0);
+            const older=new TextEncoder().encode(text.replace('app.js','old.js'));
+            storage.set('generated/AppUI.hpp',older);
+            const stale=await runNonInteractive(check,{bridge,onExit:() => {}});
+            expect(stale.exitCode).toBe(1);
+            expect(stale.output).toMatch(/AppUI: generated\/AppUI\.hpp is not what its interface gives.*Run wf embed ui\/main\.ts --output generated\/AppUI\.hpp\./);
+            expect(storage.get('generated/AppUI.hpp')).toBe(older);
+            storage.delete('generated/AppUI.hpp');
+            const missing=await runNonInteractive(check,{bridge,onExit:() => {}});
+            expect(missing.exitCode).toBe(1);
+            expect(missing.output).toMatch(/AppUI: generated\/AppUI\.hpp does not exist/);
+            expect(storage.has('generated/AppUI.hpp')).toBeFalse();
         } finally {
             if(previousWorker===undefined) delete globalThis.Worker; else globalThis.Worker=previousWorker;
         }

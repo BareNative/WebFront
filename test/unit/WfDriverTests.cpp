@@ -43,6 +43,20 @@ const Scenario usageBeforeEngine{"A missing project directory is a usage error t
                                      });
                                  }};
 
+const Scenario buildOptions{"A build tells the driver where to write what the commands read and generate", [] {
+                                then("both paths are options of the driver, before the command", [&] {
+                                    const auto options = parseDriver(
+                                        {"--inputs", "inputs.txt", "--output-dir", "generated", "--", "restore", "--then", "embed", "ViewerUI"});
+                                    require(options.inputs == std::filesystem::path{"inputs.txt"});
+                                    require(options.outputDirectory == std::filesystem::path{"generated"});
+                                    require(webfront::testdriver::splitCommands(options.command)
+                                            == std::vector<std::vector<std::string>>{
+                                                {"restore"},
+                                                {"embed", "ViewerUI"}
+                                    });
+                                });
+                            }};
+
 const Scenario browserTest{"Browser test diagnostics retain HTTP failures without filling the transcript with bridge traffic", [] {
                                std::ostringstream output;
                                auto*              previous = std::clog.rdbuf(output.rdbuf());

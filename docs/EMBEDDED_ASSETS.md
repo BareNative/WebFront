@@ -122,7 +122,8 @@ int main(int argc, char** argv) {
   finds their declarations.
 - **Size.** The bytes are stored uncompressed (identity encoding), as 64-bit words: a few megabytes compile well, a much
   larger interface compiles slowly. An application built with the developer environment uses `wf embed`, which also
-  bundles, type-checks and compresses with gzip.
+  bundles and compresses with gzip, in the build of the application if you wish
+  ([`webfront_embed_project()`](DEVELOPER_ENVIRONMENT.md#in-the-build-of-an-application)).
 
 Measured on `examples/mcp-measure` with GCC 16.1 in `Release` (Ryzen 9 3900X, one run each), one comment added to
 `ui/index.html`: 1.2 s to build again, where the bytes in the header took 53.9 s. The unit of the bytes alone, by the size of
@@ -135,7 +136,8 @@ the interface:
 | 4 MiB | 1.4 s | 1.8 s | 176 MB |
 
 `webfront_mcp_view()` already writes a view in a source file of its own, which includes the light `mcp/Views.hpp`. `wf embed`
-still writes one header, which a project may commit: a new version of it compiles again whatever includes it.
+still writes one header, which a project may commit or [have its build generate](DEVELOPER_ENVIRONMENT.md#in-the-build-of-an-application):
+a new version of it compiles again whatever includes it.
 
 The `EmbedDirectoryConsumer` CTest case builds a parent project that embeds a directory with nested folders, binary,
 empty and hidden files, serves every file through the HTTP request handler from the embedded provider and from the disk,

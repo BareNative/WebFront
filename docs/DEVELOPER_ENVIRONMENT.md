@@ -186,6 +186,7 @@ No fonts, images, 3D library or additional UI framework are downloaded.
 `wf embed` builds JS/CSS/resources, creates an HTML entry page, preserves dependency notices and
 writes a header-only `webfront::fs::LifeUI` provider using deterministic gzip. The filename stem
 determines the C++ provider name. The header is replaced only after all chunks arrive successfully.
+A project need not keep that header: [its build can generate it](#in-the-build-of-an-application).
 The distribution form has no project root or developer callbacks:
 
 ```cpp
@@ -253,7 +254,10 @@ an earlier environment refuses the key) is the shortcut of the [terminal window]
   disagree. `wf install --update` resolves the manifest again.
 - `wf preview [entry]` and `wf embed <provider>` use `entries` and `providers`; an explicit path still works.
   `wf embed <provider>` generates the C++ class `webfront::fs::<provider>`; with `--output <Provider.hpp>`,
-  the file name must be a C++ class name.
+  the file name must be a C++ class name. With `--check` (environments after 1.5.1) it writes nothing and fails, naming the
+  provider, when the header kept in the project is not the one the interface gives: the check of a project that keeps the
+  header with its sources. The environment is part of the result, since it holds the compiler: use the same one as when the
+  header was written. A header converted to Windows line ends is the same header.
 - A requested range is checked like the manifest that records it, before anything is resolved: a range or
   tag the manifest cannot hold is refused instead of written. The manifest is rewritten with the keys it had,
   plus the new dependencies.
@@ -936,17 +940,75 @@ closed and returns the code as its process status.
 
 ### The test driver (`webfront-wf`) and the bootstrap environment
 
-`webfront-wf` (`test/driver/WebFrontWf.cpp`, built with the browser tests) starts a `BasicDeveloperApp` on a project, runs
-one `wf` command through `runNonInteractive`, prints its output and exits with its status:
+`webfront-wf` (`test/driver/WebFrontWf.cpp`) starts a `BasicDeveloperApp` on a project, runs one `wf` command through
+`runNonInteractive`, prints its output and exits with its status. It is the `wf` of a build, of a CI job or of a machine with
+no terminal of the developer environment, in your project as in WebFront's.
+
+#### In the build of an application
+
+```cmake
+FetchContent_MakeAvailable(WebFront)                                 # or add_subdirectory, CPM
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE WebFront::WebFront)
+webfront_embed_project(app PROJECT viewer PROVIDER ViewerUI)         # #include <ViewerUI.hpp>, class webfront::fs::ViewerUI
+```
+
+`webfront_embed_project()` (`cmake/WebFrontEmbedProject.cmake`) runs `wf embed ViewerUI` on the project `viewer/`, whose
+manifest declares the provider, when `app` is built. Its header goes to the build tree, on the include path of `app`: nothing
+is generated in the sources, and there is no header to commit.
+
+- **When it runs.** The first time, then when a file `wf` read changes: the manifest, the lock, and the modules,
+  styles and images the entry reaches, packages excepted, which the lock names; or when a file is added beside one of these modules, since it may take its place
+  (`widget.ts` before `widget.js`). An unchanged interface is not compiled again: each build only compares the names beside its modules. An error of
+  the compiler fails the build with the message of `wf`.
+- **The packages** are those of the lock, restored by `wf restore` in the cache of the project (`.webfront/`, which Git
+  ignores), the one of the terminal: a missing package is downloaded from the manifest's registry and verified, and a build
+  whose cache is complete needs no network. A project without a lock runs `wf embed` alone.
+- **The driver** is compiled once per build tree, with the web engine of the system
+  (`libwebkitgtk-6.0-dev` on Linux), without WebFront's tests. `-DWEBFRONT_WF_EXECUTABLE=<path>` names one already built
+  instead: a build for another system needs it, since the driver runs on the machine that builds. An installed WebFront holds the
+  sources of the driver, and takes the engine as a component: `find_package(WebFront COMPONENTS WebKitGTK)`.
+- **The environment** is the bootstrap environment pinned by the WebFront you take, downloaded and verified by the configure
+  (`-DWEBFRONT_BOOTSTRAP_DIR` without network access). The result therefore depends on the version of WebFront and on the
+  project only.
+- **The display.** The commands run in a web view. On Linux the build uses `xvfb-run` when it is installed, else the display
+  of the session. On Windows and macOS a window shows for the time of the command, so a session must be open.
+
+The other commands, for a CI job that checks the project:
+
+```sh
+cmake -S . -B build && cmake --build build --target webfront-wf      # -DWEBFRONT_BUILD_WF_DRIVER=ON when nothing is embedded
+xvfb-run -a build/wf/webfront-wf --project viewer -- restore --then check --then test
+```
+
+`-DWEBFRONT_BUILD_WF_DRIVER=ON` (default `OFF`) adds the target to a WebFront taken as a subdirectory, and builds it with the
+default ones; it does not depend on `WEBFRONT_ENABLE_TESTING`. With an installed WebFront, call `webfront_add_wf_driver()`.
+On GitHub, the action of the repository builds it and gives the job a `wf` command, on `ubuntu-26.04`:
+
+```yaml
+- uses: actions/checkout@v7
+- uses: BareNative/WebFront/.github/actions/wf-driver@<tag of the WebFront you take>
+  with:
+    project: viewer          # the directory of webfront.project.json; the root of the repository by default
+- run: |
+    wf restore
+    wf check
+```
+
+WebFront publishes no binary of the driver: it is a program of your compiler and of the engine of the system, and names
+the environment of the build tree it was made in.
+
+#### Its options
 
 ```sh
 webfront-wf --project <dir> [--environment <environment.tgz> --integrity <sha512-...> | --environment sources] [--registry-dir <dir>] \
-            [--manifest-dir <dir>] [--report <file>] [--timeout <seconds>] [--command-timeout <seconds>] [--] <wf command> [arguments...]
+            [--manifest-dir <dir>] [--report <file>] [--inputs <file>] [--output-dir <dir>] [--timeout <seconds>] \
+            [--command-timeout <seconds>] [--] <wf command> [arguments...] [--then <wf command> [arguments...]]...
 ```
 
 - Without `--environment`, it uses the **bootstrap environment** provisioned at configure time. `cmake/WebFrontBootstrap.cmake`
   pins its URL and SHA-512 (distinct from `DeveloperReleaseData.hpp`, the environment applications start from, and changed
-  by an explicit pull request). With `WEBFRONT_ENABLE_TESTING=ON`, configure downloads it to `<build>/bootstrap/` and verifies the
+  by an explicit pull request). When the driver is built, configure downloads it to `<build>/bootstrap/` and verifies the
   digest; a wrong digest, or a URL still unreachable after three attempts (twelve when the server answers that it is busy), stops the configure. The verified downloads are
   kept once per machine in `WEBFRONT_DOWNLOAD_CACHE` (the `WEBFRONT_DOWNLOAD_CACHE` environment variable, else
   `$CPM_SOURCE_CACHE/webfront-downloads`, else the user's cache directory for WebFront's own build; a consuming project keeps
@@ -959,6 +1021,9 @@ webfront-wf --project <dir> [--environment <environment.tgz> --integrity <sha512
 - `--environment` and `--integrity` run an archive built elsewhere. `--registry-dir` serves a local npm registry from the driver's origin and imposes it. `--manifest-dir` keeps the manifest and
   the lock in that directory of the project (usage error 64 when it is absolute, has an empty or dot component or leaves the project).
   The project is the directory `wf` reads and writes; run `wf install` once, then the other commands, on the same project.
+- `--inputs` writes the paths of the project the commands read, one per line, without those of `.webfront/`; `--output-dir`
+  receives the files they generate, at their path in the project, which is then left as it is. `webfront_embed_project()` uses
+  both. `--then` runs another command in the same session when the one before it succeeded.
 - `--timeout` bounds the whole invocation, including browser/bootstrap startup. For a single command,
   `--command-timeout` optionally adds a shorter native watchdog starting after bootstrap, immediately before
   `runNonInteractive`; it never extends the overall deadline. Suites use their per-case budgets instead.

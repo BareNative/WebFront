@@ -593,6 +593,26 @@ if(_consumer_native_enabled)
                 -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
     # A pull request compiles it on Linux, and on every system when it changes the build system (docs/TEST_TIERS.md).
     set_tests_properties(AddSubdirectoryNativeConsumer PROPERTIES TIMEOUT 600 LABELS one-system)
+    # webfront_embed_project() from a parent project that takes WebFront with FetchContent, without its tests (#1224): the
+    # build compiles webfront-wf, embeds the interface, and follows its files.
+    set(_embed_project_command "")
+    if(WEBFRONT_EMBED_WEBKITGTK)
+        # The view of the driver is a program of this build, with trusted sources and a verified environment.
+        set(_embed_project_command "${CMAKE_COMMAND}" -E env WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1)
+    endif()
+    add_test(NAME EmbedProjectNativeConsumer
+        COMMAND ${_embed_project_command} ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/embed-project-consumer
+            -DCPM_MODULE=${CPM_DOWNLOAD_LOCATION}
+            "-DDEPENDENCY_ARGS=${_consumer_native_dependency_args}"
+            -DNATIVE_OPTION=${_consumer_native_option}
+            -DBOOTSTRAP_DIR=${CMAKE_BINARY_DIR}/bootstrap
+            "-DTEST_GENERATOR=${CMAKE_GENERATOR}"
+            "-DTEST_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DTEST_CXX_COMPILER_LAUNCHER=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
+            -DTEST_BUILD_TYPE=$<CONFIG>
+            -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckEmbedProject.cmake)
+    set_tests_properties(EmbedProjectNativeConsumer PROPERTIES TIMEOUT 900 LABELS one-system)
 endif()
 
 # The cases that configure a CMake project test the build system, not the C++ of the library: a pull request runs them only

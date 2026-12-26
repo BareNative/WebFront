@@ -182,11 +182,30 @@ async function preview(args, {bridge, signal, preview: frame}) {
     return syncNotice(project) + 'Preview ready.';
 }
 
+// The header of a provider kept with the sources, against the one its interface gives now. A checkout may have changed the ends
+// of its lines, which change nothing to the program.
+async function compareHeader(bridge, output, className, header, target) {
+    let kept;
+    try { kept = decoder.decode(await readProject(bridge, output)); }
+    catch (error) {
+        if (!error.message.includes('Cannot read project file:')) throw error;
+        throw new Error(`${className}: ${output} does not exist. Run wf embed ${target}.`);
+    }
+    const lines = text => text.replaceAll('\r\n', '\n');
+    if (lines(kept) !== lines(header))
+        throw new Error(`${className}: ${output} is not what its interface gives with this environment. Run wf embed ${target}.`);
+}
+
 async function embed(args, {bridge, signal}) {
     const project = await loadProject(bridge);
-    const {entry, output, className} = embedTarget(project.manifest, args);
+    const {entry, output, className, check: compareOnly} = embedTarget(project.manifest, args);
     const result = await compile(bridge, entry, signal);
-    await publish(bridge, output, textFile(generateProvider(result.files, className, result.notices)), {directory: false, signal});
+    const header = generateProvider(result.files, className, result.notices);
+    if (compareOnly) {
+        await compareHeader(bridge, output, className, header, args.filter(arg => arg !== '--check').join(' '));
+        return `${syncNotice(project)}${output} is up to date.`;
+    }
+    await publish(bridge, output, textFile(header), {directory: false, signal});
     return `${syncNotice(project)}Generated ${output}. Use webfront::fs::${className} and recompile the application.`;
 }
 
@@ -365,7 +384,7 @@ const usage = {
     restore: 'wf restore [--offline]', run: 'wf run [--timeout <seconds>] <script> [args...]',
     exec: 'wf exec [--timeout <seconds>] <package>[:<entry>] [args...]', check: 'wf check [--timeout <seconds>]',
     test: 'wf test [--timeout <seconds>] [pattern]', bindings: 'wf bindings', list: 'wf list [--tree]', why: 'wf why <package>', info: 'wf info <package>', build: 'wf build [entry.tsx|name]', dev: 'wf dev [entry.tsx|name]',
-    preview: 'wf preview [entry.tsx|name]', embed: 'wf embed <provider> | <entry.tsx> --output <Provider.hpp>',
+    preview: 'wf preview [entry.tsx|name]', embed: 'wf embed (<provider> | <entry.tsx> --output <Provider.hpp>) [--check]',
     help: 'wf help [command|agents]'};
 // What a command does, in one or two lines, for wf help <command>.
 const purposes = {
@@ -384,7 +403,8 @@ const purposes = {
     build: 'Compiles the entries once into .webfront/developer/build/.',
     dev: 'Compiles a TypeScript/TSX entry (ui/main.tsx), shows the interface in the window and rebuilds on every save. Escape or the Stop button stops it.',
     preview: 'Compiles an entry once and shows the interface in the window.',
-    embed: 'Compiles an entry and packages it as a C++ header for the distributed application.',
+    embed: 'Compiles an entry and packages it as a C++ header for the distributed application.\n' +
+        '--check writes nothing: it fails when the header kept in the project is not the one the interface gives.',
     bindings: 'Writes the TypeScript declarations of the C++ functions of this application (ui/webfront-bindings.d.ts, or "bindings" of the manifest); wf check refuses a stale copy.',
     help: 'Lists the commands, describes one, or with agents gives the sequence for an agent.'};
 // The first thing an agent must learn: the model, the sequence, and that it can run the commands itself (docs/DEVELOPING_WITH_AGENTS.md).

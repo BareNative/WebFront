@@ -155,6 +155,8 @@ struct Options {
     std::optional<std::filesystem::path> registryDirectory;
     std::string                          manifestDirectory;
     std::optional<std::filesystem::path> report;
+    std::optional<std::filesystem::path> inputs;
+    std::optional<std::filesystem::path> outputDirectory;
     std::chrono::seconds                 timeout{600};
     std::optional<std::chrono::seconds>  commandTimeout;
     std::vector<std::string>             command;
@@ -209,6 +211,10 @@ inline Options parse(int argc, char** argv) {
             options.manifestDirectory = value();
         else if (argument == "--report")
             options.report = value();
+        else if (argument == "--inputs")
+            options.inputs = value();
+        else if (argument == "--output-dir")
+            options.outputDirectory = value();
         else if (argument == "--timeout" || argument == "--command-timeout") {
             const auto& seconds     = value();
             long        parsed      = 0;
@@ -440,13 +446,38 @@ inline constexpr auto driverScript = R"JS(
         config.starters = Object.fromEntries(Object.entries(environment.starters ?? {}).map(([name, value]) =>
             [name, {url: new URL(value.archive, new URL(config.environment, location.href)).href, integrity: value.integrity}]));
         const commands = JSON.parse(await report('wf.arguments'));
+        // For a build: the files of the project the commands read (--inputs), so that it runs them again when one changes,
+        // and what they generate written out of the project (--output-dir). The cache that wf manages is neither.
+        const managed = path => path.startsWith('.webfront/');
+        const [records, redirects] = await report('wf.buildOptions');
+        const inputs = new Set();
+        const mark = 'output:';
+        const intercepted = {
+            read: call => async (path, ...rest) => {
+                const bytes = await call(path, ...rest);
+                if (!managed(path)) inputs.add(path);
+                return bytes;
+            },
+            begin: call => async (path, ...rest) => managed(path) ? call(path, ...rest) : mark + await report('wf.output.begin', path, ...rest)};
+        intercepted.beginNew = intercepted.begin;
+        for (const step of ['write', 'commit', 'abort'])
+            intercepted[step] = call => (id, ...rest) => id.startsWith(mark) ? report(`wf.output.${step}`, id.slice(mark.length), ...rest) : call(id, ...rest);
+        const bridge = !records && !redirects ? webFront : Object.create(webFront, {cppFunction: {value: name => {
+            const call = webFront.cppFunction(name);
+            const step = name.replace(/^webfront\.developer\./, '');
+            return step !== name && Object.hasOwn(intercepted, step) && (redirects || step === 'read') ? intercepted[step](call) : call;
+        }}});
         for (const [index, argv] of commands.entries()) {
             let status, result;
             await report('wf.commandStarted', argv[0]);
-            await runtime.runNonInteractive(argv, {bridge: webFront, config, createFrame, preview: document.getElementById('preview'),
+            await runtime.runNonInteractive(argv, {bridge, config, createFrame, preview: document.getElementById('preview'),
                 signal: new AbortController().signal, write: () => {}, onExit: () => {},
                 reporter: json => { status = JSON.parse(json).exitCode; result = json; }});
-            if (status !== 0 || index === commands.length - 1) { await report('wf.result', status, result); break; }
+            if (status !== 0 || index === commands.length - 1) {
+                if (records) await report('wf.inputs', [...inputs].sort().join('\n'));
+                await report('wf.result', status, result);
+                break;
+            }
             await report('wf.step', result);
         }
     } catch (error) {
@@ -595,6 +626,13 @@ inline void printOutput(const std::string& json) {
     });
 }
 
+/// Where the engine proves its views, only the driver's own writes the files a build asked for, as for those of the project.
+template <typename Frontend, typename UI>
+void requireDriverPage(UI& ui) {
+    if (frontend::providesViewProof<Frontend>() && !ui.isLocalClient())
+        throw std::runtime_error("The driver writes its files for its own page only");
+}
+
 /// An application that adds nothing to the driver: no page, no callback, the status of the command.
 struct PlainSetup {
     struct Pages {
@@ -661,6 +699,38 @@ int run(const Options& options, Setup&& setup = {}) {
     });
     app.cppFunction("wf.arguments", [arguments = jsonArrays(commands)] {
         return arguments;
+    });
+    app.cppFunction("wf.buildOptions", [chosen = std::tuple{options.inputs.has_value(), options.outputDirectory.has_value()}] {
+        return chosen;
+    });
+    // What the commands generate, when it goes to a directory of the build instead of the project.
+    if (options.outputDirectory) {
+        std::filesystem::create_directories(*options.outputDirectory);
+        const auto output = std::make_shared<webfront::developer::Store>(std::filesystem::canonical(*options.outputDirectory));
+        using Caller      = typename App::UI;
+        app.cppFunction("wf.output.begin", [output](Caller ui, std::string path, bool directory) {
+            requireDriverPage<Frontend>(ui);
+            return output->beginReplacing(std::move(path), directory);
+        });
+        app.cppFunction("wf.output.write", [output](Caller ui, std::string id, std::string path, std::uint64_t offset, std::vector<std::uint8_t> bytes) {
+            requireDriverPage<Frontend>(ui);
+            output->write(std::move(id), std::move(path), offset, std::move(bytes));
+        });
+        app.cppFunction("wf.output.commit", [output](Caller ui, std::string id) {
+            requireDriverPage<Frontend>(ui);
+            output->commit(std::move(id));
+        });
+        app.cppFunction("wf.output.abort", [output](Caller ui, std::string id) {
+            requireDriverPage<Frontend>(ui);
+            output->abort(std::move(id));
+        });
+    }
+    app.cppFunction("wf.inputs", [&options](typename App::UI ui, std::string paths) {
+        requireDriverPage<Frontend>(ui);
+        std::ofstream file(options.inputs.value(), std::ios::binary | std::ios::trunc);
+        file << paths << '\n';
+        if (!file.flush())
+            throw std::runtime_error("Cannot write the list of inputs " + options.inputs->string());
     });
     // The output of a command that another follows; the last one's is printed once the window closed.
     app.cppFunction("wf.step", [](std::string json) {
@@ -799,7 +869,8 @@ int main(int argc, char** argv, std::string_view program, Setup&& setup = {}) {
     } catch (const UsageError& error) {
         std::cerr << program << ": " << error.what() << "\nUsage: " << program
                   << " --project <dir> [--environment <archive> --integrity <sha512-...> | --environment sources] "
-                  << "[--registry-dir <dir>] [--report <file>] [--timeout <seconds>] [--command-timeout <seconds>] [--] <wf command> "
+                  << "[--registry-dir <dir>] [--manifest-dir <dir>] [--report <file>] [--inputs <file>] [--output-dir <dir>] [--timeout <seconds>] "
+                     "[--command-timeout <seconds>] [--] <wf command> "
                      "[arguments...] [--then <wf command> [arguments...]]...\n";
         return usageStatus;
     } catch (const std::exception& error) {

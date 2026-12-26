@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- `webfront_embed_project()` compiles and embeds an interface developed with `wf` when your application is built, with no generated header to commit; `webfront-wf` builds without the tests (`WEBFRONT_BUILD_WF_DRIVER`), its GitHub action works from your repository, and `wf embed --check` compares a header you keep ([in the build](DEVELOPER_ENVIRONMENT.md#in-the-build-of-an-application), #1224)
 - `watch()` of the preferences service tells a page what another window, another page or C++ changes, and `PreferenceStore::subscribe()` tells C++; the calls that change a preference answer the number of the change ([preferences](FRONTENDS.md#preferences), #1223)
 - A page embedded with `webfront_embed_directory()` takes the regions, services and store packages of the WebFront it links with `PACKAGES`, without `wf` and with nothing to copy ([embedding](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake), #1229)
 - `webfront_embed_directory()` reads WebFront's headers once for a configuration to refuse a name they declare, instead of at each call: a second directory in the `webfront` namespace costs nothing more (#1229).
