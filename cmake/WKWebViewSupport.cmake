@@ -44,6 +44,8 @@ function(webfront_add_wkwebview_tests)
         # The window common to the three systems (ADR-034), over this adapter.
         add_executable(scene_window "${webtest_source_dir}/SceneWindow.cpp")
         target_link_libraries(scene_window PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
+        webfront_embed_directory(scene_window "${webtest_source_dir}/embedded-packages" CLASS EmbeddedPackagesUI NAMESPACE scene_test
+            PACKAGES regions services store)
         add_dependencies(webtest scene_window)
         # The presenter of the library, given the textures of an engine that knows nothing of windows (ADR-034).
         add_executable(metal_presenter "${webtest_source_dir}/MetalPresenter.cpp")
@@ -63,7 +65,7 @@ function(webfront_add_wkwebview_tests)
             webfront_set_browser_test_properties("NativeSceneStage-${mode}" "${webtest_source_dir}" 90)
             set_property(TEST "NativeSceneStage-${mode}" APPEND PROPERTY SKIP_RETURN_CODE 77)
         endforeach()
-        foreach(mode panel overlay services satellites refused conformance)
+        foreach(mode panel overlay services satellites packages refused conformance)
             add_test(NAME SceneWindow-${mode} COMMAND scene_window ${mode})
             webfront_set_browser_test_properties("SceneWindow-${mode}" "${webtest_source_dir}" 90)
             set_property(TEST "SceneWindow-${mode}" APPEND PROPERTY SKIP_RETURN_CODE 77)

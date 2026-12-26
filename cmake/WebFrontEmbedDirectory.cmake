@@ -13,7 +13,11 @@ macro(_webfront_embed_directory_refuse)
     return()
 endmacro()
 
-# webfront_embed_directory(<target> <directory> [CLASS <name>] [NAMESPACE <ns>] [EXCLUDE <regex>...])
+# The packages of js/ a page can import as they are: what they import is in their own module. @webfront/react and
+# @webfront/pty import others by name (React, xterm.js), which only a bundler or an import map resolves: wf provides them.
+set_property(GLOBAL PROPERTY WEBFRONT_EMBED_PACKAGES regions services store)
+
+# webfront_embed_directory(<target> <directory> [CLASS <name>] [NAMESPACE <ns>] [EXCLUDE <regex>...] [PACKAGES <name>...])
 #
 # Generates at build time a provider (ADR-002) for every file of <directory> and its subdirectories, and lets <target>
 # include it as <CLASS>.hpp:
@@ -36,13 +40,15 @@ endmacro()
 # EXCLUDE drops the relative paths that match one of its regular expressions (for instance "(^|/)[.]" for hidden files
 # such as .DS_Store). A path may only hold letters, digits and the characters _ . - + @ ~ and space, without an empty,
 # "." or ".." part; another name fails the configuration and names the file. A directory reached through a symbolic link
-# is not entered. The path of <directory> itself may hold glob characters (ui[1]), but not ';' or an unpaired [ or ], which
+# is not entered. PACKAGES names optional packages of WebFront (regions, services, store): each is served as
+# "@webfront/<name>/index.mjs", and their licence as "@webfront/LICENSE", from the WebFront the project links, so that a page imports it by a relative path and a
+# new version of the library brings its own. A file of <directory> at the same path is an error. The path of <directory> itself may hold glob characters (ui[1]), but not ';' or an unpaired [ or ], which
 # CMake lists cannot carry; a directory with no file left to embed is an error.
 #
 # The bytes are held uncompressed, as 64-bit words: a few megabytes are fine, a much larger interface compiles
 # slowly. `wf embed` generates a gzip-compressed provider for an application built with the developer environment.
 function(webfront_embed_directory target directory)
-    cmake_parse_arguments(PARSE_ARGV 2 ARG "" "CLASS;NAMESPACE" "EXCLUDE")
+    cmake_parse_arguments(PARSE_ARGV 2 ARG "" "CLASS;NAMESPACE" "EXCLUDE;PACKAGES")
     if(ARG_UNPARSED_ARGUMENTS OR ARG_KEYWORDS_MISSING_VALUES)
         string(CONCAT refusal "invalid arguments (unknown: ${ARG_UNPARSED_ARGUMENTS}; keywords without a value: ${ARG_KEYWORDS_MISSING_VALUES})")
         _webfront_embed_directory_refuse()
@@ -111,6 +117,22 @@ wchar_t;while;xor;xor_eq;")
             set(include_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../include")
         endif()
         file(GLOB_RECURSE headers "${include_dir}/webfront/*.hpp")
+        # Reading every header takes a third of a second: once for a configuration, which keeps the lines that may declare a
+        # name. Whatever separates them is no part of a name, so a call finds here exactly what it would find in the headers,
+        # which are read again only to say where.
+        get_property(scanned GLOBAL PROPERTY WEBFRONT_EMBED_DIRECTORY_DECLARATIONS SET)
+        if(NOT scanned)
+            set(declarations "")
+            foreach(header IN LISTS headers)
+                file(STRINGS "${header}" lines REGEX "(class|struct|union|concept|enum|using|namespace)[ \t]")
+                string(APPEND declarations "${lines};")
+            endforeach()
+            set_property(GLOBAL PROPERTY WEBFRONT_EMBED_DIRECTORY_DECLARATIONS "${declarations}")
+        endif()
+        get_property(declarations GLOBAL PROPERTY WEBFRONT_EMBED_DIRECTORY_DECLARATIONS)
+        if(NOT declarations MATCHES "${declared}")
+            set(headers "")
+        endif()
         foreach(header IN LISTS headers)
             file(STRINGS "${header}" hits REGEX "${declared}" LIMIT_COUNT 1)
             if(hits)
@@ -122,6 +144,27 @@ wchar_t;while;xor;xor_eq;")
             endif()
         endforeach()
     endif()
+    # Beside this module in an installed package, in js/ in the repository.
+    set(packages_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/packages")
+    if(NOT IS_DIRECTORY "${packages_root}")
+        cmake_path(SET packages_root NORMALIZE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../js")
+    endif()
+    get_property(known_packages GLOBAL PROPERTY WEBFRONT_EMBED_PACKAGES)
+    list(REMOVE_DUPLICATES ARG_PACKAGES)
+    foreach(package IN LISTS ARG_PACKAGES)
+        if(NOT package IN_LIST known_packages)
+            list(JOIN known_packages ", " known)
+            string(CONCAT refusal "PACKAGES cannot take '${package}': the packages a page imports without a build are "
+                "${known}. A project of the developer environment gets every package of WebFront from wf.")
+            _webfront_embed_directory_refuse()
+        endif()
+        foreach(file index.mjs LICENSE)
+            if(NOT EXISTS "${packages_root}/${package}/${file}")
+                string(CONCAT refusal "this WebFront has no ${package}/${file} in ${packages_root}")
+                _webfront_embed_directory_refuse()
+            endif()
+        endforeach()
+    endforeach()
     cmake_path(ABSOLUTE_PATH directory BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
     string(REGEX REPLACE "(.)/$" "\\1" directory "${directory}")
     if(directory MATCHES ";")
@@ -192,6 +235,27 @@ wchar_t;while;xor;xor_eq;")
             "drops every file, so the provider would serve nothing")
         _webfront_embed_directory_refuse()
     endif()
+    # A package's line of the manifest names its file under the packages' directory after a '|', which no path may hold. The
+    # licence is the same for all: it is embedded once.
+    set(packaged "")
+    foreach(package IN LISTS ARG_PACKAGES)
+        if(NOT packaged)
+            list(APPEND packaged "@webfront/LICENSE|${package}/LICENSE")
+        endif()
+        list(APPEND packaged "@webfront/${package}/index.mjs|${package}/index.mjs")
+    endforeach()
+    foreach(line IN LISTS packaged)
+        string(REPLACE "|" ";" line_parts "${line}")
+        list(GET line_parts 0 path)
+        list(GET line_parts 1 file)
+        if(path IN_LIST kept)
+            string(CONCAT refusal "PACKAGES serves '${path}' from ${packages_root}/${file}, and ${directory}/${path} is "
+                "there too. Remove that file, or the package.")
+            _webfront_embed_directory_refuse()
+        endif()
+        list(APPEND sources "${packages_root}/${file}")
+    endforeach()
+    list(APPEND kept ${packaged})
     list(SORT kept)
     list(JOIN kept "\n" manifest)
 
@@ -223,7 +287,8 @@ wchar_t;while;xor;xor_eq;")
     endif()
 
     set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WebFrontEmbedDirectoryRender.cmake")
-    set(render "${CMAKE_COMMAND}" "-DDIRECTORY=${directory}" "-DMANIFEST=${manifest_file}" "-DCLASS=${ARG_CLASS}" "-DNAMESPACE=${ARG_NAMESPACE}")
+    set(render "${CMAKE_COMMAND}" "-DDIRECTORY=${directory}" "-DMANIFEST=${manifest_file}" "-DCLASS=${ARG_CLASS}" "-DNAMESPACE=${ARG_NAMESPACE}"
+        "-DPACKAGES=${packages_root}")
     set(embedding "Embedding ${directory} as ${ARG_NAMESPACE}::${ARG_CLASS}")
     get_target_property(type "${target}" TYPE)
     if(type STREQUAL "INTERFACE_LIBRARY")

@@ -64,5 +64,11 @@ list(APPEND _webfront_modules "${_webfront_root}/js/mcp/WebFrontView.js" "${_web
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/WebFrontConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/WebFrontConfigVersion.cmake"
     ${_webfront_modules} "${_webfront_root}/js/developer/starters/agent-guide.md"
     DESTINATION "${_webfront_cmake_dir}" COMPONENT WebFront)
+# The packages webfront_embed_directory(... PACKAGES) serves, with their declarations for the editors.
+get_property(_webfront_packages GLOBAL PROPERTY WEBFRONT_EMBED_PACKAGES)
+foreach(_package IN LISTS _webfront_packages)
+    install(FILES "${_webfront_root}/js/${_package}/index.mjs" "${_webfront_root}/js/${_package}/index.d.ts"
+        "${_webfront_root}/js/${_package}/LICENSE" DESTINATION "${_webfront_cmake_dir}/packages/${_package}" COMPONENT WebFront)
+endforeach()
 # The toolchain an iOS consumer passes to its own configure (docs/IOS.md).
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/toolchains/ios.cmake" DESTINATION "${_webfront_cmake_dir}/toolchains" COMPONENT WebFront)

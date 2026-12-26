@@ -150,7 +150,8 @@ webfront::services::Window<decltype(app)> windowService(app);
 ```
 
 The page side is `windowService()` of `@webfront/services`, which `wf` [provides](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides):
-import it by name, in the version that goes with the library. Only the connection of the embedded view is served: any other
+import it by name, in the version that goes with the library (a directory embedded from CMake takes it with
+[`PACKAGES services`](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake)). Only the connection of the embedded view is served: any other
 one is rejected with `window.notEmbedded` ([ADR-020](adr/ADR-020-services-systeme.md)). Every script the view admits can
 use the service. A page acts on the window it lives in: the page of a secondary window moves, resizes and renames that
 window, and its context menu opens there. The application menu of macOS, the notification icon and the global shortcuts

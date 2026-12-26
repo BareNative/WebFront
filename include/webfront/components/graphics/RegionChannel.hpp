@@ -49,7 +49,7 @@ inline std::uint64_t wholeOfPage(double value, const char* what) {
 
 /// The publication of the page: its regions as x, y, width, height and kind (0 page, 1 scene) one after the other.
 /// Throws std::invalid_argument for what is not a publication at all; its values are judged by withinBounds() and the router.
-[[nodiscard]] inline RegionSet regionSetOfPage(double                     version,
+[[nodiscard]] inline RegionSet regionSetOfPage(double                     formatVersion,
                                                double                     document,
                                                double                     sequence,
                                                double                     generation,
@@ -61,7 +61,7 @@ inline std::uint64_t wholeOfPage(double value, const char* what) {
     if (values.size() % 5 != 0)
         throw std::invalid_argument("each region takes five values");
     RegionSet  set;
-    const auto format  = detail::wholeOfPage(version, "version");
+    const auto format  = detail::wholeOfPage(formatVersion, "version");
     set.version        = format > 0xffffffffU ? 0U : static_cast<std::uint32_t>(format);
     set.document       = detail::wholeOfPage(document, "document");
     set.sequence       = detail::wholeOfPage(sequence, "sequence");
@@ -120,7 +120,7 @@ public:
         });
         app.cppFunction("graphics.regions.publish",
                         [held = state](UI                  ui,
-                                       double              version,
+                                       double              formatVersion,
                                        double              document,
                                        double              sequence,
                                        double              generation,
@@ -135,7 +135,7 @@ public:
                                 throw std::runtime_error("the scene has no session yet");
                             RegionSet set;
                             try {
-                                set = regionSetOfPage(version, document, sequence, generation, epoch, viewportWidth, viewportHeight, modal, values);
+                                set = regionSetOfPage(formatVersion, document, sequence, generation, epoch, viewportWidth, viewportHeight, modal, values);
                             } catch (const std::invalid_argument&) {
                                 // Not a publication at all: what the view published before can no longer be trusted either.
                                 static_cast<void>(session->defer(grant, [held, sender = grant.open] {
