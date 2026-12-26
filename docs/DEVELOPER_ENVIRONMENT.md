@@ -297,8 +297,9 @@ Nothing is installed, declared in the manifest or copied. What they import in tu
 - A package of that name in your lock wins over the one `wf` provides.
 - Environment **1.7.1** is the first to provide the five packages; 1.5.1 provides `@webfront/regions` only, and the earlier ones
   none. An application that starts an earlier environment copies the files it needs from the WebFront sources its C++ side is
-  built from (`js/<package>/index.mjs`, and `index.d.ts` as `index.d.mts` beside it), and `webfront-wf` may use
-  [the environment of the sources](#the-test-driver-webfront-wf-and-the-bootstrap-environment).
+  built from (`js/<package>/index.mjs`, and `index.d.ts` as `index.d.mts` beside it).
+- [`webfront-wf`](#the-test-driver-webfront-wf-and-the-bootstrap-environment) provides them by default after WebFront 1.7.1. The
+  one of 1.7.1 still runs environment 1.5.1: pass it `--environment sources`.
 - The package and the C++ side go together: take both from one version of WebFront. The first call of a service of
   `@webfront/services` compares the two, and the console of the page says when they differ; `RegionChannel` refuses a
   publication of another format, and `@webfront/regions` reports it there too.
@@ -1047,7 +1048,7 @@ field). `webfront.developer.config` carries `supported: {protocol: [1], api: [1]
 to the callbacks increments `apiVersion` and requires publishing a new bootstrap environment.
 
 The release pin (`DeveloperReleaseData.hpp`) and test-bootstrap pin are independent;
-`cmake/WebFrontBootstrap.cmake` pins the verified published 1.5.1 as the test bootstrap.
+`cmake/WebFrontBootstrap.cmake` pins the verified published 1.7.1 as the test bootstrap.
 Historically, 0.6.0 was the first published environment with a non-interactive mode (`WfDriverPinned` runs `wf init` from it; the starters are not provisioned, only the archive), 0.6.1 fixed `runNonInteractive`, which dropped what a command wrote before it ended (a script's console output, install progress) and kept only its summary, 0.6.2 reads the archives of `@types` packages and the manifest directory, and 0.6.3 exports the automation API v1. The other `WfDriver*` cases run the environment built from the current sources
 (the `SelfBuild` cases, assembled by the fixture `DeveloperFixtures`), which may be ahead of the pin: `wf install` and `wf test` on a fixture project (pass, fail,
 report file), a starter, an entry module renamed in `environment.json`, an unknown command, the time limit, a wrong integrity,
