@@ -186,7 +186,7 @@ bool writePpm(const std::string& path, const ComposedCapture& capture) {
 
 /// Types into the page through the input method of the system and checks what arrives, and where its candidates appear. The input
 /// method is the one the environment runs: `table` expects IBus with the Cangjie 5 table, `compose` a layout with dead keys.
-template <typename Container, typename Field, typename Typed, typename Value>
+template <typename Container, typename Field, typename Typed, typename Value, typename Refocus>
 int checkInputMethod(Loop&                     loop,
                      Container&                container,
                      const graphics::Geometry& geometry,
@@ -194,7 +194,8 @@ int checkInputMethod(Loop&                     loop,
                      ::Window                  window,
                      const Field&              field,
                      const Typed&              typed,
-                     const Value&              value) {
+                     const Value&              value,
+                     const Refocus&            refocus) {
     nativerendering::X11Typist typist{window};
     int                        status = 0;
     const auto                 expect = [&](bool good, const std::string& what) {
@@ -231,7 +232,14 @@ int checkInputMethod(Loop&                     loop,
             within);
     };
     const auto near = [&](const std::string& what) {
-        const auto caret = container.caret();
+        // The page reports its caret once it has drawn the composition, after the input method has shown its candidates.
+        std::optional<graphics::LogicalRect> caret;
+        static_cast<void>(loop.until(
+            [&] {
+                caret = container.caret();
+                return caret.has_value();
+            },
+            5s));
         expect(caret.has_value(), "the page reports its caret");
         if (!caret || candidates.empty())
             return;
@@ -253,6 +261,14 @@ int checkInputMethod(Loop&                     loop,
     expect(shown(false), "the candidates go once the choice is made");
     loop.run(300ms);
     expect(typed("field", "\u660e"), "the chosen character reaches the field whole");
+
+    // The field reports its focus again while a text is composed, as when the window takes the keyboard back.
+    type({XK_a});
+    expect(shown(true), "a new composition shows its candidates");
+    refocus();
+    loop.run(500ms);
+    type({XK_space});
+    expect(typed("field", "\u660e\u65e5"), "the same field reported again keeps its composition");
 
     type({XK_a, XK_b});
     field("other");
@@ -360,9 +376,11 @@ int run(const Options& options) {
     app.cppFunction("ui.field", [&](std::string id, double left, double top, double height) {
         {
             const std::scoped_lock lock{mutex};
+            // The page reports the same field again when the window takes the keyboard back: what is being composed is still its.
+            fieldChanged = fieldChanged || id != focused;
             focused      = std::move(id);
-            fieldBox     = {left, top, 1, height};
-            fieldChanged = true;
+            if (!focused.empty())
+                fieldBox = {left, top, 1, height};
         }
         loop.wake();
     });
@@ -572,6 +590,14 @@ int run(const Options& options) {
             }
             target->jsFunction("ui.focus")(id);  // fire and forget: its focus event answers
         };
+        const auto refocus = [&] {
+            std::optional<App::UI> target;
+            {
+                const std::scoped_lock lock{mutex};
+                target = browser;
+            }
+            target->jsFunction("ui.refocus")();
+        };
         const auto typed = [&](const std::string& id, const std::string& value) {
             return loop.until(
                 [&] {
@@ -622,7 +648,9 @@ int run(const Options& options) {
             nativerendering::X11InputMethod method;
             const bool                      real = method.open(window.display, window.handle);
             std::printf("input method: %s\n", real ? "a real one answered" : "none answered: plain keys only");
-            method.composed = [&view](const std::string& text) {
+            method.composed = [&view, traced = !options.imeCheck.empty()](const std::string& text) {
+                if (traced)  // what the input method composes, beside what the page shows when a check fails
+                    std::printf("composing: \"%s\"\n", text.c_str());
                 if (text.empty())
                     view->container->cancelComposition();
                 else
@@ -760,7 +788,7 @@ int run(const Options& options) {
             };
             field("field");
             if (!options.imeCheck.empty()) {
-                status = real ? checkInputMethod(loop, *view->container, geometry, options, window.handle, field, typed, value) : 1;
+                status = real ? checkInputMethod(loop, *view->container, geometry, options, window.handle, field, typed, value, refocus) : 1;
                 if (!real)
                     std::cerr << "no input method answered: is one running, and does XMODIFIERS name it?\n";
                 open = false;
