@@ -4,19 +4,25 @@
 
 const status = document.getElementById("status");
 
-let bridgeConnected = false;
-try {
-    await webFront.ready;
-    bridgeConnected = true;
-    status.textContent = "Connected to WebFront";
-    status.dataset.state = "connected";
-    const { installDomInterpreter } = await import('./webfront-dom.mjs');
-    const dom = installDomInterpreter(webFront);
-    dom.island('root', document.getElementById('webfront-root'));
-    await dom.connect();
-} catch (error) {
-    status.textContent = bridgeConnected
-        ? `Connected to WebFront; DOM unavailable: ${error.message}`
-        : `Connection failed: ${error.message}`;
-    status.dataset.state = bridgeConnected ? "dom-error" : "error";
+async function connect() {
+    let bridgeConnected = false;
+    try {
+        await webFront.ready;
+        bridgeConnected = true;
+        status.textContent = "Connected to WebFront";
+        status.dataset.state = "connected";
+        const { installDomInterpreter } = await import('./webfront-dom.mjs');
+        const dom = installDomInterpreter(webFront);
+        dom.island('root', document.getElementById('webfront-root'));
+        await dom.connect();
+    } catch (error) {
+        status.textContent = bridgeConnected
+            ? `Connected to WebFront; DOM unavailable: ${error.message}`
+            : `Connection failed: ${error.message}`;
+        status.dataset.state = bridgeConnected ? "dom-error" : "error";
+    }
 }
+
+// Not awaited at the top level: when its view closes meanwhile, WebKitGTK 2.52 evaluates such a module again without end,
+// until its watchdog aborts the web process ten seconds later (docs/WEBKITGTK.md, "A module that waits when its view closes").
+connect();

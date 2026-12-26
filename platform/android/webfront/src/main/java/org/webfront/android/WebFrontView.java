@@ -570,25 +570,26 @@ public final class WebFrontView {
     }
 
     /** Keeps the view clear of the system bars and the keyboard, unless the application asked for edge to edge. */
+    /** What the page leaves free on each side of the view under these insets: left, top, right, bottom, in pixels. */
+    @SuppressWarnings("deprecation")
+    int[] marginsFor(WindowInsets insets) {
+        if (!fitSystemBars) {
+            return new int[4];
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            final android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+            return new int[] {bars.left, bars.top, bars.right, bars.bottom};
+        }
+        return new int[] {insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom()};
+    }
+
     private WindowInsets fitInsets(View target, WindowInsets insets) {
         if (!fitSystemBars) {
             target.setPadding(0, 0, 0, 0);
             return insets;
         }
-        final int left, top, right, bottom;
-        if (Build.VERSION.SDK_INT >= 30) {
-            final android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
-            left = bars.left;
-            top = bars.top;
-            right = bars.right;
-            bottom = bars.bottom;
-        } else {
-            left = insets.getSystemWindowInsetLeft();
-            top = insets.getSystemWindowInsetTop();
-            right = insets.getSystemWindowInsetRight();
-            bottom = insets.getSystemWindowInsetBottom();
-        }
-        target.setPadding(left, top, right, bottom);
+        final int[] margins = marginsFor(insets);
+        target.setPadding(margins[0], margins[1], margins[2], margins[3]);
         return Build.VERSION.SDK_INT >= 30 ? WindowInsets.CONSUMED : insets.consumeSystemWindowInsets();
     }
 

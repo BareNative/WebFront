@@ -757,7 +757,7 @@ simulated by the compositor under Wayland only: the
 | | Status |
 | --- | --- |
 | Contract on the test host: window, loss during a frame, rotation, remount, failures, concurrency | simulated, unit tests on Linux, macOS and Windows |
-| Android activity, SurfaceView and TextureView, the page over the scene and beside it: conformance fixture on a double of the host, then pixels on the screen, touch in the page, hidden view, background, rotation, end ([Android](ANDROID.md#a-native-scene-with-the-page)) | real activity and real Vulkan engine on an API 35 emulator with a software GPU; **no physical device** |
+| Android activity, SurfaceView and TextureView, the page over the scene and beside it: conformance fixture on a double of the host, then pixels on the screen, touch in the page, contacts split by regions (finger, pen, mouse, wheel, two fingers), hidden view, background, rotation, end ([Android](ANDROID.md#a-native-scene-with-the-page)) | real activity and real Vulkan engine on an API 35 emulator with a software GPU; **no physical device** |
 | Two UIKit scenes | simulated on the test host; **no simulator, device or UIKit** |
 | Proof of a hosted view through WebFront.js, reconnection included | real engine: the `hosted-view` lifecycle case of the embedded frontends |
 | Use from another CMake project, with its own host | `GraphicsConsumer` |
@@ -798,7 +798,7 @@ demonstrated, refused and not tested.
 | `SceneOpening.hpp` | `scene::Layout`, `Step`, `Refused`, `OpeningPlan`, `Opened`, `ScenePlatform`, `openScene`: the order and the fallbacks of the common window, over a description of a platform |
 | `webfront/frontend/SceneWindow.hpp` | `scene::Options`, `Window`, `EngineThread`, `adapter` (the namespace of the adapter of the target) |
 | `VulkanPresenter.hpp` | `VulkanPresenter`, `VulkanDevice`, `VulkanImage`, `VulkanBuffer` (Windows, Linux and Android; needs the Vulkan headers) |
-| `webfront/frontend/AndroidScene.hpp`, `AndroidSurface.hpp` | `androidsurface::Layout`, `Placement`, `ScenePort`, `Options`, `pageUrl`, `Scene`; `attachScene`, `mainLoop` (Android, `WEBFRONT_EMBED_ANDROID_WEBVIEW`) |
+| `webfront/frontend/AndroidInput.hpp`, `AndroidScene.hpp`, `AndroidSurface.hpp` | `androidsurface::Motion`, `PagePart`, `MotionSplit`; `Layout`, `Placement`, `ScenePort`, `Options`, `pageUrl`, `Scene`; `attachScene`, `mainLoop` (Android, `WEBFRONT_EMBED_ANDROID_WEBVIEW`) |
 | `MetalPresenter.hpp` | `MetalPresenter`, `MetalTexture`, `MetalBuffer` (macOS, and the layer of a UIKit view, which no test covers yet) |
 | `NotPresented.hpp` | `NotPresented`, `PresenterStatistics`: what both presenters answer |
 | `WindowCapture.hpp` | `WindowCapture`: what `renderContent()` of the desktop adapters gives |

@@ -12,6 +12,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- On Android, the contacts over a native scene are split between the page and the engine by the regions the page publishes, one finger at a time: `Scene::routeInputs()` takes the router as on the desktop, for fingers, a pen, a mouse and a wheel ([Android](ANDROID.md#a-native-scene-with-the-page), #904)
 - An engine can draw under the panels of the page, as frosted glass: a region tagged with `data-webfront-region-tag` is published with its box, corner radius and opacity, `RegionChannel::onRegions()` gives them to the application, and `publishRegions(webFront, {follow: 'animations'})` follows a transition at each frame ([native rendering](NATIVE_RENDERING.md#drawing-under-the-panels-of-the-page), #1226)
 - The native rendering example draws frosted glass under its panel, which it follows as it slides, in Vulkan and in Metal ([example](NATIVE_RENDERING_EXAMPLE.md#frosted-glass-under-a-panel), #1226)
 - `webfront_application_unit()` compiles the unit that creates your application at `-O1` in release builds: about a third less time with GCC, for nothing a user can see ([measures](BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228), #1228)
@@ -46,6 +47,8 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- An engine that starts a frame just as its GTK surface is lost has it dropped, instead of being told that the host imports none of its images ([surfaces](NATIVE_RENDERING_LINUX.md), #904)
+- An application closed while the fallback page still loads no longer leaves a WebKitGTK web process busy for ten seconds: that page waits for nothing at the top level of its module, and the guide says how to keep yours from it ([WebKitGTK](WEBKITGTK.md#a-module-that-waits-when-its-view-closes), #904)
 - A WebView2 window asks again for a view the engine did not create, and until its start deadline while the application's previous browser is still closing: it failed at the first refusal ([WebView2](WEBVIEW2.md#runtime-timeout-and-profile-options), #1115)
 - A WebView2 window no longer ends its application when the engine refuses the focus of the page, as when another window takes the keyboard while it opens ([WebView2](WEBVIEW2.md), #1115)
 - `webfront-wf` ends with status 74, and says what it knows, when the application does not shut down within 20 seconds of the end of its window, instead of waiting for the limit of the test ([driver](DEVELOPER_ENVIRONMENT.md), #1115)

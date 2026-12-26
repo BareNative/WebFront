@@ -108,13 +108,31 @@ the window. While only the scene changed under a still page, during three second
 be faded, turned or clipped as any view. Both show the page over the scene with the same pixels.
 
 **Input.** Over the scene, the page receives every touch and tells the application what concerns the scene, as with `InputRouting::page`
-elsewhere. Beside it, `scene.sceneView()` receives the touches of the scene as any view: give it your listener. The routing by regions is
-not offered on Android.
+elsewhere. Beside it, `scene.sceneView()` receives the touches of the scene as any view: give it your listener.
+
+Over the scene, the contacts may also be split by the [regions the page publishes](NATIVE_RENDERING.md#input-routing): those that start in a
+region of the page are its own, all the others reach the engine without crossing the page. Give the router before the session is attached, or
+before `remount()` for the scene of a new activity, and ask for `InputRouting::regions`:
+
+```cpp
+scene->routeInputs({&router, [&] { return regions.synchronize(); }});   // graphics::InputRouter, graphics::RegionChannel<App>
+```
+
+- A finger stays with whoever got its beginning, wherever it goes, and the fingers of one gesture may be on both sides: one holds a button of
+  the page while two others turn the scene. The page sees a gesture made of its own fingers only.
+- The page that keeps clear of the system bars or of the keyboard leaves the rest of the window to the scene, whose geometry says where the
+  page is (`Geometry::page`).
+- A pen gives its pressure and its button, a mouse its buttons and its hover, a wheel 48 logical units a step.
+- A palm that the system withdraws (Android 13) is a cancelled contact, not a tap. A cancellation takes all the fingers of the page together,
+  as `MotionEvent` does.
+- Without valid regions (a page that loads, a rotation until the page published again) the page receives everything, as before.
+- The keys and the screen reader are the page's. While touch exploration is on, the hover it makes goes to the page only.
 
 **What ran:** the four combinations, on every pull request, on an API 35 emulator whose GPU is software (`test/mobile/RunAndroidScene.sh`):
 the pixels on the screen against those of the engine, a touch in the page, a view hidden three times while the engine draws, the background,
-a rotation, and the end of the activity followed by another in the same process. No physical device, so no rate, latency, stylus, screen
-reader, thermal behaviour nor consumption is known.
+a rotation, and the end of the activity followed by another in the same process. For the regions, upright then turned: a finger, a pen, a mouse
+and a wheel injected by the system on each side, then the hover of a mouse and two fingers of one gesture, given to the window by the test because nothing injects them
+from outside. No physical device, so no rate, latency, real stylus or palm, screen reader, thermal behaviour nor consumption is known.
 
 ## What a page expects of a browser
 

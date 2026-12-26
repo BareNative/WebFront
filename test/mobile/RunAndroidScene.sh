@@ -2,7 +2,8 @@
 # Installs the direct view test application on the connected emulator or device and drives its scene test from outside (AndroidSurface.hpp,
 # ADR-031): a Vulkan engine draws in the surface of an activity, under the page then beside it, in a SurfaceView then in a TextureView. The
 # pixels of the screen are compared with those the engine draws in memory; the surface goes and comes back while the engine draws, the
-# activity goes to the background and is recreated by a rotation, then ends and starts again in the same process.
+# activity goes to the background and is recreated by a rotation, then ends and starts again in the same process. Last, the contacts are split
+# between the scene and the block of the page that covers it: finger, pen, mouse and wheel, then two fingers of one gesture.
 #   RunAndroidScene.sh <app-debug.apk> [adb serial]
 set -euo pipefail
 apk=$1
@@ -175,4 +176,47 @@ for variant in surface-over surface-beside texture-over texture-beside; do
     $adb shell am force-stop $package </dev/null
     echo "$variant: pixels, touch, hidden three times, background, rotation and end"
 done
+# The contacts split by the regions of the page (AndroidInput.hpp). The block is the page's, the rest of the window the scene's.
+upright || fail "the screen did not come back upright"
+$adb shell pm clear $package </dev/null >/dev/null 2>&1 || true
+$adb logcat -c </dev/null || true
+$adb shell am start -W -n $activity --ez regions true </dev/null >/dev/null
+await '@state = available -a @presented -ge 10 -a @hellos = 1 -a @regions = valid'
+# Does $1 (an `input` command whose place is %s) in the block then on the scene, and expects what each saw.
+both() {
+    local command=$1 page=$2 scene=$3
+    order places  # also forgets what was seen
+    await '-n @block -a -z @page -a -z @scene'
+    local block=$(value block) at=$(value at) size=$(value size)
+    $adb shell "input ${command//%s/${block%,*} ${block#*,}}" </dev/null
+    await "@page = $page"
+    [ -z "$(value scene)" ] || fail "the scene saw what was done in the block of the page: $1"
+    $adb shell "input ${command//%s/$((${at%,*} + ${size%x*} / 2)) $((${at#*,} + ${size#*x} / 5))}" </dev/null
+    await "@scene = $scene"
+    [ "$(value page)" = "$page" ] || fail "the page saw what was done on the scene: $1"
+}
+split() {
+    order places
+    await '-n @block -a -z @page -a -z @scene'
+    order "$1"
+    await "@page = $2 -a @scene = $3"
+}
+contacts() {
+    both 'tap %s' touch-down,touch-up,click touch-down,touch-up
+    both 'stylus tap %s' pen-down,pen-up,click pen-down,pen-up
+    both 'mouse tap %s' mouse-down,mouse-up,click mouse-down,mouse-up
+    both 'mouse scroll %s --axis VSCROLL,-1' wheel-down wheel-down
+    split hover mouse-enter,mouse-leave mouse-hover
+    split page-second touch-down,touch-up,click touch-down,touch-up
+    split page-first touch-down,touch-cancel touch-down,touch-cancel
+}
+contacts
+$adb shell cmd window user-rotation lock 1 </dev/null
+await '@mounts = 2 -a @hellos = 2 -a @state = available -a @regions = valid'
+size=$(value size)
+[ "${size%x*}" -gt "$((${size#*x} / 2))" ] || fail "the surface is $size after the rotation"
+contacts
+if $adb logcat -d </dev/null | grep -E 'FATAL EXCEPTION|Fatal signal'; then fail "the log tells of a failure"; fi
+$adb shell am force-stop $package </dev/null
+echo "regions: finger, pen, mouse, wheel and two fingers, upright and turned"
 echo "scene: a native surface under the page and beside it, in a SurfaceView and in a TextureView"

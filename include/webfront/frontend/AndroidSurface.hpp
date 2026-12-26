@@ -31,9 +31,11 @@
     #include <map>
     #include <memory>
     #include <mutex>
+    #include <optional>
     #include <stdexcept>
     #include <string>
     #include <utility>
+    #include <vector>
 
     #include <android/log.h>
     #include <android/native_window.h>
@@ -73,13 +75,15 @@ public:
 };
 
 class JniScene final : public ScenePort {
-    jobject view;  // the WebFrontView of the scene
+    jobject view;   // the WebFrontView of the scene
+    jobject scene;  // the WebFrontScene
 
 public:
-    JniScene(JNIEnv* current, jobject page) : view(current->NewGlobalRef(page)) { }
+    JniScene(JNIEnv* current, jobject page, jobject owner) : view(current->NewGlobalRef(page)), scene(current->NewGlobalRef(owner)) { }
     ~JniScene() override {
         try {
             jni::env()->DeleteGlobalRef(view);
+            jni::env()->DeleteGlobalRef(scene);
         } catch (...) {
             // The thread cannot be attached to the JVM any more: the process is ending.
         }
@@ -102,6 +106,13 @@ public:
         session->load();
         return page;
     }
+    void route(bool on) override {
+        JNIEnv*            current = jni::env();
+        jni::Local<jclass> cls(current, current->GetObjectClass(scene));
+        if (const auto method = current->GetMethodID(cls.get(), "route", "(Z)V"))
+            current->CallVoidMethod(scene, method, static_cast<jboolean>(on));
+        jni::clearPending(current);
+    }
     void note(const std::string& line) override {
         __android_log_write(ANDROID_LOG_WARN, "WebFront", line.c_str());
     }
@@ -121,6 +132,10 @@ inline void surface(JNIEnv* current,
                     jint     top,
                     jint     right,
                     jint     bottom,
+                    jint     pageLeft,
+                    jint     pageTop,
+                    jint     pageRight,
+                    jint     pageBottom,
                     jboolean shown) {
     jni::natives::guarded<int>(0, [&] {
         const auto scene = find(id);
@@ -136,10 +151,62 @@ inline void surface(JNIEnv* current,
                                 .height    = height,
                                 .density   = density,
                                 .refreshHz = refreshHz,
-                                .covered   = {.top = double(top), .left = double(left), .bottom = double(bottom), .right = double(right)},
+                                .covered   = {    .top = double(top),     .left = double(left),     .bottom = double(bottom),     .right = double(right)},
+                                .page      = {.top = double(pageTop), .left = double(pageLeft), .bottom = double(pageBottom), .right = double(pageRight)},
                                 .visible   = shown == JNI_TRUE
         });
         return 0;
+    });
+}
+/// `at` holds, for each pointer, its position in the units of the scene and its pressure, below 0 when unknown.
+inline jlong motion(JNIEnv* current,
+                    jclass,
+                    jlong       id,
+                    jint        action,
+                    jint        index,
+                    jint        count,
+                    jintArray   ids,
+                    jintArray   tools,
+                    jfloatArray at,
+                    jint        buttons,
+                    jint        meta,
+                    jboolean    withdrawn,
+                    jfloat      scrollX,
+                    jfloat      scrollY) {
+    return jni::natives::guarded<jlong>(PagePart{}.packed(), [&]() -> jlong {
+        const auto scene = find(id);
+        if (!scene)
+            return PagePart{}.packed();
+        const auto          size = static_cast<std::size_t>(count);
+        std::vector<jint>   names(size), kinds(size);
+        std::vector<jfloat> values(size * 3);
+        current->GetIntArrayRegion(ids, 0, count, names.data());
+        current->GetIntArrayRegion(tools, 0, count, kinds.data());
+        current->GetFloatArrayRegion(at, 0, count * 3, values.data());
+        if (jni::clearPending(current))
+            return PagePart{}.packed();
+        Motion event{.action    = static_cast<MotionAction>(action),
+                     .index     = static_cast<std::size_t>(index),
+                     .buttons   = buttons,
+                     .meta      = meta,
+                     .withdrawn = withdrawn == JNI_TRUE,
+                     .scrollX   = scrollX,
+                     .scrollY   = scrollY};
+        for (std::size_t each = 0; each < size; ++each) {
+            // MotionEvent.TOOL_TYPE_STYLUS 2, _MOUSE 3 and _ERASER 4: anything else touches like a finger.
+            const auto type     = kinds[each] == 2 || kinds[each] == 4 ? graphics::PointerType::pen
+                                  : kinds[each] == 3                   ? graphics::PointerType::mouse
+                                                                       : graphics::PointerType::touch;
+            const auto pressure = double(values[each * 3 + 2]);
+            event.pointers.push_back({
+                .id       = names[each],
+                .type     = type,
+                .at       = {double(values[each * 3]), double(values[each * 3 + 1])},
+                .pressure = pressure >= 0 ? std::optional{pressure}
+                        : std::nullopt
+            });
+        }
+        return scene->motion(event).packed();
     });
 }
 inline void surfaceDestroyed(JNIEnv*, jclass, jlong id) {
@@ -179,11 +246,12 @@ inline void prepare(JNIEnv* current, jobject scene) {
         return;
     jni::Local<jclass>    cls(current, current->GetObjectClass(scene));
     const JNINativeMethod methods[] = {
-        {         "nativeSurface", "(JLandroid/view/Surface;IIFFIIIIZ)V",          reinterpret_cast<void*>(natives::surface)},
-        {"nativeSurfaceDestroyed",                                "(J)V", reinterpret_cast<void*>(natives::surfaceDestroyed)},
-        {         "nativeVisible",                               "(JZ)V",          reinterpret_cast<void*>(natives::visible)},
-        {       "nativeDestroyed",                               "(JZ)V",        reinterpret_cast<void*>(natives::destroyed)},
-        {            "nativeTurn",                                 "()V",             reinterpret_cast<void*>(natives::turn)},
+        {         "nativeSurface", "(JLandroid/view/Surface;IIFFIIIIIIIIZ)V",          reinterpret_cast<void*>(natives::surface)},
+        {          "nativeMotion",                      "(JIII[I[I[FIIZFF)J",           reinterpret_cast<void*>(natives::motion)},
+        {"nativeSurfaceDestroyed",                                    "(J)V", reinterpret_cast<void*>(natives::surfaceDestroyed)},
+        {         "nativeVisible",                                   "(JZ)V",          reinterpret_cast<void*>(natives::visible)},
+        {       "nativeDestroyed",                                   "(JZ)V",        reinterpret_cast<void*>(natives::destroyed)},
+        {            "nativeTurn",                                     "()V",             reinterpret_cast<void*>(natives::turn)},
     };
     const auto wake = current->GetStaticMethodID(cls.get(), "wake", "()V");
     if (!wake || current->RegisterNatives(cls.get(), methods, sizeof methods / sizeof methods[0]) != JNI_OK) {
@@ -231,7 +299,7 @@ inline void prepare(JNIEnv* current, jobject scene) {
         throw std::logic_error("AndroidSurface: call attachScene() on the main thread");
     detail::prepare(current, scene);
     const bool over    = options.layout == Layout::over;
-    auto       made    = std::make_shared<Scene>(std::make_shared<detail::JniScene>(current, page.get()), std::move(options));
+    auto       made    = std::make_shared<Scene>(std::make_shared<detail::JniScene>(current, page.get(), scene), std::move(options));
     const auto id      = ++detail::lastScene;
     detail::scenes[id] = made;
     current->CallVoidMethod(scene, begin, static_cast<jlong>(id), static_cast<jboolean>(over));

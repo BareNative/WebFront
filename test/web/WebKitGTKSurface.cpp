@@ -224,11 +224,17 @@ int cpuCopy() {
             "an image too large to copy was accepted");
     require(!fresh->presentCpu({static_cast<std::uint32_t>(width), 0x40000000u, std::numeric_limits<std::size_t>::max() / 2, pixels.data()}).has_value(),
             "a stride times height that wraps was accepted");
-    // A later generation makes this sink stale.
+    // A later generation makes this sink stale: it refuses the images, and does not say that the display imports none.
+    window->images()->setImportValidation(
+        {
+            {.fourcc = 0x34325258, .modifier = 0}
+    },
+        "given by the test");
     static_cast<void>(window->images()->newEpoch());
     require(!fresh->presentCpu({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), static_cast<std::size_t>(width) * 4, pixels.data()})
                  .has_value(),
             "a stale sink was accepted");
+    require(fresh->dmabufFormats().size() == 1, "a stale sink denied the formats of the display");
     static_cast<void>(sink);
     return 0;
 }

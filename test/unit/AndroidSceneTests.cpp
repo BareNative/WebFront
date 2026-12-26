@@ -57,6 +57,9 @@ public:
         launches.push_back(options.launch);
         return std::make_unique<Page>(*this);
     }
+    void route(bool on) override {
+        routed.push_back(on);
+    }
     void note(const std::string& line) override {
         const std::scoped_lock lock{mutex};
         notes.push_back(line);
@@ -73,6 +76,7 @@ public:
     std::vector<std::string>          urls;
     std::vector<webfront::ViewLaunch> launches;
     std::vector<std::string>          notes;
+    std::vector<bool>                 routed;
     std::atomic<int>                  views{0};
     int                               overReleased{0};
     int                               abroad{0};
@@ -107,6 +111,7 @@ Placement phone(int width = 1080, int height = 2400) {
         .density   = 3,
         .refreshHz = 60,
         .covered   = {.top = 90, .left = 0, .bottom = 60, .right = 0},
+        .page      = {.top = 90, .left = 0, .bottom = 60, .right = 0},
         .visible   = true
     };
 }
@@ -358,5 +363,59 @@ const Scenario androidSceneSurfaces{"A scene tells its session what the activity
                                             require(refused.error().message.find("directView") != std::string::npos);
                                         });
                                     }};
+
+const Scenario androidSceneRouting{"A scene under the page routes the contacts only when its application asks for it", {"graphics"}, [] {
+                                       testing::TestLoop loop;
+                                       const auto        queue = std::make_shared<SceneInputQueue>(16);
+                                       InputRouter       router{queue};
+                                       const auto        byRegions = [](Scene& scene) {
+                                           for (const auto& each : scene.offer().configurations)
+                                               if (each.input == InputRouting::regions)
+                                                   return true;
+                                           return false;
+                                       };
+                                       given("a page over the scene", [&] {
+                                           Activity activity;
+                                           require(!byRegions(*activity.scene));
+                                           activity.scene->routeInputs({.router = &router});
+                                           require(byRegions(*activity.scene));
+                                           auto options                         = attachOptions(Layout::over);
+                                           options.capabilities.preferred.input = InputRouting::regions;
+                                           auto session                         = Session::attach(loop.executor(), activity.scene, options);
+                                           require(session.has_value());
+                                           activity.surfaceCreated();
+                                           then("the geometry says where the page is", [&] {
+                                               const auto now = session->surface().snapshot();
+                                               requireEqual(now.geometry->pageArea().y, 30.);
+                                               requireEqual(now.geometry->pageArea().height, 750.);
+                                           });
+                                           then("the end of the activity takes the contacts back", [&] {
+                                               const auto now = session->surface().snapshot();
+                                               router.view(session->view());
+                                               router.surface(now.generation, *now.geometry);
+                                               static_cast<void>(
+                                                   activity.scene->motion({.action = MotionAction::down, .pointers = {{.id = 0, .at = {10, 400}}}}));
+                                               activity.scene->destroyed(true);
+                                               requireEqual(activity.port->routed, std::vector<bool>{true, false});
+                                               require(!activity.scene->motion({.action = MotionAction::move}).action);
+                                           });
+                                       });
+                                       given("a session that keeps the routing by the page, whatever router the application gave", [&] {
+                                           Activity activity;
+                                           activity.scene->routeInputs({.router = &router});
+                                           const auto session = attached(loop, activity);
+                                           then("the page keeps every contact", [&] {
+                                               require(activity.port->routed.empty());
+                                           });
+                                       });
+                                       given("a scene beside the page", [&] {
+                                           Activity activity{Layout::beside};
+                                           activity.scene->routeInputs({.router = &router});
+                                           then("nothing is routed: the toolkit already separates them", [&] {
+                                               require(!byRegions(*activity.scene));
+                                               require(activity.port->routed.empty());
+                                           });
+                                       });
+                                   }};
 
 #endif  // !defined(_WIN32)
