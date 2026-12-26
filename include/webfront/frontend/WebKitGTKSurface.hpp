@@ -24,6 +24,7 @@
 #include "../components/graphics/Desktop.hpp"
 #include "../components/graphics/ImageSink.hpp"
 #include "../components/graphics/NativeInput.hpp"
+#include "../components/graphics/PageWindows.hpp"
 #include "../components/graphics/WindowCapture.hpp"
 #include "../ContentPolicy.hpp"
 #include "../Platform.hpp"
@@ -609,6 +610,7 @@ struct Counters {
 enum class Layout : std::uint8_t {
     panel,    ///< The web view is a column beside the scene (adjacent viewport).
     overlay,  ///< The web view is drawn over the scene in a GtkOverlay, with a transparent background (overlay), once qualified.
+    page,     ///< The web view alone, with no scene: what a second window of the application's pages is made with. It offers no surface.
 };
 
 struct Options {
@@ -688,6 +690,8 @@ public:
             return graphics::Offer::none(settings.refuseImages);
         if (!window)
             return graphics::Offer::none("the window is closed");
+        if (settings.layout == Layout::page)
+            return graphics::Offer::none("a window of a page alone has no scene");
         const bool overlay = settings.layout == Layout::overlay;
         if (qualifying)
             return graphics::Offer::none("the overlay is being qualified: attach again when it has finished");
@@ -771,7 +775,18 @@ public:
     }
     /// Shows the window.
     void show() {
+        if (!window)
+            return;
         api().windowPresent(window);
+        control->trackPosition(std::nullopt);
+    }
+    /// The control of this window (position, size, state, title, menus), as `UI::windowControl()` gives it to its page: usable on
+    /// the interface thread until the window closes.
+    [[nodiscard]] WindowControlRef windowControl() const {
+        return hosted->control();
+    }
+    [[nodiscard]] std::shared_ptr<HostedWindow> hostedWindow() override {
+        return hosted;
     }
     /// Runs the main context until `quit()`; for an application whose loop this is.
     void run() {
@@ -933,7 +948,7 @@ public:
     /// Gives the picture this size, in logical units, and the window the room for it beside the panel.
     void resize(int width, int height) {
         api().widgetSizeRequest(picture, width, height);
-        api().windowSize(window, width + (settings.layout == Layout::overlay ? 0 : settings.panelWidth), height);
+        api().windowSize(window, width + (settings.layout == Layout::panel ? settings.panelWidth : 0), height);
     }
     /// Asks the compositor to make the window cover its monitor, or to give it back its size. It is a request: it takes effect
     /// after some turns of the loop, when the geometry published to the session follows, and a display without a window
@@ -977,6 +992,7 @@ public:
 
 private:
     friend class View;
+    friend class graphics::PageWindows<Window>;
 
     static webkitgtk::Api& api() {
         return webkitgtk::api();
@@ -993,6 +1009,7 @@ private:
         a.windowTitle(window, settings.title.c_str());
         a.windowSize(window, settings.width, settings.height);
         const bool overlay = settings.layout == Layout::overlay;
+        outerBox           = a.refSink(a.boxNew(1 /*GTK_ORIENTATION_VERTICAL*/, 0));  // the menu bar, when there is one, and the content
         content            = a.refSink(overlay ? g.overlayNew() : a.boxNew(0 /*GTK_ORIENTATION_HORIZONTAL*/, 0));
         if (settings.background)
             paintBackground(*settings.background);
@@ -1005,7 +1022,11 @@ private:
             g.overlaySetChild(content, picture);
         else
             a.boxAppend(content, picture);
-        a.windowChild(window, content);
+        if (settings.layout == Layout::page)
+            a.widgetVisible(picture, 0);
+        a.boxAppend(outerBox, content);
+        a.windowChild(window, outerBox);
+        control = std::make_unique<webkitgtk::GtkWindowControl>(window, outerBox, nullptr);
         host->attach(picture, g.displayDefault());
         closeHandler   = a.connect(window, "close-request", reinterpret_cast<webkitgtk::Api::Callback>(onCloseRequest), this, nullptr, 0);
         destroyHandler = a.connect(window, "destroy", reinterpret_cast<webkitgtk::Api::Callback>(onDestroyed), this, nullptr, 0);
@@ -1028,6 +1049,67 @@ private:
                 });
         });
         currentSink = std::make_shared<GenerationSink>(host, 0);
+        hosted      = std::make_shared<HostedWindow>(uiHost->executor());
+        hosted->publish(*control);
+        if (settings.layout != Layout::page) {
+            pages = std::make_unique<graphics::PageWindows<Window>>(*this, hosted);
+            hosted->opensPages(
+                [this](HostedPage wanted) {
+                    pages->open(std::move(wanted));
+                },
+                [this](const std::string& page) {
+                    return pages->close(page);
+                });
+        }
+    }
+
+    // What graphics::PageWindows asks of the window of a page.
+    static std::shared_ptr<Window> besideFirst(Window& first, const WindowOptions& wanted) {
+        Options made    = first.settings;
+        made.layout     = Layout::page;
+        made.title      = wanted.title;
+        made.width      = wanted.width;
+        made.height     = wanted.height;
+        made.background = graphics::backgroundOf(wanted).or_else([&] {
+            return first.settings.background;
+        });
+        auto result     = create(std::move(made));
+        if (wanted.frameless)
+            api().windowDecorated(result->window, 0);
+        if (wanted.satellite && first.control) {
+            first.control->addSatellite(result->window);
+            result->ownerControl = first.control->liveness();
+        }
+        return result;
+    }
+    void present() {
+        show();
+    }
+    [[nodiscard]] WindowControl* controlOf() noexcept {
+        return control.get();
+    }
+    static bool inModalLoop() noexcept {
+        return false;  // the menus and the dialogs of GTK run on the main context, like the rest
+    }
+    void settleLater() noexcept { }
+    void destroySoon() {
+        api().widgetVisible(window, 0);
+        graphics::detail::postToInterface(uiHost->executor(), uiHost->executor().session(), [this, life = std::weak_ptr<bool>{aliveFlag}] {
+            if (const auto lives = life.lock(); !lives || !*lives || !window)
+                return;
+            control.reset();
+            api().windowDestroy(window);  // "destroy" forgets it
+        });
+    }
+    /// The window goes, whoever closes it: its second windows first, then what reaches its page, then its control.
+    void leaveApplication() noexcept {
+        if (pages)
+            pages->closeAll();
+        if (const auto told = std::exchange(closing, nullptr))
+            told();
+        hosted->retract();
+        if (const auto owner = std::exchange(ownerControl, nullptr); owner && *owner && window)
+            (*owner)->removeSatellite(window);
     }
 
     /// Under the scene and the page: the content covers the whole window, and `renderContent()` reads it.
@@ -1170,13 +1252,22 @@ private:
         try {
             self->releaseInputs(graphics::ReleaseCause::detached);
             self->resetAnnouncement();
+            self->leaveApplication();
             self->windowClosed();  // the session detaches and destroys the view while the window still exists
         } catch (...) {
             // Closing goes on: the window is leaving.
         }
-        return 0;  // the default handler destroys the window
+        if (self->control && self->control->handling()) {
+            // Closed by a handler of the window's own menu: the control cannot go under it, nor the window before the control.
+            self->destroySoon();
+            return 1;
+        }
+        self->control.reset();  // before the widgets it uses
+        return 0;               // the default handler destroys the window
     }
     static void onDestroyed(Object, Window* self) noexcept {
+        self->hosted->retract();
+        self->control.reset();
         self->window = nullptr;  // GTK is destroying the widgets
         self->host->revoke();
         self->host->detach();
@@ -1185,6 +1276,8 @@ private:
         input      = {};  // the application's router may already be gone
         *aliveFlag = false;
         auto& a    = api();
+        leaveApplication();
+        pages.reset();
         if (window) {
             // A window that goes with its session attached ends the session's use of it, as a close request does.
             try {
@@ -1201,6 +1294,7 @@ private:
                 a.disconnect(picture, unmapHandler);
             }
             host->detach();
+            control.reset();
             const auto toplevel = std::exchange(window, nullptr);
             a.windowDestroy(toplevel);
         }
@@ -1212,6 +1306,8 @@ private:
             a.unref(std::exchange(picture, nullptr));
         if (content)
             a.unref(std::exchange(content, nullptr));
+        if (outerBox)
+            a.unref(std::exchange(outerBox, nullptr));
         if (loop)
             a.loopUnref(std::exchange(loop, nullptr));
         uiHost->close();
@@ -1307,6 +1403,7 @@ private:
     std::shared_ptr<ImageHost>              host;
     std::shared_ptr<UIExecutorHost>         uiHost;
     Object                                  window{nullptr};
+    Object                                  outerBox{nullptr};  ///< The child of the window: `content` under the menu bar.
     Object                                  content{nullptr};
     Object                                  picture{nullptr};
     Object                                  loop{nullptr};
@@ -1325,6 +1422,12 @@ private:
     bool                                    qualifying{false};
     std::string                             overlayWhy{"the overlay layout is not qualified on this display: call qualifyOverlay()"};
     std::optional<OverlayProof>             overlayResult;
+
+    std::shared_ptr<HostedWindow>                  hosted;
+    std::unique_ptr<webkitgtk::GtkWindowControl>   control;       ///< Until the window closes.
+    std::shared_ptr<webkitgtk::GtkWindowControl*>  ownerControl;  ///< Of a satellite: the control of the first window, null once it is gone.
+    std::unique_ptr<graphics::PageWindows<Window>> pages;         ///< The second windows; none for a window that is one.
+    std::function<void()>                          closing;       ///< Of a second window: tells the first that it closes.
 };
 
 /// @brief The web view of a window: loads the plan's URL, with the proof, and obeys the content policy.
@@ -1355,10 +1458,17 @@ public:
         if (overlay) {
             const float transparent[4] = {0, 0, 0, 0};  // GdkRGBA: the scene shows through where the page paints nothing
             a.viewBackground(view, transparent);
-        } else
+        } else if (window.settings.layout == Layout::panel)
             a.widgetSizeRequest(view, window.settings.panelWidth, -1);
+        else if (const auto colour = window.settings.background) {
+            const auto channel = [&](int shift) {
+                return static_cast<float>((*colour >> shift) & 0xFFU) / 255.0F;
+            };
+            const float opaque[4] = {channel(16), channel(8), channel(0), 1};
+            a.viewBackground(view, opaque);
+        }
         a.widgetVexpand(view, 1);
-        if (overlay)
+        if (window.settings.layout != Layout::panel)
             detail::gtk().hexpand(view, 1);
         policyHandler = a.connect(view, "decide-policy", reinterpret_cast<webkitgtk::Api::Callback>(onPolicy), this, nullptr, 0);
         if (overlay)
@@ -1370,14 +1480,19 @@ public:
         else
             detail::gtk().loadHtml(view, html.c_str(), nullptr);
         window.views.push_back(view);
+        if (window.control)
+            window.control->showsView(view);
     }
     View(const View&)            = delete;
     View& operator=(const View&) = delete;
     ~View() override {
         auto& a = Window::api();
         a.disconnect(view, policyHandler);
-        if (*alive)
+        if (*alive) {
             std::erase(owner->views, view);
+            if (owner->control)
+                owner->control->showsView(owner->views.empty() ? nullptr : owner->views.back());
+        }
         if (*alive && owner->content) {
             if (overlay)
                 detail::gtk().overlayRemove(owner->content, view);

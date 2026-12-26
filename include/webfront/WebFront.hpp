@@ -17,7 +17,9 @@
 #include "details/SpaceState.hpp"
 #include "dom/Document.hpp"
 #include "frontend/Frontend.hpp"
+#include "frontend/HostedWindow.hpp"
 #include "frontend/StartupTrace.hpp"
+#include "frontend/Url.hpp"
 #include "frontend/WindowControl.hpp"
 #include "http/HTTPServer.hpp"
 #include "Introspection.hpp"
@@ -228,9 +230,28 @@ public:
     }
 
     /// Control of the window this connection's view lives in, the first one or a secondary one (see windowPage()), on the
-    /// interface thread; `unsupported` for a connection that is not a view of an embedded frontend.
+    /// interface thread (uiExecutor()); `unsupported` for a connection that is not a view of an embedded frontend. A view a
+    /// host mounted (viewId()) answers with the window its container says it is in, such as a scene window.
     [[nodiscard]] frontend::WindowControlRef windowControl() const {
         return webFront->windowControlOf(webLinkId, generation);
+    }
+
+    /// The interface loop of the window this connection's view lives in: that of the frontend (BasicWF::uiExecutor()), or
+    /// that of the window a host mounted the view in. It runs nothing for a hosted view without such a window.
+    [[nodiscard]] frontend::UIExecutor uiExecutor() const {
+        return webFront->uiExecutorOf(webLinkId, generation);
+    }
+
+    /// Whether openSecondaryWindow() can open a window beside the one this connection's view lives in.
+    [[nodiscard]] bool canShowSecondaryWindow() const {
+        return webFront->canShowSecondaryWindowFor(webLinkId, generation);
+    }
+
+    /// Opens `page` in a second window beside the one this connection's view lives in, as BasicWF::openSecondaryWindow()
+    /// does beside the window of the frontend: same page names, same exceptions, and the thread rule of that function with
+    /// uiExecutor(). A page opened from a second window is one more window of the first.
+    void openSecondaryWindow(std::string_view page, WindowOptions options = {}) const {
+        webFront->openSecondaryWindowFor(webLinkId, generation, page, std::move(options));
     }
 
     /// The only criterion of a "local client" for system services (ADR-020, rule 3): an embedded view, or a
@@ -1273,27 +1294,36 @@ public:
     }
     /// Control of the secondary window showing `page`, the string given to openSecondaryWindow() (docs/FRONTENDS.md), on the
     /// interface thread: `notOpen` until that window opens, `closed` once it closed. `unsupported` for a frontend without
-    /// secondary windows.
+    /// secondary windows, unless a window that a host made (viewProofs()) showed that page.
     [[nodiscard]] frontend::WindowControlRef windowControl(std::string_view page) const {
+        if (hostedPages->holderOf(page))
+            return hostedPages->control(page);
         if constexpr (requires {
                           { Frontend::windowControl(page) } -> std::same_as<frontend::WindowControlRef>;
-                      })
-            return Frontend::windowControl(page);
-        else
-            return {};
+                      }) {
+            const auto control = Frontend::windowControl(page);
+            const auto now     = control.get();
+            if (now || now.error() != frontend::WindowFailure::notOpen || !hostedPages->knows(page))
+                return control;
+        }
+        // The frontend never showed that page: the window of a host that did, closed since, says so.
+        return hostedPages->knows(page) ? hostedPages->control(page) : frontend::WindowControlRef{};
     }
 
     /// Tells `handler` the page of each secondary window that closes from now on, whoever closed it (its user,
     /// requestClose(page), or the end of the first window), on the interface thread and for as long as the returned
-    /// subscription lives. The page is the string given to openSecondaryWindow(). A frontend without secondary windows
-    /// returns an empty subscription and never calls the handler.
+    /// subscription lives. The page is the string given to openSecondaryWindow(). The second windows of the windows a host
+    /// made are told in the same way, on their own interface thread.
     [[nodiscard]] frontend::WindowClosedSubscription subscribeWindowClosed(std::function<void(const std::string&)> handler) {
         if constexpr (requires {
                           { Frontend::whenSecondaryWindowClosed(handler) } -> std::same_as<frontend::WindowClosedSubscription>;
-                      })
-            return Frontend::whenSecondaryWindowClosed(std::move(handler));
-        else
-            return {};
+                      }) {
+            if (auto subscription = Frontend::whenSecondaryWindowClosed(handler)) {
+                hostedPages->alsoTell(subscription);
+                return subscription;
+            }
+        }
+        return hostedPages->whenClosed(std::move(handler));
     }
 
     /// Adds a handler for each browser that connects from now on, called after the onUIStarted
@@ -1396,21 +1426,92 @@ private:
         const auto       found = webLinks.find(id);
         if (found == webLinks.end() || found->second.generation != generation || found->second.closed || !provenView(found->second))
             return std::nullopt;
+        if (found->second.viewId != 0) {
+            const auto window = hostedViews->windowOf(found->second.viewId);
+            return window ? window->page() : std::nullopt;
+        }
         return found->second.windowPage;
     }
 
+    /// Where the view of a connection is: a window of the frontend (with its page when it is a secondary one), or the window
+    /// a host lends for the view it mounted, null when it lends none. Nothing for a connection that is no proven view.
+    struct ViewPlace {
+        std::optional<std::string>              page{};
+        bool                                    hosted{false};
+        std::shared_ptr<frontend::HostedWindow> window{};
+    };
+    [[nodiscard]] std::optional<ViewPlace> placeOf(WebLinkId id, WebLinkGeneration generation) const {
+        std::scoped_lock lock{linksMutex};
+        const auto       found = webLinks.find(id);
+        if (found == webLinks.end() || found->second.generation != generation || found->second.closed || !provenView(found->second))
+            return std::nullopt;
+        if (found->second.viewId == 0)
+            return ViewPlace{.page = found->second.windowPage};
+        return ViewPlace{.hosted = true, .window = hostedViews->windowOf(found->second.viewId)};
+    }
+
     [[nodiscard]] frontend::WindowControlRef windowControlOf(WebLinkId id, WebLinkGeneration generation) const {
-        std::optional<std::string> page;
-        {
-            // As nativeWindowOf(): a view a host mounted is not in a window of the frontend.
-            std::scoped_lock lock{linksMutex};
-            const auto       found = webLinks.find(id);
-            if (found == webLinks.end() || found->second.generation != generation || found->second.closed || !provenView(found->second)
-                || found->second.viewId != 0)
-                return {};
-            page = found->second.windowPage;
+        const auto place = placeOf(id, generation);
+        if (!place)
+            return {};
+        if (place->hosted)
+            return place->window ? place->window->control() : frontend::WindowControlRef{};
+        if constexpr (requires(std::string_view page) {
+                          { Frontend::windowControl(page) } -> std::same_as<frontend::WindowControlRef>;
+                      })
+            if (place->page)
+                return Frontend::windowControl(*place->page);
+        return place->page ? frontend::WindowControlRef{} : windowControl();
+    }
+
+    [[nodiscard]] frontend::UIExecutor uiExecutorOf(WebLinkId id, WebLinkGeneration generation) const {
+        const auto place = placeOf(id, generation);
+        if (place && place->hosted)
+            return place->window ? place->window->uiExecutor() : frontend::UIExecutor{};
+        return uiExecutor();
+    }
+
+    [[nodiscard]] bool canShowSecondaryWindowFor(WebLinkId id, WebLinkGeneration generation) const {
+        const auto place = placeOf(id, generation);
+        return place && place->hosted ? place->window != nullptr : canShowSecondaryWindow();
+    }
+
+    void openSecondaryWindowFor(WebLinkId id, WebLinkGeneration generation, std::string_view page, WindowOptions options) {
+        const auto place = placeOf(id, generation);
+        if (!place || !place->hosted)
+            openSecondaryWindow(page, std::move(options));
+        else if (place->window)
+            openHostedPage(place->window, page, std::move(options));
+        else
+            throw std::logic_error("webfront::UI::openSecondaryWindow(): the container of this view lends no window");
+    }
+
+    /// Opens `page` beside the window a host lends, on its interface thread.
+    void openHostedPage(std::shared_ptr<frontend::HostedWindow> beside, std::string_view page, WindowOptions options) {
+        // A page already shown keeps its window, whichever of the application's windows it was opened from.
+        if (auto holder = hostedPages->holderOf(page); holder && holder->uiExecutor().session() == beside->uiExecutor().session())
+            beside = std::move(holder);
+        if (options.background.empty())
+            options.background = windowOptions.background;
+        frontend::HostedPage wanted{.page    = std::string(page),
+                                    .url     = viewOrigin() + "/" + frontend::detail::encodePageReference(page),
+                                    .options = std::move(options),
+                                    .proofs  = viewProofs(),
+                                    .windows = hostedPages};
+        try {
+            frontend::invokeOnUIThread(beside->uiExecutor(), [&] {
+                beside->openPage(std::move(wanted));
+            });
+        } catch (const frontend::UIExecutorUnavailable&) {
+            throw std::logic_error("webfront::BasicWF::openSecondaryWindow(): the window beside which to open the page has ended");
         }
-        return page ? windowControl(*page) : windowControl();
+    }
+    /// The first window a host made that shows a page of this application, for a request that names no caller.
+    [[nodiscard]] std::shared_ptr<frontend::HostedWindow> firstHostedWindow() const {
+        for (auto& window : hostedViews->windows())
+            if (!window->page())
+                return window;
+        return nullptr;
     }
 
     [[nodiscard]] std::uint64_t viewIdOf(WebLinkId id, WebLinkGeneration generation) const {
@@ -2333,8 +2434,15 @@ public:
      * showing a window (also once the first window has closed), and when the frontend cannot show a second window (today the
      * WebKitGTK, WKWebView and WebView2 frontends can; the system browser and CEF refuse; canShowSecondaryWindow() tells it
      * beforehand). Window placement is left to the toolkit.
+     *
+     * While the frontend shows no window and a host shows a page of this application in its own (viewProofs(), such as a
+     * scene window), the second window opens beside that one, on its interface thread; UI::openSecondaryWindow() names the
+     * window by the browser that asks.
      */
     void openSecondaryWindow(std::string_view page, WindowOptions options = {}) {
+        if (showEpoch.load() % 2 == 0)
+            if (auto hosted = firstHostedWindow())
+                return openHostedPage(std::move(hosted), page, std::move(options));
         if constexpr (supportsSecondaryWindow) {
             // One read: its parity and the session this call is bound to are those of the same instant. A second read could
             // land in a show() that started after the first one ended, and bind the call to a session it was not made for.
@@ -2369,6 +2477,17 @@ public:
      * `cppFunction` callback, run it on the interface thread instead.
      */
     bool requestClose(std::string_view page) {
+        if (const auto beside = hostedPages->holderOf(page)) {
+            bool closed = false;
+            try {
+                frontend::invokeOnUIThread(beside->uiExecutor(), [&] {
+                    closed = beside->closePage(std::string(page));
+                });
+            } catch (const frontend::UIExecutorUnavailable&) {
+                return false;
+            }
+            return closed;
+        }
         if constexpr (supportsSecondaryWindow && requires {
                           { Frontend::closeSecondaryWindow(page) } -> std::same_as<bool>;
                       }) {
@@ -2956,6 +3075,7 @@ private:
     WindowOptions                                   windowOptions;
     const std::string                               viewSecret  = detail::newViewSecret();  // this launch's proof of an embedded view
     const std::shared_ptr<ViewProofs>               hostedViews = std::make_shared<ViewProofs>();
+    const std::shared_ptr<frontend::HostedPages>    hostedPages = std::make_shared<frontend::HostedPages>();
     mutable std::mutex                              windowSecretsMutex;
     std::map<std::string, std::string, std::less<>> windowSecrets;  // the proof of each secondary window, by its page
     const bool                                      trustLoopbackClients;
