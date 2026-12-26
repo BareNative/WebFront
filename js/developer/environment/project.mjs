@@ -99,16 +99,19 @@ export function resolveEntry(manifest, argument, command) {
 }
 
 // wf embed <provider>: the class is the provider's name. wf embed <entry> --output <Provider.hpp>: the class is the file name.
-export function embedTarget(manifest, [first, flag, output, ...extra]) {
+// --check compares the header with what would be written, and writes nothing.
+export function embedTarget(manifest, argv) {
+    const check = argv.includes('--check');
+    const [first, flag, output, ...extra] = argv.filter(word => word !== '--check');
     if (first && Object.hasOwn(manifest?.providers ?? {}, first) && flag === undefined) {
         const provider = manifest.providers[first];
-        return {entry: resolveEntry(manifest, provider.entry), output: provider.output, className: first};
+        return {entry: resolveEntry(manifest, provider.entry), output: provider.output, className: first, check};
     }
     if (!first || flag !== '--output' || extra.length || !output?.endsWith('.hpp'))
-        throw new Error('wf embed requires <provider> or <entry.tsx> --output <Provider.hpp>');
+        throw new Error('wf embed requires <provider> or <entry.tsx> --output <Provider.hpp>, then --check to compare only');
     const className = output.split('/').pop().slice(0, -4);
     if (!identifier.test(className)) throw new Error(`wf embed: ${className} is not a C++ class name; name the output <Provider>.hpp`);
-    return {entry: resolveEntry(manifest, first), output, className};
+    return {entry: resolveEntry(manifest, first), output, className, check};
 }
 
 export const textBytes = text => encoder.encode(text);

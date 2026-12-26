@@ -13,7 +13,9 @@ namespace jasmine_fixture {
 
 void BrowserIntegrationTest::configureApplication(WebFrontConfig& config) {
     config.contentPolicy.allowMissingOrigin = false;
-    config.allowPtyPages                    = true;
+#if !WEBFRONT_TARGET_MOBILE
+    config.allowPtyPages = true;
+#endif
 }
 
 void BrowserIntegrationTest::configure(TestWF& app) {
@@ -21,17 +23,19 @@ void BrowserIntegrationTest::configure(TestWF& app) {
     webFront = &app;
     rejectedWebSocket.emplace();
     registerCallbacks();
+#if !WEBFRONT_TARGET_MOBILE
     registerPtyPage(app,
                     {
-#ifdef _WIN32
+    #ifdef _WIN32
                         .argv = {"cmd.exe", "/d", "/q"},
-#else
+    #else
                         .argv = {"sh", "-i"},
-#endif
+    #endif
                         .directory   = {},
                         .environment = {{"WF_PTY_MARKER", "WEBFRONT_PTY_OK"}},
                         .size        = {}
     });
+#endif
     registerBitsetCallbacks();
     registerListCallbacks();
     registerWatchCallbacks();
@@ -84,6 +88,18 @@ int BrowserIntegrationTest::finish(int status) {
         return 1;
     } catch (const std::runtime_error&) { }
     return result();
+}
+
+int BrowserIntegrationTest::finishDirect(bool passed) {
+    joinHostLoop();
+    joinBitsetFutureChecks();
+    if (!passed)
+        return 1;
+    if (!(state.specsFinished && state.browserReady && browserCallsObserved() && cppCallsObserved())) {
+        log::error("The specs passed but C++ did not observe every call they make over the direct view");
+        return 1;
+    }
+    return 0;
 }
 
 void BrowserIntegrationTest::browserReady() {

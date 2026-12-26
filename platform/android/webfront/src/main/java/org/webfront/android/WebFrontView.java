@@ -17,6 +17,7 @@ import android.content.ComponentCallbacks2;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -87,6 +88,7 @@ public final class WebFrontView {
     private boolean devTools;
     private String lastUrl = "";
     private boolean fitSystemBars = true;
+    private boolean transparent;
     // What waits for the user: the boxes of the page's dialogs and the file chooser, answered as dismissed when the view goes first.
     private final List<Box> boxes = new ArrayList<>();
     private ValueCallback<Uri[]> chooser;
@@ -157,6 +159,17 @@ public final class WebFrontView {
     }
 
     /**
+     * Whether what is behind the view shows through the page where the page draws nothing (false by default): a native scene, or the activity's
+     * own background. The page also needs a transparent background of its own. Kept when the WebView is replaced.
+     */
+    public void setTransparent(boolean through) {
+        transparent = through;
+        if (web != null) {
+            web.setBackgroundColor(through ? Color.TRANSPARENT : Color.WHITE);
+        }
+    }
+
+    /**
      * The result of the file chooser's activity: the application forwards its {@code onActivityResult} here. Returns whether the request was
      * the chooser's. An activity that does not forward it leaves the chooser cancelled when it resumes.
      */
@@ -207,6 +220,9 @@ public final class WebFrontView {
         WebView.setWebContentsDebuggingEnabled(devTools);
         final WebSettings settings = target.getSettings();
         settings.setJavaScriptEnabled(true);
+        if (transparent) {
+            target.setBackgroundColor(Color.TRANSPARENT);
+        }
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -554,25 +570,26 @@ public final class WebFrontView {
     }
 
     /** Keeps the view clear of the system bars and the keyboard, unless the application asked for edge to edge. */
+    /** What the page leaves free on each side of the view under these insets: left, top, right, bottom, in pixels. */
+    @SuppressWarnings("deprecation")
+    int[] marginsFor(WindowInsets insets) {
+        if (!fitSystemBars) {
+            return new int[4];
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            final android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+            return new int[] {bars.left, bars.top, bars.right, bars.bottom};
+        }
+        return new int[] {insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom()};
+    }
+
     private WindowInsets fitInsets(View target, WindowInsets insets) {
         if (!fitSystemBars) {
             target.setPadding(0, 0, 0, 0);
             return insets;
         }
-        final int left, top, right, bottom;
-        if (Build.VERSION.SDK_INT >= 30) {
-            final android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
-            left = bars.left;
-            top = bars.top;
-            right = bars.right;
-            bottom = bars.bottom;
-        } else {
-            left = insets.getSystemWindowInsetLeft();
-            top = insets.getSystemWindowInsetTop();
-            right = insets.getSystemWindowInsetRight();
-            bottom = insets.getSystemWindowInsetBottom();
-        }
-        target.setPadding(left, top, right, bottom);
+        final int[] margins = marginsFor(insets);
+        target.setPadding(margins[0], margins[1], margins[2], margins[3]);
         return Build.VERSION.SDK_INT >= 30 ? WindowInsets.CONSUMED : insets.consumeSystemWindowInsets();
     }
 

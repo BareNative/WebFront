@@ -5,12 +5,13 @@
 # 0.6.0 is the first published environment that runs a wf command without interaction (runNonInteractive); 0.6.1 also returns the
 # output of a script, 0.6.2 reads the archives of @types packages and a manifest directory chosen by the application, and
 # 0.6.3 exports the automation API v1, 0.6.4 adds the project setup operations of the automation runner and 0.6.5 is the
-# first served from https://dist.webfront.fr/ (ADR-021). 1.3.2 resolves the "#" subpath imports of packages such as Svelte 5 (#767).
+# first served from https://dist.webfront.fr/ (ADR-021). 1.3.2 resolves the "#" subpath imports of packages such as Svelte 5 (#767),
+# and 1.5.1 provides @webfront/regions to a project that has not locked it (#1052); the versions after it, every package of js/.
 # The driver tests also
 # run the environment built from the current sources (the "environment under test"), which may be ahead of this pin.
-set(WEBFRONT_BOOTSTRAP_VERSION "1.3.2")
-set(WEBFRONT_BOOTSTRAP_URL "https://dist.webfront.fr/developer/1.3.2/environment.tgz")
-set(WEBFRONT_BOOTSTRAP_INTEGRITY "sha512-9xaf5CuHKMcg1brAUU6WcjhjK/BqntUzXecEsXAdPKBSCj1S/2pUg7xrdbIElDkET1UGRKtTa8Co5PxpEW9cwA==")
+set(WEBFRONT_BOOTSTRAP_VERSION "1.5.1")
+set(WEBFRONT_BOOTSTRAP_URL "https://dist.webfront.fr/developer/1.5.1/environment.tgz")
+set(WEBFRONT_BOOTSTRAP_INTEGRITY "sha512-V77Ix4AVwJ/M5s8Ji4ZI+TcHms53w9t3p3RSmj/4oIjADPcG3I9tnnILNYTXD7FfzJ5m5gN3qonlAh1TY4mf8g==")
 
 # A directory holding environment.tgz (the pinned archive) replaces the download on a machine without network access.
 set(WEBFRONT_BOOTSTRAP_DIR "" CACHE PATH "Directory with the pinned bootstrap environment.tgz, instead of downloading it")
@@ -39,8 +40,13 @@ elseif(NOT "$ENV{HOME}" STREQUAL "")
 endif()
 set(WEBFRONT_DOWNLOAD_CACHE "${_webfront_download_cache}" CACHE PATH "Directory keeping the verified configure downloads for every build tree (empty: none)")
 # A download that fails is tried again, WEBFRONT_DOWNLOAD_ATTEMPTS times in all, WEBFRONT_DOWNLOAD_RETRY_DELAY seconds apart.
+# A server that answers but cannot serve for the moment (429 or 5xx) is asked WEBFRONT_DOWNLOAD_BUSY_ATTEMPTS times: the raw
+# files of GitHub came back with 503 about every other time on some machines of its own CI, for a minute and more.
 if(NOT DEFINED WEBFRONT_DOWNLOAD_ATTEMPTS)
     set(WEBFRONT_DOWNLOAD_ATTEMPTS 3)
+endif()
+if(NOT DEFINED WEBFRONT_DOWNLOAD_BUSY_ATTEMPTS)
+    set(WEBFRONT_DOWNLOAD_BUSY_ATTEMPTS 12)
 endif()
 if(NOT DEFINED WEBFRONT_DOWNLOAD_RETRY_DELAY)
     set(WEBFRONT_DOWNLOAD_RETRY_DELAY 5)
@@ -61,6 +67,23 @@ function(_webfront_writable_directory directory output)
         file(REMOVE "${probe}")
         set(${output} TRUE PARENT_SCOPE)
     endif()
+endfunction()
+
+# Reads the last HTTP status in <log>, the log of a file(DOWNLOAD) that failed, into <output> (empty: no answer came), and sets
+# <attempts> to the number of times such a download is asked in all.
+function(_webfront_download_answer log output attempts)
+    set(status "")
+    string(REGEX MATCHALL "HTTP/[0-9.]+ [0-9][0-9][0-9]" answers "${log}")
+    if(answers)
+        list(GET answers -1 answer)
+        string(REGEX REPLACE ".* " "" status "${answer}")
+    endif()
+    set(count ${WEBFRONT_DOWNLOAD_ATTEMPTS})
+    if(status MATCHES "^(429|5[0-9][0-9])$" AND WEBFRONT_DOWNLOAD_BUSY_ATTEMPTS GREATER count)
+        set(count ${WEBFRONT_DOWNLOAD_BUSY_ATTEMPTS})
+    endif()
+    set(${output} "${status}" PARENT_SCOPE)
+    set(${attempts} ${count} PARENT_SCOPE)
 endfunction()
 
 # webfront_download_verified(<path> URL <url> SHA512 <hex> FAILURE <text> MISMATCH <text>): makes <path> a file whose SHA-512
@@ -102,11 +125,13 @@ function(webfront_download_verified path)
         endif()
     endif()
     set(present FALSE)
-    foreach(attempt RANGE 1 ${WEBFRONT_DOWNLOAD_ATTEMPTS})
+    set(attempt 0)
+    while(TRUE)
+        math(EXPR attempt "${attempt} + 1")
         # Written aside, then renamed once verified: a concurrent configure never reads a partial file.
         string(RANDOM LENGTH 12 suffix)
         set(partial "${target}.${suffix}.partial")
-        file(DOWNLOAD "${ARG_URL}" "${partial}" STATUS result TLS_VERIFY ON INACTIVITY_TIMEOUT 60 TIMEOUT 600)
+        file(DOWNLOAD "${ARG_URL}" "${partial}" STATUS result LOG log TLS_VERIFY ON INACTIVITY_TIMEOUT 60 TIMEOUT 600)
         list(GET result 0 code)
         if(code EQUAL 0)
             file(SHA512 "${partial}" actual)
@@ -120,13 +145,18 @@ function(webfront_download_verified path)
         endif()
         file(REMOVE "${partial}")
         list(GET result 1 reason)
-        if(attempt LESS WEBFRONT_DOWNLOAD_ATTEMPTS)
-            message(STATUS "Download of ${ARG_URL} failed (${reason}); trying again in ${WEBFRONT_DOWNLOAD_RETRY_DELAY} s")
-            execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep ${WEBFRONT_DOWNLOAD_RETRY_DELAY})
+        _webfront_download_answer("${log}" status attempts)
+        if(status)
+            string(APPEND reason " ${status}")
         endif()
-    endforeach()
+        if(NOT attempt LESS attempts)
+            break()
+        endif()
+        message(STATUS "Download of ${ARG_URL} failed (${reason}); trying again in ${WEBFRONT_DOWNLOAD_RETRY_DELAY} s")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep ${WEBFRONT_DOWNLOAD_RETRY_DELAY})
+    endwhile()
     if(NOT present)
-        message(FATAL_ERROR "${ARG_FAILURE}: ${reason} (${WEBFRONT_DOWNLOAD_ATTEMPTS} attempts)")
+        message(FATAL_ERROR "${ARG_FAILURE}: ${reason} (${attempt} attempts)")
     endif()
     if(NOT target STREQUAL path)
         file(CREATE_LINK "${target}" "${path}" COPY_ON_ERROR)

@@ -51,7 +51,9 @@ public:
     VkDevice                       handle{VK_NULL_HANDLE};
     VkQueue                        queue{VK_NULL_HANDLE};
     std::uint32_t                  family{0};
-    std::mutex                     submission;  ///< A queue is used by one thread at a time.
+    std::mutex                     submission;     ///< A queue is used by one thread at a time.
+    std::atomic<bool>              lost{false};    ///< The device answered VK_ERROR_DEVICE_LOST: nothing more is given to it.
+    std::atomic<bool>              losing{false};  ///< A check asks for that answer at the next submission.
     VkSurfaceKHR                   surface{VK_NULL_HANDLE};
     std::string                    name;
     bool                           imports{false};  ///< Whether the extensions that import a DMA-BUF are enabled.
@@ -149,6 +151,17 @@ public:
         if (imports)
             fdProperties = reinterpret_cast<PFN_vkGetMemoryFdPropertiesKHR>(vkGetDeviceProcAddr(handle, "vkGetMemoryFdPropertiesKHR"));
         return {};
+    }
+
+    /// The answer of a call, remembered when it says that the device is gone.
+    VkResult heard(VkResult answer) noexcept {
+        if (answer == VK_ERROR_DEVICE_LOST)
+            lost = true;
+        return answer;
+    }
+    VkResult submit(const VkSubmitInfo& work, VkFence fence) {
+        const std::scoped_lock lock{submission};
+        return heard(lost || losing ? VK_ERROR_DEVICE_LOST : vkQueueSubmit(queue, 1, &work, fence));
     }
 
     [[nodiscard]] std::uint32_t memoryType(std::uint32_t bits, VkMemoryPropertyFlags wanted) const {
@@ -260,12 +273,7 @@ struct Commands {
                                           .signalSemaphoreCount = signal ? 1U : 0U,
                                           .pSignalSemaphores    = &signal};
         vkResetFences(device.handle, 1, &fence);
-        {
-            const std::scoped_lock lock{device.submission};
-            if (vkQueueSubmit(device.queue, 1, &submit, fence) != VK_SUCCESS)
-                return false;
-        }
-        return vkWaitForFences(device.handle, 1, &fence, VK_TRUE, UINT64_MAX) == VK_SUCCESS;
+        return device.submit(submit, fence) == VK_SUCCESS && device.heard(vkWaitForFences(device.handle, 1, &fence, VK_TRUE, UINT64_MAX)) == VK_SUCCESS;
     }
     void destroy(const VulkanInterfaceDevice& device) noexcept {
         vkDestroyFence(device.handle, fence, nullptr);
@@ -624,6 +632,9 @@ public:
             return std::unexpected("the interface texture cannot be created on " + device->name);
         return texture;
     }
+    [[nodiscard]] bool deviceLost() const noexcept override {
+        return device->lost;
+    }
 };
 
 }  // namespace detail
@@ -640,7 +651,7 @@ struct ComposedCapture {
 
 /// The engine of the example: scene and interface in one GPU frame. The `target` of submit() is the X11 window it was opened
 /// on, which the engine presents into itself (`Presentation::nativeTarget`).
-class VulkanInterfaceEngine final : public Engine {
+class VulkanInterfaceEngine final : public TargetEngine {
 public:
     explicit VulkanInterfaceEngine(std::shared_ptr<VulkanInterfaceDevice> shared) : device(std::move(shared)) { }
     VulkanInterfaceEngine(const VulkanInterfaceEngine&)            = delete;
@@ -739,6 +750,15 @@ public:
         const std::scoped_lock lock{mutex};
         return problem;
     }
+    /// The device is gone: this engine draws no more. The host destroys it and makes another, on a device opened anew.
+    [[nodiscard]] bool deviceLost() const noexcept {
+        return device->lost;
+    }
+    /// Has the next submission answered VK_ERROR_DEVICE_LOST, and every one after it, as after a reset of the GPU. A real reset
+    /// would take the desktop with it.
+    void loseDevice() noexcept {
+        device->losing = true;
+    }
 
     void submit(const Frame& frame, void* target, std::function<void()> done) override {
         static_cast<void>(target);  // the window the device's surface was made for
@@ -827,7 +847,7 @@ private:
 
     void draw(const Frame& frame) {
         const auto& scene = frame.ball;
-        if (scene.width <= 0 || scene.height <= 0)
+        if (scene.width <= 0 || scene.height <= 0 || device->lost)
             return;
         const auto width = static_cast<std::uint32_t>(scene.width), height = static_cast<std::uint32_t>(scene.height);
         if ((!swapchain || stale) && !makeSwapchain())
@@ -841,7 +861,7 @@ private:
             return fail("no memory for the frame");
 
         std::uint32_t at    = 0;
-        const auto    taken = vkAcquireNextImageKHR(device->handle, swapchain, 100'000'000, acquired, VK_NULL_HANDLE, &at);
+        const auto    taken = device->heard(vkAcquireNextImageKHR(device->handle, swapchain, 100'000'000, acquired, VK_NULL_HANDLE, &at));
         if (taken == VK_ERROR_OUT_OF_DATE_KHR) {
             stale = true;
             return;
@@ -960,7 +980,7 @@ private:
         VkResult         shown{};
         {
             const std::scoped_lock lock{device->submission};
-            shown = vkQueuePresentKHR(device->queue, &present);
+            shown = device->heard(vkQueuePresentKHR(device->queue, &present));
         }
         if (shown == VK_ERROR_OUT_OF_DATE_KHR || shown == VK_SUBOPTIMAL_KHR)
             stale = true;

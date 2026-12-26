@@ -72,6 +72,43 @@ struct Owned {
     }
 };
 
+/// The window class of a discreet window (`ViewOptions::discreet`): it answers that it has the keyboard while it is on screen.
+/// The application is never activated, so AppKit gives it none, and WebKit reads the focus of a page from these answers.
+inline Class discreetWindowClass() {
+    static const Class created = [] {
+        constexpr auto name = "WebFrontDiscreetWindow";
+        if (auto existing = objc_lookUpClass(name))
+            return existing;  // registered by another image of this process
+        auto cls = objc_allocateClassPair(objc_getClass("NSWindow"), name, 0);
+        if (!cls)
+            return objc_lookUpClass(name);
+        const auto onScreen = +[](id self, SEL) -> BOOL {
+            return msg<BOOL>(self, "isVisible");
+        };
+        for (const char* question : {"isKeyWindow", "isMainWindow"})
+            class_addMethod(cls, sel_registerName(question), reinterpret_cast<IMP>(onScreen), "B@:");
+        objc_registerClassPair(cls);
+        return cls;
+    }();
+    return created;
+}
+
+/// Leaves a window or a panel on screen for the engine and out of the way of the person at the machine: nobody sees one per cent
+/// of opacity, but the display still takes the frames of the window, which it does not at zero (a Metal layer is then never
+/// presented). Called before a panel opens, so that it never shows.
+inline void makeDiscreet(id window) {
+    msg<void>(window, "setAlphaValue:", static_cast<CGFloat>(0.01));
+    msg<void>(window, "setIgnoresMouseEvents:", static_cast<BOOL>(true));
+    msg<void>(window, "setHasShadow:", static_cast<BOOL>(false));
+}
+
+/// Keeps a discreet window above the windows of the person at the machine and on every Space, full-screen ones included: covered
+/// by them, it would no longer be drawn. Not for a panel, which follows its window.
+inline void keepUncovered(id window) {
+    msg<void>(window, "setLevel:", 3L);                                    // NSFloatingWindowLevel
+    msg<void>(window, "setCollectionBehavior:", (1UL << 0) | (1UL << 8));  // can join all Spaces, full screen auxiliary
+}
+
 /// The key equivalent of a parsed shortcut, in UTF-8.
 inline std::string keyEquivalent(const Shortcut& shortcut) {
     const auto& key = shortcut.key;
@@ -544,12 +581,19 @@ class CocoaWindowControl : public WindowControl {
 public:
     /// What the interface thread runs while a menu is open (WKWebView: the executor's queue).
     std::function<void()> modalPump;
+    /// The window is a discreet one (`ViewOptions::discreet`): so are the dialogs shown over it.
+    bool discreet = false;
 
     CocoaWindowControl(id nsWindow, id webView, id menuTarget) : window(nsWindow), view(webView), target(menuTarget) {
         normal = current();
     }
     ~CocoaWindowControl() override {
         release();
+    }
+
+    /// The web view the page's coordinates are those of, null when the window shows none.
+    void showsView(id webView) noexcept {
+        view = webView;
     }
 
     /// Removes the menus and the status item; the control then answers `closed`.
@@ -673,7 +717,8 @@ public:
     WindowStatus setFullscreen(bool on) override {
         if (!window)
             return closed();
-        msg<void>(window, "setCollectionBehavior:", msg<unsigned long>(window, "collectionBehavior") | (1UL << 7));  // full screen primary
+        // Full screen primary, which excludes the auxiliary behavior of a discreet window.
+        msg<void>(window, "setCollectionBehavior:", (msg<unsigned long>(window, "collectionBehavior") & ~(1UL << 8)) | (1UL << 7));
         if (on != isFullscreen())
             msg<void>(window, "toggleFullScreen:", static_cast<id>(nullptr));
         return {};
@@ -833,6 +878,8 @@ protected:
     WindowStatus popUp(const Menu& menu, int x, int y, Closed done) override {
         if (!window)
             return closed();
+        if (!view)
+            return std::unexpected(WindowFailure::notOpen);
         // A menu shown from inside another one's tracking loop replaces it until it closes; the outer one is then the
         // menu activate() chooses in again.
         auto        outerIds    = std::exchange(contextIds, {});
@@ -909,6 +956,8 @@ protected:
             sheet->answer(std::move(paths));
             msg<void>(sheet->panel, "release");
         };
+        if (discreet)
+            makeDiscreet(panel);
         msg<void>(panel, "beginSheetModalForWindow:completionHandler:", window, finished);
         return {};
     }

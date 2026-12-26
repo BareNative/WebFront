@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md#use-webfront-in-your-project)
 
-A frontend decides how the interface is displayed: the system browser (`DefaultBrowserFrontend`, the default), an embedded Chromium window (`CEFFrontend`) or an embedded native web view (`WebView2Frontend` on Windows, `WKWebViewFrontend` on macOS, `WebKitGTKFrontend` on Linux). The application code and interface assets do not change when the frontend does. Platform-specific notes live next to each frontend, for example [WebView2](WEBVIEW2.md) and [WKWebView](WKWEBVIEW.md). This page states the rules they all follow; the C++ concept is `frontend::FrontendType` in `include/webfront/frontend/Frontend.hpp`.
+A frontend decides how the interface is displayed: the system browser (`DefaultBrowserFrontend`, the default), an embedded native web view (`WebView2Frontend` on Windows, `WKWebViewFrontend` on macOS, `WebKitGTKFrontend` on Linux) or, as a [last resort](DEVELOPING_WITH_AGENTS.md#the-window-the-systems-web-engine-first), an embedded Chromium window (`CEFFrontend`). The application code and interface assets do not change when the frontend does. Platform-specific notes live next to each frontend, for example [WebView2](WEBVIEW2.md) and [WKWebView](WKWEBVIEW.md). This page states the rules they all follow; the C++ concept is `frontend::FrontendType` in `include/webfront/frontend/Frontend.hpp`.
 
 ## The contract
 
@@ -25,7 +25,7 @@ A frontend is a type with:
 - **Blocking.** With `Action::closeServerAfterOpen` (embedded windows), `open()` blocks until the window is closed, releases its session resources, and returns; `BasicWF` then stops the server and joins its thread, so `show()` returns after a clean shutdown. With `Action::keepServerRunning` (the system browser), the server keeps running after `open()` returns, until `stop()` or application destruction. The action determines server lifetime, not whether opening returns immediately: the built-in system-browser adapter waits for Enter in the console after launching the page and cannot observe when the external browser closes.
 - **Threading.** Construct the application and call `show()` from its main thread when selecting an embedded frontend, because initialization can also have thread affinity. `show()` runs `open()` on that calling thread while the server runs separately. AppKit and GTK require toolkit-specific thread checks, and WebView2 needs an STA-compatible thread (an MTA thread is rejected with a clear error). Thread validation belongs in each adapter: the C++ concept checks signatures and supplies no main-thread detection or automatic dispatch. An adapter declares `requiresMainThread` (true for WKWebView, WebKitGTK, CEF and, on macOS, the system browser's loop mode) so that `webfront::UIThread` refuses it at compile time; the native adapters still check their toolkit's requirements before using it. An application that keeps its own loop follows [host integration](HOST_INTEGRATION.md).
 - **Errors.** A frontend reports failure by throwing from `open()`, whatever its action. `show()` / `openAndRun()` stop and join the server before the original exception propagates, including non-standard exceptions, so a failed start leaves no running thread behind. `openWindow()` is a lower-level delegation API: it neither starts nor joins the server, and returns the requested `WindowAction` to its caller.
-- **Unavailable frontends.** Every frontend type is always declared. In a build without its support, initialization or opening throws a message naming the CMake option that enables it (`-DWEBFRONT_EMBED_CEF=ON`, `-DWEBFRONT_EMBED_WEBVIEW2=ON`, `-DWEBFRONT_EMBED_WKWEBVIEW=ON`, `-DWEBFRONT_EMBED_WEBKITGTK=ON`).
+- **Unavailable frontends.** Every frontend type is always declared. In a build without its support, initialization or opening throws a message naming the CMake option that enables it (`-DWEBFRONT_EMBED_WEBVIEW2=ON`, `-DWEBFRONT_EMBED_WKWEBVIEW=ON`, `-DWEBFRONT_EMBED_WEBKITGTK=ON`, and for the last resort `-DWEBFRONT_EMBED_CEF=ON`).
 - **URL.** Built-in frontends also provide `open(address, port, file)`, which `BasicWF` prefers when available. Build the URL with `frontend::detail::applicationUrl(address, port, file)` in `frontend/Url.hpp`: it uses the configured address and preserves URI query/fragment syntax and existing percent escapes. Spaces and UTF-8 bytes are encoded. For literal filename delimiters use `%23`, `%3F` and `%25`. The two-argument overload uses `127.0.0.1`; wildcard binds open their matching loopback address.
 - **Selection.** `webfront::WebFront` always uses the system browser. An application opts into another frontend with `webfront::WebFrontWithFrontend<...>`; enabling an embedded engine at configuration time never changes the default.
 
@@ -149,7 +149,9 @@ The page reaches the same operations when the application constructs the optiona
 webfront::services::Window<decltype(app)> windowService(app);
 ```
 
-The page side is `windowService()` of `@webfront/services`. Only the connection of the embedded view is served: any other
+The page side is `windowService()` of `@webfront/services`, which `wf` [provides](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides):
+import it by name, in the version that goes with the library (a directory embedded from CMake takes it with
+[`PACKAGES services`](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake)). Only the connection of the embedded view is served: any other
 one is rejected with `window.notEmbedded` ([ADR-020](adr/ADR-020-services-systeme.md)). Every script the view admits can
 use the service. A page acts on the window it lives in: the page of a secondary window moves, resizes and renames that
 window, and its context menu opens there. The application menu of macOS, the notification icon and the global shortcuts
@@ -163,6 +165,12 @@ never a URL, and `window.unsupported` answers where the frontend has one window 
 `requestClose(page)`, or the end of the first window), on the interface thread and for as long as the returned
 subscription lives. A page asks for the same with `onWindowClosed(handler)` of the service. The windows that end with the
 first one are told to C++; their pages, which end too, may not hear it.
+
+The page of a [native rendering window](NATIVE_RENDERING.md#what-the-page-asks-of-its-window) is served the same way, with
+the window it is in: a view that a host mounts itself is an embedded view by its proof, and its container says which window
+it lives in. A view whose container says nothing keeps `window.unsupported` everywhere. In C++, `ui.windowControl()`,
+`ui.uiExecutor()`, `ui.canShowSecondaryWindow()` and `ui.openSecondaryWindow(page, options)` follow the window of the
+connection, whoever made it; the functions of `app` name the frontend's, or the first hosted window when the frontend shows none.
 
 | | WebKitGTK | WKWebView | WebView2 | CEF |
 |---|---|---|---|---|
@@ -219,7 +227,7 @@ webfront::services::Preferences preferences(app, {.name = "bench"});
 ```
 
 ```js
-import {preferences} from '@webfront/services';
+import {preferences} from '@webfront/services';  // provided by wf: nothing to install
 
 const settings = preferences();
 const layout = await settings.get('layout', {columns: [240, 0.6]});
@@ -239,7 +247,26 @@ not written: the preferences are as they were). Only the embedded view is answer
 `preferences.notEmbedded` unless the application sets `everyConnection`, which lets a browser that reaches the
 application read and change the same preferences. C++ reads and changes them with `preferences.store()`
 (`get`, `set`, `remove`, `clear`, `all`, from any thread). The user's other programs can read the file: it is no place
-for a secret. A page is not told when another window changes a preference.
+for a secret.
+
+A page that shows what another window, another page or C++ may change watches the preferences:
+
+```js
+const stop = settings.watch((key, value) => apply(key, value));  // value is undefined once the key was removed
+await stop.ready;                                                // from here on, no change is missed
+apply('theme', await settings.get('theme', 'light'));
+```
+
+The handler is called with each change that the page did not make itself, in the order of the changes, whoever made it: `set`,
+`remove`, or `clear`, which is told as the removal of each key. When a page and another change one key at the same time, the
+page is told of the other's change only if it came last: what it shows is then what is kept. A page that is linked again
+after a [lost connection](ASYNC_EXECUTION.md#reconnection) is told the changes from that moment on; it reads
+what it shows again in `webFront.onReconnect`. `stop.ready` rejects for a page the service does not answer.
+
+C++ listens with `preferences.store().subscribe(handler)`, for as long as the handle it returns lives. The handler gets a
+`PreferenceChange` (key, value or nothing, number of the change), every change included, on a thread that changes the
+preferences: often the one of the server, so it hands long work over. `store().set()` from a native menu thus reaches the pages
+that watch, with nothing more to send. What another process writes in the same file is told to nobody.
 
 ## Content policy
 
@@ -630,19 +657,25 @@ app.show();  // webfront://app/index.html; no socket listens, app.port() is empt
 - The channel is given to the main document of the direct origin only: a framed page has no bridge in a direct view, and
   a page connected this way belongs to no [space](SPACES.md). The developer environment, whose pages are framed, needs
   the HTML path.
+- The engine keeps no cookie for this origin (checked on WebKitGTK 2.52.6), so the reads bound to a browser
+  (`addReadRoute`, `webFront.bound`) are refused: `webFront.bound` rejects. Send such a result through the bridge, or use the HTML path.
+- WebKitGTK plays no media from this origin: `<audio>` and `<video>` report an unsupported source. Read the file with
+  `fetch()` and give the element a `blob:` URL; it is then whole in memory.
 - An answer is read whole before the engine gets it: a large or endless body is not streamed.
 
 A new adapter registers the scheme of `detail::directScheme` when `ViewLaunch::direct` is set, reads each request on its
 interface thread, asks `DirectResources`, and finishes the request with the answer it is given back on that thread.
 `WebKitGTKDirectView` loads a page, a module, a range, a missing file and a route this way in a real window, and its
-`bridge` mode carries calls in both directions, a typed array and a second bridge with no socket anywhere. An adapter
+`bridge` mode carries calls in both directions, a typed array and a second bridge with no socket anywhere.
+`WebKitGTKDirectView-jasmine` runs the shared Jasmine specs in the main document of a direct view
+(`test/web/suite/direct/`, whose `skipped.mjs` names the specs that cannot run there and why). An adapter
 whose engine exchanges strings carries the bridge with `frontend/DirectBridge.hpp`: it gives the handler's name to the
 main document only (`DirectBridge::channelScript`), passes each posted string to `posted()` and tells `documentGone()`
 and `close()`. `webkitgtk_direct_view measure-direct` and `measure-html` are the manual measure of both carriers.
 
 Transport benchmarks are **manual measurement tools**, excluded from the default build,
 CTest and every CI workflow. The targets are `webkitgtk_transport_benchmark`,
-`webview2_transport_benchmark` and `wkwebview_transport_benchmark` for their respective engines.
+`webview2_transport_benchmark`, `wkwebview_transport_benchmark` and `cef_transport_benchmark` (Linux) for their respective engines.
 Build one explicitly, then launch its executable (the macOS executable is inside its `.app` bundle).
 
 For comparable Linux timings, use Release without coverage:
@@ -713,7 +746,10 @@ the native helper never selects CEF.
 | `WEBFRONT_EMBED_WEBVIEW2` | OFF | Download the pinned WebView2 SDK and link its static loader (Windows only) |
 | `WEBFRONT_EMBED_WKWEBVIEW` | OFF | Link the system Cocoa and WebKit frameworks for WKWebViewFrontend (macOS 13.3+ only) |
 | `WEBFRONT_EMBED_WEBKITGTK` | OFF | Enable the system WebKitGTK 6.0 embedded frontend (Linux only) |
-| `WEBFRONT_EMBED_CEF` | OFF | Download and link CEF so CEFFrontend is available (Windows, Linux x86_64 and aarch64, and macOS only). Other platforms fail at configure time |
+| `WEBFRONT_EMBED_CEF` | OFF | Last resort, after the native window of the system: download several hundred megabytes of Chromium and link CEF so CEFFrontend is available (Windows, Linux x86_64 and aarch64, and macOS only). Other platforms fail at configure time |
+
+`WEBFRONT_EMBED_CEF=ON` prints a warning before the download: its size, and the engine of the system, found or to install.
+`-DWEBFRONT_CEF_REASON="..."` states why the build needs CEF and replaces the warning; the tests of WebFront use it.
 
 ## Writing a native frontend
 

@@ -9,6 +9,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 set(WEBFRONT_EMBED_CEF ON CACHE BOOL "" FORCE)
+set(WEBFRONT_CEF_REASON "probe of CEF itself" CACHE STRING "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../.." webfront)
 find_package(Vulkan REQUIRED)
 

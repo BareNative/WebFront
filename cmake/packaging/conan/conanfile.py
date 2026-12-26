@@ -10,7 +10,7 @@ from conan.tools.files import copy, get
 
 class WebFrontConan(ConanFile):
     name = "webfront"
-    version = "1.7.0"
+    version = "1.7.1"
     description = "C++23 header-only library serving a browser UI from a C++ application"
     homepage = "https://github.com/BareNative/WebFront"
     license = "Apache-2.0 OR CECILL-B"
@@ -21,6 +21,7 @@ class WebFrontConan(ConanFile):
     def export_sources(self):
         root = os.path.join(self.recipe_folder, "..", "..", "..")
         for pattern in ("CMakeLists.txt", "LICENSE", "include/*", "cmake/*", "js/core/*", "js/mcp/*",
+                        "js/regions/*", "js/services/*", "js/store/*", "test/driver/*", "test/unit/TemporaryDirectory.hpp",
                         "js/developer/starters/agent-guide.md"):
             copy(self, pattern, root, self.export_sources_folder, excludes="cmake/packaging/*")
 

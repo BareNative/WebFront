@@ -59,6 +59,81 @@ page is `https://appassets.androidplatform.net/<page>`, the origin of `WebViewAs
   replaced or its render process is lost fails as a disconnection, as the connections of the former document are closed (see the lifecycle
   section).
 
+## A native scene with the page
+
+An engine of the application draws in a surface of the activity, with the page over it or beside it, under the contract of
+[native rendering](NATIVE_RENDERING.md) (ADR-031). The engine knows neither JNI nor the activity: it borrows an `ANativeWindow`, or gives its
+images to `graphics::VulkanPresenter`, with the code it has on Windows and Linux. An application that does not draw includes nothing of this.
+
+```java
+// In onCreate, on the main thread:
+WebFrontScene scene = new WebFrontScene(this, new WebFrontView(this), WebFrontScene.SURFACE_VIEW);
+setContentView(scene.view());
+start(scene);                                           // your native method
+```
+
+```cpp
+#include <webfront/frontend/AndroidSurface.hpp>
+#include <webfront/frontend/ServerOnly.hpp>
+namespace surface = webfront::frontend::androidsurface;
+
+// Once in the process: an application with frontend::ServerOnlyFrontend, WebFrontConfig::directView and listen = false, then app.start().
+// In each activity:
+auto scene = surface::attachScene(env, view, {.layout = surface::Layout::over, .direct = app.directViewAccess()});
+if (session && session->attached())
+    static_cast<void>(session->remount(scene));         // the activity was recreated: the same session, a new view, a new surface
+else
+    session = graphics::Session::attach(surface::mainLoop(), scene, {
+        .capabilities = {.preferred = {graphics::Composition::overlay, graphics::Presentation::nativeTarget, graphics::InputRouting::page}},
+        .url          = surface::pageUrl("scene.html"),
+        .proofs       = app.viewProofs()});
+```
+
+Link `android` and `log`; the Vulkan loader is the engine's affair (`libvulkan.so`). The page over the scene needs a transparent background.
+With `Layout::beside` ask for `adjacentViewport` and `InputRouting::toolkit`: the scene and the page share the window clear of the system
+bars, one above the other when it is upright and side by side when it is wide. `test/mobile/android-direct-view/` (`SceneActivity`,
+`scene.cpp`) is the whole of it with a Vulkan engine.
+
+| Event | What the session sees |
+| --- | --- |
+| The system takes the surface (`surfaceDestroyed`) | It is revoked at once, and the callback returns only when the engine gave its borrow back: an engine that keeps it holds the main thread, and the log says so each second. The next surface is a new generation. |
+| A view hidden in a visible activity | A `SurfaceView` loses its surface. A `TextureView` keeps it, not presentable: nothing would take its images. |
+| `onStop`, `onStart` | `suspended`, then `available`: nothing is presented in the background, and the page and its connection stay. |
+| The activity is recreated (rotation) | The session stays attached, without a surface, and the scene of the next activity is given to `remount()`. The page is a new `UI`, whose view is proven again. |
+| The activity finishes | The session is detached. |
+
+**Prefer `SURFACE_VIEW`.** Its frames go to the system's compositor, and the window is not drawn again; those of a `TEXTURE_VIEW` are drawn by
+the window. While only the scene changed under a still page, during three seconds on the emulator, the window was drawn 0 or 1 time for
+13 to 19 frames of the engine with a `SurfaceView`, and 17 times for 18 frames with a `TextureView`. Take `TEXTURE_VIEW` when the scene must
+be faded, turned or clipped as any view. Both show the page over the scene with the same pixels.
+
+**Input.** Over the scene, the page receives every touch and tells the application what concerns the scene, as with `InputRouting::page`
+elsewhere. Beside it, `scene.sceneView()` receives the touches of the scene as any view: give it your listener.
+
+Over the scene, the contacts may also be split by the [regions the page publishes](NATIVE_RENDERING.md#input-routing): those that start in a
+region of the page are its own, all the others reach the engine without crossing the page. Give the router before the session is attached, or
+before `remount()` for the scene of a new activity, and ask for `InputRouting::regions`:
+
+```cpp
+scene->routeInputs({&router, [&] { return regions.synchronize(); }});   // graphics::InputRouter, graphics::RegionChannel<App>
+```
+
+- A finger stays with whoever got its beginning, wherever it goes, and the fingers of one gesture may be on both sides: one holds a button of
+  the page while two others turn the scene. The page sees a gesture made of its own fingers only.
+- The page that keeps clear of the system bars or of the keyboard leaves the rest of the window to the scene, whose geometry says where the
+  page is (`Geometry::page`).
+- A pen gives its pressure and its button, a mouse its buttons and its hover, a wheel 48 logical units a step.
+- A palm that the system withdraws (Android 13) is a cancelled contact, not a tap. A cancellation takes all the fingers of the page together,
+  as `MotionEvent` does.
+- Without valid regions (a page that loads, a rotation until the page published again) the page receives everything, as before.
+- The keys and the screen reader are the page's. While touch exploration is on, the hover it makes goes to the page only.
+
+**What ran:** the four combinations, on every pull request, on an API 35 emulator whose GPU is software (`test/mobile/RunAndroidScene.sh`):
+the pixels on the screen against those of the engine, a touch in the page, a view hidden three times while the engine draws, the background,
+a rotation, and the end of the activity followed by another in the same process. For the regions, upright then turned: a finger, a pen, a mouse
+and a wheel injected by the system on each side, then the hover of a mouse and two fingers of one gesture, given to the window by the test because nothing injects them
+from outside. No physical device, so no rate, latency, real stylus or palm, screen reader, thermal behaviour nor consumption is known.
+
 ## What a page expects of a browser
 
 `WebFrontView` gives the page what a bare `WebView` does not. The native session decides what may be given (a dialog only to a frame of the application's origin, a chooser or a download only while
@@ -206,4 +281,5 @@ application it just built (see above), and `RunAndroidBehaviours.sh`, which driv
 (`uiautomator` finds the buttons of the boxes): `alert`, `confirm` and `prompt` answered by OK and by Cancel, the history of the page and then the
 application on the back button, the system's file chooser opened and cancelled, a download saved and a `blob:` one refused, the camera,
 microphone and position refused, the window service refused as unsupported, a viewport smaller than the screen and smaller again with the
-keyboard, and a `beforeunload` box answered by staying.
+keyboard, and a `beforeunload` box answered by staying. `RunAndroidScene.sh`, on the same
+application, is the test of [the native scene](#a-native-scene-with-the-page).

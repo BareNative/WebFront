@@ -56,6 +56,7 @@ owner="$(gh api user --jq .login)"   # the only one it works for
 mkdir -p "$target/tools" "$(dirname "$plist")"
 ln -sf "$ninja" "$target/tools/ninja"   # all the jobs get from Homebrew
 install -m 755 "$source/serve.sh" "$target/serve.sh"
+install -m 644 "$source/window.js" "$target/window.js"
 cat >"$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

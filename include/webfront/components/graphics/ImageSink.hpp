@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,18 @@ struct DmabufImage {
     bool                     premultiplied{true};
 };
 
+/// @brief A small image an engine rendered so that a host can prove an import: it is imported, drawn and read back.
+struct ProbeImage {
+    DmabufImage           image{};
+    std::uint32_t         centre{0};  ///< The pixel in the middle, as B, G, R, A of a little-endian word.
+    std::function<void()> released{};
+};
+
+/// @brief The engine's side of that proof, for a host that tries several formats: renders one in the `attempt`-th format, from 0,
+/// that the engine exports among those `accepted` by the display. Empty when there is no such format; an error when that one could
+/// not be rendered, and the next one may be. Called on the interface thread.
+using ImportProbe = std::function<std::expected<std::optional<ProbeImage>, std::string>(const std::vector<DmabufFormat>& accepted, std::size_t attempt)>;
+
 /// @brief Pixels in memory: 4 bytes a pixel, blue, green, red, alpha, premultiplied.
 struct CpuImage {
     std::uint32_t       width{0};
@@ -80,7 +93,8 @@ public:
     ImageSink& operator=(ImageSink&&)      = delete;
     virtual ~ImageSink()                   = default;
 
-    /// What `presentDmabuf` accepts; empty when the host validated no import path.
+    /// What `presentDmabuf` accepts; empty when the host validated no import path. A surface that is revoked keeps them: an engine may
+    /// ask before it sees the revocation, and it is the presentation that is refused.
     [[nodiscard]] virtual std::vector<DmabufFormat> dmabufFormats() const = 0;
     /// Shows `image` instead of the previous one, without a copy by the CPU. `released` runs exactly once, on any thread, when the
     /// host no longer reads the image's memory: it was replaced and the host dropped it, or the host is gone. Not before.

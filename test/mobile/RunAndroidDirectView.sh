@@ -18,8 +18,9 @@ publish_aar "$repo" "$work"
 
 copy="$work/direct-view"
 rm -rf "$copy" && cp -R "$here/android-direct-view" "$copy"
+cp "$repo/js/regions/index.mjs" "$copy/app/src/main/assets/www/regions.mjs"
 [ -f "$repo/platform/android/local.properties" ] && cp "$repo/platform/android/local.properties" "$copy/local.properties" || true
-(cd "$copy" && $gradle -PwebfrontRepository="$work/maven" -PwebfrontVersion="$version" ${WEBFRONT_CONSUMER_ABIS:+-PconsumerAbis=$WEBFRONT_CONSUMER_ABIS} :app:assembleDebug)
+(cd "$copy" && $gradle -PwebfrontRepository="$work/maven" -PwebfrontVersion="$version" -PsceneSources="$repo/examples" ${WEBFRONT_CONSUMER_ABIS:+-PconsumerAbis=$WEBFRONT_CONSUMER_ABIS} :app:assembleDebug)
 
 package=org.webfront.directview
 $adb install -r "$copy/app/build/outputs/apk/debug/app-debug.apk" >/dev/null
@@ -64,4 +65,6 @@ case "$report" in *"bytes1mMs="*) echo "1 MiB echoed in $(echo "$report" | grep 
 "$here/RunAndroidLifecycle.sh" "$copy/app/build/outputs/apk/debug/app-debug.apk" ${1:-} || status=1
 # And the web behaviours test: dialogs, the way back, files, downloads, permissions, the keyboard.
 "$here/RunAndroidBehaviours.sh" "$copy/app/build/outputs/apk/debug/app-debug.apk" ${1:-} || status=1
+# And the scene test: a native surface under the page and beside it, through its losses, the background and a rotation.
+"$here/RunAndroidScene.sh" "$copy/app/build/outputs/apk/debug/app-debug.apk" ${1:-} || status=1
 exit $status

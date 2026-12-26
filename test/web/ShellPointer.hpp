@@ -12,12 +12,15 @@
 #include <chrono>
 #include <cstdlib>
 #include <functional>
+#include <future>
 #include <optional>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <spawn.h>
 #include <sys/wait.h>
@@ -40,6 +43,7 @@ public:
             throw std::runtime_error("this mode injects compositor events: it runs only under WithGnomeShell.sh");
         shell("const Clutter = imports.gi.Clutter; const seat = Clutter.get_default_backend().get_default_seat();"
               "if (!globalThis.wfPointer) globalThis.wfPointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);"
+              "if (!globalThis.wfTouch) globalThis.wfTouch = seat.create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE);"
               "if (!globalThis.wfKeyboard) globalThis.wfKeyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE); 'ok'");
     }
 
@@ -102,6 +106,45 @@ public:
         button(1, false);
         settle();
     }
+    /// Presses or releases the primary button where the pointer is, without waiting: the time the compositor made the event, in
+    /// microseconds of CLOCK_MONOTONIC. It keeps nothing of this object, so another thread may call it while the window's loop turns.
+    std::int64_t stamped(bool down) {
+        return std::stoll(shell(std::string("const t = GLib.get_monotonic_time(); wfPointer.notify_button(t, 1, imports.gi.Clutter.ButtonState.")
+                                + (down ? "PRESSED" : "RELEASED") + "); String(t)"));
+    }
+    /// One finger of a touch screen: 'd' down, 'm' moved, 'u' up.
+    void touch(int finger, char what, double x, double y) {
+        const auto slot = std::to_string(finger), at = std::to_string(offsetX + x) + ", " + std::to_string(offsetY + y);
+        shell("wfTouch."
+              + (what == 'u' ? "notify_touch_up(GLib.get_monotonic_time(), " + slot
+                             : (what == 'd' ? "notify_touch_down" : "notify_touch_motion") + ("(GLib.get_monotonic_time(), " + slot + ", " + at))
+              + "); 'ok'");
+        settle();
+    }
+    /// What an input method of the session says to the field that has the focus, through the text input protocol of Wayland.
+    void compose(const std::string& text) {
+        shell("Main.inputMethod.set_preedit_text('" + text + "', " + std::to_string(text.size()) + ", " + std::to_string(text.size())
+              + ", imports.gi.Clutter.PreeditResetMode.CLEAR); 'ok'");
+        settle(200);
+    }
+    void commit(const std::string& text) {
+        shell("Main.inputMethod.set_preedit_text(null, 0, 0, imports.gi.Clutter.PreeditResetMode.CLEAR); Main.inputMethod.commit('" + text + "'); 'ok'");
+        settle(200);
+    }
+    /// What the accessibility bus of the session tells of this application, as a screen reader reads it: one "role name" a line.
+    /// The window answers part of it itself, so its loop turns meanwhile.
+    std::string accessible() {
+        auto tree = std::async(std::launch::async, [] {
+            const auto answer = gdbus({"call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus", "--method", "org.a11y.Bus.GetAddress"});
+            std::string found;
+            if (answer.size() > 6)  // ('unix:path=...',)
+                walk(answer.substr(2, answer.rfind('\'') - 2), "org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root", 0, found);
+            return found;
+        });
+        while (tree.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            settle(10);
+        return tree.get();
+    }
     void tap(unsigned long keysym) {
         key(keysym, true);
         key(keysym, false);
@@ -141,7 +184,31 @@ private:
 
     /// Runs `script` in the shell and gives what it answered, without the quotes of a string. The window's loop keeps turning:
     /// the compositor waits for this client while it handles some of these requests.
-    std::string shell(const std::string& script) {
+    static std::string shell(const std::string& script) {
+        const auto answer = gdbus({"call",
+                                   "--session",
+                                   "--timeout",
+                                   "20",
+                                   "--dest",
+                                   "org.gnome.Shell",
+                                   "--object-path",
+                                   "/org/gnome/Shell",
+                                   "--method",
+                                   "org.gnome.Shell.Eval",
+                                   script});
+        if (!answer.starts_with("(true, "))
+            throw std::runtime_error("the shell did not run: " + script + " -> " + answer);
+        // (true, '"text"') for a string, (true, '42') for another value.
+        auto value = answer.substr(7, answer.rfind(')') - 7);
+        for (const char quote : {'\'', '"'})
+            if (value.size() >= 2 && value.front() == quote && value.back() == quote)
+                value = value.substr(1, value.size() - 2);
+        return value;
+    }
+
+    /// What `gdbus` printed, empty when it failed.
+    static std::string gdbus(std::vector<std::string> words) {
+        words.insert(words.begin(), "gdbus");
         int output[2];
         if (pipe(output) != 0)
             throw std::runtime_error("no pipe for gdbus");
@@ -150,23 +217,12 @@ private:
         posix_spawn_file_actions_adddup2(&actions, output[1], STDOUT_FILENO);
         posix_spawn_file_actions_addclose(&actions, output[0]);
         posix_spawn_file_actions_addclose(&actions, output[1]);
-        const std::string words[] = {"gdbus",
-                                     "call",
-                                     "--session",
-                                     "--timeout",
-                                     "20",
-                                     "--dest",
-                                     "org.gnome.Shell",
-                                     "--object-path",
-                                     "/org/gnome/Shell",
-                                     "--method",
-                                     "org.gnome.Shell.Eval",
-                                     script};
-        char*             arguments[std::size(words) + 1]{};
-        for (std::size_t index = 0; index < std::size(words); ++index)
-            arguments[index] = const_cast<char*>(words[index].c_str());
+        std::vector<char*> arguments;
+        for (auto& word : words)
+            arguments.push_back(word.data());
+        arguments.push_back(nullptr);
         pid_t      child   = 0;
-        const bool spawned = posix_spawnp(&child, "gdbus", &actions, nullptr, arguments, environ) == 0;
+        const bool spawned = posix_spawnp(&child, "gdbus", &actions, nullptr, arguments.data(), environ) == 0;
         posix_spawn_file_actions_destroy(&actions);
         close(output[1]);
         std::string answer;
@@ -178,14 +234,25 @@ private:
             waitpid(child, &status, 0);
         }
         close(output[0]);
-        if (!spawned || status != 0 || !answer.starts_with("(true, "))
-            throw std::runtime_error("the shell did not run: " + script + " -> " + answer);
-        // (true, '"text"') for a string, (true, '42') for another value.
-        auto value = answer.substr(7, answer.rfind(')') - 7);
-        for (const char quote : {'\'', '"'})
-            if (value.size() >= 2 && value.front() == quote && value.back() == quote)
-                value = value.substr(1, value.size() - 2);
-        return value;
+        return spawned && status == 0 ? answer : std::string{};
+    }
+
+    /// Follows the accessibility tree from one object, a line "role name" each; the roles are the numbers of AT-SPI.
+    static void walk(const std::string& bus, const std::string& owner, const std::string& path, int depth, std::string& found) {
+        const auto ask = [&](std::vector<std::string> method) {
+            std::vector<std::string> words{"call", "--address", bus, "--timeout", "5", "--dest", owner, "--object-path", path, "--method"};
+            words.insert(words.end(), method.begin(), method.end());
+            return gdbus(std::move(words));
+        };
+        const auto role = ask({"org.a11y.atspi.Accessible.GetRole"});                                         // (uint32 43,)
+        const auto name = ask({"org.freedesktop.DBus.Properties.Get", "org.a11y.atspi.Accessible", "Name"});  // (<'go'>,)
+        if (role.empty() || name.size() < 7 || name == "(<'gnome-shell'>,)\n" || depth > 24)
+            return;
+        found                    += role.substr(8, role.rfind(',') - 8) + ' ' + name.substr(3, name.rfind('>') - 4) + '\n';
+        const auto       children = ask({"org.a11y.atspi.Accessible.GetChildren"});  // ([(':1.4', objectpath '/a/b'), (':1.4', '/a/c')],)
+        const std::regex object{"\\('([^']+)', (?:objectpath )?'([^']+)'\\)"};
+        for (auto child = std::sregex_iterator(children.begin(), children.end(), object); child != std::sregex_iterator{}; ++child)
+            walk(bus, (*child)[1], (*child)[2], depth + 1, found);
     }
 };
 

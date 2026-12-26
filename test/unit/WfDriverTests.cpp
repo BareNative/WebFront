@@ -16,7 +16,7 @@
 using namespace webfront::bdd;
 
 namespace {
-webfront::testdriver::Options parseDriver(std::initializer_list<std::string> extra) {
+webfront::testdriver::Options parseDriver(const std::vector<std::string>& extra) {
     std::vector<std::string> arguments{"webfront-wf", "--project", "project", "--environment", "environment.tgz", "--integrity", "sha512-test"};
     arguments.insert(arguments.end(), extra.begin(), extra.end());
     std::vector<char*> argv;
@@ -42,6 +42,20 @@ const Scenario usageBeforeEngine{"A missing project directory is a usage error t
                                          });
                                      });
                                  }};
+
+const Scenario buildOptions{"A build tells the driver where to write what the commands read and generate", [] {
+                                then("both paths are options of the driver, before the command", [&] {
+                                    const auto options = parseDriver(
+                                        {"--inputs", "inputs.txt", "--output-dir", "generated", "--", "restore", "--then", "embed", "ViewerUI"});
+                                    require(options.inputs == std::filesystem::path{"inputs.txt"});
+                                    require(options.outputDirectory == std::filesystem::path{"generated"});
+                                    require(webfront::testdriver::splitCommands(options.command)
+                                            == std::vector<std::vector<std::string>>{
+                                                {"restore"},
+                                                {"embed", "ViewerUI"}
+                                    });
+                                });
+                            }};
 
 const Scenario browserTest{"Browser test diagnostics retain HTTP failures without filling the transcript with bridge traffic", [] {
                                std::ostringstream output;
@@ -135,6 +149,28 @@ const Scenario driverWindowLeftOpen{
         });
     }};
 
+const Scenario driverShutdownStalled{
+    "A shutdown that does not end is reported with the result of the command",
+    [] {
+        using namespace std::chrono_literals;
+        then("the report names the status of the driver and that of the command", [] {
+            const auto report = webfront::testdriver::shutdownFailureReport(true, 0, {}, 20s);
+            require(report.find("did not shut down within 20 s") != std::string::npos);
+            require(report.find("status 74") != std::string::npos);
+            require(report.find("command had ended with status 0") != std::string::npos);
+        });
+        then("a command without a result says why", [] {
+            const auto report = webfront::testdriver::shutdownFailureReport(false, 71, "The time limit of the driver elapsed", 20s);
+            require(report.find("no result: The time limit of the driver elapsed") != std::string::npos);
+        });
+        then("only the end of the shutdown stops the wait", [] {
+            std::stop_source done;
+            require(!webfront::testdriver::endedWithin(done.get_token(), 1ms));
+            done.request_stop();
+            require(webfront::testdriver::endedWithin(done.get_token(), 1h));
+        });
+    }};
+
 const Scenario pageEnd{"The page's end releases the driver's close without a time limit", [] {
                            using namespace std::chrono_literals;
                            webfront::testdriver::DriverDeadline deadline{1h};
@@ -199,6 +235,38 @@ const Scenario singleCommand{"A single-command watchdog has a separate budget af
                                      });
                                  });
                              }};
+
+const Scenario severalCommands{"The driver splits the commands of one session", [] {
+                                   using Commands = std::vector<std::vector<std::string>>;
+                                   using namespace webfront::testdriver;
+                                   require(splitCommands(parseDriver({
+                                                                         "--",
+                                                                         "init",
+                                                                         "--then",
+                                                                         "install",
+                                                                         "a@1",
+                                                                         "--then",
+                                                                         "test"
+                                   })
+                                                             .command)
+                                           == Commands{{"init"}, {"install", "a@1"}, {"test"}});
+                                   require(splitCommands(parseDriver({"list"}).command) == Commands{{"list"}});
+                                   requireEqual(jsonArrays(Commands{
+                                                    {"run", "\"a\""},
+                                                    {"test"}
+                                   }),
+                                                std::string{R"([["run","\"a\""],["test"]])"});
+                                   for (const auto& words : std::vector<std::vector<std::string>>{
+                                            {"--then", "test"},
+                                            {"init", "--then"},
+                                            {"a", "--then", "--then", "b"}
+                                   })
+                                       requireThrows<UsageError>([&] {
+                                           auto line = words;
+                                           line.insert(line.begin(), "--");
+                                           parseDriver(line);
+                                       });
+                               }};
 
 const Scenario driverWatchdog{"The driver watchdog keeps a native command limit inside the overall budget", [] {
                                   using namespace std::chrono_literals;

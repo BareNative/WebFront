@@ -6,7 +6,7 @@ to the standard tier.
 | Tier | Label | Content | When it runs |
 | --- | --- | --- | --- |
 | Fast | `fast` | C++ unit tests (`include/webfront/testing/Bdd.hpp`) and the Python tool tests; no browser, no nested build | Locally on demand, and as the first test step of every Linux/Windows/macOS desktop job |
-| Standard | none, or `web-integration` | Everything but the portability tests: unit tests, real-browser integration, `wf` commands, embedded builds, the iOS simulator job `ios-simulator` (`test/mobile/`, docs/IOS.md) and the Android emulator jobs `android-emulator` (`test/mobile/`, docs/CROSS_COMPILING.md), `android-direct-view` (a real application, docs/ANDROID.md) and `android-life` (the Game of Life example) | Every pull request and every push to `develop` or `master` |
+| Standard | none, or `web-integration` | Everything but the portability tests: unit tests, real-browser integration, `wf` commands, embedded builds, the iOS simulator jobs `ios-simulator` (`test/mobile/`, docs/IOS.md) and `ios-life` (the iOS examples, Game of Life included) and the Android emulator jobs `android-emulator` (`test/mobile/`, docs/CROSS_COMPILING.md), `android-direct-view` (a real application, docs/ANDROID.md) and `android-life` (the Game of Life example) | Every pull request and every push to `develop` or `master` |
 | Portability | `portability` | The library consumed from another project: `AddSubdirectoryConsumer`, `BddConsumer`, `InstalledPackageConsumer`, the iOS consumer `ios-consumer`, the Android consumer `android-consumer` and the riscv64 scenarios `riscv64-qemu` | Weekly, and on every pull request into `master` |
 
 ```sh
@@ -113,6 +113,19 @@ runner. A pull request into `develop` runs them only when it changes one of thei
 prepare, compare and assemble the self-build project, `LICENSE` and the workflow itself); a push to `develop` and the advanced
 checks always run them. They are off by default: `-DWEBFRONT_TEST_REPRODUCIBILITY=ON` adds them to a local build.
 
+## Time budgets
+
+`test/tools/case-budgets.json` gives the longest time a case may take: 45 s, except for the cases it lists with the reason
+that makes them long, and a total worker time per system. Each limit is about 1.5 times the longest duration seen in 84
+desktop jobs of December 2026 (32 on Linux, 30 on Windows, 22 on macOS), so that a slow runner passes and a case that grew does
+not. A pull request into `develop` fails when it goes over (`CiTimings.py --budget`). Make the case shorter before raising its
+limit; a new exception says why it cannot be. The summary of each job lists its ten slowest cases.
+
+```sh
+ctest --test-dir build --output-junit "$PWD/build/test-results-1.xml"
+python3 test/tools/CiTimings.py --junit build/test-results-1.xml --budget test/tools/case-budgets.json --platform Linux
+```
+
 ## Configuration checks
 
 The cases that configure a CMake project carry the label `configuration` in addition to their tier: the options, the
@@ -122,17 +135,35 @@ the library, and take about 75 s of worker time on a hosted runner. A pull reque
 changes `cmake/`, `CMakeLists.txt`, the CMake modules of `js/core/`, `test/cmake/`, `test/unit/CMakeLists.txt`, the actions
 of `.github/actions/` or the workflow itself; a push to `develop`, the weekly run and the full tier always run them.
 `AddSubdirectoryNativeConsumer` is not one of them: it compiles the native frontend from a consuming project, so any change
-of the headers can break it. Locally, `ctest -LE configuration` leaves them out.
+of the headers can break it; it follows the rule of the next section. Locally, `ctest -LE configuration` leaves them out.
 
 The cases that read the repository only (layout, source headers, documentation, versions, pins, embedded assets) carry the
 label `repository` (`ctest -N -L repository`): their verdict does not depend on the system, so a pull request into
 `develop` runs them in the Linux desktop job only. The full tier runs them everywhere, as a local `ctest` does.
 
+## What one system is enough for
+
+The developer environment is the same scripts on Linux, Windows and macOS. The cases that check it, and not the system under it,
+carry the label `one-system` (`ctest -N -L one-system`, which also lists the steps their fixtures need): the `Journey*` and
+`StoreStarter*` cases, the parts `scripts`, `typescript`, `jasmine`, `workspace` and `hot` of the developer journey, the
+packages, the site, the reference host of MCP Apps, the driver's refusals, and `AddSubdirectoryNativeConsumer`. In 26 Windows
+jobs of pull requests they took 440 s of the 1437 s of worker time, and 454 s of 1510 s in 19 macOS jobs (medians).
+
+A pull request into `develop` runs them in the Linux job, and on Windows and macOS only when it changes one of their inputs: the
+scripts and the starters (`js/`, `examples/life/`), their specs and fixtures, the C++ side of the developer environment and of the
+PTY, the build system, the lines that declare them in `test/web/CMakeLists.txt` and `test/unit/CMakeLists.txt`, or the workflow. A push to `develop`, the weekly run and the full tier run them on the three systems, so a
+fault that only Windows shows in a journey, from a change outside these inputs, appears after the merge.
+
+Windows and macOS always keep the unit tests, the shared Jasmine suite in the native engine, the lifecycle and the surfaces of the
+frontend, the first part of the developer journey and its terminal, and the driver cases that end a window.
+
+## Coverage and installer
+
 The coverage capture (`lcov`) runs on a push to `develop` or `master` and in the full tier. A pull request still builds and
 runs the instrumented Linux tests, but nothing reads a pull request's capture.
 
-Every desktop job, after its tests, also packages the embedded Life example (`examples/life/package/`) from the provider the
-developer journey generated, installs the installer, runs `--check` and removes it (#762).
+Every desktop job that ran the developer journey also packages the embedded Life example (`examples/life/package/`) from the
+provider this journey generated, installs the installer, runs `--check` and removes it (#762).
 
 ## Advanced checks
 

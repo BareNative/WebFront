@@ -231,6 +231,15 @@ asynchronous bridge and Worker work continues after the load event. Visible sess
 On macOS 14+, a secondary window (`openSecondaryWindow()`) uses the same policy, visible or not: closing it hides it
 before its view is released, and an occluded window is inactive all along, so a suspended page would keep its
 connection after its window closed. The first visible window keeps WebKit's default policy.
+
+`discreet` (default `false`) is for automated tests on a machine someone is using. The window is on screen and drawn at
+full rate, unlike a hidden one, but transparent to the eye (one per cent of opacity), as are the file and script dialogs
+opened over it. It takes neither the keyboard, the mouse nor the front, and has no Dock tile; its page finds itself
+visible and focused. It stays above the other windows and on every Space, since a covered window is no longer drawn.
+A native context menu still shows. Several discreet windows of one process all report the keyboard, so the option does
+not suit a test of the focus passing between windows. The other frontends ignore it. WebFront's own tests ask for it with
+`WEBFRONT_TEST_DISCREET_WINDOWS=1` ([TEST_PERFORMANCE](TEST_PERFORMANCE.md#visible-windows-and-retained-lifecycle-contracts)).
+
 When a window is released, its page is closed at once (WebKit's `_close`, called only when the runtime answers to it,
 otherwise a navigation to `about:blank`), so its connection ends with the window even while the system still holds a
 reference to the view (#702).

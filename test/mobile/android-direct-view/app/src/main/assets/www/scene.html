@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Android scene</title>
+<style>
+    html, body { margin: 0; height: 100%; background: transparent; }
+    /* One opaque block in the middle of a page that is transparent everywhere else: the script reads both on the screen. */
+    #block { position: fixed; inset: 45% 30%; background: rgb(0, 200, 100); }
+</style>
+<div id="block" data-webfront-region></div>
+<script src="/WebFront.js"></script>
+<script type="module" src="/scene.mjs"></script>

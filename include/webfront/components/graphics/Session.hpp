@@ -109,6 +109,7 @@ public:
     SessionResult                               surfaceFailed(std::string why, CreationTicket ticket) override;
     SessionResult                               suspend() override;
     SessionResult                               resume() override;
+    std::expected<IdleStatus, SessionError>     awaitRelease(Generation generation, std::chrono::milliseconds timeout) override;
 
 private:
     /// The session this mount still speaks for, or why not. A mount the session left is nobody's: `stale` is then set.
@@ -172,6 +173,7 @@ public:
         if (options.proofs) {
             try {
                 request.launch = options.proofs->issue(request.view);
+                options.proofs->hostedBy(request.view, target->hostedWindow());
             } catch (const std::exception& error) {
                 return AttachFailure{AttachError::hostFailure, error.what(), {}};
             }
@@ -461,6 +463,13 @@ inline SessionResult MountEvents::suspend() {
     if (!stale)
         (*session)->surface->setSuspended(true);
     return {};
+}
+
+inline std::expected<IdleStatus, SessionError> MountEvents::awaitRelease(Generation generation, std::chrono::milliseconds timeout) {
+    // Of the surface, not of the session: one that left this mount, or that is gone, may still have lent it.
+    if (!surface->onInterfaceThread())
+        return std::unexpected(SessionError::wrongThread);
+    return surface->awaitRelease(generation, timeout);
 }
 
 inline SessionResult MountEvents::resume() {

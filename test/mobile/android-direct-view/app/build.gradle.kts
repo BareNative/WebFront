@@ -13,6 +13,11 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+        externalNativeBuild {
+            cmake {
+                arguments += "-DWEBFRONT_SCENE_SOURCES=${providers.gradleProperty("sceneSources").get()}"
+            }
+        }
         ndk { abiFilters += (providers.gradleProperty("consumerAbis").orNull ?: "x86_64,arm64-v8a").split(",") }
     }
     buildFeatures {

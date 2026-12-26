@@ -94,10 +94,15 @@ struct ViewOptions {
     /// bridge connections: what waits for them fails. `reload` loads the window's page again in a new process, as a new `UI`;
     /// `fail`, and no handler, end the window with an error. A process lost again asks again: bound the retries here.
     WebProcessHandler webProcessLost{};
+    /// For automated tests on a machine someone is using (WKWebView; the other frontends ignore it). The window is on screen
+    /// and drawn at full rate, but too transparent to be seen: it takes neither the keyboard, the mouse nor the front, and has no Dock
+    /// tile, while its page finds itself visible and focused. Unlike `visible = false`, rendering is not suspended.
+    bool discreet{false};
 
     /// A secondary window is built from the first one's: its visibility, its startup deadline and its test injections.
     void inherit(const ViewOptions& first) {
         visible            = first.visible;
+        discreet           = first.discreet;
         startupTimeout     = first.startupTimeout;
         chooseFiles        = first.chooseFiles;
         downloadDirectory  = first.downloadDirectory;

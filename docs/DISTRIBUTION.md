@@ -20,7 +20,7 @@ target_link_libraries(app PRIVATE WebFront::WebFront)
 ```
 
 The configuration downloads nothing. It defines `WebFront::WebFront`, `WebFront::Bdd` and the public helpers
-(`webfront_use_native_window`, `webfront_embed_directory`, `webfront_write_agent_guide`, `webfront_write_sbom`,
+(`webfront_use_native_window`, `webfront_use_native_rendering`, `webfront_embed_directory`, `webfront_write_agent_guide`, `webfront_write_sbom`,
 `webfront_mcp_view` (see [APPLICATION_MCP](APPLICATION_MCP.md)),
 `webfront_package`, `webfront_use_updater`, `webfront_use_distribution`, `webfront_generate_webkitgtk_profile`,
 `webfront_bdd_discover_tests`). Differences from `add_subdirectory` or CPM:
@@ -114,7 +114,11 @@ The application then names the repository and the dependency, turns Prefab on an
 (`test/mobile/android-consumer/` is a working one):
 
 ```kotlin
-// settings.gradle.kts: maven { url = uri("<maven directory>") }
+// settings.gradle.kts, dependencyResolutionManagement { repositories { ... } }: no public repository is asked for WebFront
+exclusiveContent {
+    forRepository { maven { url = uri("<maven directory>") } }
+    filter { includeGroup("org.webfront") }
+}
 // app/build.gradle.kts
 android { buildFeatures { prefab = true } }
 dependencies { implementation("org.webfront:webfront:<version>") }

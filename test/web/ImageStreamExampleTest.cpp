@@ -8,6 +8,7 @@
 // LLM: real-browser test; the CTest timeout ends a page that draws nothing
 
 #include "../../examples/image-stream/ImageStreamHost.hpp"
+#include "../driver/TestFrontend.hpp"
 
 #include <iostream>
 #include <string_view>
@@ -26,8 +27,11 @@ int main(int argc, char** argv) {
         bool          failed   = false;
         std::uint32_t previous = 0;
         {
-            imagestream::Source                                                                                                      source;
-            webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS>, WEBFRONT_TEST_FRONTEND> app;
+            imagestream::Source source;
+            webfront::BasicWFWithFrontend<webfront::NetProvider,
+                                          webfront::fs::Multi<webfront::fs::IndexFS>,
+                                          webfront::testdriver::TestFrontend<WEBFRONT_TEST_FRONTEND>>
+                app;
             imagestream::serve(app, source, raw, [&](std::uint32_t sequence, bool jpeg, std::uint32_t colour) {
                 // The red corner, within what JPEG changes; images arrive in order, never twice.
                 const bool red = (colour >> 16) > 200 && ((colour >> 8) & 0xff) < 60 && (colour & 0xff) < 60;

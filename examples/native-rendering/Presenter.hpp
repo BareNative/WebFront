@@ -37,7 +37,7 @@ struct FrameEvent {
 
 /// @brief Draws into the surface of a session from its own thread, as the contract asks of an engine:
 ///  - with no presentable surface (none yet, lost, suspended, hidden) it sleeps on `Surface::wait`: no loop spins;
-///  - each lease is kept until the engine says the GPU is done with the frame, not until `submit` returns;
+///  - each lease is kept until the engine says the GPU is done with the frame, not until the submission returns;
 ///  - nothing is submitted once the lease is no longer current;
 ///  - the commands of the page apply at the start of a frame, and nothing here waits for the page to answer.
 class Presenter {
@@ -176,51 +176,39 @@ private:
             }
             const auto frame    = frameAt(++sequence, tick, settings, width, height);
             const auto produced = nowNanoseconds();
-            const auto held     = std::make_shared<webfront::graphics::Lease>(std::move(*lease));
             // The surface may have been revoked or suspended while the frame was prepared: the last check is at the submission.
             if (state.options.prepared)
                 state.options.prepared();
-            if (!held->current()) {
+            if (!lease->current()) {
                 dropped();
-                held->release();
                 continue;
             }
-            void* target = held->native();
+            const auto generation = static_cast<std::uint32_t>(lease->generation());
             {
                 const std::scoped_lock lock{state.mutex};
                 ++state.telemetry.submitted;
                 ++state.telemetry.inFlight;
-                state.telemetry.generation = static_cast<std::uint32_t>(held->generation());
+                state.telemetry.generation = generation;
                 state.coalescer.push(state.telemetry);
             }
             const auto started   = std::chrono::steady_clock::now();
             const auto submitted = nowNanoseconds();
-            // The completion owns the lease and the state: it may run on another thread, after this one ended.
-            state.engine.submit(frame,
-                                target,
-                                [owner = state.shared_from_this(),
-                                 held,
-                                 started,
-                                 submitted,
-                                 produced,
-                                 revision,
-                                 sequence,
-                                 generation = static_cast<std::uint32_t>(held->generation())] {
-                                    const auto finished = nowNanoseconds();
-                                    held->release();
-                                    const auto took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-                                    // The observer first: a caller that saw stop() return has seen every event.
-                                    if (owner->options.observe)
-                                        owner->options.observe({sequence, revision, produced, submitted, finished, generation});
-                                    {
-                                        const std::scoped_lock lock{owner->mutex};
-                                        --owner->telemetry.inFlight;
-                                        ++owner->telemetry.completed;
-                                        owner->telemetry.lastFrameMs = took;
-                                        owner->coalescer.push(owner->telemetry);
-                                        owner->changed.notify_all();
-                                    }
-                                });
+            // The engine has the lease, and the completion owns the state: it may run on another thread, after this one ended.
+            state.engine.submitTo(frame, std::move(*lease), [owner = state.shared_from_this(), started, submitted, produced, revision, sequence, generation] {
+                const auto finished = nowNanoseconds();
+                const auto took     = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+                // The observer first: a caller that saw stop() return has seen every event.
+                if (owner->options.observe)
+                    owner->options.observe({sequence, revision, produced, submitted, finished, generation});
+                {
+                    const std::scoped_lock lock{owner->mutex};
+                    --owner->telemetry.inFlight;
+                    ++owner->telemetry.completed;
+                    owner->telemetry.lastFrameMs = took;
+                    owner->coalescer.push(owner->telemetry);
+                    owner->changed.notify_all();
+                }
+            });
             publishDue(state);
             if (state.options.frameInterval.count() > 0) {
                 // From deadline to deadline: the time the engine took is part of the period, not added to it, and a late frame

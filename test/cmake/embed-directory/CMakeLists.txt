@@ -16,7 +16,8 @@ add_subdirectory("${WEBFRONT_SOURCE_DIR}" webfront)
 add_executable(embed_consumer main.cpp)
 target_link_libraries(embed_consumer PRIVATE WebFront::WebFront)
 # Hidden files are skipped, as an application skips .DS_Store; the driver checks that they are not served.
-webfront_embed_directory(embed_consumer "${UI_DIR}" CLASS ConsumerUI NAMESPACE consumer::ui EXCLUDE "(^|/)[.]")
+webfront_embed_directory(embed_consumer "${UI_DIR}" CLASS ConsumerUI NAMESPACE consumer::ui EXCLUDE "(^|/)[.]" PACKAGES regions store)
+target_compile_definitions(embed_consumer PRIVATE PACKAGES_SOURCE="${WEBFRONT_SOURCE_DIR}/js")
 # The default class and namespace, through an alias, from the same directory.
 add_executable(embed_default main.cpp)
 add_executable(consumer::default ALIAS embed_default)
@@ -27,3 +28,5 @@ target_compile_definitions(embed_default PRIVATE EMBED_DEFAULT_NAMES)
 add_executable(app app.cpp)
 target_link_libraries(app PRIVATE WebFront::WebFront)
 webfront_embed_directory(app "${UI_DIR}" CLASS AppUI NAMESPACE app EXCLUDE "(^|/)[.]")
+# Two classes of one namespace, whose names begin alike, in one unit.
+webfront_embed_directory(embed_consumer "${UI_DIR}" CLASS ConsumerUIContents NAMESPACE consumer::ui EXCLUDE "(^|/)[.]")

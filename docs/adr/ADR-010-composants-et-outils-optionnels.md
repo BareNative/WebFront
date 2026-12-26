@@ -15,6 +15,7 @@
 | 1.8 | 2026-11-09 | Acceptée | Ambroise Leclerc | Livraison du JavaScript des services hors du cœur (#461) : paquet `@webfront/services`, sur le modèle de `@webfront/react`. | [PR #503](https://github.com/ambroise-leclerc/WebFront/pull/503), [6eb8293](https://github.com/ambroise-leclerc/WebFront/commit/6eb82937896114ad98b72fd5ad0f38b4e18dbe73) |
 | 1.9 | 2026-12-05 | Proposée | Ambroise Leclerc | Le magasin d'état de la page devient le paquet `@webfront/store`, sans dépendance à une bibliothèque d'interface ; `@webfront/react` en dépend, et `webfront::store::Store` remplace le nom `webfront::react::Store`, gardé en alias (#767). | Branche `767-agnostic-store` |
 | 1.10 | 2026-12-05 | Proposée | Ambroise Leclerc | Adaptateurs de `@webfront/store` éprouvés à une version verrouillée par bibliothèque ; un starter embarque une copie d’un paquet non publié (#767). | Branche `767-store-starter` |
+| 1.11 | 2026-12-24 | Proposée | Ambroise Leclerc | L’environnement fournit lui-même les paquets de `js/` à un projet qui ne les a pas verrouillés, et la page compare le contrat de chaque service à celui de la bibliothèque (#1222). | Branche `1222-builtin-packages` |
 
 ## État et chronologie
 
@@ -94,6 +95,13 @@ SHA-512 ; le registre de test sert ces mêmes octets, et la suite installe puis 
 paquets n'entre dans les ressources du cœur (`MinimalCoreAssets` inchangé) ; la publication reste une action de
 mainteneur distincte. `@webfront/pty` (#613) suit le même modèle avec `wf run pty-package`.
 Son adaptateur reçoit les instances de xterm.js et de FitAddon de l’application.
+
+**Version 1.11 (#1222, proposée).** Aucun registre public ne sert ces paquets, et une copie faite à la main ne suit pas la bibliothèque :
+l’environnement de développement les porte donc tous (`builtinPackages` de `js/developer/scripts/build.mjs`, que le cas CTest
+`BuiltinPackages` compare à `js/`) et les donne à tout projet dont le verrou n’a pas de paquet de ce nom ; un paquet verrouillé
+l’emporte. Ce qu’un paquet fourni importe (React, xterm.js) reste installé par le projet. La page et la bibliothèque annoncent
+le contrat de chaque service (`contract`), relevé des deux côtés quand une fonction est ajoutée ou modifiée ; un écart est
+dit une fois à la console, sans refuser l’appel.
 
 Les adaptateurs de `@webfront/store` pour d’autres bibliothèques que React ne sont pas des paquets : quelques lignes
 documentées, éprouvées dans un vrai navigateur à une version verrouillée par bibliothèque, seule version soutenue

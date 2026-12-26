@@ -224,11 +224,17 @@ int cpuCopy() {
             "an image too large to copy was accepted");
     require(!fresh->presentCpu({static_cast<std::uint32_t>(width), 0x40000000u, std::numeric_limits<std::size_t>::max() / 2, pixels.data()}).has_value(),
             "a stride times height that wraps was accepted");
-    // A later generation makes this sink stale.
+    // A later generation makes this sink stale: it refuses the images, and does not say that the display imports none.
+    window->images()->setImportValidation(
+        {
+            {.fourcc = 0x34325258, .modifier = 0}
+    },
+        "given by the test");
     static_cast<void>(window->images()->newEpoch());
     require(!fresh->presentCpu({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), static_cast<std::size_t>(width) * 4, pixels.data()})
                  .has_value(),
             "a stale sink was accepted");
+    require(fresh->dmabufFormats().size() == 1, "a stale sink denied the formats of the display");
     static_cast<void>(sink);
     return 0;
 }
@@ -781,6 +787,9 @@ public:
     gfx::SessionResult resume() override {
         return {};
     }
+    std::expected<gfx::IdleStatus, gfx::SessionError> awaitRelease(gfx::Generation, std::chrono::milliseconds) override {
+        return gfx::IdleStatus::idle;
+    }
 
     gtk::GenerationSink*         sink{nullptr};
     std::optional<gfx::Geometry> geometry;
@@ -791,12 +800,13 @@ public:
 /// window manager or a compositor: on a bare X server the request is made and the size part is not run.
 int windowControls() {
     gtk::Options options;
-    options.darkTheme = true;
-    options.width     = 600;
-    options.height    = 400;
-    auto window       = gtk::Window::create(options);
-    auto events       = std::make_shared<Recorded>();
-    auto watching     = window->watch(events);
+    options.darkTheme  = true;
+    options.background = 0x204060;
+    options.width      = 600;
+    options.height     = 400;
+    auto window        = gtk::Window::create(options);
+    auto events        = std::make_shared<Recorded>();
+    auto watching      = window->watch(events);
     window->show();
     require(pumpUntil(*window,
                       [&] {
@@ -808,6 +818,10 @@ int windowControls() {
     a.objectGet(a.settingsDefault(), "gtk-application-prefer-dark-theme", &dark, nullptr);
     require(dark == 1, "the dark theme was not asked for");
     require(window->nativeHandle() != nullptr, "an open window has no native handle");
+    // No frame yet: the capture shows the colour the application chose where the scene will be.
+    const auto empty = window->renderContent();
+    require(empty.has_value(), "the content was not captured: " + (empty ? std::string{} : empty.error()));
+    require(gtk::sameColour(empty->at(40, 40), 0xFF204060), "the window has not the background it was given");
     window->setTitle("renamed");
     require(std::string_view(a.windowGetTitle(window->nativeHandle())) == "renamed", "the title did not change");
 
@@ -851,6 +865,7 @@ int windowControls() {
     require(window->nativeHandle() == nullptr && !window->isFullscreen(), "a closed window kept its handle");
     window->setFullscreen(true);
     window->setTitle("gone");
+    require(!window->renderContent(std::chrono::milliseconds(100)), "a closed window gave a content");
     if (events->release)
         events->release();
     return 0;
@@ -972,8 +987,28 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
         pointer.tap(0xff53);  // XK_Right
     };
     desktop.shortcut = [&] {
-        pointer.chord(0xffe3, 'k');  // XK_Control_L
+        pointer.chord(0xffe3, 'k');                               // XK_Control_L
     };
+    if constexpr (requires { pointer.touch(1, 'd', 0., 0.); }) {  // a private GNOME Shell makes these too
+        desktop.touch = [&](int finger, char what, double x, double y) {
+            pointer.touch(finger, what, x, y);
+        };
+        desktop.compose = [&](const std::string& text) {
+            pointer.compose(text);
+        };
+        desktop.commit = [&](const std::string& text) {
+            pointer.commit(text);
+        };
+        desktop.dragAndDrop    = desktop.drag;
+        desktop.interruptTouch = [&] {
+            pointer.takeFocus();
+            pointer.touch(1, 'u', 0, 0);
+            pointer.giveFocusBack();
+        };
+        desktop.accessible = [&] {
+            return pointer.accessible();
+        };
+    }
     int failures = 0;
     if (!regions) {
         failures = inputregression::run(desktop, over ? "page routing over the scene" : "panel beside the scene");

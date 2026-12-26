@@ -49,4 +49,15 @@ if(changed)
     message(FATAL_ERROR "The inputs of the bundles changed without rebuilding them:\n  ${text}\n"
         "Run wf run build build-distribution --refresh-bootstrap")
 endif()
+
+# A checkout on Windows must have the same bytes: .gitattributes gives each input its line ending. Without Git there is nothing to ask.
+find_program(git git)
+if(git AND EXISTS "${ROOT}/.git")
+    execute_process(COMMAND "${git}" -C "${ROOT}" check-attr eol -- ${inputs} OUTPUT_VARIABLE attributes COMMAND_ERROR_IS_FATAL ANY)
+    string(REGEX MATCHALL "[^\n]+: eol: (unspecified|unset|crlf)" unfixed "${attributes}")
+    if(unfixed)
+        list(JOIN unfixed "\n  " text)
+        message(FATAL_ERROR "These inputs of the bundles need `text eol=lf` in .gitattributes, or their checksum changes on Windows:\n  ${text}")
+    endif()
+endif()
 message(STATUS "${count} bundle inputs match bundles.json")

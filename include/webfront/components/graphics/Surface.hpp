@@ -87,14 +87,6 @@ struct SurfaceSnapshot {
         return state == SurfaceState::available && geometry && geometry->presentable();
     }
 };
-
-/// @brief What awaitIdle() found.
-enum class IdleStatus : std::uint8_t {
-    idle,        ///< Nothing is borrowed and the revoked surfaces are released.
-    timedOut,    ///< Something is still borrowed: nothing was released under it.
-    presenting,  ///< The surface is still available: suspend or lose it first.
-};
-
 namespace detail {
 
 class SurfaceCore final : public std::enable_shared_from_this<SurfaceCore> {
@@ -309,6 +301,30 @@ public:
         }
         reap();
         return IdleStatus::timedOut;
+    }
+
+    /// Waits, at most `timeout`, until the surface of `generation` is released, whatever the current one is by now, or until nobody
+    /// borrows it when it is only suspended. Interface thread.
+    [[nodiscard]] IdleStatus awaitRelease(Generation generation, std::chrono::milliseconds timeout) {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        const auto held     = [&] {
+            return std::ranges::any_of(draining,
+                                       [&](const std::shared_ptr<Slot>& slot) {
+                                           return slot->generation == generation;
+                                       })
+                   || (current && current->generation == generation && current->borrows != 0);
+        };
+        {
+            std::unique_lock lock(mutex);
+            if (current && current->generation == generation && !suspended)
+                return IdleStatus::presenting;
+            if (!changed.wait_until(lock, deadline, [&] {
+                    return !held();
+                }))
+                return IdleStatus::timedOut;
+        }
+        reap();
+        return IdleStatus::idle;
     }
 
     // ---- any thread ----

@@ -14,8 +14,9 @@ runs; Linux runs are steadier.
 
 | Change | Effect |
 |---|---|
-| `--parallel 4` on the desktop builds | Linux `tests` 280 -> 170 s cold, `all` 520 -> 255-375 s; Windows `tests` 820 -> 640 s, `all` 1240 -> 1080 s. Peak memory stays under 1 GB. |
+| `--parallel 4` on the desktop builds | Linux `tests` 280 -> 170 s cold, `all` 520 -> 255-375 s; Windows `tests` 820 -> 640 s, `all` 1240 -> 1080 s. Each compiler stayed under 1 GB then; the groups of tests below need more. |
 | The heavy unit tests (the `_heavy` list of `test/unit/CMakeLists.txt`, 24 since #966) compile four to a file (`WEBFRONT_TEST_UNITY_BATCH=4`, the default) | Windows cold 640 -> 355 s, `WebFront.hpp` changed 298 -> 111 s; Linux 202 -> 143 s and 88 -> 45 s. Less memory. |
+| With GCC and Ninja, `tests` compiles one unit at a time per 5000 MB of the machine's memory (`webfront_unit_groups`, 3 on a hosted runner) | A group needs 2.8 to 5.4 GB at `-O0` with the coverage (GCC 16.1): four at once passed the 16 GB of a hosted runner, which stopped with status 137 when its compiler cache was empty (#1115). |
 | MSVC `/analyze` and the examples only in the master and weekly tier | `/analyze` is about 22 % of a Windows build (640 -> 497 s cold); the examples about 190 s of compiler time. |
 | The reproducibility builds only when a pull request changes their inputs | About 45 s of worker time per job (`SelfBuildRepeat`, `SelfBuildRefresh`). |
 | `JourneyEmbeddedBuild` and `LifeEmbeddedBuild` do not hold `webfront_port_9002` | They only compile; the lock had serialised 175 s (Linux) and 203 s (Windows) of tests. |
@@ -110,6 +111,46 @@ on 24 threads).
   Reducing it means instantiating less of the server and the application, or compiling them once, which a header-only
   core does not do (ADR-001).
 - `<regex>` is no longer included anywhere under `include/`: nothing is left to rewrite by hand.
+
+## A lower optimization level for the application unit (#1228)
+
+`webfront_application_unit(<target> <source>...)` (`cmake/ApplicationUnit.cmake`) compiles the unit that instantiates the application at `-O1`
+in Release and RelWithDebInfo, and nothing else of the target. It is a choice of the application: WebFront applies it to nothing by itself.
+
+What it saves on `HelloWorld.cpp`, GCC 16.1 on a Ryzen 9 3900X, processor time, median of three:
+
+| | `-O3` | `-O2` | `-O1` | `-Og` | `-O0` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Compile time | 35.5 s | 32.0 s | **24.1 s** (−32 %) | 19.8 s | 19.6 s |
+| Peak memory | 1.65 GB | 1.60 GB | 1.50 GB | 1.46 GB | 1.46 GB |
+
+The same program in a project that calls the function: 35.4 to 36.3 s before, 24.0 to 25.1 s after.
+
+What it costs, with the whole unit at each level (`application_unit_benchmark_<level>`, built by hand: `test/web/ApplicationUnitBenchmark.cpp`,
+a page in WebKitGTK): median over six runs, the levels interleaved, on that machine under a load of about 30 on 24 threads. Wall time, then processor time of the
+application, for one operation:
+
+| Operation | `-O3` | `-O2` | `-O1` | `-Og` |
+| --- | ---: | ---: | ---: | ---: |
+| JavaScript calls C++, 64 characters | 137 / 27.5 µs | 130 / 25.1 | 132 / 27.8 | 144 / 34.3 |
+| C++ calls the page and waits | 134 / 28.1 µs | 128 / 25.5 | 131 / 29.7 | 144 / 34.9 |
+| Echo of 1,000 names | 3620 / 686 µs | 3455 / 670 | 3420 / 655 | 3725 / 868 |
+| Echo of 1 MiB of numbers | 9463 / 3379 µs | 9413 / 3267 | 9963 / 3993 | 10225 / 4435 |
+| A page of 3 KiB over HTTP | 414 / 250 µs | 398 / 256 | 419 / 266 | 433 / 286 |
+| A file of 1 MiB over HTTP | 4338 / 1312 µs | 4350 / 1283 | 4225 / 1262 | 4750 / 1365 |
+
+- **`-O1` is within the noise**, but for a mebibyte of numbers in one call: 18 % more processor time in the application, 5 % more wall time. An
+  application whose interface moves such arrays all the time leaves its unit alone.
+- **`-Og` is not offered.** It takes 9 to 31 % more processor time everywhere, for four more seconds saved.
+- **What the unit contains goes down with it.** A computation written there runs at `-O1`: put it in a source of its own. A function that is
+  `inline` or a template and that another unit also instantiates has one copy in the program, which the linker takes from either unit.
+- **Clang gains less.** Clang 22 on a hosted runner (median of three): 28.0 s at `-O3`, 25.0 s at `-O1` (−11 %), 16.7 s at `-O0`. None of the
+  operations above is measurably slower at `-O1` there, the mebibyte of numbers included.
+- **MSVC: no effect, on purpose.** `/O1` saves 13 % there, in both runs made on hosted runners (MSVC 14.52, median of three compiles: 47.2 s at `/O2`,
+  41.1 at `/O1`, 30.4 at `/Od`; then 29.4, 25.7 and 18.4), and `cl` warns of each option it overrides (D9025). At run time `/O1` showed no
+  loss in a page of WebView2; `/Od` takes four times the processor time to echo 1,000 names. `/Od` is what the pull requests of WebFront use on Windows, for
+  [its own tests only](#windows-pull-requests-without-optimization-978).
+- Not measured: the presentation of an image, which the application's engine does in its own units, and a build with a precompiled header.
 
 ## MSVC (#766)
 
@@ -280,9 +321,29 @@ runs of each on `windows-2025` (runs 49847983016, 49862699073 and 49871638500), 
   that also fails now and then at `/O2`. One `/Od` run everywhere also ended `CodeModeReplay` on an incomplete HTTP answer,
   not seen in the three runs of the adopted setting.
 - At `/Od`, MSVC reports C4702 (unreachable code) 736 times where `/O2` reports none; it is disabled for that build only.
-- The cache of an `/O2` build serves no `/Od` compile. The job `windows-pr-cache` builds the `/Od` set on each push to
-  `develop`; without it an ordinary pull request would compile everything, where it takes about 5 minutes today
+- The cache of an `/O2` build serves no `/Od` compile. The workflow `CompilerCache.yml` builds the `/Od` set on each
+  push to `develop`, and once a day when the image of the runner is one it has not built with; without it an ordinary pull request would compile everything, where it takes about 5 minutes today
   (83 to 96 % of hits).
+
+## Who writes the shared compiler cache
+
+GitHub keeps 10 GB of caches for the repository, and drops what was read the longest ago. A pull request reads its own
+objects and those of `develop` and `master`, never those of another pull request, the one below it in a stack included.
+Measured on 2026-12-24 with eleven pull requests open, eight of which change a central header:
+
+| Who | Objects | Read by its last run |
+|---|---:|---:|
+| Each of these eight pull requests | 800 to 910 MiB | 85 to 95 % |
+| `develop` | 250 MiB, of about 1.1 GB | none of it recently |
+| Whole repository | 10.0 GiB, 3.4 GiB of them distinct | |
+
+- **A pull request keeps writing its cache.** What it wrote is what it compiles again: with a cache it can only read, each
+  push would compile the same units from nothing (2631 s at worst, above). Bounding it per pull request gains little,
+  since its last run read nearly all of it.
+- **A closed pull request leaves nothing.** `CompilerCache.yml` deletes its caches when it closes: nobody can read them, and
+  they pushed the objects of `develop` out.
+- **A run started by hand writes nothing** (`SCCACHE_GHA_RW_MODE`): the CEF and sanitizer jobs of a branch read the cache only.
+- The summary of every desktop job gives the compiler and the share of hits.
 
 ## Run time
 

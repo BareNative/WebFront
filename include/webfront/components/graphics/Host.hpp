@@ -18,6 +18,7 @@
 #include "Capabilities.hpp"
 #include "Geometry.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -95,6 +96,13 @@ enum class SessionError : std::uint8_t {
 
 using SessionResult = std::expected<void, SessionError>;
 
+/// @brief What awaitIdle() found.
+enum class IdleStatus : std::uint8_t {
+    idle,        ///< Nothing is borrowed and the revoked surfaces are released.
+    timedOut,    ///< Something is still borrowed: nothing was released under it.
+    presenting,  ///< The surface is still available: suspend or lose it first.
+};
+
 /// @brief What the container is asked to mount.
 struct ViewRequest {
     ViewId        view{};
@@ -162,6 +170,11 @@ public:
     /// Borrows are refused until resume(); a borrow in use stays valid.
     virtual SessionResult suspend() = 0;
     virtual SessionResult resume()  = 0;
+    /// For a system that takes the surface back when its callback returns (Android's `surfaceDestroyed`): after `surfaceLost()`, or
+    /// after the session left this container, waits, at most `timeout`, until the surface of `generation` is released. `idle` is the only
+    /// answer that allows the callback to return. After `suspend()`, for a system that only forbids the GPU (UIKit in the background), the
+    /// surface stays the host's and `idle` says that nobody borrows it. It names a generation, so that a session presenting elsewhere by now is not waited for.
+    virtual std::expected<IdleStatus, SessionError> awaitRelease(Generation generation, std::chrono::milliseconds timeout) = 0;
 };
 
 /// @brief A container of a host, able to receive one session's view and surface.
@@ -189,6 +202,11 @@ public:
     [[nodiscard]] virtual std::unique_ptr<MountedView> mountView(const ViewRequest& request) = 0;
     /// Reports the container's notifications to `events`. Throws, or returns nullptr, when it cannot.
     [[nodiscard]] virtual std::unique_ptr<Subscription> watch(std::weak_ptr<ContainerEvents> events) = 0;
+    /// The window the views are in, which the application then controls on behalf of their pages (UI::windowControl(), the
+    /// window service). Null, the default, when the container has no window of its own to lend.
+    [[nodiscard]] virtual std::shared_ptr<frontend::HostedWindow> hostedWindow() {
+        return nullptr;
+    }
 };
 
 }  // namespace webfront::graphics

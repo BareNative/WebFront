@@ -9,6 +9,8 @@
     //   WebKitGTK/WKWebView: messageHandlers[name].postMessage(text) answers a Promise (message handler with reply).
     //   WebView2:  window.chrome.webview.postMessage(text) has no reply: the call carries an identifier
     //              ("id\nname\ntext") and the answer is a message ("id\ntext").
+    //   CEF:       window.wfcef(name, value) answers a Promise (a V8 function of the benchmark over CefProcessMessage); the
+    //              value is a string or an ArrayBuffer.
     // Every byte of [offset, offset + size) is 'x' (offset and size are multiples of 4).
     function allBytes(bytes, offset, size) {
         const words = new Uint32Array(bytes.buffer, bytes.byteOffset + offset, size / 4);
@@ -50,6 +52,8 @@
                 bytes.fill(120, 0, size);
                 window.chrome.webview.postMessage("0\nwfsharedreply\n" + (ok ? "ok" : "bad"));
             };
+        } else if (window.wfcef) {
+            nativeChannel = {engine: "CEF", call: window.wfcef};
         } else {
             throw new Error("no native message channel in this engine");
         }
@@ -130,6 +134,20 @@
         return nanoseconds;
     }
 
+    // CEF only: its messages carry the bytes of an ArrayBuffer, as the frames of the bridge would be.
+    async function bytesEcho(payload) {
+        const bytes = new Uint8Array(await nativeChannel.call("wfbytes", new Uint8Array(payload.length).fill(120).buffer));
+        if (bytes.length !== payload.length || !allBytes(bytes, 0, payload.length))
+            throw new Error("the echo of the bytes is wrong");
+        return payload;
+    }
+    async function bytesCppToJs(size, count) {
+        const nanoseconds = Number(await nativeChannel.call("wfbytesrun", `${size} ${count}`));
+        if (!(nanoseconds >= 0))
+            throw new Error("C++ to JS bytes echo failed");
+        return nanoseconds;
+    }
+
     // WebView2 only: the same echo through a buffer shared with C++, sequential (the buffer has one owner at a time).
     const sharedCapacity = 65536;
     async function sharedEcho(payload) {
@@ -186,10 +204,12 @@
         const shared = results.some(row => row.shared !== undefined);
         const callAsync = results.some(row => row.callAsync !== undefined);
         const base64 = results.some(row => row.base64 !== undefined);
+        const binary = results.some(row => row.binary !== undefined);
         const header = ["direction  mode        bytes   calls   html µs/call   direct µs/call   html/direct"];
         if (shared) header.push("shared µs/call   html/shared");
         if (callAsync) header.push("callAsync µs/call");
         if (base64) header.push("base64 µs/call");
+        if (binary) header.push("bytes µs/call   html/bytes");
         const lines = [header.join("   ")];
         const cell = (value, width) => value === undefined ? "".padStart(width) : value.toFixed(1).padStart(width);
         for (const row of results) {
@@ -199,6 +219,7 @@
             if (shared) cells.push(cell(row.shared, 16), row.shared === undefined ? "".padStart(13) : (row.html / row.shared).toFixed(2).padStart(13));
             if (callAsync) cells.push(cell(row.callAsync, 20));
             if (base64) cells.push(cell(row.base64, 17));
+            if (binary) cells.push(cell(row.binary, 15), (row.html / row.binary).toFixed(2).padStart(12));
             lines.push(cells.join(" ").trimEnd());
         }
         return lines.join("\n");
@@ -218,14 +239,17 @@
                           html: await jsToCpp(sequential, bridgeEcho, size, calls),
                           direct: await jsToCpp(sequential, directEcho, size, calls),
                           ...(nativeChannel.engine === "WKWebView" ? {base64: await jsToCpp(sequential, base64Echo, size, calls)} : {}),
+                          ...(nativeChannel.engine === "CEF" ? {binary: await jsToCpp(sequential, bytesEcho, size, calls)} : {}),
                           ...(sharedAvailable() ? {shared: await jsToCpp(sequential, sharedEcho, size, calls)} : {})});
             results.push({direction: "js->cpp", mode: "concurrent", bytes: size, calls,
                           html: await jsToCpp(concurrent, bridgeEcho, size, calls),
                           direct: await jsToCpp(concurrent, directEcho, size, calls),
+                          ...(nativeChannel.engine === "CEF" ? {binary: await jsToCpp(concurrent, bytesEcho, size, calls)} : {}),
                           ...(nativeChannel.engine === "WKWebView" ? {base64: await jsToCpp(concurrent, base64Echo, size, calls)} : {})});
             results.push({direction: "cpp->js", mode: "sequential", bytes: size, calls,
                           html: await cppToJs(bridgeCppToJs, size, calls),
                           direct: await cppToJs(directCppToJs, size, calls),
+                          ...(nativeChannel.engine === "CEF" ? {binary: await cppToJs(bytesCppToJs, size, calls)} : {}),
                           ...(sharedAvailable() ? {shared: await cppToJs(sharedCppToJs, size, calls)} : {}),
                           ...(nativeChannel.engine === "WKWebView" ? {callAsync: await cppToJs(asyncCppToJs, size, calls),
                               base64: await cppToJs(base64CppToJs, size, calls)} : {})});

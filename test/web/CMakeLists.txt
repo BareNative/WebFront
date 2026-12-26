@@ -83,6 +83,23 @@ if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION})
     webfront_add_image_stream_benchmark("${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 
+# Manual measurement of what the optimization level of the unit that instantiates the application costs at run time (#1228,
+# docs/BUILD_TIME_STUDY.md): the same unit at each level, never built by default nor run by CTest.
+if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION})
+    set(_levels O3 O2 O1 Og)
+    if(MSVC)
+        set(_levels O2 O1 Od)
+    endif()
+    foreach(_level IN LISTS _levels)
+        set(_target application_unit_benchmark_${_level})
+        add_executable(${_target} EXCLUDE_FROM_ALL ApplicationUnitBenchmark.cpp)
+        target_link_libraries(${_target} PRIVATE WebFront WebFront_warnings WebFront_options)
+        target_compile_definitions(${_target} PRIVATE WEBFRONT_TEST_FRONTEND=${WEBFRONT_WEBTEST_FRONTEND_TYPE})
+        target_compile_options(${_target} PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/${_level},-${_level}>")
+        webfront_setup_frontends_for_target(${_target})
+    endforeach()
+endif()
+
 # Several applications with no configured port: all start, answer on the port they announce and stop (#617). The first one
 # takes 9002 when it is free, hence the lock.
 add_executable(multi_instance MultiInstance.cpp)
@@ -467,7 +484,8 @@ if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION}
    AND CMAKE_SYSTEM_NAME IN_LIST WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_TEST_PLATFORMS)
     webfront_provision_bootstrap(WEBFRONT_BOOTSTRAP_ARCHIVE URL "${WEBFRONT_BOOTSTRAP_URL}"
         INTEGRITY "${WEBFRONT_BOOTSTRAP_INTEGRITY}" DESTINATION "${CMAKE_BINARY_DIR}/bootstrap" LOCAL_DIR "${WEBFRONT_BOOTSTRAP_DIR}")
-    webfront_add_test_program(webfront-wf ../driver/WebFrontWf.cpp DRIVER DEFINITIONS
+    # `--environment sources` is what the SelfBuild test wrote: the environment, and the packages it provides, of these sources.
+    webfront_add_test_program(webfront-wf ../driver/WebFrontWf.cpp DRIVER DEFINITIONS WEBFRONT_SOURCES_ENVIRONMENT="${_self_project}/build-distribution"
         WEBFRONT_BOOTSTRAP_ARCHIVE="${WEBFRONT_BOOTSTRAP_ARCHIVE}" WEBFRONT_BOOTSTRAP_INTEGRITY="${WEBFRONT_BOOTSTRAP_INTEGRITY}")
     # webtest runs its suite in the same bootstrap environment.
     target_compile_definitions(webtest PRIVATE
@@ -481,6 +499,13 @@ if(WEBFRONT_EMBED_CEF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     if(_policy_xvfb)
         add_test(NAME CEFContentPolicy COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:cef_content_policy>)
         webfront_set_browser_test_properties(CEFContentPolicy "${CMAKE_CURRENT_SOURCE_DIR}" 45)
+    endif()
+    # The messages between the processes of CEF, against the HTML bridge (ADR-017): the contracts in CTest, the measure by hand.
+    webfront_add_test_program(cef_transport_contracts CEFTransportBenchmark.cpp WITH_WEBTEST DEFINITIONS WEBFRONT_TRANSPORT_CONTRACTS_ONLY)
+    webfront_add_test_program(cef_transport_benchmark CEFTransportBenchmark.cpp EXCLUDE_FROM_ALL)
+    if(_policy_xvfb)
+        add_test(NAME CEFTransportContracts COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:cef_transport_contracts>)
+        webfront_set_browser_test_properties(CEFTransportContracts "${CMAKE_CURRENT_SOURCE_DIR}" 60)
     endif()
     # File chooser and downloads (issue #451).
     webfront_add_test_program(cef_offscreen CEFOffscreenTest.cpp WITH_WEBTEST)
@@ -507,13 +532,39 @@ if(WEBFRONT_EMBED_CEF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
             webfront_link_graphics(native_interface)
             target_compile_options(native_interface PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-missing-field-initializers>)
             add_test(NAME NativeRenderingInterfaceUpload COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --cpu --block --popup --resize --seconds 2)
-            add_test(NAME NativeRenderingInterfaceRecord COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --cpu --inputs --seconds 1
+            add_test(NAME NativeRenderingInterfaceRecord COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --cpu --inputs --size 800x450 --seconds 1
                                                                  --measure "${CMAKE_CURRENT_BINARY_DIR}/interface-record")
+            # The device is lost by injection: a real reset of the GPU would take the desktop with it.
+            add_test(NAME NativeRenderingInterfaceDeviceLoss COMMAND "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --cpu --lose-device --popup --seconds 1)
             add_test(NAME NativeRenderingInterfaceFallback
                 COMMAND ${CMAKE_COMMAND} -E env --unset=WAYLAND_DISPLAY "${_policy_xvfb}" -a $<TARGET_FILE:native_interface> --fallback --seconds 2)
-            foreach(mode Upload Record Fallback)
+            foreach(mode Upload Record DeviceLoss Fallback)
                 webfront_set_browser_test_properties(NativeRenderingInterface${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 120)
                 set_tests_properties(NativeRenderingInterface${mode} PROPERTIES SKIP_RETURN_CODE 77)
+            endforeach()
+            # The GPU of the machine, if it has one: the browser's shared images under a private GNOME Shell, their proof, and the
+            # fallback once a device that cannot read them refused the proof, for that cause only. Skipped without a GPU;
+            # on a supported one, shared images that do not work are a failure (#1075).
+            add_test(NAME NativeRenderingInterfaceShared COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithGnomeShell.sh" --xwayland
+                $<TARGET_FILE:native_interface> --supported RADV --popup --resize --seconds 2)
+            add_test(NAME NativeRenderingInterfaceSharedRefused COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithGnomeShell.sh" --xwayland
+                $<TARGET_FILE:native_interface> --device llvmpipe --fallback --expect-refusal "the browser paints on another GPU" --seconds 1)
+            foreach(mode Shared SharedRefused)
+                webfront_set_browser_test_properties(NativeRenderingInterface${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 120)
+                set_tests_properties(NativeRenderingInterface${mode} PROPERTIES SKIP_RETURN_CODE 77)
+            endforeach()
+            # Real keys through a real input method, IBus, on an X server and a session bus of their own: a table with candidates, and
+            # the dead keys of a layout. Skipped where IBus or its table is not installed (#1077).
+            foreach(case "table|table:cangjie5|1" "table-scaled|table:cangjie5|2" "compose|xkb:us:intl:eng|1")
+                string(REPLACE "|" ";" case "${case}")
+                list(GET case 0 mode)
+                list(GET case 1 engine)
+                list(GET case 2 scale)
+                string(REGEX REPLACE "-.*" "" check "${mode}")
+                add_test(NAME NativeRenderingInterfaceIbus-${mode} COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithIbus.sh" "${engine}"
+                    $<TARGET_FILE:native_interface> --cpu --seconds 1 --ime-check ${check} --scale ${scale})
+                webfront_set_browser_test_properties(NativeRenderingInterfaceIbus-${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 120)
+                set_tests_properties(NativeRenderingInterfaceIbus-${mode} PROPERTIES SKIP_RETURN_CODE 77)
             endforeach()
         else()
             message(STATUS "Native rendering: no Vulkan loader or Xlib found, the composition of a windowless view is not tested")
@@ -571,7 +622,7 @@ if(_browser_tests_available)
         webfront_add_web_step(WfDriverProject PROVIDES WfDriverProject COMMAND ${CMAKE_COMMAND}
             -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/wf-project -DPROJECT=${_wf_project} -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareWfProject.cmake)
 
-        # webfront_add_driver_test(<name> <expected status> <wf command words separated by |>
+        # webfront_add_driver_test(<name> <expected status> <wf command words separated by |, commands of one session by |--then|>
         #     [OUTPUT <regex>] [REPORT <regex>] [EXPECT_FILE <relative path>] [COMMAND_TIMEOUT <seconds>] [FORGE <protocol>:<api>]
         #     [MANIFEST_DIR <dir>] [EXPECT_PRESENT <paths>] [EXPECT_ABSENT <paths>] [ENVIRONMENT <archive> INTEGRITY <sri>]
         #     [FRESH_PROJECT <dir>] [PROJECT_DIR <dir>] [RENAME_ENTRY <module>] [PINNED] [NO_REGISTRY] [SLEEP_ENVIRONMENT]
@@ -679,19 +730,18 @@ if(_browser_tests_available)
         # The developer journey (#316), from the environment built from the sources and the local registry, on one project in an
         # empty directory: wf create, init, install, check, test, build, embed; the embedded application is then compiled
         # and run from an empty directory. wf preview and wf dev need the page of the terminal: DeveloperBrowserIntegration
-        # runs them, on the same engine. Each step is a case of its own, in the order of the fixtures.
+        # runs them, on the same engine. The commands that nothing separates share one session, up to the first that fails
+        # (#966): each start of the browser and of the environment costs more than most commands.
         # Short: on Windows the cache of jasmine-core holds a path of 262 characters under test/web/journey-project, beyond MAX_PATH.
         set(_journey "${CMAKE_BINARY_DIR}/jp")
         function(webfront_add_journey_step name status command)
             webfront_add_driver_test(${name} ${status} "${command}" PROJECT_DIR "${_journey}" ${ARGN})
         endfunction()
-        webfront_add_driver_test(JourneyCreate 0 "create|life" OUTPUT "Created ui\\." FRESH_PROJECT "${_journey}" PROVIDES JourneyCreated)
-        webfront_add_journey_step(JourneyInit 0 "init" OUTPUT "Created webfront.project.json" REQUIRES JourneyCreated PROVIDES JourneyInitialized)
         # The packages of the starter: the application, its types, the type checker and the specs' runner. @types archives are
         # rooted at the package name, not at package/.
-        webfront_add_journey_step(JourneyInstall 0
-            "install|react@19.3.1|react-dom@19.3.1|typescript@5.9.3|@types/react@19.3.0|@types/react-dom@19.3.0|jasmine-core@7.0.2"
-            OUTPUT "Installed 8 packages" REQUIRES JourneyInitialized PROVIDES JourneyInstalled)
+        webfront_add_driver_test(JourneyStart 0
+            "create|life|--then|init|--then|install|react@19.3.1|react-dom@19.3.1|typescript@5.9.3|@types/react@19.3.0|@types/react-dom@19.3.0|jasmine-core@7.0.2"
+            OUTPUT "Created ui\\..*Created webfront.project.json.*Installed 8 packages" FRESH_PROJECT "${_journey}" PROVIDES JourneyInstalled)
         # The files the starter lacks.
         webfront_add_web_step(JourneyFiles REQUIRES JourneyInstalled PROVIDES JourneyConfigured COMMAND ${CMAKE_COMMAND}
             -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/journey -DPROJECT=${_journey} -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareJourney.cmake)
@@ -704,15 +754,12 @@ if(_browser_tests_available)
         # The declarations of the tools of an application's MCP for a script (ADR-032, #945), with the script that uses them.
         webfront_add_web_step(JourneyMcpDeclarations REQUIRES JourneyDeclared PROVIDES JourneyMcpDeclared
             COMMAND $<TARGET_FILE:mcp_declarations> "${_journey}/ui/generated/mcp-tools.d.ts")
-        webfront_add_journey_step(JourneyCheck 0 "check" OUTPUT "No type errors in 5 project files \\(TypeScript 5\\.9\\.3\\)"
-            REQUIRES JourneyMcpDeclared PROVIDES JourneyChecked)
-        webfront_add_journey_step(JourneyTest 0 "test" OUTPUT "PASSED: 2 specs" REQUIRES JourneyChecked PROVIDES JourneyTested)
-        webfront_add_journey_step(JourneyBuild 0 "build" OUTPUT "Build ready" REQUIRES JourneyTested PROVIDES JourneyBuilt)
-        webfront_add_journey_step(JourneyEmbed 0 "embed|LifeUI" OUTPUT "Generated generated/LifeUI.hpp" REQUIRES JourneyBuilt PROVIDES JourneyEmbedded)
-        # The declarations of the C++ functions (#755), here the driver's own: written by wf bindings, used by wf check,
+        # The last command writes the declarations of the C++ functions (#755), here the driver's own: used by the next wf check,
         # and refused once they no longer match the application.
-        webfront_add_journey_step(JourneyBindings 0 "bindings" OUTPUT "Generated ui/webfront-bindings\\.d\\.ts" REQUIRES JourneyEmbedded PROVIDES JourneyBound)
-        webfront_add_web_step(JourneyBindingsUsage REQUIRES JourneyBound PROVIDES JourneyBindingsUsed LOCK "${_journey}"
+        webfront_add_journey_step(JourneyBuild 0 "check|--then|test|--then|build|--then|embed|LifeUI|--then|bindings"
+            OUTPUT "No type errors in 5 project files \\(TypeScript 5\\.9\\.3\\).*PASSED: 2 specs.*Build ready.*Generated generated/LifeUI.hpp.*Generated ui/webfront-bindings\\.d\\.ts"
+            TIMEOUT 240 REQUIRES JourneyMcpDeclared PROVIDES JourneyEmbedded)
+        webfront_add_web_step(JourneyBindingsUsage REQUIRES JourneyEmbedded PROVIDES JourneyBindingsUsed LOCK "${_journey}"
             COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/test/fixtures/journey-bindings "${_journey}")
         webfront_add_journey_step(JourneyBindingsCheck 0 "check" OUTPUT "No type errors" REQUIRES JourneyBindingsUsed PROVIDES JourneyBindingsChecked)
         webfront_add_web_step(JourneyBindingsAge REQUIRES JourneyBindingsChecked PROVIDES JourneyBindingsAged LOCK "${_journey}"
@@ -725,27 +772,22 @@ if(_browser_tests_available)
         webfront_add_web_step(JourneyEmptyCache REQUIRES JourneyEmbedded JourneyBindingsDone PROVIDES JourneyCacheEmptied
             COMMAND ${CMAKE_COMMAND} -E remove_directory "${_journey}/.webfront/developer/packages")
         webfront_add_journey_step(JourneyOfflineMissing 1 "restore|--offline" OUTPUT "react@19\\.3\\.1 \\(missing\\)" REQUIRES JourneyCacheEmptied PROVIDES JourneyCacheChecked)
-        webfront_add_journey_step(JourneyRestore 0 "restore" OUTPUT "Restored 8 of 8 packages" REQUIRES JourneyCacheChecked PROVIDES JourneyRestored)
-        webfront_add_journey_step(JourneyOfflineVerified 0 "restore|--offline" OUTPUT "Cache verified offline: 8 packages" REQUIRES JourneyRestored)
+        webfront_add_journey_step(JourneyRestore 0 "restore|--then|restore|--offline"
+            OUTPUT "Restored 8 of 8 packages.*Cache verified offline: 8 packages" REQUIRES JourneyCacheChecked)
 
         # The store starter (#767), without a UI library or any dependency of its own: created, type-checked, tested and
         # embedded as `wf create store` wrote it.
         set(_store_starter "${CMAKE_BINARY_DIR}/jps")
-        webfront_add_driver_test(StoreStarterCreate 0 "create|store" OUTPUT "Created ui\\." FRESH_PROJECT "${_store_starter}"
-            PROVIDES StoreStarterCreated)
-        webfront_add_driver_test(StoreStarterInit 0 "init" OUTPUT "Created webfront.project.json" PROJECT_DIR "${_store_starter}"
-            REQUIRES StoreStarterCreated PROVIDES StoreStarterInitialized)
-        webfront_add_driver_test(StoreStarterInstall 0 "install|typescript@5.9.3|jasmine-core@7.0.2|axe-core@4.10.3" OUTPUT "Installed 3 packages"
-            PROJECT_DIR "${_store_starter}" REQUIRES StoreStarterInitialized PROVIDES StoreStarterInstalled)
+        webfront_add_driver_test(StoreStarterStart 0
+            "create|store|--then|init|--then|install|typescript@5.9.3|jasmine-core@7.0.2|axe-core@4.10.3"
+            OUTPUT "Created ui\\..*Created webfront.project.json.*Installed 3 packages" FRESH_PROJECT "${_store_starter}"
+            PROVIDES StoreStarterInstalled)
         webfront_add_web_step(StoreStarterFiles REQUIRES StoreStarterInstalled PROVIDES StoreStarterConfigured LOCK "${_store_starter}"
             COMMAND ${CMAKE_COMMAND} -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/journey-store -DPROJECT=${_store_starter}
                 -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareStoreStarter.cmake)
-        webfront_add_driver_test(StoreStarterCheck 0 "check" OUTPUT "No type errors" PROJECT_DIR "${_store_starter}"
-            REQUIRES StoreStarterConfigured PROVIDES StoreStarterChecked)
-        webfront_add_driver_test(StoreStarterTest 0 "test" OUTPUT "PASSED: 3 specs" PROJECT_DIR "${_store_starter}"
-            REQUIRES StoreStarterChecked PROVIDES StoreStarterTested)
-        webfront_add_driver_test(StoreStarterEmbed 0 "embed|AppUI" OUTPUT "Generated generated/AppUI.hpp" PROJECT_DIR "${_store_starter}"
-            REQUIRES StoreStarterTested)
+        webfront_add_driver_test(StoreStarterBuild 0 "check|--then|test|--then|embed|AppUI|--then|embed|AppUI|--check"
+            OUTPUT "No type errors.*PASSED: 3 specs.*Generated generated/AppUI.hpp.*generated/AppUI.hpp is up to date" PROJECT_DIR "${_store_starter}"
+            REQUIRES StoreStarterConfigured)
 
         # The application of the journey, from the header its wf embed generated.
         # The maintained Life application compiled with that header, then run from an empty directory, without a project root,
@@ -775,6 +817,27 @@ if(_browser_tests_available)
                 COMMAND ${CMAKE_COMMAND} -DBUILD=${_suite_project}/.webfront/developer/build -DOUTPUT=${_suite_project}/pages/react-example
                 -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareReactExample.cmake)
             set_property(TEST ${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_TEST_NAME} APPEND PROPERTY FIXTURES_REQUIRED WebSuiteInstalled ReactAdapterPages)
+            # webtest is built for one engine: with several enabled, this one must be the engine it drives.
+            if(TARGET webkitgtk_direct_view AND WEBFRONT_WEBTEST_FRONTEND STREQUAL "WebKitGTK")
+                # The same specs and callbacks in the main document of a direct view, with no socket (ADR-017, #1105): the page is
+                # suite/direct, whose skipped.mjs says what does not run there and why.
+                webfront_find_xvfb(_direct_display)
+                webfront_add_driver_test(DirectSuiteBuild 0 "build|specs/webfront-specs.mjs" PROJECT_DIR "${_suite_project}" PINNED OWN_FIXTURES
+                    REQUIRES WebSuiteInstalled ReactAdapterPages PROVIDES DirectSuiteBuilt)
+                webfront_add_web_step(DirectSuitePages REQUIRES DirectSuiteBuilt PROVIDES DirectSuitePages LOCK "${_suite_project}"
+                    COMMAND ${CMAKE_COMMAND} -DPROJECT=${_suite_project} -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareDirectSuite.cmake)
+                add_test(NAME WebKitGTKDirectView-jasmine COMMAND "${_direct_display}" -a $<TARGET_FILE:webtest>
+                    --direct "${_suite_project}" ${_suite_timeout})
+                webfront_set_browser_test_properties(WebKitGTKDirectView-jasmine "${CMAKE_CURRENT_SOURCE_DIR}"
+                    "${WEBFRONT_FRONTEND_WebKitGTK_TEST_TIMEOUT}")
+                webfront_configure_webkitgtk_test(WebKitGTKDirectView-jasmine)
+                webfront_use_own_profile(WebKitGTKDirectView-jasmine jasmine-direct)
+                set_property(TEST WebKitGTKDirectView-jasmine APPEND PROPERTY FIXTURES_REQUIRED WebSuiteInstalled DirectSuitePages)
+                # Both runs and the build work in the same copy of the project.
+                foreach(_run WebKitGTKDirectView-jasmine ${WEBFRONT_FRONTEND_WebKitGTK_TEST_NAME})
+                    set_property(TEST ${_run} APPEND PROPERTY RESOURCE_LOCK "${_suite_project}")
+                endforeach()
+            endif()
             if(TARGET webtest_tls)
                 # A manifest of its own in the same project (suite/tls), whose only spec file is tls-specs.mjs.
                 webfront_add_driver_test(WebSuiteTlsInstall 0 "install" OUTPUT "Installed [0-9]+ packages" PROJECT_DIR "${_suite_project}"
@@ -888,6 +951,14 @@ if(_browser_tests_available)
             webfront_add_self_build_check(SelfBuildRefreshMatchesSources CheckSelfBuildRefresh.cmake SelfRefreshed
                 -DSOURCE=${PROJECT_SOURCE_DIR} -DPROJECT=${_self_project} -DOUTPUT=build-distribution)
         endif()
+        # A project that imports every package of js/ by name, with none in its manifest or its sources (#1222), in the environment
+        # the driver finds by itself: type-checked and embedded.
+        set(_provided_project "${CMAKE_CURRENT_BINARY_DIR}/provided-packages")
+        webfront_add_web_step(ProvidedPackagesProject PROVIDES ProvidedPackagesProject COMMAND ${CMAKE_COMMAND}
+            -DSOURCE=${PROJECT_SOURCE_DIR}/test/fixtures/provided-packages -DPROJECT=${_provided_project} -P ${PROJECT_SOURCE_DIR}/test/cmake/PrepareWfProject.cmake)
+        webfront_add_driver_test(ProvidedPackages 0 "install|--then|check|--then|embed|ProvidedUI" ENVIRONMENT sources
+            OUTPUT "Installed [0-9]+ packages.*No type errors.*Generated generated/ProvidedUI.hpp" PROJECT_DIR "${_provided_project}"
+            OWN_FIXTURES REQUIRES ProvidedPackagesProject SelfBuilt TestRegistry)
         # The Pages site keeps every version and refuses to change a published one.
         webfront_add_self_build_test(SelfBuildSite 0 "run|site|build-distribution|build-site" OUTPUT "Script site completed"
             REQUIRES SelfBuilt PROVIDES SelfStaged)
@@ -910,3 +981,16 @@ if(_browser_tests_available)
         endforeach()
     endif()
 endif()
+
+# One system is enough for a pull request (#966): what these cases check is the developer environment, its packages and its
+# starters, the same scripts on every system. Windows and macOS keep the first part of the developer journey, its
+# terminal, and the driver cases that end a window; CTest still runs the steps that their fixtures need. See docs/TEST_TIERS.md.
+get_property(_web_cases DIRECTORY PROPERTY TESTS)
+foreach(_case IN LISTS _web_cases)
+    if(_case MATCHES "^(Journey|StoreStarter|McpReferenceHost|SelfBuildSite|DeveloperBrowserIntegration-(scripts|typescript|jasmine|workspace|hot)$)"
+        OR _case MATCHES "^(React|Store|Services|Pty)[A-Za-z]*Package(Contents)?$"
+        OR _case MATCHES "^(ReactAdapterCheck|ProvidedPackages[A-Za-z]*|DeveloperSpecs|SelfBuildOutsidePermissions)$"
+        OR _case MATCHES "^WfDriver(RenamedEntry|ManifestDirectory.*|UnknownCommand|ScriptOutput|WrongIntegrity|MissingArchive|Incompatible.*)$")
+        set_property(TEST ${_case} APPEND PROPERTY LABELS one-system)
+    endif()
+endforeach()

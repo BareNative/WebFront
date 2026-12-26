@@ -95,8 +95,19 @@ export interface PreferencesService {
     remove(key: string): Promise<void>;
     clear(): Promise<void>;
     all(): Promise<Record<string, unknown>>;
+    /**
+     * Calls `handler` for each change this page did not make, in the order of the changes: another page, another window or
+     * C++. `value` is undefined when the key was removed. A change that a later one of this page replaced is not told.
+     */
+    watch(handler: (key: string, value: unknown) => void): PreferencesWatch;
 }
-export declare function preferences(options?: {bridge?: unknown}): PreferencesService;
+/** Stops the watch it comes from. */
+export interface PreferencesWatch {
+    (): void;
+    /** Settles once the page is told of the changes: what is read after it misses none. Rejects as every call does. */
+    readonly ready: Promise<void>;
+}
+export declare function preferences(options?: {bridge?: unknown; target?: object}): PreferencesService;
 /** The services of this package, by name. */
 export declare const services: Readonly<{window: typeof windowService; preferences: typeof preferences}>;
 /** Proves that the package was installed, resolved and bundled: returns its own name. */

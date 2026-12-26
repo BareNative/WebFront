@@ -41,12 +41,20 @@ log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 
 on_mains() { grep -q "'AC Power'" <<<"$(pmset -g batt)"; }
 
-# The macOS jobs of the latest attempt of a run, one per line: "<id> <status> <conclusion> <label> <runner> <age in seconds>",
-# "-" for what is empty. A job is one of them when it asks for a hosted macOS image or for a runner of this script.
+# Whether this session shows the windows it is given, which the desktop jobs need: behind the lock screen, or under a full screen
+# application, WebKit suspends the pages and their tests only time out. A display that sleeps is woken first.
+shows_windows() {
+    ioreg -n Root -d1 | grep -q '"IOConsoleLocked" = Yes' && return 1
+    caffeinate -u -t 5 &
+    [ "$(osascript -l JavaScript "$here/window.js" 2>/dev/null)" = shown ]
+}
+
+# The macOS jobs of the latest attempt of a run, one per line: "<id> <status> <conclusion> <label> <runner> <age in seconds> <needs>",
+# where <needs> is "windows" for a desktop job, "-" for what is empty. A job is one of them when it asks for a hosted macOS image or for a runner of this script.
 macos_jobs() {
     gh api "$api/runs/$1/jobs?filter=latest&per_page=100" --jq ".jobs[] | select(.labels | any(startswith(\"macos-\") or startswith(\"$prefix\")))
         | [.id, .status, .conclusion // \"-\", ([.labels[] | select(startswith(\"$prefix\"))] + .labels)[0], (if (.runner_name // \"\") == \"\" then \"-\" else \"taken\" end),
-           (now - (.created_at | fromdate) | floor)] | map(tostring) | join(\" \")"
+           (now - (.created_at | fromdate) | floor), (if .name | startswith(\"desktop\") then \"windows\" else \"-\" end)] | map(tostring) | join(\" \")"
 }
 others_running() {
     gh api "$api/runs/$1/jobs?filter=latest&per_page=100" --jq "[.jobs[] | select((.labels | any(startswith(\"macos-\") or startswith(\"$prefix\")) | not)
@@ -217,6 +225,7 @@ HOOK
     mkdir -p "$here/home"
     rm -rf "$here/runner/_work/WebFront" "$here/runner/_diag"
     rm -f "$here/runner/.runner" "$here/runner/.credentials" "$here/runner/.credentials_rsaparams"
+    # WEBFRONT_TEST_DISCREET_WINDOWS: the person at this Mac neither sees the windows of the tests nor loses the keyboard to them.
     # The windows the jobs open are only drawn on a display that is on. The runner itself needs nothing: the Mac is already held.
     caffeinate -u -t 5 &
     caffeinate -d -w $$ &
@@ -224,7 +233,7 @@ HOOK
     set -m   # a process group of its own, so that finish() can stop all of it
     (cd "$here/runner" && exec env -i HOME="$here/home" USER="$USER" LOGNAME="$USER" SHELL=/bin/bash LANG=en_US.UTF-8 TMPDIR="${TMPDIR:-/tmp}" \
         PATH="$here/tools:/usr/bin:/bin:/usr/sbin:/sbin" DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-        ACTIONS_RUNNER_HOOK_JOB_STARTED="$here/accept.sh" \
+        ACTIONS_RUNNER_HOOK_JOB_STARTED="$here/accept.sh" WEBFRONT_TEST_DISCREET_WINDOWS=1 \
         ./run.sh --jitconfig "$config") >"$here/runner.log" 2>&1 &
     runner_pid=$!
     set +m
@@ -266,6 +275,7 @@ serve() {   # serve <run>
 
     offer "$run" "$label" || return 0   # another Mac is taking a job
     echo "$run -" >"$state"
+    covered=""
     log "run $run: no hosted runner, taking its macOS jobs here"
     cancel "$run" || { log "run $run: cannot be cancelled"; return 1; }
     start_runner "$run" "$label" 1 || return 1
@@ -346,6 +356,13 @@ choose() {   # choose <run>
     else
         choice=later   # the macOS jobs may not be created yet
     fi
+    # All the macOS jobs of a run start together: one that needs windows holds the others back.
+    if [ "$choice" = ready ] && awk '$7 == "windows" && ($2 == "queued" || $3 == "cancelled" || $3 == "failure") && $5 == "-" { found = 1 } END { exit !found }' <<<"$jobs" &&
+        ! shows_windows; then
+        [ -n "$covered" ] || log "run $1: waits until this session shows windows (locked, or under a full screen application)"
+        covered=1
+        choice=later
+    fi
 }
 
 # Writes in "chosen" the run to serve, and nothing when none can be now. Answers 0 when jobs of the owner wait, 1 when none
@@ -380,6 +397,7 @@ look() {
 }
 
 awake=""
+covered=""
 failures=0
 while true; do
     look

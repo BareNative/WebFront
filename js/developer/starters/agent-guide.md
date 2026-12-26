@@ -30,6 +30,17 @@ int main() {
 }
 ```
 
+## The window: the web engine of the system first
+
+**Start with the native window and the web engine of the system**: WebKitGTK on Linux, WKWebView on macOS, WebView2 on
+Windows. No browser is downloaded nor shipped with the application. **CEF is a last resort**: enable it only when a verified
+need rules out the engine of the system, and write down which. A missing system package is not such a need: install it.
+
+- Linux: `libwebkitgtk-6.0-dev` (Ubuntu, Debian) or `webkitgtk6.0-devel` (Fedora). macOS 13.3+: nothing to install beyond Clang.
+  Windows: an MSVC-compatible compiler, and the WebView2 Evergreen runtime on the machine.
+- `webfront_use_native_window(MyApp)` in CMake takes that engine, and says what to install when it is missing. For a Vulkan or
+  Metal scene, take the native surface of the platform, with the page over it or beside it (`docs/NATIVE_RENDERING.md`).
+
 ## The development loop
 
 `wf create <starter>` takes the name of a **starter**, not the name of your project (`store`, when the environment lists it,
@@ -39,7 +50,8 @@ renders a C++ state store without a UI library): `app` is a minimal TypeScript i
 ```text
 wf create app            # writes ui/main.ts and ui/style.css; never replaces an existing ui/
 wf init                  # writes webfront.project.json, the manifest every other command reads
-wf install <package>     # only when the interface imports npm packages (wf create lists the starter's)
+wf install <package>     # only when the interface imports npm packages (wf create lists the starter's), not for the @webfront/*
+                         # packages of WebFront's own features: wf provides them, import them by name
 wf dev ui/main.ts        # builds, shows the interface in the window and rebuilds on every save
 wf check                 # type check (needs tsconfig.json and `wf install typescript`)
 wf test                  # Jasmine specs listed in "test": {"specs": [...]} (needs `wf install jasmine-core`);

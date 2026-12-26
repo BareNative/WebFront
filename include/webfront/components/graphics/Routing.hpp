@@ -67,6 +67,37 @@ enum class RegionsState : std::uint8_t {
     refused,  ///< The last publication was out of bounds or of another version.
 };
 
+/// @brief A rectangle of the page on the surface, in pixels of its natural orientation, not rounded.
+struct SceneRect {
+    double x{0};
+    double y{0};
+    double width{0};
+    double height{0};
+
+    bool operator==(const SceneRect&) const = default;
+};
+
+/// Pixels of the surface for one CSS pixel of the page that published `set`, measured for `geometry`: for a radius.
+[[nodiscard]] inline double scenePixelsPerCssPixel(const RegionSet& set, const Geometry& geometry) noexcept {
+    return set.viewportWidth > 0 ? geometry.scale * geometry.pageArea().width / set.viewportWidth : 0;
+}
+
+/// Where a rectangle of the page that published `set` is on the surface described by `geometry`: a region, or the box of its
+/// appearance.
+[[nodiscard]] inline SceneRect sceneRect(const RegionSet& set, const Geometry& geometry, double x, double y, double width, double height) noexcept {
+    if (set.viewportWidth <= 0 || set.viewportHeight <= 0)
+        return {};
+    const auto area   = geometry.pageArea();
+    const auto corner = [&](double cssX, double cssY) {
+        return scenePoint(geometry, {area.x + cssX * area.width / set.viewportWidth, area.y + cssY * area.height / set.viewportHeight});
+    };
+    const auto first = corner(x, y), last = corner(x + width, y + height);
+    return {.x      = std::min(first.pixelX, last.pixelX),
+            .y      = std::min(first.pixelY, last.pixelY),
+            .width  = std::fabs(last.pixelX - first.pixelX),
+            .height = std::fabs(last.pixelY - first.pixelY)};
+}
+
 class InputRouter {
 public:
     /// Documents of one view that are remembered; beyond, a new document is refused and the page keeps everything.
@@ -75,14 +106,15 @@ public:
     explicit InputRouter(std::shared_ptr<SceneInputQueue> sceneQueue) : scene(std::move(sceneQueue)) { }
 
     /// The surface and its geometry, at each publication and change. A change of generation takes the scene's inputs
-    /// back; a change of generation, size, scale, rotation or safe area starts a new epoch, which makes the regions
+    /// back; a change of generation, size, scale, rotation, safe area or place of the page starts a new epoch, which makes the regions
     /// stale until the page publishes again.
     void surface(Generation published, const Geometry& shape) {
         const bool replaced = published != current;
         if (replaced && current != 0)
             cancelScene();
         const bool reshaped = replaced || shape.bounds.width != geometry.bounds.width || shape.bounds.height != geometry.bounds.height
-                              || shape.scale != geometry.scale || shape.rotation != geometry.rotation || shape.safeArea != geometry.safeArea;
+                              || shape.scale != geometry.scale || shape.rotation != geometry.rotation || shape.safeArea != geometry.safeArea
+                              || shape.page != geometry.page;
         current             = published;
         geometry            = shape;
         if (reshaped)
@@ -125,7 +157,7 @@ public:
         if (!newer(set))
             return RegionsVerdict::staleSequence;
         remember(set);
-        if (set.version != regionsVersion) {
+        if (!supportedRegionsVersion(set.version)) {
             refuse(RegionsVerdict::unsupportedVersion);
             return RegionsVerdict::unsupportedVersion;
         }
@@ -143,6 +175,10 @@ public:
         regions.reset();
         state = RegionsState::refused;
         why   = std::move(reason);
+    }
+    /// The geometry of the current surface: the one the valid regions were measured for.
+    [[nodiscard]] const Geometry& surfaceGeometry() const noexcept {
+        return geometry;
     }
     /// The number of the current geometry, which a publication must carry.
     [[nodiscard]] std::uint64_t epoch() const noexcept {
@@ -172,10 +208,14 @@ public:
             return Recipient::none;
         if (regions->modal)
             return Recipient::page;
-        const double cssX = x * regions->viewportWidth / geometry.bounds.width;
-        const double cssY = y * regions->viewportHeight / geometry.bounds.height;
+        const auto area = geometry.pageArea();  // beside it, no region is under the point
+        if (area.width <= 0 || area.height <= 0)
+            return Recipient::scene;
+        const double cssX = (position.x - area.x) * regions->viewportWidth / area.width;
+        const double cssY = (position.y - area.y) * regions->viewportHeight / area.height;
         for (auto region = regions->regions.rbegin(); region != regions->regions.rend(); ++region)
-            if (cssX >= region->x && cssY >= region->y && cssX < region->x + region->width && cssY < region->y + region->height)
+            if (region->kind != RegionKind::visual && cssX >= region->x && cssY >= region->y && cssX < region->x + region->width
+                && cssY < region->y + region->height)
                 return region->kind == RegionKind::page ? Recipient::page : Recipient::scene;
         return Recipient::scene;
     }

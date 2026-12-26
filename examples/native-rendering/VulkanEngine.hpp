@@ -170,7 +170,7 @@ inline std::string unavailableReason();
 }  // namespace vulkan
 
 /// @brief Presents the scene into a swapchain made on the HWND it is lent (`SurfaceKind::win32Window`): the `target` of `submit()`.
-class VulkanEngine final : public Engine {
+class VulkanEngine final : public TargetEngine {
 public:
     /// Where the pixels of a frame are ray traced.
     enum class Shading : std::uint8_t { gpu, cpu };
@@ -334,6 +334,10 @@ public:
         const std::scoped_lock lock{shared->mutex};
         return shared->failure;
     }
+    /// Whether the device the engine uses computes on the processor; false before the first frame.
+    [[nodiscard]] bool softwareDevice() const noexcept {
+        return shared->software.load();
+    }
     /// The name of the physical device the engine uses, empty before the first frame.
     [[nodiscard]] std::string deviceName() const {
         const std::scoped_lock lock{shared->mutex};
@@ -353,6 +357,7 @@ private:
         std::atomic<std::uint64_t> completed{0};
         std::atomic<std::uint64_t> failed{0};
         std::atomic<std::uint64_t> swapchains{0};
+        std::atomic<bool>          software{false};
         void                       fail(std::string why) {
             const std::scoped_lock lock{mutex};
             failure = std::move(why);
@@ -489,6 +494,7 @@ private:
                     queueFamily = family;
                     const std::scoped_lock lock{shared->mutex};
                     shared->device = props.deviceName;
+                    shared->software.store(props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU);
                 }
                 break;
             }

@@ -1,3 +1,4 @@
+import {conditionMs} from './limits.mjs';
 import './react-specs.mjs';
 import './pty-specs.mjs';
 import './host-loop-specs.mjs';
@@ -16,7 +17,6 @@ import './bridge-state-specs.mjs';
 import './light-bridge-specs.mjs';
 import './mcp-view-specs.mjs';
 import { importedValue } from './module-fixture.mjs';
-import './async-diagnostics.js';
 
 // The page of the application is covered by the lifecycle cases (path-encoding): these specs run in the frame of wf test.
 describe('Frontend page URL', () => {
@@ -910,7 +910,9 @@ describe('HTTP byte ranges', () => {
             expect(video.duration).toBeGreaterThan(19);
             // WebKit can still be finishing its initial positioning at loadedmetadata. Wait for actual data and
             // accept only a seeked at the requested position, not a queued event belonging to that initial load.
-            if (video.readyState < 2) await waits.event(video, 'loadeddata', () => {});
+            // WebKit on iOS stops at the metadata, whatever `preload` says, until the video plays: playing asks for the data.
+            if (video.readyState < 2) await waits.event(video, 'loadeddata', () => { video.play().catch(() => {}); });
+            video.pause();
             expect(video.videoWidth).toBe(32);
             expect(video.videoHeight).toBe(32);
             const middle = video.duration / 2;
@@ -1076,7 +1078,8 @@ describe('Bound HTTP reads', () => {
 // C++ also checks what it observed: it is told over this connection, after every call the specs sent.
 afterAll(async () => { await webFront.cppFunction('specsFinished')(); });
 
-await notifyBrowserReady();
+// A hook and not a top-level await: `wf build` compiles these specs for the direct view too (direct/runner.mjs).
+beforeAll(notifyBrowserReady, browserReadyTimeoutMs + 5000);
 
 // A channel carries the bridge in place of a WebSocket (ADR-017): the adapter of an embedded view gives one to the page.
 describe('Bridge over a channel', () => {
@@ -1170,7 +1173,7 @@ describe('Bridge over a channel', () => {
         const iframe = document.createElement('iframe');
         const token = `channel-probe-${Math.random()}`;
         const outcome = new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => { cleanup(); reject(new Error('The channel probe timed out')); }, 5000);
+            const timeout = setTimeout(() => { cleanup(); reject(new Error('The channel probe timed out')); }, conditionMs);
             function cleanup() {
                 clearTimeout(timeout);
                 window.removeEventListener('message', receive);

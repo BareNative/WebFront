@@ -240,6 +240,9 @@ public:
                 // The waitable leader reserves the session ID even if the tty has forgotten its group.
                 signalSession(foregroundGroup(), SIGKILL);
             }
+            // Nothing reads the output any more, and Darwin keeps an exiting session leader until its terminal is drained or
+            // closed: one that SIGKILL ends with output left would never be reaped.
+            master.reset();
             reap();
         }
         child = -1;

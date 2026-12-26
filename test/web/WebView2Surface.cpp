@@ -6,8 +6,8 @@
 // Role: A real Win32 window with a scene HWND and a WebView2 controller lends a window surface to the graphics contract (ADR-031, #926).
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: modes overlay-qualify, overlay-refused, overlay-control, overlay-remembered (#1183), overlay-input, static-hud, animated-hud (#927), conformance, scene,
-// resize, zero-size, hide, scale, page, controller-failure, replaced-session, absent (no GPU), present, present-cpu, gpu-frame, display-times, swapchain,
-// close-in-flight, target-lost, command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan device
+// window-controls, resize, zero-size, hide, scale, page, controller-failure, replaced-session, absent (no GPU), present, present-cpu, gpu-frame, display-times,
+// swapchain, close-in-flight, target-lost, command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan device
 
 #include "../../examples/native-rendering/WinWindow.hpp"
 #include "InputRegression.hpp"
@@ -60,6 +60,19 @@ bool pumpUntil(win32::Window& window, Done&& done, std::chrono::milliseconds wit
     return true;
 }
 
+/// Waits for the page of `view`, longer than the view gives the runtime to make its controller: on a machine that has not started WebView2
+/// yet, its processes alone take up to eight seconds, and the view says itself when they never come (#1115).
+void awaitPage(win32::Window& window, win32::detail::View& view) {
+    const bool loaded = pumpUntil(
+        window,
+        [&] {
+            return (view.created() && !view.loading()) || !view.failure().empty();
+        },
+        win32::detail::View::makeTimeout + 10s);
+    require(view.failure().empty(), "the page never loaded: " + view.failure());
+    require(loaded, view.created() ? "the page never loaded: its controller was made" : "the page never loaded: no controller was made");
+}
+
 /// Shows `window` and gives Windows a moment to call it visible.
 void settle(win32::Window& window) {
     window.show();
@@ -83,6 +96,13 @@ std::unique_ptr<nativerender::VulkanEngine> makeEngine(nativerender::VulkanEngin
     if (const auto why = engine->probe(); !why.empty())
         throw Skip{why};
     return engine;
+}
+
+/// A software device (SwiftShader) waits for its queue to be empty when it presents: a command that a test holds on the queue would then
+/// hold the thread that has to release it.
+void skipSoftwareQueue(const nativerender::VulkanEngine& engine) {
+    if (engine.softwareDevice())
+        throw Skip{engine.deviceName() + " presents only once its queue is empty, so no command can be held in flight"};
 }
 #endif
 
@@ -202,11 +222,7 @@ int scene() {
     auto  run  = start();
     auto  html = run.window->mountHtml("<!doctype html><body style='margin:0'>page</body>");
     auto& view = static_cast<win32::detail::View&>(*html);
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the page never loaded: " + view.failure());
+    awaitPage(*run.window, view);
     const auto snapshot = run.session.surface().snapshot();
     require(snapshot.generation != 0, "no surface");
     const auto top   = run.window->nativeWindow();
@@ -247,6 +263,103 @@ int scene() {
     return 0;
 }
 
+bool sameColour(std::uint32_t found, std::uint32_t wanted) {
+    for (int shift = 0; shift < 24; shift += 8)
+        if (std::abs(static_cast<int>((found >> shift) & 0xFF) - static_cast<int>((wanted >> shift) & 0xFF)) > 6)
+            return false;
+    return true;
+}
+
+/// The title, full screen and back, the theme, the background and the captured content of the window: the services the three
+/// adapters give under the same names.
+int windowControls() {
+    needBackend();
+    win32::Options options;
+    options.title      = L"caf\u00E9";
+    options.darkTheme  = true;
+    options.background = 0x204060;
+    auto  run          = start(std::move(options));
+    auto& window       = *run.window;
+    auto  html         = window.mountHtml("<!doctype html><body style='margin:0;background:#e01010'></body>");
+    auto& view         = static_cast<win32::detail::View&>(*html);
+    awaitPage(window, view);
+    const auto titled = [&](std::wstring_view wanted) {
+        wchar_t text[64]{};
+        GetWindowTextW(window.nativeWindow(), text, 64);
+        return std::wstring_view{text} == wanted;
+    };
+    require(titled(L"caf\u00E9"), "the title given at the start is not that of the window");
+    window.setTitle("renomm\xC3\xA9");
+    require(titled(L"renomm\u00E9"), "the title did not change");
+    std::optional<std::string> dark;  // told to the browser process, which answers in its time
+    require(pumpUntil(window,
+                      [&] {
+                          dark = view.evaluate("String(matchMedia('(prefers-color-scheme: dark)').matches)", 5s);
+                          return dark == "true";
+                      }),
+            "the page does not see the dark theme: " + dark.value_or("no answer"));
+
+    // The scene, which no engine has painted yet, and the page beside it.
+    const auto scale   = run.session.surface().snapshot().geometry->scale;
+    const auto capture = [&](const std::string& when) {
+        std::string found;
+        const bool  seen = pumpUntil(window, [&] {
+            const auto drawn = window.renderContent(1s);
+            if (!drawn) {
+                found = drawn.error();
+                return false;
+            }
+            const auto panel = window.panelRect();
+            const auto scene = drawn->at(40, 40), page = drawn->at((panel.left + panel.right) / 2.0 / scale, (panel.top + panel.bottom) / 2.0 / scale);
+            found = std::format("scene {:08X}, page {:08X} in {}x{}", scene, page, drawn->width, drawn->height);
+            return sameColour(scene, 0x204060) && sameColour(page, 0xE01010);
+        });
+        require(seen, "the captured content is not the window's " + when + ": " + found);
+    };
+    capture("at the start");
+
+    RECT before{};
+    GetWindowRect(window.nativeWindow(), &before);
+    const auto sizeBefore = run.session.surface().snapshot().geometry->pixels();
+    window.setFullscreen(true);
+    require(window.isFullscreen(), "the window is not in full screen");
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof monitor;
+    RECT covered{};
+    {
+        const win32::DpiScope dpi;
+        GetMonitorInfoW(MonitorFromWindow(window.nativeWindow(), MONITOR_DEFAULTTONEAREST), &monitor);
+        GetWindowRect(window.nativeWindow(), &covered);
+    }
+    require(EqualRect(&covered, &monitor.rcMonitor) != 0, "the full-screen window does not cover its monitor");
+    require(pumpUntil(window,
+                      [&] {
+                          const auto now = run.session.surface().snapshot().geometry->pixels();
+                          return now.height == monitor.rcMonitor.bottom - monitor.rcMonitor.top && now.width == window.scenePixels().first;
+                      }),
+            "full screen did not reach the published geometry");
+    capture("in full screen");
+    window.setFullscreen(false);
+    require(!window.isFullscreen(), "the window is still in full screen");
+    require(pumpUntil(window,
+                      [&] {
+                          return run.session.surface().snapshot().geometry->pixels() == sizeBefore;
+                      }),
+            "the scene did not get its size back");
+    RECT after{};
+    GetWindowRect(window.nativeWindow(), &after);
+    require(EqualRect(&before, &after) != 0, "the window did not get its place back");
+    require((GetWindowLongPtrW(window.nativeWindow(), GWL_STYLE) & WS_CAPTION) == WS_CAPTION, "the window did not get its frame back");
+    html.reset();
+    window.close();
+    window.pump();
+    window.setTitle("gone");
+    window.setFullscreen(true);
+    require(!window.isFullscreen(), "a closed window is in full screen");
+    require(!window.renderContent(100ms), "a closed window gave a content");
+    return 0;
+}
+
 /// The scene and the panel stay usable when the window is resized: the panel keeps its width, the scene takes the rest, the geometry is
 /// republished at each size, and the page is laid out in the panel.
 int resize() {
@@ -254,11 +367,7 @@ int resize() {
     auto  run  = start();
     auto  page = run.window->mountHtml("<!doctype html><body style='margin:0'><input id='box'><button id='go'>go</button></body>");
     auto& view = static_cast<win32::detail::View&>(*page);
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the page never loaded: " + view.failure());
+    awaitPage(*run.window, view);
     for (const auto [width, height] : {
              std::pair{600, 420}, // each fits a 1024-pixel desktop with the panel beside it: a window is never larger than the screen
              std::pair{540, 380},
@@ -412,6 +521,52 @@ void click(win32::Window& window, int x, int y) {
     window.pumpFor(300ms);
 }
 
+#if defined(WEBFRONT_VULKAN_ENGINE)
+/// A drag of the primary button along `stops`, abscissas in the client area of `target`, made by the pointer of the session. While the
+/// page holds the capture, Windows also sends it the moves of the real pointer, with the real state of the buttons: beside posted
+/// messages, one of them says that no button is held, and the page ends the gesture. The messages are posted only where the pointer
+/// cannot be moved over the window (a session without an input desktop), which sends none of its own either.
+void drag(win32::Window& window, HWND target, int y, const std::vector<int>& stops) {
+    const win32::DpiScope dpiScope;
+    POINT                 before{};
+    const auto            to = [&](int x) {
+        POINT at{x, y};
+        return ClientToScreen(target, &at) && SetCursorPos(at.x, at.y);
+    };
+    const auto button = [](DWORD flags) {
+        INPUT input{};
+        input.type       = INPUT_MOUSE;
+        input.mi.dwFlags = flags;
+        return SendInput(1, &input, sizeof(INPUT)) == 1;
+    };
+    POINT first{stops.front(), y};
+    if (GetCursorPos(&before) && ClientToScreen(target, &first) && to(stops.front())) {
+        window.pumpFor(100ms);
+        const bool pressed = WindowFromPoint(first) == target && button(MOUSEEVENTF_LEFTDOWN);
+        window.pumpFor(100ms);
+        for (std::size_t stop = 1; pressed && stop < stops.size(); ++stop) {
+            to(stops[stop]);
+            window.pumpFor(100ms);
+        }
+        if (pressed)
+            button(MOUSEEVENTF_LEFTUP);
+        window.pumpFor(100ms);
+        SetCursorPos(before.x, before.y);
+        if (pressed)
+            return;
+    }
+    const auto post = [&](UINT message, WPARAM buttons, int x) {
+        PostMessageW(target, message, buttons, MAKELPARAM(x, y));
+        window.pumpFor(100ms);
+    };
+    post(WM_MOUSEMOVE, 0, stops.front());
+    post(WM_LBUTTONDOWN, MK_LBUTTON, stops.front());
+    for (std::size_t stop = 1; stop < stops.size(); ++stop)
+        post(WM_MOUSEMOVE, MK_LBUTTON, stops[stop]);
+    post(WM_LBUTTONUP, 0, stops.back());
+}
+#endif
+
 /// The page of the panel is usable beside the scene: the content policy applies, the page takes the pointer, a view that cannot be made
 /// leaves nothing behind, and the view restored below a page is laid out again.
 int page() {
@@ -421,11 +576,7 @@ int page() {
         "<!doctype html><body style='margin:0'><button id='go' style='position:absolute;left:10px;top:10px;width:80px;height:40px'>go</button>"
         "<script>window.clicks=0;document.getElementById('go').onclick=()=>{window.clicks++};</script></body>");
     auto& view = static_cast<win32::detail::View&>(*html);
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the page never loaded: " + view.failure());
+    awaitPage(*run.window, view);
     const auto scale = run.session.surface().snapshot().geometry->scale;
     // A click on the button, as the window of the web view receives it: the page counts it.
     click(*run.window, static_cast<int>(50 * scale), static_cast<int>(30 * scale));
@@ -740,6 +891,7 @@ int closeInFlight() {
     auto engine = makeEngine();
     auto run    = start();
     engine->holdFrames();
+    skipSoftwareQueue(*engine);
     auto lease = run.session.surface().borrow();
     require(lease.has_value(), "no borrow");
     auto held = std::make_shared<gfx::Lease>(std::move(*lease));
@@ -784,6 +936,7 @@ int targetLost() {
     auto       run    = start();
     const auto first  = run.session.surface().snapshot().generation;
     engine->holdFrames();
+    skipSoftwareQueue(*engine);
     auto lease = run.session.surface().borrow();
     require(lease.has_value(), "no borrow");
     auto held = std::make_shared<gfx::Lease>(std::move(*lease));
@@ -865,15 +1018,10 @@ int command() {
         if (sink == nullptr || !height)
             return "the web view has no render window to receive a drag";
         const auto scale = window.environment().scale;
-        const auto post  = [&](UINT message, WPARAM buttons, double x) {
-            PostMessageW(sink, message, buttons, MAKELPARAM(static_cast<int>(x * scale), static_cast<int>((std::stod(*height) - 40) * scale)));
-            window.pumpFor(100ms);
-        };
-        post(WM_MOUSEMOVE, 0, 100);
-        post(WM_LBUTTONDOWN, MK_LBUTTON, 100);
-        post(WM_MOUSEMOVE, MK_LBUTTON, 150);
-        post(WM_MOUSEMOVE, MK_LBUTTON, 200);
-        post(WM_LBUTTONUP, 0, 200);
+        drag(window,
+             sink,
+             static_cast<int>((std::stod(*height) - 40) * scale),
+             {static_cast<int>(100 * scale), static_cast<int>(150 * scale), static_cast<int>(200 * scale)});
         if (!pumpUntil(window, [&] {
                 return std::fabs(controls.snapshot().first.camera.azimuth - (0.6 - 1.0)) < 0.05;
             }))
@@ -1148,11 +1296,7 @@ int overlayInput() {
                                    "<script>window.clicks=0;window.moves=0;window.wheels=0;document.getElementById('go').onclick=()=>{window.clicks++};"
                                    "addEventListener('mousemove',()=>{window.moves++});addEventListener('wheel',()=>{window.wheels++});</script></body>");
     auto& view = static_cast<win32::detail::View&>(*html);
-    require(pumpUntil(*window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the page never loaded: " + view.failure());
+    awaitPage(*window, view);
     const auto bounds = window->panelRect();
     const auto scene  = window->scenePixels();
     require(bounds.right - bounds.left == scene.first && bounds.bottom - bounds.top == scene.second, "the page does not cover the scene");
@@ -1250,11 +1394,7 @@ HudRun hudRun(bool overlay, bool animated) {
     hud       += "</script></body>";
     auto  html = window->mountHtml(hud);
     auto& view = static_cast<win32::detail::View&>(*html);
-    require(pumpUntil(*window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the HUD never loaded: " + view.failure());
+    awaitPage(*window, view);
     nativerender::Controls           controls{nativerender::Settings{.load = 2}};
     nativerender::Presenter::Options presenting;
     presenting.frameInterval = std::chrono::microseconds{16667};
@@ -1277,11 +1417,22 @@ HudRun hudRun(bool overlay, bool animated) {
     result.clicks = view.evaluate("String(window.clicks)", 5s).value_or("none");
     // The scene is on the screen: the pixel the engine drew, read from the desktop with the page above it.
     const auto before = engine->completedFrames();
+    const auto since  = std::chrono::steady_clock::now();
     window->pumpFor(1s);
     result.frames = static_cast<std::uint32_t>(engine->completedFrames() - before);
+    // A CPU that draws the scene in place of a GPU takes up to 1.8 s for an image while the script keeps a core busy, and still presented
+    // two images at least in each of 96 blocks of 4 s (#1115): the script blocks for that long, or for as long as four images if they
+    // are slower still.
+    require(pumpUntil(*window,
+                      [&] {
+                          return engine->completedFrames() >= before + 4;
+                      }),
+            "the engine hardly presents: " + std::to_string(engine->completedFrames() - before) + " images");
+    const auto block = std::max(4000ms, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since));
     // The page's script blocks for a while: the engine keeps presenting, which a composited page does not hold up.
     const auto blocked = engine->completedFrames();
-    static_cast<void>(view.evaluate("(function(){const end=performance.now()+1000;while(performance.now()<end){}return 1})()", 5s));
+    static_cast<void>(
+        view.evaluate("(function(){const end=performance.now()+" + std::to_string(block.count()) + ";while(performance.now()<end){}return 1})()", block + 5s));
     result.duringBlock = static_cast<std::uint32_t>(engine->completedFrames() - blocked);
     if (const auto colour = window->colourAt(static_cast<int>(400 * scale), static_cast<int>(300 * scale), true))
         result.scene = *colour;
@@ -1304,11 +1455,7 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
     }
     auto  html = window->mountHtml(inputregression::page(over));
     auto& view = static_cast<win32::detail::View&>(*html);
-    require(pumpUntil(*window,
-                      [&] {
-                          return view.created() && !view.loading();
-                      }),
-            "the page never loaded: " + view.failure());
+    awaitPage(*window, view);
     window->pumpFor(500ms);
     if (byHand) {
         inputregression::Desktop hand;
@@ -1483,6 +1630,8 @@ int main(int argc, char** argv) {
             return conformance();
         if (mode == "scene")
             return scene();
+        if (mode == "window-controls")
+            return windowControls();
         if (mode == "resize")
             return resize();
         if (mode == "zero-size")
@@ -1544,7 +1693,8 @@ int main(int argc, char** argv) {
             throw Skip{"built without the Vulkan headers"};
 #endif
         std::cerr << "usage: webview2_surface "
-                     "conformance|scene|resize|zero-size|hide|scale|page|controller-failure|replaced-session|absent|overlay-qualify|overlay-refused|overlay-"
+                     "conformance|scene|window-controls|resize|zero-size|hide|scale|page|controller-failure|replaced-session|absent|overlay-qualify|overlay-"
+                     "refused|overlay-"
                      "control|overlay-remembered|overlay-input|input-regression|input-regression-overlay|input-regression-regions|static-hud|animated-hud|"
                      "present|present-cpu|gpu-"
                      "frame|display-times|swapchain|"

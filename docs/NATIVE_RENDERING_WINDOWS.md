@@ -73,6 +73,20 @@ The example's Vulkan engine takes it around each presentation.
 The web view is a column of `Options::panelWidth` logical units beside the scene; the scene takes the rest. Both are laid out on
 every resize. Windows reports no true occlusion by other windows: a window covered by another still counts as visible.
 
+## Window controls
+
+The [services common to the desktop adapters](NATIVE_RENDERING.md#window-services), on the interface thread:
+
+- `setFullscreen(true)` takes effect at once: the window loses its frame and covers the monitor it is on, the taskbar
+  included, and follows a change of the display. `setFullscreen(false)` gives back the place, the size and the state it had.
+  `resize()` leaves full screen first.
+- `Options::darkTheme` makes the title bar dark (`DWMWA_USE_IMMERSIVE_DARK_MODE`, Windows 10 20H1 or later) and is the
+  `PreferredColorScheme` of the WebView2 profile, so views that share a profile folder share it.
+  The page is also told by an emulation of `prefers-color-scheme`: runtime 158 takes the scheme of the profile and leaves the
+  page with the theme of the system. A frame that the browser runs in a process of its own (another site) may keep the latter.
+- `renderContent()` asks the compositor for the window (`PrintWindow` with `PW_RENDERFULLCONTENT`), so another window may
+  cover it, but a minimized or hidden one is refused.
+
 ## The web view
 
 The view the session mounts is a WebView2 with its own temporary profile folder, removed with the window, and in InPrivate mode
@@ -82,9 +96,9 @@ of the view (`viewLaunchScript`) runs at the start of each of its documents, whi
 session from any other connection. If the environment or the controller cannot be created (the runtime refuses the profile folder,
 for instance) the view reports why (`failure()`) and the scene keeps working.
 
-## Vulkan engine of the example
+## Vulkan engine of the measures
 
-`examples/native-rendering/VulkanEngine.hpp` is what presents the scene: a compute shader (`BoingScene.comp`, from its committed
+`examples/native-rendering/VulkanEngine.hpp` presents the scene by itself in the measured runs, and in the tests of this adapter: a compute shader (`BoingScene.comp`, from its committed
 SPIR-V, the one the Linux engine runs) ray traces the frame into a buffer of the GPU, and the same command buffer copies it into
 the image the swapchain gave, which the engine presents: no pixel is read or written by the CPU. `--cpu` ray traces on the CPU
 instead (`boing::pixel`, as in the host-loop example) and keeps the same copy and presentation. The load of the scene is how many
@@ -102,7 +116,10 @@ cmake --build build --target WebFrontNativeRendering
 ```
 
 Prerequisites: Windows 10 or later, the WebView2 Evergreen runtime, a Vulkan driver (`vulkan-1.dll` and a device that can present to
-a window), and the Vulkan headers at build time. Without the runtime or a Vulkan device the example exits with 77 and says which.
+a window), and the Vulkan headers at build time. The window is the [stage common to the three
+systems](NATIVE_RENDERING_EXAMPLE.md#the-window), whose engine gives its images to
+[`VulkanPresenter`](NATIVE_RENDERING.md#presenting-from-vulkan); `--report` and `--cpu` run the Windows stage of the measures
+(`WinWindow.hpp`), beside the scene only. Without the runtime or a Vulkan device the example exits with 77 and says which.
 
 ## Measuring the window
 

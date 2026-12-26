@@ -13,7 +13,8 @@ webfront_use_native_window(HelloWorld)
 
 # The helpers of the package work without a WebFront checkout.
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/interface/index.html" "<!doctype html><title>x</title>\n")
-webfront_embed_directory(HelloWorld "${CMAKE_CURRENT_BINARY_DIR}/interface" CLASS ConsumerAssets NAMESPACE consumer)
+webfront_embed_directory(HelloWorld "${CMAKE_CURRENT_BINARY_DIR}/interface" CLASS ConsumerAssets NAMESPACE consumer
+    PACKAGES regions services store)
 webfront_write_sbom(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/consumer.spdx.json" NAME consumer VERSION 1.0.0)
 
 # The view needs files of the package beside its headers (the bundling module and the view's script). Running the program

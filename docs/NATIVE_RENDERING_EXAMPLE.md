@@ -15,10 +15,59 @@ cmake --build build --target WebFrontNativeRendering --parallel
 ./build/examples/WebFrontNativeRendering --mode all --seconds 1
 ```
 
-This build runs on the host of the test component and on `SimulatedEngine`, which draws nothing: it exercises the
-attachment, the pacing and the lifecycle of the surface, and prints how many frames each mode submitted. The real engines
-(Vulkan, Metal, Direct3D) come with the adapters of #901, which supply their own container; the scene, the commands and the
-presenter below are shared by all of them.
+Without `--window` it runs on the host of the test component and on `SimulatedEngine`, which draws nothing: it exercises the
+attachment, the pacing and the lifecycle of the surface, and prints how many frames each mode submitted. The scene, the commands
+and the presenter below are the same with a real window.
+
+## The window
+
+```bash
+./build/examples/WebFrontNativeRendering --window --seconds 0                             # until the window is closed
+./build/examples/WebFrontNativeRendering --window --mode static-hud --panel-fallback      # the page over the scene, else the panel
+./build/examples/WebFrontNativeRendering --window --cpu-copy                              # Linux: the CPU copies the images
+```
+
+`SceneStage.hpp` is the code to read, and to copy into an application: **one source for Windows, Linux and macOS**, with no system
+named in it. It opens a [`scene::Window`](NATIVE_RENDERING.md#one-window-for-the-three-systems), serves the page with a `ServerOnlyFrontend`,
+and gives the images of its engine to the presenter of the library.
+
+| | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Engine (`SceneEngine.hpp`) | `VulkanSceneEngine.hpp` | the same | `MetalSceneEngine.hpp` |
+| Presenter | [`VulkanPresenter`](NATIVE_RENDERING.md#presenting-from-vulkan) | the same | [`MetalPresenter`](NATIVE_RENDERING.md#presenting-from-metal) |
+| Page over the scene (`--mode static-hud`, `animated-hud`) | once measured at this start | once proved on this display | refused; `--panel-fallback` keeps the panel |
+
+The engine ray traces the ball in a compute shader, on a device of its own, into a buffer, and never sees a window. The page's
+"Full screen" button, or F11, puts the window in full screen and back; only the page of the window itself can ask it.
+
+`webfront_use_native_rendering()` prepares the target. Without the web engine of the system or the headers of Vulkan, the example is
+built all the same, the configuration says what to install, and `--window` answers that this build has no window. At run time, a
+machine without a display, the web engine or a device ends the run with status 77 and the reason.
+
+**A measured run is another program.** `--report` and the options that go with it (`--output`, `--size`, `--block-js`, `--minimize`,
+`--cpu`) run the stage that each system has for measures (`MeasuredWindow.hpp`: `GtkWindow.hpp`, `WinWindow.hpp`, `MacWindow.hpp`),
+over the adapter, with an engine that presents by itself and so can date each frame. They are instruments and the reference of what
+the adapters offer, not a model for an application.
+
+On Linux, `--window --interface-measure dir [--animated] [--block-js] [--size WxH]` measures the overlay with the page of
+[`WebFrontNativeInterface`](#scene-and-interface-in-one-gpu-frame), so that the two paths [can be compared](INTERFACE_TEXTURE.md#measures). The window must
+fit the monitor at the size asked, or the run ends with the reason.
+
+## Frosted glass under a panel
+
+With the page over the scene, the "Controls" button closes and opens the panel, which slides and fades in 300 ms. The scene behind it is
+blurred **by the engine**, since a page cannot blur what it does not draw:
+
+- `ui/glass.mjs`, embedded by `webfront_embed_directory(... PACKAGES regions)`, tags the panel `glass` and calls
+  `publishRegions(webFront, {follow: 'animations'})`. It measures nothing.
+- `SceneStage.hpp` gives what `RegionChannel::onRegions()` hears to `glassPanels()` (`GlassPanel.hpp`), which converts it to pixels of the
+  surface, and the result to the engine.
+- The engine copies its image, then runs one more compute pass for each panel (`GlassPanel.comp`, and its Metal port in `MetalShader.hpp`): 48
+  samples in a disc, inside the rounded box, at the opacity of the panel. A frame with no panel copies nothing.
+
+The glass is where the page said the panel was, at least a frame earlier: on a fast slide its edge trails the panel's
+([contract and limits](NATIVE_RENDERING.md#drawing-under-the-panels-of-the-page), [cost](INPUT_ROUTING_MEASURE.md#following-a-panel-during-its-transition-on-linux)).
+The blur of each engine is compared with the same computation in C++ (`NativeSceneStage-frame`).
 
 ## The scene
 
@@ -43,8 +92,9 @@ and platform and two presentation paths can be compared at equal load. The adjus
 - nothing is submitted once `lease.current()` is false: a lost surface is released by the host after the last frame ends;
 - the commands apply at a frame boundary, and nothing waits for the page.
 
-An engine implements one function, `Engine::submit(frame, target, done)`; `done` runs exactly once, on any thread, when the
-GPU and the presentation are finished with `target`.
+An engine implements one function, `Engine::submitTo(frame, lease, done)`: it takes the lease and gives it to the presenter of
+the library, which returns it. `done` runs exactly once, on any thread, when the frame is finished, shown or not. An engine that
+presents by itself derives from `TargetEngine` and receives the native target instead.
 
 ## The commands and the telemetry
 
@@ -58,20 +108,10 @@ The engine tells the page about itself in one coalesced message, `nativeScene.on
 the last value winning. It is a fire-and-forget call from C++ to JavaScript: an engine whose page never answers keeps
 presenting.
 
-On Linux, `--window` is the GTK 4 window of [the Linux adapter](NATIVE_RENDERING_LINUX.md#the-examples-engine-and-window), the
-page in its WebKitGTK view, and `VulkanDmabufEngine`, which ray traces the scene in a compute shader and hands the window
-DMA-BUF images (or pixels, with `--cpu-copy`). `--mode static-hud` or `animated-hud` puts the page over the scene, where the
-window proves it can. The page's "Full screen" button, or F11, puts the window in full screen and back.
-On macOS, `--window` is the real stage: the AppKit window of [the macOS adapter](NATIVE_RENDERING_MACOS.md), the page of the commands
-served to its web view, and `MetalEngine`, which presents the scene into the window's `CAMetalLayer`.
-On Windows, `--window` is the Win32 window of [the Windows adapter](NATIVE_RENDERING_WINDOWS.md), the same page in its WebView2, and `VulkanEngine`,
-which presents the scene through a swapchain made on the HWND that the window lends.
-
 The executable of this example is, without `--window`, the headless loop: it runs the engine on the simulated host in each layout and prints what the
-presenter did. It does not serve `scenePage` itself, because it has no window to put a web view in. The path that a web view
+presenter did. It then serves no page, having no window to put a web view in. The path that a web view
 takes (`install()`, the page's commands, the telemetry to the attached view, the refusal of a view that was replaced) is
-exercised by `NativeRenderingTests.cpp` against a real `WebFront` application and the session of the simulated host; an
-application with a real container (an adapter of #901) calls `install()` and serves `scenePage` as that test does. The
+exercised by `NativeRenderingTests.cpp` against a real `WebFront` application and the session of the simulated host. The
 telemetry stops going to a page that no longer is the view of the session, even if its connection stays open.
 
 ## Gestures over the scene
@@ -89,8 +129,12 @@ from this: the free space of the panel, below the controls, takes the gestures.
 
 ## Scene and interface in one GPU frame
 
-`WebFrontNativeInterface` (Linux, `-DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_EMBED_CEF=ON`, with the Vulkan loader
-and headers and Xlib) draws the same Boing Ball with Vulkan, composes over it a web page painted by a windowless CEF view
+> **Last resort.** This program needs CEF, a download of 300 to 900 MB, because its subject is a page painted into the image
+> of the engine. For a scene with its interface, start with `WebFrontNativeRendering` above and the web view of the system;
+> [these cases](INTERFACE_TEXTURE.md#before-you-choose-cef) alone justify CEF.
+
+`WebFrontNativeInterface` (Linux, `-DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_EMBED_CEF=ON
+-DWEBFRONT_CEF_REASON="page in the image of the engine"`, with the Vulkan loader and headers and Xlib) draws the same Boing Ball with Vulkan, composes over it a web page painted by a windowless CEF view
 ([the adapter](NATIVE_RENDERING.md#a-windowless-cef-view)), and presents one image into an X11 window it owns
 (`Presentation::nativeTarget`). The page is transparent except where it draws.
 
@@ -107,7 +151,10 @@ and headers and Xlib) draws the same Boing Ball with Vulkan, composes over it a 
 | `--block` | Holds the page's JavaScript for one second and counts the frames presented meanwhile. |
 | `--resize` | Enlarges the window during the run and checks that scene and interface follow. |
 | `--popup` | Opens the page's drop-down list and checks that it is composed above the page, then leaves. |
+| `--lose-device` | Has the engine's device answer that it is lost, and checks that another one composes the same page, over the same connection. |
+| `--kill-gpu-process` | Kills CEF's GPU process and checks that images come again, or that the view says why not, while the scene goes on. |
 | `--measure dir` | Records the run ([format](PRESENTATION_MEASURE.md#format)) instead of checking it; `<name>.run.json` counts the images of the interface the run copied. With `--engine-only` or `--inputs` (the latter on a still page only). A `--block` run needs `--seconds` above 3, or it fails: the page must stall within it. |
+| `--size WxH` | The size of the window, 960x540 by default. |
 | `--device name` | A Vulkan device by a part of its name; a discrete GPU by default. |
 | `--capture file.ppm` | Writes the last composed image. |
 
@@ -135,6 +182,13 @@ latency or cost is judged by the run; see [the measures](INTERFACE_TEXTURE.md#me
 `test/unit/NativeRenderingTests.cpp`, without a GPU: the reproducible frames, the validation of the commands, the coalescing of
 the telemetry, a lease held until the GPU is done, no submission after a loss, the resume on a new generation, suspension,
 the close of the window, a replaced view whose queued command is dropped, and an engine that advances while the page never
-answers. These tests measure no real presentation, display rate or latency: the campaigns run by hand on 60 Hz screens do, and
+answers.
+
+`test/web/NativeSceneStage.cpp`, one source in a real window of each system: the frame of the engine against the reference ray
+tracer, what the window composites against the scene the engine showed, before and after a resize, beside the page and under it, the glass that follows
+the panel as it closes and opens, a command of the page and one refused, the full screen button (Windows, and Wayland on Linux), a lost surface and a close with frames in
+flight. The macOS cases of the page over the scene and of its glass are skipped, as the overlay is refused there.
+
+These tests measure no real presentation, display rate or latency: the campaigns run by hand on 60 Hz screens do, and
 [the matrix](NATIVE_RENDERING_MATRIX.md#displayed-cadence-and-latency) gathers their figures. The latency from a system input to the
 display is **not measured**.

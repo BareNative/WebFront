@@ -49,8 +49,13 @@ public:
     /// page with setMenu or setTray) of the menu a selection was made in. `source` is "application", "context", "tray" or "global"; `id` is empty for a
     /// dismissed context menu.
     static constexpr const char* eventFunction = "webfrontWindowEvents";
+    /// What the page side is compared with (windowContract of js/services/index.mjs): raised on both sides when a function is added or changed.
+    static constexpr std::int32_t contract = 1;
 
     explicit Window(App& app) : application(app) {
+        application.cppFunction("webfront.services.window.contract", [] {
+            return contract;
+        });
         add<std::vector<std::string>>("features", [](frontend::WindowControl& window) {
             return window.features().names();
         });
@@ -137,12 +142,11 @@ public:
         for (const bool satellite : {false, true})
             application.cppFunction(
                 satellite ? "webfront.services.window.openSatellite" : "webfront.services.window.openWindow",
-                [&app = application,
-                 satellite](UI caller, std::string page, std::string title, std::int32_t width, std::int32_t height, std::string rememberAs) {
+                [satellite](UI caller, std::string page, std::string title, std::int32_t width, std::int32_t height, std::string rememberAs) {
                     requireView(caller);
                     if (!validPage(page) || !frontend::validTitle(title) || width < 0 || height < 0)
                         fail(frontend::WindowFailure::invalid);
-                    if (!App::canShowSecondaryWindow())
+                    if (!caller.canShowSecondaryWindow())
                         fail(frontend::WindowFailure::unsupported);
                     WindowOptions options{.title = std::move(title), .rememberAs = std::move(rememberAs)};
                     options.satellite = satellite;
@@ -150,9 +154,9 @@ public:
                         options.width = width;
                     if (height > 0)
                         options.height = height;
-                    return onExecutor<void>(app.uiExecutor(), [&app, page = std::move(page), options = std::move(options)] {
+                    return onExecutor<void>(caller.uiExecutor(), [caller, page = std::move(page), options = std::move(options)] {
                         try {
-                            app.openSecondaryWindow(page, options);
+                            caller.openSecondaryWindow(page, options);
                         } catch (const std::invalid_argument&) {
                             fail(frontend::WindowFailure::invalid);
                         } catch (const std::logic_error&) {
@@ -166,7 +170,7 @@ public:
             requireView(caller);
             if (!validPage(page))
                 fail(frontend::WindowFailure::invalid);
-            return onExecutor<bool>(app.uiExecutor(), [&app, page = std::move(page)] {
+            return onExecutor<bool>(caller.uiExecutor(), [&app, page = std::move(page)] {
                 return app.requestClose(page);
             });
         });
@@ -304,9 +308,9 @@ private:
 
     template <typename Result, typename... Args, typename Function>
     void addForCaller(const char* name, Function function) {
-        application.cppFunction(std::string("webfront.services.window.") + name, [&app = application, function](UI caller, Args... arguments) {
+        application.cppFunction(std::string("webfront.services.window.") + name, [function](UI caller, Args... arguments) {
             requireView(caller);
-            return onInterfaceThread<Result>(app.uiExecutor(),
+            return onInterfaceThread<Result>(caller.uiExecutor(),
                                              caller.windowControl(),
                                              [function, caller, ... values = std::move(arguments)](frontend::WindowControl& window) {
                                                  return function(window, caller, values...);

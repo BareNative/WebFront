@@ -1,10 +1,10 @@
 # WebFront architecture decision records
 
 This directory describes WebFront’s architectural choices and the constraints to preserve
-when making changes or generating code. It contains **32 ADRs**, with unique numbers.
+when making changes or generating code. It contains **34 ADRs**, with unique numbers.
 The accepted baseline corresponds to commit `b031ab5` dated **2026-10-19**;
 the developer environment proposals are dated **2026-10-20**, the direct frontend access proposal **2026-10-24**,
-the DOM access proposal **2026-10-26**, the developer automation proposal **2026-10-28**, accepted **2026-10-29**, the system services proposal **2026-10-31**, the developer environment publication proposal **2026-11-02**, and the native rendering surface proposal **2026-12-14**, and the code execution proposal **2026-12-15**, accepted **2026-12-16**. Each ADR is versioned
+the DOM access proposal **2026-10-26**, the developer automation proposal **2026-10-28**, accepted **2026-10-29**, the system services proposal **2026-10-31**, the developer environment publication proposal **2026-11-02**, and the native rendering surface proposal **2026-12-14**, the code execution proposal **2026-12-15**, accepted **2026-12-16**, and the scene window proposal **2026-12-24**. Each ADR is versioned
 according to the decision’s creation and its significant changes in the Git history.
 The ADRs themselves are written in French.
 
@@ -44,7 +44,7 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | ADR | Decision | Status | Initial creation | Current version |
 | --- | --- | --- | --- | --- |
 | [ADR-001](ADR-001-coeur-cpp23-header-only.md) | A header-only C++23 core embedded in the application | Accepted | 2020-04-19 | 1.6 — 2026-12-18 |
-| [ADR-002](ADR-002-systemes-de-fichiers-composables.md) | An abstract, composable filesystem as the foundation for portability | Accepted | 2023-03-16 | 3.0 — 2026-11-05 |
+| [ADR-002](ADR-002-systemes-de-fichiers-composables.md) | An abstract, composable filesystem as the foundation for portability | Accepted | 2023-03-16 | 3.2 — 2026-12-24 |
 | [ADR-003](ADR-003-protocole-binaire-et-bornes.md) | A shared, typed and bounded binary protocol | Accepted through 1.19; 1.20 and 1.21 proposed | 2022-02-06 | 1.21 — 2026-12-04 |
 | [ADR-004](ADR-004-appels-asynchrones-et-erreurs.md) | Asynchronous calls with deliberately asymmetric contracts | Accepted through 2.6; 2.7 proposed | 2022-02-06 | 2.7 — 2026-12-04 |
 | [ADR-005](ADR-005-evolution-reseau-asio-stdnet.md) | From standalone ASIO to stdnet: anticipating standard networking without blocking progress | Accepted through 3.1; 3.2 and 3.3 proposed | 2022-01-21 | 3.3 — 2026-12-05 |
@@ -59,10 +59,10 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-014](ADR-014-construction-javascript-dans-le-browser.md) | Resolving npm dependencies and building inside the browser | Accepted through 1.0; 1.1 to 1.3 proposed | 2026-10-20 | 1.3 — 2026-12-06 |
 | [ADR-015](ADR-015-ressources-generees-par-application.md) | Generating application-owned embedded resources | Accepted | 2026-10-20 | 1.0 — 2026-10-24 |
 | [ADR-016](ADR-016-bootstrap-comme-socle.md) | The bootstrap environment as WebFront's foundation | Accepted | 2026-10-22 | 1.8 — 2026-11-28 |
-| [ADR-017](ADR-017-acces-direct-aux-frontends.md) | Direct access to embedded frontends, with HTML kept normative | Proposed | 2026-10-24 | 1.5 — 2026-12-18 |
+| [ADR-017](ADR-017-acces-direct-aux-frontends.md) | Direct access to embedded frontends, with HTML kept normative | Proposed | 2026-10-24 | 1.6 — 2026-12-24 |
 | [ADR-018](ADR-018-acces-au-dom.md) | DOM access from C++ through a bounded mutation stream, without contesting the DOM of UI libraries | Proposed, partially superseded, partially delivered | 2026-10-26 | 1.7 — 2026-12-05 |
 | [ADR-019](ADR-019-developpement-automatisable-et-agents.md) | Automating the developer environment through shared operations and an optional local MCP adapter | Accepted (1.2); amendment 1.5 by ADR-025 accepted | 2026-10-28 | 1.6 — 2026-12-10 |
-| [ADR-020](ADR-020-services-systeme.md) | System services (files, clipboard, shell, notifications…) through optional C++ portals with per-connection backends, granting handles rather than paths | Accepted | 2026-10-31 | 1.12 — 2026-12-06 |
+| [ADR-020](ADR-020-services-systeme.md) | System services (files, clipboard, shell, notifications…) through optional C++ portals with per-connection backends, granting handles rather than paths | Accepted | 2026-10-31 | 1.13 — 2026-12-24 |
 | [ADR-021](ADR-021-publication-de-l-environnement-developpeur.md) | Simplifying the publication of the developer environment: automate the release, keep pinned hashes, no dedicated server | Accepted (domain delivered; phase 1 to implement) | 2026-11-02 | 1.0 — 2026-11-02 |
 | [ADR-022](ADR-022-profils-et-niveaux-de-support.md) | Compiler profiles, GCC 13 S2 minimum, exit clause and LTS build tools | Accepted | 2026-11-11 | 1.6 — 2026-12-23 |
 | [ADR-023](ADR-023-espace-de-noms-des-commandes-du-terminal.md) | Terminal command names: `wf` stays the prefix of project commands, read-only file commands (`ls`, `cat`, `tree`, `mounts`), file command names reserved ahead, dependency graph with `wf list --tree`, `wf why`, `wf info` | Accepted | 2026-11-14 | 1.0 — 2026-11-14 |
@@ -73,9 +73,10 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-028](ADR-028-distribution.md) | Distributing an application without imposing a tool, a key or a server: an installed CMake package with a vcpkg overlay port and a Conan recipe, CPack installers (Debian, disk image, NSIS) signed only by the application's command, an SPDX bill of materials, and an optional updater verifying ECDSA P-256 with the system's cryptography before a swap with rollback | Accepted | 2026-12-05 | 2.0 — 2026-12-05 |
 | [ADR-029](ADR-029-en-tete-leger-du-bridge.md) | A light header for the units that only use the bridge: a type-erased boundary to the unit that instantiates the application | Accepted | 2026-12-05 | 1.1 — 2026-12-06 |
 | [ADR-030](ADR-030-mcp-de-l-application-et-mcp-apps.md) | An opt-in application MCP for distribution and interactive MCP Apps views. The first milestone exercises one measurement in the application window, a desktop host and a text client. Page and MCP admission are independent; typed adapters preserve each public contract. | Accepted | 2026-12-08 | 1.8 — 2026-12-16 |
-| [ADR-031](ADR-031-surface-de-rendu-natif.md) | Hosting a native rendering surface without owning the host's loop or GPU: an optional graphics component, sessions separate from connections and surface generations, per-view launch proofs, capabilities negotiated before allocation with explicit fallbacks, borrows with asynchronous revocation and a bounded wait for hosts that must release synchronously; input routing with contact ownership, published interactive regions and a safe fallback to the page; the interface texture of a windowless view, its lifetime apart from the target's | Accepted through 1.1, and 1.4 for the interface texture; 1.2 proposed | 2026-12-14 | 1.4 — 2026-12-17 |
+| [ADR-031](ADR-031-surface-de-rendu-natif.md) | Hosting a native rendering surface without owning the host's loop or GPU: an optional graphics component, sessions separate from connections and surface generations, per-view launch proofs, capabilities negotiated before allocation with explicit fallbacks, borrows with asynchronous revocation and a bounded wait for hosts that must release synchronously; input routing with contact ownership, published interactive regions, their optional appearance for an engine that draws under them, and a safe fallback to the page; the interface texture of a windowless view, its lifetime apart from the target's | Accepted through 1.1, and 1.4 for the interface texture; 1.2 and 1.6 proposed | 2026-12-14 | 1.6 — 2026-12-25 |
 | [ADR-032](ADR-032-execution-de-code-par-l-agent.md) | Letting an agent run a script that calls the application's MCP tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine; its memory is not bounded | Accepted | 2026-12-15 | 1.6 — 2026-12-16 |
-| [ADR-033](ADR-033-distribution-par-plateforme.md) | Distributing WebFront per platform without making compiled code mandatory: the host code of a platform as its optional adapter, kept in this repository outside `include/`; an AAR for Android, a Swift Package for iOS, a Yocto layer and an ESP-IDF component, none of them a prebuilt native library | Proposed | 2026-12-18 | 1.0 — 2026-12-18 |
+| [ADR-033](ADR-033-distribution-par-plateforme.md) | Distributing WebFront per platform without making compiled code mandatory: the host code of a platform as its optional adapter, kept in this repository outside `include/`; an AAR for Android, a Swift Package for iOS, a Yocto layer and an ESP-IDF component, none of them a prebuilt native library | Proposed | 2026-12-18 | 1.4 — 2026-12-24 |
+| [ADR-034](ADR-034-facade-de-la-fenetre-de-scene.md) | Opening the window of a native scene and presenting its final image with no code of the system: a façade over the desktop adapters of ADR-031 that opens, proves and attaches in one call with explicit fallbacks, and Vulkan and Metal presenters that borrow the engine's own device | Proposed | 2026-12-24 | 1.0 — 2026-12-24 |
 
 Numbering follows the reading topics; milestones and individual file histories provide
 the chronology, which does not follow the numerical order.
@@ -108,6 +109,7 @@ the chronology, which does not follow the numerical order.
 | System services: file dialogs, host files, clipboard, notifications, opening links | 002, 003, 006, 007, 008, 010, 017, 020 |
 | Developer environment inspectors, observers and the registry of C++ functions | 003, 004, 006, 008, 016, 020, 023, 027 |
 | Native rendering surfaces, attachment to a host's loop and view identity | 006, 007, 008, 017, 020, 031 |
+| The common scene window, its opening sequence and the presenters | 007, 010, 031, 034 |
 | Code execution by an agent in the application MCP: the sandboxed Worker, the choice of the view, the `code_read` and `code_run` tools | 003, 006, 008, 010, 016, 030, 031, 032 |
 
 ADRs explain decisions; [AGENTS.md](../../AGENTS.md) sets out working instructions,
@@ -126,7 +128,7 @@ Do not replace historical dates with the date of an editorial change to the docu
 Keep previous rows and update the current version in the index.
 
 - Use one `ADR-NNN-description.md` file per decision and one row in this index. The next number
-  is **ADR-034**. Retain historical numbers and files.
+  is **ADR-035**. Retain historical numbers and files.
 - For a new decision that has not been integrated, use **Proposée** (Proposed), its actual
   proposal date and validation criteria; do not assign an artificial historical commit date.
 - After integration, record the date and supporting commits, the accepted negative

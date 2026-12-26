@@ -54,15 +54,25 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/WebFrontConfigVers
     VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion ARCH_INDEPENDENT)
 set(_webfront_modules
     Frontends.cmake CEFIntegration.cmake CEFSupport.cmake WebKitGTKSupport.cmake WebView2Support.cmake WKWebViewSupport.cmake
-    ModuleScan.cmake WebFrontEmbedDirectory.cmake WebFrontEmbedDirectoryRender.cmake WebFrontSbom.cmake
+    ModuleScan.cmake ApplicationUnit.cmake WebFrontEmbedDirectory.cmake WebFrontEmbedDirectoryRender.cmake WebFrontSbom.cmake
+    WebFrontEmbedProject.cmake WebFrontEmbedProjectRun.cmake WebFrontEmbedProjectNames.cmake WebFrontBootstrap.cmake
     WebFrontMcpView.cmake WebFrontMcpViewBundle.cmake
     WebFrontDistribution.cmake WebFrontPackage.cmake WebFrontPackageStage.cmake WebFrontUpdater.cmake WebFrontAgentGuide.cmake
-    WebFrontBdd.cmake WebFrontVideo.cmake WebFrontGraphics.cmake WebFrontSharedImages.cmake
+    WebFrontBdd.cmake WebFrontVideo.cmake WebFrontGraphics.cmake WebFrontVulkanHeaders.cmake WebFrontSharedImages.cmake
     WebFrontUIKit.cmake WebFrontUIKitInfo.plist.in WebFrontPrivacyInfo.xcprivacy WebFrontAndroid.cmake)
 list(TRANSFORM _webfront_modules PREPEND "${CMAKE_CURRENT_LIST_DIR}/")
 list(APPEND _webfront_modules "${_webfront_root}/js/mcp/WebFrontView.js" "${_webfront_root}/js/mcp/WebFrontView.d.ts")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/WebFrontConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/WebFrontConfigVersion.cmake"
     ${_webfront_modules} "${_webfront_root}/js/developer/starters/agent-guide.md"
     DESTINATION "${_webfront_cmake_dir}" COMPONENT WebFront)
+# The packages webfront_embed_directory(... PACKAGES) serves, with their declarations for the editors.
+get_property(_webfront_packages GLOBAL PROPERTY WEBFRONT_EMBED_PACKAGES)
+foreach(_package IN LISTS _webfront_packages)
+    install(FILES "${_webfront_root}/js/${_package}/index.mjs" "${_webfront_root}/js/${_package}/index.d.ts"
+        "${_webfront_root}/js/${_package}/LICENSE" DESTINATION "${_webfront_cmake_dir}/packages/${_package}" COMPONENT WebFront)
+endforeach()
+# webfront_embed_project() builds the driver of the developer environment from these sources.
+install(DIRECTORY "${_webfront_root}/test/driver/" DESTINATION "${_webfront_cmake_dir}/wf/driver" COMPONENT WebFront)
+install(FILES "${_webfront_root}/test/unit/TemporaryDirectory.hpp" DESTINATION "${_webfront_cmake_dir}/wf/unit" COMPONENT WebFront)
 # The toolchain an iOS consumer passes to its own configure (docs/IOS.md).
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/toolchains/ios.cmake" DESTINATION "${_webfront_cmake_dir}/toolchains" COMPONENT WebFront)

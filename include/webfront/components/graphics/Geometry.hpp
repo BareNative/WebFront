@@ -57,8 +57,15 @@ struct Geometry {
     bool        visible{true};  ///< False when the surface is occluded, minimized or off screen.
     /// The refresh rate of the display showing the surface; unknown when empty. It never imposes a frame rate.
     std::optional<double> refreshHz{};
+    /// Where the page over the surface is, in the units and the origin of `bounds`. Empty when it covers the surface; a page that
+    /// keeps clear of the system bars or of the keyboard does not.
+    std::optional<LogicalRect> page{};
 
     bool operator==(const Geometry&) const = default;
+
+    [[nodiscard]] LogicalRect pageArea() const noexcept {
+        return page.value_or(bounds);
+    }
 
     /// The pixels covered. Each edge is rounded to the nearest pixel on its own, then the size is their difference.
     /// Empty for values that are not valid().
@@ -95,7 +102,8 @@ struct Geometry {
         };
         return finite(bounds.x) && finite(bounds.y) && size(bounds.width) && size(bounds.height) && finite(scale) && scale > 0 && size(safeArea.top)
                && size(safeArea.left) && size(safeArea.bottom) && size(safeArea.right) && (!refreshHz || (finite(*refreshHz) && *refreshHz > 0))
-               && fits(bounds.x) && fits(bounds.y) && fits(bounds.x + bounds.width) && fits(bounds.y + bounds.height);
+               && fits(bounds.x) && fits(bounds.y) && fits(bounds.x + bounds.width) && fits(bounds.y + bounds.height)
+               && (!page || (finite(page->x) && finite(page->y) && size(page->width) && size(page->height)));
     }
 };
 

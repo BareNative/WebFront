@@ -5,6 +5,11 @@ It reads the JUnit reports CTest wrote (`--output-junit`), and optionally the st
 that the build directory records. It prints Markdown, meant for `$GITHUB_STEP_SUMMARY`, and never fails a job: what is
 missing (a build that failed before any test ran) is said as missing.
 
+With `--budget`, it checks the durations instead, prints each case that went over the limits of the file, and exits with 1
+when there is one:
+
+    python3 test/tools/CiTimings.py --junit build/test-results-1.xml --budget test/tools/case-budgets.json --platform Linux
+
     python3 test/tools/CiTimings.py --junit 'build/test-results-*.xml' --phase Build=312 --build-dir build \
         --sccache-stats sccache.json
 """
@@ -93,6 +98,20 @@ def summary(executions, phases, compiler, cache, count, title):
     return "\n".join(lines) + "\n"
 
 
+def over_budget(executions, budget, platform):
+    """What the passed cases took above the limits of case-budgets.json, one line each; a failed case is another matter."""
+    exceptions = [(re.compile(case["name"]), case["seconds"]) for case in budget["cases"]]
+    lines = []
+    for name, seconds in slowest([item for item in executions if item[2] == "passed"], None):
+        limit = next((value for pattern, value in exceptions if pattern.fullmatch(name)), budget["default"])
+        if seconds > limit:
+            lines.append(f"{name}: {seconds:.1f} s, for a budget of {limit} s")
+    total, limit = sum(seconds for _, seconds, _ in executions), budget["worker"].get(platform)
+    if limit and total > limit:
+        lines.append(f"All the cases: {total:.0f} s of worker time, for a budget of {limit} s on {platform}")
+    return lines
+
+
 def phase(value):
     name, separator, seconds = value.partition("=")
     if not separator or not name:
@@ -111,14 +130,25 @@ def main(arguments=None):
     parser.add_argument("--sccache-stats", help="output of sccache --show-stats --stats-format=json")
     parser.add_argument("--slowest", type=int, default=10)
     parser.add_argument("--title", default="Build and test timings")
+    parser.add_argument("--budget", help="limits to check instead of writing the summary (case-budgets.json)")
+    parser.add_argument("--platform", default="", help="the system whose total worker time --budget checks: Linux, Windows or macOS")
     options = parser.parse_args(arguments)
     paths = sorted({path for pattern in options.junit for path in glob.glob(pattern)})
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # also on Windows
+    if options.budget:
+        executions = read_cases(paths)
+        if not executions:
+            print("CiTimings: no CTest report to check", file=sys.stderr)
+            return 1
+        excess = over_budget(executions, json.loads(pathlib.Path(options.budget).read_text(encoding="utf-8")), options.platform)
+        sys.stdout.write("".join(f"{line}\n" for line in excess) or f"{len(executions)} executions within their budget\n")
+        return 1 if excess else 0
     sys.stdout.write(summary(read_cases(paths), [item for item in options.phase if item[1] is not None],
                              compiler_of(options.build_dir) if options.build_dir else None,
                              cache_line(options.sccache_stats) if options.sccache_stats else None,
                              options.slowest, options.title))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

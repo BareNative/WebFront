@@ -96,18 +96,20 @@ The animation shows the C++ application and the Game of Life example, with termi
 
 ## Platforms and deployment
 
+> **Start with the native window and the web engine of the system**: WebKitGTK on Linux, WKWebView on macOS, WebView2 on Windows. No browser is downloaded nor shipped with the application. **CEF is a last resort**: enable it only when a verified need rules out the engine of the system, and write down which. A missing system package is not such a need: install it.
+
 | Target | Interface options | Validation scope |
 | --- | --- | --- |
-| Windows | System browser, native WebView2, optional CEF | Desktop CI with MSVC; WebView2 needs the Evergreen runtime |
-| macOS 13.3+ for the native window | System browser, system WKWebView, optional CEF | Desktop CI with AppleClang |
-| Linux | System browser, native WebKitGTK 6.0, optional CEF | Desktop CI with GCC; extended Clang coverage |
+| Windows | Native WebView2, system browser; CEF (last resort) | Desktop CI with MSVC; WebView2 needs the Evergreen runtime |
+| macOS 13.3+ for the native window | System WKWebView, system browser; CEF (last resort) | Desktop CI with AppleClang |
+| Linux | Native WebKitGTK 6.0, system browser; CEF (last resort) | Desktop CI with GCC; extended Clang coverage |
 | iPhone and iPad (iOS 16.4+) | System WKWebView under UIKit, no socket | **Simulator only** (CI `ios-simulator`, level S3); no device qualified; see the [iOS guide](docs/IOS.md) |
 | Android (API 28+) | System WebView in an `Activity`, no socket, no permission; AAR of the host and the headers | **Emulator in CI** (`android-emulator`, `android-direct-view`, `android-life`, level S3) and **one tablet qualified by hand** (Android 13, arm64); no other device; see [Android](#android) |
-| Linux ARM64 / NVIDIA Jetson | System browser, WebKitGTK or CEF where available | GCC 13 ARM64 CI and on-board **Orin Nano Super 8 GB** validation; see the [Jetson guide](docs/JETSON.md) |
+| Linux ARM64 / NVIDIA Jetson | WebKitGTK where available, system browser; CEF (last resort) | GCC 13 ARM64 CI and on-board **Orin Nano Super 8 GB** validation; see the [Jetson guide](docs/JETSON.md) |
 
 Designed to follow standard C++ across platforms, the core uses standard facilities and a replaceable networking provider. The default browser path avoids linking a native GUI toolkit or web-view engine. A target needs a suitable **C++23 compiler and standard library, OS networking and threads, and a browser**. GCC 13 is the best-effort minimum; the [support policy](docs/adr/ADR-022-profils-et-niveaux-de-support.md) defines tested toolchains and support levels.
 
-**No dependencies. No separate WebFront runtime.** The core follows the standard C++ networking and execution model. While these facilities are being standardized and adopted by standard libraries, CMake supplies pinned external implementations: the maintained `stdnet` networking layer and, when needed, `stdexec` for senders. These provide the interim implementation at build time; there is no WebFront library binary to install. Native web views retain their platform requirements, and CEF is optional. The developer environment caches verified tools and packages on first use; the embedded production build needs neither that cache nor the UI sources.
+**No dependencies. No separate WebFront runtime.** The core follows the standard C++ networking and execution model. While these facilities are being standardized and adopted by standard libraries, CMake supplies pinned external implementations: the maintained `stdnet` networking layer and, when needed, `stdexec` for senders. These provide the interim implementation at build time; there is no WebFront library binary to install. Native web views retain their platform requirements. The developer environment caches verified tools and packages on first use; the embedded production build needs neither that cache nor the UI sources.
 
 ### Android
 
@@ -181,15 +183,16 @@ The included [example](docs/NATIVE_RENDERING_EXAMPLE.md) ray traces the Boing Ba
 
 These are observations of one machine per system, at the example's light load (one pass on Windows and macOS, two on Linux); a heavier scene costs more. From a camera change posted in C++ to its display, the median was 56 to 67 ms on macOS and 76 to 91 ms on Windows. No run used a screen above 60 Hz, so no higher displayed rate is claimed. The [matrix](docs/NATIVE_RENDERING_MATRIX.md) gives the conditions and what is refused or not tested.
 
-**Choose how the page meets the scene:**
+**Choose how the page meets the scene.** Start with the native window and the web engine of the system, over the scene or beside it:
 
 | Layout | Windows | macOS | Linux |
 | --- | --- | --- | --- |
 | Page beside the scene | [Win32 + WebView2](docs/NATIVE_RENDERING_WINDOWS.md) | [AppKit + WKWebView](docs/NATIVE_RENDERING_MACOS.md) | [GTK 4 + WebKitGTK](docs/NATIVE_RENDERING_LINUX.md) |
 | Page over the scene | After a [measured check](docs/NATIVE_RENDERING_WINDOWS_OVERLAY.md) at run time | [Refused](docs/NATIVE_RENDERING_MACOS_OVERLAY.md): the public API keeps the view opaque | After a [measured check](docs/NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene) at run time |
-| Page as a [texture in your engine's image](docs/INTERFACE_TEXTURE.md) (CEF) | Not qualified | Not qualified | Shared GPU images on Wayland (AMD), or pixels uploaded by the CPU |
 
-In the texture layout, a still interface costs **no new copy**: none over 600 frames with shared GPU images. Over a scene, the page can publish the [regions](docs/NATIVE_RENDERING.md#input-routing) that receive input, and the scene gets the rest; touch and pen devices are not qualified yet.
+Over a scene, the page can publish the [regions](docs/NATIVE_RENDERING.md#input-routing) that receive input, and the scene gets the rest; touch and pen devices are not qualified yet.
+
+**Last resort: the page as a [texture in your engine's image](docs/INTERFACE_TEXTURE.md).** It needs CEF, a download of 300 to 900 MB that the application then ships, and works on Linux only: shared GPU images on Wayland (AMD), or pixels uploaded by the CPU. Take it only for [what a system web view cannot do](docs/INTERFACE_TEXTURE.md#before-you-choose-cef), such as an interface placed in the 3D scene. A still interface costs no new copy there: none over 600 frames with shared GPU images.
 
 To run the example, from the repository root:
 
@@ -393,7 +396,7 @@ The example constructs the application and calls `show()` on the main thread; th
 Closing the window stops the server and exits the example. An explicit deployment target below 13.3 disables automatic detection;
 explicitly enabling WKWebView with such a target fails configuration. See [the macOS guide](docs/WKWEBVIEW.md).
 
-When the engine is missing, configuration still succeeds. CMake prints a `Native window: no native engine will be built` notice that says what to install, and `WebFrontLifeDeveloper` is compiled for the default browser: at start it prints that notice, serves the same application and opens it in your system browser. Install the dependency and run `cmake ..` again to get the native window. CEF (`-DWEBFRONT_EMBED_CEF=ON`) makes `CEFFrontend` available to your own applications; the examples do not select it.
+When the engine is missing, configuration still succeeds. CMake prints a `Native window: no native engine will be built` notice that says what to install, and `WebFrontLifeDeveloper` is compiled for the default browser: at start it prints that notice, serves the same application and opens it in your system browser. Install the dependency and run `cmake ..` again to get the native window. Do not replace a missing engine with CEF (`-DWEBFRONT_EMBED_CEF=ON`): it is a last resort for your own applications, which downloads and ships Chromium, and the examples never select it.
 
 <details>
 <summary>Advanced native engine and environment options</summary>
@@ -645,6 +648,12 @@ void registerFunctions(webfront::BridgeFunctions& functions) {
 ```
 
 Its callbacks answer at once: register senders, coroutines and streams on the application.
+
+The unit that creates the application stays slow to compile, and most of that is the optimization of code that only connects things. With GCC, compiling it at `-O1` in release builds saves about a third of its time; keep in it the application and its registrations, and nothing that must be fast ([what it costs](docs/BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228)):
+
+```cmake
+webfront_application_unit(MyApp main.cpp)
+```
 
 An installed WebFront (`cmake --install`, the vcpkg overlay port or the Conan recipe) is used with `find_package(WebFront CONFIG REQUIRED)`. [Distributing an application](docs/DISTRIBUTION.md) covers it, installers (`webfront_package()`), the bill of materials and verified updates.
 

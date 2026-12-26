@@ -17,7 +17,7 @@ if(NOT WEBFRONT_LIFE_NATIVE_WINDOW)
         "Native window: no native engine will be built.\n"
         "  The Life examples will open the default browser instead (frontend DefaultBrowser).\n"
         "  ${_life_advice}\n"
-        "  CEF (-DWEBFRONT_EMBED_CEF=ON) makes CEFFrontend available to your own applications; the examples do not select it.")
+        "  CEF is a last resort, never a substitute for a missing package; the examples do not select it.")
 endif()
 
 add_executable(HelloWorld hello-world/HelloWorld.cpp)
@@ -75,31 +75,18 @@ endif()
 if(WEBFRONT_ENABLE_NATIVE_RENDERING)
     add_executable(WebFrontNativeRendering native-rendering/NativeRendering.cpp)
     target_link_libraries(WebFrontNativeRendering PRIVATE WebFront WebFront_warnings WebFront_options)
-    webfront_link_graphics(WebFrontNativeRendering)
-    # The Windows stage: a Vulkan engine that loads vulkan-1.dll at run time (headers only), beside WebView2 (docs/NATIVE_RENDERING_WINDOWS.md).
-    if(WIN32 AND WEBFRONT_EMBED_WEBVIEW2)
-        include(WebFrontVulkanHeaders)
-        webfront_vulkan_headers(WEBFRONT_VULKAN_INCLUDE_DIR)
-        if(WEBFRONT_VULKAN_INCLUDE_DIR)
-            target_include_directories(WebFrontNativeRendering SYSTEM PRIVATE "${WEBFRONT_VULKAN_INCLUDE_DIR}")
+    # The window of --window, where the web engine and the headers of Vulkan are there; the headless loop needs neither.
+    webfront_use_native_rendering(WebFrontNativeRendering OPTIONAL)
+    get_target_property(native_scene WebFrontNativeRendering COMPILE_DEFINITIONS)
+    if("WEBFRONT_NATIVE_SCENE" IN_LIST native_scene)
+        set(native_scene ON)
+        # The page of the stage over the scene, and the package that says where its panels are.
+        webfront_embed_directory(WebFrontNativeRendering native-rendering/ui CLASS StageUI NAMESPACE nativerender PACKAGES regions)
+        if(NOT APPLE)  # the engines of the measured stages
             target_compile_definitions(WebFrontNativeRendering PRIVATE WEBFRONT_VULKAN_ENGINE)
-        else()
-            message(STATUS "Native rendering: no Vulkan headers found, the Windows window stage is not built")
         endif()
-    endif()
-    # The Linux stage: a Vulkan engine that loads libvulkan.so.1 at run time (headers only) and hands DMA-BUF images to the GTK
-    # window (docs/NATIVE_RENDERING_LINUX.md). The window's own libraries are loaded at run time too.
-    if(UNIX AND NOT APPLE AND WEBFRONT_EMBED_WEBKITGTK)
-        include(WebFrontVulkanHeaders)
-        webfront_vulkan_headers(WEBFRONT_VULKAN_INCLUDE_DIR)
-        if(WEBFRONT_VULKAN_INCLUDE_DIR)
-            target_include_directories(WebFrontNativeRendering SYSTEM PRIVATE "${WEBFRONT_VULKAN_INCLUDE_DIR}")
-            target_compile_definitions(WebFrontNativeRendering PRIVATE WEBFRONT_VULKAN_ENGINE)
-            target_link_libraries(WebFrontNativeRendering PRIVATE ${CMAKE_DL_LIBS})
-            webfront_setup_frontends_for_target(WebFrontNativeRendering)
-        else()
-            message(STATUS "Native rendering: no Vulkan headers found, the Linux window stage is not built")
-        endif()
+    else()
+        set(native_scene OFF)
     endif()
     # Scene and interface in one GPU frame: a windowless CEF view lends its images to a Vulkan engine that presents into an X11
     # window (docs/NATIVE_RENDERING_EXAMPLE.md). Linux with CEF, the Vulkan loader and headers, and Xlib.
@@ -124,24 +111,25 @@ if(WEBFRONT_ENABLE_NATIVE_RENDERING)
     if(WEBFRONT_ENABLE_TESTING)
         add_test(NAME NativeRenderingExample COMMAND WebFrontNativeRendering --mode all --seconds 0.2)
         set_tests_properties(NativeRenderingExample PROPERTIES TIMEOUT 60 LABELS fast)
-        # The real stage on macOS: an AppKit window, the Metal engine and the page (docs/NATIVE_RENDERING_MACOS.md).
-        if(APPLE AND WEBFRONT_EMBED_WKWEBVIEW)
-            add_test(NAME NativeRenderingWindow COMMAND WebFrontNativeRendering --window --seconds 3)
-            set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
-        endif()
-        # The real stage on Windows: a Win32 window, the Vulkan engine and WebView2 (docs/NATIVE_RENDERING_WINDOWS.md).
-        if(WIN32 AND WEBFRONT_EMBED_WEBVIEW2 AND WEBFRONT_VULKAN_INCLUDE_DIR)
-            add_test(NAME NativeRenderingWindow COMMAND WebFrontNativeRendering --window --seconds 3)
-            set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
-        endif()
-        # The real stage on Linux: a GTK 4 window, the Vulkan engine and WebKitGTK (docs/NATIVE_RENDERING_LINUX.md), on a virtual
-        # display where there is one.
-        if(UNIX AND NOT APPLE AND WEBFRONT_EMBED_WEBKITGTK AND WEBFRONT_VULKAN_INCLUDE_DIR)
-            webfront_find_xvfb(native_display_runner)
-            if(native_display_runner)
+        # The stage in a real window, the same source on the three systems (docs/NATIVE_RENDERING_EXAMPLE.md); on Linux, on a virtual display.
+        if(native_scene)
+            set(native_display_runner "")
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                webfront_find_xvfb(native_display_runner)
+            endif()
+            if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                add_test(NAME NativeRenderingWindow COMMAND WebFrontNativeRendering --window --seconds 3)
+                set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+            elseif(native_display_runner)
                 add_test(NAME NativeRenderingWindow COMMAND "${native_display_runner}" -a $<TARGET_FILE:WebFrontNativeRendering> --window --seconds 3)
                 set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77
                     ENVIRONMENT "GDK_BACKEND=x11;GSK_RENDERER=gl;NO_AT_BRIDGE=1")
+                # The record of the overlay that docs/INTERFACE_TEXTURE.md compares with the texture: its files, not its figures.
+                add_test(NAME NativeRenderingOverlayRecord COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithGnomeShell.sh"
+                    $<TARGET_FILE:WebFrontNativeRendering> --window --interface-measure "${CMAKE_CURRENT_BINARY_DIR}/overlay-record"
+                    --animated --size 800x450 --seconds 1)
+                set_tests_properties(NativeRenderingOverlayRecord PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
+                    ENVIRONMENT "GDK_BACKEND=wayland;NO_AT_BRIDGE=1")
             endif()
         endif()
         # One short campaign proves the command and its result files; it measures nothing.

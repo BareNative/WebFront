@@ -74,10 +74,12 @@ function(webfront_add_webview2_tests)
     target_link_libraries(webview2_lifecycle PRIVATE WebFront WebFront_warnings WebFront_options)
     foreach(mode repeated-show native-early-close navigation-diagnostic mta missing-runtime
                  closed-startup-timeout failed-startup-timeout late-navigation-failure runtime-ready
-                 file-choose file-cancel file-download file-dialog-open file-dialog-save file-dialog-folder script-dialogs first-frame present-timeout
+                 file-choose file-cancel file-download file-dialog-open file-dialog-save file-dialog-folder script-dialogs first-frame present-timeout refused-focus
+                 refused-opacity
+                 refused-view refused-view-for-good
                  secondary-startup-timeout)
         add_test(NAME WebView2Lifecycle-${mode} COMMAND webview2_lifecycle ${mode})
-        webfront_set_browser_test_properties("WebView2Lifecycle-${mode}" "${webtest_source_dir}" 45)
+        webfront_set_browser_test_properties("WebView2Lifecycle-${mode}" "${webtest_source_dir}" 120)  # beyond the 90 s of a start
     endforeach()
     # The surface of the native rendering contract (ADR-031): a real Win32 window with a scene HWND and a WebView2 lends a window
     # surface to an engine. The modes that present need Vulkan headers (and a device at run time: exit 77 without one).
@@ -86,7 +88,7 @@ function(webfront_add_webview2_tests)
         webfront_vulkan_headers(_webview2_vulkan_include)
         add_executable(webview2_surface "${webtest_source_dir}/WebView2Surface.cpp")
         target_link_libraries(webview2_surface PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
-        set(_webview2_surface_modes conformance scene resize zero-size hide scale page controller-failure replaced-session absent
+        set(_webview2_surface_modes conformance scene window-controls resize zero-size hide scale page controller-failure replaced-session absent
                                     overlay-qualify overlay-refused overlay-control overlay-remembered overlay-input
                                     input-regression input-regression-overlay
                                     input-regression-regions)
@@ -105,6 +107,42 @@ function(webfront_add_webview2_tests)
         # takes it, whatever resource lock that test holds.
         set_tests_properties(WebView2Surface-overlay-input WebView2Surface-input-regression WebView2Surface-input-regression-overlay
             WebView2Surface-input-regression-regions PROPERTIES RUN_SERIAL TRUE)
+        if(TEST WebView2Surface-command)
+            set_tests_properties(WebView2Surface-command PROPERTIES RUN_SERIAL TRUE)
+        endif()
+        # The window common to the three systems (ADR-034), over this adapter.
+        add_executable(scene_window "${webtest_source_dir}/SceneWindow.cpp")
+        target_link_libraries(scene_window PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
+        webfront_embed_directory(scene_window "${webtest_source_dir}/embedded-packages" CLASS EmbeddedPackagesUI NAMESPACE scene_test
+            PACKAGES regions services store)
+        add_dependencies(webtest scene_window)
+        if(_webview2_vulkan_include)
+            # The presenter of the library, given the images of an engine that knows nothing of windows (ADR-034).
+            add_executable(vulkan_presenter "${webtest_source_dir}/VulkanPresenter.cpp")
+            target_include_directories(vulkan_presenter SYSTEM PRIVATE "${_webview2_vulkan_include}")
+            target_link_libraries(vulkan_presenter PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
+            add_dependencies(webtest vulkan_presenter)
+            add_test(NAME VulkanPresenter-window COMMAND vulkan_presenter window)
+            webfront_set_browser_test_properties(VulkanPresenter-window "${webtest_source_dir}" 90)
+            set_tests_properties(VulkanPresenter-window PROPERTIES SKIP_RETURN_CODE 77)
+            # The stage of the native rendering example, whose window is the common one: the same source on the three systems.
+            add_executable(native_scene_stage "${webtest_source_dir}/NativeSceneStage.cpp")
+            target_include_directories(native_scene_stage SYSTEM PRIVATE "${_webview2_vulkan_include}")
+            target_link_libraries(native_scene_stage PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
+            webfront_embed_directory(native_scene_stage "${PROJECT_SOURCE_DIR}/examples/native-rendering/ui" CLASS StageUI
+                NAMESPACE nativerender PACKAGES regions)
+            add_dependencies(webtest native_scene_stage)
+            foreach(mode frame scene hud glass command fullscreen satellite loss close)
+                add_test(NAME NativeSceneStage-${mode} COMMAND native_scene_stage ${mode})
+                webfront_set_browser_test_properties("NativeSceneStage-${mode}" "${webtest_source_dir}" 90)
+                set_property(TEST "NativeSceneStage-${mode}" APPEND PROPERTY SKIP_RETURN_CODE 77)
+            endforeach()
+        endif()
+        foreach(mode panel overlay services satellites packages refused conformance)
+            add_test(NAME SceneWindow-${mode} COMMAND scene_window ${mode})
+            webfront_set_browser_test_properties("SceneWindow-${mode}" "${webtest_source_dir}" 90)
+            set_property(TEST "SceneWindow-${mode}" APPEND PROPERTY SKIP_RETURN_CODE 77)
+        endforeach()
     endif()
     # Short direct-channel correctness checks; no measurement batches or reports.
     add_executable(webview2_transport_contracts "${webtest_source_dir}/WebView2TransportBenchmark.cpp")

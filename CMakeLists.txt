@@ -149,6 +149,7 @@ set(WEBFRONT_USAGE_TARGET WebFront)
 webfront_include_frontend_support()
 
 include(ModuleScan)
+include(ApplicationUnit)
 if(NOT WEBFRONT_IS_TOP_LEVEL)
     webfront_check_module_scan()
 endif()
@@ -177,9 +178,11 @@ include(WebFrontAssets)
 webfront_add_embedded_assets()
 # Opt-in consumer test registration; inclusion alone downloads nothing and registers no tests.
 include(WebFrontJasmine)
-# webfront_embed_directory(): an application's interface directory embedded as a header-only provider, in pure CMake.
+# webfront_embed_directory(): an application's interface directory embedded as a provider, in pure CMake.
 include(WebFrontEmbedDirectory)
 include(WebFrontMcpView)
+# webfront_embed_project(), webfront_add_wf_driver(): an interface developed with wf, compiled by the build of the application.
+include(WebFrontEmbedProject)
 
 # The webfront-agent launcher is gone (ADR-025): an application that enables automation serves MCP itself.
 if(DEFINED WEBFRONT_BUILD_AUTOMATION OR DEFINED WEBFRONT_AUTOMATION_FRONTEND)
@@ -197,7 +200,7 @@ include(WebFrontPackage)
 include(WebFrontUpdater)
 # webfront_link_video(): what the optional hardware video encoders need (docs/VIDEO.md).
 include(WebFrontVideo)
-# webfront_link_graphics(): native rendering surfaces, opt in (docs/NATIVE_RENDERING.md).
+# webfront_use_native_rendering(), webfront_link_graphics(): native rendering surfaces, opt in (docs/NATIVE_RENDERING.md).
 include(WebFrontGraphics)
 # webfront_link_uikit(): the iOS frontend, opt in (docs/IOS.md).
 include(WebFrontUIKit)
@@ -227,6 +230,14 @@ endif()
 
 if(WEBFRONT_BUILD_EXAMPLES)
   add_subdirectory(examples)
+endif()
+
+# webfront-wf, which runs wf commands without interaction, for a project that uses the developer environment
+# (docs/DEVELOPER_ENVIRONMENT.md). WebFront's tests already build theirs.
+option(WEBFRONT_BUILD_WF_DRIVER "Build webfront-wf, the non-interactive driver of the developer environment" OFF)
+if(WEBFRONT_BUILD_WF_DRIVER)
+    webfront_add_wf_driver()
+    set_target_properties(webfront-wf PROPERTIES EXCLUDE_FROM_ALL OFF)
 endif()
 
 # install() and find_package(WebFront): an embedding project owns its own installation (docs/DISTRIBUTION.md).

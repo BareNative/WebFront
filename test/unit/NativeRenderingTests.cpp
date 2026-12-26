@@ -64,7 +64,7 @@ Presenter::Options quickly(std::function<void(const Telemetry&)> publish = {}) {
 }
 
 /// An engine whose submission blocks as a swapchain does, until interrupted.
-class BlockingEngine final : public Engine {
+class BlockingEngine final : public TargetEngine {
 public:
     void submit(const Frame&, void*, std::function<void()> done) override {
         {

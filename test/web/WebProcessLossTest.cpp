@@ -50,6 +50,10 @@ struct Losses {
 struct Recovering {
     static webfront::frontend::ViewOptions get() {
         webfront::frontend::ViewOptions options;
+        options.discreet = webfront::testdriver::discreetWindows();
+#if defined(_WIN32)
+        options.startupTimeout = webfront::testdriver::webView2StartDelay;
+#endif
         options.webProcessLost = [](std::string_view reason) {
             auto&                  losses = Losses::instance();
             const std::scoped_lock lock{losses.mutex};
@@ -86,16 +90,25 @@ using Frontend = webfront::frontend::WebView2FrontendWithOptions<Recovering>;
 /// Kills the renderers of this process's WebView2 (the processes `--type=renderer` of its browser process): the network and GPU
 /// processes stay, since WebView2 restarts those only after a while and a page loaded meanwhile would fail. The command lines
 /// come from the system's CIM, which can read the sandboxed processes that this process cannot open.
+///
+/// One after the other, the latest first, each until it is really gone (#1115). Windows ends a process on its own threads: one of
+/// the lowest priority, as the renderer of a covered window is, took more than twenty seconds to die on a busy machine. And a page loaded
+/// again while the process of the scripts was still dying made its first frame in that process: 13 times out of 36, that script never ran.
 void provokeLoss(const webfront::frontend::NativeWindowHandle&) {
     const auto script = std::filesystem::temp_directory_path() / ("webfront-kill-renderers-" + std::to_string(GetCurrentProcessId()) + ".ps1");
     {
         std::ofstream out(script);
-        out << "$browsers = Get-CimInstance Win32_Process -Filter \"Name = 'msedgewebview2.exe' AND ParentProcessId = " << GetCurrentProcessId() << "\"\n"
-            << "foreach ($browser in $browsers) {\n"
-            << "  Get-CimInstance Win32_Process -Filter \"ParentProcessId = $($browser.ProcessId)\" |\n"
-            << "    Where-Object { $_.CommandLine -match '--type=renderer' } |\n"
-            << "    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }\n"
-            << "}\n";
+        out << "$all = Get-CimInstance Win32_Process -Filter \"Name = 'msedgewebview2.exe'\"\n"
+            << "$browsers = $all | Where-Object { $_.ParentProcessId -eq " << GetCurrentProcessId() << " } | ForEach-Object { $_.ProcessId }\n"
+            << "$renderers = $all | Where-Object { $browsers -contains $_.ParentProcessId -and $_.CommandLine -match '--type=renderer' }\n"
+            << "if (-not $renderers) { exit 1 }\n"
+            << "foreach ($renderer in $renderers | Sort-Object CreationDate -Descending) {\n"
+            << "  $process = Get-Process -Id $renderer.ProcessId -ErrorAction SilentlyContinue\n"
+            << "  if (-not $process) { continue }\n"  // it ended with the page that held it
+            << "  Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue\n"
+            << "  $process.WaitForExit()\n"
+            << "}\n"
+            << "exit 0\n";
     }
     const std::string command = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script.string() + "\"";
     const int         status  = std::system(command.c_str());

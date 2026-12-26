@@ -76,20 +76,22 @@ republishes a new revision of the same generation; closing the window (`close-re
 asks GTK for its dark or light theme, title bar and `prefers-color-scheme` of the views included. The theme is a setting of
 the display, so it applies to every window of the process; left empty, the session decides. Full screen is a request to
 the compositor: it takes effect after some turns of the loop, the published geometry follows as for any resize, and a
-display without a window manager (a bare X server) ignores it.
+display without a window manager (a bare X server) ignores it. `Options::background` is the colour under the scene and the
+page, seen before the first frame, and `renderContent()` gives the content as GTK draws it (a `graphics::WindowCapture`). The
+[three desktop adapters](NATIVE_RENDERING.md#window-services) have these services under the same names.
 
 For what the adapter does not offer, `nativeHandle()` gives the `GtkWindow*` (#1051). It is an escape hatch: use it on the
 interface thread only, never keep it (it is null once the window has closed), and do not destroy the window, replace its
 child or disconnect the adapter's handlers.
 
-The methods take the names of the frontends' `WindowControl` where it has one. The Win32 and Cocoa surface windows offer
-none of these today.
+The methods take the names of the frontends' `WindowControl` where it has one.
 
 ## The example's engine and window
 
-`WebFrontNativeRendering --window` is the Linux stage of the [example](NATIVE_RENDERING_EXAMPLE.md): a window of this adapter,
-the page of the commands served to its WebKitGTK view beside the scene, and `VulkanDmabufEngine`
-(`examples/native-rendering/VulkanDmabufEngine.hpp`).
+`WebFrontNativeRendering --window` opens the [stage common to the three systems](NATIVE_RENDERING_EXAMPLE.md#the-window), over this
+adapter. With `--report` or `--size` it runs the Linux stage of the measures (`GtkWindow.hpp`): a window of this adapter, the page of
+the commands served to its WebKitGTK view beside the scene, and `VulkanDmabufEngine`
+(`examples/native-rendering/VulkanDmabufEngine.hpp`), which exports its images itself. The table below is about that engine.
 
 ```bash
 cmake -S . -B build-gtk -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON
@@ -278,8 +280,8 @@ the cadence is not measured. The campaign tool itself checks a GNOME session and
 Not measured: a real X11 (Xorg) session; input-to-image latency; photons on the panel (no external capture); CPU and GPU use
 per layout (the recorded process CPU time includes start-up and, on Wayland, the protocol log, and the GPU figure is the whole
 device's); refresh rates other than 60 Hz; other GPUs and compositors. Not verified: real pointer and key events under
-a real device under Wayland (the events are made by the X server, or by a headless GNOME Shell for the input pages); touch,
-input methods and drag and drop.
+a real device under Wayland (the events are made by the X server, or by a headless GNOME Shell for the input pages, which also makes those of a touch
+screen, of an input method and of a drag and drop).
 
 ## Routing by regions
 
@@ -307,8 +309,14 @@ cancelled in the page, which receives its end from GTK.
 | Input | X11 (private Xvfb, XTest, `cpuImageCopy`) | Wayland (headless GNOME Shell) | Xwayland |
 | --- | --- | --- | --- |
 | Pointer press, drag, wheel; busy page; loss of focus and closing during a gesture | checked in CI (`input-regression-regions`) | checked in CI (`WebKitGTKSurfaceShell-input-regression-regions`) | **not run** |
-| Touch sequences, stylus and pressure, touchpad pinch and rotation, grab taken by the compositor | implemented, **not run** | **not run** | **not run** |
-| Input method, drag and drop, menus, AT-SPI | **not run** | **not run** | **not run** |
+| Touch: one finger, two fingers in the scene, one in the scene and one on a control, a tap that is one click, loss of focus | implemented, **not run** | checked in CI | **not run** |
+| Stylus and pressure, touchpad pinch and rotation, grab taken by the compositor | implemented, **not run** | **not run** | **not run** |
+| Input method (the text input protocol), drag and drop inside the page | **not run** | checked in CI | **not run** |
+| The page in the accessibility tree (AT-SPI): its controls and the scene, by role and name | **not run** | checked in CI, without routing by regions | **not run** |
+| Menus of the page, a screen reader | **not run** | **not run** | **not run** |
+
+A press in the scene ends the composition of the page's field: mutter does so at any press on the surface, whoever gets it. The field
+keeps the keyboard and the input method, and the wheel over the scene leaves the composition alone.
 
 On a window that is not offered an overlay, `routeInputs()` does nothing and the panel is the fallback.
 
@@ -357,7 +365,8 @@ are registered where weston is installed.
 
 The same three pages run under Wayland with the events of the compositor (`WebKitGTKSurfaceShell-input-regression`,
 `-overlay`, `-regions`, #1053): `test/tools/WithGnomeShell.sh` starts a headless GNOME Shell of its own, with a private bus
-and home, and `test/web/ShellPointer.hpp` asks it for Clutter virtual pointer and keyboard events. They need no screen and
+and home, and `test/web/ShellPointer.hpp` asks it for the events of Clutter's virtual pointer, keyboard and touch
+screen, speaks as the input method of the session, and reads the accessibility bus. They need no screen and
 skip (code 77) where `gnome-shell`, `gdbus` or `dbus-run-session` is missing. By hand:
 
 ```bash

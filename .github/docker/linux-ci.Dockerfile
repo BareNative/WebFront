@@ -18,14 +18,14 @@ ENV DEBIAN_FRONTEND=noninteractive
 # libva-dev: the headers of the optional VA-API video encoder (docs/VIDEO.md).
 # libvulkan-dev, mesa-vulkan-drivers: the engine of the native rendering example, on lavapipe (the runners have no GPU).
 # gnome-shell, dbus-daemon, libglib2.0-bin (gdbus): the headless GNOME Shell of the WebKitGTKSurfaceShell-* tests, the
-# compositor that makes real Wayland input events.
+# compositor that makes real Wayland input events. at-spi2-core: the accessibility bus those tests read the page from.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
         ca-certificates curl git sudo tar xz-utils build-essential \
         ninja-build pkg-config python3 \
         gcc-16 g++-16 libwebkitgtk-6.0-dev libssl-dev lcov libjson-xs-perl libva-dev \
         xvfb xauth weston time file libvulkan-dev mesa-vulkan-drivers \
-        gnome-shell dbus-daemon libglib2.0-bin \
+        gnome-shell dbus-daemon libglib2.0-bin at-spi2-core \
     && rm -rf /var/lib/apt/lists/*
 
 # The workspace is mounted from the host runner and owned by another user: let git (and the tests that call it) read it.

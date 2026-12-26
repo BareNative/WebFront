@@ -5,7 +5,8 @@
 // WebFront — frontend
 // Role: A CEF view without a window, run by the host's own loop, whose images feed a UiTextureExchange (ADR-031, section 11).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: requires WEBFRONT_EMBED_CEF; opt-in, unrelated to CEFFrontend; one CEF per process; inputs come from the host only
+// LLM: LAST RESORT, take a native surface with the web view of the system first (docs/NATIVE_RENDERING.md); requires
+// WEBFRONT_EMBED_CEF; opt-in, unrelated to CEFFrontend; one CEF per process; inputs come from the host only
 
 // An application that composes the interface into its own scene includes this header; no other header of WebFront does.
 // It keeps its loop: `OffscreenRuntime` asks to be pumped, and `OffscreenContainer` is the `graphics::SurfaceContainer`
@@ -599,7 +600,8 @@ struct OffscreenProofRun {
     void expire() {
         if (settled)
             return;
-        exchange.setProof(graphics::UiProofState::refused, "the test image did not arrive in 5 s", epoch);
+        if (!exchange.deviceLost())  // else the engine's next device gets a run of its own
+            exchange.setProof(graphics::UiProofState::refused, "the test image did not arrive in 5 s", epoch);
         finish();
     }
     std::weak_ptr<OffscreenProofRun> self{};
@@ -759,13 +761,13 @@ startOffscreenProof(graphics::UiTextureExchange exchange, const std::shared_ptr<
         return each.expired();
     });
     shared->proofRuns.push_back(run);
-    CefRefPtr<OffscreenProofClient> client(new OffscreenProofClient(run));
-    CefWindowInfo                   window;
+    CefRefPtr<CefClient> client(new OffscreenProofClient(run));
+    CefWindowInfo        window;
     window.SetAsWindowless(0);
     window.shared_texture_enabled = true;
     CefBrowserSettings settings;
     settings.windowless_frame_rate = 30;
-    run->browser                   = CefBrowserHost::CreateBrowserSync(window, client, graphics::uiProofUrl(), settings, nullptr, nullptr);
+    run->browser                   = CefBrowserHost::CreateBrowserSync(window, std::move(client), graphics::uiProofUrl(), settings, nullptr, nullptr);
     if (!run->browser) {
         run->exchange.setProof(graphics::UiProofState::refused, "CEF refused to create the test view", run->epoch);
         run->finish();

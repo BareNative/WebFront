@@ -14,6 +14,7 @@
 //   image_stream_bench <page directory> [<report.json>] [--seconds N]
 //   image_stream_bench --dump-frames <directory>     (the frames, for image-stream/host-encoders.sh)
 
+#include "../driver/TestFrontend.hpp"
 #include "ImageStreamPacing.hpp"
 #include "ImageStreamReport.hpp"
 #include <webfront/system/NativeFS.hpp>
@@ -328,7 +329,7 @@ struct BenchmarkFrontend : webfront::frontend::EmbeddedFrontend<BenchmarkFronten
 };
 using BenchFrontend = BenchmarkFrontend;
 #else
-using BenchFrontend = WEBFRONT_TEST_FRONTEND;
+using BenchFrontend = webfront::testdriver::TestFrontend<WEBFRONT_TEST_FRONTEND>;
 #endif
 
 using App = webfront::BasicWFWithFrontend<webfront::NetProvider, webfront::fs::Multi<webfront::fs::IndexFS, webfront::fs::NativeDebugFS>, BenchFrontend>;

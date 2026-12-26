@@ -79,12 +79,12 @@ list(APPEND TESTS_LIST TlsTests.cpp)
 list(APPEND TESTS_LIST WebKitGTKPolicyTests.cpp ContentPolicyTests.cpp HTTPServerTests.cpp HTTPEncodingTests.cpp GzipExecutorTests.cpp AcceptEncodingTests.cpp GzipTests.cpp ModuleHTTPServerTests.cpp HTTPRoutesTests.cpp HTTPKeepAliveTests.cpp HTTPRangeTests.cpp EncodingsTests.cpp WebSocketTests.cpp LoggerTests.cpp MimeTypeTests.cpp)
 list(APPEND TESTS_LIST FormsTests.cpp ReactStoreTests.cpp DomDocumentTests.cpp DomBatchTests.cpp JSFunctionTests.cpp TypeErasedFunctionTests.cpp MessagesTests.cpp BridgeContainersTests.cpp BridgeStructsTests.cpp BridgeBindingsTests.cpp IndexFSTests.cpp)
 list(APPEND TESTS_LIST FileSystemTests.cpp NativeFSTests.cpp DownloadsTests.cpp StorageTests.cpp NativeStorageTests.cpp PtyTests.cpp)
-list(APPEND TESTS_LIST ImageStreamReportTests.cpp ImageStreamPacingTests.cpp DefaultFSTests.cpp StdnetShutdownTests.cpp ProfileLeaseTests.cpp SafePathTests.cpp UISubscribersTests.cpp)
+list(APPEND TESTS_LIST ImageStreamReportTests.cpp ImageStreamPacingTests.cpp DefaultFSTests.cpp StdnetShutdownTests.cpp StdnetSendTests.cpp ProfileLeaseTests.cpp SafePathTests.cpp UISubscribersTests.cpp)
 list(APPEND TESTS_LIST ReadBindingTests.cpp ViewAssociationTests.cpp WatchTests.cpp WatchTreeTests.cpp WatchContainersTests.cpp WatchPassTests.cpp WatchWriteTests.cpp IntrospectionTests.cpp BridgeStateTests.cpp BroadcastTests.cpp SpaceTests.cpp WebFrontTests.cpp WebLinkTests.cpp ChannelTransportTests.cpp DirectResourcesTests.cpp DirectBridgeTests.cpp CEFPathsTests.cpp CEFMacrosTests.cpp)
 list(APPEND TESTS_LIST DeveloperTests.cpp WfDriverTests.cpp AutomationTests.cpp AutomationChannelTests.cpp AutomationDiscoveryTests.cpp AutomationMcpHttpTests.cpp McpTransportTests.cpp McpApplicationTests.cpp McpCallTests.cpp McpValuesTests.cpp McpDeclarationsTests.cpp McpCodeTests.cpp McpCodeViewTests.cpp McpCodeRunnerTests.cpp McpCodeToolsTests.cpp AutomationStateTests.cpp JasmineConsumerTests.cpp HostTests.cpp LifeTests.cpp HostLoopTests.cpp StructuredShutdownTests.cpp JsFunctionSenderTests.cpp ApplicationTaskTests.cpp DeferredCallTests.cpp BridgeLightTests.cpp BridgeLightPage.cpp SharedImagesTests.cpp StartupTraceTests.cpp)
-list(APPEND TESTS_LIST Main.cpp ScenarioIsolation.cpp FrontendUrlTests.cpp ApplicationUrlTests.cpp FrontendContractTests.cpp UIKitFrontendTests.cpp AndroidSessionTests.cpp AndroidFrontendTests.cpp UIExecutorTests.cpp NativeWindowTests.cpp WindowRegistryTests.cpp WindowControlTests.cpp PreferencesTests.cpp CommandsTests.cpp EmbeddedCoreAssetsTests.cpp)
+list(APPEND TESTS_LIST Main.cpp ScenarioIsolation.cpp FrontendUrlTests.cpp ApplicationUrlTests.cpp FrontendContractTests.cpp UIKitFrontendTests.cpp UIKitSceneTests.cpp AndroidSessionTests.cpp AndroidSceneTests.cpp AndroidInputTests.cpp AndroidFrontendTests.cpp UIExecutorTests.cpp NativeWindowTests.cpp WindowRegistryTests.cpp WindowControlTests.cpp HostedWindowTests.cpp PreferencesTests.cpp CommandsTests.cpp EmbeddedCoreAssetsTests.cpp)
 # The optional native rendering surface (ADR-031).
-list(APPEND TESTS_LIST GraphicsCapabilitiesTests.cpp GraphicsSessionTests.cpp GraphicsSurfaceTests.cpp GraphicsGeometryTests.cpp GraphicsViewTests.cpp GraphicsMobileTests.cpp GraphicsDesktopTests.cpp GraphicsMeasureTests.cpp GraphicsRoutingTests.cpp GraphicsRegionsTests.cpp UiTextureTests.cpp UiProofTests.cpp GraphicsImeTests.cpp GraphicsOverlayMemoryTests.cpp NativeRenderingTests.cpp)
+list(APPEND TESTS_LIST GraphicsCapabilitiesTests.cpp GraphicsSessionTests.cpp GraphicsSurfaceTests.cpp GraphicsGeometryTests.cpp GraphicsViewTests.cpp GraphicsMobileTests.cpp GraphicsDesktopTests.cpp GraphicsMeasureTests.cpp GraphicsRoutingTests.cpp GraphicsRegionsTests.cpp UiTextureTests.cpp UiProofTests.cpp GraphicsImeTests.cpp GraphicsOverlayMemoryTests.cpp GraphicsSceneOpeningTests.cpp NativeRenderingTests.cpp)
 if(WEBFRONT_USE_MDDLOG)
   list(APPEND TESTS_LIST MddlogLoggerTests.cpp MddlogTransportTests.cpp)
 endif()
@@ -128,6 +128,17 @@ if(WEBFRONT_TEST_UNITY_BATCH GREATER 0)
   # (-Wsubobject-linkage, which it never does for the main file). The types are of this program only.
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(tests PRIVATE -Wno-subobject-linkage)
+    # GCC needs up to 5.4 GB for a group at -O0 with the coverage: four at once ended a machine of 16 GB (docs/BUILD_TIME_STUDY.md).
+    # Ninja compiles as many at a time as the memory holds, unless the caller has pools of its own, which this one would replace.
+    if(CMAKE_GENERATOR MATCHES "Ninja" AND NOT CMAKE_JOB_POOL_COMPILE AND NOT CMAKE_JOB_POOLS)
+      cmake_host_system_information(RESULT _memory QUERY TOTAL_PHYSICAL_MEMORY)
+      math(EXPR _groups "${_memory} / 5000")
+      if(_groups LESS 1)
+        set(_groups 1)
+      endif()
+      set_property(GLOBAL APPEND PROPERTY JOB_POOLS webfront_unit_groups=${_groups})
+      set_target_properties(tests PROPERTIES JOB_POOL_COMPILE webfront_unit_groups)
+    endif()
   endif()
   foreach(_source IN LISTS TESTS_LIST)
     cmake_path(GET _source STEM _stem)
@@ -304,7 +315,7 @@ if(UNIX)
                 "${PROJECT_SOURCE_DIR}/.github/scripts/test-no-ai-attribution.sh")
         # The many short Git/grep subprocesses exceeded 60 seconds on hosted macOS
         # with four CTest workers. Allow contention while keeping the test bounded.
-        set_tests_properties(NoAiAttributionRegression PROPERTIES TIMEOUT 180)
+        set_tests_properties(NoAiAttributionRegression PROPERTIES TIMEOUT 180 LABELS repository)
     endif()
 endif()
 
@@ -369,6 +380,9 @@ add_test(NAME SourceHeadersRejectsDrift
 set_tests_properties(SourceHeadersRejectsDrift PROPERTIES TIMEOUT 60)
 add_test(NAME NewcomerDocsMatchExamples
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckNewcomerDocs.cmake)
+# The packages of js/ are those the developer environment provides, and go with the library (#1222).
+add_test(NAME BuiltinPackages COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckProvidedPackages.cmake)
+set_tests_properties(BuiltinPackages PROPERTIES TIMEOUT 30 LABELS fast)
 # What an agent reads first states the development model and how it runs wf itself (#561).
 add_test(NAME AgentGuidance
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/agent-guidance
@@ -394,6 +408,18 @@ add_test(NAME ModuleScanWarning
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/module-scan
         "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}" -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckModuleScan.cmake)
 set_tests_properties(ModuleScanWarning PROPERTIES TIMEOUT 120 LABELS fast)
+get_property(_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(CMAKE_GENERATOR MATCHES "Ninja|Makefiles" AND NOT _multi_config)  # those that write one compile_commands.json for one configuration
+    set(_application_unit_level O1)
+    if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        set(_application_unit_level unchanged)
+    endif()
+    add_test(NAME ApplicationUnitOptions
+        COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/application-unit
+            "-DTEST_GENERATOR=${CMAKE_GENERATOR}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}" -DLEVEL=${_application_unit_level}
+            -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckApplicationUnit.cmake)
+    set_tests_properties(ApplicationUnitOptions PROPERTIES TIMEOUT 120 LABELS fast)
+endif()
 add_test(NAME FrontendSelection
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} "-DTEST_GENERATOR=${CMAKE_GENERATOR}"
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckFrontendSelection.cmake)
@@ -482,6 +508,10 @@ add_test(NAME FrontendConsumerConfiguration
         "-DTEST_GENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckFrontendConsumer.cmake)
 set_tests_properties(FrontendConsumerConfiguration PROPERTIES TIMEOUT 120)
+add_test(NAME VulkanHeadersDownload
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/vulkan-headers-download
+        -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckVulkanHeaders.cmake)
+set_tests_properties(VulkanHeadersDownload PROPERTIES TIMEOUT 60 LABELS configuration)
 # Read the actual target's launcher at generation time, including an explicitly
 # configured or auto-discovered cache. Do not depend on Cache.cmake's local variable.
 # The build smoke test opts out of detection to avoid SDK downloads after configuration;
@@ -573,13 +603,34 @@ if(_consumer_native_enabled)
                 ${_consumer_native_dependency_args} -DEXPECT_NATIVE=ON
                 -DENABLE_CACHE=OFF "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
                 -DCMAKE_BUILD_TYPE=$<CONFIG> -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
-    set_tests_properties(AddSubdirectoryNativeConsumer PROPERTIES TIMEOUT 600)
+    # A pull request compiles it on Linux, and on every system when it changes the build system (docs/TEST_TIERS.md).
+    set_tests_properties(AddSubdirectoryNativeConsumer PROPERTIES TIMEOUT 600 LABELS one-system)
+    # webfront_embed_project() from a parent project that takes WebFront with FetchContent, without its tests (#1224): the
+    # build compiles webfront-wf, embeds the interface, and follows its files.
+    set(_embed_project_command "")
+    if(WEBFRONT_EMBED_WEBKITGTK)
+        # The view of the driver is a program of this build, with trusted sources and a verified environment.
+        set(_embed_project_command "${CMAKE_COMMAND}" -E env WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1)
+    endif()
+    add_test(NAME EmbedProjectNativeConsumer
+        COMMAND ${_embed_project_command} ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/embed-project-consumer
+            -DCPM_MODULE=${CPM_DOWNLOAD_LOCATION}
+            "-DDEPENDENCY_ARGS=${_consumer_native_dependency_args}"
+            -DNATIVE_OPTION=${_consumer_native_option}
+            -DBOOTSTRAP_DIR=${CMAKE_BINARY_DIR}/bootstrap
+            "-DTEST_GENERATOR=${CMAKE_GENERATOR}"
+            "-DTEST_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DTEST_CXX_COMPILER_LAUNCHER=$<TARGET_PROPERTY:tests,CXX_COMPILER_LAUNCHER>"
+            -DTEST_BUILD_TYPE=$<CONFIG>
+            -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckEmbedProject.cmake)
+    set_tests_properties(EmbedProjectNativeConsumer PROPERTIES TIMEOUT 900 LABELS one-system)
 endif()
 
 # The cases that configure a CMake project test the build system, not the C++ of the library: a pull request runs them only
 # when the build system changes (docs/TEST_TIERS.md). None of them compiles library code, which is why
 # AddSubdirectoryNativeConsumer is not among them. `configuration` comes in addition to a tier label.
-foreach(_case IN ITEMS ModuleScanWarning TestOptionsConfiguration NativeAutodetectReconfiguration FrontendSelection
+foreach(_case IN ITEMS ModuleScanWarning ApplicationUnitOptions TestOptionsConfiguration NativeAutodetectReconfiguration FrontendSelection
         FrontendSelectionMultiConfig CEFTestingState CEFCopyDestinations WebView2UnsupportedToolchain WebView2LoaderArchitecture
         WKWebViewConfiguration FrontendConsumerConfiguration TestSuiteRepetition)
     if(TEST ${_case})

@@ -131,6 +131,11 @@ public:
     virtual ~UiTextureFactory()                          = default;
 
     [[nodiscard]] virtual std::expected<std::unique_ptr<UiTexture>, std::string> create(UiSize size) = 0;
+    /// Whether the device of its textures is gone. A copy that failed then says nothing against the image: the view is kept and
+    /// waits for `replaceFactory()`, instead of being given up as one the engine cannot take. Called without a lock, from any thread.
+    [[nodiscard]] virtual bool deviceLost() const noexcept {
+        return false;
+    }
 };
 
 /// @brief The page, and the popup widget (a drop-down list) the browser paints apart and that goes above it.
@@ -160,6 +165,7 @@ enum class UiPublishError : std::uint8_t {
     busy,         ///< Another image is being copied: publish from one thread.
     factory,      ///< The engine could not create a texture.
     copy,         ///< The engine could not copy the image.
+    deviceLost,   ///< The engine's device is gone: the view waits for `replaceFactory()`.
 };
 
 [[nodiscard]] constexpr std::string_view toString(UiPublishError error) noexcept {
@@ -180,6 +186,8 @@ enum class UiPublishError : std::uint8_t {
             return "the engine cannot create a texture";
         case UiPublishError::copy:
             return "the engine cannot copy the image";
+        case UiPublishError::deviceLost:
+            return "the engine's device is lost";
     }
     return "unknown publication error";
 }
@@ -535,6 +543,15 @@ public:
         std::lock_guard lock(core->mutex);
         return core->proofEpoch;
     }
+    /// Whether the engine said that its device is gone; `replaceFactory()` gives another.
+    [[nodiscard]] bool deviceLost() const {
+        std::shared_ptr<UiTextureFactory> factory;
+        {
+            std::lock_guard lock(core->mutex);
+            factory = core->factory;
+        }
+        return factory && factory->deviceLost();
+    }
     /// What the exchange calls when a new device needs a new proof, from any thread: it must only post. Forgotten when the view ends.
     void onProofNeeded(UiViewToken view, std::function<void()> ask) {
         const std::lock_guard calling(core->repaintMutex);
@@ -705,6 +722,9 @@ public:
         } catch (...) {
             failure = UiPublishFailure{UiPublishError::copy, "the engine threw"};
         }
+        const bool lost = failure && factory && factory->deviceLost();
+        if (lost)
+            failure = UiPublishFailure{UiPublishError::deviceLost, {}};
 
         std::expected<UiImageId, UiPublishFailure> result{UiImageId{}};
         bool                                       askAgain = false;
@@ -717,7 +737,7 @@ public:
             const bool overtaken = generation != core->generation || (layer == UiLayer::popup && popupState != core->popupEpoch);
             if (failure) {
                 ++core->statistics.failures;
-                askAgain = !overtaken && !std::exchange(core->repaintAsked, true);
+                askAgain = !lost && !overtaken && !std::exchange(core->repaintAsked, true);  // a lost device: its replacement asks
                 result   = std::unexpected(std::move(*failure));
             } else if (overtaken) {
                 ++core->statistics.abandoned;

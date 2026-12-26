@@ -10,6 +10,25 @@ const eventually = async (predicate, message, {attempts = 200, every = 25} = {})
         await delay(every);
     }
 };
+// What a page that never got ready was doing: its status line, its connection, its preview and the requests it finished.
+const pageState = frame => {
+    const page = frame.contentDocument, view = frame.contentWindow, shown = page?.getElementById('preview')?.contentDocument;
+    return JSON.stringify({status: page?.getElementById('status')?.textContent, connection: view?.webFront?.connection,
+        terminal: Boolean(page?.querySelector('.webfront-terminal-toggle')), preview: shown?.URL, shown: shown?.body?.innerHTML.slice(0, 300),
+        // The path under bind/ is a secret of the connection.
+        requests: view?.performance.getEntriesByType('resource').map(entry =>
+            `${entry.name.replace(location.origin, '').replace(/\/bind\/.*/, '/bind/...')} ${Math.round(entry.startTime)}+${Math.round(entry.duration)} ms`)});
+};
+// Shows a page of the fixtures in `frame` and waits until it is loaded, however long a busy machine takes: the case bounds the
+// run. `session` is a promise of the page (session.mjs), resolved here.
+const openSession = async frame => {
+    const loaded = new Promise(resolve => frame.addEventListener('load', resolve, {once: true}));
+    frame.src = '/fixtures/session.html';
+    document.body.append(frame);
+    await loaded;
+    assert(frame.contentWindow.session, 'The session page did not start');
+    return frame.contentWindow.session;
+};
 const profileNow = performance.now.bind(performance);
 let lastPhase;
 const progress = async message => {
@@ -971,6 +990,9 @@ try {
                 const hanging = tested(['--timeout', '60'], {}, {expect: 'timeout'});
                 await untilReady(started.ready, hanging);
                 assert(clock.pending() === 1, 'Only the frame deadline must remain after preparation');
+                // The scripts of a page run before the browser records that the page itself was received, which the report reads.
+                await eventually(() => document.querySelector('iframe[title="WebFront tests"]')?.contentWindow.performance.getEntriesByType('navigation')[0]?.responseEnd > 0,
+                    'The page of the hanging run was never received');
                 clock.fire(60000);
                 const hung = await hanging;
                 assert(hung.error?.exitCode === 124 && hung.report?.status === 'timeout' && /time limit/.test(hung.error.message), `A hanging run must stop at its time limit: ${hung.error}\nexit code ${hung.error?.exitCode}, report ${JSON.stringify(hung.report)}`);
@@ -1165,7 +1187,7 @@ try {
         document.body.append(audited);
         try {
             await until(() => audited.contentDocument?.querySelector('.webfront-terminal-toggle')
-                && audited.contentDocument.getElementById('preview')?.contentDocument?.getElementById('greet'), 'The audited page did not open its interface');
+                && audited.contentDocument.getElementById('preview')?.contentDocument?.getElementById('greet'), () => `The audited page did not open its interface: ${pageState(audited)}`);
             const view = audited.contentWindow, page = audited.contentDocument;
             await audit(page.getElementById('preview').contentWindow, 'application preview');
             await audit(view, 'page with the terminal collapsed');
@@ -1855,10 +1877,7 @@ try {
         // The session behind the icon, with a terminal this test can type in: a page that mounts it with a preview frame.
         const sessionFrame = document.createElement('iframe');
         sessionFrame.style.cssText = 'position:fixed;left:0;top:0;width:900px;height:600px;border:0;z-index:2147483647;background:#141821';
-        sessionFrame.src = '/fixtures/session.html';
-        document.body.append(sessionFrame);
-        await until(() => sessionFrame.contentWindow?.session, 'The session page did not load');
-        const other = await sessionFrame.contentWindow.session;
+        const other = await openSession(sessionFrame);
         const otherPage = sessionFrame.contentDocument, otherPreview = otherPage.createElement('iframe');
         otherPreview.id = 'preview';
         otherPreview.hidden = true;
@@ -2024,11 +2043,7 @@ try {
         // Sessions: a second browser has its own commands; a long command there does not delay this one, an interruption
         // here does not stop it, and its disconnection does.
         const sessionFrame = document.createElement('iframe');
-        sessionFrame.src = '/fixtures/session.html';
-        document.body.append(sessionFrame);
-        // The session is a promise: its presence is checked, not its resolution.
-        await eventually(() => Boolean(sessionFrame.contentWindow?.session), 'The second session did not load');
-        const second = await sessionFrame.contentWindow.session;
+        const second = await openSession(sessionFrame);
         const secondWait = failure(second.runtime.runLine('wait second', {bridge: second.bridge, cppCommands: second.cppCommands, signal: new AbortController().signal}));
         await waitState('second', 'running');
         const interruptFirst = interruption();
@@ -2439,10 +2454,7 @@ try {
         otherHost.remove();
         // Two pages, each with its own runtime module, write their histories at the same time: no line is lost.
         const historyFrame = document.createElement('iframe');
-        historyFrame.src = '/fixtures/session.html';
-        document.body.append(historyFrame);
-        await eventually(() => Boolean(historyFrame.contentWindow?.session), 'The second page did not load');
-        const page = await historyFrame.contentWindow.session;
+        const page = await openSession(historyFrame);
         const pageTerminal = await page.runtime.mount({bridge: page.bridge, config, terminal: historyFrame.contentDocument.getElementById('terminal'),
             preview: context.preview, onExit: () => {}, fitToElement: false});
         const lines = page => [1, 2, 3, 4, 5].map(index => `echo ${page}${index}`);

@@ -1,0 +1,386 @@
+{
+  "context": {
+    "date": "2026-12-24",
+    "cpu": "AMD Ryzen 9 3900X, 12 cores / 24 threads",
+    "os": "Ubuntu 26.04.1 LTS, Linux 7.0.0-48-generic, x86_64",
+    "compiler": "GCC 16.1.0",
+    "buildType": "Release",
+    "coverage": false,
+    "cef": "156.0.28+g57389f0+chromium-156.0.8078.88",
+    "display": "Xvfb (test/tools/WithDisplay.sh), GPU acceleration as CEF chose it",
+    "method": "Three independent process launches of cef_transport_benchmark; each report is the median of five run means following one warm-up. Summary takes the median of the three reports. `direct` carries strings, `binary` the bytes of an ArrayBuffer (CefBinaryValue). Two virtual machines used about half a core meanwhile."
+  },
+  "summary": [
+    {
+      "direction": "js->cpp",
+      "mode": "sequential",
+      "bytes": 16,
+      "calls": 8000,
+      "html": 114.55,
+      "direct": 76.062,
+      "binary": 80.95
+    },
+    {
+      "direction": "js->cpp",
+      "mode": "concurrent",
+      "bytes": 16,
+      "calls": 8000,
+      "html": 32.038,
+      "direct": 23.138,
+      "binary": 27.013
+    },
+    {
+      "direction": "cpp->js",
+      "mode": "sequential",
+      "bytes": 16,
+      "calls": 8000,
+      "html": 118.264,
+      "direct": 70.921,
+      "binary": 83.814
+    },
+    {
+      "direction": "js->cpp",
+      "mode": "sequential",
+      "bytes": 1024,
+      "calls": 8000,
+      "html": 129.688,
+      "direct": 79.125,
+      "binary": 80.075
+    },
+    {
+      "direction": "js->cpp",
+      "mode": "concurrent",
+      "bytes": 1024,
+      "calls": 8000,
+      "html": 42.488,
+      "direct": 29.163,
+      "binary": 35.062
+    },
+    {
+      "direction": "cpp->js",
+      "mode": "sequential",
+      "bytes": 1024,
+      "calls": 8000,
+      "html": 125.981,
+      "direct": 81.144,
+      "binary": 87.785
+    },
+    {
+      "direction": "js->cpp",
+      "mode": "sequential",
+      "bytes": 32768,
+      "calls": 800,
+      "html": 422.625,
+      "direct": 235.125,
+      "binary": 176.875
+    },
+    {
+      "direction": "js->cpp",
+      "mode": "concurrent",
+      "bytes": 32768,
+      "calls": 800,
+      "html": 205.125,
+      "direct": 110.375,
+      "binary": 117.125
+    },
+    {
+      "direction": "cpp->js",
+      "mode": "sequential",
+      "bytes": 32768,
+      "calls": 800,
+      "html": 385.739,
+      "direct": 261.057,
+      "binary": 146.99
+    }
+  ],
+  "reports": [
+    {
+      "engine": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+      "channel": "CEF",
+      "runs": 5,
+      "shortestBatchMilliseconds": 65.30000001192093,
+      "inFlight": 64,
+      "unit": "microseconds per call, median of run means",
+      "firstCallMilliseconds": {
+        "html": 129.0999999642372,
+        "direct": 122.09999996423721,
+        "bridgeReady": 127.59999996423721
+      },
+      "results": [
+        {
+          "direction": "js->cpp",
+          "mode": "sequential",
+          "bytes": 16,
+          "calls": 8000,
+          "html": 115.86250000447035,
+          "direct": 77.5625,
+          "binary": 83.25
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "concurrent",
+          "bytes": 16,
+          "calls": 8000,
+          "html": 33.1875,
+          "direct": 23.137500002980232,
+          "binary": 27.237499997019768
+        },
+        {
+          "direction": "cpp->js",
+          "mode": "sequential",
+          "bytes": 16,
+          "calls": 8000,
+          "html": 118.95741037500001,
+          "direct": 70.92099575,
+          "binary": 83.8137285
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "sequential",
+          "bytes": 1024,
+          "calls": 8000,
+          "html": 131.77499999850988,
+          "direct": 79.125,
+          "binary": 80.07499999552965
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "concurrent",
+          "bytes": 1024,
+          "calls": 8000,
+          "html": 45.150000005960464,
+          "direct": 28.73750000447035,
+          "binary": 35.0625
+        },
+        {
+          "direction": "cpp->js",
+          "mode": "sequential",
+          "bytes": 1024,
+          "calls": 8000,
+          "html": 127.9800785,
+          "direct": 77.57978387499999,
+          "binary": 84.643351
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "sequential",
+          "bytes": 32768,
+          "calls": 800,
+          "html": 422.74999998509884,
+          "direct": 235.12500002980232,
+          "binary": 181.12500004470348
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "concurrent",
+          "bytes": 32768,
+          "calls": 800,
+          "html": 205.12500002980232,
+          "direct": 107.74999998509884,
+          "binary": 117.12499998509884
+        },
+        {
+          "direction": "cpp->js",
+          "mode": "sequential",
+          "bytes": 32768,
+          "calls": 800,
+          "html": 385.7393975,
+          "direct": 259.41584374999996,
+          "binary": 146.990285
+        }
+      ]
+    },
+    {
+      "engine": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+      "channel": "CEF",
+      "runs": 5,
+      "shortestBatchMilliseconds": 74.10000002384186,
+      "inFlight": 64,
+      "unit": "microseconds per call, median of run means",
+      "firstCallMilliseconds": {
+        "html": 43.59999996423721,
+        "direct": 37.59999996423721,
+        "bridgeReady": 42.5
+      },
+      "results": [
+        {
+          "direction": "js->cpp",
+          "mode": "sequential",
+          "bytes": 16,
+          "calls": 8000,
+          "html": 112.95000000298023,
+          "direct": 76.0625,
+          "binary": 80.95000000298023
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "concurrent",
+          "bytes": 16,
+          "calls": 8000,
+          "html": 31.287500001490116,
+          "direct": 20.462499998509884,
+          "binary": 27.012500002980232
+        },
+        {
+          "direction": "cpp->js",
+          "mode": "sequential",
+          "bytes": 16,
+          "calls": 8000,
+          "html": 118.26418325,
+          "direct": 64.853155125,
+          "binary": 81.3403525
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "sequential",
+          "bytes": 1024,
+          "calls": 8000,
+          "html": 127.77500000596046,
+          "direct": 80.79999999701977,
+          "binary": 81.46249999850988
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "concurrent",
+          "bytes": 1024,
+          "calls": 8000,
+          "html": 42.48750000447035,
+          "direct": 30.13749999552965,
+          "binary": 34.07500000298023
+        },
+        {
+          "direction": "cpp->js",
+          "mode": "sequential",
+          "bytes": 1024,
+          "calls": 8000,
+          "html": 123.2905005,
+          "direct": 83.54154625,
+          "binary": 87.78492812500001
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "sequential",
+          "bytes": 32768,
+          "calls": 800,
+          "html": 420.87499998509884,
+          "direct": 262.3749999701977,
+          "binary": 174.12500001490116
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "concurrent",
+          "bytes": 32768,
+          "calls": 800,
+          "html": 201.25,
+          "direct": 110.37500001490116,
+          "binary": 118.125
+        },
+        {
+          "direction": "cpp->js",
+          "mode": "sequential",
+          "bytes": 32768,
+          "calls": 800,
+          "html": 399.94363375,
+          "direct": 278.3609825,
+          "binary": 156.40652749999998
+        }
+      ]
+    },
+    {
+      "engine": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+      "channel": "CEF",
+      "runs": 5,
+      "shortestBatchMilliseconds": 65.79999995231628,
+      "inFlight": 64,
+      "unit": "microseconds per call, median of run means",
+      "firstCallMilliseconds": {
+        "html": 51.19999998807907,
+        "direct": 45.80000001192093,
+        "bridgeReady": 50
+      },
+      "results": [
+        {
+          "direction": "js->cpp",
+          "mode": "sequential",
+          "bytes": 16,
+          "calls": 8000,
+          "html": 114.54999999701977,
+          "direct": 75.53750000149012,
+          "binary": 77.10000000149012
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "concurrent",
+          "bytes": 16,
+          "calls": 8000,
+          "html": 32.037500001490116,
+          "direct": 25.025000005960464,
+          "binary": 25.850000001490116
+        },
+        {
+          "direction": "cpp->js",
+          "mode": "sequential",
+          "bytes": 16,
+          "calls": 8000,
+          "html": 114.09934112500001,
+          "direct": 75.634453875,
+          "binary": 85.992554875
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "sequential",
+          "bytes": 1024,
+          "calls": 8000,
+          "html": 129.6875,
+          "direct": 77.57500000298023,
+          "binary": 79.51250000298023
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "concurrent",
+          "bytes": 1024,
+          "calls": 8000,
+          "html": 38.912500001490116,
+          "direct": 29.162500001490116,
+          "binary": 40.725000001490116
+        },
+        {
+          "direction": "cpp->js",
+          "mode": "sequential",
+          "bytes": 1024,
+          "calls": 8000,
+          "html": 125.981022,
+          "direct": 81.1442705,
+          "binary": 88.82630474999999
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "sequential",
+          "bytes": 32768,
+          "calls": 800,
+          "html": 422.6250000298023,
+          "direct": 217.99999997019768,
+          "binary": 176.875
+        },
+        {
+          "direction": "js->cpp",
+          "mode": "concurrent",
+          "bytes": 32768,
+          "calls": 800,
+          "html": 214.375,
+          "direct": 125.24999998509884,
+          "binary": 114.12500001490116
+        },
+        {
+          "direction": "cpp->js",
+          "mode": "sequential",
+          "bytes": 32768,
+          "calls": 800,
+          "html": 371.07861125000005,
+          "direct": 261.0571225,
+          "binary": 146.2425325
+        }
+      ]
+    }
+  ]
+}

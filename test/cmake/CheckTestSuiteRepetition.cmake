@@ -107,6 +107,15 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         OR NOT EXISTS "${WORK}/build/test-results-manual.xml")
         message(FATAL_ERROR "A failed display launch must discard only numbered stale reports: ${output}${error}")
     endif()
+    # The display is the same from the first test to the last: its server must not reset when a test leaves it without a client.
+    file(WRITE "${WORK}/xvfb-run" "#!/bin/sh\necho \"$@\" > '${WORK}/display-arguments'\n")
+    file(CHMOD "${WORK}/xvfb-run" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    run_bounded(COMMAND "${CMAKE_COMMAND}" -E env WEBFRONT_TEST_SHARED_DISPLAY=0
+        "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DXVFB_RUN=${WORK}/xvfb-run -P "${ROOT}/test/cmake/RunTestSuite.cmake")
+    file(READ "${WORK}/display-arguments" arguments)
+    if(NOT result EQUAL 0 OR NOT arguments MATCHES " -noreset")
+        message(FATAL_ERROR "The display of the suite resets between two tests: ${arguments}${output}${error}")
+    endif()
 endif()
 
 # A label exclusion leaves out the tests carrying it, and only them.

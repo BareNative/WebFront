@@ -122,7 +122,7 @@ namespace vulkan {
 
 /// @brief Draws the scene with a compute shader into the images of an `ImageSink` (`SurfaceKind::imageSink`): the `target` of
 /// `submit()`. Loads Vulkan 1.2 at run time; `probe()` says why it cannot.
-class VulkanDmabufEngine final : public Engine {
+class VulkanDmabufEngine final : public TargetEngine {
 public:
     using Format = webfront::graphics::DmabufFormat;
 

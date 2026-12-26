@@ -40,6 +40,8 @@ namespace nativerender {
 
 namespace gtkstage {
 
+using App = webfront::WebFrontWithFrontend<ServerOnlyFrontend>;
+
 struct Options {
     double        seconds{0};  ///< 0: until the window is closed.
     std::uint32_t load{1};
@@ -54,6 +56,8 @@ struct Options {
     std::string probePage{};  ///< Replaces the page of the overlay's proof: for a test of its refusal.
     /// Told why when the proof refused the overlay: a run that ends with 77 for another reason never calls it.
     std::function<void(const std::string&)> refused{};
+    /// Told each frame of the engine, on its own threads: for a measure.
+    std::function<void(const FrameEvent&)> observe{};
     /// Prints the cadence of the engine and, where the compositor reports it, of the window.
     bool report{false};
     /// When above 0, the window's size without the panel, so that both layouts render a scene of the same size: the panel
@@ -62,49 +66,11 @@ struct Options {
     int sceneHeight{0};
     /// Empty, or a directory where the measures of `report` are written as JSON and CSV (docs/PRESENTATION_MEASURE.md).
     std::string output{};
+    /// A directory whose `index.html` replaces the scene's interface, what follows its address, and the functions it calls.
+    std::filesystem::path     documentRoot{};
+    std::string               fragment{};
+    std::function<void(App&)> functions{};
 };
-
-/// Added to the page of the commands when it is drawn over the scene: nothing opaque but the controls themselves.
-inline const std::string hudPage = R"js(
-(() => {
-    for (const element of [document.documentElement, document.body]) element.style.background = "transparent";
-    document.documentElement.style.colorScheme = "normal";
-    for (const child of document.body.children)
-        if (child.id !== "native-scene" && child.tagName !== "SCRIPT") child.style.display = "none";
-})();
-)js";
-
-/// The animated HUD: an element that moves at every frame of the page.
-inline const std::string animatedHudPage = R"js(
-(() => {
-    const mark = document.body.appendChild(document.createElement("div"));
-    mark.id = "hud-mark";
-    mark.style.cssText = "position:fixed;right:24px;top:24px;width:56px;height:56px;border-radius:50%;background:rgba(255,190,40,.8);pointer-events:none";
-    window.hudTicks = 0;
-    (function tick() {
-        mark.style.transform = `translateX(${-(++window.hudTicks % 120)}px)`;
-        requestAnimationFrame(tick);
-    })();
-})();
-)js";
-
-/// Added to the page of this stage: a button and F11 that put the window in full screen and back (#1051).
-inline const std::string fullscreenPage = R"js(
-(() => {
-    const box = document.querySelector("#native-scene .box");
-    const button = Object.assign(document.createElement("button"), {type: "button", name: "fullscreen", textContent: "Full screen (F11)"});
-    const toggle = () => webFront.cppFunction("window.fullscreen")().catch((error) => {
-        document.querySelector("#native-scene [name=error]").textContent = String(error && error.message || error);
-    });
-    button.onclick = toggle;
-    addEventListener("keydown", (event) => {
-        if (event.key !== "F11") return;
-        event.preventDefault();
-        if (!event.repeat) toggle();
-    });
-    box.append(button);
-})();
-)js";
 
 /// The command of that button. The window is the interface thread's: the call completes there.
 inline webfront::ResultTask<void> toggleFullscreen(webfront::frontend::UIExecutor loop, std::weak_ptr<webfront::frontend::gtksurface::Window> target) {
@@ -277,7 +243,7 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
     using namespace std::chrono_literals;
     namespace gfx = webfront::graphics;
     namespace gtk = webfront::frontend::gtksurface;
-    using App     = webfront::WebFrontWithFrontend<ServerOnlyFrontend>;
+    using App     = gtkstage::App;
 
     auto               run = options;  // the mode becomes the panel's when the overlay is refused and a fallback was asked for
     gtkstage::Measures measures;       // before the engine and the presenter, which report into it
@@ -369,8 +335,12 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
                                            },
                                            {run.mode}};  // the layout is chosen when the window is made
     TelemetryHub<App>             hub;
-    App                           app{webfront::WebFrontConfig{.port = "0"}};
+    App                           app{
+        webfront::WebFrontConfig{.port = "0", .documentRoot = run.documentRoot}
+    };
     install(app, commands, hub);
+    if (run.functions)
+        run.functions(app);
     app.cppFunction("window.fullscreen",
                     [loop = window->interfaceLoop().executor(), target = std::weak_ptr<gtk::Window>{window}](App::UI ui) -> webfront::ResultTask<void> {
                         // Only the view this application mounted moves its window: not a browser that reaches the server.
@@ -378,18 +348,11 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
                             throw std::runtime_error("only the view of the window can change it");
                         return gtkstage::toggleFullscreen(loop, target);
                     });
-    const auto page = [mode = run.mode] {
-        auto script = scenePage + "document.querySelector('#native-scene [name=mode]').selectedIndex = " + std::to_string(static_cast<int>(mode)) + ";";
-        if (mode != Mode::panel)
-            script += gtkstage::hudPage;
-        if (mode == Mode::animatedHud)
-            script += gtkstage::animatedHudPage;
-        script += gtkstage::fullscreenPage;
-        return script;
-    }();
-    app.onUIStarted([page](App::UI ui) {  // a copy: the server outlives this scope's later objects
-        ui.addScript(page);
-    });
+    const auto page = stagePage(run.mode);
+    if (run.documentRoot.empty())
+        app.onUIStarted([page](App::UI ui) {  // a copy: the server outlives this scope's later objects
+            ui.addScript(page);
+        });
     app.start();  // the server only: the window is ours
     const auto port = ServerOnlyFrontend::port();
     if (port.empty()) {
@@ -409,7 +372,7 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
         };
     else
         attach.capabilities = {.preferred = copy, .fallbacks = {}};
-    attach.url     = "http://127.0.0.1:" + port + "/";
+    attach.url     = "http://127.0.0.1:" + port + (run.documentRoot.empty() ? "/" : "/index.html") + run.fragment;
     attach.proofs  = app.viewProofs();
     auto attaching = gfx::attachDesktop(window->interfaceLoop().executor(), window, std::move(attach));
     while (attaching.wait_for(0s) != std::future_status::ready)
@@ -434,7 +397,9 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
     presenting.height        = 0;
     presenting.frameInterval = std::chrono::microseconds{static_cast<long>(1e6 / run.rate)};
     presenting.publish       = hub.publisher();
-    if (run.report)
+    if (run.observe)
+        presenting.observe = run.observe;
+    else if (run.report)
         presenting.observe = [&measures](const FrameEvent& event) {
             const std::scoped_lock lock{measures.mutex};
             if (measures.frames.size() < 100'000)

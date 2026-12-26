@@ -11,10 +11,14 @@
 // application that may add its own pages and C++ callbacks. webfront-wf (WebFrontWf.cpp) is the plain driver; the
 // browser integration test (JasmineTest.cpp) adds the callbacks its specs call and checks what C++ observed.
 //
+// Several commands separated by `--then` run one after the other in the same page, as in a terminal, up to the first that fails:
+// a journey pays for one start of the browser and of the environment (#966). The report is that of the last command run.
+//
 // Exit status: the command's own status; 64 usage; 70 bootstrap failure (archive missing, wrong integrity, incompatible
 // protocol or API); 71 time limit of the driver, with the stage `wf test` reached when it ran; 72 the browser closed without
 // a result; 73 the window did not close when the driver asked (the command's output and report are written first, with where
-// the close got to and, on Windows, a memory dump).
+// the close got to and, on Windows, a memory dump); 74 the application did not shut down once its window had closed (the same,
+// with the stacks of its threads on macOS).
 
 #pragma once
 
@@ -28,16 +32,21 @@
 #include <webfront/utils/Json.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -52,6 +61,8 @@
     #include <dbghelp.h>
     #include <windows.h>
     #pragma comment(lib, "dbghelp.lib")
+#elif defined(__APPLE__)
+    #include <unistd.h>
 #endif
 
 namespace webfront::testdriver {
@@ -135,6 +146,7 @@ inline constexpr int bootstrapStatus = 70;
 inline constexpr int timeoutStatus   = 71;
 inline constexpr int noResultStatus  = 72;
 inline constexpr int windowStatus    = 73;
+inline constexpr int shutdownStatus  = 74;
 
 struct Options {
     std::filesystem::path                project;
@@ -143,6 +155,8 @@ struct Options {
     std::optional<std::filesystem::path> registryDirectory;
     std::string                          manifestDirectory;
     std::optional<std::filesystem::path> report;
+    std::optional<std::filesystem::path> inputs;
+    std::optional<std::filesystem::path> outputDirectory;
     std::chrono::seconds                 timeout{600};
     std::optional<std::chrono::seconds>  commandTimeout;
     std::vector<std::string>             command;
@@ -157,6 +171,18 @@ struct UsageError : std::invalid_argument {
 inline void requireProject(const Options& options) {
     if (!std::filesystem::is_directory(options.project))
         throw UsageError("Project directory not found: " + options.project.string());
+}
+
+/// The commands of the line: split at each `--then`.
+inline std::vector<std::vector<std::string>> splitCommands(const std::vector<std::string>& words) {
+    std::vector<std::vector<std::string>> commands(1);
+    for (const auto& word : words) {
+        if (word == "--then")
+            commands.emplace_back();
+        else
+            commands.back().push_back(word);
+    }
+    return commands;
 }
 
 inline Options parse(int argc, char** argv) {
@@ -185,6 +211,10 @@ inline Options parse(int argc, char** argv) {
             options.manifestDirectory = value();
         else if (argument == "--report")
             options.report = value();
+        else if (argument == "--inputs")
+            options.inputs = value();
+        else if (argument == "--output-dir")
+            options.outputDirectory = value();
         else if (argument == "--timeout" || argument == "--command-timeout") {
             const auto& seconds     = value();
             long        parsed      = 0;
@@ -211,8 +241,17 @@ inline Options parse(int argc, char** argv) {
             throw UsageError("--manifest-dir expects a relative '/'-separated directory without '..'");
         }
     }
-    if (options.command.empty())
+    if (std::ranges::any_of(splitCommands(options.command), &std::vector<std::string>::empty))
         throw UsageError("A wf command is required");
+    if (options.environment == "sources" && !options.integrity) {
+#ifdef WEBFRONT_SOURCES_ENVIRONMENT
+        // Its integrity is in the provision.json written beside it, which run() reads.
+        options.environment = std::filesystem::path(WEBFRONT_SOURCES_ENVIRONMENT) / "environment.tgz";
+        return options;
+#else
+        throw UsageError("This driver was built without the path of the environment of the sources");
+#endif
+    }
     if (options.environment.has_value() != options.integrity.has_value())
         throw UsageError("--environment and --integrity go together");
 #if defined(WEBFRONT_BOOTSTRAP_ARCHIVE) && defined(WEBFRONT_BOOTSTRAP_INTEGRITY)
@@ -224,6 +263,22 @@ inline Options parse(int argc, char** argv) {
     if (!options.environment)
         throw UsageError("Pass --environment and --integrity: no bootstrap archive was provisioned at build time");
     return options;
+}
+
+/// The integrity that the build of an environment wrote beside its archive.
+inline std::string provisionedIntegrity(const std::filesystem::path& archive) {
+    std::ostringstream text;  // not istreambuf_iterator, in which GCC 13 sees a null pointer once it is inlined
+    text << std::ifstream(archive.parent_path() / "provision.json", std::ios::binary).rdbuf();
+    const std::string content = text.str();
+    std::string       integrity;
+    json::Reader      reader{content};
+    reader.object([&](const std::string& key) {
+        if (key == "integrity")
+            integrity = reader.string();
+        else
+            reader.skipValue();
+    });
+    return integrity;
 }
 
 // Where DriverFS finds what it serves: a filesystem provider is built from the project directory alone, and this process
@@ -390,11 +445,41 @@ inline constexpr auto driverScript = R"JS(
             throw Object.assign(new Error('Bootstrap failed: this developer environment has no non-interactive mode'), {bootstrap: true});
         config.starters = Object.fromEntries(Object.entries(environment.starters ?? {}).map(([name, value]) =>
             [name, {url: new URL(value.archive, new URL(config.environment, location.href)).href, integrity: value.integrity}]));
-        const argv = JSON.parse(await report('wf.arguments'));
-        await report('wf.commandStarted');
-        await runtime.runNonInteractive(argv, {bridge: webFront, config, createFrame, preview: document.getElementById('preview'),
-            signal: new AbortController().signal, write: () => {}, onExit: () => {},
-            reporter: json => report('wf.result', JSON.parse(json).exitCode, json)});
+        const commands = JSON.parse(await report('wf.arguments'));
+        // For a build: the files of the project the commands read (--inputs), so that it runs them again when one changes,
+        // and what they generate written out of the project (--output-dir). The cache that wf manages is neither.
+        const managed = path => path.startsWith('.webfront/');
+        const [records, redirects] = await report('wf.buildOptions');
+        const inputs = new Set();
+        const mark = 'output:';
+        const intercepted = {
+            read: call => async (path, ...rest) => {
+                const bytes = await call(path, ...rest);
+                if (!managed(path)) inputs.add(path);
+                return bytes;
+            },
+            begin: call => async (path, ...rest) => managed(path) ? call(path, ...rest) : mark + await report('wf.output.begin', path, ...rest)};
+        intercepted.beginNew = intercepted.begin;
+        for (const step of ['write', 'commit', 'abort'])
+            intercepted[step] = call => (id, ...rest) => id.startsWith(mark) ? report(`wf.output.${step}`, id.slice(mark.length), ...rest) : call(id, ...rest);
+        const bridge = !records && !redirects ? webFront : Object.create(webFront, {cppFunction: {value: name => {
+            const call = webFront.cppFunction(name);
+            const step = name.replace(/^webfront\.developer\./, '');
+            return step !== name && Object.hasOwn(intercepted, step) && (redirects || step === 'read') ? intercepted[step](call) : call;
+        }}});
+        for (const [index, argv] of commands.entries()) {
+            let status, result;
+            await report('wf.commandStarted', argv[0]);
+            await runtime.runNonInteractive(argv, {bridge, config, createFrame, preview: document.getElementById('preview'),
+                signal: new AbortController().signal, write: () => {}, onExit: () => {},
+                reporter: json => { status = JSON.parse(json).exitCode; result = json; }});
+            if (status !== 0 || index === commands.length - 1) {
+                if (records) await report('wf.inputs', [...inputs].sort().join('\n'));
+                await report('wf.result', status, result);
+                break;
+            }
+            await report('wf.step', result);
+        }
     } catch (error) {
         await report('wf.bootstrapFailed', String(error?.message ?? error)).catch(() => {});
     } finally { stop(); }
@@ -453,9 +538,32 @@ inline std::string closeFailureReport(bool                 hasResult,
     return text + "Close stages of the window, from the first request:\n" + std::string(stages);
 }
 
-/// A dump of the threads of this process, for a failure that cannot be reproduced on demand. It goes to the directory the
-/// build gave the driver (`WEBFRONT_DRIVER_DUMP_DIRECTORY`, which CI retains); returns what was done, empty where the
-/// system or the build gives no way to.
+/// How long the application may take to end its tasks once its window closed: far beyond what a loaded machine needs, and
+/// within the limit CTest gives a case, which would end the process without a word.
+inline constexpr std::chrono::seconds shutdownPatience{20};
+
+/// Whether `done` was requested before `patience` elapsed.
+inline bool endedWithin(std::stop_token done, std::chrono::steady_clock::duration patience) {
+    std::mutex                  mutex;
+    std::condition_variable_any wake;
+    std::unique_lock            lock{mutex};
+    wake.wait_for(lock, done, patience, [] {
+        return false;
+    });
+    return done.stop_requested();
+}
+
+/// What is known when the application did not shut down: the command's result, which is not lost with the process.
+inline std::string shutdownFailureReport(bool hasResult, int status, std::string_view failure, std::chrono::seconds waited) {
+    return "The application did not shut down within " + std::to_string(waited.count()) + " s of the end of its window (status "
+           + std::to_string(shutdownStatus) + "): a task of the server is still running or waiting\n"
+           + (hasResult ? "The command had ended with status " + std::to_string(status) + "\n"
+                        : "The command had no result" + (failure.empty() ? std::string{} : ": " + std::string(failure)) + "\n");
+}
+
+/// A dump of the threads of this process, for a failure that cannot be reproduced on demand. On Windows it goes to the
+/// directory the build gave the driver (`WEBFRONT_DRIVER_DUMP_DIRECTORY`, which CI retains) and what was done is returned; on
+/// macOS the stacks themselves are, as `sample` prints them. Empty where the system or the build gives no way to.
 inline std::string dumpProcess() {
 #if defined(_WIN32) && defined(WEBFRONT_DRIVER_DUMP_DIRECTORY)
     std::error_code             error;
@@ -469,6 +577,16 @@ inline std::string dumpProcess() {
     const auto written = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, kind, nullptr, nullptr, nullptr);
     CloseHandle(file);
     return written ? "Dump written to " + path.string() : "No dump: MiniDumpWriteDump failed for " + path.string();
+#elif defined(__APPLE__)
+    const auto command = "/usr/bin/sample " + std::to_string(::getpid()) + " 1 -mayDie 2>&1";
+    auto*      sample  = ::popen(command.c_str(), "r");
+    if (!sample)
+        return "No stacks: cannot start sample";
+    std::string text;
+    for (std::array<char, 4096> part{}; const auto read = std::fread(part.data(), 1, part.size(), sample);)
+        text.append(part.data(), read);
+    ::pclose(sample);
+    return text.substr(0, text.find("Binary Images:"));
 #else
     return {};
 #endif
@@ -478,6 +596,13 @@ inline std::string jsonArray(const std::vector<std::string>& items) {
     std::string json = "[";
     for (const auto& item : items)
         json += (json.size() > 1 ? "," : "") + webfront::json::quote(item);
+    return json + "]";
+}
+
+inline std::string jsonArrays(const std::vector<std::vector<std::string>>& commands) {
+    std::string json = "[";
+    for (const auto& command : commands)
+        json += (json.size() > 1 ? "," : "") + jsonArray(command);
     return json + "]";
 }
 
@@ -499,6 +624,13 @@ inline void printOutput(const std::string& json) {
         else
             reader.skipValue();
     });
+}
+
+/// Where the engine proves its views, only the driver's own writes the files a build asked for, as for those of the project.
+template <typename Frontend, typename UI>
+void requireDriverPage(UI& ui) {
+    if (frontend::providesViewProof<Frontend>() && !ui.isLocalClient())
+        throw std::runtime_error("The driver writes its files for its own page only");
 }
 
 /// An application that adds nothing to the driver: no page, no callback, the status of the command.
@@ -532,6 +664,8 @@ int run(const Options& options, Setup&& setup = {}) {
     static_assert(frontend::CanRequestClose<DriverFrontend<Frontend>>, "The driver closes its window with requestClose()");
     if (!std::filesystem::is_regular_file(*options.environment)) {
         std::cerr << "Bootstrap environment archive not found: " << *options.environment << '\n';
+        if (!options.integrity)
+            std::cerr << "Build it from the sources first: ctest --test-dir <build> -R '^SelfBuild$'\n";
         return bootstrapStatus;
     }
     if (!std::filesystem::is_directory(options.project)) {
@@ -542,6 +676,8 @@ int run(const Options& options, Setup&& setup = {}) {
     if (sources().registry)
         sources().registry = std::filesystem::canonical(*sources().registry);
 
+    const auto integrity = options.integrity ? *options.integrity : provisionedIntegrity(*options.environment);
+
     const auto started = std::chrono::steady_clock::now();
     const auto phase   = [&](std::string_view name) {
         std::cout << "driver " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() << "ms " << name << std::endl;
@@ -551,17 +687,54 @@ int run(const Options& options, Setup&& setup = {}) {
     webfront::WebFrontConfig config{.port = "0", .remoteFileTransport = webfront::RemoteFileTransport::loopbackAttested};
     if constexpr (requires { setup.configureApplication(config); })
         setup.configureApplication(config);
-    App  app{options.project, std::move(config)};
-    bool commandStarted = false;
-    app.cppFunction("wf.commandStarted", [&] {
-        if (std::exchange(commandStarted, true))
-            throw std::runtime_error("Unexpected single-command start");
+    App         app{options.project, std::move(config)};
+    const auto  commands        = splitCommands(options.command);
+    std::size_t commandsStarted = 0;
+    app.cppFunction("wf.commandStarted", [&](std::string name) {
+        if (commandsStarted++ == commands.size())
+            throw std::runtime_error("More commands started than the driver was given");
         if (options.commandTimeout)
             deadlines.beginCase(*options.commandTimeout);
-        phase("begin command");
+        phase("begin command " + name);
     });
-    app.cppFunction("wf.arguments", [arguments = jsonArray(options.command)] {
+    app.cppFunction("wf.arguments", [arguments = jsonArrays(commands)] {
         return arguments;
+    });
+    app.cppFunction("wf.buildOptions", [chosen = std::tuple{options.inputs.has_value(), options.outputDirectory.has_value()}] {
+        return chosen;
+    });
+    // What the commands generate, when it goes to a directory of the build instead of the project.
+    if (options.outputDirectory) {
+        std::filesystem::create_directories(*options.outputDirectory);
+        const auto output = std::make_shared<webfront::developer::Store>(std::filesystem::canonical(*options.outputDirectory));
+        using Caller      = typename App::UI;
+        app.cppFunction("wf.output.begin", [output](Caller ui, std::string path, bool directory) {
+            requireDriverPage<Frontend>(ui);
+            return output->beginReplacing(std::move(path), directory);
+        });
+        app.cppFunction("wf.output.write", [output](Caller ui, std::string id, std::string path, std::uint64_t offset, std::vector<std::uint8_t> bytes) {
+            requireDriverPage<Frontend>(ui);
+            output->write(std::move(id), std::move(path), offset, std::move(bytes));
+        });
+        app.cppFunction("wf.output.commit", [output](Caller ui, std::string id) {
+            requireDriverPage<Frontend>(ui);
+            output->commit(std::move(id));
+        });
+        app.cppFunction("wf.output.abort", [output](Caller ui, std::string id) {
+            requireDriverPage<Frontend>(ui);
+            output->abort(std::move(id));
+        });
+    }
+    app.cppFunction("wf.inputs", [&options](typename App::UI ui, std::string paths) {
+        requireDriverPage<Frontend>(ui);
+        std::ofstream file(options.inputs.value(), std::ios::binary | std::ios::trunc);
+        file << paths << '\n';
+        if (!file.flush())
+            throw std::runtime_error("Cannot write the list of inputs " + options.inputs->string());
+    });
+    // The output of a command that another follows; the last one's is printed once the window closed.
+    app.cppFunction("wf.step", [](std::string json) {
+        printOutput(json);
     });
     app.cppFunction("wf.result", [&outcome](double exitCode, std::string json) {
         outcome.result(static_cast<int>(exitCode), std::move(json));
@@ -583,7 +756,7 @@ int run(const Options& options, Setup&& setup = {}) {
     setup.configure(app);
     app.bootstrap("developer",
                   {.environment       = "/driver/environment.tgz",
-                   .integrity         = *options.integrity,
+                   .integrity         = integrity,
                    .registry          = options.registryDirectory ? std::optional<std::string>{"/driver/registry/"} : std::nullopt,
                    .manifestDirectory = options.manifestDirectory});
 
@@ -593,6 +766,32 @@ int run(const Options& options, Setup&& setup = {}) {
         if (!std::exchange(injected, true))
             ui.addScript(driverScript);
     });
+    // Ends the process on a step that may never return: what is known is said, and kept, from here before that.
+    const auto abandon = [&](int status, const std::function<std::string(bool, int, const std::string&)>& describe) {
+        int         commandStatus = noResultStatus;
+        bool        hasResult     = false;
+        std::string json, failure;
+        outcome.inspect([&](bool, int code, bool result, const std::string& resultJson, const std::string& reason) {
+            commandStatus = code;
+            hasResult     = result;
+            json          = resultJson;
+            failure       = reason;
+        });
+        std::cerr << describe(hasResult, commandStatus, failure);
+        if (hasResult) {
+            try {
+                printOutput(json);
+                writeReport(options, json);
+            } catch (const std::exception& error) {
+                std::cerr << error.what() << '\n';
+            }
+        }
+        if (const auto dump = dumpProcess(); !dump.empty())
+            std::cerr << dump << '\n';
+        std::cout.flush();
+        std::cerr.flush();
+        std::_Exit(status);
+    };
     // Closes the window when the page is done or a time limit elapses; ends the process if the window does not follow.
     std::jthread closer([&](std::stop_token shown) {
         if (deadlines.expired(shown))
@@ -608,37 +807,24 @@ int run(const Options& options, Setup&& setup = {}) {
                 },
                 10s))
             return;
-        // show() has not returned and may never: what is known is said, and kept, from here before ending the process.
-        int         status    = noResultStatus;
-        bool        hasResult = false;
-        std::string json, failure;
-        outcome.inspect([&](bool, int code, bool result, const std::string& resultJson, const std::string& reason) {
-            status    = code;
-            hasResult = result;
-            json      = resultJson;
-            failure   = reason;
+        abandon(windowStatus, [&](bool hasResult, int status, const std::string& failure) {
+            return closeFailureReport(hasResult, status, failure, attempts, 10s, webfront::frontend::detail::closeTrace().describe(asked));
         });
-        std::cerr << closeFailureReport(hasResult, status, failure, attempts, 10s, webfront::frontend::detail::closeTrace().describe(asked));
-        if (hasResult) {
-            try {
-                printOutput(json);
-                writeReport(options, json);
-            } catch (const std::exception& error) {
-                std::cerr << error.what() << '\n';
-            }
-        }
-        if (const auto dump = dumpProcess(); !dump.empty())
-            std::cerr << dump << '\n';
-        std::cout.flush();
-        std::cerr.flush();
-        std::_Exit(windowStatus);
     });
     phase("begin browser");
     app.show();
     phase("end browser / begin shutdown");
     closer.request_stop();
     closer.join();  // no requestClose() may still run when shutdown() starts
-    app.shutdown();
+    {
+        std::jthread watch([&](std::stop_token done) {
+            if (!endedWithin(done, shutdownPatience))
+                abandon(shutdownStatus, [](bool hasResult, int status, const std::string& failure) {
+                    return shutdownFailureReport(hasResult, status, failure, shutdownPatience);
+                });
+        });
+        app.shutdown();
+    }
     phase("end shutdown");
 
     int         status    = noResultStatus;
@@ -681,9 +867,11 @@ int main(int argc, char** argv, std::string_view program, Setup&& setup = {}) {
 #endif
         return run<Frontend>(parse(argc, argv), std::forward<Setup>(setup));
     } catch (const UsageError& error) {
-        std::cerr << program << ": " << error.what() << "\nUsage: " << program << " --project <dir> [--environment <archive> --integrity <sha512-...>] "
-                  << "[--registry-dir <dir>] [--report <file>] [--timeout <seconds>] [--command-timeout <seconds>] [--] <wf command> "
-                     "[arguments...]\n";
+        std::cerr << program << ": " << error.what() << "\nUsage: " << program
+                  << " --project <dir> [--environment <archive> --integrity <sha512-...> | --environment sources] "
+                  << "[--registry-dir <dir>] [--manifest-dir <dir>] [--report <file>] [--inputs <file>] [--output-dir <dir>] [--timeout <seconds>] "
+                     "[--command-timeout <seconds>] [--] <wf command> "
+                     "[arguments...] [--then <wf command> [arguments...]]...\n";
         return usageStatus;
     } catch (const std::exception& error) {
         std::cerr << program << ": " << error.what() << '\n';

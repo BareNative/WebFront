@@ -3,7 +3,7 @@
 // Created: 2026-12-17
 //
 // WebFront — examples
-// Role: The compute shader of the macOS engine of the native rendering example: BoingScene.comp in Metal Shading Language.
+// Role: The compute shaders of the macOS engines of the native rendering example: BoingScene.comp and GlassPanel.comp in Metal.
 // Thread: worker-safe | Alloc: unrestricted
 // LLM: compiled by the engine at run time; boing::pixel() is the reference, the surface test `gpu-frame` compares them
 
@@ -168,6 +168,44 @@ kernel void boing(device uint* pixels [[buffer(0)]], constant Scene& scene [[buf
     }
     float3 shown = min(sqrt(sum), float3(1.0));  // gamma 2
     pixels[at.y * scene.size.x + at.x] = pack_float_to_unorm4x8(float4(shown.z, shown.y, shown.x, 1.0));
+}
+)msl";
+
+/// The frosted glass under a panel of the page (GlassPanel.comp; its reference is in GlassPanel.hpp). Its entry point is `glass`: the
+/// image in buffer 0, `Panel` in buffer 1, the copy of the image it reads in buffer 2.
+inline constexpr std::string_view glassShader = R"msl(#include <metal_stdlib>
+using namespace metal;
+
+struct Panel {
+    float4 box;   // x, y, width, height, in pixels of the image
+    float4 look;  // x: radius of the corners, y: opacity, z: radius of the blur, w: how much of the light goes through
+    uint4  size;  // x: width, y: height of the image, z, w: the pixel where the panel starts
+};
+
+constant int   samples = 48;
+constant float turn    = 2.39996323;  // the golden angle: the samples fill the disc evenly
+
+kernel void glass(device uint* pixels [[buffer(0)]], constant Panel& panel [[buffer(1)]], const device uint* source [[buffer(2)]],
+                  uint2 place [[thread_position_in_grid]]) {
+    uint2 at = place + panel.size.zw;
+    if (at.x >= panel.size.x || at.y >= panel.size.y)
+        return;
+    float2 centre  = float2(at) + 0.5;
+    float2 half_   = panel.box.zw * 0.5;
+    float2 outside = abs(centre - panel.box.xy - half_) - half_ + panel.look.x;
+    float  away    = length(max(outside, float2(0.0))) + min(max(outside.x, outside.y), 0.0) - panel.look.x;
+    float  shown   = clamp(0.5 - away, 0.0, 1.0) * panel.look.y;
+    if (shown <= 0.0)
+        return;
+    float4 sum = float4(0.0);
+    for (int i = 0; i < samples; ++i) {
+        float reach = panel.look.z * sqrt((float(i) + 0.5) / float(samples)), angle = float(i) * turn;
+        int2  from  = clamp(int2(floor(centre + reach * float2(cos(angle), sin(angle)))), int2(0), int2(panel.size.xy) - 1);
+        sum += unpack_unorm4x8_to_float(source[uint(from.y) * panel.size.x + uint(from.x)]);
+    }
+    uint   index   = at.y * panel.size.x + at.x;
+    float4 glassy  = float4(sum.rgb / float(samples) * panel.look.w, 1.0);
+    pixels[index] = pack_float_to_unorm4x8(mix(unpack_unorm4x8_to_float(pixels[index]), glassy, shown));
 }
 )msl";
 

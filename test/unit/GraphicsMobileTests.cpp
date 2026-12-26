@@ -380,3 +380,57 @@ const Scenario twoScenes{
             require(right.container->resources().surfaces == 0);
         }
     }};
+
+const Scenario waitsForItsOwnSurface{"The wait of a host is for the surface it lent, wherever the session is by then", {"graphics"}, [] {
+                                         Application application;
+                                         Host        first;
+                                         auto        session = application.attach(first, nullptr);
+                                         first.surfaceCreated(screen(400, 800, 2));
+                                         Engine engine{.surface = session.surface(), .frame = {}};
+                                         require(engine.begin());
+
+                                         given("a surface still lent out", [&] {
+                                             require(first.events->awaitRelease(first.generation, 1s) == IdleStatus::presenting);
+                                             std::optional<std::expected<IdleStatus, SessionError>> abroad;
+                                             onEngineThread([&] {
+                                                 abroad = first.events->awaitRelease(first.generation, 1s);
+                                             });
+                                             require(abroad.has_value() && !abroad->has_value());
+                                             require(abroad->error() == SessionError::wrongThread);
+                                         });
+                                         when("the session leaves for a container whose surface the engine may borrow", [&] {
+                                             Host second;
+                                             require(session.remount(second.container).has_value());
+                                             second.listen();
+                                             second.surfaceCreated(screen(800, 400, 2));
+                                             require(session.surface().snapshot().presentable());
+
+                                             then("the first host waits for its own only, which is released on the interface thread", [&] {
+                                                 require(session.awaitIdle(1ms) == IdleStatus::presenting);
+                                                 require(first.events->awaitRelease(first.generation, 1ms) == IdleStatus::timedOut);
+                                                 requireEqual(first.container->resources().surfaces, 1U);
+                                                 engine.end();
+                                                 require(first.events->awaitRelease(first.generation, 1s) == IdleStatus::idle);
+                                                 requireEqual(first.container->resources().surfaces, 0U);
+                                                 requireEqual(engine.abandoned, 1);
+                                                 require(session.surface().snapshot().presentable());
+                                             });
+                                         });
+                                         when("the host only suspends it, as a scene that goes to the background", [&] {
+                                             require(first.events->suspend().has_value());
+                                             require(first.events->awaitRelease(first.generation, 1ms) == IdleStatus::timedOut);
+                                             engine.end();
+                                             then("it is idle once nobody borrows it, and is lent again after the resumption", [&] {
+                                                 require(first.events->awaitRelease(first.generation, 10s) == IdleStatus::idle);
+                                                 requireEqual(first.container->resources().surfaces, 1U);
+                                                 require(first.events->resume().has_value());
+                                                 require(session.surface().snapshot().presentable());
+                                                 requireEqual(session.surface().snapshot().generation, first.generation);
+                                             });
+                                         });
+                                         then("a generation that is not lent any more is not waited for", [&] {
+                                             require(first.events->surfaceLost(first.generation, "surfaceDestroyed").has_value());
+                                             engine.end();
+                                             require(first.events->awaitRelease(first.generation, 10s) == IdleStatus::idle);
+                                         });
+                                     }};

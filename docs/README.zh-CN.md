@@ -95,18 +95,20 @@ WebFront 是一个 C++ UI 框架，用来构建现代、响应式的界面。它
 
 ## 平台与部署
 
+> **请先使用原生窗口和系统自带的 Web 引擎**：Linux 上为 WebKitGTK，macOS 上为 WKWebView，Windows 上为 WebView2。无需下载浏览器，也无需随应用分发浏览器。**CEF 是最后的选择**：只有经过验证的需求排除了系统引擎时才启用，并写明是哪项需求。缺少系统软件包不算这样的需求：请安装它。
+
 | 目标平台 | 界面选项 | 验证范围 |
 | --- | --- | --- |
-| Windows | 系统浏览器、原生 WebView2、可选 CEF | MSVC 桌面 CI。WebView2 需要 Evergreen 运行时 |
-| macOS 13.3 及以上（原生窗口） | 系统浏览器、系统 WKWebView、可选 CEF | AppleClang 桌面 CI |
-| Linux | 系统浏览器、原生 WebKitGTK 6.0、可选 CEF | GCC 桌面 CI，另有 Clang 扩展验证 |
+| Windows | 原生 WebView2、系统浏览器；CEF（最后的选择） | MSVC 桌面 CI。WebView2 需要 Evergreen 运行时 |
+| macOS 13.3 及以上（原生窗口） | 系统 WKWebView、系统浏览器；CEF（最后的选择） | AppleClang 桌面 CI |
+| Linux | 原生 WebKitGTK 6.0、系统浏览器；CEF（最后的选择） | GCC 桌面 CI，另有 Clang 扩展验证 |
 | iPhone 与 iPad（iOS 16.4+） | UIKit 下的系统 WKWebView，不使用套接字 | **仅模拟器**（CI `ios-simulator`，S3 级）；尚无真机通过验证；见 [iOS 指南](IOS.md) |
 | Android（API 28+） | `Activity` 中的系统 WebView，不使用套接字，不需要权限；提供宿主与头文件的 AAR | **CI 中的模拟器**（`android-emulator`、`android-direct-view`、`android-life`，S3 级）以及**一台手动验证的平板**（Android 13，arm64）；没有其他设备；见 [Android](#android) |
-| Linux ARM64 / NVIDIA Jetson | 系统浏览器，以及平台支持的 WebKitGTK 或 CEF | GCC 13 ARM64 CI，并在 **Orin Nano Super 8 GB** 真机上验证。见 [Jetson 指南](JETSON.md) |
+| Linux ARM64 / NVIDIA Jetson | 平台支持的 WebKitGTK、系统浏览器；CEF（最后的选择） | GCC 13 ARM64 CI，并在 **Orin Nano Super 8 GB** 真机上验证。见 [Jetson 指南](JETSON.md) |
 
 核心采用标准 C++ 设施和可替换的网络实现。使用默认的系统浏览器时，无需链接原生 GUI 工具包或 WebView 引擎。目标平台需要合适的 **C++23 编译器和标准库、操作系统提供的网络与线程支持，以及浏览器**。GCC 13 是尽力支持的最低版本。已验证的工具链和支持级别见[支持策略](adr/ADR-022-profils-et-niveaux-de-support.md)。
 
-**无需单独安装 WebFront 运行时。** 核心遵循标准 C++ 的网络与执行模型。在相关设施逐步标准化并由标准库实现的过程中，CMake 在构建时提供固定版本的替代实现，包括持续维护的网络层 `stdnet`，以及按需提供 sender 支持的 `stdexec`。WebFront 本身以头文件形式提供。原生 WebView 仍需满足各平台的要求，CEF 可选。开发工具和软件包首次使用时经验证后存入缓存，嵌入了界面的发行版无需该缓存和界面源码。
+**无需单独安装 WebFront 运行时。** 核心遵循标准 C++ 的网络与执行模型。在相关设施逐步标准化并由标准库实现的过程中，CMake 在构建时提供固定版本的替代实现，包括持续维护的网络层 `stdnet`，以及按需提供 sender 支持的 `stdexec`。WebFront 本身以头文件形式提供。原生 WebView 仍需满足各平台的要求。开发工具和软件包首次使用时经验证后存入缓存，嵌入了界面的发行版无需该缓存和界面源码。
 
 ### Android
 
@@ -176,15 +178,16 @@ Linux 上的 WebKitGTK 默认使用开发模式，沙箱处于关闭状态。分
 
 以上是每个系统一台机器、在示例的轻负载下（Windows 和 macOS 一遍着色，Linux 两遍）的观测值，场景越重开销越大。从 C++ 提交相机变化到显示，macOS 的中位数为 56 至 67 ms，Windows 为 76 至 91 ms。所有测试均未使用高于 60 Hz 的屏幕，因此不声明更高的显示帧率。测试条件以及被拒绝或未测试的配置见[验证矩阵](NATIVE_RENDERING_MATRIX.md)。
 
-**选择页面与场景的组合方式：**
+**选择页面与场景的组合方式。** 请先使用原生窗口和系统自带的 Web 引擎，页面叠加在场景之上或位于场景旁边：
 
 | 布局 | Windows | macOS | Linux |
 | --- | --- | --- | --- |
 | 页面在场景旁边 | [Win32 + WebView2](NATIVE_RENDERING_WINDOWS.md) | [AppKit + WKWebView](NATIVE_RENDERING_MACOS.md) | [GTK 4 + WebKitGTK](NATIVE_RENDERING_LINUX.md) |
 | 页面叠加在场景之上 | 运行时通过[实测检查](NATIVE_RENDERING_WINDOWS_OVERLAY.md)后可用 | [拒绝](NATIVE_RENDERING_MACOS_OVERLAY.md)：公开 API 使视图保持不透明 | 运行时通过[实测检查](NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene)后可用 |
-| 页面作为[引擎图像中的纹理](INTERFACE_TEXTURE.md)（CEF） | 未验证 | 未验证 | Wayland 上共享 GPU 图像（AMD），或由 CPU 上传像素 |
 
-在纹理布局中，静止的界面**不产生新的复制**：使用共享 GPU 图像时，600 帧内复制次数为零。页面叠加在场景之上时，可以发布接收输入的[区域](NATIVE_RENDERING.md#input-routing)，其余输入交给场景；触摸和手写笔设备尚未验证。
+页面叠加在场景之上时，可以发布接收输入的[区域](NATIVE_RENDERING.md#input-routing)，其余输入交给场景；触摸和手写笔设备尚未验证。
+
+**最后的选择：页面作为[引擎图像中的纹理](INTERFACE_TEXTURE.md)。** 它需要 CEF，即下载 300 至 900 MB 并随应用分发，且仅适用于 Linux：Wayland 上共享 GPU 图像（AMD），或由 CPU 上传像素。只有在[系统 Web 视图无法满足需求](INTERFACE_TEXTURE.md#before-you-choose-cef)时才使用，例如把界面放进 3D 场景。静止的界面在此不产生新的复制：使用共享 GPU 图像时，600 帧内复制次数为零。
 
 在仓库根目录运行示例：
 
@@ -385,7 +388,7 @@ examples/WebFrontLifeDeveloper
 
 macOS 使用系统 Cocoa 和 WebKit 框架打开 WKWebView，无需下载引擎。应用在主线程构造并调用 `show()`，HTTP/WebSocket 服务在独立线程上运行。关闭窗口后，服务停止，示例退出。显式选择低于 13.3 的部署目标会关闭 WKWebView 自动检测。在这种情况下手动启用 WKWebView 会导致配置失败。见 [macOS 指南](WKWEBVIEW.md)。
 
-找不到原生引擎时，配置仍会成功，并提示应安装哪些依赖。示例会使用系统浏览器打开同一个应用。安装所需依赖后重新运行 `cmake ..` 即可构建原生窗口版。设定 `-DWEBFRONT_EMBED_CEF=ON` 可以为自己的应用启用 `CEFFrontend`。这些示例使用平台原生引擎或系统浏览器。
+找不到原生引擎时，配置仍会成功，并提示应安装哪些依赖。示例会使用系统浏览器打开同一个应用。安装所需依赖后重新运行 `cmake ..` 即可构建原生窗口版。不要用 CEF（`-DWEBFRONT_EMBED_CEF=ON`）代替缺少的引擎：它是你自己的应用的最后选择，会下载并随应用分发 Chromium。这些示例只使用平台原生引擎或系统浏览器。
 
 <details>
 <summary>原生引擎和开发环境的高级选项</summary>

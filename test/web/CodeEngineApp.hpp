@@ -8,6 +8,7 @@
 // LLM: both case files are one unit: declare App, UI and Frontend here only, a second declaration fails where a hidden view exists
 #pragma once
 
+#include "../driver/TestFrontend.hpp"
 #include <webfront/WebFront.hpp>
 
 #ifndef WEBFRONT_TEST_FRONTEND
@@ -23,7 +24,11 @@ inline bool hiddenWindow = false;
 struct ViewChoice {
     static webfront::frontend::ViewOptions get() {
         webfront::frontend::ViewOptions options;
-        options.visible = !hiddenWindow;
+        options.visible  = !hiddenWindow;
+        options.discreet = webfront::testdriver::discreetWindows();
+    #if defined(_WIN32)
+        options.startupTimeout = webfront::testdriver::webView2StartDelay;
+    #endif
         return options;
     }
 };
