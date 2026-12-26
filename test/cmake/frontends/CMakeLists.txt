@@ -205,3 +205,11 @@ if(CASE MATCHES "^(webkitgtk-linux|wkwebview-macos|webview2-windows)$")
         endif()
     endforeach()
 endif()
+
+# macOS closes an open context menu when another test's window comes to the front.
+if(CASE STREQUAL "wkwebview-macos")
+    get_test_property(WKWebViewLifecycle-window-context RUN_SERIAL serial)
+    if(NOT serial)
+        message(FATAL_ERROR "WKWebViewLifecycle-window-context must run alone (RUN_SERIAL), got '${serial}'")
+    endif()
+endif()
