@@ -1,13 +1,16 @@
 # Projects and products using WebFront
 
-State on 2026-12-26, from public sources only. A project is listed when its build takes WebFront; one that only mentions
+State on 2026-12-27, from public sources only. A project is listed when its build takes WebFront; one that only mentions
 it is not. Being listed says nothing about the maturity of the project, nor that WebFront's maintainers support it.
 
 ## Projects
 
 | Project | What it is | WebFront it takes |
 | --- | --- | --- |
+| [BeamFormers](https://github.com/james-smith-not-an-ia/BeamFormers) | Ultrasound beamforming explorer in 2D, 3D and 3D over time | [`src/CMakeLists.txt`](https://github.com/james-smith-not-an-ia/BeamFormers/blob/HEAD/src/CMakeLists.txt): 1.7.0 |
+| [FractalExplorer](https://github.com/james-smith-not-an-ia/fractal-explorer) | 2D and 3D fractals computed with Vulkan | [`src/CMakeLists.txt`](https://github.com/james-smith-not-an-ia/fractal-explorer/blob/HEAD/src/CMakeLists.txt): revision `5417b64b` (156 commits after 1.6.0) |
 | [Halo](https://github.com/UnusMundusWave/Halo) | Inference engine in C++23 and Vulkan that shows the latent space of a language model, live | [`CMakeLists.txt`](https://github.com/UnusMundusWave/Halo/blob/HEAD/CMakeLists.txt): revision `7b68a126` (67 commits after 1.6.0) |
+| [ImpactSim](https://github.com/camille-martin-paris/ImpactSim) | Vehicle crash simulator in C++23 | [`cmake/WebFront.cmake`](https://github.com/camille-martin-paris/ImpactSim/blob/HEAD/cmake/WebFront.cmake): revision `08f80270` (147 commits after 1.6.0) |
 | [LocalMind](https://github.com/BareNative/LocalMind) | Local LLM inference engine, with a window or a headless interface in a browser | [`cmake/Dependencies.cmake`](https://github.com/BareNative/LocalMind/blob/HEAD/cmake/Dependencies.cmake): the `develop` branch |
 | [Partition](https://github.com/ambroise-leclerc/Partition) | Piano practice with a score that follows the player, over USB MIDI | [`cmake/Dependencies.cmake`](https://github.com/ambroise-leclerc/Partition/blob/HEAD/cmake/Dependencies.cmake): revision `daf4ce5e` (184 commits after 1.6.0) |
 | [ScanForge](https://github.com/ambroise-leclerc/ScanForge) | Point cloud viewer, converter and C++23 library | [`viewer/CMakeLists.txt`](https://github.com/ambroise-leclerc/ScanForge/blob/HEAD/viewer/CMakeLists.txt): 1.6.0 |
@@ -15,8 +18,8 @@ it is not. Being listed says nothing about the maturity of the project, nor that
 | [VoxelKit](https://github.com/ambroise-leclerc/VoxelKit) | 4D medical and scientific image viewer | [`viewer/CMakeLists.txt`](https://github.com/ambroise-leclerc/VoxelKit/blob/HEAD/viewer/CMakeLists.txt): 1.7.0 |
 | [WorldBolt](https://github.com/ambroise-leclerc/WorldBolt) | Research workshop for world models, starting with medical imaging | [`app/CMakeLists.txt`](https://github.com/ambroise-leclerc/WorldBolt/blob/HEAD/app/CMakeLists.txt): 1.7.0 |
 
-Halo is the only one published from an account other than the maintainer's and the BareNative organization. The search
-found no released commercial product.
+Four of them are published from accounts other than the maintainer's and the BareNative organization. The search found
+no released commercial product.
 
 ## Looked at and not listed
 
@@ -40,7 +43,8 @@ To repeat the search:
 - GitHub code search, every page of results, for `BareNative/WebFront`, `ambroise-leclerc/WebFront`, `WebFront::WebFront`,
   `webfront/WebFront.hpp`, `webfront_use_native_window`, `webfront_embed_project`, `find_package(WebFront` and
   `webFront.cppFunction`, `webfront/Bridge.hpp`, `WEBFRONT_EMBED_WEBVIEW2` and `WEBFRONT_EMBED_WEBKITGTK`;
-- GitHub search of repositories, commits, issues and pull requests, the list of forks, and a web search;
+- GitHub search of repositories (`webfront in:name,description,readme`, restricted to C++, C and CMake so that every
+  result can be read: GitHub returns at most 1,000), of commits, issues and pull requests, the list of forks, and a web search;
 - then the build files of each candidate, to tell a dependency from a mention or a namesake.
 
 What it cannot see: private repositories and closed source applications, other hosts than GitHub, and what GitHub's code
