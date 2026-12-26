@@ -10,35 +10,36 @@ these entries stays in the GitHub releases and the Git history.
 
 ## Unreleased
 
+## [1.7.1] - 2026-12-26
+
+WebFront 1.7.1 comes with developer environment 1.7.1, whose `wf` provides every page-side package by name. A native scene
+opens from one source on Windows, Linux and macOS, reaches Android and iOS (not a supported level yet), and may draw under the
+panels of the page. No breaking change, but `PreferenceStore::set()`, `remove()` and `clear()` now return the number of the
+change: code that names their former type, `std::expected<void, PreferenceFailure>`, uses `PreferenceStore::Status` (#1223).
+
 ### Added
 
 - A native Metal scene in a UIKit view controller, with the page over it or beside it: `frontend/UIKitSurface.hpp` lends a `CAMetalLayer` to your engine through the background, resizes and a new controller, `graphics::MetalPresenter` presents into it, and the touches outside the regions of the page go to the engine ([iOS](IOS.md#a-native-scene-with-the-page), #904)
 - On Android, the contacts over a native scene are split between the page and the engine by the regions the page publishes, one finger at a time: `Scene::routeInputs()` takes the router as on the desktop, for fingers, a pen, a mouse and a wheel ([Android](ANDROID.md#a-native-scene-with-the-page), #904)
-- An engine can draw under the panels of the page, as frosted glass: a region tagged with `data-webfront-region-tag` is published with its box, corner radius and opacity, `RegionChannel::onRegions()` gives them to the application, and `publishRegions(webFront, {follow: 'animations'})` follows a transition at each frame ([native rendering](NATIVE_RENDERING.md#drawing-under-the-panels-of-the-page), #1226)
-- The native rendering example draws frosted glass under its panel, which it follows as it slides, in Vulkan and in Metal ([example](NATIVE_RENDERING_EXAMPLE.md#frosted-glass-under-a-panel), #1226)
+- An engine can draw under the panels of the page, as frosted glass: a region tagged with `data-webfront-region-tag` is published with its box, corner radius and opacity, `RegionChannel::onRegions()` gives them to the application, also at each frame of a transition, and the example does it in Vulkan and Metal ([native rendering](NATIVE_RENDERING.md#drawing-under-the-panels-of-the-page), #1226)
 - `webfront_application_unit()` compiles the unit that creates your application at `-O1` in release builds: about a third less time with GCC, for nothing a user can see ([measures](BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228), #1228)
 - `webfront_embed_project()` compiles and embeds an interface developed with `wf` when your application is built, with no generated header to commit; `webfront-wf` builds without the tests (`WEBFRONT_BUILD_WF_DRIVER`), its GitHub action works from your repository, and `wf embed --check` compares a header you keep ([in the build](DEVELOPER_ENVIRONMENT.md#in-the-build-of-an-application), #1224)
 - `watch()` of the preferences service tells a page what another window, another page or C++ changes, and `PreferenceStore::subscribe()` tells C++; the calls that change a preference answer the number of the change ([preferences](FRONTENDS.md#preferences), #1223)
-- A page embedded with `webfront_embed_directory()` takes the regions, services and store packages of the WebFront it links with `PACKAGES`, without `wf` and with nothing to copy ([embedding](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake), #1229)
-- `webfront_embed_directory()` reads WebFront's headers once for a configuration to refuse a name they declare, instead of at each call: a second directory in the `webfront` namespace costs nothing more (#1229).
+- A page embedded with `webfront_embed_directory()` takes the regions, services and store packages of the WebFront it links with `PACKAGES`, without `wf` and with nothing to copy, and a second directory in the `webfront` namespace costs the configuration nothing more ([embedding](EMBEDDED_ASSETS.md#embedding-an-interface-directory-from-cmake), #1229)
 - The page of a native rendering window places it, names it, gives it a menu and opens other pages of the application beside it, satellites included, with the window service and no code of the window system; in C++, `scene::Window::windowControl()` and `UI::openSecondaryWindow()` do the same ([the page and its window](NATIVE_RENDERING.md#what-the-page-asks-of-its-window), #1221)
-- `wf` provides every page-side package of WebFront by name (`@webfront/services`, `store`, `react`, `pty`, as `regions` already was) with nothing to install or copy, `webfront-wf --environment sources` uses the environment of its own sources, and the page says on the console when a service and the library do not go together ([packages](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides), #1222)
+- From developer environment 1.7.1, `wf` provides every page-side package of WebFront by name (`@webfront/services`, `store`, `react`, `pty`, `regions`), with nothing to install, `webfront-wf --environment sources` uses the environment of its own sources, and the page says on the console when a service and the library do not go together ([packages](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides), #1222)
 - A native Vulkan scene in an Android activity, with the page over it or beside it: `WebFrontScene` (a `SurfaceView` or a `TextureView`) and `frontend/AndroidSurface.hpp` lend an `ANativeWindow` to your engine through losses, the background and rotations, and `graphics::VulkanPresenter` presents into it ([Android](ANDROID.md#a-native-scene-with-the-page), #904)
 - The interface texture and the native overlay are compared on one machine with the screen on, at two sizes, and `docs/INTERFACE_TEXTURE.md` says which to choose ([measures](INTERFACE_TEXTURE.md#measures), #1078)
-- The input regression page is also run with fingers, an input method, a drag and drop and the accessibility tree of the system, under Wayland ([input regression page](NATIVE_RENDERING.md#the-input-regression-page), #902)
-- The input latency of the three routing paths is measured on Linux too, from an event the compositor makes to the frame GTK paints: 0.4 ms to reach the window, and the engine at once unless the page relays it ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md#on-linux), #1003)
-- The shared Jasmine suite runs on the iOS simulator over the direct view, on every pull request ([iOS tests](IOS.md#tests), #1131)
+- On Linux, the input regression page is also run with fingers, an input method, a drag and drop and the accessibility tree ([page](NATIVE_RENDERING.md#the-input-regression-page), #902), and the input latency of the three routing paths is measured: 0.4 ms to reach the window ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md#on-linux), #1003)
+- CI runs the shared Jasmine suite on the iOS simulator over the direct view, and checks there that the page of the iOS Game of Life shows the generation `life.step` computed ([iOS tests](IOS.md#tests), #1131, #1133)
 - An interface texture survives the loss of the engine's device even when a paint meets it first: `UiTextureFactory::deviceLost()` keeps the view until `replaceFactory()`, and the composition example shows the whole recovery ([losses](NATIVE_RENDERING.md#what-the-engine-composes), #1076)
 - The iOS guide shows how a SwiftUI application holds a WebFront page that survives the removal of its view, run on the simulator in CI ([iOS](IOS.md#in-a-swiftui-application), #1134)
-- CI builds the iOS Game of Life with its embedded interface and checks on the simulator that its page shows the generation `life.step` computed (#1133)
 - CEF is presented as what it is, a last resort: the README, the agent guides and the native rendering guides say to start with the native window and the web engine of the system, and `WEBFRONT_EMBED_CEF=ON` warns before its download of 300 to 900 MB, naming the engine of the system or the package to install, unless `WEBFRONT_CEF_REASON` says why CEF is needed ([build options](FRONTENDS.md#build-options), #1193)
 - On macOS, automated tests can run without disturbing the person using the machine: `ViewOptions::discreet` keeps a WKWebView window drawn and its page focused, but transparent and without the keyboard, the mouse or the front ([window visibility](WKWEBVIEW.md#window-visibility))
-- The native rendering example opens its window from one source on Windows, Linux and macOS, over `scene::Window` and the presenters: the code to copy into an application ([the example](NATIVE_RENDERING_EXAMPLE.md#the-window), #1192)
+- The native rendering example opens its window from one source on Windows, Linux and macOS, over `scene::Window` and the presenters: the code to copy into an application; `frontend::ServerOnlyFrontend` serves the pages of one that shows them in a window of its own ([the example](NATIVE_RENDERING_EXAMPLE.md#the-window), #1192)
 - `webfront_use_native_rendering(<target>)` prepares a target for a native scene in CMake: the web engine of the system, the headers of Vulkan where they serve, and what to install when something is missing ([configuring](NATIVE_RENDERING.md#desktop-adapters), #1192)
-- `graphics::MetalPresenter` shows the final texture of your Metal engine in the window of macOS, on the queue you already have, with no Metal header nor link ([presenting from Metal](NATIVE_RENDERING.md#presenting-from-metal), ADR-034, #1192)
-- `graphics::VulkanPresenter` shows the final image of your Vulkan engine in the window of Windows or Linux, on the device you already have: it owns the swapchain or the exported images, and gives the surface back by itself ([presenting from Vulkan](NATIVE_RENDERING.md#presenting-from-vulkan), ADR-034, #1192)
+- `graphics::VulkanPresenter` (Windows, Linux) and `graphics::MetalPresenter` (macOS) show the final image of your engine in the window, on the device or queue you already have, and own the swapchain or the exported images ([from Vulkan](NATIVE_RENDERING.md#presenting-from-vulkan), [from Metal](NATIVE_RENDERING.md#presenting-from-metal), ADR-034, #1192)
 - `scene::Window` opens a native scene with its page on Windows, Linux and macOS from the same source: it proves what the machine offers, takes only the fallbacks you allow, and says the step and the reason of a failure ([one window for the three systems](NATIVE_RENDERING.md#one-window-for-the-three-systems), ADR-034, #1192)
-- `frontend::ServerOnlyFrontend` serves the pages of an application that shows them in a window of its own (#1192)
 - The native rendering windows of Windows, Linux and macOS take the same services: title, full screen, dark theme, background colour, and a capture of the scene with its page ([window services](NATIVE_RENDERING.md#window-services), ADR-034, #1192)
 
 ### Changed
@@ -51,10 +52,8 @@ these entries stays in the GitHub releases and the Git history.
 - On macOS, closing a terminal or the application no longer waits for ever for a shell hung up as it starts ([terminal sessions](PTY.md), #1115).
 - An engine that starts a frame just as its GTK surface is lost has it dropped, instead of being told that the host imports none of its images ([surfaces](NATIVE_RENDERING_LINUX.md), #904)
 - An application closed while the fallback page still loads no longer leaves a WebKitGTK web process busy for ten seconds: that page waits for nothing at the top level of its module, and the guide says how to keep yours from it ([WebKitGTK](WEBKITGTK.md#a-module-that-waits-when-its-view-closes), #904)
-- A WebView2 window asks again for a view the engine did not create, and until its start deadline while the application's previous browser is still closing: it failed at the first refusal ([WebView2](WEBVIEW2.md#runtime-timeout-and-profile-options), #1115)
-- A WebView2 window no longer ends its application when the engine refuses the focus of the page, as when another window takes the keyboard while it opens ([WebView2](WEBVIEW2.md), #1115)
+- A WebView2 window opens and stays open where it failed at a first refusal: it asks again for a view the engine did not create, until its start deadline while the application's previous browser is still closing, and survives a refused focus or opacity ([WebView2](WEBVIEW2.md#runtime-timeout-and-profile-options), #1115)
 - `webfront-wf` ends with status 74, and says what it knows, when the application does not shut down within 20 seconds of the end of its window, instead of waiting for the limit of the test ([driver](DEVELOPER_ENVIRONMENT.md), #1115)
-- A WebView2 window opens even when Windows refuses the opacity that hides it until its page is painted: the application stopped with an error, and the log now names the refusal (#1115)
 - Closing the automation no longer ends the application with status 72 when its MCP listener takes longer than `closeGrace` to end its connections, and that status now says why on stderr ([Automation](AUTOMATION.md), #1115)
 - The native rendering example works with a real X input method: `--ime` was refused by every one of them, the page now shows the text being composed, and the candidates open under its caret, as tests check with IBus ([inputs](NATIVE_RENDERING.md#inputs-of-a-windowless-view), #1077)
 - On iOS, a muted `<video playsinline>` plays in the page of an iPhone, where WebKit refused its `play()` ([IOS](IOS.md), #1131)
@@ -566,7 +565,8 @@ Coroutines and the opt-in developer environment. One **breaking** change to the 
 
 - Fail decoding when a bridge integer is out of the requested C++ range, instead of invoking undefined behavior.
 
-[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/BareNative/WebFront/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/BareNative/WebFront/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/BareNative/WebFront/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/BareNative/WebFront/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/BareNative/WebFront/compare/v1.5.0...v1.5.1

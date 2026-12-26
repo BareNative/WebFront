@@ -254,7 +254,7 @@ an earlier environment refuses the key) is the shortcut of the [terminal window]
   disagree. `wf install --update` resolves the manifest again.
 - `wf preview [entry]` and `wf embed <provider>` use `entries` and `providers`; an explicit path still works.
   `wf embed <provider>` generates the C++ class `webfront::fs::<provider>`; with `--output <Provider.hpp>`,
-  the file name must be a C++ class name. With `--check` (environments after 1.5.1) it writes nothing and fails, naming the
+  the file name must be a C++ class name. With `--check` (from environment 1.7.1) it writes nothing and fails, naming the
   provider, when the header kept in the project is not the one the interface gives: the check of a project that keeps the
   header with its sources. The environment is part of the result, since it holds the compiler: use the same one as when the
   header was written. A header converted to Windows line ends is the same header.
@@ -295,10 +295,10 @@ Nothing is installed, declared in the manifest or copied. What they import in tu
 `@webfront/react`, xterm.js for `@webfront/pty`.
 
 - A package of that name in your lock wins over the one `wf` provides.
-- Environment **1.5.1** provides `@webfront/regions` only. The five packages come with the environment that follows it, which is not
-  published yet. Until then an application that starts the published environment copies the files it needs from the
-  WebFront sources its C++ side is built from (`js/<package>/index.mjs`, and `index.d.ts` as `index.d.mts` beside it), and
-  `webfront-wf` may use [the environment of the sources](#the-test-driver-webfront-wf-and-the-bootstrap-environment).
+- Environment **1.7.1** is the first to provide the five packages; 1.5.1 provides `@webfront/regions` only, and the earlier ones
+  none. An application that starts an earlier environment copies the files it needs from the WebFront sources its C++ side is
+  built from (`js/<package>/index.mjs`, and `index.d.ts` as `index.d.mts` beside it), and `webfront-wf` may use
+  [the environment of the sources](#the-test-driver-webfront-wf-and-the-bootstrap-environment).
 - The package and the C++ side go together: take both from one version of WebFront. The first call of a service of
   `@webfront/services` compares the two, and the console of the page says when they differ; `RegionChannel` refuses a
   publication of another format, and `@webfront/regions` reports it there too.
