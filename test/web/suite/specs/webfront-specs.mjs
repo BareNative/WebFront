@@ -608,13 +608,16 @@ describe('WebFront browser integration', () => {
         expect(bridge.pendingCalls.size).toBe(0);
     });
 
-    it('reads a C++ stream in order to its end, through a hundred thousand values', async () => {
+    it('reads a C++ stream in order to its end, far past its window', async () => {
+        // A direct view's channel carries one message for each round trip of the page, by design (ADR-017): 180 µs a value
+        // was measured there, against 13 µs over the WebSocket, and a hundred thousand passed this delay on a slow runner.
+        const count = webFront.channel ? 20000 : 100000;
         let expected = 0;
-        for await (const value of webFront.cppStream('countingStream')(100000, '')) {
+        for await (const value of webFront.cppStream('countingStream')(count, '')) {
             if (value !== expected) break;
             ++expected;
         }
-        expect(expected).toBe(100000);
+        expect(expected).toBe(count);
         expect(webFront.pendingCalls.size).toBe(0);
     }, 60000);
 
