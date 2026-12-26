@@ -1317,7 +1317,10 @@ try {
         };
         // Opens the submenu of `group` again: closes an open submenu, then opens the group's. False, for `until` to try again,
         // while the root menu or the submenu is not (or no longer) rendered: a probe presses only what is there.
+        // The menu closes when its window loses the focus, which another window of the machine may take at any time: it is
+        // then opened again from the tab.
         const reopenSubmenu = (layoutOf, group) => {
+            if (layoutOf.menus().length === 0) layoutOf.press(layoutOf.button(), {key: 'ContextMenu'});
             if (layoutOf.menus().length > 1) {
                 const inner = layoutOf.entries(1)[0];
                 if (!inner) return false;
@@ -1339,7 +1342,8 @@ try {
         const inspectorEntries = async (layoutOf, group, expected) => {
             await until(() => reopenSubmenu(layoutOf, group)
                 && expected.test(layoutOf.menus()[1]?.querySelector('.webfront-menu-reason')?.textContent ?? ''),
-            'The inspector entries must give the reason they are unavailable');
+            () => `The inspector entries must give the reason they are unavailable: ${layoutOf.menus().length} panels, `
+                + `reason "${layoutOf.menus()[1]?.querySelector('.webfront-menu-reason')?.textContent ?? ''}"`);
             return layoutOf.entries(1);
         };
         const here = layout(document);
@@ -1399,6 +1403,9 @@ try {
                 `The inspectors must offer what the frontend gives: ${[offeredWindow, offeredAdmission]} instead of ${[secondaryWindow, admitted]}`);
             const tabBox = here.box('.webfront-terminal-toggle');
             here.rightClick(here.button(), tabBox.left + 10, tabBox.top + 10);
+            // What another window taking the focus does: the probes below must survive it.
+            window.dispatchEvent(new Event('blur'));
+            assert(here.menus().length === 0, 'The menu must close when its window loses the focus');
             if (!admitted) {
                 const entries = await inspectorEntries(here, 1, /trustLoopbackClients/);
                 assert(entries.length === 3 && entries.every(entry => entry.getAttribute('aria-disabled') === 'true'),
@@ -1660,6 +1667,8 @@ try {
         assert(page.activeElement === again.entries(0)[1], 'The down arrow must move to the next entry');
         const [, framedHost] = await relaunched.contentWindow.webFront.cppFunction('webfront.inspector.containers')();
         assert(framedHost === false, 'A frame of the page is not admitted to the inspectors');
+        page.defaultView.dispatchEvent(new page.defaultView.Event('blur'));
+        assert(again.menus().length === 0, 'The menu of the frame must close when its window loses the focus');
         const cppEntries = await inspectorEntries(again, 1, /trustLoopbackClients/);
         assert(cppEntries.map(entry => entry.firstChild.textContent).join() === 'Functions,Browsers and tasks,Watches'
             && cppEntries.every(entry => entry.getAttribute('aria-disabled') === 'true' && /trustLoopbackClients/.test(entry.title)),
