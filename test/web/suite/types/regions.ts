@@ -6,4 +6,8 @@ const description: RegionDescription = collectRegions(window, {selector: '[data-
 const wrong: RegionDescription['regions'][number]['kind'] = 'other';
 const publisher = publishRegions({ready: Promise.resolve(), cppFunction: () => async () => description});
 publisher.refresh();
+publishRegions({ready: Promise.resolve(), cppFunction: () => async () => description, list: items => [...items]}, {follow: 'animations'});
+const radius: number | undefined = description.regions[0]?.appearance?.radius;
+// @ts-expect-error -- transitions and animations are followed together
+publishRegions({ready: Promise.resolve(), cppFunction: () => async () => description}, {follow: 'transitions'});
 publisher.dispose();

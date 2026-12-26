@@ -649,6 +649,46 @@ for (auto contact : channel.synchronize())
     cancelInWebView(contact);
 ```
 
+### Drawing under the panels of the page
+
+Over a scene, `backdrop-filter` sees only the page: frosted glass, a shadow or a dimmed background must be drawn by the
+engine, which needs to know where each panel is and how it looks. The regions say it for the elements that ask:
+
+```html
+<aside data-webfront-region data-webfront-region-tag="glass">…</aside>
+```
+
+```js
+publishRegions(webFront, {follow: 'animations'});   // at each frame while a panel moves or fades
+```
+
+```cpp
+channel.onRegions([&engine](const RegionSet* regions, const Geometry& geometry) {   // interface thread
+    std::vector<Glass> panels;
+    for (const auto& region : regions ? regions->regions : std::vector<Region>{})   // null: they are dropped
+        if (const auto& look = region.appearance; look && look->tag == "glass")
+            panels.push_back({.box     = sceneRect(*regions, geometry, look->x, look->y, look->width, look->height),
+                              .radius  = look->radius * scenePixelsPerCssPixel(*regions, geometry),
+                              .opacity = look->opacity});
+    engine.setGlass(std::move(panels));
+});
+```
+
+- `appearance` is the whole box of the element, the radius of its top left corner as it is drawn, its opacity with that of
+  its ancestors, and the value of the attribute, which is the application's own (256 bytes at most). The region itself stays
+  what is left of the box once its ancestors and the viewport clip it.
+- A tagged element that takes no pointer (`pointer-events: none`, a panel that closes) is published as
+  `RegionKind::visual`: drawn, and what is under it receives the contacts. An untagged one is not published, as before.
+- The listener hears each accepted publication, then null once when the regions are dropped: the page closed or was
+  replaced, published something refused, or the surface was lost. After a resize, the previous regions stand until the page
+  publishes again, at the next frame.
+- `follow: 'animations'` measures at each frame from `transitionrun` or `animationstart`, and for what already runs, until
+  nothing does any more. An endless animation counts only when it holds a region, so that a spinner costs nothing. An
+  animation started by `element.animate()` announces nothing: call `refresh()`, which follows it too.
+- The engine draws what the page measured at least one frame earlier: nothing ties the two compositions together.
+
+A page that tags nothing publishes exactly what it did.
+
 ### Getting the package
 
 With developer environment 1.5.1 or later there is nothing to install: `wf`
@@ -717,8 +757,8 @@ simulated by the compositor under Wayland only: the
 | Proof of a hosted view through WebFront.js, reconnection included | real engine: the `hosted-view` lifecycle case of the embedded frontends |
 | Use from another CMake project, with its own host | `GraphicsConsumer` |
 | Input routing: coordinates, contact ownership, release causes, regions, bounded queue | simulated events, unit tests; compiled by `GraphicsConsumer` without any SDK |
-| Publication of regions: invalid, stale, too large or foreign publications, loss of surface, reload, view change | unit tests with a double of the application |
-| `@webfront/regions`: scroll, zoom, menu, modal, stacking, publications | real engine: the browser suite, with a double of the host |
+| Publication of regions and of their appearance: invalid, stale, too large or foreign publications, loss of surface, reload, view change, what the application hears | unit tests with a double of the application |
+| `@webfront/regions`: scroll, zoom, menu, modal, stacking, appearance, followed transitions, publications | real engine: the browser suite, with a double of the host |
 | The desktop path (`Desktop.hpp`) and its conformance fixture, on the test host | unit tests, and out of the tree by `GraphicsConsumer` |
 | GTK 4 and WebKitGTK 6 window: conformance fixture, pixel copy, DMA-BUF import with a GPU buffer ([Linux guide](NATIVE_RENDERING_LINUX.md)) | real window on Wayland and under Xvfb |
 | Linux example stage: Vulkan compute engine handing DMA-BUF images (or pixels) to the GTK window beside the page: shown pixels against the reference, resize, commands, lost target, close, absent backend ([Linux guide](NATIVE_RENDERING_LINUX.md#the-examples-engine-and-window)) | real window, real engine (AMD GPU and lavapipe); one GPU vendor |
@@ -744,10 +784,10 @@ demonstrated, refused and not tested.
 | `Host.hpp` | `ViewId`, `Generation`, `CreationTicket`, `IdleStatus`, `SurfaceKind`, `NativeSurface`, `SessionError`, `SessionResult`, `ViewRequest`, `MountedView`, `Subscription`, `ContainerEvents`, `SurfaceContainer` |
 | `Geometry.hpp` | `LogicalRect`, `PixelRect`, `Insets`, `Rotation`, `Geometry` |
 | `Input.hpp` | `Point`, `PointerType`, `PointerPhase`, `ContactId`, `PointerEvent`, `GesturePhase`, `WheelEvent`, `GestureKind`, `GestureEvent`, `ScenePoint`, `scenePoint`, `ScenePointer`, `SceneWheel`, `SceneGesture`, `SceneInput`, `SceneInputQueue` |
-| `Regions.hpp` | `regionsVersion`, `maxRegions`, `maxRegionPosition`, `RegionKind`, `Region`, `RegionSet`, `RegionsVerdict`, `withinBounds` |
+| `Regions.hpp` | `regionsVersion`, `maxRegions`, `maxRegionPosition`, `styledRegionsVersion`, `maxRegionTag`, `RegionKind`, `RegionAppearance`, `Region`, `RegionSet`, `RegionsVerdict`, `supportedRegionsVersion`, `withinBounds` |
 | `NativeInput.hpp` | `RoutedInput`, `MouseStream`: what the desktop adapters share |
-| `Routing.hpp` | `Recipient`, `Route`, `ReleaseCause`, `RegionsState`, `InputRouter` |
-| `RegionChannel.hpp` | `RegionChannel`, `regionSetOfPage` |
+| `Routing.hpp` | `Recipient`, `Route`, `ReleaseCause`, `RegionsState`, `InputRouter`, `SceneRect`, `sceneRect`, `scenePixelsPerCssPixel` |
+| `RegionChannel.hpp` | `RegionChannel`, `regionSetOfPage`, `regionValues`, `styledRegionValues` |
 | `OverlayMemory.hpp` | `OverlayMemory`, `overlayTextName`: the proof of an overlay kept from one start to the next, used by the Windows window ([overlay guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md#one-measure-for-several-starts)) |
 | `Surface.hpp` | `BorrowError`, `SurfaceState`, `SurfaceSnapshot`, `Lease`, `Surface` |
 | `SceneOpening.hpp` | `scene::Layout`, `Step`, `Refused`, `OpeningPlan`, `Opened`, `ScenePlatform`, `openScene`: the order and the fallbacks of the common window, over a description of a platform |

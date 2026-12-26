@@ -72,6 +72,20 @@ describe('Optional @webfront/regions package', () => {
         expect(calls).toEqual([]);
     });
 
+    it('reports a tagged region that it has no list to publish with', async () => {
+        const calls = [], errors = [], host = {};
+        const webFront = {ready: Promise.resolve(), cppFunction: name => async () => { calls.push(name); }};
+        root.innerHTML = '<div data-webfront-region data-webfront-region-tag="glass" style="width:10px;height:10px"></div>';
+        const publisher = publishRegions(webFront, {...options, target: hosted(host), onError: error => errors.push(error.message)});
+        try {
+            await publisher.ready;
+            host.webfrontRegions.epoch(1, 1);
+            await until(() => errors.length > 0);
+            expect(errors[0]).toContain('webFront.list()');
+            expect(calls).toEqual(['graphics.regions.attach']);
+        } finally { publisher.dispose(); }
+    });
+
     it('settles ready when disposed between two attachments', async () => {
         let attempts = 0;
         const webFront = {ready: Promise.resolve(), cppFunction: () => async () => { ++attempts; throw new Error('no session yet'); }};
@@ -106,6 +120,23 @@ describe('Optional @webfront/regions package', () => {
             <div data-webfront-region style="display:none;width:100px;height:100px"></div>
             <div data-webfront-region style="visibility:hidden;width:100px;height:100px"></div>`;
         expect(collect({viewport: view}).regions.map(region => region.kind)).toEqual(['page', 'scene']);
+    });
+
+    it('orders overlapping tagged elements as they are painted, for an engine that draws under each', () => {
+        const panel = (name, style) => `<div data-webfront-region data-webfront-region-tag="${name}"
+            style="position:absolute;top:0;width:60px;height:40px;border-radius:20px;${style}">`;
+        const tags = () => collect().regions.map(region => region.appearance.tag);
+        root.innerHTML = `${panel('first', 'left:0;z-index:2')}</div>${panel('second', 'left:30px;z-index:1')}</div>`;
+        expect(tags()).toEqual(['second', 'first']);
+        root.innerHTML = `${panel('first', 'left:0')}</div>${panel('second', 'left:30px')}</div>`;
+        expect(tags()).toEqual(['first', 'second']);
+        root.innerHTML = `${panel('outer', 'left:0;z-index:3')}${panel('inner', 'left:10px')}</div></div>`;
+        expect(tags()).toEqual(['outer', 'inner']);
+        // Apart, or found by no hit test: the order of the document.
+        root.innerHTML = `${panel('first', 'left:0;z-index:2')}</div>${panel('second', 'left:80px;z-index:1')}</div>`;
+        expect(tags()).toEqual(['first', 'second']);
+        root.innerHTML = `${panel('first', 'left:0;z-index:2')}</div>${panel('second', 'left:30px;z-index:1;pointer-events:none')}</div>`;
+        expect(tags()).toEqual(['first', 'second']);
     });
 
     it('follows the paint order of stacking contexts that no z-index shows', () => {
@@ -179,6 +210,154 @@ describe('Optional @webfront/regions package', () => {
             await until(() => calls.filter(call => call[0] === 'graphics.regions.attach').length === 3);
         } finally { publisher.dispose(); }
         expect(reconnected).toBeUndefined();
+    });
+
+    it('measures the appearance of the elements the page tagged, and of no other', () => {
+        root.innerHTML = `<div style="opacity:0.5;overflow:hidden;width:80px;height:100px">
+            <div data-webfront-region data-webfront-region-tag="glass" style="width:100px;height:40px;opacity:0.5;border-radius:12px"></div>
+            <div data-webfront-region style="width:50px;height:40px;border-radius:12px"></div></div>`;
+        const [glass, plain] = collect({viewport: {...view, offsetTop: 10}}).regions;
+        expect(glass).toEqual({x: 0, y: 0, width: 80, height: 30, kind: 'page',
+            appearance: {x: 0, y: -10, width: 100, height: 40, radius: 12, opacity: 0.25, tag: 'glass'}});
+        expect(plain).toEqual({x: 0, y: 30, width: 50, height: 40, kind: 'page'});
+    });
+
+    it('measures a radius as it is drawn: a percentage, a scale, a corner larger than the box', () => {
+        const radius = style => {
+            root.innerHTML = `<div data-webfront-region data-webfront-region-tag style="width:100px;height:40px;${style}"></div>`;
+            return collect({viewport: view}).regions[0].appearance.radius;
+        };
+        expect(radius('')).toBe(0);
+        expect(radius('border-radius:10%')).toBeCloseTo(10, 3);
+        expect(radius('border-radius:8px 0 0 0;transform:scale(2);transform-origin:0 0')).toBeCloseTo(16, 3);
+        expect(radius('border-radius:999px')).toBeCloseTo(20, 3);
+        expect(radius('border-radius:80px 0 0 0;height:100px')).toBeCloseTo(80, 3);
+        expect(radius('border-radius:80px 120px 0 0;height:100px')).toBeCloseTo(40, 3);
+    });
+
+    it('keeps a tagged element that takes no pointer, as only drawn', () => {
+        root.innerHTML = `<div data-webfront-region data-webfront-region-tag="shade" style="pointer-events:none;width:100px;height:40px"></div>
+            <div data-webfront-region style="pointer-events:none;width:100px;height:40px"></div>
+            <div data-webfront-region data-webfront-region-tag style="visibility:hidden;width:100px;height:40px"></div>`;
+        const {regions} = collect({viewport: view});
+        expect(regions.map(region => [region.kind, region.appearance?.tag])).toEqual([['visual', 'shade']]);
+    });
+
+    it('publishes the appearance in version 2, and a page that tags nothing in version 1', async () => {
+        const calls = [], host = {};
+        const webFront = {ready: Promise.resolve(), list: items => ({list: [...items]}),
+            cppFunction: name => async (...args) => { calls.push([name, ...args]); }};
+        root.innerHTML = `<div data-webfront-region style="width:10px;height:20px"></div>
+            <div data-webfront-region data-webfront-region-tag="glass" style="width:30px;height:40px;border-radius:5px"></div>`;
+        const publisher = publishRegions(webFront, {...options, target: hosted(host)});
+        try {
+            await publisher.ready;
+            host.webfrontRegions.epoch(1, 1);
+            await until(() => calls.length === 2);
+            expect(calls[1].slice(0, 2)).toEqual(['graphics.regions.publishStyled', 2]);
+            expect([...calls[1][9]]).toEqual([0, 0, 10, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 30, 40, 0, 1, 0, 20, 30, 40, 5, 1]);
+            expect(calls[1][10]).toEqual({list: ['', 'glass']});
+            // The tag alone is a change.
+            root.lastElementChild.setAttribute('data-webfront-region-tag', 'dark');
+            await until(() => calls.length === 3);
+            expect(calls[2][10]).toEqual({list: ['', 'dark']});
+            root.lastElementChild.removeAttribute('data-webfront-region-tag');
+            await until(() => calls.length === 4);
+            expect(calls[3].slice(0, 2)).toEqual(['graphics.regions.publish', 1]);
+            expect(calls[3].length).toBe(10);
+            expect([...calls[3][9]]).toEqual([0, 0, 10, 20, 0, 0, 20, 30, 40, 0]);
+        } finally { publisher.dispose(); }
+    });
+
+    // A panel that slides over 300 ms, and what is published meanwhile.
+    const slide = async (extra, animate) => {
+        const published = [], host = {};
+        let frames = 0;
+        const webFront = {ready: Promise.resolve(), cppFunction: name => async (...args) => {
+            if (name === 'graphics.regions.publish') published.push(args[8][0]);
+        }};
+        root.innerHTML = `<style>@keyframes spin { to { transform: rotate(1turn) } } @keyframes drift { from { transform: translateX(0) } }</style>
+            <div id="spinner" style="width:5px;height:5px;animation:spin 1s linear infinite"></div>
+            <div id="slider" data-webfront-region style="position:absolute;width:50px;height:20px;transition:transform 300ms linear"></div>`;
+        const slider = root.querySelector('#slider');
+        const publisher = publishRegions(webFront, {...options, ...extra, target: hosted(host)});
+        const count = () => { ++frames; if (frames > 0) requestAnimationFrame(count); };
+        try {
+            await publisher.ready;
+            host.webfrontRegions.epoch(1, 1);
+            await until(() => published.length === 1);
+            slider.getBoundingClientRect();
+            const ended = new Promise(resolve => slider.addEventListener('transitionend', resolve, {once: true}));
+            frames = 0;
+            requestAnimationFrame(count);
+            slider.style.transform = 'translateX(200px)';
+            await ended;
+            const during = frames;
+            await until(() => published.at(-1) === 200);
+            await animate?.(slider, published);
+            const last = published.length;
+            await new Promise(resolve => setTimeout(resolve, 150));
+            expect(published.length).toBe(last);  // the spinner moves no region: nothing is measured for it
+            return {published: [...published], during};  // disposing publishes once more
+        } finally {
+            frames = -Infinity;
+            publisher.dispose();
+        }
+    };
+
+    it('publishes a sliding panel at its end only, by default', async () => {
+        const {published} = await slide({});
+        // The change of style publishes the start of the transition, its end the final place.
+        expect(published.length).toBeLessThanOrEqual(3);
+    });
+
+    it('follows a sliding panel at each frame when asked, then stops', async () => {
+        const {published, during} = await slide({follow: 'animations'});
+        expect(published.at(-1)).toBe(200);
+        // One a frame: more than at the end only, wherever the slide had the frames for it.
+        expect(published.length).toBeGreaterThanOrEqual(Math.min(4, during));
+        expect(published.length).toBeLessThanOrEqual(during + 3);
+        // It only advances, but for the clock of the animations: WebKitGTK reads it live, in whole milliseconds, even twice in a frame, and
+        // two readings may round apart. A millisecond of the slide is 200 / 300 pixels.
+        const back = published.slice(1).map((left, index) => published[index] - left);
+        expect(Math.max(...back)).toBeLessThan(200 / 300 + 0.01);
+    });
+
+    it('follows an endless animation of a region, until it is cancelled', async () => {
+        await slide({follow: 'animations'}, async (slider, published) => {
+            const before = published.length;
+            slider.style.transition = 'none';
+            slider.style.animation = 'drift 400ms linear infinite alternate';
+            await until(() => published.length > before + 4);
+            slider.style.animation = 'none';
+            await until(() => published.at(-1) === 200);
+        });
+    });
+
+    it('follows an animation that already ran when it started, and one that refresh() announces', async () => {
+        const published = [], host = {};
+        const webFront = {ready: Promise.resolve(), cppFunction: name => async (...args) => {
+            if (name === 'graphics.regions.publish') published.push(args[8][0]);
+        }};
+        root.innerHTML = '<div data-webfront-region style="position:absolute;width:50px;height:20px"></div>';
+        const slider = root.firstElementChild;
+        // Too long to end by itself: a machine that draws few frames in a second takes the time it needs to publish several places.
+        const slide = () => slider.animate([{transform: 'none'}, {transform: 'translateX(200px)'}], {duration: 60000, fill: 'forwards'});
+        const running = slide();
+        const publisher = publishRegions(webFront, {...options, follow: 'animations', target: hosted(host)});
+        try {
+            await publisher.ready;
+            host.webfrontRegions.epoch(1, 1);
+            await until(() => published.length > 3);
+            running.finish();
+            await until(() => published.at(-1) === 200);
+            running.cancel();
+            const before = published.length, next = slide();
+            publisher.refresh();
+            await until(() => published.length > before + 3);
+            next.finish();
+            await until(() => published.at(-1) === 200);
+        } finally { publisher.dispose(); }
     });
 
     it('gives the whole view to an open menu or modal', () => {
