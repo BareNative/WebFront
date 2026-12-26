@@ -25,12 +25,13 @@ html,body{margin:0;background:transparent;overflow:hidden;font:16px sans-serif;c
 <input id="field" style="position:absolute;left:24px;top:310px;width:220px"><input id="other" style="position:absolute;left:24px;top:350px;width:220px">
 <script src="WebFront.js"></script><script>
 if (location.hash === '#animated') document.body.insertAdjacentHTML('beforeend', '<div id="spinner"></div>');
-window.ui = { focus: id => document.getElementById(id).focus(), block: ms => { webFront.cppFunction('ui.blocking')(); setTimeout(() => { const end = Date.now() + Number(ms); while (Date.now() < end) {} }, 50); } };
+window.ui = { focus: id => document.getElementById(id).focus(), refocus: () => document.activeElement.dispatchEvent(new FocusEvent('focus')), block: ms => { webFront.cppFunction('ui.blocking')(); setTimeout(() => { const end = Date.now() + Number(ms); while (Date.now() < end) {} }, 50); } };
 let pressed = 0;
 addEventListener('keydown', () => { document.getElementById('solid').style.background = ++pressed % 2 ? '#c04010' : '#10c080'; });
 for (const id of ['field', 'other']) {
     const input = document.getElementById(id);
     input.addEventListener('focus', () => { const box = input.getBoundingClientRect(); webFront.cppFunction('ui.field')(id, box.left, box.top, box.height); });
+    input.addEventListener('blur', () => { if (document.activeElement !== input) webFront.cppFunction('ui.field')('', 0, 0, 0); });
     input.addEventListener('input', () => webFront.cppFunction('ui.typed')(id, input.value));
 }
 webFront.ready.then(() => webFront.cppFunction('ui.ready')());
