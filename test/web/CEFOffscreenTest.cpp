@@ -184,7 +184,7 @@ int run() {
 
     // A first page that cannot be loaded is reported, and nothing is offered for it.
     {
-        const std::string nowhere = webfront::testdriver::unservedPage();
+        const std::string nowhere = webfront::testdriver::unservedPage;
         auto unreachable = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, exchange, webfront::detail::BoundContentPolicy{nowhere, {}});
         auto failing     = graphics::Session::attach(loop.runtime->executor(), unreachable, {.capabilities = wanted, .url = nowhere});
         require(failing.has_value(), "the unreachable view was not mounted");

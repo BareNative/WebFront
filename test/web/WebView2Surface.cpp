@@ -175,7 +175,7 @@ private:
 gfx::AttachOptions attachOptions() {
     return {
         .capabilities = {.preferred = {gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit}, .fallbacks = {}},
-        .url          = webfront::testdriver::unservedPage(),
+        .url          = webfront::testdriver::unservedPage,
         .proofs       = {},
         .listener     = {}
     };
@@ -1040,7 +1040,7 @@ int command() {
 gfx::AttachOptions overlayAttach() {
     return {
         .capabilities = {.preferred = {gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::page}, .fallbacks = {}},
-        .url          = webfront::testdriver::unservedPage(),
+        .url          = webfront::testdriver::unservedPage,
         .proofs       = {},
         .listener     = {}
     };

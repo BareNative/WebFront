@@ -215,7 +215,7 @@ void redirectPolicy() {
 void settings() {
     Object pool(send(type("NSAutoreleasePool"), "new"));
     for (const bool enabled : {false, true}) {
-        Session session(webfront::testdriver::unservedPage(),
+        Session session(webfront::testdriver::unservedPage,
                         {
                             .contentPolicy = {.devToolsEnabled = enabled, .contextMenusEnabled = enabled},
                             .visible       = webfront::testdriver::visibleWindows,
@@ -242,7 +242,7 @@ void translucentBackground() {
              {"#123456ff", false}
     }) {
         Session session(
-            webfront::testdriver::unservedPage(),
+            webfront::testdriver::unservedPage,
             {.window = {.background = colour}, .visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
         session.create();
         require(static_cast<bool>(send<BOOL>(session.window, "isOpaque")) != translucent,
@@ -381,8 +381,7 @@ void missingResponse() {
 
 void committedNavigation() {
     Object  pool(send(type("NSAutoreleasePool"), "new"));
-    Session session(webfront::testdriver::unservedPage(),
-                    {.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
+    Session session(webfront::testdriver::unservedPage, {.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
     session.create();
     bool notified               = false;
     session.navigationCancelled = [&] {
@@ -393,7 +392,7 @@ void committedNavigation() {
     session.rejectNavigation("initial navigation was denied by contentPolicy");
     send<void>(session.delegate, "webView:didFailNavigation:withError:", session.view, static_cast<id>(nullptr), static_cast<id>(nullptr));
     require(notified && !session.loaded && !session.closed && !session.failure, "A denied later navigation closed the committed document");
-    Session initial(webfront::testdriver::unservedPage(), {.visible = false});
+    Session initial(webfront::testdriver::unservedPage, {.visible = false});
     initial.rejectNavigation("initial navigation was denied by contentPolicy");
     require(initial.closed && initial.failure, "A denied initial navigation was not reported");
 }

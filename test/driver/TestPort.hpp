@@ -14,13 +14,11 @@
 
 namespace webfront::testdriver {
 // A port that was free when asked: bound by the system, then released. For an address that must be known before its server
-// exists (a content policy), and for a page address that nothing has to answer.
+// exists (a content policy); the server that takes it asks again when another program took it meanwhile.
 inline std::string freePort() {
     return http::Server<NetProvider, fs::DefaultFS>("127.0.0.1", "0").port();
 }
 
-// The address of a page that nothing serves: its navigation is refused, whatever else runs on the machine.
-inline std::string unservedPage() {
-    return "http://127.0.0.1:" + freePort() + "/";
-}
+// The address of a page that nothing serves: no program can listen on the port 0, so its navigation always fails.
+inline constexpr const char* unservedPage = "http://127.0.0.1:0/";
 }  // namespace webfront::testdriver
