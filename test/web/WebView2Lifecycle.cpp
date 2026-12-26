@@ -872,6 +872,7 @@ int runtimeReadyBeforePageLoad() {
     Apartment                                                 apartment;
     auto                                                      session = makeSession();
     session->url                                                      = pageUrl(server, "slow-page.html");
+    session->contentPolicy                                            = webfront::detail::BoundContentPolicy{origin(server), {}};
     session->createWindow(webfront::testdriver::visibleWindows);
     require(static_cast<bool>(IsWindowVisible(session->window)) == webfront::testdriver::visibleWindows, "Window visibility option was ignored");
     const auto oldTimer = session->startupTimer;
