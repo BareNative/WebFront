@@ -940,3 +940,63 @@ const Scenario invokeBlocking{"invokeOnUIThread runs a function on the interface
                                       });
                                   });
                               }};
+
+const Scenario delayedWork{"A delayed operation runs on the interface thread, no sooner than its delay", [] {
+                               FakeLoop loop;
+                               loop.start();
+                               const auto              executor = loop.host.executor();
+                               Observed                late, soon;
+                               ex::inplace_stop_source stop;
+                               const auto              started = std::chrono::steady_clock::now();
+                               auto                    slow    = ex::connect(executor.scheduleAfter(200ms), Receiver{late, stop.get_token()});
+                               auto                    quick   = ex::connect(executor.scheduleAfter(20ms), Receiver{soon, stop.get_token()});
+                               ex::start(slow);
+                               ex::start(quick);
+                               requireEventually([&] {
+                                   return late.completions == 1;
+                               });
+                               check(std::chrono::steady_clock::now() - started >= 200ms);
+                               check(soon.completions == 1);  // due first, though scheduled second
+                               check(late.valueThread == loop.uiThread);
+                               check(!late.stopped);
+                               check(!late.errored);
+                           }};
+
+const Scenario delayedCancelled{"A stop request and the end of the loop end a delay at once, and nothing runs", [] {
+                                    UIExecutorHost host;
+                                    host.attach([] { });
+                                    const auto              executor = host.executor();
+                                    Observed                stopped, closed, after;
+                                    ex::inplace_stop_source stop, other;
+                                    auto                    first  = ex::connect(executor.scheduleAfter(1h), Receiver{stopped, stop.get_token()});
+                                    auto                    second = ex::connect(executor.scheduleAfter(1h), Receiver{closed, other.get_token()});
+                                    ex::start(first);
+                                    ex::start(second);
+                                    stop.request_stop();
+                                    check(stopped.completions == 1);
+                                    check(stopped.stopped);
+                                    check(closed.completions == 0);
+                                    host.close();
+                                    check(closed.completions == 1);
+                                    check(closed.stopped);
+                                    auto third = ex::connect(executor.scheduleAfter(1ms), Receiver{after, other.get_token()});
+                                    ex::start(third);
+                                    check(after.unavailable);
+                                }};
+
+const Scenario postedWork{"A posted function runs on the interface thread, and is dropped without a loop", [] {
+                              std::atomic<int> ran{0};
+                              postToUIThread(UIExecutor{}, [&ran] {
+                                  ran += 100;
+                              });
+                              FakeLoop loop;
+                              loop.start();
+                              std::promise<std::thread::id> on;
+                              postToUIThread(loop.host.executor(), [&on] {
+                                  on.set_value(std::this_thread::get_id());
+                              });
+                              auto answer = on.get_future();
+                              require(answer.wait_for(10s) == std::future_status::ready);
+                              check(answer.get() == loop.uiThread);
+                              check(ran == 0);
+                          }};

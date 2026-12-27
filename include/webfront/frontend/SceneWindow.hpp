@@ -11,6 +11,7 @@
 
 #include "../components/graphics/ImageSink.hpp"
 #include "../components/graphics/NativeInput.hpp"
+#include "../components/graphics/RegionChannel.hpp"
 #include "../components/graphics/SceneOpening.hpp"
 #include "../components/graphics/WindowCapture.hpp"
 #include "../ContentPolicy.hpp"
@@ -36,7 +37,9 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <utility>
@@ -66,6 +69,73 @@ public:
 };
 #endif
 
+/// @brief The regions of the page of one window (`InputRouting::regions`, `@webfront/regions`): the router, the queue of the
+/// scene's inputs and the channel that brings the publications of the page. Made on the application before `app.start()`,
+/// then given to `Options::regions`: the window binds it to its session, routes its inputs and keeps it in step. Its copies
+/// are one object. The last one goes on the interface thread, after the window.
+class Regions {
+public:
+    /// `capacity` and `wake` are those of the graphics::SceneInputQueue.
+    template <typename App>
+        requires requires { typename App::UI; }  // an application, never another Regions
+    explicit Regions(App& app, std::size_t capacity = 256, std::function<void()> wake = {})
+        : state(std::make_shared<State>(std::make_shared<graphics::SceneInputQueue>(capacity, std::move(wake)))) {
+        auto channel = std::make_shared<graphics::RegionChannel<App>>(state->router, [held = std::weak_ptr<State>{state}] {
+            const auto alive = held.lock();
+            return alive ? alive->current() : std::shared_ptr<graphics::Session>{};
+        });
+        channel->install(app);
+        state->synchronize = [used = channel.get()] {
+            return used->synchronize();
+        };
+        state->listen = [used = channel.get()](Listener listener) {
+            used->onRegions(std::move(listener));
+        };
+        state->channel = std::move(channel);
+    }
+
+    /// The inputs of the scene, which the engine takes from its own thread.
+    [[nodiscard]] std::shared_ptr<graphics::SceneInputQueue> inputs() const {
+        return state->queue;
+    }
+    /// RegionChannel::onRegions(): what the page says of its regions, for an engine that draws under them. Interface thread.
+    void onRegions(std::function<void(const graphics::RegionSet*, const graphics::Geometry&)> listener) {
+        state->listen(std::move(listener));
+    }
+
+private:
+    friend class Window;
+    using Listener = std::function<void(const graphics::RegionSet*, const graphics::Geometry&)>;
+
+    struct State {
+        explicit State(std::shared_ptr<graphics::SceneInputQueue> used) : queue(std::move(used)), router(queue) { }
+
+        [[nodiscard]] std::shared_ptr<graphics::Session> current() const {
+            const std::lock_guard lock(mutex);
+            return session;
+        }
+        void bind(std::shared_ptr<graphics::Session> bound) {
+            const std::lock_guard lock(mutex);
+            session = std::move(bound);
+        }
+        /// Interface thread: synchronizes, and keeps the cancelled contacts until the adapter takes them.
+        void refresh() {
+            const auto more = synchronize();
+            cancelled.insert(cancelled.end(), more.begin(), more.end());
+        }
+
+        std::shared_ptr<graphics::SceneInputQueue>        queue;
+        graphics::InputRouter                             router;
+        std::shared_ptr<void>                             channel{};  ///< RegionChannel<App>; before the router goes.
+        std::function<std::vector<graphics::ContactId>()> synchronize{};
+        std::function<void(Listener)>                     listen{};
+        std::vector<graphics::ContactId>                  cancelled{};
+        mutable std::mutex                                mutex{};
+        std::shared_ptr<graphics::Session>                session{};  ///< Of the window, while there is one.
+    };
+    std::shared_ptr<State> state;
+};
+
 /// @brief The window and its session. What is here has the same effect on the three systems.
 struct Options {
     std::string title{"WebFront"};  ///< UTF-8.
@@ -90,7 +160,11 @@ struct Options {
     /// Linux, where the window shows images of the engine: how to prove that it imports them without a copy by the CPU. A presenter
     /// gives it. Not called where the window is a native target.
     graphics::ImportProbe importProbe{};
-    /// Who takes the inputs of an overlay: the page, or the regions it declares (then call `routeInputs()`).
+    /// The regions of the page: the window then holds them (`Regions`). Without them, an application that asks for
+    /// `InputRouting::regions` mounts its own router and channel.
+    std::optional<Regions> regions{};
+    /// Who takes the inputs of an overlay: the page, or the regions it declares (held by `regions`, or else call
+    /// `routeInputs()`).
     graphics::InputRouting overlayInput{graphics::InputRouting::page};
     /// What the application accepts instead of a failure. Neither is ever done unasked, and `refused()` says why it was.
     bool panelFallback{false};    ///< The panel where the overlay is refused.
@@ -236,11 +310,19 @@ public:
         attach.url      = options.url;
         attach.proofs   = options.proofs;
         attach.listener = options.listener;
+        if (options.regions)  // the page is told of another surface or size, and measures again
+            attach.listener = [state = options.regions->state, then = options.listener](const graphics::SurfaceSnapshot& snapshot) {
+                state->refresh();
+                if (then)
+                    then(snapshot);
+            };
         detail::AdapterWindow platform{options};
         auto                  opened = openScene(platform, plan, std::move(attach));
         if (!opened)
             return std::unexpected(std::move(opened.error()));
-        return Window{std::move(platform.window), std::move(*opened)};
+        Window window{std::move(platform.window), std::move(*opened), options.regions};
+        window.routeRegions();
+        return window;
     }
     Window(Window&&) noexcept            = default;
     Window& operator=(Window&&) noexcept = delete;
@@ -250,24 +332,26 @@ public:
     ~Window() {
         if (window)
             close();
+        if (window && regions)
+            regions->state->bind({});
     }
 
     /// The session, and the surface the engine borrows from its own thread.
     [[nodiscard]] graphics::Session& session() noexcept {
-        return opened.session;
+        return opened->session;
     }
     [[nodiscard]] graphics::Surface surface() const {
-        return opened.session.surface();
+        return opened->session.surface();
     }
     /// What was obtained, and what was refused before a fallback the application allowed.
     [[nodiscard]] graphics::Configuration configuration() const {
-        return opened.session.selection().configuration;
+        return opened->session.selection().configuration;
     }
     [[nodiscard]] Layout layout() const noexcept {
-        return opened.layout;
+        return opened->layout;
     }
     [[nodiscard]] const std::vector<Refused>& refused() const noexcept {
-        return opened.refused;
+        return opened->refused;
     }
 
     /// Handles what is pending and returns.
@@ -285,6 +369,16 @@ public:
         }
     }
     void runUntilClosed() {
+        window->runUntilClosed();
+    }
+    /// runUntilClosed(), which a stop request also ends, from any thread: the window closes, as its user would close it.
+    void runUntilClosed(const std::stop_token& stop) {
+        const std::stop_callback ask{stop, [loop = executor(), made = std::weak_ptr{window}] {
+                                         frontend::postToUIThread(loop, [made] {
+                                             if (const auto open = made.lock())
+                                                 open->close();
+                                         });
+                                     }};
         window->runUntilClosed();
     }
     /// The loop, for work that another thread posts to the window.
@@ -305,7 +399,7 @@ public:
         close();
         for (const auto limit = std::chrono::steady_clock::now() + within;;) {
             // A little at a time: an image on screen is given back by the loop.
-            const auto idle = opened.session.awaitIdle(std::chrono::milliseconds(5));
+            const auto idle = opened->session.awaitIdle(std::chrono::milliseconds(5));
             if (idle && *idle == graphics::IdleStatus::idle)
                 return true;
             if (!idle || std::chrono::steady_clock::now() >= limit)
@@ -346,10 +440,25 @@ public:
     }
 
 private:
-    Window(std::shared_ptr<adapter::Window> made, Opened result) : window(std::move(made)), opened(std::move(result)) { }
+    Window(std::shared_ptr<adapter::Window> made, Opened result, std::optional<Regions> held)
+        : window(std::move(made)), opened(std::make_shared<Opened>(std::move(result))), regions(std::move(held)) { }
+
+    void routeRegions() {
+        if (!regions)
+            return;
+        const auto& state = regions->state;
+        state->bind(std::shared_ptr<graphics::Session>{opened, &opened->session});
+        state->refresh();
+        if (configuration().input == graphics::InputRouting::regions)
+            routeInputs({&state->router, [state] {
+                             state->refresh();
+                             return std::exchange(state->cancelled, {});
+                         }});
+    }
 
     std::shared_ptr<adapter::Window> window;
-    Opened                           opened;  // before the window goes
+    std::shared_ptr<Opened>          opened;  // before the window goes
+    std::optional<Regions>           regions;
 };
 
 }  // namespace webfront::scene

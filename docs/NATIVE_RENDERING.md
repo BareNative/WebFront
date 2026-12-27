@@ -94,6 +94,47 @@ int main() {
 
 An application that lives in a loop of its own does not use this window: it attaches a session to the adapter as below.
 
+### Regions, work on the loop and closing
+
+**Regions.** With `InputRouting::regions`, the window holds what the page's [regions](#regions-published-by-the-page) need.
+`scene::Regions` is made on the application before it starts, then given to the options: the window binds it to its session,
+routes its inputs and keeps the router in step. The engine takes the inputs of the scene from `inputs()`.
+
+```cpp
+webfront::scene::Regions regions{app};   // before app.start(): it registers the functions of the page
+regions.onRegions([&](const auto* published, const auto& geometry) { /* draw under the panels */ });
+app.start();
+
+options.layout       = webfront::scene::Layout::overlay;
+options.overlayInput = webfront::graphics::InputRouting::regions;
+options.regions      = regions;          // the window holds them: nothing to route nor to synchronize
+auto inputs          = regions.inputs(); // the engine's thread takes the inputs of the scene from here
+```
+
+Without `Options::regions`, an application mounts its own router and channel, and calls `routeInputs()` itself.
+
+**Work on the loop.** `window->executor().scheduleAfter(delay)` is a sender which completes on the interface thread, on the
+three systems, no sooner than the delay. A stop request ends it, and the end of the loop completes it stopped: nothing runs
+after the window. A periodic work waits again each time it has run:
+
+```cpp
+webfront::Task poll(webfront::frontend::UIExecutor loop, std::stop_source over) {
+    while (!interrupted)   // a flag a signal handler set
+        co_await loop.scheduleAfter(std::chrono::milliseconds(50));
+    over.request_stop();
+}
+```
+
+**Closing from elsewhere.** `runUntilClosed(token)` also returns once a stop is requested, from any thread: the window
+closes as its user would close it.
+
+```cpp
+std::stop_source over;
+auto watch = app.spawn(poll(window->executor(), over));
+window->runUntilClosed(over.get_token());
+watch.requestStop();   // the window closed first
+```
+
 ## Presenting from Vulkan
 
 `components/graphics/VulkanPresenter.hpp` shows the final image of a Vulkan engine in the surface it borrowed, on Windows,
