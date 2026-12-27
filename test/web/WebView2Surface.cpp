@@ -7,7 +7,8 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: modes overlay-qualify, overlay-refused, overlay-control, overlay-remembered (#1183), overlay-input, static-hud, animated-hud (#927), conformance, scene,
 // window-controls, resize, zero-size, hide, scale, page, controller-failure, replaced-session, absent (no GPU), present, present-cpu, gpu-frame, display-times,
-// measured-modes, swapchain, close-in-flight, target-lost, command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan device
+// measured-modes, swapchain, minimized-frame, close-in-flight, target-lost, command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan
+// device
 
 #include "../../examples/native-rendering/WinWindow.hpp"
 #include "../driver/TestPort.hpp"
@@ -925,6 +926,47 @@ int swapchain() {
     return 0;
 }
 
+/// The window is minimized after a frame was asked for and before it reached the engine: the frame is dropped, not failed, and the
+/// scene goes on once the window is back.
+int minimizedFrame() {
+    needBackend();
+    auto       engine = makeEngine();
+    auto       run    = start();
+    const auto borrow = [&] {
+        auto lease = run.session.surface().borrow();
+        require(lease.has_value(), "no borrow");
+        return std::make_shared<gfx::Lease>(std::move(*lease));
+    };
+    submitLeased(*engine, *run.window, borrow(), 1);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine->completedFrames() == 1;
+                      }),
+            "the first frame did not complete: " + engine->lastFailure());
+    auto late = borrow();
+    ShowWindow(run.window->nativeWindow(), SW_MINIMIZE);
+    require(IsIconic(run.window->nativeWindow()) != 0, "the window was not minimized");
+    submitLeased(*engine, *run.window, std::move(late), 2);
+    run.window->pumpFor(200ms);
+    require(engine->failedFrames() == 0, "a frame of a minimized window failed: " + engine->lastFailure());
+    ShowWindow(run.window->nativeWindow(), SW_RESTORE);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return run.session.surface().snapshot().state == gfx::SurfaceState::available;
+                      }),
+            "the surface did not come back with the window");
+    const auto before = engine->completedFrames();
+    submitLeased(*engine, *run.window, borrow(), 3);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine->completedFrames() > before;
+                      }),
+            "no frame completed after the window came back: " + engine->lastFailure());
+    require(engine->failedFrames() == 0, "a frame failed around the minimized window: " + engine->lastFailure());
+    engine->retire();
+    return 0;
+}
+
 /// The window is closed while a command still waits on the GPU: the window is revoked at once, and released only after the command
 /// completed and the lease went back, with nothing left behind.
 int closeInFlight() {
@@ -1724,6 +1766,8 @@ int main(int argc, char** argv) {
             return measuredModes();
         if (mode == "swapchain")
             return swapchain();
+        if (mode == "minimized-frame")
+            return minimizedFrame();
         if (mode == "close-in-flight")
             return closeInFlight();
         if (mode == "target-lost")
@@ -1732,7 +1776,8 @@ int main(int argc, char** argv) {
             return command();
 #else
         if (mode == "static-hud" || mode == "animated-hud" || mode == "present" || mode == "present-cpu" || mode == "gpu-frame" || mode == "display-times"
-            || mode == "measured-modes" || mode == "swapchain" || mode == "close-in-flight" || mode == "target-lost" || mode == "command")
+            || mode == "measured-modes" || mode == "swapchain" || mode == "minimized-frame" || mode == "close-in-flight" || mode == "target-lost"
+            || mode == "command")
             throw Skip{"built without the Vulkan headers"};
 #endif
         std::cerr << "usage: webview2_surface "
@@ -1740,7 +1785,7 @@ int main(int argc, char** argv) {
                      "refused|overlay-"
                      "control|overlay-remembered|overlay-input|input-regression|input-regression-overlay|input-regression-regions|static-hud|animated-hud|"
                      "present|present-cpu|gpu-"
-                     "frame|display-times|measured-modes|swapchain|"
+                     "frame|display-times|measured-modes|swapchain|minimized-frame|"
                      "close-in-flight|target-lost|command\n";
         return 2;
     } catch (const Skip& skip) {
