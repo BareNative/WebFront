@@ -90,7 +90,7 @@ private:
 
 /// A provider that may wait: `slow-open.txt` blocks in open(), `slow-read.txt` in its first read.
 struct SlowFS {
-    explicit SlowFS(std::filesystem::path) {}
+    explicit SlowFS(std::filesystem::path) { }
     [[nodiscard]] bool opensMayWait(const std::filesystem::path&) const {
         return true;
     }
@@ -143,7 +143,7 @@ struct Running {
         connection.send("GET / HTTP/1.1\r\nHost: app\r\nOrigin: webfront://app\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                         "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n");
         std::string received;
-        while (received.find("\r\n") == std::string::npos && connection.receive(received)) {}
+        while (received.find("\r\n") == std::string::npos && connection.receive(received)) { }
         return received.substr(0, received.find("\r\n"));
     }
 };
@@ -224,7 +224,7 @@ const Scenario shutdownWhileOpening{"A server is not destroyed before a blocked 
 /// A provider that does not declare it may wait keeps being called on the server's thread.
 struct PlainFS {
     static inline std::atomic<std::thread::id> askedOn{};
-    explicit PlainFS(std::filesystem::path) {}
+    explicit PlainFS(std::filesystem::path) { }
     std::optional<fs::File> open(std::filesystem::path) {
         askedOn = std::this_thread::get_id();
         return {};
