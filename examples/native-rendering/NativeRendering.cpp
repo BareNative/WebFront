@@ -34,7 +34,7 @@
 //
 //   WebFrontNativeRendering [--mode engine-only|panel|static-hud|animated-hud|all] [--load 1..64] [--seconds n] [--rate hz]
 //   [--window [--panel-fallback] [--cpu-copy]]
-//   [--window --report [--output dir] [--size WxH] [--block-js] [--minimize] [--cpu]]
+//   [--window --report [--output dir] [--size WxH] [--block-js | --minimize | --change-screen] [--cpu]]
 //   [--window --interface-measure dir [--animated] [--block-js] [--size WxH]]
 //
 // `--window`: the scene in a window of the system, its page beside it or over it, until closed when --seconds is 0. It is the same source on
@@ -62,6 +62,7 @@ struct Options {
     bool                            report{false};
     bool                            blockJs{false};
     bool                            minimize{false};
+    bool                            changeScreen{false};
     bool                            cpu{false};     ///< macOS and Windows: ray trace on the CPU, not with the compute shader.
     std::string                     output{};
     int                             sceneWidth{0};  ///< 0: the window's default size.
@@ -137,6 +138,9 @@ std::optional<Options> parse(int argc, char** argv) {
             } else if (argument == "--minimize") {
                 options.minimize = true;
                 options.report   = true;
+            } else if (argument == "--change-screen") {
+                options.changeScreen = true;
+                options.report       = true;
             } else if (argument == "--size") {
                 const auto text = value();
                 if (!text)
@@ -213,6 +217,7 @@ int main(int argc, char** argv) {
                                       .output           = options->output,
                                       .blockJs          = options->blockJs,
                                       .minimize         = options->minimize,
+                                      .changeScreen     = options->changeScreen,
                                       .cpu              = options->cpu,
                                       .sceneWidth       = options->sceneWidth,
                                       .sceneHeight      = options->sceneHeight,

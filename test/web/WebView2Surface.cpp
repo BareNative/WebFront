@@ -484,17 +484,31 @@ int scale() {
         restored = AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_UNAWARE) != FALSE;
     }}.join();
     require(aware && restored, "the DPI scope of a render thread did not set and give back the thread's context");
-    int monitors = 0;
-    EnumDisplayMonitors(
-        nullptr,
-        nullptr,
-        [](HMONITOR, HDC, LPRECT, LPARAM count) -> BOOL {
-            ++*reinterpret_cast<int*>(count);
-            return TRUE;
-        },
-        reinterpret_cast<LPARAM>(&monitors));
+    const int monitors = GetSystemMetrics(SM_CMONITORS);
     std::cout << monitors << " monitor(s), scale " << env.scale << " (" << env.dpi << " dpi)"
-              << (monitors > 1 ? "" : "; a move between monitors of different DPI is not exercised on one monitor") << '\n';
+              << (monitors > 1 ? "" : "; a move between monitors is not exercised on one monitor") << '\n';
+#if defined(WEBFRONT_VULKAN_ENGINE)
+    if (const auto away = nativerender::winstage::anotherMonitor(run.window->nativeWindow())) {
+        // On another monitor the same surface goes on, with the scale and the refresh rate that Windows gives there.
+        const auto            top = run.window->nativeWindow();
+        const win32::DpiScope dpiScope;
+        nativerender::winstage::moveToArea(top, run.window->sceneWindow(), *away);
+        run.window->pumpFor(300ms);
+        const auto     there = run.session.surface().snapshot();
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof info;
+        DEVMODEW mode{};
+        mode.dmSize = sizeof mode;
+        require(GetMonitorInfoW(MonitorFromWindow(top, MONITOR_DEFAULTTONEAREST), &info) && EqualRect(&info.rcWork, &*away),
+                "the window did not go to the other monitor");
+        require(EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) != FALSE, "the mode of the other monitor cannot be read");
+        require(there.presentable() && there.generation == first.generation, "the move to another monitor replaced the surface or hid it");
+        require(there.geometry->scale == static_cast<double>(GetDpiForWindow(top)) / 96.0, "the geometry has not the scale of the other monitor");
+        require(mode.dmDisplayFrequency <= 1 || there.geometry->refreshHz == static_cast<double>(mode.dmDisplayFrequency),
+                "the geometry has not the refresh rate of the other monitor");
+        std::cout << "moved to a monitor of scale " << there.geometry->scale << " at " << mode.dmDisplayFrequency << " Hz\n";
+    }
+#endif
     return 0;
 }
 
@@ -785,7 +799,8 @@ int present(nativerender::VulkanEngine::Shading shading = nativerender::VulkanEn
 }
 
 /// The GPU times every frame, and a duplication of the desktop reads in them which frame it shows: most of the frames are seen,
-/// after their submission and in their order. Skipped where no window can be seen or the desktop cannot be duplicated.
+/// after their submission and in their order, also once the window moved in the middle. Skipped where no window can be seen or the desktop cannot be
+/// duplicated.
 int displayTimes() {
     needBackend();
     std::mutex                            mutex;
@@ -807,6 +822,7 @@ int displayTimes() {
                                              shown.try_emplace(sequence, at);
                                          }};
     run.window->pumpFor(200ms);
+    bool moved = false;
     for (std::uint64_t sequence = 1; sequence <= 30; ++sequence) {
         auto lease = run.session.surface().borrow();
         require(lease.has_value(), "no borrow of a presentable surface");
@@ -816,6 +832,15 @@ int displayTimes() {
         }
         submitLeased(*engine, *run.window, std::make_shared<gfx::Lease>(std::move(*lease)), sequence);
         run.window->pumpFor(33ms);
+        if (sequence == 15) {
+            RECT frame{};
+            GetWindowRect(run.window->nativeWindow(), &frame);
+            SetWindowPos(run.window->nativeWindow(), nullptr, frame.left + 24, frame.top + 16, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            nativerender::winstage::bringSceneOnScreen(run.window->nativeWindow(), run.window->sceneWindow());
+            RECT after{};
+            GetWindowRect(run.window->nativeWindow(), &after);
+            moved = after.left != frame.left || after.top != frame.top;
+        }
     }
     require(pumpUntil(*run.window,
                       [&] {
@@ -836,6 +861,10 @@ int displayTimes() {
         throw Skip{why};
     std::cout << shown.size() << " of 30 frames were seen on the desktop, " << capture.report().missedUpdates << " updates missed\n";
     require(shown.size() >= 20, "too few of the frames were seen on the desktop");
+    if (moved) {
+        require(capture.report().moves >= 1, "the capture did not notice that the window moved");
+        require(std::distance(shown.upper_bound(15), shown.end()) >= 8, "too few of the frames were seen where the window went");
+    }
     std::int64_t previous = 0;
     for (const auto& [sequence, at] : shown) {
         require(submitted.contains(sequence), "the capture read a frame that was never submitted");

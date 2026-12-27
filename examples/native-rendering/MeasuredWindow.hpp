@@ -32,6 +32,7 @@ struct MeasuredRun {
     std::string   output{};
     bool          blockJs{false};
     bool          minimize{false};
+    bool          changeScreen{false};
     bool          cpu{false};
     int           sceneWidth{0};
     int           sceneHeight{0};
@@ -61,6 +62,8 @@ inline int runMeasuredWindow(const MeasuredRun& run) {
     if (run.cpuCopy || run.panelFallback)
         return refuse("--cpu-copy and --panel-fallback in a measured run are of the Linux window only");
     #if defined(__APPLE__)
+    if (run.changeScreen)
+        return refuse("--change-screen is of the Windows window only");
     if (run.sceneWidth > 0)
         return refuse("--size is of the Linux and Windows windows only");
     if (run.mode != Mode::panel)
@@ -68,8 +71,8 @@ inline int runMeasuredWindow(const MeasuredRun& run) {
     #endif
     if (run.blockJs && run.mode == Mode::engineOnly)
         return refuse("--block-js needs a page: engine-only has none");
-    if (run.blockJs && run.minimize)
-        return refuse("--block-js and --minimize are measured one at a time");
+    if (int{run.blockJs} + int{run.minimize} + int{run.changeScreen} > 1)
+        return refuse("--block-js, --minimize and --change-screen are measured one at a time");
     if (run.report && !(run.seconds >= 3))
         return refuse("a measured macOS or Windows run needs --seconds of at least 3");
 #else
@@ -79,6 +82,8 @@ inline int runMeasuredWindow(const MeasuredRun& run) {
         return refuse("--cpu is of the macOS and Windows windows only");
     if (run.blockJs || run.minimize)
         return refuse("--block-js and --minimize are of the macOS and Windows windows only");
+    if (run.changeScreen)
+        return refuse("--change-screen is of the Windows window only");
 #endif
 #if defined(__linux__) && defined(WEBFRONT_EMBED_WEBKITGTK) && defined(WEBFRONT_VULKAN_ENGINE)
     return runGtkWindow({.seconds       = run.seconds,
@@ -106,13 +111,14 @@ inline int runMeasuredWindow(const MeasuredRun& run) {
                         run.rate,
                         {},
                         run.cpu ? VulkanEngine::Shading::cpu : VulkanEngine::Shading::gpu,
-                        {.report      = run.report,
-                         .output      = run.output,
-                         .blockJs     = run.blockJs,
-                         .minimize    = run.minimize,
-                         .mode        = run.mode,
-                         .sceneWidth  = run.sceneWidth,
-                         .sceneHeight = run.sceneHeight});
+                        {.report       = run.report,
+                         .output       = run.output,
+                         .blockJs      = run.blockJs,
+                         .minimize     = run.minimize,
+                         .changeScreen = run.changeScreen,
+                         .mode         = run.mode,
+                         .sceneWidth   = run.sceneWidth,
+                         .sceneHeight  = run.sceneHeight});
 #else
     return refuse("--window: this build has no native scene; the configuration of CMake said what it lacked (docs/NATIVE_RENDERING_EXAMPLE.md)");
 #endif

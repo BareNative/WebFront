@@ -44,10 +44,11 @@ namespace nativerender {
 
 /// What a measured run of the window does.
 struct WinMeasure {
-    bool        report{false};    ///< Record the frames, the display's times and the camera changes, and summarize them.
-    std::string output{};         ///< A directory for <mode>.json and <mode>.csv; empty: the summary is only printed.
-    bool        blockJs{false};   ///< The page's script blocks for one second in the middle of the run.
-    bool        minimize{false};  ///< The window is minimized for one second in the middle of the run.
+    bool        report{false};        ///< Record the frames, the display's times and the camera changes, and summarize them.
+    std::string output{};             ///< A directory for <mode>.json and <mode>.csv; empty: the summary is only printed.
+    bool        blockJs{false};       ///< The page's script blocks for one second in the middle of the run.
+    bool        minimize{false};      ///< The window is minimized for one second in the middle of the run.
+    bool        changeScreen{false};  ///< The window spends one second of the middle of the run on another monitor.
     /// `engineOnly`: a window with no page; `panel`: the page beside the scene; `staticHud`, `animatedHud`: over it, once
     /// `qualifyOverlay()` measured that this machine can.
     Mode mode{Mode::panel};
@@ -78,9 +79,10 @@ struct Recorder {
 
 /// What the middle of the measured window did to the run.
 struct Disturbance {
-    std::string  what{};                 ///< Empty: nothing.
-    std::int64_t from{0}, to{0};         ///< On the presenter's steady clock.
-    unsigned     samples{0}, hidden{0};  ///< Looks at the window, and those that found it unseen for no reason of the run.
+    std::string           what{};                 ///< Empty: nothing.
+    std::int64_t          from{0}, to{0};         ///< On the presenter's steady clock.
+    unsigned              samples{0}, hidden{0};  ///< Looks at the window, and those that found it unseen for no reason of the run.
+    std::optional<double> refreshHz{};            ///< Of the other monitor, as the published geometry gave it there.
 };
 
 /// Why the scene window cannot be seen at its centre: empty when it is, else the desktop takes no input (locked, secure desktop),
@@ -144,6 +146,37 @@ inline void bringSceneOnScreen(HWND top, HWND scene) {
         SetWindowPos(top, nullptr, frame.left + x - origin.x, frame.top + y - origin.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+/// The work area of a monitor the window is not on; empty when there is none.
+inline std::optional<RECT> anotherMonitor(HWND top) {
+    struct Search {
+        HMONITOR            here;
+        std::optional<RECT> found{};
+    } search{MonitorFromWindow(top, MONITOR_DEFAULTTONEAREST)};
+    const webfront::frontend::win32surface::DpiScope dpi;
+    EnumDisplayMonitors(
+        nullptr,
+        nullptr,
+        [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL {
+            auto&       state = *reinterpret_cast<Search*>(data);
+            MONITORINFO info{.cbSize = sizeof(MONITORINFO)};
+            if (monitor == state.here || !GetMonitorInfoW(monitor, &info))
+                return TRUE;
+            state.found = info.rcWork;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+
+/// Moves the window to the top left of `area`, a work area, then its scene onto the monitor.
+inline void moveToArea(HWND top, HWND scene, const RECT& area) {
+    {
+        const webfront::frontend::win32surface::DpiScope dpi;
+        SetWindowPos(top, nullptr, area.left, area.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    bringSceneOnScreen(top, scene);
+}
+
 /// Why the scene is not `width` x `height` logical units, whole on its monitor; empty when it is. Runs are compared at the size asked for.
 inline std::string whyNotOfSize(HWND scene, int width, int height) {
     const webfront::frontend::win32surface::DpiScope dpi;
@@ -174,6 +207,9 @@ inline std::string measuredWindow(webfront::frontend::win32surface::Window& wind
     const auto finish  = began + length;
     const auto middle  = began + length / 2 - 500ms;
     bool       started = false, restored = false;
+    const bool returns = measure.minimize || measure.changeScreen;
+    RECT       home{};
+    HMONITOR   homeMonitor = nullptr;
     for (unsigned step = 0; std::chrono::steady_clock::now() < finish; ++step) {
         if (window.closed())
             return "the window was closed before the end of the measure";
@@ -193,6 +229,16 @@ inline std::string measuredWindow(webfront::frontend::win32surface::Window& wind
                 disturbance.what = "the window was minimized";
                 disturbance.from = steadyNanoseconds();
                 ShowWindow(window.nativeWindow(), SW_MINIMIZE);
+            } else if (measure.changeScreen) {
+                const auto away = anotherMonitor(window.nativeWindow());
+                if (!away)
+                    return "the other monitor went away during the run";
+                const webfront::frontend::win32surface::DpiScope dpi;
+                GetWindowRect(window.nativeWindow(), &home);
+                homeMonitor      = MonitorFromWindow(window.nativeWindow(), MONITOR_DEFAULTTONEAREST);
+                disturbance.what = "the window was on another monitor";
+                disturbance.from = steadyNanoseconds();
+                moveToArea(window.nativeWindow(), window.sceneWindow(), *away);
             }
         }
         window.pumpFor(100ms);
@@ -202,10 +248,19 @@ inline std::string measuredWindow(webfront::frontend::win32surface::Window& wind
             ++disturbance.samples;
             disturbance.hidden += whyUnseen(window.nativeWindow(), window.sceneWindow()).empty() ? 0U : 1U;
         }
-        if (started && measure.minimize && !restored && std::chrono::steady_clock::now() >= middle + 1s) {
+        if (started && returns && !restored && std::chrono::steady_clock::now() >= middle + 1s) {
             restored       = true;
             disturbance.to = steadyNanoseconds();
-            ShowWindow(window.nativeWindow(), SW_RESTORE);
+            if (measure.minimize)
+                ShowWindow(window.nativeWindow(), SW_RESTORE);
+            else {
+                if (MonitorFromWindow(window.nativeWindow(), MONITOR_DEFAULTTONEAREST) == homeMonitor)
+                    return "the window did not stay on the other monitor";
+                if (const auto& there = window.publishedGeometry())
+                    disturbance.refreshHz = there->refreshHz;
+                const webfront::frontend::win32surface::DpiScope dpi;
+                SetWindowPos(window.nativeWindow(), nullptr, home.left, home.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
         }
     }
     if (measure.blockJs) {
@@ -243,6 +298,10 @@ inline int runWinWindow(double                                                  
     namespace win32 = webfront::frontend::win32surface;
     using App       = webfront::WebFrontWithFrontend<ServerOnlyFrontend>;
 
+    if (measure.changeScreen && GetSystemMetrics(SM_CMONITORS) < 2) {
+        std::cerr << "one monitor only: the window has no other screen to go to\n";
+        return 77;
+    }
     const auto            recorder = std::make_shared<winstage::Recorder>();
     VulkanEngine::Options drawing;
     drawing.shading = shading;
@@ -507,6 +566,8 @@ inline int runWinWindow(double                                                  
         if (!disturbance.what.empty())
             notes.push_back(disturbance.what + " for " + std::to_string((disturbance.to - disturbance.from) / 1'000'000) + " ms: "
                             + std::to_string(displayedBetween(recorder->samples, disturbance.from, disturbance.to)) + " frames reached the desktop meanwhile");
+        if (disturbance.refreshHz)
+            notes.push_back("refresh rate of the other monitor, as Windows gives it: " + std::to_string(std::lround(*disturbance.refreshHz)) + " Hz");
         if (!stamped || !captured.unavailable.empty())
             undated = captured.unavailable.empty() ? "the capture read no frame" : captured.unavailable;
         if (!writeRunReport(measure.output, trace, notes, toString(mode)))

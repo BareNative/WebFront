@@ -45,7 +45,7 @@ built all the same, the configuration says what to install, and `--window` answe
 machine without a display, the web engine or a device ends the run with status 77 and the reason.
 
 **A measured run is another program.** `--report` and the options that go with it (`--output`, `--size`, `--block-js`, `--minimize`,
-`--cpu`) run the stage that each system has for measures (`MeasuredWindow.hpp`: `GtkWindow.hpp`, `WinWindow.hpp`, `MacWindow.hpp`),
+`--change-screen`, `--cpu`) run the stage that each system has for measures (`MeasuredWindow.hpp`: `GtkWindow.hpp`, `WinWindow.hpp`, `MacWindow.hpp`),
 over the adapter, with an engine that presents by itself and so can date each frame. They are instruments and the reference of what
 the adapters offer, not a model for an application.
 

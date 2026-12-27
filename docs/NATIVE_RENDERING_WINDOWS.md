@@ -143,7 +143,8 @@ each frame, when the composed desktop first showed it. `--output` writes `<mode>
 (the runtime must be installed all the same: this adapter lends no surface without it). The scene has the same size in each: that of `--size WxH`, and a run whose monitor
 cannot show it whole is refused; without the option, 1100x640 or what Windows makes of it on a narrower monitor, which the
 summary gives. The measure starts once the page is loaded. `--block-js` makes the page's script loop for one second in the middle of the
-run, and `--minimize` minimizes the window for one second; one at a time. A session that shows no window (locked, or a window over
+run, `--minimize` minimizes the window for one second, and `--change-screen` puts it on another monitor for one second, then back
+(77 with one monitor; a monitor of another scale also changes the size of the scene in pixels for that second); one at a time. A session that shows no window (locked, or a window over
 the scene) measures nothing and exits with 77; during a run, the summary counts the looks that found the scene covered. A run
 without display times, or whose capture stopped before its end, writes its report and also exits with 77.
 
@@ -156,6 +157,8 @@ feedback**. Its limits:
   own delay, which only an external capture or a photodiode sees;
 - duplicating the desktop may keep composed a window that Windows would otherwise have shown directly;
 - an update that comes and goes between two looks of the thread has no time (the summary counts them, whatever drew them);
+- when the window moves, the desktop is duplicated again where it went: the frames shown in between have no time, so the longest
+  time without a new frame of `--change-screen` includes that of the measure itself;
 - a remote desktop or a locked session gives no time, and the summary says why.
 
 A monitor that Windows turns is measured too: the marker is read where the duplicated image, which is not turned, holds it. One
@@ -232,13 +235,13 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 | `resize` | the panel keeps its width, the scene takes the rest, the geometry is republished at each size, the page is laid out in the panel (`innerWidth`) |
 | `zero-size` | a scene of no width is not presentable, borrows are refused for that reason, the generation survives |
 | `hide` | hiding and minimizing publish that the surface is not visible and refuse borrows; showing it again restores the same generation |
-| `scale` | the scale is the DPI of the window over 96, an unchanged geometry is not republished (a move between monitors of different DPI is **not exercised**: one monitor) |
+| `scale` | the scale is the DPI of the window over 96, an unchanged geometry is not republished, a move to another monitor keeps the surface and publishes the scale and the refresh rate found there, where a second monitor exists (**not exercised**: one monitor) |
 | `page` | a click delivered to the web view reaches the page; a navigation outside the application's origin is refused; a view with no URL is not mounted and leaves nothing counted; the panel is laid out again when a page over it goes |
 | `controller-failure` | a profile folder the runtime cannot use makes the view report the failure while the scene stays presentable |
 | `replaced-session` | a second session replaces the first, which loses its surface at once |
 | `gpu-frame` | what the compute shader draws is what `boing::pixel()` computes, for the opaque ball and for the glass one under load |
 | `present-cpu` | as `present`, with the CPU ray tracing |
-| `display-times` | the GPU times every frame, and a duplication of the desktop sees most of 30 frames, after their submission and in their order (skips without a visible window or where the desktop cannot be duplicated) |
+| `display-times` | the GPU times every frame, and a duplication of the desktop sees most of 30 frames, after their submission and in their order, also once the window moved on its monitor (skips without a visible window or where the desktop cannot be duplicated) |
 | `minimized-frame` | a frame that reaches the engine once the window is minimized is dropped, not failed, and the scene goes on when the window is back |
 | `measured-modes` | the measured window runs for a second in each of its four modes, with a scene of the size asked for, and names its files after the mode |
 | `present` | 12 frames of the example engine complete on the GPU and the swapchain accepts them; the engine's swapchain and the surface are destroyed before the window; everything is given back |

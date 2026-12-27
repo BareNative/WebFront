@@ -15,11 +15,13 @@
     #include "FrameMarker.hpp"
 
     #include <algorithm>
+    #include <chrono>
     #include <cstddef>
     #include <cstdint>
     #include <cstring>
     #include <functional>
     #include <mutex>
+    #include <optional>
     #include <stop_token>
     #include <string>
     #include <thread>
@@ -35,7 +37,8 @@
 namespace nativerender {
 
 /// @brief Watches the desktop where the scene window is and tells `shown` the first time each marked frame is seen on it, with the
-/// time the composition gave the update (the performance counter, so `std::chrono::steady_clock`). The window must not move.
+/// time the composition gave the update (the performance counter, so `std::chrono::steady_clock`). When the scene moves, on its
+/// monitor or to another one, the desktop is duplicated again where it went: the frames shown meanwhile have no time.
 /// Duplicating the desktop may itself keep the window composed where Windows would otherwise have bypassed composition.
 class DesktopCapture {
 public:
@@ -44,6 +47,7 @@ public:
     struct Report {
         std::string   unavailable{};     ///< Why nothing was watched; empty when it was.
         std::uint64_t missedUpdates{0};  ///< Desktop updates that came and went between two looks: their frames have no time.
+        unsigned      moves{0};          ///< Times the scene moved and was looked for again.
     };
 
     DesktopCapture(HWND scene, Shown shown)
@@ -84,12 +88,36 @@ private:
     }
 
     void watch(const std::stop_token& stop, HWND scene, const Shown& shown) {
+        using Clock = std::chrono::steady_clock;
         // Desktop coordinates are physical pixels only for a thread that is aware of the DPI of each monitor.
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        std::uint64_t                    last = ~0ULL;
+        std::optional<Clock::time_point> moved;  // since when the scene is looked for again
+        while (!stop.stop_requested()) {
+            bool        watching = false;
+            const auto* why      = watchInPlace(stop, scene, shown, last, watching);
+            if (!why) {
+                if (!stop.stop_requested()) {
+                    moved = Clock::now();
+                    const std::scoped_lock lock{mutex};
+                    ++result.moves;
+                }
+                continue;
+            }
+            // A window on its way to another monitor may be anywhere for a moment: only a place that stays unreadable is a failure.
+            if (watching || !moved || Clock::now() - *moved > std::chrono::seconds(1))
+                return fail(why);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+
+    /// Watches the scene for as long as it stays where it is. Null when it moved or the watch was stopped, else why it ended;
+    /// `watching` says whether the desktop was being read by then.
+    const char* watchInPlace(const std::stop_token& stop, HWND scene, const Shown& shown, std::uint64_t& last, bool& watching) {
         const auto         monitor = MonitorFromWindow(scene, MONITOR_DEFAULTTONEAREST);
         Com<IDXGIFactory1> factory;
         if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
-            return fail("no DXGI factory");
+            return "no DXGI factory";
         Com<IDXGIAdapter1> adapter;
         Com<IDXGIOutput>   output;
         DXGI_OUTPUT_DESC   desktop{};
@@ -104,15 +132,15 @@ private:
                 break;
         }
         if (!output)
-            return fail("no DXGI output shows the window");
+            return "no DXGI output shows the window";
         Com<ID3D11Device>        device;
         Com<ID3D11DeviceContext> context;
         if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context)))
-            return fail("no Direct3D 11 device on the adapter of the monitor");
+            return "no Direct3D 11 device on the adapter of the monitor";
         Com<IDXGIOutput1>           output1;
         Com<IDXGIOutputDuplication> duplication;
         if (FAILED(output.As(&output1)) || FAILED(output1->DuplicateOutput(device.Get(), &duplication)))
-            return fail("the desktop cannot be duplicated (a locked session, a display that is off, a remote desktop, or too many captures)");
+            return "the desktop cannot be duplicated (a locked session, a display that is off, a remote desktop, or too many captures)";
         // The row of pixels read crosses the marker: a column of the image when the monitor is turned a quarter or three.
         const auto           turn   = turnOf(desktop.Rotation);
         const bool           column = turn == Turn::quarter || turn == Turn::threeQuarters;
@@ -125,7 +153,7 @@ private:
         strip.CPUAccessFlags                                       = D3D11_CPU_ACCESS_READ;
         Com<ID3D11Texture2D> staging;
         if (FAILED(device->CreateTexture2D(&strip, nullptr, &staging)))
-            return fail("no texture to read the marker into");
+            return "no texture to read the marker into";
         LARGE_INTEGER frequency{};
         QueryPerformanceFrequency(&frequency);
         POINT origin{0, 0};
@@ -133,22 +161,26 @@ private:
         const auto& area = desktop.DesktopCoordinates;
         if (origin.x < area.left || origin.x + static_cast<LONG>(frameMarkerWidth) > area.right || origin.y < area.top
             || origin.y + static_cast<LONG>(frameMarkerHeight) > area.bottom)
-            return fail("the marker of the frames lies off the monitor");
+            return "the marker of the frames lies off the monitor";
         const auto       width  = static_cast<std::uint32_t>(area.right - area.left);
         const auto       height = static_cast<std::uint32_t>(area.bottom - area.top);
         const ImagePoint start{static_cast<std::uint32_t>(origin.x - area.left), static_cast<std::uint32_t>(origin.y - area.top) + frameMarkerHeight / 2};
         const auto       first = inDuplicatedImage(start, width, height, turn);
         const auto       tail  = inDuplicatedImage({start.x + frameMarkerWidth - 1, start.y}, width, height, turn);
         const D3D11_BOX  box{std::min(first.x, tail.x), std::min(first.y, tail.y), 0, std::max(first.x, tail.x) + 1, std::max(first.y, tail.y) + 1, 1};
-        std::uint64_t    last = ~0ULL;
+        watching = true;
         while (!stop.stop_requested()) {
+            POINT now{0, 0};
+            ClientToScreen(scene, &now);
+            if (now.x != origin.x || now.y != origin.y || MonitorFromWindow(scene, MONITOR_DEFAULTTONEAREST) != monitor)
+                return nullptr;
             DXGI_OUTDUPL_FRAME_INFO info{};
             Com<IDXGIResource>      resource;
             const auto              acquired = duplication->AcquireNextFrame(50, &info, &resource);
             if (acquired == DXGI_ERROR_WAIT_TIMEOUT)
                 continue;
             if (FAILED(acquired))
-                return fail("the duplication of the desktop was lost during the run");
+                return "the duplication of the desktop was lost during the run";
             if (info.LastPresentTime.QuadPart != 0) {  // 0: only the pointer moved
                 if (info.AccumulatedFrames > 1) {
                     const std::scoped_lock lock{mutex};
@@ -182,6 +214,7 @@ private:
             }
             duplication->ReleaseFrame();
         }
+        return nullptr;
     }
 
     mutable std::mutex mutex;
