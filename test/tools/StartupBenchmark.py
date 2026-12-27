@@ -265,6 +265,9 @@ def compare(result, baseline):
     measured = {"programBytes": result.get("programBytes"),
                 "totalPssKiB": series.get("memoryKiB", {}).get("total", {}).get("pss")}
     lines, over = [], False
+    if unreadable := series.get("unreadable"):  # the total leaves those processes out: it says nothing
+        measured["totalPssKiB"] = None
+        lines.append("memory not readable for: " + ", ".join(unreadable))
     for name, value in measured.items():
         expected = baseline[name]["value"]
         limit = expected * (1 + baseline[name]["tolerance"])

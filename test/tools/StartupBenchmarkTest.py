@@ -81,6 +81,11 @@ class Baseline(unittest.TestCase):
         self.assertTrue(bench.compare(self.result(1000, None), self.limits)[1])
         self.assertTrue(bench.compare({"programBytes": 1000, "series": {}}, self.limits)[1])
 
+    def test_a_partial_process_tree_fails(self):
+        result = self.result(1000, 100)
+        result["series"]["cold"]["unreadable"] = ["WebKitWebProcess"]
+        self.assertTrue(bench.compare(result, self.limits)[1])
+
     def test_the_committed_baseline_is_complete(self):
         path = pathlib.Path(__file__).parent / "startup-baseline" / "baseline-linux-x86_64.json"
         baseline = json.loads(path.read_text(encoding="utf-8"))
