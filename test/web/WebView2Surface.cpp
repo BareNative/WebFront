@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -1755,7 +1756,18 @@ int main(int argc, char** argv) {
             return overlayInput();
 #if defined(WEBFRONT_VULKAN_ENGINE)
         if (mode == "input-latency")  // a measure run by hand, never by CTest
-            return inputlatency::run(argc > 2 ? std::stoi(argv[2]) : 100);
+        {
+            int samples = 100;
+            if (argc > 2) {
+                const std::string_view count{argv[2]};
+                const auto [end, error] = std::from_chars(count.data(), count.data() + count.size(), samples);
+                if (error != std::errc{} || end != count.data() + count.size() || samples < 1) {
+                    std::cerr << "input-latency takes a positive number of presses\n";
+                    return 2;
+                }
+            }
+            return inputlatency::run(samples);
+        }
 #endif
         if (mode == "input-regression")
             return inputRegression(false);

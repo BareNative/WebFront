@@ -169,7 +169,7 @@ inline bool mouseButton(DWORD flags) {
 
 /// Everything of one path: the window, the session, the engine, the capture of the desktop and the application that serves the page.
 /// Empty when the cells were measured, else why not.
-inline std::string measurePath(Path path, int samples, int blockedSamples, std::vector<Cell>& cells, bool& shownObserved) {
+inline std::string measurePath(Path path, int samples, int blockedSamples, std::vector<Cell>& cells, std::string& uncaptured) {
     using App           = webfront::WebFrontWithFrontend<nativerender::ServerOnlyFrontend>;
     const bool     over = path != Path::toolkit;
     win32::Options options;
@@ -415,7 +415,7 @@ inline std::string measurePath(Path path, int samples, int blockedSamples, std::
 
     SetCursorPos(before.x, before.y);
     capture.stop();
-    shownObserved = capture.report().unavailable.empty();
+    uncaptured = capture.report().unavailable;
     UnhookWindowsHookEx(hook);
     window->routeInputs({});
     if (path == Path::toolkit)
@@ -435,16 +435,17 @@ inline int run(int samples) {
     std::cout << "input latency, ms from the injected press (p50 / p95 / p99); " << samples << " samples, a fifth of that with the page blocked\n"
               << "the press is injected by SendInput, not made by a device; shown: the first update of the desktop with the answering frame\n";
     std::vector<std::string> rows;
-    bool                     observed = true;
+    std::string              unobserved;  ///< Why the desktop was not captured, when it was not.
     for (const auto path : {Path::toolkit, Path::page, Path::regions}) {
         std::vector<Cell> cells;
-        bool              captured = false;
-        const auto        why      = measurePath(path, samples, std::max(samples / 5, 5), cells, captured);
+        std::string       uncaptured;
+        const auto        why = measurePath(path, samples, std::max(samples / 5, 5), cells, uncaptured);
         if (!why.empty()) {
             std::cerr << toString(path) << ": " << why << '\n';
             return 1;
         }
-        observed = observed && captured;
+        if (!uncaptured.empty())
+            unobserved = uncaptured;
         for (std::size_t load = 0; load < cells.size(); ++load) {
             auto&      cell   = cells[load];
             const auto column = [](std::vector<double>& values) {
@@ -463,8 +464,8 @@ inline int run(int samples) {
                  "shown on the desktop | dated | late | lost | page says |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n";
     for (const auto& row : rows)
         std::cout << row << '\n';
-    if (!observed)
-        std::cout << "the desktop could not be captured: the display times are not measured\n";
+    if (!unobserved.empty())
+        std::cout << "the desktop could not be captured (" << unobserved << "): the display times are not measured\n";
     measureRouter();
     return 0;
 }
