@@ -221,6 +221,7 @@ inline std::string visitAnotherScreen(webfront::frontend::gtksurface::Window& wi
     pumpFor(window, std::chrono::duration_cast<std::chrono::milliseconds>(length / 2 - 500ms));
     const auto home = monitorOf(window);
     const auto away = anotherMonitor(window);
+    const auto size = window.pictureSize();
     if (!away.handle)
         return "the other monitor went away during the run";
     const auto left = now();
@@ -230,6 +231,10 @@ inline std::string visitAnotherScreen(webfront::frontend::gtksurface::Window& wi
     pumpFor(window, 1s);
     if (monitorOf(window).handle != away.handle)
         return "the window did not stay on the other monitor: it must fit on both (--size)";
+    // The size is in logical units, the same at any scale but for a rounding: a scene cut to fit is not the one measured at home.
+    if (const auto there = window.pictureSize(); std::abs(there.first - size.first) > 1 || std::abs(there.second - size.second) > 1)
+        return "the scene was " + std::to_string(there.first) + "x" + std::to_string(there.second) + " on the other monitor instead of "
+               + std::to_string(size.first) + "x" + std::to_string(size.second) + ": it must fit on both (--size)";
     const auto leaving = now();
     if (!moveToMonitor(window, home))
         return "the window did not come back to its monitor";
