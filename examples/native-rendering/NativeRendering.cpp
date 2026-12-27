@@ -198,8 +198,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (options->window) {
-        if (options->modes.size() != 1 || options->modes.front() == Mode::engineOnly) {
-            std::cerr << "--window takes one layout: --mode panel (the default), static-hud or animated-hud\n";
+        if (options->modes.size() != 1 || (options->modes.front() == Mode::engineOnly && !options->report)) {
+            std::cerr << "--window takes one layout: --mode panel (the default), static-hud or animated-hud, or engine-only with --report\n";
             return 2;
         }
         if (options->report || !options->output.empty() || options->cpu || options->sceneWidth > 0 || !options->interfaceMeasure.empty())

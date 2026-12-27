@@ -105,7 +105,7 @@ enum class Layout : std::uint8_t {
 
 struct Options {
     std::wstring title{L"WebFront native rendering"};
-    int          width{1100};      ///< Of the content, in logical units: the scene and the panel.
+    int          width{1100};      ///< Of the scene, in logical units: the window adds the panel beside it.
     int          height{640};
     int          panelWidth{360};  ///< The web view's width beside the scene, in logical units.
     /// Not empty: the window offers no surface and says this, as a host that cannot present (a conformance fixture, or a policy).

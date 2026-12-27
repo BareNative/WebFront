@@ -14,7 +14,10 @@
     #include "../../include/webfront/system/WindowsCompat.hpp"
     #include "FrameMarker.hpp"
 
+    #include <algorithm>
+    #include <cstddef>
     #include <cstdint>
+    #include <cstring>
     #include <functional>
     #include <mutex>
     #include <stop_token>
@@ -67,6 +70,19 @@ private:
         result.unavailable = why;
     }
 
+    static Turn turnOf(DXGI_MODE_ROTATION rotation) noexcept {
+        switch (rotation) {
+            case DXGI_MODE_ROTATION_ROTATE90:
+                return Turn::quarter;
+            case DXGI_MODE_ROTATION_ROTATE180:
+                return Turn::half;
+            case DXGI_MODE_ROTATION_ROTATE270:
+                return Turn::threeQuarters;
+            default:
+                return Turn::none;
+        }
+    }
+
     void watch(const std::stop_token& stop, HWND scene, const Shown& shown) {
         // Desktop coordinates are physical pixels only for a thread that is aware of the DPI of each monitor.
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -89,8 +105,6 @@ private:
         }
         if (!output)
             return fail("no DXGI output shows the window");
-        if (desktop.Rotation != DXGI_MODE_ROTATION_IDENTITY && desktop.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED)
-            return fail("the monitor is rotated");
         Com<ID3D11Device>        device;
         Com<ID3D11DeviceContext> context;
         if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context)))
@@ -98,10 +112,13 @@ private:
         Com<IDXGIOutput1>           output1;
         Com<IDXGIOutputDuplication> duplication;
         if (FAILED(output.As(&output1)) || FAILED(output1->DuplicateOutput(device.Get(), &duplication)))
-            return fail("the desktop cannot be duplicated (a locked session, a remote desktop, or too many captures)");
+            return fail("the desktop cannot be duplicated (a locked session, a display that is off, a remote desktop, or too many captures)");
+        // The row of pixels read crosses the marker: a column of the image when the monitor is turned a quarter or three.
+        const auto           turn   = turnOf(desktop.Rotation);
+        const bool           column = turn == Turn::quarter || turn == Turn::threeQuarters;
         D3D11_TEXTURE2D_DESC strip{};
-        strip.Width     = frameMarkerWidth;
-        strip.Height    = 1;
+        strip.Width     = column ? 1 : frameMarkerWidth;
+        strip.Height    = column ? frameMarkerWidth : 1;
         strip.MipLevels = strip.ArraySize = strip.SampleDesc.Count = 1;
         strip.Format                                               = DXGI_FORMAT_B8G8R8A8_UNORM;
         strip.Usage                                                = D3D11_USAGE_STAGING;
@@ -117,9 +134,13 @@ private:
         if (origin.x < area.left || origin.x + static_cast<LONG>(frameMarkerWidth) > area.right || origin.y < area.top
             || origin.y + static_cast<LONG>(frameMarkerHeight) > area.bottom)
             return fail("the marker of the frames lies off the monitor");
-        const auto    left = static_cast<UINT>(origin.x - area.left);
-        const auto    row  = static_cast<UINT>(origin.y - area.top) + frameMarkerHeight / 2;
-        std::uint64_t last = ~0ULL;
+        const auto       width  = static_cast<std::uint32_t>(area.right - area.left);
+        const auto       height = static_cast<std::uint32_t>(area.bottom - area.top);
+        const ImagePoint start{static_cast<std::uint32_t>(origin.x - area.left), static_cast<std::uint32_t>(origin.y - area.top) + frameMarkerHeight / 2};
+        const auto       first = inDuplicatedImage(start, width, height, turn);
+        const auto       tail  = inDuplicatedImage({start.x + frameMarkerWidth - 1, start.y}, width, height, turn);
+        const D3D11_BOX  box{std::min(first.x, tail.x), std::min(first.y, tail.y), 0, std::max(first.x, tail.x) + 1, std::max(first.y, tail.y) + 1, 1};
+        std::uint64_t    last = ~0ULL;
         while (!stop.stop_requested()) {
             DXGI_OUTDUPL_FRAME_INFO info{};
             Com<IDXGIResource>      resource;
@@ -135,15 +156,20 @@ private:
                 }
                 Com<ID3D11Texture2D> image;
                 if (SUCCEEDED(resource.As(&image))) {
-                    const D3D11_BOX box{left, row, 0, left + frameMarkerWidth, row + 1, 1};
                     context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, image.Get(), 0, &box);
                     D3D11_MAPPED_SUBRESOURCE mapped{};
                     if (SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
-                        const auto*   pixels = static_cast<const std::uint32_t*>(mapped.pData);
-                        std::uint32_t bits   = 0;
-                        for (std::uint32_t bit = 0; bit < frameMarkerBits; ++bit)
-                            if ((pixels[bit * frameMarkerCell + frameMarkerCell / 2] & 0xFF00U) > 0x8000U)
+                        const auto*   bytes = static_cast<const std::byte*>(mapped.pData);
+                        std::uint32_t bits  = 0;
+                        for (std::uint32_t bit = 0; bit < frameMarkerBits; ++bit) {
+                            const auto    at    = inDuplicatedImage({start.x + bit * frameMarkerCell + frameMarkerCell / 2, start.y}, width, height, turn);
+                            std::uint32_t pixel = 0;
+                            std::memcpy(&pixel,
+                                        bytes + std::size_t{at.y - box.top} * mapped.RowPitch + std::size_t{at.x - box.left} * sizeof(pixel),
+                                        sizeof(pixel));
+                            if ((pixel & 0xFF00U) > 0x8000U)
                                 bits |= 1U << bit;
+                        }
                         context->Unmap(staging.Get(), 0);
                         if (const auto sequence = readFrameMarker(bits); sequence && *sequence != last) {
                             last             = *sequence;

@@ -59,7 +59,8 @@ A working X11 (`DISPLAY`) or Wayland (`WAYLAND_DISPLAY`) desktop is required. Fa
 `gtk_init_check()` throws an error suggesting the display variables and Xvfb.
 On WSLg, preserve its supplied display variables and runtime directory. Native
 Wayland and WSLg require manual verification on those desktops; automated coverage
-uses X11/Xvfb. No WSL-specific library environment changes are applied.
+uses X11/Xvfb. No WSL-specific library environment changes are applied. A run by hand
+on WSLg is in [native rendering on Linux](NATIVE_RENDERING_LINUX.md#under-wsl-2).
 
 ### Snap-hosted editor terminals
 

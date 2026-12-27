@@ -252,14 +252,14 @@ inline const std::string glassPage = R"js(
 import("/glass.mjs").catch((error) => { document.querySelector("#native-scene [name=error]").textContent = String(error && error.message || error); });
 )js";
 
-/// The page of a stage whose window is laid out for `mode`.
-[[nodiscard]] inline std::string stagePage(Mode mode) {
+/// The page of a stage whose window is laid out for `mode`; `fullscreen`: with the button of a stage that answers `window.fullscreen`.
+[[nodiscard]] inline std::string stagePage(Mode mode, bool fullscreen = true) {
     auto script = scenePage + "document.querySelector('#native-scene [name=mode]').selectedIndex = " + std::to_string(static_cast<int>(mode)) + ";";
     if (mode == Mode::staticHud || mode == Mode::animatedHud)
         script += hudPage;
     if (mode == Mode::animatedHud)
         script += animatedHudPage;
-    return script + fullscreenPage;
+    return fullscreen ? script + fullscreenPage : script;
 }
 
 /// @brief Sends the telemetry of the engine to the view that attached; nothing waits for the page to answer.

@@ -817,19 +817,25 @@ private:
         }
     }
 
-    /// The size of the surface now, in pixels: its swapchain extent when Windows gives one, else the client area of the window.
-    bool surfaceExtent(VkSurfaceCapabilitiesKHR& caps, VkExtent2D& size) {
-        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps) != VK_SUCCESS)
+    /// The size of the surface now, in pixels: its swapchain extent when Windows gives one, else the client area of the window. False
+    /// when it has no pixel, or with the reason in `failure` when Vulkan does not say.
+    bool surfaceExtent(VkSurfaceCapabilitiesKHR& caps, VkExtent2D& size, bool& empty) {
+        if (const auto asked = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps); asked != VK_SUCCESS) {
+            shared->fail("vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed (" + std::to_string(asked) + ")");
             return false;
+        }
         size = caps.currentExtent;
         if (size.width == 0xFFFFFFFFU) {
             RECT area{};
             GetClientRect(window, &area);
             size = {static_cast<std::uint32_t>(area.right - area.left), static_cast<std::uint32_t>(area.bottom - area.top)};
         }
+        empty = size.width < 1 || size.height < 1;  // before the bounds below, which would give an empty window a size
+        if (empty)
+            return false;
         size.width  = std::clamp(size.width, caps.minImageExtent.width, std::max(caps.minImageExtent.width, caps.maxImageExtent.width));
         size.height = std::clamp(size.height, caps.minImageExtent.height, std::max(caps.minImageExtent.height, caps.maxImageExtent.height));
-        return size.width >= 1 && size.height >= 1 && caps.currentExtent.width != 0;
+        return true;
     }
 
     /// Makes the swapchain for the window at its current size, replacing the one that is stale. Called with the device idle.
@@ -902,7 +908,7 @@ private:
     }
 
     /// The swapchain of `target` at its present size: makes the surface when the window is a new one, the swapchain when the size changed
-    /// or the last present said it was stale. False with the reason in `failure`.
+    /// or the last present said it was stale. False with the reason in `failure`, or with `cancelled` when there is nothing to draw on.
     bool prepare(HWND target, VkExtent2D& size, bool& cancelled) {
         if (!ensureDevice() || (settings.shading == Shading::gpu && !ensurePipeline()))
             return false;
@@ -927,13 +933,9 @@ private:
             }
         }
         VkSurfaceCapabilitiesKHR caps{};
-        if (!surfaceExtent(caps, size)) {
-            shared->fail("the surface has no pixel (a minimized or empty window): current " + std::to_string(caps.currentExtent.width) + "x"
-                         + std::to_string(caps.currentExtent.height) + ", min " + std::to_string(caps.minImageExtent.width) + "x"
-                         + std::to_string(caps.minImageExtent.height) + ", max " + std::to_string(caps.maxImageExtent.width) + "x"
-                         + std::to_string(caps.maxImageExtent.height));
+        // Minimized (or emptied) between the borrow and this frame: the frame is dropped, neither shown nor a failure.
+        if (!surfaceExtent(caps, size, cancelled))
             return false;
-        }
         if (!swapchain || stale || size.width != extent.width || size.height != extent.height) {
             vkDeviceWaitIdle(device);
             stale = false;

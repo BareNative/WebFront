@@ -330,6 +330,7 @@ On a window that is not offered an overlay, `routeInputs()` does nothing and the
 | Xvfb, software Cairo renderer (the default of the browser tests) | `imageImport` refused with the renderer's name; `cpuImageCopy` offered and used; overlay qualified, real X events delivered |
 | headless Mutter (Wayland), Vulkan renderer, the AMD GPU | `imageImport`, overlay qualified, static and animated HUD |
 | GNOME Shell 50.1 on a 3840 x 2160 screen at 60 Hz, native Wayland and X11 clients through Xwayland | `imageImport`, overlay qualified, [cadence](#cadence-on-a-real-screen) |
+| WSLg (WSL 2, Ubuntu 26.04), Wayland, GL renderer on an Intel Iris Plus 655 through Mesa's D3D12 driver | `cpuImageCopy`, overlay qualified, static and animated HUD ([limits](#under-wsl-2)) |
 | no display, or no Vulkan driver | the stage says why and ends with status 77 |
 
 The conformance fixture of the desktop adapters (`adapterConformance`) passes on a real window. Scenarios: deferred creation,
@@ -340,13 +341,27 @@ what GTK's renderer composited is compared with the reference ray tracer at samp
 import and with copy; the page receives the telemetry and its commands (and the refusal of a value out of range) reach the
 engine; the target is lost and a new surface gets frames; the window is closed while frames are in flight.
 
+### Under WSL 2
+
+Run on 2026-12-27 with GTK 4.22.4, WebKitGTK 6 2.52.6 and Mesa 26.2.4, in real WSLg windows. The Intel GPU draws GTK's and
+WebKit's OpenGL only, through Direct3D 12 and the driver of Windows: Ubuntu's Mesa has no Vulkan driver for it, so the engine
+runs on lavapipe and `imageImport` is refused (no `VK_EXT_image_drm_format_modifier`). This says nothing of Intel's Linux driver.
+
+- The panel, both HUDs, full screen and the loss of the target work, with the composited scene equal to the reference.
+  `conformance-overlay` took 38 s.
+- `NativeSceneStage-glass` fails there: too few images are shown during the slide of the panel. On Xvfb it fails at times.
+- In one comparison of the static HUD, GTK showed 243 of 586 frames with OpenGL on the GPU, and all 500 with software OpenGL
+  (`GALLIUM_DRIVER=llvmpipe`).
+- Three unit scenarios expect a Linux without WSL and fail: two read the command that opens the system browser, which is
+  PowerShell's there, and one removes `WAYLAND_DISPLAY` to have no display, but GTK still finds the `wayland-0` socket of WSLg.
+
 What this does not prove:
 
 - That GTK imported the buffer does not say that the compositor scans it out directly; that depends on the compositor and is
   not measured here. Use the [presentation measure](PRESENTATION_MEASURE.md) to compare `cpuImageCopy` and `imageImport` on
   your machine: a submission-only trace never claims a displayed rate.
 - A virtual machine or Xvfb has no real display cadence; its figures are marked as such by the protocol.
-- One GPU vendor (AMD) and the software driver; no NVIDIA or Intel driver was tried. No real X11 session: Xvfb, and X11 clients
+- One GPU vendor (AMD) and the software driver; no NVIDIA driver nor Intel's own (ANV) was tried. No real X11 session: Xvfb, and X11 clients
   through Xwayland under Mutter.
 - The continuous integration runners have no GPU: they run the engine on lavapipe, and skip the import where the container
   cannot export or import a DMA-BUF.

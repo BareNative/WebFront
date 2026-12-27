@@ -126,8 +126,9 @@ build\test\web\webview2_surface.exe animated-hud
 
 ## Limits
 
-* One machine, one runtime and one monitor were measured. DirectComposition above a child window with its own swapchain worked
-  here; another driver or compositor can differ, which is what the proof is for.
+* Two machines were measured, one monitor each: the one above, and an Intel Iris Plus 655 where the overlay also qualifies
+  ([its results](NATIVE_RENDERING_WINDOWS.md#on-an-intel-gpu)). DirectComposition above a child window with its own swapchain worked
+  on both; another driver or compositor can differ, which is what the proof is for.
 * Touch and pen are relayed (`SendPointerInput`) but no touch device was available: **not exercised**. Mouse, wheel and
   keyboard are.
 * The conformance fixture of the desktop adapters is not run on the overlay window yet.

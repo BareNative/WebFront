@@ -5,7 +5,7 @@ are those of one machine: they compare two states of the code, they are not a gu
 (`WebKitGTKStartupTime-*` only catches a regression of seconds, [WEBKITGTK](WEBKITGTK.md)).
 
 The cadence and latency of the native rendering surfaces have their own [protocol](PRESENTATION_MEASURE.md) and
-[matrix](NATIVE_RENDERING_MATRIX.md): measured on 60 Hz screens only.
+[matrix](NATIVE_RENDERING_MATRIX.md): measured on a 120 Hz screen on Windows, on 60 Hz screens elsewhere.
 
 ## Protocol
 

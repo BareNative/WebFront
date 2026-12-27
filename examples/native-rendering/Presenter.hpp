@@ -10,6 +10,7 @@
 #pragma once
 
 #include "Engine.hpp"
+#include "FineTimer.hpp"
 #include "SceneControls.hpp"
 #include <webfront/components/graphics/Surface.hpp>
 
@@ -126,8 +127,9 @@ private:
     /// The thread: a frame at a time, until stopped or until the session is detached.
     static void run(State& state) {
         using webfront::graphics::SurfaceState;
-        std::uint64_t seen = 0, sequence = 0, tick = 0;
-        auto          nextFrame = std::chrono::steady_clock::now();
+        const FineTimer fineTimer;
+        std::uint64_t   seen = 0, sequence = 0, tick = 0;
+        auto            nextFrame = std::chrono::steady_clock::now();
         for (;;) {
             {
                 const std::scoped_lock lock{state.mutex};

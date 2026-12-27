@@ -139,6 +139,30 @@ const Scenario frameMarkerNamesItsFrame{"The marker of a measured frame names it
                                             });
                                         }};
 
+const Scenario markerOfATurnedMonitor{"The marker is read where the duplicated image of a turned monitor holds it", {"native-rendering"}, [] {
+                                          // A desktop of 6 x 4 pixels, numbered row by row, and the image before each turn.
+                                          constexpr std::uint32_t width = 6, height = 4;
+                                          for (const auto turn : {Turn::none, Turn::quarter, Turn::half, Turn::threeQuarters}) {
+                                              const bool    side       = turn == Turn::quarter || turn == Turn::threeQuarters;
+                                              const auto    imageWidth = side ? height : width, imageHeight = side ? width : height;
+                                              std::uint32_t seen = 0;
+                                              for (std::uint32_t y = 0; y < imageHeight; ++y)
+                                                  for (std::uint32_t x = 0; x < imageWidth; ++x) {
+                                                      // The turn itself, clockwise: the pixel of the image goes to the desktop.
+                                                      ImagePoint desktop{x, y};
+                                                      if (turn == Turn::quarter)
+                                                          desktop = {imageHeight - 1 - y, x};
+                                                      else if (turn == Turn::half)
+                                                          desktop = {imageWidth - 1 - x, imageHeight - 1 - y};
+                                                      else if (turn == Turn::threeQuarters)
+                                                          desktop = {y, imageWidth - 1 - x};
+                                                      require(inDuplicatedImage(desktop, width, height, turn) == ImagePoint{x, y});
+                                                      ++seen;
+                                                  }
+                                              checkEqual(seen, width * height);
+                                          }
+                                      }};
+
 const Scenario commandsAreChecked{"The commands of the page are checked, and refused ones change nothing", {"native-rendering"}, [] {
                                       given("shared controls", [] {
                                           Controls controls;
@@ -530,6 +554,41 @@ const Scenario surfaceRevokedWhileFrameIsPrepared{"A surface revoked while the f
                                                           });
                                                       });
                                                   }};
+
+#if defined(_WIN32)
+// Windows only: its default timer has steps of up to 15.6 ms, and a pace in real time is more than a loaded CI machine must hold.
+const Scenario presenterHoldsItsPace{"The engine thread holds a pace of 120 frames a second, whatever the steps of the system's timer",
+                                     {"native-rendering"},
+                                     [] {
+                                         TestLoop loop;
+                                         auto     container = TestContainer::make();
+                                         auto     session   = Session::attach(loop.executor(), container, options());
+                                         require(session.has_value());
+                                         SimulatedEngine engine{false, 1ms};
+                                         Controls        controls;
+                                         auto            settings = quickly();
+                                         settings.frameInterval   = std::chrono::microseconds{8333};
+                                         Presenter presenter{session->surface(), engine, controls, settings};
+                                         presenter.start();
+                                         require(container->present().has_value());
+                                         loop.runUntilIdle();
+                                         // 300 ms hold 36 frames, or 19 by steps of 15.6 ms. A loaded machine gets several tries; one that holds is enough.
+                                         std::uint32_t best = 0;
+                                         for (int attempt = 0; attempt < 10 && best < 30; ++attempt) {
+                                             const auto from  = presenter.telemetry().submitted;
+                                             const auto began = std::chrono::steady_clock::now();
+                                             std::this_thread::sleep_for(300ms);
+                                             const auto frames = presenter.telemetry().submitted - from;
+                                             const auto took   = std::chrono::steady_clock::now() - began;
+                                             best              = std::max(best, static_cast<std::uint32_t>(frames * 300ms / took));
+                                         }
+                                         check(presenter.stop(5s));
+                                         require(best >= 30);
+                                         require(best <= 40);
+                                         require(container->close());
+                                         loop.runUntilIdle();
+                                     }};
+#endif
 
 namespace {
 struct RecordingUI {

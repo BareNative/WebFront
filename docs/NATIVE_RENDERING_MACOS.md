@@ -137,7 +137,7 @@ With the script blocked, 50 to 56 frames were displayed during that second and t
 in the steady runs. Miniaturized, 30 to 35 frames were still displayed while the window left the screen, the longest time without one
 was about 1 s, and presentation resumed. The samples' summaries are in
 [`benchmarks/macos-native-rendering-screen-2026-12-17.json`](benchmarks/macos-native-rendering-screen-2026-12-17.json). The figures
-say nothing above 60 Hz: see [the matrix](NATIVE_RENDERING_MATRIX.md#the-gap-to-417-ms).
+say nothing above 60 Hz: see [the matrix](NATIVE_RENDERING_MATRIX.md#the-gap-to-833-ms).
 
 ### The compute shader
 

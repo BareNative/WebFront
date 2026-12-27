@@ -107,6 +107,10 @@ its frames with the reason, and the engine never changes to the CPU by itself. T
 and swapchain are destroyed after the device went idle, at `retire()` or when the engine is given another window. A frame ends
 when its fence signals. "Presented" counts the presentations that the swapchain accepted, **not** frames seen on a screen.
 
+An engine that waits for the time of its next frame needs a finer timer than the one Windows gives by default, whose steps last up
+to 15.6 ms: the thread of the example (`Presenter.hpp`) holds `timeBeginPeriod(1)` while it runs (`FineTimer.hpp`). Without it, a
+run that asked for 120 frames a second displayed 96 to 101 on a 120 Hz screen.
+
 ## The example
 
 ```powershell
@@ -119,7 +123,7 @@ Prerequisites: Windows 10 or later, the WebView2 Evergreen runtime, a Vulkan dri
 a window), and the Vulkan headers at build time. The window is the [stage common to the three
 systems](NATIVE_RENDERING_EXAMPLE.md#the-window), whose engine gives its images to
 [`VulkanPresenter`](NATIVE_RENDERING.md#presenting-from-vulkan); `--report` and `--cpu` run the Windows stage of the measures
-(`WinWindow.hpp`), beside the scene only. Without the runtime or a Vulkan device the example exits with 77 and says which.
+(`WinWindow.hpp`), in [any of the four modes](#measuring-the-window). Without the runtime or a Vulkan device the example exits with 77 and says which.
 
 ## Measuring the window
 
@@ -130,8 +134,12 @@ $env:WEBFRONT_DISPLAY_KIND = "physical"
 
 `--report` puts the window above the others, keeps the display on, warms up for one second, then records for `--seconds` (at least
 3) the engine's stamps, a camera change posted every 100 ms, the time the GPU ran each command buffer (timestamp queries) and, for
-each frame, when the composed desktop first showed it. `--output` writes `panel.json` and `panel.csv` in the format of
-[the presentation measure](PRESENTATION_MEASURE.md). `--block-js` makes the page's script loop for one second in the middle of the
+each frame, when the composed desktop first showed it. `--output` writes `<mode>.json` and `<mode>.csv` in the format of
+[the presentation measure](PRESENTATION_MEASURE.md). `--mode` chooses the layout: `panel` (the default), `static-hud` or
+`animated-hud` (the page over the scene; 77 where `qualifyOverlay()` refuses it), or `engine-only`, a window with no web view
+(the runtime must be installed all the same: this adapter lends no surface without it). The scene has the same size in each: that of `--size WxH`, and a run whose monitor
+cannot show it whole is refused; without the option, 1100x640 or what Windows makes of it on a narrower monitor, which the
+summary gives. The measure starts once the page is loaded. `--block-js` makes the page's script loop for one second in the middle of the
 run, and `--minimize` minimizes the window for one second; one at a time. A session that shows no window (locked, or a window over
 the scene) measures nothing and exits with 77; during a run, the summary counts the looks that found the scene covered. A run
 without display times, or whose capture stopped before its end, writes its report and also exits with 77.
@@ -145,7 +153,11 @@ feedback**. Its limits:
   own delay, which only an external capture or a photodiode sees;
 - duplicating the desktop may keep composed a window that Windows would otherwise have shown directly;
 - an update that comes and goes between two looks of the thread has no time (the summary counts them, whatever drew them);
-- a remote desktop, a locked session or a rotated monitor gives no time, and the summary says why.
+- a remote desktop or a locked session gives no time, and the summary says why.
+
+A monitor that Windows turns is measured too: the marker is read where the duplicated image, which is not turned, holds it. One
+turned by three quarters was tried on a screen; the other two turns are checked by a unit test only. The run moves the
+window when its scene does not start on the monitor, which happens when the monitor is narrower than the window.
 
 `VK_EXT_present_timing` was tried first, on driver 617.42: at 60 frames a second it dated every other frame only (a time of zero
 for the others) while the duplication of the desktop saw 60 changes a second. It is not used.
@@ -171,10 +183,43 @@ for the others) while the duplication of the desktop saw 60 changes a second. It
   produced at the display's pace; this was not isolated.
 - The CPU engine used two to three cores (CPU 200 to 280 %) and missed frames; the GPU engine used 1 to 3 % of one core.
 
+### Campaign at 120 Hz
+
+[Raw summaries](benchmarks/windows-native-rendering-screen-2026-12-27.json), 2026-12-27: Intel Iris Plus 655 (Core i5-8279U),
+driver 31.0.101.2146, Windows 11 build 26200, one monitor at 120 Hz turned upright (1080x1920), three runs of 10 s per line, with
+`--rate 120 --size 700x640`: 1100x640 does not fit this monitor. The budget of a frame is 8.33 ms.
+
+| Run | Displayed a second | Interval p50 / p95 / p99 (ms) | Longest interval (ms) | Posted camera change to display, p50 (ms) | GPU time p50 / p99 (ms) |
+| --- | --- | --- | --- | --- | --- |
+| `--mode engine-only` | 119.9 to 120.1 | 8.3 / 8.5 to 8.7 / 8.7 to 8.8 | 8.8 to 9.6 | 13 to 20 | 0.8 to 1.9 / 0.9 to 2.4 |
+| `--mode panel` | 119.9 to 120.0 | 8.3 / 8.6 / 8.8 to 8.9 | 9.3 to 9.7 | 20 to 27 | 0.8 / 1.1 |
+| `--mode static-hud` | 119.9 to 120.0 | 8.3 / 8.6 to 8.9 / 8.7 to 9.6 | 9.3 to 10.1 | 13 to 20 | 0.8 / 1.0 to 2.7 |
+| `--mode animated-hud` | 120.0 | 8.3 / 8.7 to 8.8 / 8.9 | 9.1 to 9.6 | 19 to 21 | 0.8 / 0.9 |
+| panel, `--block-js` | 119.9 to 120.0 | 8.3 / 8.6 to 8.7 / 8.7 to 8.9 | 9.2 to 9.7 | 21 to 28 | 0.8 / 1.1 |
+| static HUD, `--block-js` | 119.9 to 120.0 | 8.3 / 8.6 to 8.9 / 8.8 to 9.6 | 9.2 to 9.9 | 14 to 19 | 0.8 / 1.0 to 2.8 |
+| animated HUD, `--block-js` | 120.0 | 8.3 / 8.7 / 8.9 | 9.0 to 9.4 | 20 to 21 | 0.8 / 0.9 |
+| panel, `--minimize` | 105.6 to 107.0 (1 s minimized) | 8.3 / 8.6 / 8.8 to 8.9 | 9.8 to 10.0 | 20 to 21 | 0.8 / 1.0 |
+| panel, `--load 8` | 19.0 to 19.4 | 50 / 83 / 83 to 90 | 242 to 291 | 113 to 141 | 50 / 60 to 258 |
+| panel, `--cpu` | 75.1 to 79.5 | 16.4 to 16.6 / 16.9 / 17.0 to 17.2 | 17.4 to 25.3 | 24 | copy only: 0.2 / 0.3 |
+| panel, `--rate 240` | 120.0 to 120.1 | 8.3 / 8.6 / 8.8 to 8.9 | 9.5 to 9.6 | 22 to 25 | 0.8 / 1.2 |
+
+- **The four modes display 120 frames a second** at load 1: no interval passed 1.5 periods in their twelve runs, and at most one
+  frame a run was never seen. The page, beside the scene or over it, costs no displayed frame here. These are times of the
+  composed desktop, with [their limits](#measuring-the-window), not of the pixels on the panel.
+- The page of `animated-hud` ran 1202 to 1203 frames of its own animation in the same 10 s. Blocked for 1 s, the page stops and
+  the scene does not: 120 frames reached the desktop during that second, in each of the nine runs.
+- `--minimize`: one frame reached the desktop while the window was minimized; the interval column leaves that second out.
+- **Not reached**: the glass ball in eight passes takes 50 ms of this GPU, six times the budget, and the CPU ray tracing uses
+  almost seven of the eight threads for 75 to 80 frames a second.
+- Asked for 240, the engine shows 120: the FIFO swapchain follows the monitor.
+- The machine was not idle: Windows Defender took most of the 1 to 5 % of the processor that other programs used. A rule fixed
+  beforehand repeated the runs where they reached 5 %: five were, four of them with `--cpu`, and the raw file keeps them apart. A
+  campaign run earlier that day, without that rule and while other programs loaded the processor, was discarded whole.
+
 ## What was validated
 
 Machine: Windows 11 Pro for Workstations 10.0.22631, NVIDIA GeForce RTX 4060 Ti (driver 32.0.16.1742), WebView2 runtime
-159.0.4402.55, one monitor at 96 dpi (scale 1). Tests in `test/web/WebView2Surface.cpp`, each a real window with a real scene
+159.0.4402.55, one monitor at 96 dpi (scale 1). A second machine is [below](#on-an-intel-gpu). Tests in `test/web/WebView2Surface.cpp`, each a real window with a real scene
 window and the real WebView2, and the real Vulkan engine where a frame is needed.
 
 | Mode (`ctest -R WebView2Surface`) | What it proves |
@@ -191,6 +236,8 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 | `gpu-frame` | what the compute shader draws is what `boing::pixel()` computes, for the opaque ball and for the glass one under load |
 | `present-cpu` | as `present`, with the CPU ray tracing |
 | `display-times` | the GPU times every frame, and a duplication of the desktop sees most of 30 frames, after their submission and in their order (skips without a visible window or where the desktop cannot be duplicated) |
+| `minimized-frame` | a frame that reaches the engine once the window is minimized is dropped, not failed, and the scene goes on when the window is back |
+| `measured-modes` | the measured window runs for a second in each of its four modes, with a scene of the size asked for, and names its files after the mode |
 | `present` | 12 frames of the example engine complete on the GPU and the swapchain accepts them; the engine's swapchain and the surface are destroyed before the window; everything is given back |
 | `swapchain` | the window is resized while frames are presented: a swapchain is made at each size and no frame fails |
 | `close-in-flight` | a command that waits on the GPU (a `VkEvent` the test sets) is in flight when the window closes: the lease stops being current, the session detaches, the scene window is **not** destroyed and `awaitIdle` times out; once the command completes the window is released exactly once |
@@ -198,11 +245,20 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 | `command` | the page of the example, served by a real WebFront application to the web view the window mounted, proves it is that view and sets the camera of the controls; a value out of range rejects the page's Promise and changes nothing |
 | `absent` | no WebView2 runtime (simulated): the window offers nothing and says so, `negotiate()` carries the sentence, the attachment fails as a refusal of the capabilities |
 
+### On an Intel GPU
+
+The same tests on an Intel Iris Plus 655 (Core i5-8279U, driver 31.0.101.2146, Vulkan 1.3), Windows 11 build 26200, WebView2
+runtime 159.0.4402.78, on 2026-12-27: `gpu-frame` passes, so the compute shader draws the reference scene there too, and so do
+the other modes, `display-times` on its monitor turned upright (1080 x 1920) included, with two exceptions:
+
+- `target-lost` hangs at each run (#1274);
+- `overlay-qualify` failed once in four runs, on a measure of the overlay that took more than the 3 s it allows.
+
 What this does not prove:
 
-- These tests count frames, not a latency or a displayed rate: those are in the [campaign on a real screen](#campaign-on-a-real-screen).
-- A move between monitors of different DPI, a change of DPI by the system, touch input, a refresh rate other than the monitor's
+- These tests count frames, not a latency or a displayed rate: those are in the campaigns [at 60 Hz](#campaign-on-a-real-screen) and [at 120 Hz](#campaign-at-120-hz).
+- A move between monitors of different DPI, a change of DPI by the system, touch input, a refresh rate other than 60 and 120 Hz
   and a monitor that goes away.
-- The compute shader on a GPU other than the RTX 4060 Ti.
+- The compute shader on an AMD GPU.
 - A Direct3D engine, and routing by regions over the page (the overlay itself is [NATIVE_RENDERING_WINDOWS_OVERLAY](NATIVE_RENDERING_WINDOWS_OVERLAY.md), regions are #902).
 - A run on a GitHub-hosted runner: those have no GPU, so the Vulkan modes skip there (exit 77) and the others run.

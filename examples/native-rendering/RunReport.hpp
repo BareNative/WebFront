@@ -41,9 +41,12 @@ inline webfront::graphics::measure::DisplayKind declaredDisplay() {
     return DisplayKind::unknown;
 }
 
-/// @brief Prints the summary of `trace` and `notes`, and writes `panel.json` and `panel.csv` into `output` unless it is empty.
+/// @brief Prints the summary of `trace` and `notes`, and writes `<layout>.json` and `<layout>.csv` into `output` unless it is empty.
 /// False when a requested file was not written.
-inline bool writeRunReport(const std::string& output, const webfront::graphics::measure::Trace& trace, const std::vector<std::string>& notes) {
+inline bool writeRunReport(const std::string&                        output,
+                           const webfront::graphics::measure::Trace& trace,
+                           const std::vector<std::string>&           notes,
+                           std::string_view                          layout = "panel") {
     namespace measure = webfront::graphics::measure;
     auto summary      = measure::summarize(trace);
     summary.notes.insert(summary.notes.end(), notes.begin(), notes.end());
@@ -73,8 +76,8 @@ inline bool writeRunReport(const std::string& output, const webfront::graphics::
     std::error_code ignored;  // the writes below say whether the directory serves
     std::filesystem::create_directories(output, ignored);
     bool       written = true;
-    const auto write   = [&](const char* name, const std::string& content) {
-        const auto    path = std::filesystem::path(output) / name;
+    const auto write   = [&](const char* extension, const std::string& content) {
+        const auto    path = std::filesystem::path(output) / (std::string(layout) + extension);
         std::ofstream stream(path, std::ios::binary);
         stream << content;
         stream.close();
@@ -83,8 +86,8 @@ inline bool writeRunReport(const std::string& output, const webfront::graphics::
             written = false;
         }
     };
-    write("panel.json", measure::toJson(summary) + "\n");
-    write("panel.csv", measure::samplesCsv(trace));
+    write(".json", measure::toJson(summary) + "\n");
+    write(".csv", measure::samplesCsv(trace));
     return written;
 }
 

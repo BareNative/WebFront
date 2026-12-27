@@ -7,7 +7,8 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: modes overlay-qualify, overlay-refused, overlay-control, overlay-remembered (#1183), overlay-input, static-hud, animated-hud (#927), conformance, scene,
 // window-controls, resize, zero-size, hide, scale, page, controller-failure, replaced-session, absent (no GPU), present, present-cpu, gpu-frame, display-times,
-// swapchain, close-in-flight, target-lost, command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan device
+// measured-modes, swapchain, minimized-frame, close-in-flight, target-lost, command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan
+// device
 
 #include "../../examples/native-rendering/WinWindow.hpp"
 #include "../driver/TestPort.hpp"
@@ -24,6 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -794,7 +796,8 @@ int displayTimes() {
     auto engine = std::make_unique<nativerender::VulkanEngine>(std::move(options));
     if (const auto why = engine->probe(); !why.empty())
         throw Skip{why};
-    auto                         run = start();
+    auto run = start();
+    nativerender::winstage::bringSceneOnScreen(run.window->nativeWindow(), run.window->sceneWindow());
     nativerender::DesktopCapture capture{run.window->sceneWindow(), [&](std::uint64_t sequence, std::int64_t at) {
                                              const std::scoped_lock lock{mutex};
                                              shown.try_emplace(sequence, at);
@@ -840,6 +843,52 @@ int displayTimes() {
     return 0;
 }
 
+/// The measured window runs in each layout: it presents frames, times them where the desktop can be read, and names its files after
+/// the mode; the scene has the size asked for in all of them.
+int measuredModes() {
+    needBackend();
+    static_cast<void>(makeEngine());  // skips without a Vulkan device
+    const auto folder = std::filesystem::temp_directory_path() / ("webfront-measured-modes-" + std::to_string(GetCurrentProcessId()));
+    struct Cleanup {
+        const std::filesystem::path& path;
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } cleanup{folder};
+    bool undated = false;
+    for (const auto mode : {nativerender::Mode::engineOnly, nativerender::Mode::panel, nativerender::Mode::staticHud, nativerender::Mode::animatedHud}) {
+        const std::string name{nativerender::toString(mode)};
+        const auto        status = nativerender::runWinWindow(1,
+                                                              1,
+                                                              60,
+                                                              {},
+                                                              nativerender::VulkanEngine::Shading::gpu,
+                                                              {.report = true, .output = folder.string(), .mode = mode, .sceneWidth = 480, .sceneHeight = 320});
+        require(status == 0 || status == 77, "the measured run of " + name + " ended with " + std::to_string(status));
+        undated = undated || status == 77;  // no visible window, no readable desktop, or an overlay it cannot prove
+        std::ifstream     file(folder / (name + ".json"));
+        const std::string summary{std::istreambuf_iterator<char>(file), {}};
+        if (summary.empty() && status == 77)
+            continue;
+        require(summary.find("\"Windows " + name + " (") != std::string::npos, "the summary does not name its mode, " + name);
+        require(summary.find("scene 480x320 pixels") != std::string::npos || summary.find(", 96 dpi") == std::string::npos,
+                "the scene of " + name + " has not the size asked for");
+        require(std::filesystem::exists(folder / (name + ".csv")), "no samples for " + name);
+    }
+    // A size the monitor cannot show is refused: the run would measure another scene.
+    const auto oversized = nativerender::runWinWindow(1,
+                                                      1,
+                                                      60,
+                                                      {},
+                                                      nativerender::VulkanEngine::Shading::gpu,
+                                                      {.report = true, .mode = nativerender::Mode::engineOnly, .sceneWidth = 20000, .sceneHeight = 320});
+    require(oversized == 1 || oversized == 77, "a scene wider than the monitor was measured: status " + std::to_string(oversized));
+    if (undated)
+        throw Skip{"a mode could not be measured on this display (above)"};
+    return 0;
+}
+
 /// The window is resized while frames are presented: the swapchain is made again at the new size, frames keep completing, and no frame is
 /// shown at a stale size.
 int swapchain() {
@@ -881,6 +930,48 @@ int swapchain() {
             "a frame after a resize did not complete: " + engine->lastFailure());
     require(engine->failedFrames() == 0, "a frame failed during the resizes: " + engine->lastFailure());
     require(engine->swapchainsMade() >= first + 3, "the swapchain was not made again at each size");
+    engine->retire();
+    return 0;
+}
+
+/// The window is minimized after a frame was asked for and before it reached the engine: the frame is dropped, not failed, and the
+/// scene goes on once the window is back.
+int minimizedFrame() {
+    needBackend();
+    auto       engine = makeEngine();
+    auto       run    = start();
+    const auto borrow = [&] {
+        auto lease = run.session.surface().borrow();
+        require(lease.has_value(), "no borrow");
+        return std::make_shared<gfx::Lease>(std::move(*lease));
+    };
+    submitLeased(*engine, *run.window, borrow(), 1);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine->completedFrames() == 1;
+                      }),
+            "the first frame did not complete: " + engine->lastFailure());
+    auto late = borrow();
+    ShowWindow(run.window->nativeWindow(), SW_MINIMIZE);
+    require(IsIconic(run.window->nativeWindow()) != 0, "the window was not minimized");
+    submitLeased(*engine, *run.window, std::move(late), 2);
+    run.window->pumpFor(200ms);
+    require(engine->failedFrames() == 0, "a frame of a minimized window failed: " + engine->lastFailure());
+    require(engine->completedFrames() == 1, "a frame of a minimized window was drawn instead of dropped");
+    ShowWindow(run.window->nativeWindow(), SW_RESTORE);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return run.session.surface().snapshot().state == gfx::SurfaceState::available;
+                      }),
+            "the surface did not come back with the window");
+    const auto before = engine->completedFrames();
+    submitLeased(*engine, *run.window, borrow(), 3);
+    require(pumpUntil(*run.window,
+                      [&] {
+                          return engine->completedFrames() > before;
+                      }),
+            "no frame completed after the window came back: " + engine->lastFailure());
+    require(engine->failedFrames() == 0, "a frame failed around the minimized window: " + engine->lastFailure());
     engine->retire();
     return 0;
 }
@@ -1680,8 +1771,12 @@ int main(int argc, char** argv) {
             return gpuFrame();
         if (mode == "display-times")
             return displayTimes();
+        if (mode == "measured-modes")
+            return measuredModes();
         if (mode == "swapchain")
             return swapchain();
+        if (mode == "minimized-frame")
+            return minimizedFrame();
         if (mode == "close-in-flight")
             return closeInFlight();
         if (mode == "target-lost")
@@ -1690,7 +1785,8 @@ int main(int argc, char** argv) {
             return command();
 #else
         if (mode == "static-hud" || mode == "animated-hud" || mode == "present" || mode == "present-cpu" || mode == "gpu-frame" || mode == "display-times"
-            || mode == "swapchain" || mode == "close-in-flight" || mode == "target-lost" || mode == "command")
+            || mode == "measured-modes" || mode == "swapchain" || mode == "minimized-frame" || mode == "close-in-flight" || mode == "target-lost"
+            || mode == "command")
             throw Skip{"built without the Vulkan headers"};
 #endif
         std::cerr << "usage: webview2_surface "
@@ -1698,7 +1794,7 @@ int main(int argc, char** argv) {
                      "refused|overlay-"
                      "control|overlay-remembered|overlay-input|input-regression|input-regression-overlay|input-regression-regions|static-hud|animated-hud|"
                      "present|present-cpu|gpu-"
-                     "frame|display-times|swapchain|"
+                     "frame|display-times|measured-modes|swapchain|minimized-frame|"
                      "close-in-flight|target-lost|command\n";
         return 2;
     } catch (const Skip& skip) {
