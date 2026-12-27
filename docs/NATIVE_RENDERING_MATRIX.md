@@ -42,11 +42,12 @@ A configuration is a composition, a presentation and an input routing (`Capabili
 | Input routing | Windows | macOS | Linux |
 | --- | --- | --- | --- |
 | `toolkit` (panel) | demonstrated (click) | demonstrated (click) | demonstrated |
-| `page` (HUD) | simulated: posted messages | refused with the overlay | demonstrated with XTest events under Xvfb; not with real events on Wayland |
-| `regions` (HUD) | simulated: posted messages | refused with the overlay; simulated with the tests' setting | simulated: XTest on a private X server |
+| `page` (HUD) | simulated: posted messages | refused with the overlay | simulated: XTest under Xvfb, and the events of a headless GNOME Shell under Wayland |
+| `regions` (HUD) | simulated: posted messages | refused with the overlay; simulated with the tests' setting | simulated: XTest under Xvfb, and the events of a headless GNOME Shell under Wayland |
 
 Touch, pen, software keyboard, input method and screen reader on a device: **not tested** anywhere
-([qualification scenario](INPUT_DEVICE_QUALIFICATION.md)).
+([qualification scenario](INPUT_DEVICE_QUALIFICATION.md)). On Linux, fingers, an input method, a drag and drop and the accessibility
+tree are simulated by a headless GNOME Shell ([the cases](NATIVE_RENDERING_LINUX.md#routing-by-regions)).
 
 ## Behaviour
 

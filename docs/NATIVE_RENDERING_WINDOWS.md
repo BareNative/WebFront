@@ -200,8 +200,7 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 
 What this does not prove:
 
-- The [presentation measure](PRESENTATION_MEASURE.md) (#925) has not been run on this path: the figures above are counts, not a
-  latency or a displayed rate.
+- These tests count frames, not a latency or a displayed rate: those are in the [campaign on a real screen](#campaign-on-a-real-screen).
 - A move between monitors of different DPI, a change of DPI by the system, touch input, a refresh rate other than the monitor's
   and a monitor that goes away.
 - The compute shader on a GPU other than the RTX 4060 Ti.
