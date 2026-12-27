@@ -16,6 +16,7 @@ these entries stays in the GitHub releases and the Git history.
 
 - The CI job `footprint` fails when the smallest window grows over its recorded size or memory on Linux x86-64 ([footprint](PERFORMANCE.md), #498)
 - The scene window holds the regions of its page (`scene::Regions`, `Options::regions`), and `runUntilClosed()` takes a `std::stop_token`; `UIExecutor::scheduleAfter()` defers a work on the interface loop and `postToUIThread()` posts one without waiting ([one window](NATIVE_RENDERING.md#regions-work-on-the-loop-and-closing), #1244)
+- The native rendering example measures its four modes on Windows (`--report --mode`), also on a monitor turned upright; at 120 Hz it displayed 120 frames a second in each ([campaign](NATIVE_RENDERING_WINDOWS.md#campaign-at-120-hz), #932)
 
 ### Changed
 
@@ -24,6 +25,7 @@ these entries stays in the GitHub releases and the Git history.
 ### Fixed
 
 - A file provider that may wait, the document root and the developer environment's published files among them, is opened and read off the server's thread: a slow disk no longer holds the bridge or the embedded resources. An application's own provider asks for it with `opensMayWait()` ([provider threads](HTTP_ASSETS.md#provider-threads), #1247)
+- The native rendering example holds the pace asked for on Windows, where the steps of the system's timer lost up to a fifth of the frames at 120 Hz, and a minimized window no longer fails a frame of its measured run (#932)
 
 ## [1.7.1] - 2026-12-26
 
