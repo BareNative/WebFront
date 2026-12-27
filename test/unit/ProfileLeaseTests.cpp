@@ -15,6 +15,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <vector>
 
 #ifndef _WIN32
@@ -108,17 +109,18 @@ const Scenario concurrentProfileLeases{"Processes that start at the same time le
                                                        for (const int inherited : releases)
                                                            ::close(inherited);
                                                        char go;
-                                                       (void)::read(start[0], &go, 1);  // all the children begin together, when the parent closes the write end
+                                                       // all the children begin together, when the parent closes the write end
+                                                       std::ignore = ::read(start[0], &go, 1);
                                                        std::string result;
                                                        try {
                                                            result = frontend::leaseProfileDirectory(profile).string();
                                                        } catch (const std::exception& error) {
                                                            result = std::string("error: ") + error.what();
                                                        }
-                                                       result += '\n';
-                                                       (void)::write(report[1], result.data(), result.size());
+                                                       result     += '\n';
+                                                       std::ignore = ::write(report[1], result.data(), result.size());
                                                        char hold;
-                                                       (void)::read(release[0], &hold, 1);  // alive until the parent has looked at every directory
+                                                       std::ignore = ::read(release[0], &hold, 1);  // alive until the parent has looked at every directory
                                                        ::_exit(0);
                                                    }
                                                    ::close(report[1]);
