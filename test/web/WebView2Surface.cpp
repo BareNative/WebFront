@@ -794,7 +794,8 @@ int displayTimes() {
     auto engine = std::make_unique<nativerender::VulkanEngine>(std::move(options));
     if (const auto why = engine->probe(); !why.empty())
         throw Skip{why};
-    auto                         run = start();
+    auto run = start();
+    nativerender::winstage::bringSceneOnScreen(run.window->nativeWindow(), run.window->sceneWindow());
     nativerender::DesktopCapture capture{run.window->sceneWindow(), [&](std::uint64_t sequence, std::int64_t at) {
                                              const std::scoped_lock lock{mutex};
                                              shown.try_emplace(sequence, at);

@@ -3,7 +3,7 @@
 // Created: 2026-12-17
 //
 // WebFront — examples
-// Role: The marker a measured frame carries so that a capture of the screen can say which frame it is (#932).
+// Role: The marker a measured frame carries so that a capture of the screen can say which frame it is, and where to read it (#932).
 // Thread: thread-safe | Alloc: zero-hot-path
 // LLM: black and white cells, one bit each; the sequence in the low 24 bits, its check in the high 8
 
@@ -32,6 +32,31 @@ inline constexpr std::uint32_t frameMarkerHeight = 4;
     if (frameMarker(value) != bits)
         return std::nullopt;
     return value;
+}
+
+/// How far Windows turns the image of a monitor to show the desktop on it, clockwise.
+enum class Turn : std::uint8_t { none, quarter, half, threeQuarters };
+
+struct ImagePoint {
+    std::uint32_t x{0};
+    std::uint32_t y{0};
+    friend bool   operator==(const ImagePoint&, const ImagePoint&) = default;
+};
+
+/// @brief Where the pixel (x, y) of a desktop of `width` x `height` pixels is in the image its duplication gives. That image is
+/// the one of the monitor before it is turned: for a quarter turn or three, its width is the height of the desktop.
+[[nodiscard]] constexpr ImagePoint inDuplicatedImage(ImagePoint desktop, std::uint32_t width, std::uint32_t height, Turn turn) noexcept {
+    switch (turn) {
+        case Turn::quarter:
+            return {desktop.y, width - 1 - desktop.x};
+        case Turn::half:
+            return {width - 1 - desktop.x, height - 1 - desktop.y};
+        case Turn::threeQuarters:
+            return {height - 1 - desktop.y, desktop.x};
+        case Turn::none:
+            break;
+    }
+    return desktop;
 }
 
 }  // namespace nativerender

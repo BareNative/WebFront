@@ -145,7 +145,11 @@ feedback**. Its limits:
   own delay, which only an external capture or a photodiode sees;
 - duplicating the desktop may keep composed a window that Windows would otherwise have shown directly;
 - an update that comes and goes between two looks of the thread has no time (the summary counts them, whatever drew them);
-- a remote desktop, a locked session or a rotated monitor gives no time, and the summary says why.
+- a remote desktop or a locked session gives no time, and the summary says why.
+
+A monitor that Windows turns is measured too: the marker is read where the duplicated image, which is not turned, holds it. One
+turned by three quarters was tried on a screen; the other two turns are checked by a unit test only. The run moves the
+window when its scene does not start on the monitor, which happens when the monitor is narrower than the window.
 
 `VK_EXT_present_timing` was tried first, on driver 617.42: at 60 frames a second it dated every other frame only (a time of zero
 for the others) while the duplication of the desktop saw 60 changes a second. It is not used.
@@ -202,10 +206,9 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 
 The same tests on an Intel Iris Plus 655 (Core i5-8279U, driver 31.0.101.2146, Vulkan 1.3), Windows 11 build 26200, WebView2
 runtime 159.0.4402.78, on 2026-12-27: `gpu-frame` passes, so the compute shader draws the reference scene there too, and so do
-the other modes, with three exceptions:
+the other modes, `display-times` on its monitor turned upright (1080 x 1920) included, with two exceptions:
 
 - `target-lost` hangs at each run (#1274);
-- `display-times` skipped: Windows declares the monitor of that machine as rotated;
 - `overlay-qualify` failed once in four runs, on a measure of the overlay that took more than the 3 s it allows.
 
 What this does not prove:
