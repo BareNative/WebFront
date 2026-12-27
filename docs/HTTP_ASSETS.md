@@ -167,11 +167,14 @@ struct SharedFiles {
 ```
 
 For a path it answers true to, the server calls `open()`, and reads a file which must be read whole
-(an encoded one, or one of unknown size), on one thread of its own. That thread takes one call at a
-time, so a provider is never asked twice at once; it shares with the server's thread only what it
-locks. The files already opened are meanwhile streamed by two other threads. While such a call waits,
-the bridge, the routes and the providers that do not wait keep being served; other files of providers
-that may wait queue behind it. `shutdown()` waits for the call to return, so the provider must let it
+(an encoded one, or one of unknown size), on one thread of its own, one such call at a time. The
+provider shares with the server's thread only what it locks. One that answers true for some paths only
+is still called on the server's thread for the others, possibly during such a call: it accepts two
+calls at once. The providers of an `fs::Multi` inside another keep each its own thread.
+
+The files already opened are meanwhile streamed by two other threads. While such a call waits, the
+bridge, the routes and the providers that do not wait keep being served; other files of providers that
+may wait queue behind it. `shutdown()` waits for the call to return, so the provider must let it
 return.
 
 The embedded resources and a provider that declares nothing stay on the server's thread. Of WebFront's

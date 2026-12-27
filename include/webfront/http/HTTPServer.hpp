@@ -1106,7 +1106,7 @@ public:
     /// Second step, on the server's thread: asks the providers in order, from `next`, and reads a file that must be read
     /// whole. False at a provider that may wait (fs::opensMayWait), left in `next` for loadWaiting().
     bool loadWithoutWaiting(Pending& pending, std::size_t& next) {
-        if constexpr (requires { fs.openWith(next, pending.path); }) {
+        if constexpr (fs::isMulti<FS>) {
             for (; next < FS::providers; ++next) {
                 if (fs.providerMayWait(next, pending.path))
                     return false;
@@ -1125,7 +1125,7 @@ public:
     /// Asks the one provider loadWithoutWaiting() stopped at; true when the step is over, otherwise `next` moved on.
     /// May wait, and touches only that provider and `pending`: it runs on another thread than the server's.
     bool loadWaiting(Pending& pending, std::size_t& next) {
-        if constexpr (requires { fs.openWith(next, pending.path); }) {
+        if constexpr (fs::isMulti<FS>) {
             auto file = fs.openWith(next, pending.path);
             if (!file && ++next < FS::providers)
                 return false;

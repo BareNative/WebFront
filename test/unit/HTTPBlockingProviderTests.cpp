@@ -232,7 +232,7 @@ struct PlainFS {
 };
 
 const Scenario threadOfProviders{"A provider is called off the server's thread only when it declares it may wait", {"direct"}, [] {
-                                     using Mixed = fs::Multi<PlainFS, SlowFS, fs::IndexFS>;
+                                     using Mixed = fs::Multi<fs::Multi<PlainFS, SlowFS>, fs::IndexFS>;  // nested: each keeps its thread
                                      http::Server<networking::TCPStdnet, Mixed>
                                          server{"127.0.0.1", "0", std::filesystem::path{}, ContentPolicy{}, {}, {}, http::ServerAccess{.listen = false}};
                                      std::thread thread{[&server] {
