@@ -42,13 +42,11 @@ class FlakeReportTests(unittest.TestCase):
         def github(*arguments):
             if arguments[:2] == ('run', 'list'):
                 return json.dumps([run])
-            if arguments[0] == 'api':
-                return json.dumps({"jobs": [{"id": 456, "name": "Windows", "conclusion": "failure", "steps": []}]})
-            if arguments[:2] == ('run', 'view'):
-                # Without --attempt, gh returns the latest attempt's successful log, even for an older job ID.
-                if '--attempt' not in arguments:
-                    return 'Test #1: IntermittentCase ........   Passed  1.00 sec'
+            if arguments[0] == 'api' and arguments[1].endswith('/logs'):
                 return 'Test #1: IntermittentCase ........***Failed  1.00 sec'
+            if arguments[0] == 'api':
+                attempt = int(arguments[1].split('/attempts/')[1].split('/')[0])
+                return json.dumps({"jobs": [{"id": 450 + attempt, "name": "Windows", "conclusion": "failure", "steps": []}]})
             self.fail(f'Unexpected GitHub command: {arguments}')
 
         output = io.StringIO()
@@ -57,7 +55,7 @@ class FlakeReportTests(unittest.TestCase):
             self.assertEqual(main(), 0)
 
         for attempt in (1, 2):
-            github_call.assert_any_call('run', 'view', '--job', '456', '--attempt', str(attempt), '--log')
+            github_call.assert_any_call('api', f'repos/{{owner}}/{{repo}}/actions/jobs/{450 + attempt}/logs')
             self.assertIn(f'Windows Failed (develop, run 123, attempt {attempt} of 3)', output.getvalue())
         self.assertIn('  2  IntermittentCase', output.getvalue())
         self.assertNotIn('Failed jobs without a failed CTest case', output.getvalue())
@@ -70,7 +68,7 @@ class FlakeReportTests(unittest.TestCase):
         def github(*arguments):
             if arguments[:2] == ('run', 'list'):
                 return json.dumps([run])
-            if arguments[0] == 'api':
+            if arguments[0] == 'api' and not arguments[1].endswith('/logs'):
                 return json.dumps({"jobs": [{"id": 8, "name": "Windows", "conclusion": "timed_out", "steps": []},
                                             {"id": 9, "name": "Linux", "conclusion": "success", "steps": []}]})
             return 'no CTest here'
@@ -112,7 +110,7 @@ class FlakeReportTests(unittest.TestCase):
         def github(*arguments):
             if arguments[:2] == ('run', 'list'):
                 return json.dumps([run])
-            if arguments[0] == 'api':
+            if arguments[0] == 'api' and not arguments[1].endswith('/logs'):
                 return json.dumps({"jobs": [{"id": 12, "name": "Windows", "conclusion": "timed_out", "steps": []}]})
             return 'Test #1: SlowCase ........***Timeout  60.00 sec'
 
@@ -121,6 +119,26 @@ class FlakeReportTests(unittest.TestCase):
             self.assertEqual(main(), 0)
         self.assertIn('1 completed runs of BuildAndTest.yml, 1 failed', output.getvalue())
         self.assertIn('  1  SlowCase', output.getvalue())
+
+    def test_a_log_that_cannot_be_read_is_said_and_not_counted_as_without_a_case(self):
+        run = {"databaseId": 13, "conclusion": "failure", "headBranch": "develop", "attempt": 1}
+        for answer in ('', RuntimeError('HTTP 410')):
+            def github(*arguments, answer=answer):
+                if arguments[:2] == ('run', 'list'):
+                    return json.dumps([run])
+                if arguments[1].endswith('/logs'):
+                    if isinstance(answer, RuntimeError):
+                        raise answer
+                    return answer
+                return json.dumps({"jobs": [{"id": 14, "name": "Windows", "conclusion": "failure", "steps": []}]})
+
+            output = io.StringIO()
+            with patch('FlakeReport.gh', side_effect=github), patch('sys.argv', ['FlakeReport.py']), \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(main(), 0)
+            self.assertIn('could not be read', output.getvalue())
+            self.assertIn('Windows (develop, run 13)', output.getvalue())
+            self.assertNotIn('Failed jobs without a failed CTest case', output.getvalue())
 
     def test_runs_older_than_the_window_are_left_out(self):
         now = datetime.datetime(2026, 11, 20, tzinfo=datetime.timezone.utc)
