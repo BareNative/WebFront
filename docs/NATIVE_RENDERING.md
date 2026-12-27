@@ -501,6 +501,11 @@ machine. On a machine with a GPU, two cases run it with the browser's own images
 proof is refused with that cause, and the application's fallback shows the interface. Both are skipped without a GPU, GNOME
 Shell or Xwayland, so a run on NVIDIA, on Intel or with two GPUs is `ctest -R NativeRenderingInterfaceShared` away.
 
+Reading the test image back and comparing its colours took 0.33 ms (median of 25 starts of the composition example, 0.26 to
+1.57 ms, 90th centile 0.37 ms), measured on 2026-12-27 on the same Radeon AI PRO R9700 (Mesa 26.2.4), in a GNOME Shell
+without a screen on a machine with other work (load about 3). The time runs from just before `UiTexture::read()` to the
+verdict, with a temporary timer that is not kept in the sources; the image's import and its copy, before it, are not in it.
+
 Where there is no offer, or the proof is refused, the application that lists `uiTextureUpload` asks for it (`NativeRenderingInterfaceFallback`).
 The adapter is built and run by this project on Linux only: neither the refusal nor the uploaded path was compiled or run
 with CEF on Windows or macOS, nor were the application bundle and CEF's subprocesses checked there.
