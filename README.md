@@ -169,19 +169,20 @@ On Linux, WebKitGTK defaults to development mode with its sandbox disabled. For 
 
 **Your engine draws straight into a native surface, and the web page drives it.** New in 1.6: WebFront lends your engine a surface of the application's window. The engine keeps its GPU device, its thread and its pace; the interface sends commands and receives telemetry through the bridge. No frame is encoded or sent to the page.
 
-The included [example](docs/NATIVE_RENDERING_EXAMPLE.md) ray traces the Boing Ball in a compute shader. Measured on physical 60 Hz screens, with the interface in a panel beside the scene:
+The included [example](docs/NATIVE_RENDERING_EXAMPLE.md) ray traces the Boing Ball in a compute shader. Measured on physical screens, at 120 Hz in the first row and 60 Hz in the others, with the interface in a panel beside the scene:
 
 | System | Scene | Displayed interval, p50 / p99 | GPU time per frame, p50 |
 | --- | --- | ---: | ---: |
+| Windows 11, Intel Iris Plus 655, Vulkan | 700 × 640 | 8.3 / 8.8–8.9 ms | **0.8 ms** |
 | Windows 11, RTX 4060 Ti, Vulkan | 1100 × 640 | 16.7 / 19.6–20.5 ms | **0.5 ms** |
 | macOS 27, Apple M2, Metal | 1480 × 1280 | 16.67 / 16.67 ms | **1.4 ms** |
 | Linux (Wayland), Radeon AI PRO R9700, Vulkan | 2560 × 1440 | 16.67 / 16.67–50.00 ms | not measured |
 
-- **The screen sets the pace.** The Windows and macOS runs displayed 59.8 to 59.9 images a second; on Linux the engine produced 60 a second, on a machine loaded by other work. A frame lasts 16.67 ms at 60 Hz, so the GPU times above leave most of it to your scene.
-- **A busy page does not stop the scene.** With the page's JavaScript blocked for one second, 60 frames still reached the screen on macOS and the composed desktop on Windows.
-- **Little CPU.** On Windows, the process used 1 to 3 % of one core with the GPU engine.
+- **The screen sets the pace.** At 120 Hz, the integrated GPU of an Intel laptop processor displayed 119.9 to 120.1 images a second, with the interface beside the scene, over it, or absent. At 60 Hz, the Windows and macOS runs displayed 59.8 to 59.9; on Linux the engine produced 60 a second, on a machine loaded by other work. A frame lasts 16.67 ms at 60 Hz, so the GPU times above leave most of it to your scene.
+- **A busy page does not stop the scene.** With the page's JavaScript blocked for one second, 60 frames still reached the screen on macOS and the composed desktop on Windows, 120 of them at 120 Hz.
+- **Little CPU.** On Windows, the process used 1 to 3 % of one core with the GPU engine at 60 Hz, 6 to 19 % at 120 Hz on the Intel one.
 
-These are observations of one machine per system, at the example's light load (one pass on Windows and macOS, two on Linux); a heavier scene costs more. From a camera change posted in C++ to its display, the median was 56 to 67 ms on macOS and 76 to 91 ms on Windows. No run used a screen above 60 Hz, so no higher displayed rate is claimed. The [matrix](docs/NATIVE_RENDERING_MATRIX.md) gives the conditions and what is refused or not tested.
+These are observations of one or two machines per system, at the example's light load (one pass on Windows and macOS, two on Linux); a heavier scene costs more. From a camera change posted in C++ to its display, the median was 56 to 67 ms on macOS and 76 to 91 ms on Windows at 60 Hz, 20 to 27 ms at 120 Hz. The Windows times are those of the composed desktop, not of the panel's pixels. The [matrix](docs/NATIVE_RENDERING_MATRIX.md) gives the conditions and what is refused or not tested.
 
 **Choose how the page meets the scene.** Start with the native window and the web engine of the system, over the scene or beside it:
 

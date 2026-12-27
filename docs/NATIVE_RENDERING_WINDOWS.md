@@ -183,6 +183,39 @@ for the others) while the duplication of the desktop saw 60 changes a second. It
   produced at the display's pace; this was not isolated.
 - The CPU engine used two to three cores (CPU 200 to 280 %) and missed frames; the GPU engine used 1 to 3 % of one core.
 
+### Campaign at 120 Hz
+
+[Raw summaries](benchmarks/windows-native-rendering-screen-2026-12-27.json), 2026-12-27: Intel Iris Plus 655 (Core i5-8279U),
+driver 31.0.101.2146, Windows 11 build 26200, one monitor at 120 Hz turned upright (1080x1920), three runs of 10 s per line, with
+`--rate 120 --size 700x640`: 1100x640 does not fit this monitor. The budget of a frame is 8.33 ms.
+
+| Run | Displayed a second | Interval p50 / p95 / p99 (ms) | Longest interval (ms) | Posted camera change to display, p50 (ms) | GPU time p50 / p99 (ms) |
+| --- | --- | --- | --- | --- | --- |
+| `--mode engine-only` | 119.9 to 120.1 | 8.3 / 8.5 to 8.7 / 8.7 to 8.8 | 8.8 to 9.6 | 13 to 20 | 0.8 to 1.9 / 0.9 to 2.4 |
+| `--mode panel` | 119.9 to 120.0 | 8.3 / 8.6 / 8.8 to 8.9 | 9.3 to 9.7 | 20 to 27 | 0.8 / 1.1 |
+| `--mode static-hud` | 119.9 to 120.0 | 8.3 / 8.6 to 8.9 / 8.7 to 9.6 | 9.3 to 10.1 | 13 to 20 | 0.8 / 1.0 to 2.7 |
+| `--mode animated-hud` | 120.0 | 8.3 / 8.7 to 8.8 / 8.9 | 9.1 to 9.6 | 19 to 21 | 0.8 / 0.9 |
+| panel, `--block-js` | 119.9 to 120.0 | 8.3 / 8.6 to 8.7 / 8.7 to 8.9 | 9.2 to 9.7 | 21 to 28 | 0.8 / 1.1 |
+| static HUD, `--block-js` | 119.9 to 120.0 | 8.3 / 8.6 to 8.9 / 8.8 to 9.6 | 9.2 to 9.9 | 14 to 19 | 0.8 / 1.0 to 2.8 |
+| animated HUD, `--block-js` | 120.0 | 8.3 / 8.7 / 8.9 | 9.0 to 9.4 | 20 to 21 | 0.8 / 0.9 |
+| panel, `--minimize` | 105.6 to 107.0 (1 s minimized) | 8.3 / 8.6 / 8.8 to 8.9 | 9.8 to 10.0 | 20 to 21 | 0.8 / 1.0 |
+| panel, `--load 8` | 19.0 to 19.4 | 50 / 83 / 83 to 90 | 242 to 291 | 113 to 141 | 50 / 60 to 258 |
+| panel, `--cpu` | 75.1 to 79.5 | 16.4 to 16.6 / 16.9 / 17.0 to 17.2 | 17.4 to 25.3 | 24 | copy only: 0.2 / 0.3 |
+| panel, `--rate 240` | 120.0 to 120.1 | 8.3 / 8.6 / 8.8 to 8.9 | 9.5 to 9.6 | 22 to 25 | 0.8 / 1.2 |
+
+- **The four modes display 120 frames a second** at load 1: no interval passed 1.5 periods in their twelve runs, and at most one
+  frame a run was never seen. The page, beside the scene or over it, costs no displayed frame here. These are times of the
+  composed desktop, with [their limits](#measuring-the-window), not of the pixels on the panel.
+- The page of `animated-hud` ran 1202 to 1203 frames of its own animation in the same 10 s. Blocked for 1 s, the page stops and
+  the scene does not: 120 frames reached the desktop during that second, in each of the nine runs.
+- `--minimize`: one frame reached the desktop while the window was minimized; the interval column leaves that second out.
+- **Not reached**: the glass ball in eight passes takes 50 ms of this GPU, six times the budget, and the CPU ray tracing uses
+  almost seven of the eight threads for 75 to 80 frames a second.
+- Asked for 240, the engine shows 120: the FIFO swapchain follows the monitor.
+- The machine was not idle: Windows Defender took most of the 1 to 5 % of the processor that other programs used. A rule fixed
+  beforehand repeated the runs where they reached 5 %: five were, four of them with `--cpu`, and the raw file keeps them apart. A
+  campaign run earlier that day, without that rule and while other programs loaded the processor, was discarded whole.
+
 ## What was validated
 
 Machine: Windows 11 Pro for Workstations 10.0.22631, NVIDIA GeForce RTX 4060 Ti (driver 32.0.16.1742), WebView2 runtime
@@ -223,8 +256,8 @@ the other modes, `display-times` on its monitor turned upright (1080 x 1920) inc
 
 What this does not prove:
 
-- These tests count frames, not a latency or a displayed rate: those are in the [campaign on a real screen](#campaign-on-a-real-screen).
-- A move between monitors of different DPI, a change of DPI by the system, touch input, a refresh rate other than the monitor's
+- These tests count frames, not a latency or a displayed rate: those are in the campaigns [at 60 Hz](#campaign-on-a-real-screen) and [at 120 Hz](#campaign-at-120-hz).
+- A move between monitors of different DPI, a change of DPI by the system, touch input, a refresh rate other than 60 and 120 Hz
   and a monitor that goes away.
 - The compute shader on an AMD GPU.
 - A Direct3D engine, and routing by regions over the page (the overlay itself is [NATIVE_RENDERING_WINDOWS_OVERLAY](NATIVE_RENDERING_WINDOWS_OVERLAY.md), regions are #902).

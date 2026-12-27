@@ -113,8 +113,8 @@ A first campaign with a real engine on a physical screen is in the
 [Linux adapter's guide](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen): display times from a compositor, one 60 Hz screen, one
 GPU. A second one is in the [macOS guide](NATIVE_RENDERING_MACOS.md#measuring-the-window): one 60 Hz screen, with the latency of a
 camera change posted to the controls, not of a system input. A third one is in the [Windows guide](NATIVE_RENDERING_WINDOWS.md#campaign-on-a-real-screen): the same, with the
-times of the composed desktop. **No campaign has run above
-60 Hz**: see [the matrix](NATIVE_RENDERING_MATRIX.md).
+times of the composed desktop. A fourth one ran the four modes at [120 Hz on Windows](NATIVE_RENDERING_WINDOWS.md#campaign-at-120-hz),
+the only campaign above 60 Hz: see [the matrix](NATIVE_RENDERING_MATRIX.md).
 
 A toolkit's "presentation time" is not necessarily one: GTK 4.22's on Wayland is an estimate from the frame callback. Name the
 source only after checking where the stamp comes from.
