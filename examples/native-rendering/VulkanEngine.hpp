@@ -830,10 +830,12 @@ private:
             GetClientRect(window, &area);
             size = {static_cast<std::uint32_t>(area.right - area.left), static_cast<std::uint32_t>(area.bottom - area.top)};
         }
+        empty = size.width < 1 || size.height < 1;  // before the bounds below, which would give an empty window a size
+        if (empty)
+            return false;
         size.width  = std::clamp(size.width, caps.minImageExtent.width, std::max(caps.minImageExtent.width, caps.maxImageExtent.width));
         size.height = std::clamp(size.height, caps.minImageExtent.height, std::max(caps.minImageExtent.height, caps.maxImageExtent.height));
-        empty       = size.width < 1 || size.height < 1 || caps.currentExtent.width == 0;
-        return !empty;
+        return true;
     }
 
     /// Makes the swapchain for the window at its current size, replacing the one that is stale. Called with the device idle.
