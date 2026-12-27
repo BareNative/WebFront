@@ -14,7 +14,12 @@ set(dependencies "")
 set(index 0)
 # A unit of the fake build: its name, its warnings, then the files of the repository it includes.
 macro(add_unit name warnings)
-    set(command "cl.exe /nologo /TP ${warnings} /WX /Foobj/${name}.obj /Fdobj/ /FS -c ${ROOT}/test/web/${name}.cpp")
+    # CMake quotes the object of a path with spaces: one unit is written that way, escaped for the JSON below.
+    set(quote "")
+    if("${name}" STREQUAL "Pty")
+        set(quote "\\\"")
+    endif()
+    set(command "cl.exe /nologo /TP ${warnings} /WX /Fo${quote}obj/${name}.obj${quote} /Fdobj/ /FS -c ${ROOT}/test/web/${name}.cpp")
     set(entry "{}")
     string(JSON entry SET "${entry}" directory "\"${WORK_DIR}\"")
     string(JSON entry SET "${entry}" command "\"${command}\"")
@@ -71,6 +76,7 @@ expect_units("Surface" include/webfront/WebFront.hpp include/webfront/frontend/W
 expect_units("Pty" include/webfront/components/pty/Unix.hpp)
 # What is not C++ brings every unit that includes Windows code.
 expect_units("Surface;Pty" cmake/CompilerWarnings.cmake)
+expect_units("Surface;Pty" include/webfront/frontend/WebView2Surface.hpp cmake/CompilerWarnings.cmake)
 # A changed source is its own unit, whatever Ninja recorded as its dependencies.
 expect_units("" test/web/WindowsNothing.cpp)
 if(NOT last_output MATCHES "no unit of this build compiles test/web/windowsnothing\\.cpp")

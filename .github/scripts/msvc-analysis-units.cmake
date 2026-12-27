@@ -2,9 +2,9 @@
 #   cmake -DBUILD_DIR=<Ninja build tree> -DCHANGED_FILES=<file with one path per line> -P .github/scripts/msvc-analysis-units.cmake
 # The build itself stays without /analyze, so it reads the compiler cache of develop (#1273, docs/BUILD_TIME_STUDY.md).
 #
-# A unit is concerned when it includes a changed C++ file of Windows code (msvc-analysis-paths.cmake). When what asked for
-# the analysis is not C++ (the warnings, a CMake module, the workflow, these scripts), every unit that includes Windows code
-# of the repository is. Only units compiled with the warnings of the project count: a dependency is never analyzed.
+# A unit is concerned when it includes a changed C++ file of Windows code (msvc-analysis-paths.cmake). When a change asks for
+# the analysis and is not C++ (the warnings, a CMake module, the workflow, these scripts), alone or beside C++ files, every
+# unit that includes Windows code of the repository is too. Only units compiled with the warnings of the project count: a dependency is never analyzed.
 # The dependencies are those Ninja recorded (`ninja -t deps`); the commands are those of compile_commands.json, with
 # /analyze:only, and they run through Ninja, as many at a time as JOBS says.
 #
@@ -24,18 +24,17 @@ get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 string(TOLOWER "${root}" root_lower)
 
 set(changed "")
-set(changed_is_cxx FALSE)
+set(every_windows_unit FALSE)
 file(STRINGS "${CHANGED_FILES}" paths)
 foreach(path IN LISTS paths)
     webfront_is_windows_code("${path}" windows)
     if(windows AND path MATCHES "\\.(hpp|h|cpp|cxx)$")
         string(TOLOWER "${path}" lower)
         list(APPEND changed "${lower}")
+    elseif(windows)
+        set(every_windows_unit TRUE)  # what this changes reaches the analysis of them all
     endif()
 endforeach()
-if(changed)
-    set(changed_is_cxx TRUE)
-endif()
 
 if(DEPENDENCIES)
     file(READ "${DEPENDENCIES}" dependencies)
@@ -69,19 +68,16 @@ foreach(line IN LISTS lines)
     endif()
     string(LENGTH "${root_lower}/" skip)
     string(SUBSTRING "${file}" ${skip} -1 relative)
-    if(changed_is_cxx)
-        if(NOT relative IN_LIST changed)
-            continue()
-        endif()
+    set(wanted FALSE)
+    if(relative IN_LIST changed)
         list(APPEND reached "${relative}")
-    else()
-        webfront_is_windows_code("${relative}" windows)
-        if(NOT windows OR NOT relative MATCHES "^(include|test|examples)/")  # code of the repository, not of a build tree
-            continue()
-        endif()
+        set(wanted TRUE)
+    elseif(every_windows_unit AND relative MATCHES "^(include|test|examples)/")  # not a build tree's own files
+        webfront_is_windows_code("${relative}" wanted)
     endif()
-    list(APPEND concerned "${object}")
-    set(object "")  # one dependency is enough
+    if(wanted)
+        list(APPEND concerned "${object}")
+    endif()
 endforeach()
 
 # The source of a unit is among its dependencies only with some compilers: a changed source is also looked for by its command.
@@ -97,11 +93,13 @@ if(count GREATER 0)
     foreach(index RANGE ${last})
         string(JSON command GET "${database}" ${index} command)
         string(JSON source GET "${database}" ${index} file)
-        if(NOT command MATCHES " /w14242 " OR NOT command MATCHES " /Fo([^ ]+) ")
+        # CMake quotes an argument whose path has spaces; Ninja records the object without the quotes.
+        if(NOT command MATCHES " /w14242 " OR NOT command MATCHES " /Fo(\"[^\"]*\"|[^ ]+) ")
             continue()
         endif()
         set(object_argument "${CMAKE_MATCH_1}")
-        string(REPLACE "\\" "/" object_path "${object_argument}")
+        string(REPLACE "\"" "" object_path "${object_argument}")
+        string(REPLACE "\\" "/" object_path "${object_path}")
         string(REPLACE "\\" "/" source "${source}")
         string(TOLOWER "${source}" source_lower)
         string(REPLACE "${root_lower}/" "" source_relative "${source_lower}")
@@ -112,8 +110,8 @@ if(count GREATER 0)
             list(APPEND reached "${source_relative}")
         endif()
         math(EXPR units "${units} + 1")
-        string(REGEX REPLACE " /Fo[^ ]+ " " /Fo\"${output_dir}/${units}.obj\" " command "${command}")
-        string(REGEX REPLACE " /Fd[^ ]+ " " /Fd\"${output_dir}/${units}.pdb\" " command "${command}")
+        string(REGEX REPLACE " /Fo(\"[^\"]*\"|[^ ]+) " " /Fo\"${output_dir}/${units}.obj\" " command "${command}")
+        string(REGEX REPLACE " /Fd(\"[^\"]*\"|[^ ]+) " " /Fd\"${output_dir}/${units}.pdb\" " command "${command}")
         list(JOIN WEBFRONT_MSVC_ANALYZE_FLAGS " " flags)
         string(APPEND command " ${flags} /analyze:only")
         string(REPLACE "$" "$$" command "${command}")
