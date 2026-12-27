@@ -51,8 +51,9 @@ build that has no browser.
 The bundles of the environment (`js/core/bootstrap/bootstrap.bundle.mjs`, `js/developer/environment/packages.bundle.mjs`) are
 built by `wf run build <directory> --refresh-bootstrap`. `js/developer/environment/bundles.json` records the SHA-256 of
 each of their inputs (`js/developer/tools/bundle-inputs.json`) and of the bundles themselves; `BundleInputsFresh` fails
-when a source changed without rebuilding them, and `BundleInputsRejectsChange` proves that it does. After a refresh, run the
-`webfront-embedded-assets` target for the headers that embed the bootstrap bundle.
+when a source changed without rebuilding them, and `BundleInputsRejectsChange` proves that it does. An old Windows checkout may
+have kept CRLF line endings, which Git does not report: the test then names these files and the command that restores them.
+After a refresh, run the `webfront-embedded-assets` target for the headers that embed the bootstrap bundle.
 
 Applications that embed gzip-compressed resources use `wf embed`, which compresses in the environment with the locked
 `fflate` (level 9, mem 8, mtime 0, no filename, fixed OS byte), so the streams are identical across platforms. The unit tests cover the serving of

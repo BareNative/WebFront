@@ -29,6 +29,7 @@ if(NOT recorded_count EQUAL count)
 endif()
 
 set(changed "")
+set(crlf "")
 foreach(path IN LISTS inputs)
     string(JSON expected ERROR_VARIABLE missing GET "${manifest}" "${path}")
     if(missing)
@@ -41,13 +42,32 @@ foreach(path IN LISTS inputs)
     endif()
     file(SHA256 "${ROOT}/${path}" actual)
     if(NOT actual STREQUAL expected)
-        list(APPEND changed "${path}")
+        # The same text with CRLF line endings is not a change: Git keeps them in a checkout made before .gitattributes gave the
+        # file its line ending, and reports nothing.
+        file(READ "${ROOT}/${path}" content)
+        string(REPLACE "\r\n" "\n" content "${content}")
+        string(SHA256 normalized "${content}")
+        if(normalized STREQUAL expected)
+            list(APPEND crlf "${path}")
+        else()
+            list(APPEND changed "${path}")
+        endif()
     endif()
 endforeach()
+set(problems "")
 if(changed)
     list(JOIN changed "\n  " text)
-    message(FATAL_ERROR "The inputs of the bundles changed without rebuilding them:\n  ${text}\n"
-        "Run wf run build build-distribution --refresh-bootstrap")
+    string(APPEND problems "The inputs of the bundles changed without rebuilding them:\n  ${text}\n"
+        "Run wf run build build-distribution --refresh-bootstrap\n")
+endif()
+if(crlf)
+    list(JOIN crlf "\n  " text)
+    list(JOIN crlf " " paths)
+    string(APPEND problems "These inputs of the bundles only differ by their CRLF line endings, do not rebuild the bundles:\n  ${text}\n"
+        "Commit your changes to these files, if any, delete the files, then run\n  git checkout -- ${paths}\n")
+endif()
+if(problems)
+    message(FATAL_ERROR "${problems}")
 endif()
 
 # A checkout on Windows must have the same bytes: .gitattributes gives each input its line ending. Without Git there is nothing to ask.
