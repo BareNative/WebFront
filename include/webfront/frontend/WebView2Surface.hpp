@@ -13,8 +13,8 @@
 //  - the **scene window**, a child HWND that nothing but the engine draws into: a Vulkan (or Direct3D) swapchain is made on it;
 //  - the **web view**, the windowed `ICoreWebView2Controller` of the session's view, in the column beside it.
 // The scene HWND is the surface the window lends (`SurfaceKind::win32Window`). A lost target destroys it and makes another, of a new
-// generation, at the next turn. Closing the window hides it and keeps the HWND until the engine returned its last borrow
-// (`release` destroys the HWND, on the interface thread); the window itself is destroyed with this object.
+// generation, once the engine returned its last borrow of the old one. Closing the window hides it and keeps the HWND until
+// that borrow is back too (`release` destroys the HWND, on the interface thread); the window itself is destroyed with this object.
 //
 // Geometry follows the monitor: the windows are per-monitor DPI aware (v2; the thread has that context only while the adapter works, the host's own windows
 // keep theirs), the size is the scene's client area in logical units (1/96 inch) and the scale is the DPI of the window over 96. The web view is a windowed
@@ -386,12 +386,14 @@ public:
         if (pendingTicket)
             windowSurfaceFailed(std::move(why), std::exchange(pendingTicket, std::nullopt).value());
     }
-    /// The target of the surface is gone (the HWND, the device, the display): engines stop, and a new HWND is made at the next turn.
+    /// The target of the surface is gone (the HWND, the device, the display): engines stop, and a new HWND is made once the
+    /// last borrow of the old one is returned.
     void dropTarget(std::string why) {
         announced = false;
         pendingTicket.reset();
         published.reset();
-        scene = nullptr;  // the session releases the old HWND after the last borrow
+        targetWasLost = true;
+        scene         = nullptr;  // the session releases the old HWND after the last borrow
         windowSurfaceLost(std::move(why));
         schedule();
     }
@@ -1011,7 +1013,8 @@ private:
         if (!handle)
             throw std::runtime_error("WebView2Surface: cannot create the scene window");
         SetWindowLongPtrW(handle, GWLP_USERDATA, static_cast<LONG_PTR>(++surfaceIds));
-        scene = handle;
+        scene         = handle;
+        targetWasLost = false;
         layoutPanes();
         return handle;
     }
@@ -1025,6 +1028,12 @@ private:
         RECT       client{};
         GetClientRect(top, &client);
         const bool ready = visible && client.right - panelPixels() >= 1 && client.bottom >= 1;
+        // A lost scene window that an engine still borrows: the next one waits for its release, which wakes this loop. A driver
+        // may hold CreateWindowExW until the work on the old window ends (Intel, #1274), and that work may need this thread.
+        if (targetWasLost && held->surfaces > 0) {
+            *awaitingRelease = true;
+            return;
+        }
         if (!announced && !pendingTicket && ready)
             pendingTicket = windowSurfaceRequested();  // empty while nothing watches: asked again at the next turn
         if (pendingTicket && ready) {
@@ -1032,27 +1041,35 @@ private:
             const auto              made   = makeScene();
             const auto              id     = static_cast<LONG_PTR>(surfaceIds);
             const auto              where  = geometry();
-            graphics::NativeSurface surface{
-                .kind   = graphics::SurfaceKind::win32Window,
-                .handle = made,
-                .release =
-                    [made, id, counts = held, thread = std::this_thread::get_id(), once = std::make_shared<std::atomic<bool>>(false)] {
-                        if (once->exchange(true)) {
-                            ++counts->releasedTwice;
-                            return;
-                        }
-                        ++counts->released;
-                        --counts->surfaces;
-                        if (std::this_thread::get_id() != thread)
-                            ++counts->releasedAbroad;
-                        // The window may be gone, and its number reused: only a scene window of ours, of this surface.
-                        wchar_t name[64]{};
-                        if (IsWindow(made) && GetClassNameW(made, name, 64) > 0 && std::wstring_view{name} == detail::sceneClass
-                            && GetWindowLongPtrW(made, GWLP_USERDATA) == id)
-                            DestroyWindow(made);
-                    },
-                .ticket   = ticket,
-                .geometry = where};
+            graphics::NativeSurface surface{.kind   = graphics::SurfaceKind::win32Window,
+                                            .handle = made,
+                                            .release =
+                                                [made,
+                                                 id,
+                                                 counts   = held,
+                                                 awaiting = awaitingRelease,
+                                                 wake     = waker,
+                                                 thread   = std::this_thread::get_id(),
+                                                 once     = std::make_shared<std::atomic<bool>>(false)] {
+                                                    if (once->exchange(true)) {
+                                                        ++counts->releasedTwice;
+                                                        return;
+                                                    }
+                                                    ++counts->released;
+                                                    --counts->surfaces;
+                                                    if (std::this_thread::get_id() != thread)
+                                                        ++counts->releasedAbroad;
+                                                    // The window may be gone, and its number reused: only a scene window of ours, of this surface.
+                                                    wchar_t name[64]{};
+                                                    if (IsWindow(made) && GetClassNameW(made, name, 64) > 0 && std::wstring_view{name} == detail::sceneClass
+                                                        && GetWindowLongPtrW(made, GWLP_USERDATA) == id)
+                                                        DestroyWindow(made);
+                                                    if (awaiting->exchange(false))
+                                                        if (const auto target = wake->load())
+                                                            PostMessageW(target, detail::messageTick, 0, 0);
+                                                },
+                                            .ticket   = ticket,
+                                            .geometry = where};
             ++held->surfaces;
             if (windowSurface(std::move(surface), ticket)) {
                 announced = true;
@@ -1118,8 +1135,9 @@ private:
     }
 
     Options                                   settings;
-    std::shared_ptr<bool>                     aliveFlag = std::make_shared<bool>(true);
-    std::shared_ptr<Counters>                 held      = std::make_shared<Counters>();
+    std::shared_ptr<bool>                     aliveFlag       = std::make_shared<bool>(true);
+    std::shared_ptr<Counters>                 held            = std::make_shared<Counters>();
+    std::shared_ptr<std::atomic<bool>>        awaitingRelease = std::make_shared<std::atomic<bool>>(false);  ///< The next scene window waits.
     std::shared_ptr<frontend::UIExecutorHost> uiHost;
     std::shared_ptr<std::atomic<HWND>>        waker;
     bool                                      comInitialized{false};
@@ -1132,6 +1150,7 @@ private:
     std::string                               runtime;
     std::filesystem::path                     profile;
     bool                                      closedFlag{false};
+    bool                                      targetWasLost{false};  ///< Since `dropTarget()`, until the next scene window.
     bool                                      holding{false};
     bool                                      announced{false};
     bool                                      layingOut{false};

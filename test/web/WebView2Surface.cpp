@@ -1038,6 +1038,8 @@ int targetLost() {
     run.window->pump();
     require(!held->current(), "the lease of a lost window is still current");
     require(run.window->counters()->released == 0 && IsWindow(lost), "the lost window was released under a command");
+    // No window is made while the command is held: a driver may wait for it in CreateWindowExW, on this very thread (#1274).
+    require(run.window->sceneWindow() == nullptr, "a new scene window was made under a command");
     engine->releaseFrames();
     require(pumpUntil(
                 *run.window,
