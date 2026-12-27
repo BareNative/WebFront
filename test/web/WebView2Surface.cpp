@@ -957,6 +957,7 @@ int minimizedFrame() {
     submitLeased(*engine, *run.window, std::move(late), 2);
     run.window->pumpFor(200ms);
     require(engine->failedFrames() == 0, "a frame of a minimized window failed: " + engine->lastFailure());
+    require(engine->completedFrames() == 1, "a frame of a minimized window was drawn instead of dropped");
     ShowWindow(run.window->nativeWindow(), SW_RESTORE);
     require(pumpUntil(*run.window,
                       [&] {
