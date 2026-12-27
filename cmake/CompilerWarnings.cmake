@@ -2,6 +2,13 @@
 #
 # https://github.com/lefticus/cppbestpractices/blob/master/02-Use_the_Tools_Available.md
 
+# The flags of the MSVC code analysis, also read by .github/scripts/msvc-analysis-units.cmake.
+set(WEBFRONT_MSVC_ANALYZE_FLAGS
+    /analyze # Enable Code Analysis
+    /analyze:external- # Disable Code Analysis for external headers
+    /analyze:stacksize65536 # Raise C6262 stack warning threshold to 64KB (policy buffers can reach 32KB); one argument, as sccache reads a separate "65536" as a second source file and refuses to cache the compilation
+)
+
 function(set_project_warnings project_name)
   option(WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
   # MSVC /analyze roughly doubles the front-end work of every unit (#435): a local build leaves it out, and the
@@ -32,9 +39,7 @@ function(set_project_warnings project_name)
       /w14928 # illegal copy-initialization; more than one user-defined conversion has been implicitly applied
       /wd4714 # '__forceinline' function not inlined: stdexec's coroutine helpers, which are not ours to change
       /wd4737 # 'Unable to perform required tail call': MSVC cannot chain the long awaits of the TLS handshake coroutines; a performance note only
-      /analyze # Enable Code Analysis
-      /analyze:external- # Disable Code Analysis for external headers
-      /analyze:stacksize65536 # Raise C6262 stack warning threshold to 64KB (policy buffers can reach 32KB); one argument, as sccache reads a separate "65536" as a second source file and refuses to cache the compilation
+      ${WEBFRONT_MSVC_ANALYZE_FLAGS}
       /permissive- # standards conformance mode for MSVC compiler.
   )
 

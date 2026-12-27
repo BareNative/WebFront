@@ -220,8 +220,9 @@ jobs:
           version: '4.4.4'
       # The MSVC code analysis (/analyze, about 22 % of a Windows build) belongs to the full tier, so a warning of the analyzer
       # in Windows-only code went unseen in pull requests into develop until the release pull request (#628). A pull request into
-      # develop that changes Windows code runs it too (.github/scripts/msvc-analysis.cmake says which paths). A cached
-      # build replays the compiler's diagnostics, so the cache never hides a warning; the tier did.
+      # develop that changes Windows code (.github/scripts/msvc-analysis.cmake says which paths) has it too, after its build and
+      # on the units concerned alone: an /analyze build shares no object with the compiler cache of develop (#1273). The full tier
+      # compiles with /analyze. A cached build replays the compiler's diagnostics, so the cache never hides a warning; the tier did.
       - name: Decide whether the MSVC analysis runs
         shell: bash
         run: |
@@ -278,7 +279,7 @@ jobs:
           -DWEBFRONT_TEST_UNIT_SHARDS=4
           -DWEBFRONT_TEST_REPRODUCIBILITY=${{ env.WEBFRONT_REPRODUCIBILITY }}
           ${{ env.FULL_TIER == 'true' && '-DWEBFRONT_BUILD_EXAMPLES=ON' || '-DWEBFRONT_BUILD_EXAMPLES=OFF' }}
-          -DWEBFRONT_MSVC_ANALYZE=${{ env.WEBFRONT_MSVC_ANALYSIS == 'true' && 'ON' || 'OFF' }}
+          -DWEBFRONT_MSVC_ANALYZE=${{ env.FULL_TIER == 'true' && 'ON' || 'OFF' }}
           ${{ runner.os == 'Windows' && github.event_name == 'pull_request' && env.FULL_TIER != 'true' && '"-DCMAKE_CXX_FLAGS_RELEASE=/Od /Ob0 /DNDEBUG /wd4702" -DWEBFRONT_WEBTEST_OPTIMIZE=ON' || '' }}
           ${{ matrix.options }}
       # The phase durations of the job summary (#966): separate steps, so that the commands they time are unchanged.
@@ -293,6 +294,10 @@ jobs:
         if: ${{ !cancelled() && env.WEBFRONT_BUILD_START != '' }}
         shell: bash
         run: echo "WEBFRONT_BUILD_SECONDS=$(( $(date +%s) - WEBFRONT_BUILD_START ))" >> "$GITHUB_ENV"
+      - name: MSVC analysis of the units concerned
+        if: runner.os == 'Windows' && env.FULL_TIER != 'true' && env.WEBFRONT_MSVC_ANALYSIS == 'true'
+        shell: bash
+        run: cmake -DBUILD_DIR=build -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/msvc-analysis-units.cmake
       - name: Ensure WebView2 Evergreen runtime
         if: runner.os == 'Windows'
         shell: pwsh

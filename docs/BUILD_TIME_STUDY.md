@@ -19,6 +19,7 @@ runs; Linux runs are steadier.
 | With GCC and Ninja, `tests` compiles one unit at a time per 5000 MB of the machine's memory (`webfront_unit_groups`, 3 on a hosted runner) | A group needs 2.8 to 5.4 GB at `-O0` with the coverage (GCC 16.1): four at once passed the 16 GB of a hosted runner, which stopped with status 137 when its compiler cache was empty (#1115). |
 | MSVC `/analyze` and the examples only in the master and weekly tier | `/analyze` is about 22 % of a Windows build (640 -> 497 s cold); the examples about 190 s of compiler time. |
 | On a pull request into `develop`, `/analyze` only for Windows code, never for documents (`.github/scripts/msvc-analysis.cmake`, #1273) | Three documents, one of them named for Windows, had cost a cold build: 34 min 24 s instead of about 1 min. |
+| That analysis runs after the build, on the units concerned alone (`.github/scripts/msvc-analysis-units.cmake`, #1273) | The build keeps the compiler cache of `develop`; see below. |
 | The reproducibility builds only when a pull request changes their inputs | About 45 s of worker time per job (`SelfBuildRepeat`, `SelfBuildRefresh`). |
 | `JourneyEmbeddedBuild` and `LifeEmbeddedBuild` do not hold `webfront_port_9002` | They only compile; the lock had serialised 175 s (Linux) and 203 s (Windows) of tests. |
 | `RunWithDeadline.sh` returns when its command does | Six Linux `ConsumerJasmine-*` cases waited 30 s each for nothing. |
@@ -325,6 +326,25 @@ runs of each on `windows-2025` (runs 49847983016, 49862699073 and 49871638500), 
 - The cache of an `/O2` build serves no `/Od` compile. The workflow `CompilerCache.yml` builds the `/Od` set on each
   push to `develop`, and once a day when the image of the runner is one it has not built with; without it an ordinary pull request would compile everything, where it takes about 5 minutes today
   (83 to 96 % of hits).
+
+## Windows: the analysis of a pull request (#1273)
+
+An `/analyze` build has other options than the one that warms the cache, so it shares none of its objects: on 2026-12-26 a pull
+request with the analysis had 8 hits for 158 misses and built in 34 min 24 s, the one beside it without it 166 hits and
+1 min 04 s. Two answers were possible:
+
+- **Warm the cache with the analysis options too.** Not adopted: the 10 GB of the repository are already full (below), and
+  a second set of objects of `develop` would push others out.
+- **Build without the analysis, then analyze the units concerned.** Adopted. The build reads the cache like that of any
+  pull request, and the analysis (`/analyze:only`, no code generated) costs what the change reaches: the units that include a
+  changed file of Windows code, according to the dependencies Ninja recorded.
+
+On an Intel Core i5-8279U (MSVC 14.52.37025, four at a time, one run), the analysis of the five units that include
+`WebView2Surface.hpp` took 313 s after a build that was already there. A change to the warnings, a CMake module or the
+workflow has no such file: every unit that includes Windows code is analyzed then.
+
+What this does not check: a warning of the analyzer in a file that is not Windows code, as before, and in a Windows file
+that no unit of the pull request build compiles (the examples are not built), which the script names.
 
 ## Who writes the shared compiler cache
 
