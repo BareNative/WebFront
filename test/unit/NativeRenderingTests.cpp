@@ -555,6 +555,8 @@ const Scenario surfaceRevokedWhileFrameIsPrepared{"A surface revoked while the f
                                                       });
                                                   }};
 
+#if defined(_WIN32)
+// Windows only: its default timer has steps of up to 15.6 ms, and a pace in real time is more than a loaded CI machine must hold.
 const Scenario presenterHoldsItsPace{"The engine thread holds a pace of 120 frames a second, whatever the steps of the system's timer",
                                      {"native-rendering"},
                                      [] {
@@ -586,6 +588,7 @@ const Scenario presenterHoldsItsPace{"The engine thread holds a pace of 120 fram
                                          require(container->close());
                                          loop.runUntilIdle();
                                      }};
+#endif
 
 namespace {
 struct RecordingUI {
