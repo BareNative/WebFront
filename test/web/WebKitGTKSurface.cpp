@@ -5,9 +5,10 @@
 // WebFront — tests/web
 // Role: A real GTK 4 window with a WebKitGTK 6 view lends a surface of images to the graphics contract (ADR-031, #930).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes conformance, window-controls, no-resolution, cpu-copy, import-refused, import-dmabuf, change-monitor (under a private GNOME Shell), absent;
-// exit 77 when the machine lacks what a mode proves
+// LLM: modes conformance, window-controls, no-resolution, cpu-copy, import-refused, import-dmabuf, change-monitor (under a private GNOME Shell), change-screen
+// (a session with two monitors, real or not), absent; exit 77 when the machine lacks what a mode proves
 
+#include "../../examples/native-rendering/GtkMonitors.hpp"
 #include "InputRegression.hpp"
 #include "ShellPointer.hpp"
 #include "XTestPointer.hpp"
@@ -876,6 +877,90 @@ int windowControls() {
     return 0;
 }
 
+/// The geometry of the surface has this refresh rate and this scale, the surface is still the first one, and a frame is shown.
+void followed(gtk::Window& window, Recorded& events, const std::string& what, double hertz, double scale) {
+    const auto reached = [&] {
+        return events.geometry && events.geometry->presentable() && events.geometry->scale == scale
+               && std::abs(events.geometry->refreshHz.value_or(0) - hertz) < 1;
+    };
+    if (!pumpUntil(window, reached))
+        throw Failure{what + ": the geometry says " + std::to_string(events.geometry ? events.geometry->refreshHz.value_or(0) : 0) + " Hz at scale "
+                      + std::to_string(events.geometry ? events.geometry->scale : 0)};
+    require(events.announced == 1 && events.lost == 0, what + ": the surface was replaced");
+    const auto                      pixels = events.geometry->pixels();
+    const std::vector<std::uint8_t> image(static_cast<std::size_t>(pixels.width) * static_cast<std::size_t>(pixels.height) * 4, 0x80);
+    const auto                      shown = window.images()->shownFrames();
+    require(
+        events.sink
+            ->presentCpu(
+                {static_cast<std::uint32_t>(pixels.width), static_cast<std::uint32_t>(pixels.height), static_cast<std::size_t>(pixels.width) * 4, image.data()})
+            .has_value(),
+        what + ": a frame was refused");
+    require(pumpUntil(window,
+                      [&] {
+                          return window.images()->shownFrames() > shown;
+                      }),
+            what + ": no frame was shown");
+    std::cout << what << ": " << hertz << " Hz, scale " << scale << ", " << pixels.width << "x" << pixels.height << " pixels\n";
+}
+
+/// The window goes to the other monitor of the session it runs in and back, twice, by itself: nothing of the session is changed.
+/// The surface stays the same one, its geometry follows, frames are shown on both. Real screens when the session has two.
+int changeScreen() {
+    namespace stage = nativerender::gtkstage;
+    gtk::Options options;
+    options.width  = 600;
+    options.height = 400;
+    auto window    = gtk::Window::create(options);
+    auto events    = std::make_shared<Recorded>();
+    auto watching  = window->watch(events);
+    window->show();
+    require(pumpUntil(*window,
+                      [&] {
+                          return events->sink && stage::monitorOf(*window).handle;
+                      }),
+            "no surface was announced");
+    const auto home = stage::monitorOf(*window);
+    const auto away = stage::anotherMonitor(*window);
+    if (!away.handle)
+        throw Skip{"one monitor only: the window has no other screen to go to"};
+    const auto on = [&](const stage::Monitor& monitor) {
+        auto&      g     = gtk::detail::gtk();
+        const auto scale = [&] {
+            return g.surfaceScale ? g.surfaceScale(g.nativeSurface(window->nativeHandle())) : static_cast<double>(g.scaleFactor(window->nativeHandle()));
+        };
+        pumpFor(*window, std::chrono::milliseconds(300));  // the scale of a monitor comes after the window
+        followed(*window, *events, monitor.connector.empty() ? "a monitor" : monitor.connector, monitor.refreshHz, scale());
+        require(stage::monitorOf(*window).handle == monitor.handle, "the window did not stay on " + monitor.connector);
+    };
+    on(home);
+    const auto size  = events->geometry->bounds;
+    const auto sized = [&](const stage::Monitor& monitor) {
+        if (events->geometry->bounds == size)
+            return;
+        // An X11 window under Mutter grows by the height of its title bar when it leaves the full screen, without WebFront too.
+        require(window->environment().backend != gtk::Backend::wayland, "the window has not its size on " + monitor.connector);
+        std::cout << "the height of the window went from " << size.height << " to " << events->geometry->bounds.height << '\n';
+    };
+    for (int trip = 0; trip < 2; ++trip) {
+        require(stage::moveToMonitor(*window, away), "the window did not go to " + away.connector);
+        on(away);
+        sized(away);
+        require(stage::moveToMonitor(*window, home), "the window did not come back to " + home.connector);
+        on(home);
+        sized(home);
+    }
+    window->close();
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->closed();
+                      }),
+            "the window did not close");
+    if (events->release)
+        events->release();
+    return 0;
+}
+
 /// The window goes to another monitor of the compositor and back, the scale of its monitor changes, and its monitor goes away: the
 /// surface stays the same one, its geometry follows, and frames are still shown. The monitors are virtual: no screen is measured.
 int changeMonitor() {
@@ -893,30 +978,7 @@ int changeMonitor() {
                                            {}};
     window->show();
     const auto follows = [&](const std::string& what, double hertz, double scale) {
-        const auto reached = [&] {
-            return events->geometry && events->geometry->presentable() && events->geometry->scale == scale
-                   && std::abs(events->geometry->refreshHz.value_or(0) - hertz) < 1;
-        };
-        if (!pumpUntil(*window, reached))
-            throw Failure{what + ": the geometry says " + std::to_string(events->geometry ? events->geometry->refreshHz.value_or(0) : 0) + " Hz at scale "
-                          + std::to_string(events->geometry ? events->geometry->scale : 0)};
-        require(events->announced == 1 && events->lost == 0, what + ": the surface was replaced");
-        const auto                      pixels = events->geometry->pixels();
-        const std::vector<std::uint8_t> image(static_cast<std::size_t>(pixels.width) * static_cast<std::size_t>(pixels.height) * 4, 0x80);
-        const auto                      shown = window->images()->shownFrames();
-        require(events->sink
-                    ->presentCpu({static_cast<std::uint32_t>(pixels.width),
-                                  static_cast<std::uint32_t>(pixels.height),
-                                  static_cast<std::size_t>(pixels.width) * 4,
-                                  image.data()})
-                    .has_value(),
-                what + ": a frame was refused");
-        require(pumpUntil(*window,
-                          [&] {
-                              return window->images()->shownFrames() > shown;
-                          }),
-                what + ": no frame was shown");
-        std::cout << what << ": " << hertz << " Hz, scale " << scale << ", " << pixels.width << "x" << pixels.height << " pixels\n";
+        followed(*window, *events, what, hertz, scale);
     };
     const auto move = [&](int monitor) {
         require(pumpUntil(*window,
@@ -1202,6 +1264,8 @@ int main(int argc, char** argv) {
             return noResolution();
         if (mode == "change-monitor")
             return changeMonitor();
+        if (mode == "change-screen")
+            return changeScreen();
         // Under a private GNOME Shell the events are the compositor's (WithGnomeShell.sh).
         const bool shell = std::getenv("WEBFRONT_TEST_GNOME_SHELL") != nullptr;
         if (mode == "input-regression")
@@ -1232,7 +1296,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         std::cerr << "usage: webkitgtk_surface "
-                     "conformance|conformance-overlay|overlay|window-controls|no-resolution|change-monitor|overlay-live|input-regression|input-regression-"
+                     "conformance|conformance-overlay|overlay|window-controls|no-resolution|change-monitor|change-screen|overlay-live|input-regression|input-"
+                     "regression-"
                      "overlay|input-"
                      "regression-regions|"
                      "close|cpu-copy|"

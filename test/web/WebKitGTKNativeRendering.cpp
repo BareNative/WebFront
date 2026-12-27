@@ -5,9 +5,9 @@
 // WebFront — tests/web
 // Role: The Linux stage of the native rendering example in a real GTK 4 window: its Vulkan engine, its page and its window (#930).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes frame, command, scene, scene-copy, fullscreen, loss, close, no-vulkan, no-display, and over the scene (#931) input, static-hud,
-// animated-hud, overlay-refused, overlay-fallback; exit 77 when the machine lacks what a mode proves. `input` injects X events and
-// so runs only on a private X server
+// LLM: modes frame, command, scene, scene-copy, fullscreen, change-screen (needs two monitors), loss, close, no-vulkan, no-display, and over the scene (#931)
+// input, static-hud, animated-hud, overlay-refused, overlay-fallback; exit 77 when the machine lacks what a mode proves. `input` injects X events and so runs
+// only on a private X server
 
 #include "../../examples/native-rendering/GtkWindow.hpp"
 #include "WebKitGTKInputLatency.hpp"
@@ -247,6 +247,33 @@ int fullscreen() {
                 return !stage.window.isFullscreen() && stage.window.pictureSize() == before;
             }))
             return "the button did not give the window its size back";
+        return "";
+    });
+}
+
+/// The window goes to another monitor and back while the engine presents (#932): the same surface goes on, with the refresh rate of
+/// each monitor. The monitors are those of the session, real or not.
+int changeScreen() {
+    namespace stages = nativerender::gtkstage;
+    return nativerender::runGtkWindow({.rate = 120, .width = 900, .height = 500, .changeScreen = true}, [](Stage& stage) -> std::string {
+        const auto home       = stages::monitorOf(stage.window);
+        const auto away       = stages::anotherMonitor(stage.window);
+        const auto generation = stage.session.surface().snapshot().generation;
+        for (const auto& monitor : {away, home, away, home}) {
+            if (!stages::moveToMonitor(stage.window, monitor))
+                return "the window did not go to " + monitor.connector;
+            const auto shown = stage.window.images()->shownFrames();
+            if (!pumpUntil(stage.window, [&] {
+                    const auto now = stage.session.surface().snapshot();
+                    return now.presentable() && now.geometry->refreshHz && std::abs(*now.geometry->refreshHz - monitor.refreshHz) < 0.01
+                           && stage.window.images()->shownFrames() > shown + 10;
+                }))
+                return "no frames with the refresh rate of " + monitor.connector;
+            const auto now = stage.session.surface().snapshot();
+            if (now.generation != generation)
+                return "the move to " + monitor.connector + " replaced the surface";
+            std::cout << monitor.connector << ": " << *now.geometry->refreshHz << " Hz, scale " << now.geometry->scale << '\n';
+        }
         return "";
     });
 }
@@ -662,6 +689,8 @@ int main(int argc, char** argv) {
             return scene(true);
         if (mode == "fullscreen")
             return fullscreen();
+        if (mode == "change-screen")
+            return changeScreen();
         if (mode == "loss")
             return loss();
         if (mode == "close")
@@ -684,8 +713,9 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        std::cerr << "usage: webkitgtk_native_rendering frame|command|scene|scene-copy|fullscreen|loss|close|no-vulkan|no-display|input|static-hud|"
-                     "animated-hud|overlay-refused|overlay-fallback|input-latency [samples]\n";
+        std::cerr
+            << "usage: webkitgtk_native_rendering frame|command|scene|scene-copy|fullscreen|change-screen|loss|close|no-vulkan|no-display|input|static-hud|"
+               "animated-hud|overlay-refused|overlay-fallback|input-latency [samples]\n";
         return 2;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -78,8 +78,10 @@ inline int runMeasuredWindow(const MeasuredRun& run) {
         return refuse("--mode engine-only is of the measured Windows window only");
     if (run.cpu)
         return refuse("--cpu is of the macOS and Windows windows only");
-    if (run.blockJs || run.minimize || run.changeScreen)
-        return refuse("--block-js, --minimize and --change-screen are of the macOS and Windows windows only");
+    if (run.blockJs || run.minimize)
+        return refuse("--block-js and --minimize are of the macOS and Windows windows only");
+    if (run.changeScreen && !(run.seconds >= 3))
+        return refuse("--change-screen needs --seconds of at least 3");
 #endif
 #if defined(__linux__) && defined(WEBFRONT_EMBED_WEBKITGTK) && defined(WEBFRONT_VULKAN_ENGINE)
     return runGtkWindow({.seconds       = run.seconds,
@@ -93,7 +95,8 @@ inline int runMeasuredWindow(const MeasuredRun& run) {
                          .report        = run.report,
                          .sceneWidth    = run.sceneWidth,
                          .sceneHeight   = run.sceneHeight,
-                         .output        = run.output});
+                         .output        = run.output,
+                         .changeScreen  = run.changeScreen});
 #elif defined(__APPLE__) && defined(WEBFRONT_EMBED_WKWEBVIEW)
     return runMacWindow(run.seconds,
                         run.load,
