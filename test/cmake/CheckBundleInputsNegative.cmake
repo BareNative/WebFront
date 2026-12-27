@@ -1,5 +1,5 @@
 # CheckBundleInputs.cmake must fail on an input that changed since the bundles were built, and on a checksum nobody can
-# match, while it passes on an untouched copy.
+# match, while it passes on an untouched copy. An input that only has CRLF line endings is reported as such, not as a change.
 #   cmake -DROOT=<checkout> -DWORK_DIR=<scratch directory> -P test/cmake/CheckBundleInputsNegative.cmake
 cmake_minimum_required(VERSION 3.31)
 
@@ -37,6 +37,21 @@ if(NOT text MATCHES "environment/restore\\.mjs")
 endif()
 file(COPY "${ROOT}/js/developer/environment/restore.mjs" DESTINATION "${WORK_DIR}/js/developer/environment")
 run_check(0 "a restored source")
+
+# A source that only has the line endings of an old Windows checkout: the advice is to check it out again, not to rebuild.
+file(READ "${WORK_DIR}/js/pty/package.json" content)
+file(CONFIGURE OUTPUT "${WORK_DIR}/js/pty/package.json" CONTENT "${content}" @ONLY NEWLINE_STYLE CRLF)
+run_check(1 "a source with CRLF line endings")
+if(NOT text MATCHES "git checkout -- js/pty/package\\.json" OR text MATCHES "refresh-bootstrap")
+    message(FATAL_ERROR "The line endings are not reported as such:\n${text}")
+endif()
+file(APPEND "${WORK_DIR}/js/pty/package.json" "// changed\n")
+run_check(1 "a modified source with CRLF line endings")
+if(NOT text MATCHES "refresh-bootstrap" OR text MATCHES "git checkout")
+    message(FATAL_ERROR "A change is hidden by the line endings:\n${text}")
+endif()
+file(COPY "${ROOT}/js/pty/package.json" DESTINATION "${WORK_DIR}/js/pty")
+run_check(0 "a source with its line endings restored")
 
 # A bundle modified by hand.
 file(APPEND "${WORK_DIR}/js/core/bootstrap/bootstrap.bundle.mjs" "// changed\n")
