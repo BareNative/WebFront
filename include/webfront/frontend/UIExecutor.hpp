@@ -257,13 +257,40 @@ private:
                 });
                 continue;
             }
-            const auto job = std::move(timers.begin()->second);
-            timers.erase(timers.begin());
-            lock.unlock();
-            if (!enqueue(job))
-                job->abandon();
-            lock.lock();
+            dispatchDue(lock);
         }
+    }
+
+    /// Moves the first delayed job, which has come due, into the queue without leaving the lock: close() finds it in one
+    /// or the other, never in between. `lock` is held on entry and on return.
+    void dispatchDue(std::unique_lock<std::mutex>& lock) noexcept {
+        const auto            job = std::move(timers.begin()->second);
+        std::function<void()> wake;
+        std::exception_ptr    failure;
+        timers.erase(timers.begin());
+        try {
+            if (!wakePending)
+                wake = wakeFunction;
+            queue.push_back(job);
+            if (wake) {
+                wakePending = true;
+                ++wakesInFlight;
+            }
+        } catch (...) {
+            failure = std::current_exception();
+        }
+        lock.unlock();
+        if (failure)
+            job->fail(failure);
+        else if (wake) {
+            try {
+                Done done{*this};
+                wake();
+            } catch (...) {
+                failQueued(std::current_exception());
+            }
+        }
+        lock.lock();
     }
 
     mutable std::mutex                                                           mutex;

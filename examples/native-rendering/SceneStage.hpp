@@ -231,12 +231,15 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
         const auto end   = [](int) {
             stageInterrupted = 1;
         };
-        std::signal(SIGINT, end);
-        std::signal(SIGTERM, end);
+        stageInterrupted             = 0;
+        const auto       onInterrupt = std::signal(SIGINT, end);
+        const auto       onTerminate = std::signal(SIGTERM, end);
         std::stop_source ended;
         auto             watch = app.spawn(closeWhenOver(window.executor(), limit, ended));
         window.runUntilClosed(ended.get_token());
         watch.requestStop();  // the window closed first
+        std::signal(SIGINT, onInterrupt);
+        std::signal(SIGTERM, onTerminate);
     }
 
     // 5. The end: the window, the engine, the server whose commands use the window, then what the engine had borrowed.
