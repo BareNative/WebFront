@@ -69,7 +69,7 @@ namespace webfront::http {
 class Headers {
     struct Header {
         Header() = default;
-        Header(std::string_view n, std::string_view v) : name(std::move(n)), value(std::move(v)) { }
+        Header(std::string_view n, std::string_view v) : name(std::move(n)), value(std::move(v)) {}
         std::string name;
         std::string value;
     };
@@ -127,7 +127,7 @@ private:
 };
 
 struct BadRequestException : public std::runtime_error {
-    BadRequestException() : std::runtime_error("Bad HTTP request") { }
+    BadRequestException() : std::runtime_error("Bad HTTP request") {}
 };
 
 struct Request : Headers {
@@ -444,7 +444,7 @@ public:
         Registration()                               = default;
         Registration(const Registration&)            = delete;
         Registration& operator=(const Registration&) = delete;
-        Registration(Registration&& other) noexcept : state(std::move(other.state)), entry(std::move(other.entry)) { }
+        Registration(Registration&& other) noexcept : state(std::move(other.state)), entry(std::move(other.entry)) {}
         Registration& operator=(Registration&& other) noexcept {
             if (this != &other) {
                 reset();
@@ -471,7 +471,7 @@ public:
 
     private:
         friend class RouteTable;
-        Registration(std::weak_ptr<State> owner, std::shared_ptr<Entry> route) : state(std::move(owner)), entry(std::move(route)) { }
+        Registration(std::weak_ptr<State> owner, std::shared_ptr<Entry> route) : state(std::move(owner)), entry(std::move(route)) {}
         std::weak_ptr<State>   state;
         std::shared_ptr<Entry> entry;
     };
@@ -1010,7 +1010,7 @@ template <networking::Features Net, fs::Provider FS, BuffersPolicyType Policy = 
 class RequestHandler {
 public:
     explicit RequestHandler(std::filesystem::path root, detail::BoundContentPolicy policy = detail::BoundContentPolicy{})
-        : fs(root), contentPolicy(std::move(policy)) { }
+        : fs(root), contentPolicy(std::move(policy)) {}
     ~RequestHandler()                                = default;
     RequestHandler(const RequestHandler&)            = default;
     RequestHandler(RequestHandler&&)                 = default;
@@ -1054,13 +1054,120 @@ public:
         std::size_t   limit   = maxDecodedAssetSize<Policy>();
     };
 
-    // Explicit synchronous low-level API; Server always uses prepareRequest and the owned worker.
+    /// A request between the steps of its preparation: begin(), then load() unless `complete`, then finishPreparing().
+    struct Pending {
+        Request                 request;
+        std::filesystem::path   path{};
+        Prepared                result{};
+        std::optional<Response> refused{};         ///< What load() answers instead of the file.
+        std::string             coding{};          ///< Content coding of a file read whole; empty for none.
+        bool                    complete = false;  ///< `result` is the answer: no file is involved.
+    };
+
+    // Explicit synchronous low-level API; Server always uses the steps below and its own worker.
     Response handleRequest(Request request) {
         return prepare(std::move(request), false).response;
     }
-    /// `quiet`: the path is not written to the debug logs (a secret the server recognized beyond this handler's view).
+    /// The three steps on the calling thread. `quiet`: the path is not written to the debug logs (a secret the server
+    /// recognized beyond this handler's view).
     Prepared prepareRequest(Request request, bool quiet = false) {
         return prepare(std::move(request), true, quiet);
+    }
+
+    /// First step, on the server's thread: the path and the method. No provider is called.
+    Pending begin(Request request, bool quiet = false) {
+        Pending pending{std::move(request)};
+        auto    requestPath = filePath(pending.request.uri, quiet);
+        if (!requestPath) {
+            pending.result.response = Response::getStatusResponse(Response::badRequest);
+            pending.complete        = true;
+            return pending;
+        }
+        switch (pending.request.method) {
+            case Request::Method::Get:
+                if (auto upgrade = webSocketUpgrade(pending.request)) {
+                    pending.result.response = std::move(*upgrade);
+                    pending.complete        = true;
+                    return pending;
+                }
+                [[fallthrough]];
+            case Request::Method::Head:
+                break;
+            default:
+                pending.result.response = Response::getStatusResponse(Response::notImplemented);
+                pending.complete        = true;
+                return pending;
+        }
+        pending.path        = std::move(*requestPath);
+        pending.result.head = pending.request.method == Request::Method::Head;
+        return pending;
+    }
+
+    /// Second step, on the server's thread: asks the providers in order, from `next`, and reads a file that must be read
+    /// whole. False at a provider that may wait (fs::opensMayWait), left in `next` for loadWaiting().
+    bool loadWithoutWaiting(Pending& pending, std::size_t& next) {
+        if constexpr (requires { fs.openWith(next, pending.path); }) {
+            for (; next < FS::providers; ++next) {
+                if (fs.providerMayWait(next, pending.path))
+                    return false;
+                if (auto file = fs.openWith(next, pending.path))
+                    return pending.refused = readFile(pending, std::move(file), true), true;
+            }
+            pending.refused = readFile(pending, std::nullopt, true);
+        } else {
+            if (fs::opensMayWait(fs, pending.path))
+                return false;
+            pending.refused = readFile(pending, fs.open(pending.path), true);
+        }
+        return true;
+    }
+
+    /// Asks the one provider loadWithoutWaiting() stopped at; true when the step is over, otherwise `next` moved on.
+    /// May wait, and touches only that provider and `pending`: it runs on another thread than the server's.
+    bool loadWaiting(Pending& pending, std::size_t& next) {
+        if constexpr (requires { fs.openWith(next, pending.path); }) {
+            auto file = fs.openWith(next, pending.path);
+            if (!file && ++next < FS::providers)
+                return false;
+            pending.refused = readFile(pending, std::move(file), true);
+        } else
+            pending.refused = readFile(pending, fs.open(pending.path), true);
+        return true;
+    }
+
+    /// Last step, on the server's thread: the coding, which uses the cache, and the headers.
+    Prepared finishPreparing(Pending pending, bool asynchronous = true) {
+        auto& result   = pending.result;
+        auto& response = result.response;
+        if (pending.complete)
+            return std::move(result);
+        if (!pending.refused && !pending.coding.empty())
+            pending.refused = negotiateEncoding(pending.request, pending.coding, result, asynchronous);
+        if (pending.refused) {
+            response           = std::move(*pending.refused);
+            result.needsDecode = false;
+            return std::move(result);
+        }
+        response.statusCode = result.partial ? Response::partialContent : Response::ok;
+        const auto type     = MimeType(pending.path.extension().string());
+        response.headers.emplace_back("Content-Type", type.toString());
+        if (type.type == MimeType::html && !contentPolicy.options().htmlCacheControl.empty())
+            response.headers.emplace_back("Cache-Control", contentPolicy.options().htmlCacheControl);
+        if (type.type == MimeType::html && result.embedded && (!developing || contentPolicy.options().contentSecurityPolicy)) {
+            auto value = contentPolicy.contentSecurityPolicy(pending.request.getHeaderValue("Host").value_or(""));
+            if (!value.empty())
+                response.headers.emplace_back("Content-Security-Policy", std::move(value));
+        }
+        if (!result.needsDecode) {
+            if (!response.getHeaderValue("Content-Length"))
+                response.headers.emplace_back("Content-Length", std::to_string(response.content.size()));
+            if (result.head)
+                response.content.clear();
+        }
+        // Only an unencoded file of known size is served by ranges, and it announced them when it was opened.
+        if (!response.getHeaderValue("Accept-Ranges"))
+            response.headers.emplace_back("Accept-Ranges", "none");
+        return std::move(result);
     }
 
     template <typename Lease>
@@ -1077,47 +1184,10 @@ public:
 
 private:
     Prepared prepare(Request request, bool asynchronous, bool quiet = false) {
-        auto requestPath = filePath(request.uri, quiet);
-        if (!requestPath)
-            return {Response::getStatusResponse(Response::badRequest)};
-        switch (request.method) {
-            case Request::Method::Get:
-                if (auto upgrade = webSocketUpgrade(request))
-                    return {std::move(*upgrade)};
-                [[fallthrough]];
-            case Request::Method::Head:
-                break;
-            default:
-                return {Response::getStatusResponse(Response::notImplemented)};
-        }
-        Prepared result;
-        result.head    = request.method == Request::Method::Head;
-        auto& response = result.response;
-        if (auto error = readFile(request, *requestPath, result, asynchronous)) {
-            response           = std::move(*error);
-            result.needsDecode = false;
-            return result;
-        }
-        response.statusCode = result.partial ? Response::partialContent : Response::ok;
-        const auto type     = MimeType(requestPath->extension().string());
-        response.headers.emplace_back("Content-Type", type.toString());
-        if (type.type == MimeType::html && !contentPolicy.options().htmlCacheControl.empty())
-            response.headers.emplace_back("Cache-Control", contentPolicy.options().htmlCacheControl);
-        if (type.type == MimeType::html && result.embedded && (!developing || contentPolicy.options().contentSecurityPolicy)) {
-            auto value = contentPolicy.contentSecurityPolicy(request.getHeaderValue("Host").value_or(""));
-            if (!value.empty())
-                response.headers.emplace_back("Content-Security-Policy", std::move(value));
-        }
-        if (!result.needsDecode) {
-            if (!response.getHeaderValue("Content-Length"))
-                response.headers.emplace_back("Content-Length", std::to_string(response.content.size()));
-            if (result.head)
-                response.content.clear();
-        }
-        // Only an unencoded file of known size is served by ranges, and it announced them when it was opened.
-        if (!response.getHeaderValue("Accept-Ranges"))
-            response.headers.emplace_back("Accept-Ranges", "none");
-        return result;
+        auto pending = begin(std::move(request), quiet);
+        if (!pending.complete)
+            pending.refused = readFile(pending, fs.open(pending.path), asynchronous);
+        return finishPreparing(std::move(pending), asynchronous);
     }
 
     // The file a request URI names, or nothing when the URI is not a safe absolute path.
@@ -1202,14 +1272,15 @@ private:
     }
 
     // Reads the file into the response content, or returns the error response.
-    std::optional<Response> readFile(const Request& request, const std::filesystem::path& requestPath, Prepared& prepared, bool asynchronous) {
-        auto file = fs.open(requestPath);
+    std::optional<Response> readFile(Pending& pending, std::optional<fs::File> file, bool asynchronous) {
+        const auto& request  = pending.request;
+        auto&       prepared = pending.result;
         if (!file)
             return Response::getStatusResponse(Response::notFound);
-        auto& response            = prepared.response;
-        prepared.embedded         = file->isEmbedded();
-        const bool fallback       = file->isEncoded() && encoding::isGzip(file->getEncoding()) && !request.acceptsEncoding(file->getEncoding())
-                                    && request.acceptsEncoding("identity");
+        auto& response      = prepared.response;
+        prepared.embedded   = file->isEmbedded();
+        const bool fallback = file->isEncoded() && encoding::isGzip(file->getEncoding()) && !request.acceptsEncoding(file->getEncoding())
+                              && request.acceptsEncoding("identity");
         prepared.identityFallback = fallback;
         if (asynchronous && !file->isEncoded()) {
             if (const auto size = file->knownSize()) {
@@ -1248,9 +1319,9 @@ private:
                 return encodingError(Response::internalServerError);
             response.content.append(buffer.data(), bytesRead);
         }
-        if (!file->isEncoded())
-            return {};
-        return negotiateEncoding(request, file->getEncoding(), prepared, asynchronous);
+        if (file->isEncoded())
+            pending.coding = file->getEncoding();
+        return {};
     }
 
     static Response encodingError(Response::StatusCode code) {
@@ -1391,8 +1462,8 @@ public:
         // Adopted on the context's thread, as an accepted socket is. The descriptor is owned by the work until it is a socket.
         struct Owned {
             int descriptor;
-            explicit Owned(int value) : descriptor(value) { }
-            Owned(Owned&& other) noexcept : descriptor(std::exchange(other.descriptor, -1)) { }
+            explicit Owned(int value) : descriptor(value) {}
+            Owned(Owned&& other) noexcept : descriptor(std::exchange(other.descriptor, -1)) {}
             Owned(const Owned&)            = delete;
             Owned& operator=(const Owned&) = delete;
             Owned& operator=(Owned&&)      = delete;
@@ -1427,6 +1498,7 @@ public:
         decodeExecutor.stop();
         routeWorker.stop();
         fileWorker.stop();
+        openWorker.stop();
         ioContext.stop();
     }
 
@@ -1439,21 +1511,24 @@ public:
         // of a cancelled task does, and the tasks awaiting a running job end when that job returns.
         routeWorker.stop();
         fileWorker.stop();
+        openWorker.stop();
         // A task awaiting a job the workers are still running has no work in the context until that job returns: it is
         // pending, not stalled. Only a scope that stays idle while the workers did nothing is reported (std::logic_error).
         for (;;) {
-            const auto route = routeWorker.activity(), file = fileWorker.activity();
+            const auto route = routeWorker.activity(), file = fileWorker.activity(), open = openWorker.activity();
             try {
                 tasks.drain(ioContext);
                 break;
             } catch (const std::logic_error&) {
-                if (!route.busy && !file.busy && route == routeWorker.activity() && file == fileWorker.activity())
+                if (!route.busy && !file.busy && !open.busy && route == routeWorker.activity() && file == fileWorker.activity()
+                    && open == openWorker.activity())
                     throw;
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         }
         routeWorker.join();
         fileWorker.join();
+        openWorker.join();
     }
 
     /** @brief Destructor-safe join, retaining ownership until every task has finished. */
@@ -1462,9 +1537,11 @@ public:
         decodeExecutor.join();
         routeWorker.stop();
         fileWorker.stop();
+        openWorker.stop();
         tasks.drainUntilJoined(ioContext);
         routeWorker.join();
         fileWorker.join();
+        openWorker.join();
     }
 
     /** @brief Scope shared with upgraded connections; the server must outlive them. */
@@ -1586,6 +1663,7 @@ private:
     // providers (WebFront.js, pages) keep flowing for the other browsers.
     BlockingWorker                                                            routeWorker{4};
     BlockingWorker                                                            fileWorker{2};
+    BlockingWorker                                                            openWorker{1};  // one at a time: the thread contract of fs::opensMayWait
     std::function<void(typename Net::Socket&&, const UpgradeSpace&)>          upgradeHandler;
     KeepAliveOptions                                                          keepAliveOptions;
     std::atomic<std::size_t>                                                  idleConnections{0};
@@ -1750,7 +1828,7 @@ private:
                              && static_cast<int>(response.statusCode) < 400 && response.getHeaderValue("Content-Length")
                              && keepAliveOptions.idleTimeout.count() > 0 && exchange.answered + 1 < keepAliveOptions.maxRequests
                              && exchange.slot.take(idleConnections, keepAliveOptions.maxIdleConnections);
-        exchange.persist   = response.keepAlive;
+        exchange.persist = response.keepAlive;
     }
 
     // Closes the connection after `delay` unless `settled` ends the wait first, by requesting `expired`.
@@ -2280,7 +2358,15 @@ private:
             head                 = request.method == Request::Method::Head;
             const bool quietPath = routing::mentionsServices(request.uri) || covered;  // before the request is moved away
             servicesTarget       = quietPath || quietErrors;
-            auto prepared        = requestHandler.prepareRequest(std::move(request), quietPath);
+            auto        pending  = requestHandler.begin(std::move(request), quietPath);
+            std::size_t next     = 0;
+            bool        done     = pending.complete;
+            while (!done && !(done = requestHandler.loadWithoutWaiting(pending, next)))
+                co_await networking::ex::continues_on(openWorker.run([this, &pending, &next, &done] {
+                    done = requestHandler.loadWaiting(pending, next);
+                }),
+                                                      Net::Scheduler(socket));
+            auto prepared = requestHandler.finishPreparing(std::move(pending));
             if (prepared.needsDecode) {
                 lease.emplace(co_await networking::ex::continues_on(decodeExecutor.submit(std::move(prepared.response.content), prepared.limit, prepared.head),
                                                                     Net::Scheduler(socket)));

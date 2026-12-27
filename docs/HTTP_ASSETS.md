@@ -153,13 +153,40 @@ handler completes with its own headers (`Cache-Control`, `Content-Disposition`..
 can use `http::range::select(request, size, entityTag)` directly. A file with a stored coding is sent as stored, with `Content-Encoding` and `Vary: Accept-Encoding`, in full and with `Accept-Ranges: none`; a client that does not accept the coding gets a 406, because `fileReply` does not decode. The read-only reply is repeatable: successive range
 requests on one URL each open the file again.
 
+## Provider threads
+
+A provider is called on the server's thread unless it declares that it may wait there
+(`fs::opensMayWait`, in `FileSystem.hpp`):
+
+```cpp
+struct SharedFiles {
+    explicit SharedFiles(std::filesystem::path root);
+    bool opensMayWait(const std::filesystem::path&) const { return true; }
+    std::optional<webfront::fs::File> open(std::filesystem::path file);
+};
+```
+
+For a path it answers true to, the server calls `open()`, and reads a file which must be read whole
+(an encoded one, or one of unknown size), on one thread of its own. That thread takes one call at a
+time, so a provider is never asked twice at once; it shares with the server's thread only what it
+locks. The files already opened are meanwhile streamed by two other threads. While such a call waits,
+the bridge, the routes and the providers that do not wait keep being served; other files of providers
+that may wait queue behind it. `shutdown()` waits for the call to return, so the provider must let it
+return.
+
+The embedded resources and a provider that declares nothing stay on the server's thread. Of WebFront's
+providers, a configured document root, `fs::NativeDebugFS` and the published resources of the developer
+environment declare it. A slow provider of an application that does not declare it still holds every
+connection while it waits.
+
 ## Validated representation cache
 
 Each server owns a bounded LRU cache through its `RequestHandler`. It is destroyed after
 server tasks have drained, with no global state, background work or extra shutdown join.
 A copied handler starts with an empty cache; applications never implicitly share entries.
-The server context serializes filesystem access and cache access; worker threads receive owned
-compressed bytes and never call a provider or touch an I/O object.
+The server context serializes cache access; the workers which decompress receive owned compressed
+bytes and never call a provider or touch an I/O object. [Provider threads](#provider-threads) says
+where a provider is called.
 
 Keys contain the **complete compressed bytes**, rather than a pathname, borrowed pointer,
 modification time, checksum alone or unvalidated ISIZE trailer. Every request still opens

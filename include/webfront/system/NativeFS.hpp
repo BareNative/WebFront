@@ -41,6 +41,10 @@ public:
         rootPath = docRoot;
     }
 
+    [[nodiscard]] bool opensMayWait(const std::filesystem::path&) const {
+        return true;
+    }
+
     /// Opens like the raw file system and, for a stylesheet, prints a hint once when a `font-family` lists many families
     /// (#611, FontStacks.hpp). The development path only: a stylesheet over 1 MiB is not read, and one already checked is
     /// read again only after its modification time or size changes.

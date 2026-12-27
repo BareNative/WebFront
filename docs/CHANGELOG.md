@@ -16,6 +16,10 @@ these entries stays in the GitHub releases and the Git history.
 
 - `webfront-wf` and `webfront_embed_project()` run developer environment 1.7.1 by default instead of 1.5.1: every page-side package is provided by name without `--environment sources`, and `wf embed --check` works ([packages](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides), #1222)
 
+### Fixed
+
+- A file provider that may wait, the document root and the developer environment's published files among them, is opened and read off the server's thread: a slow disk no longer holds the bridge or the embedded resources. An application's own provider asks for it with `opensMayWait()` ([provider threads](HTTP_ASSETS.md#provider-threads), #1247)
+
 ## [1.7.1] - 2026-12-26
 
 WebFront 1.7.1 comes with developer environment 1.7.1, whose `wf` provides every page-side package by name. A native scene

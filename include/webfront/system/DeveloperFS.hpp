@@ -53,6 +53,11 @@ public:
             root = developer::canonicalDirectory(project);
     }
 
+    /// Only the published resources of a project are read from the disk; `root` never changes.
+    [[nodiscard]] bool opensMayWait(const std::filesystem::path& file) const {
+        return !root.empty() && file.relative_path().generic_string().starts_with("webfront/developer/");
+    }
+
     std::optional<File> open(std::filesystem::path file) const {
         const auto path = file.relative_path().generic_string();
         if (auto embedded = embeddedResource(path))
@@ -168,7 +173,7 @@ private:
             if (stream)
                 return File{std::move(stream)};
 #endif
-        } catch (const std::exception&) { }
+        } catch (const std::exception&) {}
         return std::nullopt;
     }
 

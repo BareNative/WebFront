@@ -60,10 +60,10 @@ class File {
     enum class FileType { nativeFStream, staticData, byteSource };
 
 public:
-    File(EncodedData auto t) : File(decltype(t)::data, decltype(t)::dataSize, decltype(t)::encoding) { }
-    File(RawData auto t) : File(decltype(t)::data, decltype(t)::dataSize) { }
+    File(EncodedData auto t) : File(decltype(t)::data, decltype(t)::dataSize, decltype(t)::encoding) {}
+    File(RawData auto t) : File(decltype(t)::data, decltype(t)::dataSize) {}
     File(std::span<const uint64_t> input, size_t fileSize, std::string_view contentEncoding = "")
-        : fileType{FileType::staticData}, data(input), size(fileSize), eofBit(fileSize == 0), encoding(contentEncoding) { }
+        : fileType{FileType::staticData}, data(input), size(fileSize), eofBit(fileSize == 0), encoding(contentEncoding) {}
     File(std::ifstream ifstream) : fileType{FileType::nativeFStream}, fstream{std::move(ifstream)} {
         measureStream();
     }
@@ -206,15 +206,64 @@ concept Provider = requires(T t, std::filesystem::path filename) {
     requires std::constructible_from<T, std::filesystem::path>;
 };
 
+/** @brief Whether the server calls `provider.open(path)` on a thread of its own (#1247).
+ *
+ * By default a provider is only called on the server's thread, where a call that waits, for a slow disk or a share,
+ * holds every connection. A provider whose open() of `path`, or the reading of the file it returns, may wait declares it
+ * with `bool opensMayWait(const std::filesystem::path&) const`. When it answers true, the server calls open(path), and
+ * reads a file it must read whole, on one thread of its own, one call at a time: the provider must not rely on being
+ * on the server's thread, and locks the state it shares with it. The server may stream the files already opened on other
+ * threads meanwhile. opensMayWait() itself is called on the server's thread and must not wait.
+ */
+template <typename T>
+[[nodiscard]] bool opensMayWait(const T& provider, const std::filesystem::path& path) {
+    if constexpr (requires {
+                      { provider.opensMayWait(path) } -> std::convertible_to<bool>;
+                  })
+        return provider.opensMayWait(path);
+    else
+        return false;
+}
+
 template <Provider... FSs>
 class Multi : FSs... {
 public:
-    Multi(std::filesystem::path docRoot) : FSs(docRoot)... { }
+    static constexpr std::size_t providers = sizeof...(FSs);
+
+    Multi(std::filesystem::path docRoot) : FSs(docRoot)... {}
     std::optional<File> open(std::filesystem::path filename) {
         return openFile<FSs...>(filename);
     }
 
+    /// Whether any provider may wait for `path`: what a Multi inside another one declares.
+    [[nodiscard]] bool opensMayWait(const std::filesystem::path& path) const {
+        return (fs::opensMayWait(static_cast<const FSs&>(*this), path) || ...);
+    }
+
+    /// Whether the provider at `index`, in the order of the list, may wait for `path`.
+    [[nodiscard]] bool providerMayWait(std::size_t index, const std::filesystem::path& path) const {
+        std::size_t current = 0;
+        bool        result  = false;
+        ((current++ == index ? void(result = fs::opensMayWait(static_cast<const FSs&>(*this), path)) : void()), ...);
+        return result;
+    }
+
+    /// The answer of the provider at `index` alone.
+    [[nodiscard]] std::optional<File> openWith(std::size_t index, const std::filesystem::path& path) {
+        return openAt<FSs...>(index, path);
+    }
+
 private:
+    template <typename First, typename... Rest>
+    std::optional<File> openAt(std::size_t index, const std::filesystem::path& path) {
+        if (index == 0)
+            return this->First::open(path);
+        if constexpr (sizeof...(Rest) == 0)
+            return std::nullopt;
+        else
+            return openAt<Rest...>(index - 1, path);
+    }
+
     template <typename First, typename... Rest>
     std::optional<File> openFile(std::filesystem::path filename) {
         auto file = this->First::open(filename);
