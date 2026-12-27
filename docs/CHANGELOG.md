@@ -14,6 +14,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- The CI job `footprint` fails when the smallest window grows over its recorded size or memory on Linux x86-64 ([footprint](PERFORMANCE.md), #498)
 - The scene window holds the regions of its page (`scene::Regions`, `Options::regions`), and `runUntilClosed()` takes a `std::stop_token`; `UIExecutor::scheduleAfter()` defers a work on the interface loop and `postToUIThread()` posts one without waiting ([one window](NATIVE_RENDERING.md#regions-work-on-the-loop-and-closing), #1244)
 
 ### Changed

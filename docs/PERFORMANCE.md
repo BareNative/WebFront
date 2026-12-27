@@ -45,7 +45,9 @@ WAYLAND_DISPLAY=wf-measure GDK_BACKEND=wayland test/tools/StartupBenchmark.py --
 The CI job `footprint` (weekly, and on dispatch with `-f footprint=true`) builds the baseline of
 `test/tools/startup-baseline/` this way on Linux x86-64 (a project of its own, which takes link-time
 optimization from `-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON`: `ENABLE_IPO` has no effect on it) and records its binary size and the memory of its process tree,
-in the run's summary and in the artifact `footprint-linux-x86_64`, kept 90 days. It checks no figure. It runs under Xvfb:
+in the run's summary and in the artifact `footprint-linux-x86_64`, kept 90 days. It fails when the size of the program or
+the total PSS is over its limit in `test/tools/startup-baseline/baseline-linux-x86_64.json` (10 % and 20 % above the
+recorded figure); the start-up times are recorded, not checked. No other system has a baseline yet. It runs under Xvfb:
 compare its figures with one another, not with those measured on a desktop.
 
 ## Milestones

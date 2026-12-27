@@ -1,0 +1,6 @@
+{
+ "comment": "The footprint the job `footprint` compares with (#498, docs/PERFORMANCE.md): the smallest window of this directory, built for distribution on ubuntu-26.04 x86-64 and measured under Xvfb, cold starts. Taken from run 50993587271 (2026-12-22). A change that moves a figure on purpose, or a new runner image, updates it from the artifact of a run, and says why.",
+ "runs": 5,
+ "programBytes": {"value": 1498032, "tolerance": 0.10},
+ "totalPssKiB": {"value": 402171, "tolerance": 0.20}
+}
