@@ -24,6 +24,7 @@ these entries stays in the GitHub releases and the Git history.
 ### Fixed
 
 - A file provider that may wait, the document root and the developer environment's published files among them, is opened and read off the server's thread: a slow disk no longer holds the bridge or the embedded resources. An application's own provider asks for it with `opensMayWait()` ([provider threads](HTTP_ASSETS.md#provider-threads), #1247)
+- `BundleInputsFresh` no longer advises to rebuild the bundles in an old Windows checkout whose files only have CRLF line endings: it names them and the command that restores them (#1275)
 
 ## [1.7.1] - 2026-12-26
 
