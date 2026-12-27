@@ -213,26 +213,25 @@ jobs:
           fi
           echo "Developer journeys: $journeys"
           echo "WEBFRONT_JOURNEYS=$journeys" >> "$GITHUB_ENV"
+      # No step of a build or of its tests needs a JavaScript runtime or package manager: the runner has none from here on.
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
       # The MSVC code analysis (/analyze, about 22 % of a Windows build) belongs to the full tier, so a warning of the analyzer
       # in Windows-only code went unseen in pull requests into develop until the release pull request (#628). A pull request into
-      # develop that changes Windows code (the PTY, the Windows frontends, any file named for Windows) runs it too. A cached
+      # develop that changes Windows code runs it too (.github/scripts/msvc-analysis.cmake says which paths). A cached
       # build replays the compiler's diagnostics, so the cache never hides a warning; the tier did.
       - name: Decide whether the MSVC analysis runs
         shell: bash
         run: |
           analysis=$FULL_TIER
           if [ "$FULL_TIER" != true ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            if git diff --name-only HEAD^1 HEAD | grep -iE '^(include/webfront/components/pty/|include/webfront/frontend/WebView2|cmake/WebView2|cmake/CompilerWarnings|\.github/workflows/BuildAndTest\.yml)|windows|win32' > /dev/null; then
-              analysis=true
-            fi
+            git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
+            analysis=$(cmake -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/msvc-analysis.cmake | tr -d '\r')
           fi
           echo "MSVC analysis: $analysis"
           echo "WEBFRONT_MSVC_ANALYSIS=$analysis" >> "$GITHUB_ENV"
-      # No step of a build or of its tests needs a JavaScript runtime or package manager: the runner has none from here on.
-      - uses: ./.github/actions/remove-node
-      - uses: ./.github/actions/setup-cmake
-        with:
-          version: '4.4.4'
       # In the container the workspace is mounted elsewhere than the host path that `github.workspace` expands to.
       - name: Point the CPM cache at the workspace
         if: matrix.use_image

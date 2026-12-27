@@ -811,8 +811,13 @@ if(WEBFRONT_IS_TOP_LEVEL)
     set_tests_properties(BddConsumer PROPERTIES TIMEOUT 300 LABELS portability)
 endif()
 
+add_test(NAME MsvcAnalysisDecision
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/msvc-analysis-decision
+        -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckMsvcAnalysisDecision.cmake)
+
 # Checks of the repository's content: the same verdict on every system, so a pull request runs them on Linux only (#966).
 set_property(TEST RepositoryLayout RepositoryLayoutRejectsVendoredSources SourceHeaders SourceHeadersRejectsDrift
     TestPorts TestPortsRejectsDrift NewcomerDocsMatchExamples AgentGuidance ReleaseVersionConsistency ReleaseVersionRegression DeveloperPinConsistency
     DeveloperPinRegression ReleaseDeveloperWorkflow ReleaseDeveloperWorkflowRegression ChangelogFormat
+    MsvcAnalysisDecision
     APPEND PROPERTY LABELS repository)
