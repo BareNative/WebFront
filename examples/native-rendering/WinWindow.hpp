@@ -98,6 +98,24 @@ inline std::string whyUnseen(HWND top, HWND scene) {
     return at ? "a window of class " + std::string(name) + " lies over it" : std::string("its centre is off the screen");
 }
 
+/// Moves the window so that its scene starts on its monitor, where the marker of the frames is read. Windows may open a window
+/// wider than the monitor (one turned upright) with its left edge outside: the far side is then what lies off the screen.
+inline void bringSceneOnScreen(HWND top, HWND scene) {
+    const webfront::frontend::win32surface::DpiScope dpi;
+    MONITORINFO                                      monitor{.cbSize = sizeof(MONITORINFO)};
+    RECT                                             frame{}, area{};
+    POINT                                            origin{0, 0};
+    if (!GetMonitorInfoW(MonitorFromWindow(top, MONITOR_DEFAULTTONEAREST), &monitor) || !GetWindowRect(top, &frame) || !GetClientRect(scene, &area)
+        || !ClientToScreen(scene, &origin))
+        return;
+    const auto& work = monitor.rcWork;
+    // The far edge first, then the near one, which wins when both do not fit.
+    const auto x = std::max(std::min(origin.x, work.right - area.right), work.left);
+    const auto y = std::max(std::min(origin.y, work.bottom - area.bottom), work.top);
+    if (x != origin.x || y != origin.y)
+        SetWindowPos(top, nullptr, frame.left + x - origin.x, frame.top + y - origin.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 /// Drives the measured window: a camera change every 100 ms, posted to the controls (not an event of the system), and the
 /// disturbance in its middle. Returns why it could not, empty when it did.
 inline std::string measuredWindow(webfront::frontend::win32surface::Window& window,
@@ -293,7 +311,8 @@ inline int runWinWindow(double                                                  
     std::string            unseen;
     std::string            undated;  ///< Why the measured run has no display times, or only some of them.
     if (measure.report) {
-        window->pumpFor(1s);         // the warm-up: the page is loaded and the first frames are shown
+        winstage::bringSceneOnScreen(window->nativeWindow(), window->sceneWindow());
+        window->pumpFor(1s);  // the warm-up: the page is loaded and the first frames are shown
         // The scene window exists only once a session is attached: what covers it is asked now.
         unseen                = winstage::whyUnseen(window->nativeWindow(), window->sceneWindow());
         const auto     length = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));

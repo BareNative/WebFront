@@ -139,6 +139,30 @@ const Scenario frameMarkerNamesItsFrame{"The marker of a measured frame names it
                                             });
                                         }};
 
+const Scenario markerOfATurnedMonitor{"The marker is read where the duplicated image of a turned monitor holds it", {"native-rendering"}, [] {
+                                          // A desktop of 6 x 4 pixels, numbered row by row, and the image before each turn.
+                                          constexpr std::uint32_t width = 6, height = 4;
+                                          for (const auto turn : {Turn::none, Turn::quarter, Turn::half, Turn::threeQuarters}) {
+                                              const bool    side       = turn == Turn::quarter || turn == Turn::threeQuarters;
+                                              const auto    imageWidth = side ? height : width, imageHeight = side ? width : height;
+                                              std::uint32_t seen = 0;
+                                              for (std::uint32_t y = 0; y < imageHeight; ++y)
+                                                  for (std::uint32_t x = 0; x < imageWidth; ++x) {
+                                                      // The turn itself, clockwise: the pixel of the image goes to the desktop.
+                                                      ImagePoint desktop{x, y};
+                                                      if (turn == Turn::quarter)
+                                                          desktop = {imageHeight - 1 - y, x};
+                                                      else if (turn == Turn::half)
+                                                          desktop = {imageWidth - 1 - x, imageHeight - 1 - y};
+                                                      else if (turn == Turn::threeQuarters)
+                                                          desktop = {y, imageWidth - 1 - x};
+                                                      require(inDuplicatedImage(desktop, width, height, turn) == ImagePoint{x, y});
+                                                      ++seen;
+                                                  }
+                                              checkEqual(seen, width * height);
+                                          }
+                                      }};
+
 const Scenario commandsAreChecked{"The commands of the page are checked, and refused ones change nothing", {"native-rendering"}, [] {
                                       given("shared controls", [] {
                                           Controls controls;
