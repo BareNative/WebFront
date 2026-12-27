@@ -374,6 +374,16 @@ class UIScheduleSender {
             const bool queued = shared && (delay > delay.zero() ? shared->enqueueAt(self, std::chrono::steady_clock::now() + delay) : shared->enqueue(self));
             if (!queued)
                 finish(Outcome::error, std::make_exception_ptr(UIExecutorUnavailable{}));
+            // A stop which came before the job was among the delayed ones found nothing to remove.
+            if (queued && delay > delay.zero()) {
+                bool over{};
+                {
+                    std::lock_guard lock(mutex);
+                    over = outcome != Outcome::pending;
+                }
+                if (over)
+                    shared->remove(self);
+            }
         }
 
         void run() noexcept override {
