@@ -43,8 +43,11 @@ explicitly, as the contract requires.
 
 A generation is one scene `HWND`. The surface owns it until `release` runs (exactly once, on the interface thread, after the
 revocation and the last borrow): **closing the window hides it and keeps the scene window alive**, so an engine whose command is
-still in flight draws into a valid window; the release destroys it. A lost target (`dropTarget()`) revokes the generation and
-makes a new scene window, of a new generation, at the next turn. The release only destroys a window that is still of the class
+still in flight draws into a valid window; the release destroys it. A lost target (`dropTarget()`) revokes the generation; the
+new scene window, of a new generation, is made **once the engine returned its last borrow of the old one**: some drivers hold
+`CreateWindowExW` until the work on the old window ends (Intel, #1274), and the interface thread must not wait there for work
+that may need it. An engine that never returns a borrow gets no new surface. A new session that
+replaces another does not wait: it takes its window at once, whatever the replaced one still borrows. The release only destroys a window that is still of the class
 of the adapter and still carries the number of its own surface, never another window that reused the handle.
 
 ## Geometry and DPI
@@ -241,7 +244,7 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 | `present` | 12 frames of the example engine complete on the GPU and the swapchain accepts them; the engine's swapchain and the surface are destroyed before the window; everything is given back |
 | `swapchain` | the window is resized while frames are presented: a swapchain is made at each size and no frame fails |
 | `close-in-flight` | a command that waits on the GPU (a `VkEvent` the test sets) is in flight when the window closes: the lease stops being current, the session detaches, the scene window is **not** destroyed and `awaitIdle` times out; once the command completes the window is released exactly once |
-| `target-lost` | the lease of a lost scene window stops being current, the window is destroyed only after its command, a new generation presents |
+| `target-lost` | the lease of a lost scene window stops being current, the window is destroyed only after its command, no new window is made before then, a new generation presents |
 | `command` | the page of the example, served by a real WebFront application to the web view the window mounted, proves it is that view and sets the camera of the controls; a value out of range rejects the page's Promise and changes nothing |
 | `absent` | no WebView2 runtime (simulated): the window offers nothing and says so, `negotiate()` carries the sentence, the attachment fails as a refusal of the capabilities |
 
@@ -249,10 +252,13 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 
 The same tests on an Intel Iris Plus 655 (Core i5-8279U, driver 31.0.101.2146, Vulkan 1.3), Windows 11 build 26200, WebView2
 runtime 159.0.4402.78, on 2026-12-27: `gpu-frame` passes, so the compute shader draws the reference scene there too, and so do
-the other modes, `display-times` on its monitor turned upright (1080 x 1920) included, with two exceptions:
+the other modes, `display-times` on its monitor turned upright (1080 x 1920) included, with one exception:
 
-- `target-lost` hangs at each run (#1274);
 - `overlay-qualify` failed once in four runs, on a measure of the overlay that took more than the 3 s it allows.
+
+`target-lost` hung there at each run (#1274): with a frame held on the GPU, `CreateWindowExW` of the new scene window did not
+return until that frame was released, here from another thread to prove it (the call returned after 3040 ms for a release at
+3 s). The adapter now makes the window after the release, and the test passes.
 
 What this does not prove:
 
