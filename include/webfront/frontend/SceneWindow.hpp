@@ -62,10 +62,10 @@ using EngineThread = adapter::DpiScope;
 #else
 class EngineThread {
 public:
-    EngineThread() noexcept {}
+    EngineThread() noexcept { }
     EngineThread(const EngineThread&)            = delete;
     EngineThread& operator=(const EngineThread&) = delete;
-    ~EngineThread() {}
+    ~EngineThread() { }
 };
 #endif
 
@@ -108,7 +108,7 @@ private:
     using Listener = std::function<void(const graphics::RegionSet*, const graphics::Geometry&)>;
 
     struct State {
-        explicit State(std::shared_ptr<graphics::SceneInputQueue> used) : queue(std::move(used)), router(queue) {}
+        explicit State(std::shared_ptr<graphics::SceneInputQueue> used) : queue(std::move(used)), router(queue) { }
 
         [[nodiscard]] std::shared_ptr<graphics::Session> current() const {
             const std::lock_guard lock(mutex);
@@ -181,7 +181,7 @@ namespace detail {
 /// @brief The part of a platform's description that the three adapters answer in the same words.
 class AdapterWindow {
 public:
-    explicit AdapterWindow(const Options& wanted) : options(wanted) {}
+    explicit AdapterWindow(const Options& wanted) : options(wanted) { }
 
     [[nodiscard]] std::expected<void, std::string> make(Layout layout) {
         try {
@@ -441,7 +441,7 @@ public:
 
 private:
     Window(std::shared_ptr<adapter::Window> made, Opened result, std::optional<Regions> held)
-        : window(std::move(made)), opened(std::make_shared<Opened>(std::move(result))), regions(std::move(held)) {}
+        : window(std::move(made)), opened(std::make_shared<Opened>(std::move(result))), regions(std::move(held)) { }
 
     void routeRegions() {
         if (!regions)

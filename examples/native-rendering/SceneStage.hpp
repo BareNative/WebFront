@@ -152,11 +152,11 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
     StageAccess       access;
     SceneCommands     commands{[&] {
                                return access.session();
-                           },
-                           controls,
-                           [](Mode mode) {
+                               },
+                               controls,
+                               [](Mode mode) {
                                std::cout << "mode " << toString(mode) << '\n';
-                           },
+                               },
                                {options.mode}};  // the layout is chosen when the window is made
     TelemetryHub<App> hub;
     const bool        over = options.mode == Mode::staticHud || options.mode == Mode::animatedHud;
