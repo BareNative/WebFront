@@ -158,6 +158,8 @@ private:
         QueryPerformanceFrequency(&frequency);
         POINT origin{0, 0};
         ClientToScreen(scene, &origin);
+        if (MonitorFromWindow(scene, MONITOR_DEFAULTTONEAREST) != monitor)
+            return nullptr;  // it left while the capture was made
         const auto& area = desktop.DesktopCoordinates;
         if (origin.x < area.left || origin.x + static_cast<LONG>(frameMarkerWidth) > area.right || origin.y < area.top
             || origin.y + static_cast<LONG>(frameMarkerHeight) > area.bottom)
