@@ -1030,6 +1030,7 @@ private:
         const bool ready = visible && client.right - panelPixels() >= 1 && client.bottom >= 1;
         // A lost scene window that an engine still borrows: the next one waits for its release, which wakes this loop. A driver
         // may hold CreateWindowExW until the work on the old window ends (Intel, #1274), and that work may need this thread.
+        // The release runs on this thread too, so it cannot fall between this test and the flag.
         if (targetWasLost && held->surfaces > 0) {
             *awaitingRelease = true;
             return;
