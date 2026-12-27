@@ -73,6 +73,15 @@ def failed_jobs(run, attempt):
     return [job for job in json.loads(gh("api", path))["jobs"] if job["conclusion"] in FAILED]
 
 
+def job_log(job):
+    """The log of one job, which is one attempt's. Read from the API: `gh run view --job --log` can print nothing and still
+    exit 0 (seen with gh 2.46), which would report a failed job as one without a failed case."""
+    try:
+        return gh("api", f"repos/{{owner}}/{{repo}}/actions/jobs/{job['id']}/logs")
+    except RuntimeError:  # GitHub drops the logs of old runs
+        return ""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--workflow", default="BuildAndTest.yml")
@@ -100,6 +109,7 @@ def main():
     cases = collections.defaultdict(list)
     other = collections.Counter()
     rerun = 0
+    unreadable = []
     reruns_before_green = collections.Counter()
     for run in completed:
         last = run.get("attempt") or 1
@@ -109,8 +119,11 @@ def main():
             for job in failed_jobs(run, attempt):
                 if run["conclusion"] == "success":
                     reruns_before_green[job["name"]] += 1
-                found = failed_cases(gh("run", "view", "--job", str(job["id"]), "--attempt", str(attempt), "--log"))
-                if not found:
+                log = job_log(job)
+                found = failed_cases(log)
+                if not log.strip():
+                    unreadable.append(f"{job['name']} ({where})")
+                elif not found:
                     steps = ", ".join(step["name"] for step in job.get("steps", []) if step["conclusion"] == "failure")
                     other[f"{job['name']}: {steps}"] += 1
                 for name, kind in found:
@@ -135,6 +148,10 @@ def main():
         print("\nFailed jobs without a failed CTest case:")
         for description, count in other.most_common():
             print(f"{count:3d}  {description}")
+    if unreadable:
+        print("\nWARNING: the log of these failed jobs could not be read, their cases are missing above:")
+        for description in unreadable:
+            print(f"     {description}")
     return 0
 
 
