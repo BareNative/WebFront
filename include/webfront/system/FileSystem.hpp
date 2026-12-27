@@ -207,14 +207,105 @@ concept Provider = requires(T t, std::filesystem::path filename) {
 };
 
 template <Provider... FSs>
+class Multi;
+
+/// Whether `T` is a Multi itself: a class derived from one may answer open() in its own way.
+template <typename T>
+inline constexpr bool isMulti = false;
+template <Provider... FSs>
+inline constexpr bool isMulti<Multi<FSs...>> = true;
+
+/** @brief Whether the server calls `provider.open(path)` on a thread of its own (#1247).
+ *
+ * By default a provider is only called on the server's thread, where a call that waits, for a slow disk or a share,
+ * holds every connection. A provider whose open() of `path`, or the reading of the file it returns, may wait declares it
+ * with `bool opensMayWait(const std::filesystem::path&) const`. When it answers true, the server calls open(path), and
+ * reads a file it must read whole, on one thread of its own, one call at a time: the provider must not rely on being
+ * on the server's thread, and locks the state it shares with it. The server may stream the files already opened on other
+ * threads meanwhile. One that answers true for some paths only is still called on the server's thread for the others,
+ * possibly during such a call: it accepts two calls at once. opensMayWait() itself is called on the server's thread and
+ * must not wait.
+ */
+template <typename T>
+[[nodiscard]] bool opensMayWait(const T& provider, const std::filesystem::path& path) {
+    if constexpr (isMulti<T>)
+        return provider.anyMayWait(path);
+    else if constexpr (requires {
+                           { provider.opensMayWait(path) } -> std::convertible_to<bool>;
+                       })
+        return provider.opensMayWait(path);
+    else
+        return false;
+}
+
+namespace detail {
+template <typename T>
+[[nodiscard]] consteval std::size_t providerCount() {
+    if constexpr (isMulti<T>)
+        return T::providers;
+    else
+        return 1;
+}
+}  // namespace detail
+
+template <Provider... FSs>
 class Multi : FSs... {
 public:
+    /// How many providers answer for this one, those of the Multi inside it counted one by one.
+    static constexpr std::size_t providers = (detail::providerCount<FSs>() + ...);
+
     Multi(std::filesystem::path docRoot) : FSs(docRoot)... { }
     std::optional<File> open(std::filesystem::path filename) {
         return openFile<FSs...>(filename);
     }
 
+    /// Whether any provider may wait for `path`. Not named opensMayWait: a class derived from a Multi, whose open() is
+    /// its own, would inherit an agreement it never gave; it declares opensMayWait itself.
+    [[nodiscard]] bool anyMayWait(const std::filesystem::path& path) const {
+        return (fs::opensMayWait(static_cast<const FSs&>(*this), path) || ...);
+    }
+
+    /// Whether the provider at `index`, in the order open() asks them, may wait for `path`.
+    [[nodiscard]] bool providerMayWait(std::size_t index, const std::filesystem::path& path) const {
+        return mayWaitAt<FSs...>(index, path);
+    }
+
+    /// The answer of the provider at `index` alone.
+    [[nodiscard]] std::optional<File> openWith(std::size_t index, const std::filesystem::path& path) {
+        return openAt<FSs...>(index, path);
+    }
+
 private:
+    template <typename First, typename... Rest>
+    [[nodiscard]] bool mayWaitAt(std::size_t index, const std::filesystem::path& path) const {
+        constexpr auto count = detail::providerCount<First>();
+        if (index < count) {
+            if constexpr (isMulti<First>)
+                return static_cast<const First&>(*this).providerMayWait(index, path);
+            else
+                return fs::opensMayWait(static_cast<const First&>(*this), path);
+        }
+        if constexpr (sizeof...(Rest) == 0)
+            return false;
+        else
+            return mayWaitAt<Rest...>(index - count, path);
+    }
+
+    template <typename First, typename... Rest>
+    std::optional<File> openAt(std::size_t index, const std::filesystem::path& path) {
+        constexpr auto count = detail::providerCount<First>();
+        if (index < count) {
+            if constexpr (isMulti<First>)
+                return this->First::openWith(index, path);
+            else
+                return this->First::open(path);
+        }
+        if constexpr (sizeof...(Rest) == 0)
+            return std::nullopt;
+        else
+            return openAt<Rest...>(index - count, path);
+    }
+
     template <typename First, typename... Rest>
     std::optional<File> openFile(std::filesystem::path filename) {
         auto file = this->First::open(filename);

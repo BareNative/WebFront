@@ -19,6 +19,7 @@
 | 3.0 | 2026-11-05 | Acceptée | Ambroise Leclerc | Stockage modifiable sous des racines déclarées (#460, ADR-020) : concept `fs::Storage` (listage paginé stable, métadonnées, lecture, écriture par fichier temporaire validée par renommage atomique, création de dossier, suppression, renommage sans remplacement), erreurs typées `fs::StorageError` (`storage.*`), `fs::NativeStorage` confiné pendant la résolution par descripteurs (POSIX) ou handles (Windows), contrôle des propriétaires des répertoires et des ancêtres, `rootMoved` et `confinementViolated`, `fs::MemoryStorage` simulé ; `fs::ByteSource`, point d'extension de `fs::File` pour les handles natifs ; `SafePath` refuse les noms réservés de Windows. Les fournisseurs restent en lecture seule. | [509de1a](https://github.com/ambroise-leclerc/WebFront/commit/509de1a), branche `460-writable-storage` (PR #500) |
 | 3.1 | 2026-11-26 | Acceptée | Ambroise Leclerc | Interface d'une application embarquée depuis CMake (#675) : `webfront_embed_directory()` génère un provider header-only pour chaque fichier d'un répertoire, régénéré par le build ; `fs::DocumentRootFirstFSWith<Extra...>` place la racine de développement devant les providers de l'application, `DefaultFSWith` restant l'ordre des composants. | Branche `675-embed-directory` |
 | 3.2 | 2026-12-24 | Acceptée | Ambroise Leclerc | Le provider généré par `webfront_embed_directory()` sépare la déclaration des octets (#1227) : l'en-tête nomme les fichiers, et un fichier source ajouté à la cible porte leurs octets sans inclure WebFront. Retoucher l'interface ne recompile plus l'unité de l'application (1,2 s au lieu de 53,9 s sur `mcp-measure`). La bibliothèque reste faite d'en-têtes (ADR-001) : cet objet appartient à l'application. Une bibliothèque `INTERFACE` garde un en-tête complet. Aucun des deux fichiers ne contient de chemin absolu. | Branche `1227-embed-content-unit` |
+| 3.3 | 2026-12-27 | Acceptée | Ambroise Leclerc | Fil d'exécution des providers (#1247) : le serveur appelle un provider sur son propre thread, sauf s'il déclare par `opensMayWait(path)` pouvoir y attendre ; il l'ouvre alors sur un thread dédié, un appel à la fois. | Branche `1247-http-open-off-server-thread` |
 
 ## État et chronologie
 
@@ -61,6 +62,12 @@ le concept `fs::Provider`, qui exige aussi sa construction depuis un chemin. `st
 signifie que ce provider ne fournit pas la ressource ; `fs::Multi<...>` essaie les providers
 dans l’ordre et choisit le premier résultat. `fs::File` unifie lecture par blocs, fin de
 fichier et métadonnées d’encodage, indépendamment du choix du provider.
+
+Le serveur appelle un provider sur son propre thread. Un provider qui peut y attendre, un disque
+lent ou un partage, le déclare avec `bool opensMayWait(const std::filesystem::path&) const` : pour
+ces chemins, `open()` et la lecture des fichiers à lire en entier passent sur un thread dédié, un
+appel à la fois. L'accord est explicite, pour qu'un provider existant qui partage son état avec le
+thread du serveur ne change pas de thread à son insu ([contrat](../HTTP_ASSETS.md#provider-threads)).
 
 La réalisation actuelle de `fs::File` accepte les données statiques embarquées et les
 `std::ifstream`. Cette réalisation ne constitue pas encore une interface de flux universelle :
