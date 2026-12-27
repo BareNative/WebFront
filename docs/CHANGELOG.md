@@ -12,6 +12,10 @@ these entries stays in the GitHub releases and the Git history.
 
 `webfront-wf` provides every page-side package of WebFront by default.
 
+### Added
+
+- The scene window holds the regions of its page (`scene::Regions`, `Options::regions`), and `runUntilClosed()` takes a `std::stop_token`; `UIExecutor::scheduleAfter()` defers a work on the interface loop and `postToUIThread()` posts one without waiting ([one window](NATIVE_RENDERING.md#regions-work-on-the-loop-and-closing), #1244)
+
 ### Changed
 
 - `webfront-wf` and `webfront_embed_project()` run developer environment 1.7.1 by default instead of 1.5.1: every page-side package is provided by name without `--environment sources`, and `wf embed --check` works ([packages](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides), #1222)

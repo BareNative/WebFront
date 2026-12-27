@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2026-12-24 | Proposée | Ambroise Leclerc | Façade commune de la fenêtre de scène et présentateurs Vulkan et Metal au-dessus des adaptateurs de l'ADR-031 (#1192). | Branche `1192-scene-window-adr` |
 | 1.1 | 2026-12-24 | Proposée | Ambroise Leclerc | Section 4 précisée par le code : tampons, octets jamais convertis, bail gardé entre deux images, extensions dites par périphérique. | Branche `1192-vulkan-presenter` |
+| 1.2 | 2026-12-27 | Proposée | Ambroise Leclerc | La fenêtre commune tient aussi les régions de la page (`scene::Regions`), son exécuteur diffère un travail (`scheduleAfter`) et `runUntilClosed()` accepte un `std::stop_token` (#1244) : une application n'appelle plus l'API d'un système pour cela. Le signal reste à l'application, qui le reçoit et demande l'arrêt. | Branche `1244-scene-window-loop` |
 
 ## État et chronologie
 

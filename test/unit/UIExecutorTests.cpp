@@ -62,7 +62,7 @@ struct Receiver {
             std::rethrow_exception(e);
         } catch (const UIExecutorUnavailable&) {
             observed.unavailable = true;
-        } catch (...) { }
+        } catch (...) {}
         observed.done();
     }
 };
@@ -129,7 +129,7 @@ template <typename Sender>
 struct Connected {
     using Op = decltype(ex::connect(std::declval<Sender>(), std::declval<Receiver>()));
     Op op;
-    Connected(Sender sender, Receiver receiver) : op(ex::connect(std::move(sender), std::move(receiver))) { }
+    Connected(Sender sender, Receiver receiver) : op(ex::connect(std::move(sender), std::move(receiver))) {}
     void start() noexcept {
         ex::start(op);
     }
@@ -194,7 +194,7 @@ const Scenario interfaceThread{"The interface thread runs scheduled operations",
 const Scenario operationStopped{"An operation is stopped by its token before it runs", [] {
                                     given("an attached loop that is not draining", [&] {
                                         UIExecutorHost host;
-                                        host.attach([] { });
+                                        host.attach([] {});
                                         auto                    executor = host.executor();
                                         Observed                observed;
                                         ex::inplace_stop_source stop;
@@ -214,7 +214,7 @@ const Scenario operationStopped{"An operation is stopped by its token before it 
                                     });
                                     given("a token already stopped", [&] {
                                         UIExecutorHost host;
-                                        host.attach([] { });
+                                        host.attach([] {});
                                         Observed                observed;
                                         ex::inplace_stop_source stop;
                                         stop.request_stop();
@@ -233,7 +233,7 @@ const Scenario operationStopped{"An operation is stopped by its token before it 
 const Scenario closingLoop{"Closing the loop abandons pending operations", [] {
                                given("an operation pending in a loop that does not drain", [&] {
                                    UIExecutorHost host;
-                                   host.attach([] { });
+                                   host.attach([] {});
                                    auto                    executor = host.executor();
                                    Observed                observed;
                                    ex::inplace_stop_source stop;
@@ -277,7 +277,7 @@ const Scenario executorWithout{"An executor without a running loop is unavailabl
                                    });
                                    given("a host closed", [&] {
                                        UIExecutorHost host;
-                                       host.attach([] { });
+                                       host.attach([] {});
                                        host.close();
                                        auto op = ex::connect(host.executor().schedule(), Receiver{observed, stop.get_token()});
                                        ex::start(op);
@@ -290,7 +290,7 @@ const Scenario executorWithout{"An executor without a running loop is unavailabl
                                        UIExecutor executor;
                                        {
                                            UIExecutorHost host;
-                                           host.attach([] { });
+                                           host.attach([] {});
                                            executor = host.executor();
                                        }
                                        check(!executor.available());
@@ -305,9 +305,9 @@ const Scenario executorWithout{"An executor without a running loop is unavailabl
 const Scenario loopCannot{"The loop cannot be attached twice and a failing wake fails the operation", [] {
                               given("an attached host", [&] {
                                   UIExecutorHost host;
-                                  host.attach([] { });
+                                  host.attach([] {});
                                   checkThrows<std::logic_error>([&] {
-                                      host.attach([] { });
+                                      host.attach([] {});
                                   });
                                   host.close();
                               });
@@ -362,7 +362,7 @@ namespace {
 struct FragileWake {
     static inline std::atomic<bool> failCopy{false};
     std::size_t*                    wakes;
-    explicit FragileWake(std::size_t* count) : wakes(count) { }
+    explicit FragileWake(std::size_t* count) : wakes(count) {}
     FragileWake(const FragileWake& other) : wakes(other.wakes) {
         if (failCopy)
             throw std::bad_alloc();
@@ -575,7 +575,7 @@ const Scenario systemBrowserCan{"The system browser can run an interface-thread 
                                                 // A function-local receiver type keeps the helper simple: schedule one operation and wait for it.
                                                 struct Holder {
                                                     decltype(ex::connect(std::declval<decltype(executor.schedule())>(), std::declval<LoopReceiver>())) op;
-                                                    Holder(const UIExecutor& e, LoopOutcome& o) : op(ex::connect(e.schedule(), LoopReceiver{o})) { }
+                                                    Holder(const UIExecutor& e, LoopOutcome& o) : op(ex::connect(e.schedule(), LoopReceiver{o})) {}
                                                 } holder(executor, outcome);
                                                 ex::start(holder.op);
                                                 clientOk = waitUntil([&] {
@@ -651,7 +651,7 @@ const Scenario systemBrowserCan{"The system browser can run an interface-thread 
                                                 struct Holder {
                                                     decltype(ex::connect(std::declval<decltype(Browser::uiExecutor().schedule())>(),
                                                                          std::declval<LoopReceiver>())) op;
-                                                    Holder(const UIExecutor& e, LoopOutcome& o) : op(ex::connect(e.schedule(), LoopReceiver{o})) { }
+                                                    Holder(const UIExecutor& e, LoopOutcome& o) : op(ex::connect(e.schedule(), LoopReceiver{o})) {}
                                                 } holder(executor, outcome);
                                                 ex::start(holder.op);
                                                 Browser::requestStop();  // the loop may run the job first or close with it still queued
@@ -699,7 +699,7 @@ const Scenario systemBrowserCan{"The system browser can run an interface-thread 
                                             bool threw{false};
                                             std::thread([&] {
                                                 try {
-                                                    Browser::loop("127.0.0.1", "9002", "index.html", [](const std::string&) { });
+                                                    Browser::loop("127.0.0.1", "9002", "index.html", [](const std::string&) {});
                                                 } catch (const std::runtime_error&) {
                                                     threw = true;
                                                 }
@@ -848,12 +848,12 @@ struct ChainReceiver {
         if (chain->completed < chain->limit)
             chain->next();
     }
-    void set_stopped() && noexcept { }
-    void set_error(std::exception_ptr) && noexcept { }
+    void set_stopped() && noexcept {}
+    void set_error(std::exception_ptr) && noexcept {}
 };
 struct Chain::Link {
     decltype(ex::connect(std::declval<decltype(std::declval<UIExecutor>().schedule())>(), std::declval<ChainReceiver>())) op;
-    Link(UIExecutor e, Chain* c) : op(ex::connect(e.schedule(), ChainReceiver{c})) { }
+    Link(UIExecutor e, Chain* c) : op(ex::connect(e.schedule(), ChainReceiver{c})) {}
 };
 void Chain::next() {
     links.push_back(std::make_unique<Link>(executor, this));
@@ -934,9 +934,69 @@ const Scenario invokeBlocking{"invokeOnUIThread runs a function on the interface
                                           loop.stop();
                                           then("the call reports the missing interface thread", [&] {
                                               requireThrows<UIExecutorUnavailable>([&] {
-                                                  invokeOnUIThread(executor, [] { });
+                                                  invokeOnUIThread(executor, [] {});
                                               });
                                           });
                                       });
                                   });
                               }};
+
+const Scenario delayedWork{"A delayed operation runs on the interface thread, no sooner than its delay", [] {
+                               FakeLoop loop;
+                               loop.start();
+                               const auto              executor = loop.host.executor();
+                               Observed                late, soon;
+                               ex::inplace_stop_source stop;
+                               const auto              started = std::chrono::steady_clock::now();
+                               auto                    slow    = ex::connect(executor.scheduleAfter(200ms), Receiver{late, stop.get_token()});
+                               auto                    quick   = ex::connect(executor.scheduleAfter(20ms), Receiver{soon, stop.get_token()});
+                               ex::start(slow);
+                               ex::start(quick);
+                               requireEventually([&] {
+                                   return late.completions == 1;
+                               });
+                               check(std::chrono::steady_clock::now() - started >= 200ms);
+                               check(soon.completions == 1);  // due first, though scheduled second
+                               check(late.valueThread == loop.uiThread);
+                               check(!late.stopped);
+                               check(!late.errored);
+                           }};
+
+const Scenario delayedCancelled{"A stop request and the end of the loop end a delay at once, and nothing runs", [] {
+                                    UIExecutorHost host;
+                                    host.attach([] {});
+                                    const auto              executor = host.executor();
+                                    Observed                stopped, closed, after;
+                                    ex::inplace_stop_source stop, other;
+                                    auto                    first  = ex::connect(executor.scheduleAfter(1h), Receiver{stopped, stop.get_token()});
+                                    auto                    second = ex::connect(executor.scheduleAfter(1h), Receiver{closed, other.get_token()});
+                                    ex::start(first);
+                                    ex::start(second);
+                                    stop.request_stop();
+                                    check(stopped.completions == 1);
+                                    check(stopped.stopped);
+                                    check(closed.completions == 0);
+                                    host.close();
+                                    check(closed.completions == 1);
+                                    check(closed.stopped);
+                                    auto third = ex::connect(executor.scheduleAfter(1ms), Receiver{after, other.get_token()});
+                                    ex::start(third);
+                                    check(after.unavailable);
+                                }};
+
+const Scenario postedWork{"A posted function runs on the interface thread, and is dropped without a loop", [] {
+                              std::atomic<int> ran{0};
+                              postToUIThread(UIExecutor{}, [&ran] {
+                                  ran += 100;
+                              });
+                              FakeLoop loop;
+                              loop.start();
+                              std::promise<std::thread::id> on;
+                              postToUIThread(loop.host.executor(), [&on] {
+                                  on.set_value(std::this_thread::get_id());
+                              });
+                              auto answer = on.get_future();
+                              require(answer.wait_for(10s) == std::future_status::ready);
+                              check(answer.get() == loop.uiThread);
+                              check(ran == 0);
+                          }};

@@ -33,10 +33,12 @@
 #include <exception>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <utility>
@@ -56,7 +58,7 @@ namespace ex = networking::ex;
 /// @brief No interface-thread loop is attached: the frontend has none, it has not started or it has closed.
 class UIExecutorUnavailable : public std::runtime_error {
 public:
-    UIExecutorUnavailable() : std::runtime_error("no interface thread is available: the frontend has no running loop") { }
+    UIExecutorUnavailable() : std::runtime_error("no interface thread is available: the frontend has no running loop") {}
 };
 
 namespace detail {
@@ -131,6 +133,28 @@ public:
     void remove(const std::shared_ptr<UIJob>& job) {
         std::lock_guard lock(mutex);
         std::erase(queue, job);
+        std::erase_if(timers, [&](const auto& timer) {
+            return timer.second == job;
+        });
+    }
+
+    /// Queues `job` once `due` has come; false (job untouched) when no loop is running.
+    bool enqueueAt(const std::shared_ptr<UIJob>& job, std::chrono::steady_clock::time_point due) noexcept {
+        try {
+            std::lock_guard lock(mutex);
+            if (phase != Phase::running)
+                return false;
+            if (!clock.joinable())
+                clock = std::jthread([this](const std::stop_token& stop) {
+                    tick(stop);
+                });
+            timers.emplace(due, job);
+        } catch (...) {
+            job->fail(std::current_exception());
+            return true;
+        }
+        timersChanged.notify_all();
+        return true;
     }
 
     void attach(std::function<void()> wake) {
@@ -189,6 +213,9 @@ public:
             std::unique_lock lock(mutex);
             phase = Phase::closed;
             pending.swap(queue);
+            for (auto& [due, job] : timers)
+                pending.push_back(std::move(job));
+            timers.clear();
             // No new wake starts (phase is closed): wait for those in flight on other threads, which only signal the loop.
             wakesDone.wait(lock, [&] {
                 return wakesInFlight == 0;
@@ -213,19 +240,49 @@ public:
     }
 
 private:
-    mutable std::mutex                 mutex;
-    std::condition_variable            wakesDone;
-    unsigned                           wakesInFlight{0};
-    bool                               wakePending{false};
-    Phase                              phase{Phase::idle};
-    std::thread::id                    uiThread;
-    std::uint64_t                      sessions{0};  // attach() count: names each loop, whatever thread runs it
-    std::function<void()>              wakeFunction;
-    std::deque<std::shared_ptr<UIJob>> queue;
+    /// The thread of the delays: it only queues what has come due, the interface thread runs it.
+    void tick(const std::stop_token& stop) noexcept {
+        std::unique_lock lock(mutex);
+        while (!stop.stop_requested()) {
+            if (timers.empty()) {
+                timersChanged.wait(lock, stop, [this] {
+                    return !timers.empty();
+                });
+                continue;
+            }
+            const auto due = timers.begin()->first;
+            if (std::chrono::steady_clock::now() < due) {
+                timersChanged.wait_until(lock, stop, due, [this, due] {
+                    return timers.empty() || timers.begin()->first < due;
+                });
+                continue;
+            }
+            const auto job = std::move(timers.begin()->second);
+            timers.erase(timers.begin());
+            lock.unlock();
+            if (!enqueue(job))
+                job->abandon();
+            lock.lock();
+        }
+    }
+
+    mutable std::mutex                                                           mutex;
+    std::condition_variable                                                      wakesDone;
+    unsigned                                                                     wakesInFlight{0};
+    bool                                                                         wakePending{false};
+    Phase                                                                        phase{Phase::idle};
+    std::thread::id                                                              uiThread;
+    std::uint64_t                                                                sessions{0};  // attach() count: names each loop, whatever thread runs it
+    std::function<void()>                                                        wakeFunction;
+    std::deque<std::shared_ptr<UIJob>>                                           queue;
+    std::condition_variable_any                                                  timersChanged;
+    std::multimap<std::chrono::steady_clock::time_point, std::shared_ptr<UIJob>> timers;
+    std::jthread                                                                 clock;  // last: joined before the rest goes
 };
 
 class UIScheduleSender {
-    std::weak_ptr<UIExecutorShared> target;
+    std::weak_ptr<UIExecutorShared>     target;
+    std::chrono::steady_clock::duration delay{};
 
     template <typename Receiver>
     struct State final : UIJob, std::enable_shared_from_this<State<Receiver>> {
@@ -241,13 +298,15 @@ class UIScheduleSender {
 
         Receiver                                              receiver;
         std::weak_ptr<UIExecutorShared>                       owner;
+        std::chrono::steady_clock::duration                   delay;
         std::mutex                                            mutex;
         bool                                                  starting{true};
         Outcome                                               outcome{Outcome::pending};
         std::exception_ptr                                    failure;
         std::optional<ex::stop_callback_for_t<Token, OnStop>> stopCallback;
 
-        State(Receiver r, std::weak_ptr<UIExecutorShared> o) : receiver(std::move(r)), owner(std::move(o)) { }
+        State(Receiver r, std::weak_ptr<UIExecutorShared> o, std::chrono::steady_clock::duration wait)
+            : receiver(std::move(r)), owner(std::move(o)), delay(wait) {}
 
         // The first completion wins. Delivery is deferred while start() registers the stop callback: a token already
         // stopped invokes it inline, and the callback is not yet constructed.
@@ -285,7 +344,8 @@ class UIScheduleSender {
                 deliver();
                 return;
             }
-            if (!shared || !shared->enqueue(self))
+            const bool queued = shared && (delay > delay.zero() ? shared->enqueueAt(self, std::chrono::steady_clock::now() + delay) : shared->enqueue(self));
+            if (!queued)
                 finish(Outcome::error, std::make_exception_ptr(UIExecutorUnavailable{}));
         }
 
@@ -326,7 +386,7 @@ class UIScheduleSender {
 
     public:
         using operation_state_concept = ex::operation_state_tag;
-        explicit Operation(std::shared_ptr<State<Receiver>> value) : state(std::move(value)) { }
+        explicit Operation(std::shared_ptr<State<Receiver>> value) : state(std::move(value)) {}
         Operation(const Operation&)            = delete;
         Operation(Operation&&)                 = delete;
         Operation& operator=(const Operation&) = delete;
@@ -341,11 +401,11 @@ public:
     using sender_concept        = ex::sender_tag;
     using completion_signatures = ex::completion_signatures<ex::set_value_t(), ex::set_error_t(std::exception_ptr), ex::set_stopped_t()>;
 
-    explicit UIScheduleSender(std::weak_ptr<UIExecutorShared> value) : target(std::move(value)) { }
+    explicit UIScheduleSender(std::weak_ptr<UIExecutorShared> value, std::chrono::steady_clock::duration wait = {}) : target(std::move(value)), delay(wait) {}
 
     template <typename Receiver>
     auto connect(Receiver receiver) const {
-        return Operation<Receiver>{std::make_shared<State<Receiver>>(std::move(receiver), target)};
+        return Operation<Receiver>{std::make_shared<State<Receiver>>(std::move(receiver), target, delay)};
     }
 };
 
@@ -357,7 +417,7 @@ class UIExecutor {
 
 public:
     UIExecutor() = default;
-    explicit UIExecutor(std::weak_ptr<detail::UIExecutorShared> value) : shared(std::move(value)) { }
+    explicit UIExecutor(std::weak_ptr<detail::UIExecutorShared> value) : shared(std::move(value)) {}
 
     /// True while the frontend's loop runs. A later call to schedule() can still find it closed.
     [[nodiscard]] bool available() const {
@@ -379,6 +439,11 @@ public:
     /// `ex::then` to run a function there. The operation always goes through the queue, even from the interface thread.
     [[nodiscard]] auto schedule() const {
         return detail::UIScheduleSender{shared};
+    }
+    /// schedule(), no sooner than `delay` from the start of the operation. A stop request ends the wait at once, and the end
+    /// of the loop completes it stopped: nothing runs afterwards. A periodic work starts the next wait when it has run.
+    [[nodiscard]] auto scheduleAfter(std::chrono::steady_clock::duration delay) const {
+        return detail::UIScheduleSender{shared, delay};
     }
 };
 
@@ -419,7 +484,7 @@ template <typename Tag>
 /// thread; on the interface thread it reaches the caller, as the std::logic_error it is.
 class WindowNotReady : public std::logic_error {
 public:
-    explicit WindowNotReady(const std::string& message) : std::logic_error(message) { }
+    explicit WindowNotReady(const std::string& message) : std::logic_error(message) {}
 };
 
 namespace detail {
@@ -454,10 +519,42 @@ struct UIInvocation {
     Function                                                                               function;
     std::promise<std::exception_ptr>                                                       done;
     ex::connect_result_t<decltype(std::declval<const UIExecutor&>().schedule()), Receiver> operation;
-    UIInvocation(const UIExecutor& loop, Function work) : function(std::move(work)), operation(ex::connect(loop.schedule(), Receiver{this})) { }
+    UIInvocation(const UIExecutor& loop, Function work) : function(std::move(work)), operation(ex::connect(loop.schedule(), Receiver{this})) {}
+};
+
+/// A function posted to the interface thread that nobody waits for: deletes itself when its operation completes.
+template <typename Function>
+struct UIPost {
+    struct Receiver {
+        using receiver_concept = ex::receiver_tag;
+        UIPost* self;
+        void    set_value() noexcept {
+            try {
+                self->function();
+            } catch (...) {}
+            delete self;
+        }
+        void set_error(std::exception_ptr) noexcept {
+            delete self;
+        }
+        void set_stopped() noexcept {
+            delete self;
+        }
+    };
+    Function                                                                               function;
+    ex::connect_result_t<decltype(std::declval<const UIExecutor&>().schedule()), Receiver> operation;
+    UIPost(const UIExecutor& loop, Function work) : function(std::move(work)), operation(ex::connect(loop.schedule(), Receiver{this})) {}
 };
 
 }  // namespace detail
+
+/// @brief Runs `function` on the interface thread later, from any thread, without waiting. It is dropped when no loop runs
+/// or when the loop closes first; what it throws is lost.
+template <typename Function>
+void postToUIThread(const UIExecutor& executor, Function function) {
+    auto* posted = new detail::UIPost<Function>(executor, std::move(function));
+    ex::start(posted->operation);
+}
 
 /// @brief Runs `function` on the interface thread and waits for it, from any other thread (#616). Called on the interface
 /// thread itself it runs the function at once (waiting there would never end). An exception of the function is rethrown to

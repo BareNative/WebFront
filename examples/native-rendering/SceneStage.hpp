@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -31,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <utility>
 
@@ -57,14 +59,24 @@ using StageApp = webfront::
 
 /// What a test drives.
 struct SceneStage {
-    StageApp&                                    app;
-    webfront::scene::Window&                     window;
-    Controls&                                    controls;
-    SceneEngine&                                 engine;
-    webfront::graphics::RegionChannel<StageApp>& regions;
+    StageApp&                 app;
+    webfront::scene::Window&  window;
+    Controls&                 controls;
+    SceneEngine&              engine;
+    webfront::scene::Regions& regions;
 };
 /// Returns the reason the run failed, empty when it succeeded.
 using DriveStage = std::function<std::string(SceneStage&)>;
+
+/// Set by Ctrl+C or by a request to end: a signal handler writes nothing else.
+inline volatile std::sig_atomic_t stageInterrupted = 0;
+
+/// Looks, on the loop of the interface and 20 times a second, whether the run is over, and then asks the window to close.
+inline webfront::Task closeWhenOver(webfront::frontend::UIExecutor loop, std::chrono::steady_clock::time_point limit, std::stop_source ended) {
+    while (stageInterrupted == 0 && std::chrono::steady_clock::now() < limit)
+        co_await loop.scheduleAfter(std::chrono::milliseconds(50));
+    ended.request_stop();
+}
 
 /// What the commands of the page find: the window, once it is open.
 class StageAccess {
@@ -140,27 +152,23 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
     StageAccess       access;
     SceneCommands     commands{[&] {
                                return access.session();
-                               },
-                               controls,
-                               [](Mode mode) {
+                           },
+                           controls,
+                           [](Mode mode) {
                                std::cout << "mode " << toString(mode) << '\n';
-                               },
+                           },
                                {options.mode}};  // the layout is chosen when the window is made
     TelemetryHub<App> hub;
     const bool        over = options.mode == Mode::staticHud || options.mode == Mode::animatedHud;
-    // What the page says of its panels: the engine draws the glass under those over the scene. Where the page keeps the inputs, the
-    // router only judges what it publishes.
-    gfx::InputRouter        router{std::make_shared<gfx::SceneInputQueue>()};
-    gfx::RegionChannel<App> regions{router, [&] {
-                                        return access.sessionNow();
-                                    }};
+    App               app{webfront::WebFrontConfig{.port = "0"}};
+    // The regions of the page, made on the application before it starts: the window will hold them. What they say of the panels
+    // is where the engine draws the glass over the scene. Where the page keeps the inputs, they are only judged.
+    scene::Regions regions{app};
     regions.onRegions([&](const gfx::RegionSet* published, const gfx::Geometry& geometry) {
         const auto* const window = access.window();
         engine.setGlass(window && window->layout() == scene::Layout::overlay ? glassPanels(published, geometry) : std::vector<GlassPanel>{});
     });
-    App app{webfront::WebFrontConfig{.port = "0"}};
     install(app, commands, hub);
-    regions.install(app);
     // The page places its window, names it and opens others beside it with `@webfront/services`: nothing else to write.
     const webfront::services::Window windowService{app};
     app.cppFunction("window.fullscreen", [&access](App::UI ui) -> webfront::ResultTask<void> {
@@ -188,10 +196,8 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
     wanted.panelFallback   = options.panelFallback;
     wanted.overlayInput    = options.overlayInput;
     wanted.adapt           = options.adapt;
-    wanted.listener        = [&](const gfx::SurfaceSnapshot&) {  // the page is told of another surface or size, and measures again
-        static_cast<void>(regions.synchronize());
-    };
-    auto opened = scene::Window::open(std::move(wanted));
+    wanted.regions         = regions;
+    auto opened            = scene::Window::open(std::move(wanted));
     if (!opened) {
         refused(opened.error());
         app.shutdown();
@@ -200,10 +206,6 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
     auto& window = *opened;
     std::ranges::for_each(window.refused(), refused);
     engine.presentAs(window.configuration().presentation);
-    if (window.configuration().input == gfx::InputRouting::regions)
-        window.routeInputs({&router, [&regions] {
-                                return regions.synchronize();
-                            }});
     std::cout << "device " << engine.deviceName() << ", layout " << (window.layout() == scene::Layout::overlay ? "overlay" : "panel") << ", presentation "
               << toString(window.configuration().presentation) << '\n';
     access.open(window);
@@ -226,8 +228,15 @@ inline int runSceneStage(const StageOptions& options, const DriveStage& drive = 
                                ? std::chrono::steady_clock::now()
                                      + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(options.seconds))
                                : std::chrono::steady_clock::time_point::max();
-        while (!window.closed() && std::chrono::steady_clock::now() < limit)
-            window.pumpFor(20ms);
+        const auto end   = [](int) {
+            stageInterrupted = 1;
+        };
+        std::signal(SIGINT, end);
+        std::signal(SIGTERM, end);
+        std::stop_source ended;
+        auto             watch = app.spawn(closeWhenOver(window.executor(), limit, ended));
+        window.runUntilClosed(ended.get_token());
+        watch.requestStop();  // the window closed first
     }
 
     // 5. The end: the window, the engine, the server whose commands use the window, then what the engine had borrowed.
