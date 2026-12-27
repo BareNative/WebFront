@@ -43,7 +43,7 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   WebKitGTK 6 window ([guide](NATIVE_RENDERING_LINUX.md)) that lends an image sink: `cpuImageCopy`, and `imageImport` only
   once a GPU DMA-BUF was imported and read back on that display (validated on Wayland and Xvfb, GL and Vulkan renderers). The
   example's Vulkan engine ray traces the scene on the GPU and hands it DMA-BUF images beside the page (one AMD GPU and
-  lavapipe; no NVIDIA or Intel driver, no real X11 session). The page is drawn over that scene where the window proves it can:
+  lavapipe; no NVIDIA driver nor Intel's Linux one, no real X11 session). The page is drawn over that scene where the window proves it can:
   real click, key, wheel and focus events tested with XTest under Xvfb and with those of a headless GNOME Shell under Wayland. On one 60 Hz screen under GNOME, the panel and both HUDs
   held 60 Hz at p95 both as Wayland clients and as X11 clients through Xwayland. The desktop
   adapters can route inputs by regions over a proven overlay (not on macOS with its public API); this is checked with injected
@@ -55,7 +55,8 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   view stays opaque, the overlay is refused with its measure, [guide](NATIVE_RENDERING_MACOS_OVERLAY.md)). Windows has a
   Win32 window with a scene HWND beside a windowed WebView2 ([guide](NATIVE_RENDERING_WINDOWS.md)) that lends the HWND as a
   `win32Window` surface to the example's Vulkan engine (the scene is ray traced by a compute shader, or on the CPU on request); verified on
-  one RTX 4060 Ti and one monitor, its cadence measured on that 59.9 Hz screen only, a move between monitors of different DPI not
+  one RTX 4060 Ti and one Intel Iris Plus 655 ([except the loss of the surface](NATIVE_RENDERING_WINDOWS.md#on-an-intel-gpu), #1274), one
+  monitor each, its cadence measured on the first one's 59.9 Hz screen only, a move between monitors of different DPI not
   exercised. The page can be drawn over that scene by a WebView2 composition tree, offered only after a measured proof
   ([guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md)); touch is relayed but was not exercised.
 - **The interface as a texture (opt-in, CEF).** A windowless view composed by the application's engine: shared images on

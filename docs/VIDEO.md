@@ -114,10 +114,15 @@ build/test/unit/video_encoder_test --require NVENC   # or "Media Foundation"; wi
 
 NVENC was run this way on Windows 11 (MSVC) and under WSL 2 (Ubuntu 26.10, GCC 15), with a GeForce RTX 4060 Ti and driver
 617.42. The hosted CI runners have no GPU: they compile it and test that it says it is unavailable. Media Foundation was run on the same Windows machine, where it reaches the NVIDIA encoder, and its
-stream decoded in WebView2; no AMD or Intel GPU was available. Mean time to encode an image there, 100 images, 960 x 720
-and 1920 x 1080: NVENC 1.7 and 4.6 ms, Media Foundation 2.7 and 7.3 ms; VA-API under WSL 2, 4.5 and 9.8 ms. VA-API was
-run there only, on that NVIDIA GPU through Mesa's D3D12 driver, and its stream decoded in WebView2: no AMD or Intel driver
-was tried.
+stream decoded in WebView2; no AMD GPU was available. Mean time to encode an image there, 100 images, 960 x 720
+and 1920 x 1080: NVENC 1.7 and 4.6 ms, Media Foundation 2.7 and 7.3 ms; VA-API under WSL 2, 4.5 and 9.8 ms. VA-API has
+encoded there only, on that NVIDIA GPU through Mesa's D3D12 driver, and its stream decoded in WebView2: no AMD driver nor
+Intel's own VA-API driver was tried.
+
+On an Intel Iris Plus 655 (Core i5-8279U, Windows 11 build 26200, driver 31.0.101.2146), Media Foundation passes the same
+test. Mean time to encode an image, three series of 100 images after ten of warm-up: 4.3 to 4.4 ms at 960 x 720, 11.9 to 12.2 ms at
+1920 x 1080 (p95 12.5 to 13.0 ms). Under WSL 2 on that machine (Ubuntu 26.04, Mesa 26.2.4), Mesa's D3D12 driver decodes
+H.264 but offers no encoder: `makeHardwareEncoder` says so, and the test skips.
 
 ## Jetson Orin
 
