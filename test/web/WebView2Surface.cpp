@@ -7,7 +7,7 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: modes overlay-qualify, overlay-refused, overlay-control, overlay-remembered (#1183), overlay-input, static-hud, animated-hud (#927), conformance, scene,
 // window-controls, resize, zero-size, hide, scale, page, controller-failure, replaced-session, absent (no GPU), present, present-cpu, gpu-frame, display-times,
-// swapchain, close-in-flight, target-lost, command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan device
+// measured-modes, swapchain, close-in-flight, target-lost, command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan device
 
 #include "../../examples/native-rendering/WinWindow.hpp"
 #include "../driver/TestPort.hpp"
@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -838,6 +839,44 @@ int displayTimes() {
         require(at >= previous, "the frames were not shown in their order");
         previous = at;
     }
+    return 0;
+}
+
+/// The measured window runs in each layout: it presents frames, times them where the desktop can be read, and names its files after
+/// the mode; the scene has the size asked for in all of them.
+int measuredModes() {
+    needBackend();
+    static_cast<void>(makeEngine());  // skips without a Vulkan device
+    const auto folder = std::filesystem::temp_directory_path() / ("webfront-measured-modes-" + std::to_string(GetCurrentProcessId()));
+    struct Cleanup {
+        const std::filesystem::path& path;
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } cleanup{folder};
+    bool undated = false;
+    for (const auto mode : {nativerender::Mode::engineOnly, nativerender::Mode::panel, nativerender::Mode::staticHud, nativerender::Mode::animatedHud}) {
+        const std::string name{nativerender::toString(mode)};
+        const auto        status = nativerender::runWinWindow(1,
+                                                              1,
+                                                              60,
+                                                              {},
+                                                              nativerender::VulkanEngine::Shading::gpu,
+                                                              {.report = true, .output = folder.string(), .mode = mode, .sceneWidth = 480, .sceneHeight = 320});
+        require(status == 0 || status == 77, "the measured run of " + name + " ended with " + std::to_string(status));
+        undated = undated || status == 77;  // no visible window, no readable desktop, or an overlay it cannot prove
+        std::ifstream     file(folder / (name + ".json"));
+        const std::string summary{std::istreambuf_iterator<char>(file), {}};
+        if (summary.empty() && status == 77)
+            continue;
+        require(summary.find("\"Windows " + name + " (") != std::string::npos, "the summary does not name its mode, " + name);
+        require(summary.find("scene 480x320 pixels") != std::string::npos || summary.find(", 96 dpi") == std::string::npos,
+                "the scene of " + name + " has not the size asked for");
+        require(std::filesystem::exists(folder / (name + ".csv")), "no samples for " + name);
+    }
+    if (undated)
+        throw Skip{"a mode could not be measured on this display (above)"};
     return 0;
 }
 
@@ -1681,6 +1720,8 @@ int main(int argc, char** argv) {
             return gpuFrame();
         if (mode == "display-times")
             return displayTimes();
+        if (mode == "measured-modes")
+            return measuredModes();
         if (mode == "swapchain")
             return swapchain();
         if (mode == "close-in-flight")
@@ -1691,7 +1732,7 @@ int main(int argc, char** argv) {
             return command();
 #else
         if (mode == "static-hud" || mode == "animated-hud" || mode == "present" || mode == "present-cpu" || mode == "gpu-frame" || mode == "display-times"
-            || mode == "swapchain" || mode == "close-in-flight" || mode == "target-lost" || mode == "command")
+            || mode == "measured-modes" || mode == "swapchain" || mode == "close-in-flight" || mode == "target-lost" || mode == "command")
             throw Skip{"built without the Vulkan headers"};
 #endif
         std::cerr << "usage: webview2_surface "
@@ -1699,7 +1740,7 @@ int main(int argc, char** argv) {
                      "refused|overlay-"
                      "control|overlay-remembered|overlay-input|input-regression|input-regression-overlay|input-regression-regions|static-hud|animated-hud|"
                      "present|present-cpu|gpu-"
-                     "frame|display-times|swapchain|"
+                     "frame|display-times|measured-modes|swapchain|"
                      "close-in-flight|target-lost|command\n";
         return 2;
     } catch (const Skip& skip) {

@@ -25,15 +25,19 @@
 
     #include <algorithm>
     #include <chrono>
+    #include <cmath>
     #include <condition_variable>
     #include <cstdint>
     #include <cstdio>
+    #include <cstdlib>
     #include <functional>
     #include <iostream>
     #include <map>
     #include <memory>
     #include <mutex>
+    #include <optional>
     #include <string>
+    #include <utility>
     #include <vector>
 
 namespace nativerender {
@@ -41,9 +45,14 @@ namespace nativerender {
 /// What a measured run of the window does.
 struct WinMeasure {
     bool        report{false};    ///< Record the frames, the display's times and the camera changes, and summarize them.
-    std::string output{};         ///< A directory for panel.json and panel.csv; empty: the summary is only printed.
+    std::string output{};         ///< A directory for <mode>.json and <mode>.csv; empty: the summary is only printed.
     bool        blockJs{false};   ///< The page's script blocks for one second in the middle of the run.
     bool        minimize{false};  ///< The window is minimized for one second in the middle of the run.
+    /// `engineOnly`: a window with no page; `panel`: the page beside the scene; `staticHud`, `animatedHud`: over it, once
+    /// `qualifyOverlay()` measured that this machine can.
+    Mode mode{Mode::panel};
+    int  sceneWidth{0};  ///< Of the scene in every mode, in logical units; 0: what the default window leaves it beside the panel.
+    int  sceneHeight{0};
 };
 
 namespace winstage {
@@ -97,6 +106,25 @@ inline std::string whyUnseen(HWND top, HWND scene) {
         GetClassNameA(GetAncestor(at, GA_ROOT), name, sizeof(name));
     return at ? "a window of class " + std::string(name) + " lies over it" : std::string("its centre is off the screen");
 }
+
+/// The window with no page, for `engine-only`: a session on it mounts a view that is nothing.
+class SceneAlone final : public webfront::graphics::SurfaceContainer {
+public:
+    explicit SceneAlone(std::shared_ptr<webfront::graphics::SurfaceContainer> lent) : window(std::move(lent)) { }
+    [[nodiscard]] webfront::graphics::Offer offer() override {
+        return window->offer();
+    }
+    [[nodiscard]] std::unique_ptr<webfront::graphics::MountedView> mountView(const webfront::graphics::ViewRequest&) override {
+        class NoView final : public webfront::graphics::MountedView { };
+        return std::make_unique<NoView>();
+    }
+    [[nodiscard]] std::unique_ptr<webfront::graphics::Subscription> watch(std::weak_ptr<webfront::graphics::ContainerEvents> events) override {
+        return window->watch(std::move(events));
+    }
+
+private:
+    std::shared_ptr<webfront::graphics::SurfaceContainer> window;
+};
 
 /// Moves the window so that its scene starts on its monitor, where the marker of the frames is read. Windows may open a window
 /// wider than the monitor (one turned upright) with its left edge outside: the far side is then what lies off the screen.
@@ -179,8 +207,8 @@ inline std::string measuredWindow(webfront::frontend::win32surface::Window& wind
 
 }  // namespace winstage
 
-/// Runs the scene in a Win32 window with a Vulkan swapchain beside the WebView2 panel, for `seconds` or until the window is closed (0:
-/// until closed). 0 when frames were presented and the window was given back; 77 when this machine lacks the WebView2 runtime or a Vulkan
+/// Runs the scene in a Win32 window with a Vulkan swapchain, laid out as `measure.mode` says (beside the WebView2 panel by default), for `seconds` or until the
+/// window is closed (0: until closed). 0 when frames were presented and the window was given back; 77 when this machine lacks the WebView2 runtime or a Vulkan
 /// device (a skipped run, not a failure of the example).
 ///
 /// `drive`, when given, replaces the wait: it runs once the page can be loaded, on the interface thread, with the window and the
@@ -213,8 +241,19 @@ inline int runWinWindow(double                                                  
         std::cerr << "no Vulkan: " << why << '\n';
         return 77;
     }
+    // The options give the size of the scene, the same in every mode: the window is wider by the panel, when there is one.
+    const auto     mode    = measure.mode;
+    const bool     overlay = mode == Mode::staticHud || mode == Mode::animatedHud;
+    const bool     hasPage = mode != Mode::engineOnly;
     win32::Options windowOptions;
-    windowOptions.title    = L"WebFront native rendering (Vulkan)";
+    windowOptions.title  = L"WebFront native rendering (Vulkan)";
+    windowOptions.layout = overlay ? win32::Layout::overlay : win32::Layout::panel;
+    if (measure.sceneWidth > 0 && measure.sceneHeight > 0) {
+        windowOptions.width  = measure.sceneWidth;
+        windowOptions.height = measure.sceneHeight;
+    }
+    if (mode != Mode::panel)
+        windowOptions.panelWidth = 0;
     auto       window      = win32::Window::create(windowOptions);
     const auto environment = window->environment();
     if (!environment.backend) {
@@ -237,7 +276,17 @@ inline int runWinWindow(double                                                  
         awake.held = SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) != 0;
     }
 
-    Controls                      controls{Settings{.load = load}};
+    if (overlay) {
+        // Before any session: the proof shows its own scene and page in the window.
+        if (const auto proof = window->qualifyOverlay(); !proof) {
+            std::cerr << "the page cannot be drawn over the scene here: " << proof.error() << '\n';
+            return 77;
+        }
+    }
+
+    Controls controls{
+        Settings{.load = load, .mode = mode}
+    };
     std::mutex                    holder;
     std::condition_variable       published;
     std::shared_ptr<gfx::Session> current;  // what the commands of the page use; each keeps it while it runs
@@ -250,15 +299,15 @@ inline int runWinWindow(double                                                  
                                return current;
                                            },
                                            controls,
-                                           [](Mode mode) {
-                               std::cout << "mode " << toString(mode) << ": this window lays the page out beside the scene (the panel)\n";
+                                           [](Mode asked) {
+                               std::cout << "mode " << toString(asked) << '\n';
                                            },
-                                           {Mode::panel}};
+                                           {mode}};  // the layout is chosen when the window is made
     TelemetryHub<App>             hub;
     App                           app{webfront::WebFrontConfig{.port = "0"}};
     install(app, commands, hub);
-    app.onUIStarted([](App::UI ui) {
-        ui.addScript(scenePage);
+    app.onUIStarted([page = stagePage(mode, false)](App::UI ui) {
+        ui.addScript(page);
     });
     app.start();  // the server only: the window is ours
     const auto port = ServerOnlyFrontend::port();
@@ -267,14 +316,19 @@ inline int runWinWindow(double                                                  
         return 1;
     }
 
-    gfx::AttachOptions attach;
+    const std::shared_ptr<gfx::SurfaceContainer> sceneAlone = std::make_shared<winstage::SceneAlone>(window);
+    gfx::AttachOptions                           attach;
     attach.capabilities = {
-        .preferred = {gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit},
+        .preferred = {overlay ? gfx::Composition::overlay : gfx::Composition::adjacentViewport,
+                      gfx::Presentation::nativeTarget,
+                      overlay ? gfx::InputRouting::page : gfx::InputRouting::toolkit},
         .fallbacks = {}
     };
     attach.url     = "http://127.0.0.1:" + port + "/";
     attach.proofs  = app.viewProofs();
-    auto attaching = gfx::attachDesktop(window->interfaceLoop().executor(), window, std::move(attach));
+    auto attaching = gfx::attachDesktop(window->interfaceLoop().executor(),
+                                        hasPage ? std::shared_ptr<gfx::SurfaceContainer>{window} : sceneAlone,
+                                        std::move(attach));
     while (attaching.wait_for(0s) != std::future_status::ready)
         window->pumpFor(10ms);
     auto attached = attaching.get();
@@ -308,10 +362,25 @@ inline int runWinWindow(double                                                  
     double                 cpuPercent = 0;
     DesktopCapture::Report captured;
     winstage::Disturbance  disturbance;
+    std::int64_t           pageFrames = 0;  ///< Frames of the page's animation during the measured window.
     std::string            unseen;
-    std::string            undated;  ///< Why the measured run has no display times, or only some of them.
+    std::string            undated;         ///< Why the measured run has no display times, or only some of them.
     if (measure.report) {
         winstage::bringSceneOnScreen(window->nativeWindow(), window->sceneWindow());
+        // Not a frame counts before the page that the run is about is there.
+        const auto ready = std::chrono::steady_clock::now() + 20s;
+        for (std::optional<std::string> there; hasPage && there != "true";) {
+            if (std::chrono::steady_clock::now() > ready) {
+                std::cerr << "the page of the scene did not load\n";
+                return 1;
+            }
+            there = window->evaluate("String(document.querySelector('#native-scene') !== null)", 2s);
+            window->pumpFor(20ms);
+        }
+        const auto hudTicks = [&]() -> std::int64_t {
+            const auto ticks = mode == Mode::animatedHud ? window->evaluate("String(window.hudTicks)") : std::nullopt;
+            return ticks ? std::strtoll(ticks->c_str(), nullptr, 10) : 0;
+        };
         window->pumpFor(1s);  // the warm-up: the page is loaded and the first frames are shown
         // The scene window exists only once a session is attached: what covers it is asked now.
         unseen                = winstage::whyUnseen(window->nativeWindow(), window->sceneWindow());
@@ -321,11 +390,13 @@ inline int runWinWindow(double                                                  
                                    const std::scoped_lock lock{recorder->mutex};
                                    recorder->samples.displayed.try_emplace(sequence, at);
                                }};
+        pageFrames   = -hudTicks();
         measuredFrom = winstage::steadyNanoseconds();
         if (unseen.empty())
             drivenFailure = winstage::measuredWindow(*window, controls, *recorder, measure, length, disturbance);
-        measuredTo = winstage::steadyNanoseconds();
-        cpuPercent = 100.0 * (winstage::cpuSeconds() - cpu) * 1e9 / static_cast<double>(measuredTo - measuredFrom);
+        measuredTo  = winstage::steadyNanoseconds();
+        cpuPercent  = 100.0 * (winstage::cpuSeconds() - cpu) * 1e9 / static_cast<double>(measuredTo - measuredFrom);
+        pageFrames += hudTicks();
         window->pumpFor(200ms);  // the last frames reach the desktop after they were presented
         capture.stop();
         captured = capture.report();
@@ -336,6 +407,7 @@ inline int runWinWindow(double                                                  
             window->pumpFor(20ms);
     const auto done        = presenter.telemetry();
     const auto dpi         = window->environment().dpi;
+    const auto refreshHz   = window->publishedGeometry() ? window->publishedGeometry()->refreshHz : std::nullopt;
     const auto scenePixels = window->publishedGeometry() ? window->publishedGeometry()->pixels() : gfx::PixelRect{};
     window->close();
     window->pump();
@@ -371,13 +443,13 @@ inline int runWinWindow(double                                                  
         m::Trace   trace;
         const bool onCpu   = shading == VulkanEngine::Shading::cpu;
         const bool stamped = !recorder->samples.displayed.empty();
-        trace.name         = std::string("Windows panel (Vulkan, WebView2, ") + (onCpu ? "CPU" : "GPU") + " ray tracing)";
-        trace.clock        = "std::chrono::steady_clock (the performance counter)";
-        trace.sources      = {m::Source::cpuClock, m::Source::cpuClock, m::Source::cpuClock, stamped ? m::Source::compositorFeedback : m::Source::none};
-        trace.display      = declaredDisplay();
-        trace.targetHz     = rate;
-        trace.frames       = runFrames(recorder->samples, measuredFrom, measuredTo, stamped);
-        trace.cpuPercent   = cpuPercent;
+        trace.name       = "Windows " + std::string(toString(mode)) + " (Vulkan, " + (hasPage ? "WebView2, " : "") + (onCpu ? "CPU" : "GPU") + " ray tracing)";
+        trace.clock      = "std::chrono::steady_clock (the performance counter)";
+        trace.sources    = {m::Source::cpuClock, m::Source::cpuClock, m::Source::cpuClock, stamped ? m::Source::compositorFeedback : m::Source::none};
+        trace.display    = declaredDisplay();
+        trace.targetHz   = rate;
+        trace.frames     = runFrames(recorder->samples, measuredFrom, measuredTo, stamped);
+        trace.cpuPercent = cpuPercent;
         // The CPU's pixels, or the shader's, from their buffer into the swapchain image.
         trace.copiesPerFrame = 1;
         std::vector<std::string> notes{"scene " + std::to_string(scenePixels.width) + "x" + std::to_string(scenePixels.height) + " pixels, load "
@@ -385,6 +457,10 @@ inline int runWinWindow(double                                                  
                                        "the window was unseen at " + std::to_string(disturbance.hidden) + " of " + std::to_string(disturbance.samples)
                                            + " looks",
                                        "input: a camera change posted to the controls of the scene, not an event of the system"};
+        if (refreshHz)
+            notes.push_back("refresh rate of the monitor, as Windows gives it: " + std::to_string(std::lround(*refreshHz)) + " Hz");
+        if (mode == Mode::animatedHud)
+            notes.push_back(std::to_string(pageFrames) + " frames of the page's animation during the run");
         if (stamped) {
             notes.push_back("display stamps: DXGI desktop duplication, the time of the desktop composition that first showed the frame, read from a "
                             "marker drawn in it; "
@@ -410,7 +486,7 @@ inline int runWinWindow(double                                                  
                             + std::to_string(displayedBetween(recorder->samples, disturbance.from, disturbance.to)) + " frames reached the desktop meanwhile");
         if (!stamped || !captured.unavailable.empty())
             undated = captured.unavailable.empty() ? "the capture read no frame" : captured.unavailable;
-        if (!writeRunReport(measure.output, trace, notes))
+        if (!writeRunReport(measure.output, trace, notes, toString(mode)))
             return 1;
     }
     if (done.completed == 0 || engine.failedFrames() != 0) {

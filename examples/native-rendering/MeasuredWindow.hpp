@@ -58,15 +58,23 @@ inline int runMeasuredWindow(const MeasuredRun& run) {
 #endif
     }
 #if defined(__APPLE__) || defined(_WIN32)
-    if (run.cpuCopy || run.panelFallback || run.sceneWidth > 0)
-        return refuse("--size, and --cpu-copy or --panel-fallback in a measured run, are of the Linux window only");
+    if (run.cpuCopy || run.panelFallback)
+        return refuse("--cpu-copy and --panel-fallback in a measured run are of the Linux window only");
+    #if defined(__APPLE__)
+    if (run.sceneWidth > 0)
+        return refuse("--size is of the Linux and Windows windows only");
     if (run.mode != Mode::panel)
-        return refuse("a measured run of macOS or Windows lays the page out beside the scene only: --mode panel (the default)");
+        return refuse("a measured run of macOS lays the page out beside the scene only: --mode panel (the default)");
+    #endif
+    if (run.blockJs && run.mode == Mode::engineOnly)
+        return refuse("--block-js needs a page: engine-only has none");
     if (run.blockJs && run.minimize)
         return refuse("--block-js and --minimize are measured one at a time");
     if (run.report && !(run.seconds >= 3))
         return refuse("a measured macOS or Windows run needs --seconds of at least 3");
 #else
+    if (run.mode == Mode::engineOnly)
+        return refuse("--mode engine-only is of the measured Windows window only");
     if (run.cpu)
         return refuse("--cpu is of the macOS and Windows windows only");
     if (run.blockJs || run.minimize)
@@ -98,7 +106,13 @@ inline int runMeasuredWindow(const MeasuredRun& run) {
                         run.rate,
                         {},
                         run.cpu ? VulkanEngine::Shading::cpu : VulkanEngine::Shading::gpu,
-                        {.report = run.report, .output = run.output, .blockJs = run.blockJs, .minimize = run.minimize});
+                        {.report      = run.report,
+                         .output      = run.output,
+                         .blockJs     = run.blockJs,
+                         .minimize    = run.minimize,
+                         .mode        = run.mode,
+                         .sceneWidth  = run.sceneWidth,
+                         .sceneHeight = run.sceneHeight});
 #else
     return refuse("--window: this build has no native scene; the configuration of CMake said what it lacked (docs/NATIVE_RENDERING_EXAMPLE.md)");
 #endif

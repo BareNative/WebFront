@@ -112,7 +112,7 @@ private:
         Com<IDXGIOutput1>           output1;
         Com<IDXGIOutputDuplication> duplication;
         if (FAILED(output.As(&output1)) || FAILED(output1->DuplicateOutput(device.Get(), &duplication)))
-            return fail("the desktop cannot be duplicated (a locked session, a remote desktop, or too many captures)");
+            return fail("the desktop cannot be duplicated (a locked session, a display that is off, a remote desktop, or too many captures)");
         // The row of pixels read crosses the marker: a column of the image when the monitor is turned a quarter or three.
         const auto           turn   = turnOf(desktop.Rotation);
         const bool           column = turn == Turn::quarter || turn == Turn::threeQuarters;
