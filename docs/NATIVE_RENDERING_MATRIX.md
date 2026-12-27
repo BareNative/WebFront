@@ -113,6 +113,7 @@ For the Linux engine (GPU compute) nothing was measured against this budget.
    and [Linux](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen) guides and `--rate 120`.
 2. On Windows, a check of the composition times against what the screen shows (PresentMon, or an external capture).
 3. A move between screens, different scales and a real X11 session.
-4. Latency from a system input to the display ([routing paths](INPUT_ROUTING_MEASURE.md) stop at the GPU completion, or at the paint of GTK).
+4. Latency from a system input to the display ([routing paths](INPUT_ROUTING_MEASURE.md) stop at the GPU completion on macOS, at the paint of GTK on Linux and at the
+   composition of the desktop on Windows).
 
 No threshold of hardware is imposed on the generic CI.

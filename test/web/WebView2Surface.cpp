@@ -7,12 +7,15 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: modes overlay-qualify, overlay-refused, overlay-control, overlay-remembered (#1183), overlay-input, static-hud, animated-hud (#927), conformance, scene,
 // window-controls, resize, zero-size, hide, scale, page, controller-failure, replaced-session, absent (no GPU), present, present-cpu, gpu-frame, display-times,
-// measured-modes, swapchain, minimized-frame, close-in-flight, target-lost, command (Vulkan); exit 77 when the machine lacks the WebView2 runtime or a Vulkan
-// device
+// measured-modes, swapchain, minimized-frame, close-in-flight, target-lost, command (Vulkan), input-latency (by hand); exit 77 when the machine lacks the
+// WebView2 runtime or a Vulkan device
 
 #include "../../examples/native-rendering/WinWindow.hpp"
 #include "../driver/TestPort.hpp"
 #include "InputRegression.hpp"
+#if defined(WEBFRONT_VULKAN_ENGINE)
+    #include "WebView2InputLatency.hpp"
+#endif
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/WebView2Surface.hpp>
 
@@ -1718,7 +1721,7 @@ int overlayHud(bool animated) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::string_view mode = argc == 2 ? argv[1] : "";
+    const std::string_view mode = argc == 2 || (argc == 3 && std::string_view{argv[1]} == "input-latency") ? argv[1] : "";
     try {
         if (mode == "conformance")
             return conformance();
@@ -1750,6 +1753,10 @@ int main(int argc, char** argv) {
             return overlayRemembered();
         if (mode == "overlay-input")
             return overlayInput();
+#if defined(WEBFRONT_VULKAN_ENGINE)
+        if (mode == "input-latency")  // a measure run by hand, never by CTest
+            return inputlatency::run(argc > 2 ? std::stoi(argv[2]) : 100);
+#endif
         if (mode == "input-regression")
             return inputRegression(false);
         if (mode == "input-by-hand" || mode == "input-by-hand-regions")  // docs/INPUT_DEVICE_QUALIFICATION.md

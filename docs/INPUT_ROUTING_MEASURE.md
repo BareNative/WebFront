@@ -2,9 +2,9 @@
 
 [Back to native rendering](NATIVE_RENDERING.md) · [presentation measure](PRESENTATION_MEASURE.md)
 
-What the three ways of giving a gesture to the engine cost (#1003), measured on **one macOS machine and one Linux machine, with
-injected events and no frame shown on a screen**. These are not the latencies a user feels, and the two tables do not compare the
-operating systems: the machines, the engines and the last stage differ.
+What the three ways of giving a gesture to the engine cost (#1003, #1265), measured on **one machine of each of macOS, Linux and
+Windows, with injected events**; only the Windows campaign sees the frame on a desktop. These are not the latencies a user feels,
+and the tables do not compare the operating systems: the machines, the engines and the last stage differ.
 
 ## On macOS
 
@@ -86,6 +86,56 @@ In the first run, delivery differed by at most 0.1 ms at p50 and 0.6 ms at p99, 
 p50. *Painted by GTK* varied more, by up to 8 ms at p50: it depends on how the frames of the engine and of GTK fall together, which each start of the window settles again.
 The router, on this machine: `publish` 0.97 µs at p50 and 1.18 µs at p99 with 256 regions, 0.29 µs to find that none matches.
 
+## On Windows
+
+`webview2_surface input-latency` (`test/web/WebView2InputLatency.hpp`), by hand, never by CTest, on an unlocked session that
+nobody touches meanwhile: it moves the pointer, and stops if another window comes under it.
+
+```powershell
+build\test\web\webview2_surface.exe input-latency
+```
+
+The press is **injected** by `SendInput`, not made by a device; it takes the ordinary path of the system to whatever lies under
+the pointer. The toolkit path is the window procedure of the scene window (`Layout::panel`); the page path is the page's
+`pointerdown`, then `webFront.cppFunction` (`Layout::overlay`, `page` routing); the regions path is `routeInputs` (`regions`
+routing). The stamps, all of `std::chrono::steady_clock`, from the injection:
+
+- **received by the system**: a low-level mouse hook, on a thread of its own, saw the event. Windows dates it only to the
+  millisecond of its tick count, so the stamp is taken in the hook;
+- **received by the window**: the interface thread took the message from its queue;
+- **delivered**: the engine's side changed the settings of the scene;
+- **submitted** and **finished**: the first frame made with them, by the Vulkan engine of the example at 60 Hz, then its
+  completion by the GPU, seen by the CPU;
+- **shown**: the first update of the desktop that holds that frame, read by desktop duplication with the marker of the frame
+  (the [measured modes](NATIVE_RENDERING_WINDOWS.md#measuring-the-window) use the same). It is the composition of the desktop,
+  **not the light of the panel**: Windows gives no stamp of that.
+
+Intel Iris Plus 655 (Core i5-8279U, 16 GB, driver 31.0.101.2146, Vulkan 1.3.215), Windows 11 build 26200.10253, the desktop
+composed by DWM on one screen of 1920 x 1080 at 120 Hz turned upright, scale 1, WebView2 runtime 159.0.4402.78, MSVC
+14.52.37025 in Release, balanced power plan, 2026-12-27, the machine left alone (its load was not recorded). Milliseconds from
+the injection, p50 / p95 / p99, second of two runs; 100 presses in a cell, 20 with the page blocked, after 10 discarded:
+
+| path | page | received by the system | received by the window | delivered to the engine | frame submitted | frame finished by the GPU | shown on the desktop | late | lost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| toolkit | idle | 0.1 / 0.4 / 1.0 | 0.8 / 1.5 / 2.1 | 0.8 / 1.5 / 2.1 | 9.0 / 17.0 / 17.6 | 11.5 / 19.5 / 20.2 | 19.5 / 27.8 / 28.3 | 0 | 0 |
+| toolkit | animated | 0.1 / 0.7 / 0.9 | 0.9 / 1.7 / 1.9 | 0.9 / 1.7 / 1.9 | 8.0 / 16.0 / 18.0 | 11.1 / 19.7 / 22.2 | 19.5 / 28.2 / 29.7 | 0 | 0 |
+| toolkit | blocked 1 s | 0.2 / 0.3 / 10.0 | 0.8 / 1.2 / 10.7 | 0.8 / 1.2 / 10.7 | 5.9 / 17.0 / 18.0 | 8.2 / 19.3 / 20.1 | 16.2 / 26.9 / 27.0 | 0 | 0 |
+| page | idle | 6.2 / 9.9 / 10.5 | 6.8 / 10.5 / 11.1 | 12.5 / 16.6 / 18.1 | 21.3 / 29.1 / 29.5 | 24.3 / 32.4 / 32.8 | 27.2 / 34.6 / 36.4 | 0 | 0 |
+| page | animated | 7.1 / 10.2 / 10.6 | 7.4 / 10.5 / 11.0 | 12.3 / 16.8 / 18.6 | 22.7 / 29.0 / 29.5 | 25.8 / 32.1 / 32.6 | 27.8 / 34.0 / 35.0 | 0 | 0 |
+| page | blocked 1 s | 5.7 / 9.3 / 9.7 | 6.4 / 9.9 / 10.4 | 790.1 / 790.9 / 791.6 | 801.0 / 806.0 / 806.4 | 804.3 / 809.3 / 809.8 | 806.9 / 818.7 / 819.2 | 0 | 0 |
+| regions | idle | 0.1 / 0.6 / 3.4 | 0.8 / 1.5 / 5.2 | 0.9 / 1.6 / 5.3 | 9.0 / 16.9 / 18.0 | 12.1 / 20.1 / 21.2 | 14.6 / 28.0 / 30.5 | 0 | 0 |
+| regions | animated | 0.1 / 0.6 / 0.8 | 0.7 / 1.4 / 1.6 | 0.8 / 1.5 / 1.7 | 10.0 / 16.0 / 17.0 | 12.9 / 19.0 / 19.9 | 14.8 / 21.8 / 22.1 | 0 | 0 |
+| regions | blocked 1 s | 0.2 / 4.5 / 9.4 | 0.7 / 5.0 / 10.1 | 0.8 / 5.0 / 10.2 | 12.9 / 15.9 / 15.9 | 15.8 / 18.8 / 19.0 | 18.3 / 27.9 / 28.5 | 0 | 0 |
+
+Every press counted was dated on the desktop. In the first run, delivery differed by at most 1.2 ms at p50, the submission of
+the frame by at most 5.2 ms and the desktop by at most 5.9 ms: the last two depend on how the frames of the engine fall with
+the presses and with the composition. The router, on this machine: `publish` 2.4 µs at p50 and 5.6 µs at p99 with 256 regions,
+0.5 µs to find that none matches.
+
+Two things these figures show and the campaign does not explain. The page path is seen by the system's hook 4 to 7 ms after the
+injection at p50, against 0.1 to 0.2 ms for the two others, and delivery follows about 6 ms later with a free page. And a p99
+of delivery reaches 5 to 11 ms in some toolkit and regions cells, already at the hook.
+
 ## Following a panel during its transition, on Linux
 
 `publishRegions(webFront, {follow: 'animations'})` publishes the regions at each frame while a panel moves, so that the engine
@@ -121,8 +171,9 @@ Not measured: more panels, a page with many elements, the cost of the glass for 
 ## What it says, and what it does not
 
 * **Delivery is what routing changes.** On macOS, toolkit and regions deliver within the measure's resolution (under 0.05 ms)
-  whatever the page does; on Linux, as soon as the window has the event, 0.4 ms after the compositor made it.
-  The page path waits for the page: 7 to 8 ms at p50 on macOS and half a millisecond on Linux when the page is free, the rest of
+  whatever the page does; on Linux, as soon as the window has the event, 0.4 ms after the compositor made it; on Windows, under
+  1 ms after the injection at p50.
+  The page path waits for the page: 7 to 8 ms at p50 on macOS, half a millisecond on Linux and 12 to 14 ms on Windows when the page is free, the rest of
   the block when its script holds the process.
 * **The 60 Hz frame pipeline dominates** what follows delivery.
 * On macOS, toolkit frames are submitted sooner than the two overlay paths; on Linux they are not. That difference is between a panel and an overlay window, not
@@ -135,4 +186,4 @@ Not measured: more panels, a page with many elements, the cost of the glass for 
 * macOS gives no stamp for the reception of an event by the application and none for the display of a frame: the
   injection stands for the first and the GPU's completion for the last (the program prints this under its title). The compositor
   and the drivers are those of the machine named above; the commands are the ones of this page.
-* Not measured: real devices, a display, touch and pen, and Windows (its adapter can use the same scenarios).
+* Not measured: real devices, the light of a panel, touch and pen.
