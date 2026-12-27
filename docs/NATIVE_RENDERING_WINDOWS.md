@@ -136,9 +136,10 @@ $env:WEBFRONT_DISPLAY_KIND = "physical"
 3) the engine's stamps, a camera change posted every 100 ms, the time the GPU ran each command buffer (timestamp queries) and, for
 each frame, when the composed desktop first showed it. `--output` writes `<mode>.json` and `<mode>.csv` in the format of
 [the presentation measure](PRESENTATION_MEASURE.md). `--mode` chooses the layout: `panel` (the default), `static-hud` or
-`animated-hud` (the page over the scene; 77 where `qualifyOverlay()` refuses it), or `engine-only`, a window with no web view at
-all. The scene has the same size in each, 1100x640 or that of `--size WxH`, unless the window does not fit the monitor: Windows
-then reduces it, and the summary gives the size that was drawn. The measure starts once the page is loaded. `--block-js` makes the page's script loop for one second in the middle of the
+`animated-hud` (the page over the scene; 77 where `qualifyOverlay()` refuses it), or `engine-only`, a window with no web view
+(the runtime must be installed all the same: this adapter lends no surface without it). The scene has the same size in each: that of `--size WxH`, and a run whose monitor
+cannot show it whole is refused; without the option, 1100x640 or what Windows makes of it on a narrower monitor, which the
+summary gives. The measure starts once the page is loaded. `--block-js` makes the page's script loop for one second in the middle of the
 run, and `--minimize` minimizes the window for one second; one at a time. A session that shows no window (locked, or a window over
 the scene) measures nothing and exits with 77; during a run, the summary counts the looks that found the scene covered. A run
 without display times, or whose capture stopped before its end, writes its report and also exits with 77.

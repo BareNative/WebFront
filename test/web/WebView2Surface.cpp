@@ -875,6 +875,14 @@ int measuredModes() {
                 "the scene of " + name + " has not the size asked for");
         require(std::filesystem::exists(folder / (name + ".csv")), "no samples for " + name);
     }
+    // A size the monitor cannot show is refused: the run would measure another scene.
+    const auto oversized = nativerender::runWinWindow(1,
+                                                      1,
+                                                      60,
+                                                      {},
+                                                      nativerender::VulkanEngine::Shading::gpu,
+                                                      {.report = true, .mode = nativerender::Mode::engineOnly, .sceneWidth = 20000, .sceneHeight = 320});
+    require(oversized == 1 || oversized == 77, "a scene wider than the monitor was measured: status " + std::to_string(oversized));
     if (undated)
         throw Skip{"a mode could not be measured on this display (above)"};
     return 0;
