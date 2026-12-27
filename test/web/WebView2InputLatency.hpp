@@ -309,8 +309,8 @@ inline std::string measurePath(Path path, int samples, int blockedSamples, std::
         window->routeInputs({.router = &router, .synchronize = {}});
     }
 
-    SystemStamp system;
-    const auto  hook = SetWindowsHookExW(WH_GETMESSAGE, &windowStamp, nullptr, GetCurrentThreadId());
+    std::optional<SystemStamp> system{std::in_place};
+    const auto                 hook = SetWindowsHookExW(WH_GETMESSAGE, &windowStamp, nullptr, GetCurrentThreadId());
     if (!hook)
         return "the message hook was refused";
     nativerender::DesktopCapture capture{scene, [&](std::uint64_t sequence, std::int64_t at) {
@@ -417,6 +417,7 @@ inline std::string measurePath(Path path, int samples, int blockedSamples, std::
     capture.stop();
     uncaptured = capture.report().unavailable;
     UnhookWindowsHookEx(hook);
+    system.reset();  // its thread reads what is cleared below: joined first
     window->routeInputs({});
     if (path == Path::toolkit)
         SetWindowLongPtrW(scene, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(watched().sceneProcedure));
@@ -435,7 +436,6 @@ inline int run(int samples) {
     std::cout << "input latency, ms from the injected press (p50 / p95 / p99); " << samples << " samples, a fifth of that with the page blocked\n"
               << "the press is injected by SendInput, not made by a device; shown: the first update of the desktop with the answering frame\n";
     std::vector<std::string> rows;
-    std::string              unobserved;  ///< Why the desktop was not captured, when it was not.
     for (const auto path : {Path::toolkit, Path::page, Path::regions}) {
         std::vector<Cell> cells;
         std::string       uncaptured;
@@ -445,7 +445,7 @@ inline int run(int samples) {
             return 1;
         }
         if (!uncaptured.empty())
-            unobserved = uncaptured;
+            std::cout << toString(path) << ": the desktop could not be captured (" << uncaptured << "), no display time for this path\n";
         for (std::size_t load = 0; load < cells.size(); ++load) {
             auto&      cell   = cells[load];
             const auto column = [](std::vector<double>& values) {
@@ -464,8 +464,6 @@ inline int run(int samples) {
                  "shown on the desktop | dated | late | lost | page says |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n";
     for (const auto& row : rows)
         std::cout << row << '\n';
-    if (!unobserved.empty())
-        std::cout << "the desktop could not be captured (" << unobserved << "): the display times are not measured\n";
     measureRouter();
     return 0;
 }
