@@ -174,7 +174,7 @@ for the others) while the duplication of the desktop saw 60 changes a second. It
 ## What was validated
 
 Machine: Windows 11 Pro for Workstations 10.0.22631, NVIDIA GeForce RTX 4060 Ti (driver 32.0.16.1742), WebView2 runtime
-159.0.4402.55, one monitor at 96 dpi (scale 1). Tests in `test/web/WebView2Surface.cpp`, each a real window with a real scene
+159.0.4402.55, one monitor at 96 dpi (scale 1). A second machine is [below](#on-an-intel-gpu). Tests in `test/web/WebView2Surface.cpp`, each a real window with a real scene
 window and the real WebView2, and the real Vulkan engine where a frame is needed.
 
 | Mode (`ctest -R WebView2Surface`) | What it proves |
@@ -198,11 +198,21 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 | `command` | the page of the example, served by a real WebFront application to the web view the window mounted, proves it is that view and sets the camera of the controls; a value out of range rejects the page's Promise and changes nothing |
 | `absent` | no WebView2 runtime (simulated): the window offers nothing and says so, `negotiate()` carries the sentence, the attachment fails as a refusal of the capabilities |
 
+### On an Intel GPU
+
+The same tests on an Intel Iris Plus 655 (Core i5-8279U, driver 31.0.101.2146, Vulkan 1.3), Windows 11 build 26200, WebView2
+runtime 159.0.4402.78, on 2026-12-27: `gpu-frame` passes, so the compute shader draws the reference scene there too, and so do
+the other modes, with three exceptions:
+
+- `target-lost` hangs at each run (#1274);
+- `display-times` skipped: Windows declares the monitor of that machine as rotated;
+- `overlay-qualify` failed once in four runs, on a measure of the overlay that took more than the 3 s it allows.
+
 What this does not prove:
 
 - These tests count frames, not a latency or a displayed rate: those are in the [campaign on a real screen](#campaign-on-a-real-screen).
 - A move between monitors of different DPI, a change of DPI by the system, touch input, a refresh rate other than the monitor's
   and a monitor that goes away.
-- The compute shader on a GPU other than the RTX 4060 Ti.
+- The compute shader on an AMD GPU.
 - A Direct3D engine, and routing by regions over the page (the overlay itself is [NATIVE_RENDERING_WINDOWS_OVERLAY](NATIVE_RENDERING_WINDOWS_OVERLAY.md), regions are #902).
 - A run on a GitHub-hosted runner: those have no GPU, so the Vulkan modes skip there (exit 77) and the others run.
