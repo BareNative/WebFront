@@ -759,9 +759,11 @@ jobs:
         run: |
           set -euo pipefail
           xvfb-run -a python3 test/tools/StartupBenchmark.py --program build-baseline/WebFrontStartupBaseline \
-            --runs 5 --temperature cold --json footprint.json | tee footprint.txt
+            --runs 5 --temperature cold --json footprint.json \
+            --baseline test/tools/startup-baseline/baseline-linux-x86_64.json | tee footprint.txt
           { echo '### Footprint of the smallest window (Linux x86-64, Xvfb)'; echo; echo '```'; cat footprint.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Retain the figures
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: footprint-linux-x86_64

@@ -1,4 +1,5 @@
 """The parsing and aggregation of the start-up measurement (#857), without starting an application."""
+import json
 import pathlib
 import sys
 import tempfile
@@ -58,6 +59,32 @@ class Series(unittest.TestCase):
     def test_defaults_await_the_window_and_the_first_content(self):
         args = bench.parse_arguments(["--program", "x"])
         self.assertEqual(args.until, ["window shown", "page first contentful paint"])
+
+
+class Baseline(unittest.TestCase):
+    limits = {"programBytes": {"value": 1000, "tolerance": 0.10}, "totalPssKiB": {"value": 200, "tolerance": 0.20}}
+
+    def result(self, size, pss):
+        memory = {} if pss is None else {"total": {"pss": pss}}
+        return {"programBytes": size, "series": {"cold": {"memoryKiB": memory}}}
+
+    def test_figures_within_the_tolerance_pass(self):
+        lines, over = bench.compare(self.result(1100, 240), self.limits)
+        self.assertFalse(over)
+        self.assertEqual(len(lines), 2)
+
+    def test_a_figure_over_its_limit_fails(self):
+        for size, pss in ((1101, 200), (1000, 241)):
+            self.assertTrue(bench.compare(self.result(size, pss), self.limits)[1])
+
+    def test_a_figure_that_was_not_measured_fails(self):
+        self.assertTrue(bench.compare(self.result(1000, None), self.limits)[1])
+        self.assertTrue(bench.compare({"programBytes": 1000, "series": {}}, self.limits)[1])
+
+    def test_the_committed_baseline_is_complete(self):
+        path = pathlib.Path(__file__).parent / "startup-baseline" / "baseline-linux-x86_64.json"
+        baseline = json.loads(path.read_text(encoding="utf-8"))
+        self.assertFalse(bench.compare(self.result(baseline["programBytes"]["value"], baseline["totalPssKiB"]["value"]), baseline)[1])
 
 
 if __name__ == "__main__":

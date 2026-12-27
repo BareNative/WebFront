@@ -249,6 +249,7 @@ def parse_arguments(arguments=None):
     parser.add_argument("--until", action="append", help="milestone to wait for (default: window shown, and the page's first contentful paint)")
     parser.add_argument("--env", action="append", default=[], metavar="NAME=VALUE")
     parser.add_argument("--json", help="write the result to this file")
+    parser.add_argument("--baseline", help="compare the cold series with this file, and exit 1 when a figure is over its limit")
     parser.add_argument("argument", nargs="*", help="arguments of the program, after --")
     args = parser.parse_args(arguments)
     if args.runs < 1:
@@ -257,8 +258,31 @@ def parse_arguments(arguments=None):
     return args
 
 
+def compare(result, baseline):
+    """The lines that compare a result with a baseline, and whether a figure is over its tolerance. A figure that the
+    result does not have is over it: a comparison that measured nothing must not pass."""
+    series = result["series"].get("cold", {})
+    measured = {"programBytes": result.get("programBytes"),
+                "totalPssKiB": series.get("memoryKiB", {}).get("total", {}).get("pss")}
+    lines, over = [], False
+    for name, value in measured.items():
+        expected = baseline[name]["value"]
+        limit = expected * (1 + baseline[name]["tolerance"])
+        if value is None:
+            lines.append(f"{name}: not measured")
+            over = True
+            continue
+        verdict = "over its limit" if value > limit else "within its limit"
+        over = over or value > limit
+        lines.append(f"{name}: {value:.0f}, baseline {expected} ({(value - expected) / expected:+.1%}), {verdict} of {limit:.0f}")
+    return lines, over
+
+
 def main(arguments=None):
     args = parse_arguments(arguments)
+    baseline = None
+    if args.baseline:
+        baseline = json.loads(pathlib.Path(args.baseline).read_text(encoding="utf-8"))
     program = os.path.abspath(args.program)
     environment = dict(os.environ)
     environment.update(entry.split("=", 1) for entry in args.env)
@@ -273,6 +297,10 @@ def main(arguments=None):
             print(table(temperature, series), flush=True)
     if args.json:
         pathlib.Path(args.json).write_text(json.dumps(result, indent=1) + "\n")
+    if baseline:
+        lines, over = compare(result, baseline)
+        print("\n".join(["against " + args.baseline, *lines]), flush=True)
+        return 1 if over else 0
     return 0
 
 
