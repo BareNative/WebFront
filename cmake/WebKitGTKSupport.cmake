@@ -149,6 +149,13 @@ function(webfront_add_webkitgtk_tests)
             set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
             set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "WEBFRONT_TEST_SHARED_DISPLAY=0" "WEBFRONT_TEST_OVERLAY=require")
         endforeach()
+        # The window goes from one monitor of the compositor to another, whose scale changes and which goes away (#932).
+        add_test(NAME WebKitGTKSurfaceShell-change-monitor COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithGnomeShell.sh" --two-monitors
+            "$<TARGET_FILE:webkitgtk_surface>" change-monitor)
+        webfront_set_browser_test_properties(WebKitGTKSurfaceShell-change-monitor "${source}" 60)
+        webfront_configure_webkitgtk_test(WebKitGTKSurfaceShell-change-monitor)
+        set_tests_properties(WebKitGTKSurfaceShell-change-monitor PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+        set_property(TEST WebKitGTKSurfaceShell-change-monitor APPEND PROPERTY ENVIRONMENT "WEBFRONT_TEST_SHARED_DISPLAY=0")
         set_property(TEST WebKitGTKSurface-absent APPEND PROPERTY ENVIRONMENT "DISPLAY=" "WAYLAND_DISPLAY=")
         # The example's Linux stage in that window: its Vulkan engine and its page (#930). Vulkan is loaded at run time; only the headers
         # are needed to build.

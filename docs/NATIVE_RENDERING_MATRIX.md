@@ -58,8 +58,8 @@ tree are simulated by a headless GNOME Shell ([the cases](NATIVE_RENDERING_LINUX
 | Page script blocked for 1 s, panel | demonstrated: 60 frames reached the desktop during the second at 60 Hz, 120 at 120 Hz | demonstrated: 60 frames displayed during the second (50 to 56 with the CPU engine) | not tested |
 | Page script blocked for 1 s, HUD | demonstrated: 120 frames reached the desktop during the second at 120 Hz, static and animated | only with the tests' setting | demonstrated: the engine presents and GTK shows new images |
 | Minimised or hidden | demonstrated: not presentable, borrows refused, same generation on return; 1.1 to 1.2 s without a new frame for a window minimized about 1 s | demonstrated: 0.5 s without a new frame (about 1 s with the CPU engine) for a window miniaturized about 1 s, then presentation resumes | not tested |
-| Move to another screen, monitor removed | not tested (one monitor; the test and `--change-screen` need a second one) | not tested (one screen; the test and `--change-screen` need a second one) | not tested |
-| Scale other than 1 | not tested | demonstrated (Retina, 2) | not tested |
+| Move to another screen, monitor removed | not tested (one monitor; the test and `--change-screen` need a second one) | not tested (one screen; the test and `--change-screen` need a second one) | simulated: two virtual monitors of a headless GNOME Shell, at 60 and 120 Hz; not on screens |
+| Scale other than 1 | not tested | demonstrated (Retina, 2) | simulated: a virtual monitor set to scale 2 under the window |
 
 ## Displayed cadence and latency
 

@@ -388,6 +388,12 @@ skip (code 77) where `gnome-shell`, `gdbus` or `dbus-run-session` is missing. By
 test/tools/WithGnomeShell.sh build-gtk/test/web/webkitgtk_surface input-regression-regions
 ```
 
+`WebKitGTKSurfaceShell-change-monitor` (#932) gives that shell two virtual monitors, one at 60 Hz and one at 120 Hz
+(`WithGnomeShell.sh --two-monitors`). The shell moves the window from one to the other, sets the second one to scale 2, then takes it
+away under the window: the surface stays the same one, its geometry follows the refresh rate and the scale, and a frame is shown
+after each change. No screen is involved: it says nothing of a cadence. A Wayland client cannot place its window, so a measured run has no
+`--change-screen` here.
+
 `--unsafe-mode`, which lets the test ask for events, is only ever given to that private shell: never run a desktop with it.
 
 `input-regression`, `-overlay` and `-regions` play the [common input page](NATIVE_RENDERING.md#the-input-regression-page) with

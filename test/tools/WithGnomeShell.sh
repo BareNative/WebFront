@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # Runs a command as a Wayland client of a headless GNOME Shell of its own, which makes real input events on request
-# (test/web/ShellPointer.hpp): WithGnomeShell.sh [--xwayland] <command> [arguments...]. Status 77 where GNOME Shell is missing.
+# (test/web/ShellPointer.hpp): WithGnomeShell.sh [--xwayland | --two-monitors] <command> [arguments...]. Status 77 where GNOME
+# Shell is missing.
+# With --two-monitors the shell has a second virtual monitor, at 120 Hz beside the one at 60 Hz.
 # With --xwayland the command also has an X server of its own, drawn by the shell: unlike Xvfb, it presents the images of a GPU.
 set -euo pipefail
 xwayland=
 if [[ ${1-} == --xwayland || (${1-} == --inside && ${2-} == --xwayland) ]]; then
     xwayland=Xwayland
+fi
+second=()
+if [[ ${1-} == --two-monitors || (${1-} == --inside && ${2-} == --two-monitors) ]]; then
+    second=(--virtual-monitor 1600x1000@120)
 fi
 for tool in gnome-shell gdbus dbus-run-session $xwayland; do
     if ! command -v "$tool" > /dev/null; then
@@ -31,7 +37,7 @@ if [[ ${1-} != --inside ]]; then
     exit
 fi
 shift
-if [[ -n $xwayland ]]; then
+if [[ -n $xwayland || ${#second[@]} -gt 0 ]]; then
     shift
 fi
 # The shell talks to the system bus at start-up. A container without one gets a private bus in its place: nothing answers
@@ -42,7 +48,7 @@ if [[ ! -S /run/dbus/system_bus_socket ]]; then
     trap 'kill "$(cat "$XDG_RUNTIME_DIR/system-bus.pid")" 2>/dev/null || true' EXIT
 fi
 "$(command -v gnome-shell)" --headless --unsafe-mode --no-x11 --wayland-display=webfront-shell \
-    --virtual-monitor 1920x1200@60 > "$XDG_RUNTIME_DIR/shell.log" 2>&1 &
+    --virtual-monitor 1920x1200@60 "${second[@]}" > "$XDG_RUNTIME_DIR/shell.log" 2>&1 &
 shell=$!
 xserver=
 stop() {

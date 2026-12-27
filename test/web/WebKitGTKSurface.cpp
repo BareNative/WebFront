@@ -5,7 +5,8 @@
 // WebFront — tests/web
 // Role: A real GTK 4 window with a WebKitGTK 6 view lends a surface of images to the graphics contract (ADR-031, #930).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes conformance, window-controls, no-resolution, cpu-copy, import-refused, import-dmabuf, absent; exit 77 when the machine lacks what a mode proves
+// LLM: modes conformance, window-controls, no-resolution, cpu-copy, import-refused, import-dmabuf, change-monitor (under a private GNOME Shell), absent;
+// exit 77 when the machine lacks what a mode proves
 
 #include "InputRegression.hpp"
 #include "ShellPointer.hpp"
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -769,9 +771,11 @@ public:
         sink     = static_cast<gtk::GenerationSink*>(surface.handle);
         geometry = surface.geometry;
         release  = std::move(surface.release);
+        ++announced;
         return gfx::Generation{1};
     }
     gfx::SessionResult surfaceLost(gfx::Generation, std::string) override {
+        ++lost;
         return {};
     }
     gfx::SessionResult surfaceFailed(std::string, gfx::CreationTicket) override {
@@ -794,6 +798,7 @@ public:
     gtk::GenerationSink*         sink{nullptr};
     std::optional<gfx::Geometry> geometry;
     std::function<void()>        release;
+    int                          announced{0}, lost{0};
 };
 
 /// Full screen and back, the title, the theme and the native handle (#1051). A window covers its monitor only under a
@@ -866,6 +871,88 @@ int windowControls() {
     window->setFullscreen(true);
     window->setTitle("gone");
     require(!window->renderContent(std::chrono::milliseconds(100)), "a closed window gave a content");
+    if (events->release)
+        events->release();
+    return 0;
+}
+
+/// The window goes to another monitor of the compositor and back, the scale of its monitor changes, and its monitor goes away: the
+/// surface stays the same one, its geometry follows, and frames are still shown. The monitors are virtual: no screen is measured.
+int changeMonitor() {
+    if (!std::getenv("WEBFRONT_TEST_GNOME_SHELL"))
+        throw Skip{"this mode moves a window through the compositor: it runs only under WithGnomeShell.sh --two-monitors"};
+    gtk::Options options;
+    options.width   = 600;
+    options.height  = 400;
+    auto window     = gtk::Window::create(options);
+    auto events     = std::make_shared<Recorded>();
+    auto watching   = window->watch(events);
+    auto compositor = shellinject::Pointer{[&](std::chrono::milliseconds duration) {
+                                               pumpFor(*window, duration);
+                                           },
+                                           {}};
+    window->show();
+    const auto follows = [&](const std::string& what, double hertz, double scale) {
+        const auto reached = [&] {
+            return events->geometry && events->geometry->presentable() && events->geometry->scale == scale
+                   && std::abs(events->geometry->refreshHz.value_or(0) - hertz) < 1;
+        };
+        if (!pumpUntil(*window, reached))
+            throw Failure{what + ": the geometry says " + std::to_string(events->geometry ? events->geometry->refreshHz.value_or(0) : 0) + " Hz at scale "
+                          + std::to_string(events->geometry ? events->geometry->scale : 0)};
+        require(events->announced == 1 && events->lost == 0, what + ": the surface was replaced");
+        const auto                      pixels = events->geometry->pixels();
+        const std::vector<std::uint8_t> image(static_cast<std::size_t>(pixels.width) * static_cast<std::size_t>(pixels.height) * 4, 0x80);
+        const auto                      shown = window->images()->shownFrames();
+        require(events->sink
+                    ->presentCpu({static_cast<std::uint32_t>(pixels.width),
+                                  static_cast<std::uint32_t>(pixels.height),
+                                  static_cast<std::size_t>(pixels.width) * 4,
+                                  image.data()})
+                    .has_value(),
+                what + ": a frame was refused");
+        require(pumpUntil(*window,
+                          [&] {
+                              return window->images()->shownFrames() > shown;
+                          }),
+                what + ": no frame was shown");
+        std::cout << what << ": " << hertz << " Hz, scale " << scale << ", " << pixels.width << "x" << pixels.height << " pixels\n";
+    };
+    const auto move = [&](int monitor) {
+        require(pumpUntil(*window,
+                          [&] {
+                              return compositor.moveToMonitor(monitor);
+                          }),
+                "the window never had the focus of the shell");
+    };
+    const auto configure = [&](const std::vector<std::pair<int, double>>& monitors) {
+        const auto why = compositor.useMonitors(monitors);
+        require(why.empty(), "the compositor refused its monitors: " + why);
+    };
+    require(pumpUntil(*window,
+                      [&] {
+                          return events->sink != nullptr;
+                      }),
+            "no surface was announced");
+    move(0);
+    follows("the first monitor", 60, 1);
+    move(1);
+    follows("the second monitor", 120, 1);
+    configure({
+        {0, 1.0},
+        {1, 2.0}
+    });
+    follows("the second monitor at another scale", 120, 2);
+    configure({
+        {0, 1.0}
+    });
+    follows("the second monitor removed", 60, 1);
+    window->close();
+    require(pumpUntil(*window,
+                      [&] {
+                          return window->closed();
+                      }),
+            "the window did not close");
     if (events->release)
         events->release();
     return 0;
@@ -1113,6 +1200,8 @@ int main(int argc, char** argv) {
             return windowControls();
         if (mode == "no-resolution")
             return noResolution();
+        if (mode == "change-monitor")
+            return changeMonitor();
         // Under a private GNOME Shell the events are the compositor's (WithGnomeShell.sh).
         const bool shell = std::getenv("WEBFRONT_TEST_GNOME_SHELL") != nullptr;
         if (mode == "input-regression")
@@ -1143,7 +1232,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         std::cerr << "usage: webkitgtk_surface "
-                     "conformance|conformance-overlay|overlay|window-controls|no-resolution|overlay-live|input-regression|input-regression-overlay|input-"
+                     "conformance|conformance-overlay|overlay|window-controls|no-resolution|change-monitor|overlay-live|input-regression|input-regression-"
+                     "overlay|input-"
                      "regression-regions|"
                      "close|cpu-copy|"
                      "import-refused|import-"
