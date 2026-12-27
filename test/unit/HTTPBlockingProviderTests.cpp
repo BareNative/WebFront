@@ -231,6 +231,18 @@ struct PlainFS {
     }
 };
 
+/// A provider of the application built over a Multi, with its own open(): it has given no agreement.
+using SlowMulti = fs::Multi<SlowFS>;
+struct DerivedFS : SlowMulti {
+    using SlowMulti::SlowMulti;
+};
+
+const Scenario derivedProviders{"A class derived from fs::Multi does not inherit the agreement of its providers", [] {
+                                    const std::filesystem::path path{"any.txt"};
+                                    require(fs::opensMayWait(SlowMulti{std::filesystem::path{}}, path));
+                                    require(!fs::opensMayWait(DerivedFS{std::filesystem::path{}}, path));
+                                }};
+
 const Scenario threadOfProviders{"A provider is called off the server's thread only when it declares it may wait", {"direct"}, [] {
                                      using Mixed = fs::Multi<fs::Multi<PlainFS, SlowFS>, fs::IndexFS>;  // nested: each keeps its thread
                                      http::Server<networking::TCPStdnet, Mixed>

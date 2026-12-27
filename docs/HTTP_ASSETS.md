@@ -171,6 +171,7 @@ For a path it answers true to, the server calls `open()`, and reads a file which
 provider shares with the server's thread only what it locks. One that answers true for some paths only
 is still called on the server's thread for the others, possibly during such a call: it accepts two
 calls at once. The providers of an `fs::Multi` inside another keep each its own thread.
+A class derived from `fs::Multi` declares `opensMayWait()` itself: it does not take that of its providers.
 
 The files already opened are meanwhile streamed by two other threads. While such a call waits, the
 bridge, the routes and the providers that do not wait keep being served; other files of providers that

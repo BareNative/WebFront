@@ -206,6 +206,15 @@ concept Provider = requires(T t, std::filesystem::path filename) {
     requires std::constructible_from<T, std::filesystem::path>;
 };
 
+template <Provider... FSs>
+class Multi;
+
+/// Whether `T` is a Multi itself: a class derived from one may answer open() in its own way.
+template <typename T>
+inline constexpr bool isMulti = false;
+template <Provider... FSs>
+inline constexpr bool isMulti<Multi<FSs...>> = true;
+
 /** @brief Whether the server calls `provider.open(path)` on a thread of its own (#1247).
  *
  * By default a provider is only called on the server's thread, where a call that waits, for a slow disk or a share,
@@ -219,22 +228,15 @@ concept Provider = requires(T t, std::filesystem::path filename) {
  */
 template <typename T>
 [[nodiscard]] bool opensMayWait(const T& provider, const std::filesystem::path& path) {
-    if constexpr (requires {
-                      { provider.opensMayWait(path) } -> std::convertible_to<bool>;
-                  })
+    if constexpr (isMulti<T>)
+        return provider.anyMayWait(path);
+    else if constexpr (requires {
+                           { provider.opensMayWait(path) } -> std::convertible_to<bool>;
+                       })
         return provider.opensMayWait(path);
     else
         return false;
 }
-
-template <Provider... FSs>
-class Multi;
-
-/// Whether `T` is a Multi itself: a class derived from one may answer open() in its own way.
-template <typename T>
-inline constexpr bool isMulti = false;
-template <Provider... FSs>
-inline constexpr bool isMulti<Multi<FSs...>> = true;
 
 namespace detail {
 template <typename T>
@@ -257,8 +259,9 @@ public:
         return openFile<FSs...>(filename);
     }
 
-    /// Whether any provider may wait for `path`: what a Multi inside another one declares.
-    [[nodiscard]] bool opensMayWait(const std::filesystem::path& path) const {
+    /// Whether any provider may wait for `path`. Not named opensMayWait: a class derived from a Multi, whose open() is
+    /// its own, would inherit an agreement it never gave; it declares opensMayWait itself.
+    [[nodiscard]] bool anyMayWait(const std::filesystem::path& path) const {
         return (fs::opensMayWait(static_cast<const FSs&>(*this), path) || ...);
     }
 
