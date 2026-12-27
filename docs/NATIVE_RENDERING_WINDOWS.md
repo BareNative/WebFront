@@ -123,7 +123,7 @@ Prerequisites: Windows 10 or later, the WebView2 Evergreen runtime, a Vulkan dri
 a window), and the Vulkan headers at build time. The window is the [stage common to the three
 systems](NATIVE_RENDERING_EXAMPLE.md#the-window), whose engine gives its images to
 [`VulkanPresenter`](NATIVE_RENDERING.md#presenting-from-vulkan); `--report` and `--cpu` run the Windows stage of the measures
-(`WinWindow.hpp`), beside the scene only. Without the runtime or a Vulkan device the example exits with 77 and says which.
+(`WinWindow.hpp`), in [any of the four modes](#measuring-the-window). Without the runtime or a Vulkan device the example exits with 77 and says which.
 
 ## Measuring the window
 
@@ -134,8 +134,12 @@ $env:WEBFRONT_DISPLAY_KIND = "physical"
 
 `--report` puts the window above the others, keeps the display on, warms up for one second, then records for `--seconds` (at least
 3) the engine's stamps, a camera change posted every 100 ms, the time the GPU ran each command buffer (timestamp queries) and, for
-each frame, when the composed desktop first showed it. `--output` writes `panel.json` and `panel.csv` in the format of
-[the presentation measure](PRESENTATION_MEASURE.md). `--block-js` makes the page's script loop for one second in the middle of the
+each frame, when the composed desktop first showed it. `--output` writes `<mode>.json` and `<mode>.csv` in the format of
+[the presentation measure](PRESENTATION_MEASURE.md). `--mode` chooses the layout: `panel` (the default), `static-hud` or
+`animated-hud` (the page over the scene; 77 where `qualifyOverlay()` refuses it), or `engine-only`, a window with no web view
+(the runtime must be installed all the same: this adapter lends no surface without it). The scene has the same size in each: that of `--size WxH`, and a run whose monitor
+cannot show it whole is refused; without the option, 1100x640 or what Windows makes of it on a narrower monitor, which the
+summary gives. The measure starts once the page is loaded. `--block-js` makes the page's script loop for one second in the middle of the
 run, and `--minimize` minimizes the window for one second; one at a time. A session that shows no window (locked, or a window over
 the scene) measures nothing and exits with 77; during a run, the summary counts the looks that found the scene covered. A run
 without display times, or whose capture stopped before its end, writes its report and also exits with 77.
@@ -199,6 +203,7 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 | `gpu-frame` | what the compute shader draws is what `boing::pixel()` computes, for the opaque ball and for the glass one under load |
 | `present-cpu` | as `present`, with the CPU ray tracing |
 | `display-times` | the GPU times every frame, and a duplication of the desktop sees most of 30 frames, after their submission and in their order (skips without a visible window or where the desktop cannot be duplicated) |
+| `measured-modes` | the measured window runs for a second in each of its four modes, with a scene of the size asked for, and names its files after the mode |
 | `present` | 12 frames of the example engine complete on the GPU and the swapchain accepts them; the engine's swapchain and the surface are destroyed before the window; everything is given back |
 | `swapchain` | the window is resized while frames are presented: a swapchain is made at each size and no frame fails |
 | `close-in-flight` | a command that waits on the GPU (a `VkEvent` the test sets) is in flight when the window closes: the lease stops being current, the session detaches, the scene window is **not** destroyed and `awaitIdle` times out; once the command completes the window is released exactly once |
