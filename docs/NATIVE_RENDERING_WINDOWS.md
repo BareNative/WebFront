@@ -107,6 +107,10 @@ its frames with the reason, and the engine never changes to the CPU by itself. T
 and swapchain are destroyed after the device went idle, at `retire()` or when the engine is given another window. A frame ends
 when its fence signals. "Presented" counts the presentations that the swapchain accepted, **not** frames seen on a screen.
 
+An engine that waits for the time of its next frame needs a finer timer than the one Windows gives by default, whose steps last up
+to 15.6 ms: the thread of the example (`Presenter.hpp`) holds `timeBeginPeriod(1)` while it runs (`FineTimer.hpp`). Without it, a
+run that asked for 120 frames a second displayed 96 to 101 on a 120 Hz screen.
+
 ## The example
 
 ```powershell

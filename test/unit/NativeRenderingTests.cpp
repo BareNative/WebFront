@@ -555,6 +555,38 @@ const Scenario surfaceRevokedWhileFrameIsPrepared{"A surface revoked while the f
                                                       });
                                                   }};
 
+const Scenario presenterHoldsItsPace{"The engine thread holds a pace of 120 frames a second, whatever the steps of the system's timer",
+                                     {"native-rendering"},
+                                     [] {
+                                         TestLoop loop;
+                                         auto     container = TestContainer::make();
+                                         auto     session   = Session::attach(loop.executor(), container, options());
+                                         require(session.has_value());
+                                         SimulatedEngine engine{false, 1ms};
+                                         Controls        controls;
+                                         auto            settings = quickly();
+                                         settings.frameInterval   = std::chrono::microseconds{8333};
+                                         Presenter presenter{session->surface(), engine, controls, settings};
+                                         presenter.start();
+                                         require(container->present().has_value());
+                                         loop.runUntilIdle();
+                                         // 300 ms hold 36 frames, or 19 by steps of 15.6 ms. A loaded machine gets several tries; one that holds is enough.
+                                         std::uint32_t best = 0;
+                                         for (int attempt = 0; attempt < 10 && best < 30; ++attempt) {
+                                             const auto from  = presenter.telemetry().submitted;
+                                             const auto began = std::chrono::steady_clock::now();
+                                             std::this_thread::sleep_for(300ms);
+                                             const auto frames = presenter.telemetry().submitted - from;
+                                             const auto took   = std::chrono::steady_clock::now() - began;
+                                             best              = std::max(best, static_cast<std::uint32_t>(frames * 300ms / took));
+                                         }
+                                         check(presenter.stop(5s));
+                                         require(best >= 30);
+                                         require(best <= 40);
+                                         require(container->close());
+                                         loop.runUntilIdle();
+                                     }};
+
 namespace {
 struct RecordingUI {
     struct Calls {
