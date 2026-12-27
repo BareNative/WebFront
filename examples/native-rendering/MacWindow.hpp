@@ -25,6 +25,7 @@
     #include <algorithm>
     #include <atomic>
     #include <chrono>
+    #include <cmath>
     #include <condition_variable>
     #include <cstdio>
     #include <functional>
@@ -43,10 +44,11 @@ namespace nativerender {
 
 /// @brief What a run of the window measures, beside what it always prints (docs/PRESENTATION_MEASURE.md).
 struct MacMeasure {
-    bool        report{false};    ///< Print the intervals and the latency of a measured window that starts after a warm-up of 1 s.
-    std::string output{};         ///< Empty, or a directory where the summary (JSON) and the samples (CSV) are written.
-    bool        blockJs{false};   ///< The page's script loops for 1 s in the middle of the window.
-    bool        minimize{false};  ///< The window is miniaturized for 1 s in the middle of the window.
+    bool        report{false};        ///< Print the intervals and the latency of a measured window that starts after a warm-up of 1 s.
+    std::string output{};             ///< Empty, or a directory where the summary (JSON) and the samples (CSV) are written.
+    bool        blockJs{false};       ///< The page's script loops for 1 s in the middle of the window.
+    bool        minimize{false};      ///< The window is miniaturized for 1 s in the middle of the window.
+    bool        changeScreen{false};  ///< The window spends 1 s of the middle of the window on another screen.
 };
 
 namespace macstage {
@@ -82,7 +84,27 @@ struct Disturbance {
     std::string  what{};                 ///< Empty: nothing.
     std::int64_t from{0}, to{0};         ///< On the presenter's steady clock.
     unsigned     samples{0}, hidden{0};  ///< Looks at the window, and those that found it unseen for no reason of the run.
+    std::string  screen{};               ///< The other screen, as the published geometry gave it there.
 };
+
+/// An NSScreen the window is not on, null when there is none.
+inline id anotherScreen(webfront::frontend::cocoasurface::Window& window) {
+    namespace cocoa    = webfront::frontend::cocoasurface;
+    const auto screens = cocoa::msg(cocoa::classNamed("NSScreen"), "screens");
+    const auto here    = cocoa::msg(window.nativeWindow(), "screen");
+    const auto count   = cocoa::msg<unsigned long>(screens, "count");
+    for (unsigned long index = 0; index < count; ++index)
+        if (const auto screen = cocoa::msg(screens, "objectAtIndex:", index); !cocoa::msg<BOOL>(screen, "isEqual:", here))
+            return screen;
+    return nullptr;
+}
+
+/// Puts the top left of the window at that of the visible part of `screen`.
+inline void moveToScreen(webfront::frontend::cocoasurface::Window& window, id screen) {
+    namespace cocoa  = webfront::frontend::cocoasurface;
+    const auto frame = cocoa::rectOf(screen, "visibleFrame");
+    cocoa::msg<void, CGPoint>(window.nativeWindow(), "setFrameTopLeftPoint:", CGPoint{frame.origin.x, frame.origin.y + frame.size.height});
+}
 
 /// Drives the measured window: a camera change every 100 ms, posted to the controls (not an event of the system), and the
 /// disturbance in its middle. Returns why it could not, empty when it did.
@@ -98,6 +120,9 @@ inline std::string measuredWindow(webfront::frontend::cocoasurface::Window& wind
     const auto finish  = began + length;
     const auto middle  = began + length / 2 - 500ms;
     bool       started = false, restored = false;
+    const bool returns = measure.minimize || measure.changeScreen;
+    CGPoint    home{};
+    id         homeScreen = nullptr;  // AppKit keeps the screens; compared only
     for (unsigned step = 0; std::chrono::steady_clock::now() < finish; ++step) {
         if (window.closed())
             return "the window was closed before the end of the measure";
@@ -117,6 +142,15 @@ inline std::string measuredWindow(webfront::frontend::cocoasurface::Window& wind
                 disturbance.what = "the window was miniaturized";
                 disturbance.from = steadyNanoseconds();
                 cocoa::msg<void>(window.nativeWindow(), "miniaturize:", static_cast<id>(nullptr));
+            } else if (measure.changeScreen) {
+                const auto away = anotherScreen(window);
+                if (!away)
+                    return "the other screen went away during the run";
+                home             = cocoa::rectOf(window.nativeWindow(), "frame").origin;
+                homeScreen       = cocoa::msg(window.nativeWindow(), "screen");
+                disturbance.what = "the window was on another screen";
+                disturbance.from = steadyNanoseconds();
+                moveToScreen(window, away);
             }
         }
         window.pumpFor(100ms);
@@ -126,10 +160,19 @@ inline std::string measuredWindow(webfront::frontend::cocoasurface::Window& wind
             ++disturbance.samples;
             disturbance.hidden += window.environment().occluded ? 1U : 0U;
         }
-        if (started && measure.minimize && !restored && std::chrono::steady_clock::now() >= middle + 1s) {
+        if (started && returns && !restored && std::chrono::steady_clock::now() >= middle + 1s) {
             restored       = true;
             disturbance.to = steadyNanoseconds();
-            cocoa::msg<void>(window.nativeWindow(), "deminiaturize:", static_cast<id>(nullptr));
+            if (measure.minimize)
+                cocoa::msg<void>(window.nativeWindow(), "deminiaturize:", static_cast<id>(nullptr));
+            else {
+                if (cocoa::msg<BOOL>(cocoa::msg(window.nativeWindow(), "screen"), "isEqual:", homeScreen))
+                    return "the window did not stay on the other screen";
+                if (const auto& there = window.publishedGeometry())
+                    disturbance.screen = "scale " + std::to_string(there->scale) + ", at most " + std::to_string(std::lround(there->refreshHz.value_or(0)))
+                                         + " Hz";
+                cocoa::msg<void, CGPoint>(window.nativeWindow(), "setFrameOrigin:", home);
+            }
         }
     }
     if (measure.blockJs) {
@@ -169,6 +212,10 @@ inline int runMacWindow(double                                                  
     namespace cocoa = webfront::frontend::cocoasurface;
     using App       = webfront::WebFrontWithFrontend<ServerOnlyFrontend>;
 
+    if (measure.changeScreen && cocoa::msg<unsigned long>(cocoa::msg(cocoa::classNamed("NSScreen"), "screens"), "count") < 2) {
+        std::cerr << "one screen only: the window has no other one to go to\n";
+        return 77;
+    }
     cocoa::Options windowOptions;
     windowOptions.title    = "WebFront native rendering (Metal)";
     windowOptions.discreet = discreet;  // for the tests, on a machine someone is using
@@ -352,6 +399,8 @@ inline int runMacWindow(double                                                  
         if (!disturbance.what.empty())
             notes.push_back(disturbance.what + " for " + std::to_string((disturbance.to - disturbance.from) / 1'000'000)
                             + " ms: " + std::to_string(displayedBetween(recorder->samples, disturbance.from, disturbance.to)) + " frames displayed meanwhile");
+        if (!disturbance.screen.empty())
+            notes.push_back("the other screen, as AppKit gives it: " + disturbance.screen);
         if (!writeRunReport(measure.output, trace, notes))
             return 1;
     }

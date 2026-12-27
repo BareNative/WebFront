@@ -731,14 +731,17 @@ int scale() {
     const auto count = cocoa::msg<unsigned long>(cocoa::msg(cocoa::classNamed("NSScreen"), "screens"), "count");
     std::cout << count << " screen(s), scale " << env.scale << (count > 1 ? "" : " (a move between screens is not exercised on one screen)") << '\n';
     if (count > 1) {
-        // Moves the window to the last screen and checks that what is published follows what AppKit reports there.
-        const auto screens = cocoa::msg(cocoa::classNamed("NSScreen"), "screens");
-        const auto other   = cocoa::msg(screens, "objectAtIndex:", count - 1);
-        const auto frame   = cocoa::rectOf(other, "frame");
-        cocoa::msg<void, CGPoint>(run.window->nativeWindow(), "setFrameOrigin:", CGPoint{frame.origin.x + 40, frame.origin.y + 40});
+        // On another screen the same surface goes on, with the scale and the refresh rate that AppKit gives there.
+        const auto other = nativerender::macstage::anotherScreen(*run.window);
+        require(other != nullptr, "no screen but that of the window, of several");
+        nativerender::macstage::moveToScreen(*run.window, other);
         run.window->pumpFor(300ms);
-        const auto moved = run.session.surface().snapshot().geometry;
-        require(moved && moved->scale == run.window->environment().scale, "the geometry did not follow the window to another screen");
+        require(cocoa::msg<BOOL>(cocoa::msg(run.window->nativeWindow(), "screen"), "isEqual:", other), "the window did not go to the other screen");
+        const auto moved = run.session.surface().snapshot();
+        require(moved.presentable() && moved.generation == first.generation, "the move to another screen replaced the surface or hid it");
+        require(moved.geometry->scale == cocoa::msg<double>(other, "backingScaleFactor"), "the geometry has not the scale of the other screen");
+        require(moved.geometry->refreshHz == static_cast<double>(cocoa::msg<long>(other, "maximumFramesPerSecond")),
+                "the geometry has not the refresh rate of the other screen");
     }
     return 0;
 }

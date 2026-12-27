@@ -58,7 +58,7 @@ tree are simulated by a headless GNOME Shell ([the cases](NATIVE_RENDERING_LINUX
 | Page script blocked for 1 s, panel | demonstrated: 60 frames reached the desktop during the second at 60 Hz, 120 at 120 Hz | demonstrated: 60 frames displayed during the second (50 to 56 with the CPU engine) | not tested |
 | Page script blocked for 1 s, HUD | demonstrated: 120 frames reached the desktop during the second at 120 Hz, static and animated | only with the tests' setting | demonstrated: the engine presents and GTK shows new images |
 | Minimised or hidden | demonstrated: not presentable, borrows refused, same generation on return; 1.1 to 1.2 s without a new frame for a window minimized about 1 s | demonstrated: 0.5 s without a new frame (about 1 s with the CPU engine) for a window miniaturized about 1 s, then presentation resumes | not tested |
-| Move to another screen, monitor removed | not tested (one monitor; the test and `--change-screen` need a second one) | not tested (one screen; the test follows a move only where a second screen exists) | not tested |
+| Move to another screen, monitor removed | not tested (one monitor; the test and `--change-screen` need a second one) | not tested (one screen; the test and `--change-screen` need a second one) | not tested |
 | Scale other than 1 | not tested | demonstrated (Retina, 2) | not tested |
 
 ## Displayed cadence and latency
@@ -112,7 +112,7 @@ For the Linux engine (GPU compute) nothing was measured against this budget.
 1. On macOS and Linux, a campaign on a physical 120 Hz screen, with the commands of the [macOS](NATIVE_RENDERING_MACOS.md#measuring-the-window)
    and [Linux](NATIVE_RENDERING_LINUX.md#cadence-on-a-real-screen) guides and `--rate 120`.
 2. On Windows, a check of the composition times against what the screen shows (PresentMon, or an external capture).
-3. A move between screens (on Windows, `--change-screen` measures it on a machine with two monitors), different scales and a real
+3. A move between screens (on Windows and macOS, `--change-screen` measures it on a machine with two screens), different scales and a real
    X11 session.
 4. Latency from a system input to the display ([routing paths](INPUT_ROUTING_MEASURE.md) stop at the GPU completion on macOS, at the paint of GTK on Linux and at the
    composition of the desktop on Windows).
