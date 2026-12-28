@@ -7,7 +7,8 @@ const server = 'needs a WebSocket, which a view with a channel never opens';
 const media = 'WebKitGTK plays media from its own list of protocols, which a direct origin is not in (docs/WEBKITGTK.md)';
 const cookie = 'the engine keeps no cookie for the origin of a direct view: bound reads need the HTML path (docs/FRONTENDS.md)';
 
-const process = 'an iOS application starts no process';
+const process = 'an application of a phone starts no process';
+const zoomed = 'Chromium before version 128 measures an element under CSS zoom in its own zoomed units';
 
 const everywhere = new Map([
     [framed, [
@@ -80,11 +81,15 @@ const webKitGTK = new Map([
     ...boundReads,
 ]);
 
-const iOS = new Map([
+const phone = new Map([
     ...boundReads,
     [process, ['Native PTY page adapter drives a native shell, rejects an oversized input and replays after reattachment']],
 ]);
 
+const oldChromium = new Map([[zoomed, ['Optional @webfront/regions package measures in the visual viewport, whatever the zoom']]]);
+
 const onIos = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 0);
-export const skipped = Object.fromEntries([everywhere, onIos ? iOS : webKitGTK].flatMap(
+const chromium = Number(/Android.*Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] ?? 0);  // 0 elsewhere than in an Android WebView
+const engine = chromium ? [phone, ...(chromium < 128 ? [oldChromium] : [])] : [onIos ? phone : webKitGTK];
+export const skipped = Object.fromEntries([everywhere, ...engine].flatMap(
     reasons => [...reasons].flatMap(([reason, names]) => names.map(name => [name, reason]))));

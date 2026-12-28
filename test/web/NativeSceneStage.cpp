@@ -249,17 +249,28 @@ int glass() {
         };
         if (!follow(under))
             return "the engine was not told where the panel is";
-        const auto press = [&] {
+        // The transition of the page lasts 0.3 s, which a busy machine spends without drawing: it is slowed down until two of its steps have
+        // been seen, then goes on at its own pace.
+        bool       slowed = false;
+        const auto press  = [&] {
             seen.erase(seen.begin(), seen.end() - 1);
-            static_cast<void>(stage.window.evaluate("document.querySelector('#native-panel').click(); 'ok'", 2s));
+            static_cast<void>(stage.window.evaluate("document.querySelector('#native-panel').click(); "
+                                                    "document.getAnimations().forEach(one => one.playbackRate = 0.005); 'ok'",
+                                                    2s));
+            slowed = true;
         };
         const auto between = [&] {
             return std::ranges::count_if(seen, [](const auto& panel) {
                 return panel.opacity > 0 && panel.opacity < 1;
             });
         };
+        const auto stepped = [&] {
+            if (slowed && between() >= 2)  // asked again if the page did not answer in time
+                slowed = !stage.window.evaluate("document.getAnimations().forEach(one => one.playbackRate = 1); 'ok'", 2s).has_value();
+        };
         press();
         if (!follow([&] {
+                stepped();
                 return seen.back().opacity <= 0;
             }))
             return "the glass stays under a panel that closed";
@@ -267,7 +278,10 @@ int glass() {
         if (between() < 2 || !std::ranges::is_sorted(seen, std::ranges::greater{}, &nativerender::GlassPanel::opacity))
             return "the glass did not follow the panel that closed";
         press();
-        if (!follow(under))
+        if (!follow([&] {
+                stepped();
+                return under();
+            }))
             return "the glass did not come back under the panel";
         std::cout << between() << " steps while it opened\n";
         if (between() < 2)

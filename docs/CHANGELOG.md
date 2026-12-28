@@ -26,11 +26,12 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
-- On macOS, a `Pty` opens although other processes open and close terminals at the same moment: the system could refuse it with "Device not configured" (#1115)
+- On Android a page reads a range that starts past the first byte, which failed, so a video can be sought; the answer to a `HEAD` gives its length (#1079)
 - A file provider that may wait, the document root and the developer environment's published files among them, is opened and read off the server's thread: a slow disk no longer holds the bridge or the embedded resources. An application's own provider asks for it with `opensMayWait()` ([provider threads](HTTP_ASSETS.md#provider-threads), #1247)
 - `BundleInputsFresh` no longer advises to rebuild the bundles in an old Windows checkout whose files only have CRLF line endings: it names them and the command that restores them (#1275)
 - The native rendering example holds the pace asked for on Windows, where the steps of the system's timer lost up to a fifth of the frames at 120 Hz, and a minimized window no longer fails a frame of its measured run (#932)
 - A lost scene window on Windows no longer freezes the application on an Intel GPU: the adapter makes the next one once the engine returned the old one ([Windows adapter](NATIVE_RENDERING_WINDOWS.md), #1274)
+- On macOS, a `Pty` opens although other processes open and close terminals at the same moment: the system could refuse it with "Device not configured" (#1115)
 
 ## [1.7.1] - 2026-12-26
 

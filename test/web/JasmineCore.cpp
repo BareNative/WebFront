@@ -21,7 +21,9 @@ void BrowserIntegrationTest::configureApplication(WebFrontConfig& config) {
 void BrowserIntegrationTest::configure(TestWF& app) {
     log::info("Starting automated Jasmine browser integration test");
     webFront = &app;
+#if !WEBFRONT_TARGET_ANDROID  // no socket without android.permission.INTERNET; its specs need a WebSocket, which a direct view never opens
     rejectedWebSocket.emplace();
+#endif
     registerCallbacks();
 #if !WEBFRONT_TARGET_MOBILE
     registerPtyPage(app,

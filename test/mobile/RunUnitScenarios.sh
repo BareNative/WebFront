@@ -7,7 +7,19 @@ export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer
 tests=$1
 device=${2:-booted}
 list=$(mktemp)
-xcrun simctl spawn "$device" "$tests" --list >"$list" 2>/dev/null || { echo "the scenarios cannot be listed"; exit 1; }
+errors=$(mktemp)
+trap 'rm -f "$list" "$errors"' EXIT
+xcrun simctl spawn "$device" "$tests" --list >"$list" 2>"$errors"
+status=$?
+if [ "$status" -ne 0 ]; then
+    # simctl gives the signal or the error of the system on its error output, and nothing else says which it was.
+    echo "the scenarios cannot be listed: exit status $status, $(grep -c . "$list") titles received"
+    tail -30 "$errors"
+    ls -l "$tests"
+    echo "simulator asked for: $device; booted ones:"
+    xcrun simctl list devices booted
+    exit 1
+fi
 total=0
 failed=0
 while IFS= read -r title; do
