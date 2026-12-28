@@ -4,7 +4,7 @@
 
 **L’interface graphique native qui manquait au C++. La vitesse du GPU, des interfaces modernes, une bibliothèque C++23 header-only.**
 
-Ce n’est pas un outil pour faire des sites web : c’est la fenêtre de votre application C++. Votre moteur y dessine à sa propre cadence, avec Vulkan ou Metal.<br>Par-dessus la scène ou à côté, une interface animée en TypeScript, avec React ou les paquets navigateur de votre choix, affichée par le moteur web<br>déjà présent dans votre système. Sans dépendance ni environnement de développement à installer : WebFront n’utilise ni Node.js ni npm.
+Ce n’est pas un outil pour faire des sites web : c’est la fenêtre de votre application C++. Votre moteur y dessine à sa propre cadence, avec Vulkan ou Metal. Par-dessus la scène ou à côté, une interface animée en TypeScript, avec React ou les paquets navigateur de votre choix, affichée par le moteur web déjà présent dans votre système. Sans dépendance ni environnement de développement à installer : WebFront n’utilise ni Node.js ni npm.
 
 [English](../README.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
 
@@ -44,10 +44,10 @@ Votre moteur écrit dans une surface de la fenêtre, pas dans une page web : auc
 | | Mesure | Où |
 | --- | --- | --- |
 | **120 images par seconde sur un GPU intégré** | 119,9 à 120,1 affichées, pour 0,8 ms de temps GPU chacune, avec l'interface à côté de la scène, par-dessus, ou absente | Intel Iris Plus 655, Windows 11, écran à 120 Hz |
-| **Une page occupée n'arrête pas la scène** | JavaScript bloqué pendant une seconde : 60 images affichées sur 60, 120 sur 120 à 120 Hz | Apple M2 à 60 Hz ; Windows 11 aux deux cadences |
-| **Le processeur reste à vous** | 1 à 3 % d'un cœur pour tout le processus, à 60 images par seconde | RTX 4060 Ti, Windows 11 |
+| **Une page occupée n'arrête pas la scène** | JavaScript bloqué pendant une seconde : 60 images sur 60 ont atteint l'affichage, 120 sur 120 à 120 Hz (sous Windows, le bureau composé) | Apple M2 à 60 Hz ; Windows 11 aux deux cadences |
+| **Le processeur reste à vous** | 1 à 3 % d'un cœur pour l'application à 60 images par seconde, 6 à 19 % à 120 | Windows 11 : RTX 4060 Ti à 60 Hz, Intel Iris Plus 655 à 120 Hz |
 | **Un appel de la page vers le C++, aller et retour** | 0,14 ms, en médiane | WebKitGTK, Ryzen 9 3900X, machine chargée |
-| **Une page embarquée s'affiche aussitôt** | environ 20 ms entre le début de sa navigation et son premier affichage | WebKitGTK, même processeur, machine au repos |
+| **Une page embarquée s'affiche aussitôt** | 24 ms entre le début de sa navigation et son premier affichage, pour une page vide ; ce que la vôtre dessine s'y ajoute | WebKitGTK, même processeur, machine au repos |
 | **Un petit exécutable** | 1,5 Mo, interface comprise, pour la plus petite fenêtre ; le moteur web est celui du système | Linux x86-64 |
 
 Ces chiffres sont ceux des machines nommées, avec la scène légère de l'[exemple](NATIVE_RENDERING_EXAMPLE.md) : une scène plus lourde coûte ce que votre moteur lui fait coûter. Les conditions, les autres systèmes et ce qui n'a pas été atteint sont dans le [rendu GPU natif](#rendu-gpu-natif), la [matrice](NATIVE_RENDERING_MATRIX.md), la [mesure du pont](BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228) et l'étude du [démarrage et de la mémoire](PERFORMANCE.md), qui dit aussi ce que prend le moteur web du système : environ 195 Mio pour une fenêtre vide sous Linux.

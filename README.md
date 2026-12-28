@@ -4,7 +4,7 @@
 
 **The native GUI that C++ was missing. GPU speed, modern interfaces, one header-only C++23 library.**
 
-Not a tool for making websites: a window for your C++ application. Your engine draws in it at its own pace, with Vulkan or Metal.<br>Over the scene or beside it, an animated interface in TypeScript, with React or the browser packages you choose, shown by the web engine<br>your system already has. No dependency and no development environment to install: WebFront uses neither Node.js nor npm.
+Not a tool for making websites: a window for your C++ application. Your engine draws in it at its own pace, with Vulkan or Metal. Over the scene or beside it, an animated interface in TypeScript, with React or the browser packages you choose, shown by the web engine your system already has. No dependency and no development environment to install: WebFront uses neither Node.js nor npm.
 
 [English](README.md) · [Français](docs/README.fr.md) · [简体中文](docs/README.zh-CN.md)
 
@@ -44,10 +44,10 @@ Your engine writes to a surface of the window, not to a web page: no frame is en
 | | Measured | Where |
 | --- | --- | --- |
 | **120 images a second on an integrated GPU** | 119.9 to 120.1 displayed, for 0.8 ms of GPU time each, with the interface beside the scene, over it, or absent | Intel Iris Plus 655, Windows 11, 120 Hz screen |
-| **A busy page does not stop the scene** | JavaScript blocked for one second: 60 images out of 60 displayed, 120 out of 120 at 120 Hz | Apple M2 at 60 Hz; Windows 11 at both |
-| **The processor stays yours** | 1 to 3 % of one core for the whole process, at 60 images a second | RTX 4060 Ti, Windows 11 |
+| **A busy page does not stop the scene** | JavaScript blocked for one second: 60 images out of 60 reached the display, 120 out of 120 at 120 Hz (on Windows, the composed desktop) | Apple M2 at 60 Hz; Windows 11 at both |
+| **The processor stays yours** | 1 to 3 % of one core for the application at 60 images a second, 6 to 19 % at 120 | Windows 11: RTX 4060 Ti at 60 Hz, Intel Iris Plus 655 at 120 Hz |
 | **A call from the page to C++ and back** | 0.14 ms, median | WebKitGTK, Ryzen 9 3900X, machine under load |
-| **An embedded page paints at once** | about 20 ms from the start of its navigation to its first paint | WebKitGTK, same processor, machine idle |
+| **An embedded page paints at once** | 24 ms from the start of its navigation to its first paint, for an empty page; what yours draws comes on top | WebKitGTK, same processor, machine idle |
 | **A small executable** | 1.5 MB, interface included, for the smallest window; the web engine is the system's | Linux x86-64 |
 
 These are the figures of the machines named, with the light scene of the [example](docs/NATIVE_RENDERING_EXAMPLE.md): a heavier scene costs what your engine makes it cost. The conditions, the other systems and what was not reached are in [native GPU rendering](#native-gpu-rendering), the [matrix](docs/NATIVE_RENDERING_MATRIX.md), the [bridge benchmark](docs/BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228) and [start-up and memory](docs/PERFORMANCE.md), which also says what the system's web engine takes: about 195 MiB for an empty window on Linux.
