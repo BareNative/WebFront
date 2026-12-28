@@ -3,6 +3,7 @@
 set -euo pipefail
 weston=$1
 shift
+source "$(dirname "$0")/RemoveSessionHome.sh"
 runtime=$(mktemp -d)  # mode 700, as Wayland requires
 compositor=
 cleanup() {
@@ -10,7 +11,7 @@ cleanup() {
         kill "$compositor" 2>/dev/null || true
         wait "$compositor" 2>/dev/null || true
     fi
-    rm -rf "$runtime"
+    remove_session_home "$runtime"
 }
 trap cleanup EXIT
 export XDG_RUNTIME_DIR=$runtime

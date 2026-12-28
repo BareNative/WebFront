@@ -33,41 +33,57 @@ public class SceneActivity extends Activity {
     private static native void start(WebFrontScene scene, String root, String directory, boolean beside, boolean regions);
     private static native void pause(boolean paused, int sceneX, int sceneY, int pageX, int pageY);
 
-    private BroadcastReceiver orders;
+    // Of the process, not of an activity: an order sent while a rotation recreates the activity would find no receiver, and be lost.
+    private static BroadcastReceiver orders;
+    private static SceneActivity current;
+
+    private WebFrontScene scene;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         final boolean texture = getIntent().getBooleanExtra("texture", false);
-        final WebFrontScene scene = new WebFrontScene(this, new WebFrontView(this), texture ? WebFrontScene.TEXTURE_VIEW : WebFrontScene.SURFACE_VIEW);
+        scene = new WebFrontScene(this, new WebFrontView(this), texture ? WebFrontScene.TEXTURE_VIEW : WebFrontScene.SURFACE_VIEW);
         setContentView(scene.view());
-        // What the system does to a surface without the activity leaving the screen, and a scene that stands still to be photographed.
-        orders = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                final String order = intent.getStringExtra("order");
-                if ("hide".equals(order)) {
-                    scene.sceneView().setVisibility(View.GONE);
-                } else if ("show".equals(order)) {
-                    scene.sceneView().setVisibility(View.VISIBLE);
-                } else if ("page-second".equals(order)) {
-                    fingers(false);
-                } else if ("page-first".equals(order)) {
-                    fingers(true);
-                } else if ("hover".equals(order)) {
-                    hover();
-                } else {
-                    final int[] at = new int[2], page = new int[2];
-                    scene.sceneView().getLocationOnScreen(at);
-                    scene.page().view().getLocationOnScreen(page);
-                    pause("still".equals(order), at[0], at[1], page[0] + scene.page().view().getWidth() / 2, page[1] + scene.page().view().getHeight() / 2);
+        current = this;
+        if (orders == null) {
+            orders = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (current != null) {
+                        current.obey(intent.getStringExtra("order"));
+                    }
                 }
-            }
-        };
-        registerReceiver(orders, new IntentFilter("org.webfront.scene.ORDER"), Context.RECEIVER_EXPORTED);
+            };
+            getApplicationContext().registerReceiver(orders, new IntentFilter("org.webfront.scene.ORDER"), Context.RECEIVER_EXPORTED);
+        }
         start(scene, MainActivity.copyPages(this).getAbsolutePath(), getFilesDir().getAbsolutePath(), getIntent().getBooleanExtra("beside", false),
             getIntent().getBooleanExtra("regions", false));
+    }
+
+    /** What the system does to a surface without the activity leaving the screen, and a scene that stands still to be photographed. */
+    private void obey(String order) {
+        if ("hide".equals(order)) {
+            scene.sceneView().setVisibility(View.GONE);
+        } else if ("show".equals(order)) {
+            scene.sceneView().setVisibility(View.VISIBLE);
+        } else if ("page-second".equals(order)) {
+            fingers(false);
+        } else if ("page-first".equals(order)) {
+            fingers(true);
+        } else if ("finish".equals(order)) {
+            finish();
+        } else if ("hover-page".equals(order)) {
+            hover(true);
+        } else if ("hover-scene".equals(order)) {
+            hover(false);
+        } else {
+            final int[] at = new int[2], page = new int[2];
+            scene.sceneView().getLocationOnScreen(at);
+            scene.page().view().getLocationOnScreen(page);
+            pause("still".equals(order), at[0], at[1], page[0] + scene.page().view().getWidth() / 2, page[1] + scene.page().view().getHeight() / 2);
+        }
     }
 
     /**
@@ -101,13 +117,13 @@ public class SceneActivity extends Activity {
         }
     }
 
-    /** A mouse without a button goes from the block of the page to the scene, then leaves the window. WebView looks at it once a frame. */
-    private void hover() {
+    /** A mouse without a button comes over the block of the page, or goes from there to the scene and leaves the window. */
+    private void hover(boolean page) {
         final View window = getWindow().getDecorView();
-        final int[] actions = {MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT};
+        final int[] actions = {page ? MotionEvent.ACTION_HOVER_ENTER : MotionEvent.ACTION_HOVER_MOVE, page ? MotionEvent.ACTION_HOVER_MOVE : MotionEvent.ACTION_HOVER_EXIT};
         for (int step = 0; step < actions.length; ++step) {
             final int action = actions[step];
-            final float down = window.getHeight() / (step < 2 ? 2f : 5f) + step;
+            final float down = window.getHeight() / (page ? 2f : 5f) + step;
             window.postDelayed(() -> {
                 final MotionEvent.PointerProperties who = new MotionEvent.PointerProperties();
                 who.toolType = MotionEvent.TOOL_TYPE_MOUSE;
@@ -119,13 +135,15 @@ public class SceneActivity extends Activity {
                     0, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
                 window.dispatchGenericMotionEvent(event);
                 event.recycle();
-            }, 200L * step);
+            }, page ? 0 : 200L * step);  // over the page, nothing is left to send once it has seen the mouse
         }
     }
 
     @Override
     protected void onDestroy() {
-        unregisterReceiver(orders);
+        if (current == this) {
+            current = null;
+        }
         super.onDestroy();
     }
 }

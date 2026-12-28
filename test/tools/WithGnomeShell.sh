@@ -21,8 +21,9 @@ for tool in gnome-shell gdbus dbus-run-session $xwayland; do
 done
 if [[ ${1-} != --inside ]]; then
     # A home of its own: the session reads and writes no setting of the user's.
+    source "$(dirname "$0")/RemoveSessionHome.sh"
     home=$(mktemp -d)
-    trap 'rm -rf "$home"' EXIT
+    trap 'remove_session_home "$home"' EXIT
     mkdir -m 700 "$home/runtime"
     mkdir -p "$home/config/glib-2.0/settings"
     printf '%s\n' '[org/gnome/desktop/interface]' 'enable-hot-corners=false' 'enable-animations=false' \

@@ -138,7 +138,10 @@ explicit exception to the nocturnal slot. The timeout is 180 minutes, allowing
 cold builds on a throttled 8 GB board. Every build and CTest uses `--parallel 2`,
 under `nice` and idle I/O priority. A Ninja compile pool admits one compiler at
 a time: two GCC unity units together exceeded 4.5 GiB and caused sustained page
-reclaim on the workstation even within the service's memory cap. Linking and
+reclaim on the workstation even within the service's memory cap. One group alone
+has since reached 4.6 GiB, above `MemoryHigh`, and the runner lost its connection
+to GitHub while it was throttled; the job therefore sets
+`WEBFRONT_TEST_UNITY_BATCH=0`, one object per test file. Linking and
 CTest can still use two workers. The script clears inherited display and
 software-renderer overrides; browser tests use the suite's Xvfb wrapper. They do
 not open windows on the maintainer's session. Xvfb does not qualify physical
