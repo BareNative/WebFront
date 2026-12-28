@@ -79,7 +79,7 @@ void awaitPage(win32::Window& window, win32::detail::View& view) {
         },
         win32::detail::View::makeTimeout + 10s);
     if (!view.failure().empty() && !view.created())
-        std::cerr << webfront::testdriver::stallReport();  // a frozen browser process answers nothing, not even a refusal (#1253)
+        webfront::testdriver::stallReport();  // a frozen browser process answers nothing, not even a refusal (#1253)
     require(view.failure().empty(), "the page never loaded: " + view.failure());
     require(loaded, view.created() ? "the page never loaded: its controller was made" : "the page never loaded: no controller was made");
 }
@@ -278,8 +278,11 @@ int frozenBrowser() {
     {
         const Frozen frozen{id};
         require(frozen.suspended, "the browser process could not be suspended");
+        // Only a turn of the loop makes the view, and none ran since the process was found.
         require(!view.created(), "the view was made before the browser process was suspended");
-        report = webfront::testdriver::browserReport(directory);
+        std::ostringstream text;
+        webfront::testdriver::browserReport(text, directory);
+        report = text.str();
     }
     const auto line = report.find("WebView2 browser " + std::to_string(id) + ", started by this process");
     require(line != std::string::npos, "the report does not name the browser: " + report);

@@ -136,7 +136,8 @@ public:
               if (!changed.wait_for(lock, timeout, [this] {
                       return finished;
                   })) {
-                  std::cerr << "Lifecycle timeout at stage: " << stageName(lifecycleStage.load()) << '\n' << webfront::testdriver::stallReport() << std::endl;
+                  std::cerr << "Lifecycle timeout at stage: " << stageName(lifecycleStage.load()) << std::endl;
+                  webfront::testdriver::stallReport();
                   std::_Exit(EXIT_FAILURE);
               }
           }) { }

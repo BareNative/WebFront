@@ -110,8 +110,9 @@ inline bool dumpFromAnotherProcess(DWORD id, const std::filesystem::path& path) 
 }
 
 /// One line for each browser process: its parent, its threads and the processor time it takes in half a second, which tells a blocked
-/// one from a slow one. This process and the browsers it started are dumped in `directory`.
-inline std::string browserReport(const std::filesystem::path& directory) {
+/// one from a slow one. This process and the browsers it started are dumped in `directory`. Each result is written as soon as it is known: CTest may end the
+/// test before the last one.
+inline void browserReport(std::ostream& out, const std::filesystem::path& directory) {
     std::error_code ignored;
     std::filesystem::create_directories(directory, ignored);
     const auto self = GetCurrentProcessId();
@@ -119,7 +120,7 @@ inline std::string browserReport(const std::filesystem::path& directory) {
         const auto path = directory / ("stall-" + std::to_string(self) + "-" + std::string(role) + "-" + std::to_string(id) + ".dmp");
         return dumpFromAnotherProcess(id, path) ? "dumped to " + path.string() : std::string("not dumped");
     };
-    std::string text = "this process " + std::to_string(self) + ": " + dump(self, "test") + '\n';
+    out << "this process " << self << ": " << std::flush << dump(self, "test") << std::endl;
     struct Sample {
         BrowserProcess browser;
         HANDLE         process;
@@ -131,26 +132,24 @@ inline std::string browserReport(const std::filesystem::path& directory) {
         samples.push_back({browser, process, process ? processorMilliseconds(process) : 0});
     }
     if (samples.empty())
-        text += "no WebView2 browser process\n";
+        out << "no WebView2 browser process" << std::endl;
     else
         std::this_thread::sleep_for(std::chrono::milliseconds(500));  // one wait for all: a machine may run many of them
     for (const auto& [browser, process, before] : samples) {
         const bool own = browser.parent == self;
-        text += "WebView2 browser " + std::to_string(browser.id)
-                + (own ? ", started by this process" : ", started by process " + std::to_string(browser.parent)) + ", " + std::to_string(browser.threads)
-                + " threads";
+        out << "WebView2 browser " << browser.id << (own ? std::string(", started by this process") : ", started by process " + std::to_string(browser.parent))
+            << ", " << browser.threads << " threads";
         if (!process) {
-            text += ", cannot be opened\n";
+            out << ", cannot be opened" << std::endl;
             continue;
         }
         const auto after = processorMilliseconds(process);
-        text            += ", " + std::to_string(after) + " ms of processor, " + std::to_string(after - before) + " ms in the last half second";
-        if (own)
-            text += ", " + dump(browser.id, "browser");
         CloseHandle(process);
-        text += '\n';
+        out << ", " << after << " ms of processor, " << (after - before) << " ms in the last half second" << std::flush;
+        if (own)
+            out << ", " << dump(browser.id, "browser");
+        out << std::endl;
     }
-    return text;
 }
 #endif
 
@@ -171,12 +170,10 @@ inline std::optional<int> dumpRequested([[maybe_unused]] int argc, [[maybe_unuse
 #endif
 }
 
-/// The state of the browser processes, in the directory that CI retains; empty where nothing can be told.
-inline std::string stallReport() {
+/// Writes the state of the browser processes on standard error, with the dumps in the directory that CI retains; nothing where it cannot be told.
+inline void stallReport() {
 #if defined(_WIN32) && defined(WEBFRONT_STALL_DUMP_DIRECTORY)
-    return browserReport(WEBFRONT_STALL_DUMP_DIRECTORY);
-#else
-    return {};
+    browserReport(std::cerr, WEBFRONT_STALL_DUMP_DIRECTORY);
 #endif
 }
 
@@ -196,7 +193,8 @@ public:
                       return finished;
                   }))
                   return;
-              std::cerr << "Still running after " << limit.count() << " s\n" << stallReport() << std::flush;
+              std::cerr << "Still running after " << limit.count() << " s" << std::endl;
+              stallReport();
               std::_Exit(EXIT_FAILURE);
           }) { }
     ~StallWatch() {
