@@ -206,7 +206,8 @@ private:
     static void post(id event) {
         metal::send<void>(metal::send(metal::classNamed("NSApplication"), "sharedApplication"), "postEvent:atStart:", event, static_cast<BOOL>(false));
     }
-    /// The Windows code of a key that types nothing, which the view needs beside the system's.
+    /// The Windows code of a key that types nothing: the view takes the key's character from it. A key that types needs none, since
+    /// CEF finds `key`, `code` and `keyCode` in the system's code and the character on macOS.
     [[nodiscard]] static int windowsCode(unsigned short code) {
         switch (code) {
             case 36:
