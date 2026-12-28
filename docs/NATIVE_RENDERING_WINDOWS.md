@@ -263,6 +263,9 @@ the other modes, `display-times` on its monitor turned upright (1080 x 1920) inc
 return until that frame was released, here from another thread to prove it (the call returned after 3040 ms for a release at
 3 s). The adapter now makes the window after the release, and the test passes.
 
+With that change, `target-lost` also passes on the first machine, the NVIDIA GeForce RTX 4060 Ti (driver 32.0.16.1742), with
+WebView2 runtime 159.0.4402.78: ten runs out of ten on 2026-12-28, 0.6 to 1.3 s each (commit 87b56b62, Release).
+
 What this does not prove:
 
 - These tests count frames, not a latency or a displayed rate: those are in the campaigns [at 60 Hz](#campaign-on-a-real-screen) and [at 120 Hz](#campaign-at-120-hz).
