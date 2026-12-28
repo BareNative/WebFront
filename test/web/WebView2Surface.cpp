@@ -1569,7 +1569,7 @@ int overlayInput() {
 /// A real Vulkan engine under a transparent HUD: the scene is on the screen behind the page, a control of the page is usable, frames keep
 /// completing while the page's script blocks, and the same engine in the panel layout is the reference.
 struct HudRun {
-    double                    rate{0};     ///< Images per second, over the four images the run waits for.
+    double                    rate{0};     ///< Images finished per second, over the four or more that the run waits for.
     std::chrono::milliseconds longest{0};  ///< The longest wait for one of them.
     std::uint32_t             duringBlock{0};
     std::string               clicks;
@@ -1656,27 +1656,28 @@ HudRun hudRun(bool overlay, bool animated) {
         click(*window, bx - window->panelRect().left, by);
     }
     result.clicks = view.evaluate("String(window.clicks)", 5s).value_or("none");
-    // The engine presents with the page mounted. Only the images presented from here on count. A CPU that draws the scene in place of a GPU takes
-    // up to 4.2 s for one beside other tests (#1295), so their rate is told and not judged. It still presented two images at least in each of 96
-    // blocks of 4 s (#1115): the script blocks for that long, or for as long as four images if they are slower still.
-    const auto before = engine->presentedFrames();
-    const auto since  = std::chrono::steady_clock::now();
-    auto       last   = since;
-    auto       seen   = before;
+    // The engine presents with the page mounted: four images accepted by the swapchain from here on, and four finished. A CPU that draws the
+    // scene in place of a GPU takes up to 4.2 s for one beside other tests (#1295), so their rate is told and not judged. It still presented two
+    // images at least in each of 96 blocks of 4 s (#1115): the script blocks for that long, or for as long as four images if they are slower still.
+    const auto accepted = engine->presentedFrames(), finished = engine->completedFrames();
+    const auto since = std::chrono::steady_clock::now();
+    auto       last  = since;
+    auto       seen  = finished;
     require(pumpUntil(
                 *window,
                 [&] {
-                    if (const auto presented = engine->presentedFrames(); presented != seen) {
+                    if (const auto done = engine->completedFrames(); done != seen) {
                         const auto now = std::chrono::steady_clock::now();
                         result.longest = std::max(result.longest, std::chrono::duration_cast<std::chrono::milliseconds>(now - last));
                         last           = now;
-                        seen           = presented;
+                        seen           = done;
                     }
-                    return seen >= before + 4;
+                    return seen >= finished + 4 && engine->presentedFrames() >= accepted + 4;
                 },
                 11s),
-            "the engine hardly presents: " + std::to_string(engine->presentedFrames() - before) + " images");
-    result.rate      = static_cast<double>(seen - before) / std::chrono::duration<double>(last - since).count();
+            "the engine hardly presents: " + std::to_string(engine->presentedFrames() - accepted) + " images accepted, "
+                + std::to_string(engine->completedFrames() - finished) + " finished");
+    result.rate      = static_cast<double>(seen - finished) / std::chrono::duration<double>(last - since).count();
     const auto block = std::max(4000ms, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since));
     // The page's script blocks for a while: the engine keeps presenting, which a composited page does not hold up.
     const auto blocked = engine->completedFrames();
