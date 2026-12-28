@@ -83,7 +83,8 @@ foreach(target HelloWorld WebFrontLifeConsole WebFrontLifeDeveloper WebFrontLife
         _require("${readme}" "${target}" "documented Life stage")
     endif()
 endforeach()
-string(REGEX MATCHALL "add_executable\\(" targets "${examples}")
+string(REGEX MATCHALL "add_executable\\([A-Za-z0-9_-]+" targets "${examples}")
+list(REMOVE_DUPLICATES targets)  # one program may have a source of its own on each system
 list(LENGTH targets target_count)
 if(NOT target_count EQUAL 10)
     list(APPEND failures "Only Hello World, the host loop, the image stream, the three Life stages, the React adapter variant and, on request, the native rendering example, its bench and its composition of a windowless view should be built")

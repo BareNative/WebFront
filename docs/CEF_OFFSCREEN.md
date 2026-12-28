@@ -60,7 +60,8 @@ executable started again:
   load the allocator multiple times. This is *not* supported`): Chromium starts them from a copy it makes of the bundle, where the two paths
   differ. WebFront's CMake no longer links it. The helper applications that CEF documents for macOS were not tried.
 
-The adapter offers it, provisional until its proof as on Linux, and its tests pass on this machine ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
+The adapter offers it, provisional until its proof as on Linux, and [an example](NATIVE_RENDERING_EXAMPLE.md#on-macos) composes it with a scene
+([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
 
 ## Synchronization: none is handed over
 

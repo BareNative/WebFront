@@ -177,6 +177,22 @@ Under Xvfb, CI runs the uploaded path and the refusal of shared images on a soft
 (`NativeRenderingInterfaceUpload`, `NativeRenderingInterfaceFallback`). Other drivers and compositors are untested; no
 latency or cost is judged by the run; see [the measures](INTERFACE_TEXTURE.md#measures).
 
+### On macOS
+
+With CEF, the same name builds an application bundle whose Metal engine composes the page over the scene and presents the image into the
+`CAMetalLayer` of its window (`MacInterfaceComposition.cpp`, `MetalInterfaceOverlay.hpp`). Its options are `--cpu`, `--fallback`, `--block`,
+`--animated`, `--resize`, `--popup`, `--kill-gpu-process`, `--seconds` and `--capture`, as above, and `--no-acceleration`, which starts the
+browser without its GPU: shared images are then refused with that reason, and `--fallback` takes the CPU path.
+
+```bash
+./examples/WebFrontNativeInterface.app/Contents/MacOS/WebFrontNativeInterface --block --popup --resize
+```
+
+Observed on an Apple M2 (macOS 27.2.1, scale 2), with the validation layer of Metal and no error from it: both paths, 60 frames a second, no
+copy while the page is still, 42 frames presented during 0.7 s of held JavaScript, and images again after CEF's GPU process was killed. The
+image that is checked is the one given to the window, read back, not a capture of the screen. The four `NativeRenderingInterface*` cases of
+CTest run it by hand: CI does not build CEF on macOS. The input method, the measures and the loss of the device belong to the Linux program.
+
 ## What is verified
 
 `test/unit/NativeRenderingTests.cpp`, without a GPU: the reproducible frames, the validation of the commands, the coalescing of

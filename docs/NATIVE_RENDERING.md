@@ -488,7 +488,7 @@ What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTUR
 | Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer, **provisional** until the proof below; a refused proof gives no image and the cause |
 | Linux, two GPUs | **untested** (one physical GPU) | the same; a GPU and a software device were tried in their place: refused at import, with that cause (`NativeRenderingInterfaceSharedRefused`) |
 | Windows, D3D11 shared handle to Vulkan | **untested** (no hardware to qualify it) | no offer: the handle is not read |
-| macOS, IOSurface to Metal, Apple M2 | **tested** with the real browser and a Metal engine that reads back what it copied (`CEFOffscreen-shared`, `CEFOffscreenRendering-shared`, run by hand: CI does not build CEF there); no example composes it with a scene yet | the offer, **provisional** until the proof below |
+| macOS, IOSurface to Metal, Apple M2 | **supported** ([example](NATIVE_RENDERING_EXAMPLE.md#on-macos), `CEFOffscreen-shared`, `CEFOffscreenRendering-shared`; run by hand, CI does not build CEF on macOS) | the offer; another GPU is **untested** and provisional until the proof below |
 
 **The proof (#1075).** The offer of `uiTexture` is provisional until a 64 x 64 test image of four colours, painted by a small
 view opened beside the interface's, was imported by the engine, read back and compared (2 per channel;

@@ -104,6 +104,13 @@ if(WEBFRONT_ENABLE_NATIVE_RENDERING)
             message(STATUS "Native rendering: no Vulkan loader or Xlib found, scene and interface composition is not built")
         endif()
     endif()
+    # The same on macOS, with the Metal engine, in an application bundle as CEF asks.
+    if(APPLE AND WEBFRONT_EMBED_CEF)
+        add_executable(WebFrontNativeInterface native-rendering/MacInterfaceComposition.cpp)
+        set_target_properties(WebFrontNativeInterface PROPERTIES MACOSX_BUNDLE TRUE MACOSX_BUNDLE_GUI_IDENTIFIER org.webfront.examples.native-interface)
+        target_link_libraries(WebFrontNativeInterface PRIVATE WebFront WebFront_warnings WebFront_options "-framework Metal" "-framework IOSurface" "-framework QuartzCore")
+        webfront_setup_frontends_for_target(WebFrontNativeInterface)
+    endif()
     # The bench of docs/PRESENTATION_MEASURE.md: a measurement tool, built on request and never run as a measure by CTest.
     add_executable(WebFrontNativeBench native-rendering/PresentationBench.cpp)
     target_link_libraries(WebFrontNativeBench PRIVATE WebFront WebFront_warnings WebFront_options)
