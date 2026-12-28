@@ -23,7 +23,9 @@
     #include <algorithm>
     #include <cstdint>
     #include <filesystem>
+    #include <memory>
     #include <string_view>
+    #include <utility>
     #include <vector>
 
     #include <dbghelp.h>
@@ -124,15 +126,21 @@ inline void browserReport(std::ostream& out, const std::filesystem::path& direct
         return dumpFromAnotherProcess(id, path) ? "dumped to " + std::string(name.begin(), name.end()) : std::string("not dumped");
     };
     out << "this process " << self << ": " << std::flush << dump(self, "test") << std::endl;
+    struct Close {
+        void operator()(HANDLE process) const noexcept {
+            CloseHandle(process);
+        }
+    };
     struct Sample {
-        BrowserProcess browser;
-        HANDLE         process;
-        std::uint64_t  before;
+        BrowserProcess               browser;
+        std::unique_ptr<void, Close> process;
+        std::uint64_t                before;
     };
     std::vector<Sample> samples;
     for (const auto& browser : browserProcesses()) {
-        const auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, browser.id);
-        samples.push_back({browser, process, process ? processorMilliseconds(process) : 0});
+        std::unique_ptr<void, Close> process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, browser.id)};
+        const auto                   before = process ? processorMilliseconds(process.get()) : 0;
+        samples.push_back({browser, std::move(process), before});
     }
     if (samples.empty())
         out << "no WebView2 browser process" << std::endl;
@@ -146,8 +154,7 @@ inline void browserReport(std::ostream& out, const std::filesystem::path& direct
             out << ", cannot be opened" << std::endl;
             continue;
         }
-        const auto after = processorMilliseconds(process);
-        CloseHandle(process);
+        const auto after = processorMilliseconds(process.get());
         out << ", " << after << " ms of processor, " << (after - before) << " ms in the last half second" << std::flush;
         if (own)
             out << ", " << dump(browser.id, "browser");
