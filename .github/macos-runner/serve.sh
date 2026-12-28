@@ -155,7 +155,9 @@ finish() {
     stop_runner "${runner_pid:-$group}"
     runner_pid=""
     release   # only once the runner is gone: another repository may then start a job
-    if give_back "$run"; then
+    if [ "$runner" = served ]; then
+        withdraw "$run" && rm -f "$state"
+    elif give_back "$run"; then
         [ "$runner" != - ] && gh api -X DELETE "$api/runners/$runner" >/dev/null 2>&1   # gone by itself after its job
         rm -f "$state"
     fi
@@ -337,10 +339,10 @@ serve() {   # serve <run>
         number=$((number + 1))
         start_runner "$run" "$label" "$number" || return 1
     done
-    # Served to their end, whatever the result: nothing is left for finish() to repair, but a variable that could not be withdrawn.
-    withdraw "$run" || { log "run $run: done on this Mac, its variable is still to be withdrawn"; return 1; }
+    # Served to their end, whatever the result: finish() starts none of them again. It only withdraws a variable that an outage kept.
     log "run $run: done on this Mac"
-    rm -f "$state"
+    echo "$run served" >"$state"
+    withdraw "$run" && rm -f "$state"
     release
     served=1
 }
