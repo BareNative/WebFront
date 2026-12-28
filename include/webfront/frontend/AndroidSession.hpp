@@ -240,7 +240,7 @@ public:
                     host->openExternally(std::string(destination));
                     break;
                 }
-        } catch (...) {}
+        } catch (...) { }
         return NavigationDecision::block;
     }
 
