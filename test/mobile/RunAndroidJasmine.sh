@@ -31,7 +31,7 @@ cp "$repo/test/web/fixtures/media/seek.webm" "$work/suite/"
 tar -C "$work" -cf "$work/suite.tar" suite
 
 cleanup() {
-    $adb shell wm density "${density:-reset}" </dev/null >/dev/null 2>&1 || true
+    [ -z "${density+set}" ] || $adb shell wm density "${density:-reset}" </dev/null >/dev/null 2>&1 || true
     $adb shell am force-stop $package </dev/null >/dev/null 2>&1 || true
     $adb shell rm -f "$archive" </dev/null >/dev/null 2>&1 || true
 }
