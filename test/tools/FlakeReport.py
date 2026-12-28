@@ -76,8 +76,15 @@ def failed_jobs(run, attempt):
 def job_log(job):
     """The log of one job, which is one attempt's. Read from the API: `gh run view --job --log` can print nothing and still
     exit 0 (seen with gh 2.46), which would report a failed job as one without a failed case."""
+    path = f"repos/{{owner}}/{{repo}}/actions/jobs/{job['id']}/logs"
     try:
-        return gh("api", f"repos/{{owner}}/{{repo}}/actions/jobs/{job['id']}/logs")
+        try:
+            return gh("api", path)
+        except RuntimeError as refused:
+            # A recent gh (seen with 2.108) refuses a log with colours unless told otherwise, an option that older ones do not know.
+            if "--allow-escape-sequences" not in str(refused):
+                raise
+            return gh("api", path, "--allow-escape-sequences")
     except RuntimeError:  # GitHub drops the logs of old runs
         return ""
 
