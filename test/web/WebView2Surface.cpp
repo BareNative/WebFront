@@ -234,17 +234,23 @@ int frozenBrowser() {
     // No session, whose own view would start the browser first: the only process is the one of the view below.
     const auto window = win32::Window::create({});
     settle(*window);
-    auto  html = window->mountHtml("<!doctype html><body>page</body>");
-    auto& view = static_cast<win32::detail::View&>(*html);
-    DWORD id   = 0;
-    // One turn of the loop at a time, with no wait in it: the process exists as soon as the runtime asked for it, long before it can answer.
-    for (const auto limit = std::chrono::steady_clock::now() + 10s; id == 0 && std::chrono::steady_clock::now() < limit;) {
-        window->pump();
+    auto       html    = window->mountHtml("<!doctype html><body>page</body>");
+    auto&      view    = static_cast<win32::detail::View&>(*html);
+    DWORD      id      = 0;
+    bool       running = false;
+    const auto limit   = std::chrono::steady_clock::now() + 10s;
+    // One turn of the loop at a time, with no wait in it, until the process exists; then none, so that no answer of the runtime is taken while
+    // the process starts. One suspended before it has a second thread cannot be dumped, only named.
+    while (!running && std::chrono::steady_clock::now() < limit) {
+        if (id == 0)
+            window->pump();
         for (const auto& browser : webfront::testdriver::browserProcesses())
-            if (browser.parent == GetCurrentProcessId())
-                id = browser.id;
+            if (browser.parent == GetCurrentProcessId()) {
+                id      = browser.id;
+                running = browser.threads > 1;
+            }
     }
-    require(id != 0, "the runtime started no browser process");
+    require(running, id == 0 ? "the runtime started no browser process" : "the browser process never ran");
     struct Frozen {
         HANDLE process;
         bool   suspended{false};
