@@ -130,14 +130,16 @@ class LifecycleWatchdog {
     std::thread             worker;
 
 public:
-    explicit LifecycleWatchdog(std::chrono::seconds timeout)
-        : worker([this, timeout] {
+    /// `report`: say what the browser does before the end; the probes of the watchdog itself have no browser to tell about.
+    explicit LifecycleWatchdog(std::chrono::seconds timeout, bool report = true)
+        : worker([this, timeout, report] {
               std::unique_lock lock{mutex};
               if (!changed.wait_for(lock, timeout, [this] {
                       return finished;
                   })) {
                   std::cerr << "Lifecycle timeout at stage: " << stageName(lifecycleStage.load()) << std::endl;
-                  webfront::testdriver::stallReport();
+                  if (report)
+                      webfront::testdriver::stallReport();
                   std::_Exit(EXIT_FAILURE);
               }
           }) { }
@@ -1913,7 +1915,7 @@ int main(int argc, char** argv) {
         return *dumped;
     try {
         if (argc == 2 && (std::string_view(argv[1]) == "watchdog-probe" || std::string_view(argv[1]) == "watchdog-uninstrumented-probe")) {
-            LifecycleWatchdog watchdog(std::chrono::seconds(1));
+            LifecycleWatchdog watchdog(std::chrono::seconds(1), false);
             if (std::string_view(argv[1]) == "watchdog-probe")
                 lifecycleStage = LifecycleStage::associationSecondSocket;
             std::this_thread::sleep_for(std::chrono::seconds(5));
